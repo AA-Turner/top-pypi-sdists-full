@@ -78,13 +78,13 @@ def sync_detailed(
 ) -> Response[AdsVideoResponse | Error]:
     """The account's Video and Demand Gen reading and its YouTube channel (za-201).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §80) — never a
-    network call in the request: each enabled Video and Demand Gen campaign with the people it reached
-    and how often each saw an ad, its frequency caps, the placements its money went to, click-through
-    beside view-through conversions; what all video campaigns claim against the sales the customer's own
-    source recorded (`real_sales`, `null` with no source); and the YouTube link state of the videos the
-    ads use. `reading` is `null` until the first audit (a Google account only). Changes are approve-
-    first findings (`GET /v1/ads/connections/{id}/findings`).
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Video and Demand Gen campaign with the people it reached and how often each
+    saw an ad, its frequency caps, the placements its money went to, click-through beside view-through
+    conversions; what all video campaigns claim against the sales the customer's own source recorded
+    (`real_sales`, `null` with no source); and the YouTube link state of the videos the ads use.
+    `reading` is `null` until the first audit (a Google account only). Changes are approve-first
+    findings (`GET /v1/ads/connections/{id}/findings`).
 
     Args:
         connection_id (UUID):
@@ -115,13 +115,13 @@ def sync(
 ) -> AdsVideoResponse | Error | None:
     """The account's Video and Demand Gen reading and its YouTube channel (za-201).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §80) — never a
-    network call in the request: each enabled Video and Demand Gen campaign with the people it reached
-    and how often each saw an ad, its frequency caps, the placements its money went to, click-through
-    beside view-through conversions; what all video campaigns claim against the sales the customer's own
-    source recorded (`real_sales`, `null` with no source); and the YouTube link state of the videos the
-    ads use. `reading` is `null` until the first audit (a Google account only). Changes are approve-
-    first findings (`GET /v1/ads/connections/{id}/findings`).
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Video and Demand Gen campaign with the people it reached and how often each
+    saw an ad, its frequency caps, the placements its money went to, click-through beside view-through
+    conversions; what all video campaigns claim against the sales the customer's own source recorded
+    (`real_sales`, `null` with no source); and the YouTube link state of the videos the ads use.
+    `reading` is `null` until the first audit (a Google account only). Changes are approve-first
+    findings (`GET /v1/ads/connections/{id}/findings`).
 
     Args:
         connection_id (UUID):
@@ -147,13 +147,13 @@ async def asyncio_detailed(
 ) -> Response[AdsVideoResponse | Error]:
     """The account's Video and Demand Gen reading and its YouTube channel (za-201).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §80) — never a
-    network call in the request: each enabled Video and Demand Gen campaign with the people it reached
-    and how often each saw an ad, its frequency caps, the placements its money went to, click-through
-    beside view-through conversions; what all video campaigns claim against the sales the customer's own
-    source recorded (`real_sales`, `null` with no source); and the YouTube link state of the videos the
-    ads use. `reading` is `null` until the first audit (a Google account only). Changes are approve-
-    first findings (`GET /v1/ads/connections/{id}/findings`).
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Video and Demand Gen campaign with the people it reached and how often each
+    saw an ad, its frequency caps, the placements its money went to, click-through beside view-through
+    conversions; what all video campaigns claim against the sales the customer's own source recorded
+    (`real_sales`, `null` with no source); and the YouTube link state of the videos the ads use.
+    `reading` is `null` until the first audit (a Google account only). Changes are approve-first
+    findings (`GET /v1/ads/connections/{id}/findings`).
 
     Args:
         connection_id (UUID):
@@ -182,13 +182,13 @@ async def asyncio(
 ) -> AdsVideoResponse | Error | None:
     """The account's Video and Demand Gen reading and its YouTube channel (za-201).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §80) — never a
-    network call in the request: each enabled Video and Demand Gen campaign with the people it reached
-    and how often each saw an ad, its frequency caps, the placements its money went to, click-through
-    beside view-through conversions; what all video campaigns claim against the sales the customer's own
-    source recorded (`real_sales`, `null` with no source); and the YouTube link state of the videos the
-    ads use. `reading` is `null` until the first audit (a Google account only). Changes are approve-
-    first findings (`GET /v1/ads/connections/{id}/findings`).
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Video and Demand Gen campaign with the people it reached and how often each
+    saw an ad, its frequency caps, the placements its money went to, click-through beside view-through
+    conversions; what all video campaigns claim against the sales the customer's own source recorded
+    (`real_sales`, `null` with no source); and the YouTube link state of the videos the ads use.
+    `reading` is `null` until the first audit (a Google account only). Changes are approve-first
+    findings (`GET /v1/ads/connections/{id}/findings`).
 
     Args:
         connection_id (UUID):

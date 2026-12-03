@@ -71,6 +71,26 @@ pub struct DynamicConfigRaw<'a> {
 }
 
 impl<'a> DynamicConfigRaw<'a> {
+    /// Whether typed getters can convert this value. A missing ID list can
+    /// select a usable spec default; keep the partial reason on the result.
+    pub fn is_usable_for_typed_config(&self, source: &str) -> bool {
+        let reason = match self.details.reason.rsplit_once(":PartialEvaluation:") {
+            Some((
+                base,
+                EvaluationDetails::ID_LIST_UNAVAILABLE
+                | EvaluationDetails::ID_LIST_LOAD_TIMEOUT
+                | EvaluationDetails::ID_LIST_LOAD_FAILURE,
+            )) => base,
+            _ => self.details.reason.as_str(),
+        };
+        reason.ends_with(":Recognized")
+            && self.value.is_some_and(|v| {
+                v.get_json_archived_ref().is_some() || v.get_json_pointer_ref().is_some()
+            })
+            && !matches!(source, "Error" | "Loading" | "Uninitialized" | "NoValues")
+            && !EvaluationDetails::is_parser_not_loaded(source)
+    }
+
     pub fn empty(name: &'a str, details: &'a EvaluationDetails) -> Self {
         Self {
             name,

@@ -17,8 +17,7 @@ T = TypeVar("T", bound="UpdateAdsOrganicResponse200")
 class UpdateAdsOrganicResponse200:
     """
     Attributes:
-        data (AdsOrganic): za-191 / za-N3 (docs/1006 §78): paid beside organic for one Google Ads account, and the
-            saver's thresholds.
+        data (AdsOrganic): za-191 / za-N3: paid beside organic for one Google Ads account, and the saver's thresholds.
     """
 
     data: AdsOrganic

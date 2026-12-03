@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteSmartUpdateScheduleResponse")
 class SiteSmartUpdateScheduleResponse:
     """
     Attributes:
-        data (SiteSmartUpdateSchedule): A site's scheduled smart update (docs/1135 §8.1).
+        data (SiteSmartUpdateSchedule): A site's scheduled smart update.
     """
 
     data: SiteSmartUpdateSchedule

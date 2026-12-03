@@ -19,7 +19,6 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ...providers._http import host_matches
-from ...reliability import DEFAULT_MAX_TURNS
 from ...providers.anthropic import _DEFAULT_BASE_URL as _ANTHROPIC_BASE_URL
 from ...providers.anthropic import _DEFAULT_VERSION as _ANTHROPIC_VERSION
 from ...providers.anthropic import _OFFICIAL_HOSTS as _ANTHROPIC_HOSTS
@@ -75,6 +74,9 @@ VISION_OVERRIDES: dict[str, bool | None] = {"auto": None, "on": True, "off": Fal
 # Everything else — ``max_tokens`` included — is the user's call.
 RESERVED_BODY_FIELDS = frozenset({"model", "messages", "system", "stream", "tools"})
 
+# A model profile's note: one line in the spawn tool's description.
+NOTE_MAX_CHARS = 200
+
 _SLUG = re.compile(r"[^a-z0-9._-]+")
 # Ids are at most 64 characters; the base keeps room for a "-NNN" suffix.
 _SLUG_BASE_MAX = 56
@@ -116,6 +118,9 @@ class ModelProfile(BaseModel):
     extra_body: dict[str, Any] = Field(default_factory=dict)
     # Through the system proxy or not; None: as Settings → General says.
     trust_env: bool | None = None
+    # A line for the assistant on what this model is good for, shown where
+    # it picks a subagent's model (builder.py: _model_notes).
+    note: str | None = Field(default=None, max_length=NOTE_MAX_CHARS)
 
     @model_validator(mode="after")
     def _normalise(self) -> "ModelProfile":
@@ -135,6 +140,7 @@ class ModelProfile(BaseModel):
         # Assign via __dict__: plain assignment would re-enter validation.
         self.__dict__["flavor"] = flavor
         self.__dict__["base_url"] = base_url
+        self.__dict__["note"] = " ".join((self.note or "").split()) or None
         return self
 
     @property
@@ -315,12 +321,17 @@ WorkspaceModeName = Literal["readonly", "coding", "trusted"]
 # behind each name live in :mod:`lovia.web.builder`.
 AutoAllowBundle = Literal["read-only", "dev-tools"]
 DEFAULT_AUTO_ALLOW: tuple[AutoAllowBundle, ...] = ("read-only", "dev-tools")
-# The turn limit is core's; the retry count is the web's own, for an
-# assistant the person works with in a browser (RetryPolicy keeps its own).
+# The web's own, for an assistant the person works with in a browser and can
+# stop: a long task gets more turns than core's default, and more retries
+# (RetryPolicy keeps its own).
+DEFAULT_MAX_TURNS = 500
 DEFAULT_MAX_RETRIES = 5
+# The turn limits a file older than version 4 names without anyone having
+# chosen them: every save wrote the default of its day (see WebConfig).
+_PINNED_MAX_TURNS = frozenset({150, 200})
 # The served agent's name — what every chat stores as its agent.
 DEFAULT_AGENT_ID = "lovia"
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 
 
 class AssistantConfig(BaseModel):
@@ -415,8 +426,11 @@ class WebConfig(BaseModel):
 
     Earlier versions kept these settings elsewhere (version 1 in ``agent``,
     ``run`` and ``workspace`` sections, version 2 in an ``agents`` list);
-    those are ignored (not converted) and the file is rewritten as version
-    3 on the next save.
+    those are ignored (not converted). Version 3 wrote the turn limit's
+    default into every file it saved, so a limit of 150 or 200 there is
+    nobody's choice and reads as unset; from version 4 a file names a limit
+    only when it differs from the default (``storage.save_config``). The
+    file is rewritten as version 4 on the next save.
     """
 
     model_config = ConfigDict(extra="ignore", validate_assignment=True)
@@ -437,6 +451,23 @@ class WebConfig(BaseModel):
     # Settings → General's Keep awake: no idle sleep while a run is working
     # (:mod:`lovia.web.awake`).
     keep_awake: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unpin_old_turn_limit(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        version, assistant = data.get("version"), data.get("assistant")
+        if not (isinstance(version, int) and version < 4):
+            return data
+        if not isinstance(assistant, dict):
+            return data
+        # Anything but one of those numbers goes on to the field's own check.
+        limit = assistant.get("max_turns")
+        if isinstance(limit, int) and limit in _PINNED_MAX_TURNS:
+            rest = {k: v for k, v in assistant.items() if k != "max_turns"}
+            return {**data, "assistant": rest}
+        return data
 
     @model_validator(mode="after")
     def _check_references(self) -> "WebConfig":

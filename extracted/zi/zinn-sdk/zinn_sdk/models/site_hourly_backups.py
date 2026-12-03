@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteHourlyBackups")
 
 @_attrs_define
 class SiteHourlyBackups:
-    """The paid hourly-backups add-on for one site (L40 B02, docs/1081 §B02).
+    """The paid hourly-backups add-on for one site.
 
     Attributes:
         site_id (UUID):

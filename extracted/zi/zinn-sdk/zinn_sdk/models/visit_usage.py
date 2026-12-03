@@ -12,9 +12,9 @@ T = TypeVar("T", bound="VisitUsage")
 
 @_attrs_define
 class VisitUsage:
-    """An organisation's metered visits for one billing period, and the overage they have accrued (#1675). `page_views` is
-    the **billable** number: human page views with bots, assets, redirects and errors excluded on the worker box, which
-    is the only place the user-agent still exists.
+    """An organisation's metered visits for one billing period, and the overage they have accrued. `page_views` is the
+    **billable** number: human page views with bots, assets, redirects and errors excluded on the worker box, which is
+    the only place the user-agent still exists.
 
     This is deliberately **not** the `visits` field on `SiteMetrics`. That one is distinct client IPs per day, and a
     month of daily distinct-IP counts double-counts every returning visitor — it is not a count of anything real and an
@@ -38,8 +38,10 @@ class VisitUsage:
             over_by (int): Page views beyond the allowance. Never negative.
             over_limit (bool): Whether the allowance has been exceeded. The site keeps serving either way.
             overage_blocks (int): Blocks of overage, rounded **up** — one page view over the allowance buys a whole block.
+                Always `0` while page views are not billed in arrears (P1-124).
             overage_amount_minor (int | None): The overage charge in minor units of `overage_currency` (integer minor units,
-                never a float). `null` when no overage rate is in force, which is not the same as zero.
+                never a float). `null` when no overage rate is in force, which is not the same as zero. Always `null` while page
+                views are not billed in arrears (P1-124, owner answers A194 and A288).
             overage_currency (None | str): ISO 4217 code for `overage_amount_minor`. Null exactly when it is.
     """
 

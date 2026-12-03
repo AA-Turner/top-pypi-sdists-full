@@ -30,7 +30,7 @@ use crate::{EvaluationDetails, LayerEvaluationOptions};
 
 const LAUNCHED_GROUP_RULE_ID: &str = "launchedGroup";
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct EvaluatorResult {
     pub name: Option<InternedString>,
     pub bool_value: bool,

@@ -20,21 +20,20 @@ T = TypeVar("T", bound="SubscriptionArrears")
 
 @_attrs_define
 class SubscriptionArrears:
-    """What a subscription in arrears still owes, and what its last payment covered (s1014 R40, docs/747 §2a). The debt is
-    derived from `current_period_end`, never stored twice.
+    """What a subscription in arrears still owes, and what its last payment covered. The debt is derived from
+    `current_period_end`, never stored twice.
 
         Attributes:
             state (SubscriptionArrearsState): `behind`: billing periods are unpaid — services pause (or are paused) until
                 every one is paid. `owing` (GAP-9): paid up and online, but a recorded debt is open; the next payment pays it
                 first.
-            debt (None | SubscriptionDebt): A recorded debt still open (GAP-9, docs/747 §2c): service the customer already
-                had, brought back by staff while owed. Every order for this subscription's time carries it and pays it first.
-                `null` when none.
+            debt (None | SubscriptionDebt): A recorded debt still open: service the customer already had, brought back by
+                staff while owed. Every order for this subscription's time carries it and pays it first. `null` when none.
             periods_owed (int):
             owed_from (datetime.datetime):
             owed_until (datetime.datetime):
-            amount_owed (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
-            unit_amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+            amount_owed (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
+            unit_amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
             notice (bool): Whether the billing page shows the post-payment arrears banner to this org (the arrears-notice
                 switch, BRIEF 28: off / internal / on).
             last_payment (None | SubscriptionPaymentOutcome): The most recent payment applied to this subscription, or

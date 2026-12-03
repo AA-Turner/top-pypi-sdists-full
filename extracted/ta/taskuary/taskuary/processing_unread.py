@@ -4,6 +4,7 @@ The funnel remains a card/navigation adapter. It no longer supplies membership,
 read policy, history windows, or an independent size limit after activation.
 """
 import contextlib, json, time, weakref
+from .card import waiting_row
 import re
 from .timewords import plural
 from .categories import agent_word
@@ -144,6 +145,13 @@ def owner_ended_at(store, tid):
     return max((processing_all._stamp(a) for a in at if processing_all._stamp(a)), default=None)
 
 
+def brought_at(store, tid):
+    "When he last brought this closed task back from search (funnel.bring_back) - None if he never did."
+    from .funnel import BROUGHT_BACK
+    r = store._one("SELECT MAX(CreatedAt) At FROM audit WHERE EntityType='task' AND EntityId IN (?,?) AND Action=?", (int(tid), str(tid), BROUGHT_BACK))
+    return processing_all._stamp((r or {}).get('At'))
+
+
 def _agent_finished(store, tid, active, review, read_at, now):
     """{'who', 'summary', 'unread'} when this task was closed by its agent or its upstream item ending - not the owner.
     NEVER SEEN BY A PERSON STAYS ON THE RAIL (the owner, 2026-09-24): there is no age limit any more - it was
@@ -280,6 +288,10 @@ def card_for(store, item, compact, live_state, now, states=None, noise=None, lea
     # AFTER the close is new: closing a task ends the work on it, it does not deafen the thread.
     closed = not active and not review and (not row.get('MessageId') or row.get('Channel') == 'assistant'
                                             or not _arrived_after_close(task, view))
+    # ...but one he picked in search is BACK on the rail (funnel.bring_back), still closed, until his own read of it after the pick
+    again = brought_at(store, tid) if closed and tid else None
+    brought = bool(again) and not ((processing_all._stamp(read.get('last_read_at')) or processing_all._stamp(read.get('read_at')) or datetime.min) >= again)
+    if brought: closed = False
     # DECIDED IS OFF, WHEREVER IT WAS DECIDED (R4, 2026-09-25): a draft sent, rejected or answered "no reply" on the
     # Review page, or an idea dismissed in the chat, stayed on the rail as an unread fyi. Off until THEY write again.
     if not tid and not review and not closed: closed = _decided(view, allowed) or _idea_off(store, view, compact, now)
@@ -446,9 +458,9 @@ def card_for(store, item, compact, live_state, now, states=None, noise=None, lea
             said = said[:160]
             card.update(lane='saved' if st(tid).saved else 'stopped',
                         why=f"{agent_word(task.get('Kind'))} {'failed' if end == 'failed' else 'stopped'}" + (f': {said}' if said else ''))
-        elif end == 'finished' and (waits := store.waiting_on_owner(tid)):
+        elif end == 'finished' and (waits := waiting_row(store, tid)):
             # ...but a run that finished with a post, an email or another act waiting for the owner's press is that press, not "finished - read
-            # what it found" (the owner's render check, 2026-11-08: a LinkedIn post waiting for Post read "agent done") - store.waiting_on_owner
+            # what it found" (the owner's render check, 2026-11-08: a LinkedIn post waiting for Post read "agent done") - card.waiting_row
             from .general import handles
             card.update(lane='approve', why=' '.join(str(waits.get('Reason') or 'a step waits for your yes').split())[:160], **({'chat': True} if handles(task) else {}))
         elif end == 'finished':
@@ -575,6 +587,7 @@ def card_for(store, item, compact, live_state, now, states=None, noise=None, lea
     card['promoted'] = bool(card.get('urgent_request')) or (card['lane'] == 'asked' and (card['kind'] == 'idea' or row.get('Channel') == 'assistant'))
     from . import processing_reads
     processing_reads.drawn(store, item['item_id'], item['view_revision'], view.get('processing_read', {}).get('units', ()))
+    if brought: card['brought'] = True              # ...a closed task back from search: Next reads it off (railwalk.kind_of)
     card.update(key='processing:' + item['item_id'], processing_id=item['item_id'],
                 member_ids=list(item['member_ids']), context_revision=item['context_revision'],
                 view_revision=item['view_revision'], aliases=names(item)[1:],
@@ -797,10 +810,13 @@ def arrived(store, now, query) -> list:
 # row. A card is kept by what it was made from: its item's view_revision (its messages, tasks, reviews, states, receipts and settings), its
 # compact row, its read state and the stamped leads. A task's card reads its task's state beyond its item, so it is made again when a write
 # touches that task (store.rail_touched_tasks - the rule funnel._kept_states keeps task states by); a write to a setting or a connector,
-# what every card reads, drops them all; and each is kept for PILE_EVERY at most, the age a cached pile may have. Never kept: a row with a
-# live agent, a goal, an idea's, a report's - what they read moves without a write to them.
-_CARDS = weakref.WeakKeyDictionary()     # store -> {'mark': dirty-row top, 'by': {item_id: (key, made at, card, tid)}}
-_ALWAYS_MADE = ('report', 'assistant', 'calendar')
+# what every card reads, drops them all; and each is kept for PILE_EVERY at most, the age a cached pile may have.
+# ...an Advisor's line, a report's run, a row of several tasks read beyond their item (a thread's later mail, a source, a sent reply), so
+# they are kept only across writes that move nothing but one task's own card - a comment, a transcript, a run (processing_rail.CARD_ONLY):
+# an agent at work writes one every few seconds, and each made all ~125 of them again on his home (perf, 2026-12-02). Never kept: a row
+# with a live agent, a goal, the Assistant's or the calendar's - what they read moves without a write to them.
+_CARDS = weakref.WeakKeyDictionary()     # store -> {'mark': dirty-row top, 'by': {item_id: (key, made at, card, tid, tids if kept on calm only)}}
+_ALWAYS_MADE = ('assistant', 'calendar')
 
 
 def _kept_cards(store) -> dict | None:
@@ -813,10 +829,12 @@ def _kept_cards(store) -> dict | None:
         try: rows = store.rail_written(was['mark'], top)
         except Exception: rows = None
         if rows is None or any(k in ('setting', 'connector') for k, _ in rows): was['by'] = {}
-        elif any(v[3] for v in was['by'].values()):
+        elif any(v[3] or v[4] is not None for v in was['by'].values()):
             try: touched = store.rail_touched_tasks(was['mark'], top)
             except Exception: touched = None
-            for k in [k for k, v in was['by'].items() if v[3] and (touched is None or v[3] in touched)]: was['by'].pop(k, None)
+            calm = touched is not None and any(v[4] is not None for v in was['by'].values()) and store.rail_cards_only(was['mark'], top)
+            gone = lambda v: (v[4] is not None and (not calm or bool(v[4] & touched))) or (v[3] and (touched is None or v[3] in touched))
+            for k in [k for k, v in was['by'].items() if gone(v)]: was['by'].pop(k, None)
         was['mark'] = top
     old = time.time() - funnel.PILE_EVERY
     for k in [k for k, v in was['by'].items() if v[1] < old]: was['by'].pop(k, None)
@@ -824,22 +842,30 @@ def _kept_cards(store) -> dict | None:
 
 
 def _keepable(item, live_state) -> tuple:
-    "(kept?, its task): a row whose card is made from its item and its one task's stored facts alone."
+    """(kept?, its task, every task it reads when it is kept only across writes to one task's own card - else None): a row whose card is made
+    from its item and its one task's stored facts alone is kept until a write touches that task."""
     from .store import is_goal
     v = item['view']
     tasks = v.get('tasks') or ()
     tids = {t['TaskId'] for t in tasks}
-    if v.get('ideas') or any(m.get('Channel') in _ALWAYS_MADE for m in v.get('messages') or ()): return False, None
-    if len(tids) > 1 or any(is_goal(t) for t in tasks) or any(w.get('taskId') in tids for w in live_state or ()): return False, None
-    if not tids and any(v.get(k) for k in ('reviews', 'runs', 'transcripts')): return False, None
-    return True, next(iter(tids), None)
+    if any(m.get('Channel') in _ALWAYS_MADE for m in v.get('messages') or ()) or any(is_goal(t) for t in tasks): return False, None, None
+    reads = tids | {r.get('TaskId') for k in ('reviews', 'runs', 'transcripts') for r in v.get(k) or ()}
+    for i in v.get('ideas') or ():
+        try: a = json.loads(i.get('ActionJson') or '{}')
+        except (ValueError, TypeError): a = {}
+        reads |= {a.get('tid'), a.get('task')}
+    reads = frozenset(int(t) for t in reads if str(t or '').isdigit())
+    if any(w.get('taskId') in reads for w in live_state or ()): return False, None, None
+    if (v.get('ideas') or any(m.get('Channel') == 'report' for m in v.get('messages') or ()) or len(tids) > 1
+            or not tids and any(v.get(k) for k in ('reviews', 'runs', 'transcripts'))): return True, None, reads
+    return True, next(iter(tids), None), None
 
 
 def _card(store, kept, item, compact, live_state, now, states, noise, leads):
     "card_for, or the card made from exactly these inputs before (_CARDS) - a copy, since the rail folds threads into its cards."
     from .funnel_presentation import detach
     from .processing_reads import state, drawn
-    keep, tid = (False, None) if kept is None else _keepable(item, live_state)
+    keep, tid, reads = (False, None, None) if kept is None else _keepable(item, live_state)
     if not keep: return card_for(store, item, compact, live_state, now, states, noise, leads)
     key = (item['view_revision'], hash(leads), json.dumps([compact, state(item, now), noise], sort_keys=True, default=str))
     got = kept.get(item['item_id'])
@@ -847,7 +873,7 @@ def _card(store, kept, item, compact, live_state, now, states, noise, leads):
         drawn(store, item['item_id'], item['view_revision'], item['view'].get('processing_read', {}).get('units', ()))
         return detach(got[2])
     card = card_for(store, item, compact, live_state, now, states, noise, leads)
-    kept[item['item_id']] = (key, time.time(), detach(card), tid)
+    kept[item['item_id']] = (key, time.time(), detach(card), tid, reads)
     return card
 
 
@@ -914,5 +940,5 @@ def build(store, *, now=None, live_state=None, include_read=False, only=None,
             'rules': [], 'canonical': True, 'coverage': coverage, 'arrived': arrived(store, now, query),
             'counts': {'all': counts['total'], 'unread': sum(c['unread'] for c in cards),
                        'actionable': sum(c['actionable'] for c in cards)},
-            'lanes': [{'lane': lane, 'word': funnel.LANE_WORDS[lane][0], 'role': funnel.LANE_WORDS[lane][1],
+            'lanes': [{'lane': lane, 'word': lanes.word(lane), 'role': lanes.LANE[lane]['role'],
                        'n': sum(c['lane'] == lane for c in cards)} for lane in funnel.LANES]}

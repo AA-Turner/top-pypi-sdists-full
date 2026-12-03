@@ -84,7 +84,7 @@ import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .agent import Agent
+from .agent import Agent, _refuse_classic_only
 from .hooks import PredictContext, compose_hooks, dispatch, validate_timeout
 
 __all__ = ["VegaAgent", "Router", "is_available", "HEAD_ARRAYS"]
@@ -372,7 +372,8 @@ class VegaAgent(Agent):
                  target_precision: float = 0.95, folds: int = 5,
                  mode: str = "auto", revision: Optional[str] = None,
                  hooks=None, on_predict_start=None, on_predict_end=None,
-                 hooks_raise: bool = True, hooks_timeout: Optional[float] = None, **ignored):
+                 hooks_raise: bool = True, hooks_concurrent: bool = True,
+                 hooks_timeout: Optional[float] = None, **ignored):
         """Load vega.
 
         ``vegaml`` is the argument that got us here: ``True`` loads the default 0.8B reader,
@@ -383,6 +384,7 @@ class VegaAgent(Agent):
         ``risk`` the abstention risk level the checkpoint was calibrated at, and
         ``target_precision`` what :meth:`fit` holds the band to.
         """
+        _refuse_classic_only(ignored)
         try:
             import vegaml as _vegaml_pkg
         except ImportError as exc:
@@ -403,7 +405,13 @@ class VegaAgent(Agent):
         self.fit_report: Dict[str, Any] = {}
         self.hooks = normalise_hooks(hooks, on_predict_start, on_predict_end)
         self.hooks_raise = bool(hooks_raise)
+        self.hooks_concurrent = bool(hooks_concurrent)
         self.hooks_timeout = None if hooks_timeout is None else validate_timeout(hooks_timeout)
+        # `predict` below already passes `lock=self._hooks_lock` to every dispatch; without this
+        # the lock was the class default `None` inherited from `Agent`, so `hooks_concurrent=False`
+        # was accepted and silently ignored and hooks that are not thread-safe ran concurrently.
+        # Built the way `Agent.__init__` and `ONNXAgent.__init__` build it.
+        self._hooks_lock = threading.RLock() if not hooks_concurrent else None
         self._lock = threading.RLock()
         self.device = getattr(self.vega.engine, "device", device)
         cfg = getattr(self.vega.engine, "cfg", {}) or {}
@@ -840,7 +848,7 @@ class VegaAgent(Agent):
         Heads need ``folds`` rows per option (the widest question decides) and never fewer
         than ``2 * folds``; with ``calibrate`` another quarter is held out for the
         calibration, which needs ten rows of its own. A five-way choice therefore needs 35,
-        a yes/no question 24. These are floors: the example in the README fits twelve rows
+        a yes/no question 20. These are floors: the example in the README fits twelve rows
         per option, and more rows move every number in the right direction.
         """
         widest = max((len(_labels_for(q)) for q in questions.values()), default=2)
@@ -889,7 +897,7 @@ class VegaAgent(Agent):
         What laya's fine-tune does with gradient steps, this does with a small head per
         question over the frozen features: seconds on a GPU for a few hundred rows, and the
         reader is never touched. A head is kept only if it beats chance under cross-validation
-        and SERVED only if it also beats the engine on the same rows, so ``report[qid]
+        and SERVED only if it also beats the engine on the same rows, so ``report["heads"][qid]
         ["used_by_auto"]`` is the fact to read, not ``fitted``. With ``calibrate`` (the
         default) the same rows then refit a temperature and a conformal threshold per
         question and place the band, which is where the automatic ``route`` comes from.
@@ -1186,11 +1194,13 @@ class Router:
         router.predict(state, questions)            # -> picks, and says which under "routing"
 
     The rule, in order: an ``image``, ``audio`` or ``video`` goes to vega (the encoder has no eyes or
-    ears); a state longer than the fast model's context goes to vega (73k against 512 or
+    ears); a Router with no ``fast`` model attached sends everything to vega (there is nothing
+    else to send it to); a state longer than the fast model's context goes to vega (73k against 512 or
     1,024); non-English or non-Latin text goes to vega (the universal reader is multilingual,
     and laya's own English checkpoint collapses on non-Latin scripts); a question with a
     fitted head on vega goes to vega (that is what the labels bought); everything else goes to
-    the fast model. ``model=`` forces one. The result carries ``routing = {"model", "reason"}``
+    the fast model. ``model=`` forces one, except that ``model="fast"`` with an image, audio or
+    video raises ``ValueError``. The result carries ``routing = {"model", "reason"}``
     in the shape ``laya.Router`` already returns, so a caller switching from that class reads
     nothing new.
     """

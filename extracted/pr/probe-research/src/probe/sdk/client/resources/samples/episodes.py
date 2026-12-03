@@ -18,14 +18,37 @@ class EpisodesMixin:
 
     def list_episodes(self, run_id: str, *, step: int | None = None, split: str | None = None,
                       group_by: str | None = None, order: str | None = None, cursor: str | None = None,
-                      limit: int | None = None, evidence_snapshot: str | None = None) -> dict:  # fmt: skip
+                      limit: int | None = None, evidence_snapshot: str | None = None, task_key: str | None = None,
+                      filter_id: str | None = None, search: str | None = None, sort: str | None = None,
+                      direction: str | None = None, then_by: str | None = None) -> dict:  # fmt: skip
         """`GET /v1/runs/{id}/episodes`: one step's episodes (the latest when no ``step``) and the run's steps
-        (`EpisodeList`). ``group_by``: episode, environment or recent_rollouts; ``order`` recent: newest first;
-        pass back `next_cursor`."""
+        (`EpisodeList`). ``group_by``: episode, environment or recent_rollouts; ``order`` recent: newest first
+        (the server ignores it with ``task_key``, ``filter_id``, ``search`` or a sort). ``sort``: a column,
+        ``direction`` ascending or descending, ``then_by`` `column:direction` tie-breakers, comma-separated, as the
+        Episodes table sorts; pass back `next_cursor`."""
         values = (("step", step), ("split", split), ("group_by", group_by), ("order", order), ("cursor", cursor),
-                  ("limit", limit), ("evidence_snapshot", evidence_snapshot))
+                  ("limit", limit), ("evidence_snapshot", evidence_snapshot), ("task_key", task_key),
+                  ("filter_id", filter_id), ("search", search), ("sort", sort), ("direction", direction),
+                  ("then_by", then_by))
         query = {name: value for name, value in values if value is not None}
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes", params=query or None)
+
+    def list_episode_tasks(self, run_id: str, *, step: int | None = None, split: str | None = None,
+                           cursor: str | None = None, limit: int | None = None, search: str | None = None,
+                           sort: str | None = None, direction: str | None = None, show_mixed_only: bool | None = None,
+                           filter_id: str | None = None, name_search: str | None = None,
+                           selected_task_key: str | None = None, evidence_snapshot: str | None = None,
+                           then_by: str | None = None, coverage_source: str | None = None) -> dict:
+        """One page of task headers with grading totals for the selected step; ``then_by``: `column:direction`
+        tie-breakers, comma-separated; ``coverage_source`` `native_mixed`: a `scoredSteps` sort counts archived
+        steps too, as the page sorts."""
+        values = (("step", step), ("split", split), ("cursor", cursor), ("limit", limit), ("search", search),
+                  ("sort", sort), ("direction", direction), ("then_by", then_by), ("mixed_only", show_mixed_only),
+                  ("filter_id", filter_id),
+                  ("name_search", name_search), ("selected_task_key", selected_task_key), ("evidence_snapshot", evidence_snapshot),
+                  ("coverage_source", coverage_source))
+        query = {key: value for key, value in values if value is not None}
+        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-tasks", params=query or None)
 
     def get_episode_rewards(self, run_id: str, *, split: str | None = None, evidence_snapshot: str | None = None) -> dict:
         """Recorded mean episode reward per step and how many episodes were graded."""
@@ -39,6 +62,11 @@ class EpisodesMixin:
             query["evidence_snapshot"] = evidence_snapshot
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-history", params=query)
 
+    def get_episode_task_coverage(self, run_id: str, *, evidence_snapshot: str | None = None) -> dict:
+        """The recorded steps and the steps where each task received a grade."""
+        query = {"evidence_snapshot": evidence_snapshot} if evidence_snapshot is not None else None
+        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-coverage", params=query)
+
     def get_episode(self, run_id: str, episode_key: str, *, step: int | None = None,
                     evidence_snapshot: str | None = None, text: int | None = None) -> dict:  # fmt: skip
         """`GET /v1/runs/{id}/episodes/{key}`: one episode whole, its rollouts, branches and turns (`EpisodeDetail`).
@@ -51,14 +79,14 @@ class EpisodesMixin:
         return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes/{_quote(episode_key)}", params=query or None)
 
     def get_branch_episode(self, run_id: str, branch_id: str, *, step: int | None = None,
-                           text: int | None = None) -> dict:  # fmt: skip
+                           text: int | None = None, evidence_snapshot: str | None = None) -> dict:  # fmt: skip
         """The episode one of its branches (its `id`) belongs to, whole: `episodes/find`, then that episode at
-        ``step``, else the step the link names (`EpisodeDetail`)."""
+        ``step``, else the step the link names (`EpisodeDetail`), read at ``evidence_snapshot`` when given."""
         link = self.find_episode(run_id, sample_id=branch_id)
         if not link.get("episode_key"):
             raise errors.NotFoundError(f"no episode holds branch {branch_id}", status=404)
         return self.get_episode(run_id, link["episode_key"], step=link.get("step") if step is None else step,
-                                text=text)  # fmt: skip
+                                evidence_snapshot=evidence_snapshot, text=text)  # fmt: skip
 
     def find_episode(self, run_id: str, *, sample_id: str | None = None, key: str | None = None,
                      span_id: str | None = None) -> dict:  # fmt: skip

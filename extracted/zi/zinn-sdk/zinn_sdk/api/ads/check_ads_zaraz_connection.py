@@ -91,9 +91,9 @@ def sync_detailed(
 ) -> Response[CheckAdsZarazConnectionResponse200 | Error]:
     """Re-prove the stored token can read and edit Zaraz on the zone.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare
-    refuses sets `status: needs_token`; a rate limit or an outage is reported in `last_error` and leaves
-    the status as it was. Answers 200 either way.
+     Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare refuses sets `status:
+    needs_token`; a rate limit or an outage is reported in `last_error` and leaves the status as it was.
+    Answers 200 either way.
 
     Args:
         connection_id (UUID):
@@ -127,9 +127,9 @@ def sync(
 ) -> CheckAdsZarazConnectionResponse200 | Error | None:
     """Re-prove the stored token can read and edit Zaraz on the zone.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare
-    refuses sets `status: needs_token`; a rate limit or an outage is reported in `last_error` and leaves
-    the status as it was. Answers 200 either way.
+     Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare refuses sets `status:
+    needs_token`; a rate limit or an outage is reported in `last_error` and leaves the status as it was.
+    Answers 200 either way.
 
     Args:
         connection_id (UUID):
@@ -158,9 +158,9 @@ async def asyncio_detailed(
 ) -> Response[CheckAdsZarazConnectionResponse200 | Error]:
     """Re-prove the stored token can read and edit Zaraz on the zone.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare
-    refuses sets `status: needs_token`; a rate limit or an outage is reported in `last_error` and leaves
-    the status as it was. Answers 200 either way.
+     Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare refuses sets `status:
+    needs_token`; a rate limit or an outage is reported in `last_error` and leaves the status as it was.
+    Answers 200 either way.
 
     Args:
         connection_id (UUID):
@@ -192,9 +192,9 @@ async def asyncio(
 ) -> CheckAdsZarazConnectionResponse200 | Error | None:
     """Re-prove the stored token can read and edit Zaraz on the zone.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare
-    refuses sets `status: needs_token`; a rate limit or an outage is reported in `last_error` and leaves
-    the status as it was. Answers 200 either way.
+     Gated on `ads.manage`; audit action `ads.zaraz_check`. A token Cloudflare refuses sets `status:
+    needs_token`; a rate limit or an outage is reported in `last_error` and leaves the status as it was.
+    Answers 200 either way.
 
     Args:
         connection_id (UUID):

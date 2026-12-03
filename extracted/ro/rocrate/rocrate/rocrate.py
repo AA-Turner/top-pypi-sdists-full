@@ -143,6 +143,7 @@ class ROCrate():
         self.exclude = exclude
         self.load_subcrates = load_subcrates
         self.__entity_map = {}
+        self.__subcrate_map = {}  # speed up subcrate lookup for dereference
         # TODO: add this as @base in the context? At least when loading
         # from zip
         self.uuid = uuid.uuid4()
@@ -155,9 +156,10 @@ class ROCrate():
             if root_dataset_id is not None:
                 if root_dataset_id != "./" and not is_url(root_dataset_id):
                     raise ValueError("the root dataset id must be either ./ or an absolute URI")
-            rde = RootDataset(self, root_dataset_id)
-            md = Metadata(self, properties={"about": rde}, version=version)
-            self.add(rde, md)
+            # add md before rde so that rde can do self.crate.version
+            md = self.add(Metadata(self, version=version))
+            rde = self.add(RootDataset(self, root_dataset_id))
+            md["about"] = rde
         elif init:
             self.mode = Mode.INIT
             if isinstance(source, dict):
@@ -173,7 +175,8 @@ class ROCrate():
         top_dir = Path(top_dir)
         if not top_dir.is_dir():
             raise NotADirectoryError(errno.ENOTDIR, f"'{top_dir}': not a directory")
-        self.add(RootDataset(self), Metadata(self, version=version))
+        self.add(Metadata(self, version=version))
+        self.add(RootDataset(self))
         for root, dirs, files in walk(top_dir, exclude=self.exclude):
             root = Path(root)
             for name in dirs:
@@ -223,10 +226,11 @@ class ROCrate():
         root_entity = entities.pop(root_id)
         assert root_id == root_entity.pop('@id')
         parts = as_list(root_entity.pop('hasPart', []))
-        self.add(RootDataset(self, root_id, properties=root_entity))
         metadata_properties = entities.pop(metadata_id)
         version = get_version(metadata_properties) or DEFAULT_VERSION
         self.add(Metadata(self, metadata_id, properties=metadata_properties, version=version))
+        self.add(RootDataset(self, root_id, properties=root_entity))
+        self.metadata["about"] = self.root_dataset
 
         preview_entity = entities.pop(Preview.BASENAME, None)
         if preview_entity and not gen_preview:
@@ -322,8 +326,7 @@ class ROCrate():
 
     @property
     def subcrate_entities(self):
-        return [e for e in self.__entity_map.values()
-                if isinstance(e, Subcrate)]
+        return [e for e in self.__subcrate_map.values()]
 
     @property
     def name(self):
@@ -581,6 +584,8 @@ class ROCrate():
                 if key not in self.__entity_map:
                     self.root_dataset.append_to("hasPart", e)
             self.__entity_map[key] = e
+            if isinstance(e, Subcrate):
+                self.__subcrate_map[key] = e
         return entities[0] if len(entities) == 1 else entities
 
     def delete(self, *entities):
@@ -607,6 +612,7 @@ class ROCrate():
                 if not self.root_dataset["hasPart"]:
                     del self.root_dataset._jsonld["hasPart"]
             self.__entity_map.pop(e.canonical_id(), None)
+            self.__subcrate_map.pop(e.canonical_id(), None)
 
     def _copy_unlisted(self, top, base_path):
         for root, dirs, files in walk(top, exclude=self.exclude):

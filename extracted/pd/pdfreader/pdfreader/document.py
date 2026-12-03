@@ -2,9 +2,14 @@ import logging
 log = logging.getLogger(__name__)
 
 from .registry import Registry
+from .cache import create_cache, mapping_cache_statistics, normalize_cache_limits
 from .parsers import RegistryPDFParser
+from .page_tree import PageTreeIndex
 from .securityhandler import security_handler_factory
-from .types import IndirectObject, Stream, Array, Dictionary, IndirectReference, obj_factory
+from .types import (
+    IndirectObject, Stream, Array, Dictionary, IndirectReference,
+    Page, clear_resolved_object_caches, obj_factory,
+)
 from .utils import cached_property, from_pdf_datetime
 
 
@@ -14,6 +19,8 @@ class PDFDocument(object):
 
     :param fobj: file-like object: binary file descriptor, BytesIO stream etc.
     :param password: Optional. Password to access PDF content. Defaults to the empty string.
+    :param cache_limits: Optional :class:`pdfreader.CacheLimits`. Defaults to
+                        unlimited caches for backward compatibility.
 
     """
     #: contains PDF file header data
@@ -23,11 +30,19 @@ class PDFDocument(object):
     #: references to document's Catalog instance
     root = None
 
-    def __init__(self, fobj, password=''):
+    def __init__(self, fobj, password='', cache_limits=None):
         """ Constructor method
         """
 
-        self.registry = Registry()
+        self.cache_limits = normalize_cache_limits(cache_limits)
+        self._cache_resolved_children = all(
+            getattr(self.cache_limits, name) is None
+            for name in ('resolved_objects', 'registry_objects')
+        )
+        self.registry = Registry(self.cache_limits.registry_objects)
+        self._resolved_objects = create_cache(
+            self.cache_limits.resolved_objects
+        )
 
         self.parser = RegistryPDFParser(fobj, self.registry)
         self.header = self.parser.header
@@ -41,6 +56,7 @@ class PDFDocument(object):
             self.parser.set_security_handler(sec_handler)
 
         self.root = self.obj_by_ref(self.trailer.root)
+        self._page_tree_index = PageTreeIndex(self)
 
     def __enter__(self):
         return self
@@ -78,6 +94,9 @@ class PDFDocument(object):
         if visited is None:
             visited = []
 
+        if lazy and isinstance(obj, IndirectReference):
+            return self.obj_by_ref(obj)
+
         on_return = None
         if isinstance(obj, IndirectReference):
             if obj not in visited:
@@ -87,7 +106,10 @@ class PDFDocument(object):
 
         # resolve subsequent references for Arrays, Dictionaries and Streams
         if isinstance(obj, Array):
-            obj = [self.build(o, visited, lazy) for o in obj]
+            if lazy:
+                obj = obj_factory(self, obj)
+            else:
+                obj = [self.build(o, visited, lazy) for o in obj]
         elif isinstance(obj, Dictionary):
             if not lazy:
                 obj = {k: self.build(o, visited, lazy) for k, o in obj.items()}
@@ -109,8 +131,75 @@ class PDFDocument(object):
         return self.parser.locate_object(num, gen)
 
     def obj_by_ref(self, objref):
-        obj = self.parser.locate_object(objref.num, objref.gen)
-        return obj_factory(self, obj)
+        key = objref.num, objref.gen
+        if isinstance(self._resolved_objects, dict):
+            if key not in self._resolved_objects:
+                obj = self.parser.locate_object(objref.num, objref.gen)
+                self._resolved_objects[key] = obj_factory(self, obj)
+            return self._resolved_objects[key]
+        try:
+            return self._resolved_objects[key]
+        except KeyError:
+            obj = self.parser.locate_object(objref.num, objref.gen)
+            obj = obj_factory(self, obj)
+            self._resolved_objects[key] = obj
+            return obj
+
+    def _page_tree_obj_by_ref(self, objref):
+        """Resolve page-tree nodes canonically without retaining pages."""
+        key = objref.num, objref.gen
+        if isinstance(self._resolved_objects, dict):
+            if key in self._resolved_objects:
+                obj = self._resolved_objects[key]
+                if not isinstance(obj, Page):
+                    return obj
+                del self._resolved_objects[key]
+        else:
+            try:
+                obj = self._resolved_objects[key]
+            except KeyError:
+                pass
+            else:
+                if not isinstance(obj, Page):
+                    return obj
+                del self._resolved_objects[key]
+
+        obj = obj_factory(
+            self, self.parser.locate_object(objref.num, objref.gen)
+        )
+        if not isinstance(obj, Page):
+            self._resolved_objects[key] = obj
+        return obj
+
+    @property
+    def cache_statistics(self):
+        """Return document-local cache sizes, limits, and counters."""
+        return {
+            "resolved_objects": mapping_cache_statistics(
+                self._resolved_objects
+            ),
+            "registry_objects": self.registry.cache_statistics,
+            "object_streams": self.registry.object_stream_stats,
+        }
+
+    def clear_caches(self):
+        """Release resolved objects while preserving lookup metadata.
+
+        Objects requested after clearing are reloaded from compact xref,
+        object-stream, or recorded offset metadata.
+        """
+        self._page_tree_index.clear_cache()
+        roots = [self.root]
+        for mapping in (
+            self._resolved_objects,
+            self.registry.known_indirect_objects,
+        ):
+            roots.extend(mapping[key] for key in list(mapping))
+        visited = set()
+        for root in roots:
+            clear_resolved_object_caches(root, visited)
+        self._resolved_objects.clear()
+        self.registry.clear_cache()
 
     def locate_encrypt_by_ref(self, objref):
         """ Locates Encrypt object by ref from a stream-style xref.
@@ -140,7 +229,23 @@ class PDFDocument(object):
 
         :return:  :class:`~pdfreader.types.objects.Page` generator.
         """
-        return self.root.Pages.pages()
+        return self._page_tree_index.pages()
+
+    def page(self, number):
+        """Return a page by its one-based number.
+
+        :raises IndexError: if *number* does not identify a document page.
+        """
+        return self._page_tree_index.page(number)
+
+    def invalidate_page_tree(self):
+        """Discard navigation state after mutating the document page tree."""
+        self._page_tree_index.invalidate()
+
+    @property
+    def page_tree_statistics(self):
+        """Return counters describing progressive page-tree discovery."""
+        return self._page_tree_index.statistics()
 
     @property
     def metadata(self):

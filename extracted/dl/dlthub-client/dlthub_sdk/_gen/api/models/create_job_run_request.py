@@ -22,7 +22,8 @@ class CreateJobRunRequest:
             trigger string.
         mode (RunMode | Unset): How to create a run: `always` creates a new run; `when_not_running` returns the job's
             pending, starting or running run if it has one, otherwise creates a new one.
-        profile (None | str | Unset): The profile to run under; defaults to the job's own profile.
+        profile (None | str | Unset): Deprecated: a job runs under its own profile. Only that profile's name is
+            accepted; any other is refused with 400.
         refresh (bool | Unset): Start the run as a refresh: the job's progress goes back to its interval start and the
             run receives `refresh: true` in its run context, leaving what to reload to the job's code. The progress of the
             jobs downstream of it is reset too. Ignored when the job's `refresh_propagation` is `block`. Default: False.

@@ -116,11 +116,11 @@ def sync_detailed(
 
     On our own fleet a Node-runtime stack (`node`, `headless_cms`) is listed only when the product line
     has a published blueprint for it — provisioning reads the Node version from that blueprint — and
-    `POST /v1/sites` refuses the same stack with a `422` on `stack_type` (D26530).
+    `POST /v1/sites` refuses the same stack with a `422` on `stack_type`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str | Unset):
         cdn_vendor (str | Unset):
         domain (str | Unset):
@@ -176,11 +176,11 @@ def sync(
 
     On our own fleet a Node-runtime stack (`node`, `headless_cms`) is listed only when the product line
     has a published blueprint for it — provisioning reads the Node version from that blueprint — and
-    `POST /v1/sites` refuses the same stack with a `422` on `stack_type` (D26530).
+    `POST /v1/sites` refuses the same stack with a `422` on `stack_type`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str | Unset):
         cdn_vendor (str | Unset):
         domain (str | Unset):
@@ -231,11 +231,11 @@ async def asyncio_detailed(
 
     On our own fleet a Node-runtime stack (`node`, `headless_cms`) is listed only when the product line
     has a published blueprint for it — provisioning reads the Node version from that blueprint — and
-    `POST /v1/sites` refuses the same stack with a `422` on `stack_type` (D26530).
+    `POST /v1/sites` refuses the same stack with a `422` on `stack_type`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str | Unset):
         cdn_vendor (str | Unset):
         domain (str | Unset):
@@ -289,11 +289,11 @@ async def asyncio(
 
     On our own fleet a Node-runtime stack (`node`, `headless_cms`) is listed only when the product line
     has a published blueprint for it — provisioning reads the Node version from that blueprint — and
-    `POST /v1/sites` refuses the same stack with a `422` on `stack_type` (D26530).
+    `POST /v1/sites` refuses the same stack with a `422` on `stack_type`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str | Unset):
         cdn_vendor (str | Unset):
         domain (str | Unset):

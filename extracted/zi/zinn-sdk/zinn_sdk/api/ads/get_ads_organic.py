@@ -89,7 +89,7 @@ def sync_detailed(
     (`settings`, the customer's own; `recommended` our defaults; `bounds`), and every enabled keyword
     over the last `window_days` days with its paid clicks, cost and conversions beside its organic
     clicks, impressions and average position. Read from our own rows, refreshed by the daily audit in
-    Temporal — never a network call (docs/1006 §78). `422 organicGoogleOnly` for a non-Google account.
+    Temporal — never a network call. `422 organicGoogleOnly` for a non-Google account.
 
     Args:
         connection_id (UUID):
@@ -126,7 +126,7 @@ def sync(
     (`settings`, the customer's own; `recommended` our defaults; `bounds`), and every enabled keyword
     over the last `window_days` days with its paid clicks, cost and conversions beside its organic
     clicks, impressions and average position. Read from our own rows, refreshed by the daily audit in
-    Temporal — never a network call (docs/1006 §78). `422 organicGoogleOnly` for a non-Google account.
+    Temporal — never a network call. `422 organicGoogleOnly` for a non-Google account.
 
     Args:
         connection_id (UUID):
@@ -158,7 +158,7 @@ async def asyncio_detailed(
     (`settings`, the customer's own; `recommended` our defaults; `bounds`), and every enabled keyword
     over the last `window_days` days with its paid clicks, cost and conversions beside its organic
     clicks, impressions and average position. Read from our own rows, refreshed by the daily audit in
-    Temporal — never a network call (docs/1006 §78). `422 organicGoogleOnly` for a non-Google account.
+    Temporal — never a network call. `422 organicGoogleOnly` for a non-Google account.
 
     Args:
         connection_id (UUID):
@@ -193,7 +193,7 @@ async def asyncio(
     (`settings`, the customer's own; `recommended` our defaults; `bounds`), and every enabled keyword
     over the last `window_days` days with its paid clicks, cost and conversions beside its organic
     clicks, impressions and average position. Read from our own rows, refreshed by the daily audit in
-    Temporal — never a network call (docs/1006 §78). `422 organicGoogleOnly` for a non-Google account.
+    Temporal — never a network call. `422 organicGoogleOnly` for a non-Google account.
 
     Args:
         connection_id (UUID):

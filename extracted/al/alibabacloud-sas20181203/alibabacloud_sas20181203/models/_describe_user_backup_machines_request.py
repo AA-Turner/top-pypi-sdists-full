@@ -9,8 +9,8 @@ class DescribeUserBackupMachinesRequest(DaraModel):
         self,
         resource_directory_account_id: int = None,
     ):
-        # The ID of the member accounts in the resource folder. The member accounts are Alibaba Cloud accounts.
-        # > You can invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain the value of this parameter.
+        # The ID of the member accounts in the resource folder (Alibaba Cloud account).
+        # >Invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
         self.resource_directory_account_id = resource_directory_account_id
 
     def validate(self):

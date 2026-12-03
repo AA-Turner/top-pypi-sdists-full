@@ -28,10 +28,8 @@ class TicketMessage:
     author is shown by first name only.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             author_type (TicketAuthorKind): Who wrote a message — the customer, the support team or the platform.
             author_name (str): Display name of the author. `system` messages are attributed to the brand.
             body (str):
@@ -60,10 +58,14 @@ class TicketMessage:
                 which is how a support answer ends up addressing a question the customer did not ask.
             attachments (list[TicketAttachment]): Files on this message.
             created_at (datetime.datetime):
-            staff_translation (None | Unset | UserTextTranslation): Admin surface only (docs/1067 §5a): the author's own
-                words translated into the reading staff member's language, or `null` when they already read it (same language,
-                or English staff on a message whose `body` is the English translation). Never on the customer surface. Stored
-                text is never rewritten.
+            staff_translation (None | Unset | UserTextTranslation): Admin surface only: the author's own words translated
+                into the reading staff member's language, or `null` when they already read it (same language, or English staff
+                on a message whose `body` is the English translation). Never on the customer surface. Stored text is never
+                rewritten.
+            ai_authored (bool | Unset): The words are an AI's: the support agent, the triage draft or auto-send, the advice
+                reply, the fixed notice, or a reseller's AI (P1-172). **Staff surface only**: absent on the customer surface.
+                `author_type` stays `staff`/`system`, so an AI reply still counts as our answer everywhere that asks. False on
+                messages written before 2026-12-02 (the flag was not recorded then).
     """
 
     id: UUID
@@ -80,6 +82,7 @@ class TicketMessage:
     attachments: list[TicketAttachment]
     created_at: datetime.datetime
     staff_translation: None | Unset | UserTextTranslation = UNSET
+    ai_authored: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,6 +125,8 @@ class TicketMessage:
         else:
             staff_translation = self.staff_translation
 
+        ai_authored = self.ai_authored
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -143,6 +148,8 @@ class TicketMessage:
         )
         if staff_translation is not UNSET:
             field_dict["staff_translation"] = staff_translation
+        if ai_authored is not UNSET:
+            field_dict["ai_authored"] = ai_authored
 
         return field_dict
 
@@ -200,6 +207,8 @@ class TicketMessage:
 
         staff_translation = _parse_staff_translation(d.pop("staff_translation", UNSET))
 
+        ai_authored = d.pop("ai_authored", UNSET)
+
         ticket_message = cls(
             id=id,
             ticket_id=ticket_id,
@@ -215,6 +224,7 @@ class TicketMessage:
             attachments=attachments,
             created_at=created_at,
             staff_translation=staff_translation,
+            ai_authored=ai_authored,
         )
 
         ticket_message.additional_properties = d

@@ -106,7 +106,7 @@ def sync_detailed(
     Accepted and refused clicks are both audit-logged. Poll `getSiteCdnSwap` for the move.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnMoveOfferAccept | Unset):
 
@@ -149,7 +149,7 @@ def sync(
     Accepted and refused clicks are both audit-logged. Poll `getSiteCdnSwap` for the move.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnMoveOfferAccept | Unset):
 
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     Accepted and refused clicks are both audit-logged. Poll `getSiteCdnSwap` for the move.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnMoveOfferAccept | Unset):
 
@@ -228,7 +228,7 @@ async def asyncio(
     Accepted and refused clicks are both audit-logged. Poll `getSiteCdnSwap` for the move.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnMoveOfferAccept | Unset):
 

@@ -121,9 +121,9 @@ def sync_detailed(
 
      Returns the append-only record of privileged actions taken in the tenant — including staff access —
     **newest first**, ordered by the sortable id, with older entries reachable by paging the cursor. (It
-    described itself as `oldest → newest` until #462 made every collection newest-first: for an audit
-    feed the answer to "what just happened here?" was on the last page.) The actor's IP is not exposed
-    here (it is admin-console only). Requires `audit.read`.
+    described itself as `oldest → newest` made every collection newest-first: for an audit feed the
+    answer to "what just happened here?" was on the last page.) The actor's IP is not exposed here (it
+    is admin-console only). Requires `audit.read`.
 
     **Some rows are staff-only and a customer reader never receives them**: the platform's own failed-
     power-off alerts (`compute.usage.power_off_stuck`, `compute.usage.power_off_recovered`), our abuse
@@ -133,14 +133,14 @@ def sync_detailed(
 
     **An undeclared query parameter is refused with `422`, never ignored.** A filter this endpoint does
     not read used to answer `200` with the whole log, which is indistinguishable from a real answer and
-    reads as "there is a lot of history here" rather than "the filter was dropped" (D26500). Every
-    parameter below is read.
+    reads as "there is a lot of history here" rather than "the filter was dropped". Every parameter
+    below is read.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
         actor (str | Unset):
         target (str | Unset):
@@ -189,9 +189,9 @@ def sync(
 
      Returns the append-only record of privileged actions taken in the tenant — including staff access —
     **newest first**, ordered by the sortable id, with older entries reachable by paging the cursor. (It
-    described itself as `oldest → newest` until #462 made every collection newest-first: for an audit
-    feed the answer to "what just happened here?" was on the last page.) The actor's IP is not exposed
-    here (it is admin-console only). Requires `audit.read`.
+    described itself as `oldest → newest` made every collection newest-first: for an audit feed the
+    answer to "what just happened here?" was on the last page.) The actor's IP is not exposed here (it
+    is admin-console only). Requires `audit.read`.
 
     **Some rows are staff-only and a customer reader never receives them**: the platform's own failed-
     power-off alerts (`compute.usage.power_off_stuck`, `compute.usage.power_off_recovered`), our abuse
@@ -201,14 +201,14 @@ def sync(
 
     **An undeclared query parameter is refused with `422`, never ignored.** A filter this endpoint does
     not read used to answer `200` with the whole log, which is indistinguishable from a real answer and
-    reads as "there is a lot of history here" rather than "the filter was dropped" (D26500). Every
-    parameter below is read.
+    reads as "there is a lot of history here" rather than "the filter was dropped". Every parameter
+    below is read.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
         actor (str | Unset):
         target (str | Unset):
@@ -252,9 +252,9 @@ async def asyncio_detailed(
 
      Returns the append-only record of privileged actions taken in the tenant — including staff access —
     **newest first**, ordered by the sortable id, with older entries reachable by paging the cursor. (It
-    described itself as `oldest → newest` until #462 made every collection newest-first: for an audit
-    feed the answer to "what just happened here?" was on the last page.) The actor's IP is not exposed
-    here (it is admin-console only). Requires `audit.read`.
+    described itself as `oldest → newest` made every collection newest-first: for an audit feed the
+    answer to "what just happened here?" was on the last page.) The actor's IP is not exposed here (it
+    is admin-console only). Requires `audit.read`.
 
     **Some rows are staff-only and a customer reader never receives them**: the platform's own failed-
     power-off alerts (`compute.usage.power_off_stuck`, `compute.usage.power_off_recovered`), our abuse
@@ -264,14 +264,14 @@ async def asyncio_detailed(
 
     **An undeclared query parameter is refused with `422`, never ignored.** A filter this endpoint does
     not read used to answer `200` with the whole log, which is indistinguishable from a real answer and
-    reads as "there is a lot of history here" rather than "the filter was dropped" (D26500). Every
-    parameter below is read.
+    reads as "there is a lot of history here" rather than "the filter was dropped". Every parameter
+    below is read.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
         actor (str | Unset):
         target (str | Unset):
@@ -318,9 +318,9 @@ async def asyncio(
 
      Returns the append-only record of privileged actions taken in the tenant — including staff access —
     **newest first**, ordered by the sortable id, with older entries reachable by paging the cursor. (It
-    described itself as `oldest → newest` until #462 made every collection newest-first: for an audit
-    feed the answer to "what just happened here?" was on the last page.) The actor's IP is not exposed
-    here (it is admin-console only). Requires `audit.read`.
+    described itself as `oldest → newest` made every collection newest-first: for an audit feed the
+    answer to "what just happened here?" was on the last page.) The actor's IP is not exposed here (it
+    is admin-console only). Requires `audit.read`.
 
     **Some rows are staff-only and a customer reader never receives them**: the platform's own failed-
     power-off alerts (`compute.usage.power_off_stuck`, `compute.usage.power_off_recovered`), our abuse
@@ -330,14 +330,14 @@ async def asyncio(
 
     **An undeclared query parameter is refused with `422`, never ignored.** A filter this endpoint does
     not read used to answer `200` with the whole log, which is indistinguishable from a real answer and
-    reads as "there is a lot of history here" rather than "the filter was dropped" (D26500). Every
-    parameter below is read.
+    reads as "there is a lot of history here" rather than "the filter was dropped". Every parameter
+    below is read.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str | Unset):
         actor (str | Unset):
         target (str | Unset):

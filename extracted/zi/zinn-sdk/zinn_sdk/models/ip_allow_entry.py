@@ -16,8 +16,8 @@ T = TypeVar("T", bound="IpAllowEntry")
 
 @_attrs_define
 class IpAllowEntry:
-    """One entry in an IP allow-list (#1493). The same shape on all three lists - staff infrastructure, staff site access,
-    and a customer's own - because they share one validator and one reconciler.
+    """One entry in an IP allow-list. The same shape on all three lists - staff infrastructure, staff site access, and a
+    customer's own - because they share one validator and one reconciler.
 
         Attributes:
             id (UUID):

@@ -82,10 +82,10 @@ def sync_detailed(
     what it has cost, what has already been paid, and the next threshold at which a charge is raised.
     Requires `sites.view`.
 
-    Overage is charged **automatically at each threshold** rather than as one bill at the end of the
-    month, so this is the screen that answers "why was my card charged". `charges` lists every threshold
-    already raised for the period with what happened to it, including a decline — a decline is why a
-    machine gets stopped, so it must be visible here rather than only in an email.
+    Traffic is **prepaid**: nothing beyond the allowance is charged to a card automatically.
+    `metering_active` says whether the meter runs now; at 100 % of the allowance a metered machine is
+    powered off until a traffic pack is added or the allowance resets. `charges` lists any legacy
+    threshold charge already raised for the period with what happened to it.
 
     `period` is the **provider's** metering month (`YYYY-MM`, UTC), not the subscription's billing
     period. The provider resets the counter it meters on at their month boundary, and the two disagree
@@ -97,7 +97,7 @@ def sync_detailed(
     must render that difference for the same reason it must not render an unknown usage gauge as `0%`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -130,10 +130,10 @@ def sync(
     what it has cost, what has already been paid, and the next threshold at which a charge is raised.
     Requires `sites.view`.
 
-    Overage is charged **automatically at each threshold** rather than as one bill at the end of the
-    month, so this is the screen that answers "why was my card charged". `charges` lists every threshold
-    already raised for the period with what happened to it, including a decline — a decline is why a
-    machine gets stopped, so it must be visible here rather than only in an email.
+    Traffic is **prepaid**: nothing beyond the allowance is charged to a card automatically.
+    `metering_active` says whether the meter runs now; at 100 % of the allowance a metered machine is
+    powered off until a traffic pack is added or the allowance resets. `charges` lists any legacy
+    threshold charge already raised for the period with what happened to it.
 
     `period` is the **provider's** metering month (`YYYY-MM`, UTC), not the subscription's billing
     period. The provider resets the counter it meters on at their month boundary, and the two disagree
@@ -145,7 +145,7 @@ def sync(
     must render that difference for the same reason it must not render an unknown usage gauge as `0%`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -173,10 +173,10 @@ async def asyncio_detailed(
     what it has cost, what has already been paid, and the next threshold at which a charge is raised.
     Requires `sites.view`.
 
-    Overage is charged **automatically at each threshold** rather than as one bill at the end of the
-    month, so this is the screen that answers "why was my card charged". `charges` lists every threshold
-    already raised for the period with what happened to it, including a decline — a decline is why a
-    machine gets stopped, so it must be visible here rather than only in an email.
+    Traffic is **prepaid**: nothing beyond the allowance is charged to a card automatically.
+    `metering_active` says whether the meter runs now; at 100 % of the allowance a metered machine is
+    powered off until a traffic pack is added or the allowance resets. `charges` lists any legacy
+    threshold charge already raised for the period with what happened to it.
 
     `period` is the **provider's** metering month (`YYYY-MM`, UTC), not the subscription's billing
     period. The provider resets the counter it meters on at their month boundary, and the two disagree
@@ -188,7 +188,7 @@ async def asyncio_detailed(
     must render that difference for the same reason it must not render an unknown usage gauge as `0%`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -219,10 +219,10 @@ async def asyncio(
     what it has cost, what has already been paid, and the next threshold at which a charge is raised.
     Requires `sites.view`.
 
-    Overage is charged **automatically at each threshold** rather than as one bill at the end of the
-    month, so this is the screen that answers "why was my card charged". `charges` lists every threshold
-    already raised for the period with what happened to it, including a decline — a decline is why a
-    machine gets stopped, so it must be visible here rather than only in an email.
+    Traffic is **prepaid**: nothing beyond the allowance is charged to a card automatically.
+    `metering_active` says whether the meter runs now; at 100 % of the allowance a metered machine is
+    powered off until a traffic pack is added or the allowance resets. `charges` lists any legacy
+    threshold charge already raised for the period with what happened to it.
 
     `period` is the **provider's** metering month (`YYYY-MM`, UTC), not the subscription's billing
     period. The provider resets the counter it meters on at their month boundary, and the two disagree
@@ -234,7 +234,7 @@ async def asyncio(
     must render that difference for the same reason it must not render an unknown usage gauge as `0%`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

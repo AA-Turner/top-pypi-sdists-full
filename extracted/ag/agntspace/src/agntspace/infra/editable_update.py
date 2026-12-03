@@ -407,7 +407,9 @@ def update_editable_checkout(start: Path, *, timeout: int = 60) -> UpdateResult:
     if restore_error:
         return UpdateResult(False, restore_error, root)
     branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], root, timeout)
-    name = (branch.stdout or "").strip() or "a detached commit"
+    raw_name = (branch.stdout or "").strip()
+    detached = raw_name in {"", "HEAD"}
+    name = "a detached commit" if detached else raw_name
     if real:
         listed = ", ".join(real[:8])
         return UpdateResult(
@@ -416,9 +418,34 @@ def update_editable_checkout(start: Path, *, timeout: int = 60) -> UpdateResult:
             "Update from main needs a clean checkout.",
             root,
         )
+    if detached:
+        # A served linked worktree (``.worktrees/served-main``) sits on a
+        # detached commit because ``main`` is checked out in the primary
+        # checkout, and git refuses to check out one branch in two
+        # worktrees. Move the detached HEAD itself, and only forward: a
+        # commit that origin/main lacks would become unreachable.
+        contained = _run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], root, timeout)
+        if contained.returncode != 0:
+            return UpdateResult(
+                False,
+                "This folder is on a detached commit that is not on origin/main. "
+                "Update from main would leave that commit behind.",
+                root,
+            )
+        moved = _run(["git", "checkout", "--detach", "origin/main"], root, timeout)
+        if moved.returncode != 0:
+            return UpdateResult(False, failure_text(moved), root)
+        return UpdateResult(True, "", root)
     if name != "main":
         switched = _run(["git", "checkout", "main"], root, timeout)
         if switched.returncode != 0:
+            has_main = _run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/main"], root, timeout)
+            if has_main.returncode == 0:
+                # main exists and still could not be checked out (for
+                # example it is in use by another worktree). That is the
+                # reason to show; creating main again can only fail with
+                # "a branch named 'main' already exists".
+                return UpdateResult(False, failure_text(switched), root)
             switched = _run(["git", "checkout", "-b", "main", "origin/main"], root, timeout)
             if switched.returncode != 0:
                 return UpdateResult(False, failure_text(switched), root)

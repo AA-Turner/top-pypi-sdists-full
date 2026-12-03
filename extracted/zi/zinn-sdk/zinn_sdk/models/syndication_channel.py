@@ -18,7 +18,7 @@ T = TypeVar("T", bound="SyndicationChannel")
 
 @_attrs_define
 class SyndicationChannel:
-    """One channel the platform can post to (docs/201 §1).
+    """One channel the platform can post to.
 
     Attributes:
         key (str):  Example: bluesky.

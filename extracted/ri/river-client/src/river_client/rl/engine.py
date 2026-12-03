@@ -7,6 +7,7 @@ import copy
 import hashlib
 import heapq
 import inspect
+import logging
 import math
 import time
 import uuid
@@ -14,7 +15,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 
 import numpy as np
@@ -22,12 +23,26 @@ import numpy as np
 from river_client.client import (
     _IMAGE_PAD_TOKEN_CANDIDATES,
     _image_placeholder_token_id,
+    _model_features,
+    _model_input_lists,
+    _sampling_transport,
     _submit_sampling_batch_async,
 )
+from river_client._subscription import default_shards
 from river_client.images import ImageHandle
 from river_client.renderers import Renderer
-from river_client.sampling import MAX_SAMPLING_BATCH, SamplingResultCollector
+from river_client.sampling import (
+    MAX_SAMPLING_BATCH,
+    SamplingResultCollector,
+    result_transport,
+)
+from river_client.types import (
+    _ROUTING_CHUNKS_FEATURE,
+    RiverError,
+    _RoutingChunksUnsupported,
+)
 
+from .checkpoint import _capturing_group
 from .config import Budget, GroupCompletion, KVCache, Schedule, _integer
 from .env import (
     Env,
@@ -46,7 +61,20 @@ from .env import (
 from .progress import Activities
 from .requirements import _validate_top_logprobs
 from .rendering import continuation_chunks, prompt_chunks, sample_stop
-from .trajectory import Span, Trajectory, decode_state, encode_state
+from .trajectory import (
+    _FrozenDict,
+    Span,
+    Trajectory,
+    decode_state,
+    encode_state,
+    ensure_loaded,
+    load_spans,
+    has_generated,
+    recover_routing_from_load,
+    unloaded,
+)
+from . import _rust
+from .blobs import UnloadedMessage, readable_messages, release_written
 
 
 async def call(function, *args, **kwargs):
@@ -184,9 +212,11 @@ class _Prompt:
     """The current run's model input, kept between a rollout's turns.
 
     A turn adds a span or two to a context that is tens of thousands of tokens
-    long, so the chunks already materialized from the trajectory's arrays are
-    reused and only the new spans are read. The spans covered are remembered by
-    identity: a run change or replaced spans start over.
+    long, so the chunks already read from the trajectory are reused and only
+    the new spans are read. Text chunks hold the spans' own read-only int32
+    arrays, not lists: a Python int list costs eight times their bytes for
+    every live rollout. The spans covered are remembered by identity: a run
+    change or replaced spans start over.
     """
 
     run: int
@@ -202,7 +232,7 @@ class _Prompt:
         ):
             self.run, self.spans, self.chunks = traj.run, [], []
         for span in spans[len(self.spans) :]:
-            self.chunks.extend(span.chunks)
+            self.chunks.extend(span._chunk_arrays())
             self.spans.append(span)
         return list(self.chunks)
 
@@ -217,7 +247,8 @@ class _History:
     costs its new messages rather than the whole conversation, and the
     comparison runs in C, meeting the same string objects on both sides. The
     messages copied are remembered by identity: a run change or a replaced
-    message starts over.
+    message starts over. A written message is immutable (``WrittenMessage``),
+    so it is kept as it is, not copied: a rollout's history is held once.
     """
 
     run: int
@@ -234,7 +265,12 @@ class _History:
             self.run, self.sources, self.copies = traj.run, [], []
         added = messages[len(self.sources) :]
         self.sources.extend(added)
-        self.copies.extend(copy.deepcopy(added))
+        self.copies.extend(
+            message
+            if isinstance(message, (_FrozenDict, UnloadedMessage))
+            else copy.deepcopy(message)
+            for message in added
+        )
         return self.copies
 
 
@@ -268,6 +304,13 @@ class _Request:
     images: bool
     priority: float
     queued_at: float = field(default_factory=time.monotonic)
+    # Sample this request with exactly this policy, in any sampling policy:
+    # a request that must match an earlier span's weights (an extra sample
+    # for a datum already sampled), not a turn.
+    pin: str | None = None
+    # ``routing_start`` of the request when the engine stores routing in
+    # chunks (``Trajectory.routing_start``); None captures the whole sequence.
+    routing_start: int | str | None = None
 
     @property
     def pinned_policy_id(self):
@@ -323,6 +366,73 @@ _DEFAULT_SCHEDULE = Schedule()
 _DEFAULT_KV_CACHE = KVCache()
 
 
+def _group_seed(seed, index):
+    """Base sampling seed of the group submitted ``index``-th."""
+    return (seed + index * 1000003) % (2**31)
+
+
+def _submission_id(engine, group_size, completion, id):
+    """Validate a group submission and return its id."""
+    _integer(group_size, "group_size", 1)
+    if completion.min_members > group_size:
+        raise ValueError("group_size must be positive and at least min_members")
+    if completion.on_stragglers == "discard" and completion.mode == "deadline":
+        warnings.warn(
+            "discarding deadline stragglers biases training toward faster trajectories",
+            stacklevel=3,
+        )
+    group_id = id or f"{engine._counter}:{uuid.uuid4().hex}"
+    if group_id in engine._groups:
+        raise ValueError("duplicate rollout group id")
+    return group_id
+
+
+def _engine(engine):
+    if not isinstance(engine, RolloutEngine):
+        raise TypeError("the engine factory must return a RolloutEngine")
+    return engine
+
+
+def _token_list(tokens):
+    return tokens.tolist() if isinstance(tokens, np.ndarray) else list(tokens)
+
+
+def _accepts(function, keyword):
+    """Whether ``function`` takes ``keyword`` as a keyword argument."""
+    try:
+        parameters = inspect.signature(function).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is p.VAR_KEYWORD
+        or (p.name == keyword and p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD))
+        for p in parameters
+    )
+
+
+def _is_concatenation(ids, chunks):
+    """Whether ``ids`` equals the chunks' tokens joined, compared slice by slice."""
+    offset = 0
+    for chunk in chunks:
+        tokens = chunk["tokens"]
+        end = offset + len(tokens)
+        if _token_list(ids[offset:end]) != _token_list(tokens):
+            return False
+        offset = end
+    return len(ids) == offset
+
+
+def _stamp(sample, offset):
+    """The policy step a trainer stamps on ``sample``'s span: the step of
+    the policy that produced it plus the trainer's model-minus-policy step
+    offset (``AsyncTrainer._apply_policy_provenance``); None, for the
+    sampler's model step, without a policy version or an offset."""
+    version = sample.policy_version
+    if version is None or offset is None:
+        return None
+    return version.step + offset
+
+
 class RolloutEngine:
     """Generate multi-turn trajectories from an environment and sampling model.
 
@@ -330,6 +440,15 @@ class RolloutEngine:
     continuity. Use it directly for custom algorithms or pass it to
     ``AsyncTrainer`` for managed training.
     """
+
+    # Set by a trainer that keeps span arrays on disk: writes each sampled
+    # span's arrays as it arrives (checkpoint._Arrivals).
+    _arrivals = None
+    # In a rollout worker, the last messages of a running rollout kept in
+    # memory; older written ones are held as references and read when used
+    # (each read is a synchronous read of the worker's own file, so an env
+    # that reads long histories pays per turn for them).
+    messages_kept = 2
 
     def __init__(
         self,
@@ -349,6 +468,8 @@ class RolloutEngine:
         environment_timeout: float | None = None,
         return_expert_routing: bool = False,
         top_logprobs: int | None = None,
+        core: str = "python",
+        routing_chunks: bool | None = None,
     ):
         """Configure rollout generation.
 
@@ -377,7 +498,26 @@ class RolloutEngine:
             return_expert_routing: Request expert routing for supported models.
             top_logprobs: Number of top-K alternatives per sampled token. Configured
                 losses request this automatically when needed.
+            core: ``"python"`` (the default) or ``"rust"``, which runs sampling
+                admission, batching, submission and result delivery in
+                river-client's native extension. Rollouts, samples and checkpoints are
+                the same with either. ``"rust"`` does not support image
+                prompts, ``Session(before_poll=...)`` or gRPC compression yet,
+                and raises when it meets them.
+            routing_chunks: How ``return_expert_routing`` stores routing.
+                In chunks, each request stores only the rows of positions no
+                earlier request of its trajectory stored, and a training
+                datum replays the routing that sampled each token. ``None``
+                (the default) uses chunks when the model lists the
+                ``routing_chunks_v1`` feature and whole-sequence captures
+                otherwise. ``False`` always captures the whole sequence.
+                ``True`` requires the feature and raises without it.
         """
+        if core not in ("python", "rust"):
+            raise ValueError('core must be "python" or "rust"')
+        # Imported now, so a missing or mismatched extension fails here.
+        self._core_module = _rust.load_core() if core == "rust" else None
+        self.core = core
         if not inspect.iscoroutinefunction(getattr(model, "sample", None)) and not any(
             callable(getattr(model, name, None))
             for name in ("submit_sample", "submit_sampling_batch")
@@ -421,6 +561,9 @@ class RolloutEngine:
                 "live publication cannot hold an old sampling policy"
             )
         self.sampling_policy = sampling_policy
+        # The trainer's model step minus its committed policy's step (set by
+        # AsyncTrainer); None stamps a sample with the sampler's model step.
+        self.policy_step_offset = None
         self._latest_snapshot_sampling = (
             sampling_policy == "segment"
             and getattr(model, "checkpoint", None) is None
@@ -455,6 +598,14 @@ class RolloutEngine:
         if type(return_expert_routing) is not bool:
             raise TypeError("return_expert_routing must be a boolean")
         self.return_expert_routing = return_expert_routing
+        if routing_chunks is not None and type(routing_chunks) is not bool:
+            raise TypeError("routing_chunks must be a boolean or None")
+        if routing_chunks and not return_expert_routing:
+            raise ValueError("routing_chunks=True requires return_expert_routing=True")
+        self.routing_chunks = routing_chunks
+        # Whether requests store routing in chunks; decided with the server
+        # when the engine starts (``_negotiate``).
+        self._chunked_routing = False
         if top_logprobs is not None:
             _validate_top_logprobs(top_logprobs)
         self.top_logprobs = top_logprobs
@@ -489,24 +640,13 @@ class RolloutEngine:
             "trajectories_dropped_on_resume": 0,
         }
 
+    def _policy_step(self, sample):
+        return _stamp(sample, self.policy_step_offset)
+
     async def __aenter__(self):
         if self._dispatcher is not None:
             raise RuntimeError("engine is already running")
-        read = getattr(self.model, "get_server_capabilities", None)
-        self.server_capabilities = await call(read) if read is not None else None
-        if self.server_capabilities is not None:
-            self.server_capabilities.require("sampling_batch_v1")
-            if self.sampling_policy == "trajectory":
-                self.server_capabilities.require(
-                    "policy_versions_v1", "sampling_policy_pinning_v1"
-                )
-            if self._latest_snapshot_sampling:
-                self.server_capabilities.require("sampling_latest_snapshot_v1")
-            if self._retained_kv:
-                self.server_capabilities.require("policy_versions_v1")
-                self.server_capabilities.require_model(
-                    self.model.base_model, "retained_kv_v1", "bounded_kv_v1"
-                )
+        await self._negotiate()
         self._ready, self._completed = asyncio.PriorityQueue(), asyncio.Queue()
         self._ready_counter = 0
         self._slots = _PrioritySlots(self.schedule.concurrency)
@@ -517,11 +657,6 @@ class RolloutEngine:
         )
         self._independent_samples = callable(
             getattr(self.model, "submit_sampling_batch", None)
-        )
-        self._collector = SamplingResultCollector(
-            executor=self._pool,
-            max_poll_rpcs=self.schedule.poll_rpc_limit,
-            stream_window_bytes=self.schedule.stream_window_bytes,
         )
         self._sampling = {
             "requests": 0,
@@ -539,11 +674,96 @@ class RolloutEngine:
             "peak_inflight_prompts": 0,
             "peak_batch_bytes_estimate": 0,
         }
+        self._collector = None
+        if self._core_module is not None:
+            try:
+                self._ready = _rust.RustSampling(self, self._core_module)
+            except BaseException:
+                self._pool.shutdown(wait=False)
+                raise
+            if self._ready.native:
+                self._start_dispatch()
+                return self
+        # The sampler's client sets the transport; deprecated Schedule fields
+        # still override it. Unset, stream count follows outstanding prompts.
+        transport = replace(
+            _sampling_transport(getattr(self.model, "submit_sampling_batch", None)),
+            **self.schedule._transport_overrides,
+        )
+        mode = result_transport()
+        streams = default_shards(self.schedule.sample_request_limit)
+        self._collector = SamplingResultCollector(
+            executor=self._pool,
+            options=replace(
+                transport,
+                max_poll_rpcs=transport.poll_rpc_limit(
+                    self.schedule.sample_request_limit
+                ),
+                result_credit_bytes=self._result_credit_bytes(
+                    transport.result_credit_bytes, mode, streams
+                ),
+            ),
+            transport=mode,
+            subscription_streams=streams,
+        )
+        self._start_dispatch()
+        return self
+
+    def _start_dispatch(self):
         self._activities = Activities()
         self._stopped_at = None
         self._started_at = time.monotonic()
-        self._dispatcher = asyncio.create_task(self._dispatch())
-        return self
+        self._dispatcher = asyncio.create_task(
+            self._dispatch() if self._core_module is None else self._ready.run()
+        )
+
+    async def _negotiate(self):
+        """Read the sampler's server capabilities and require what sampling uses."""
+        read = getattr(self.model, "get_server_capabilities", None)
+        self.server_capabilities = await call(read) if read is not None else None
+        if self.server_capabilities is not None:
+            self.server_capabilities.require("sampling_batch_v1")
+            if self.sampling_policy == "trajectory":
+                self.server_capabilities.require(
+                    "policy_versions_v1", "sampling_policy_pinning_v1"
+                )
+            if self._latest_snapshot_sampling:
+                self.server_capabilities.require("sampling_latest_snapshot_v1")
+            if self._retained_kv:
+                self.server_capabilities.require("policy_versions_v1")
+                self.server_capabilities.require_model(
+                    self.model.base_model, "retained_kv_v1", "bounded_kv_v1"
+                )
+        self._chunked_routing = self._negotiate_routing_chunks()
+
+    def _negotiate_routing_chunks(self):
+        """Whether this run stores routing in chunks (``routing_chunks``)."""
+        if not self.return_expert_routing or self.routing_chunks is False:
+            return False
+        listed = self.server_capabilities is not None and (
+            _ROUTING_CHUNKS_FEATURE
+            in _model_features(self.server_capabilities, self.model.base_model)
+        )
+        # A sampler that wraps River's own must pass the argument through.
+        method = getattr(self.model, "submit_sampling_batch", None)
+        if not callable(method):
+            method = getattr(self.model, "sample", None)
+            if not inspect.iscoroutinefunction(method):
+                method = self.model.submit_sample
+        accepted = _accepts(method, "routing_start")
+        if self.routing_chunks and not listed:
+            raise RiverError(
+                f"routing_chunks=True, but model {self.model.base_model!r} does "
+                f"not list the {_ROUTING_CHUNKS_FEATURE} feature on this "
+                "endpoint. Use routing_chunks=None to capture whole sequences "
+                "there, or an endpoint that stores routing chunks."
+            )
+        if self.routing_chunks and not accepted:
+            raise TypeError(
+                "routing_chunks=True, but the sampler's sampling methods do "
+                "not accept routing_start"
+            )
+        return listed and accepted
 
     async def __aexit__(self, exc_type, exc, tb):
         tasks = [g.task for g in self._groups.values() if g.task is not None]
@@ -552,7 +772,10 @@ class RolloutEngine:
             task.cancel()
         try:
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self._collector.aclose()
+            if self._core_module is not None:
+                await self._ready.aclose()
+            if self._collector is not None:
+                await self._collector.aclose()
         finally:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._dispatcher = None
@@ -589,32 +812,96 @@ class RolloutEngine:
         """
         if self._dispatcher is None:
             raise RuntimeError("use 'async with engine' before submit")
-        _integer(group_size, "group_size", 1)
-        if completion.min_members > group_size:
-            raise ValueError("group_size must be positive and at least min_members")
-        if completion.on_stragglers == "discard" and completion.mode == "deadline":
-            warnings.warn(
-                "discarding deadline stragglers biases training toward faster trajectories",
-                stacklevel=2,
-            )
-        group_id = id or f"{self._counter}:{uuid.uuid4().hex}"
-        if group_id in self._groups:
-            raise ValueError("duplicate rollout group id")
-        # No shared seed within a group; segment seeds also advance on resume.
-        base = (self.seed + self._counter * 1000003) % (2**31)
-        admission_order = self._counter
+        group_id = _submission_id(self, group_size, completion, id)
+        index = self._counter
         self._counter += 1
-        group = _Group(
-            group_id,
+        self._start_group(
             copy.deepcopy(row),
+            group_size=group_size,
+            completion=completion,
+            id=group_id,
+            priority=priority,
+            index=index,
+            admission_order=index,
+        )
+        return group_id
+
+    def _start_group(
+        self, row, *, group_size, completion, id, priority, index, admission_order
+    ):
+        """Run a group whose seeds derive from its submission ``index``."""
+        # No shared seed within a group; segment seeds also advance on resume.
+        base = _group_seed(self.seed, index)
+        group = _Group(
+            id,
+            row,
             [_Member((base + i) % (2**31)) for i in range(group_size)],
             completion,
             priority=priority,
             admission_order=admission_order,
         )
-        self._groups[group_id] = group
+        self._groups[id] = group
         group.task = asyncio.create_task(self._run_group(group))
-        return group_id
+
+    @classmethod
+    def spawn(
+        cls,
+        factory,
+        *,
+        model,
+        args=(),
+        workers: int = 1,
+        sampler=None,
+        max_worker_restarts: int = 3,
+        restart_window: float = 1800.0,
+    ):
+        """Build a rollout engine, optionally run by several worker processes.
+
+        ``factory(sampler, *args, worker=...)`` returns a ``RolloutEngine``.
+        With ``workers=1`` it is called once, in this process, with ``model``
+        and ``worker=WorkerInfo(0, 1)``, and its engine is returned unchanged.
+
+        With more workers, each worker process calls it with its own sampler
+        and ``WorkerInfo(index, count)`` and runs whole rollout groups: sampling,
+        tokenization, environment calls and grading. This process keeps
+        admission, training and checkpoints; ``AsyncTrainer`` uses the
+        returned engine as it uses a ``RolloutEngine``. The factory must be
+        importable and ``args`` picklable. It is also called once here with
+        ``worker=None`` to describe the engine, so building one must not start
+        environments or other work. ``concurrency`` and the sampling request
+        limit are divided among the workers.
+
+        Args:
+            factory: Importable callable returning the engine.
+            model: Training model or sampler. A River ``Model`` reaches each
+                worker as a sampling-only handle on the same session; another
+                sampler needs ``sampler``.
+            args: Extra picklable positional arguments for ``factory``.
+            workers: Rollout processes.
+            sampler: Picklable callable returning each worker's sampler, for
+                samplers other than a River ``Model``.
+            max_worker_restarts: Worker crashes tolerated within
+                ``restart_window`` seconds; the next one fails the run. A
+                crashed worker's groups resume from the latest checkpoint
+                snapshot, or rerun from reset.
+            restart_window: Seconds over which crashes are counted.
+        """
+        _integer(workers, "workers", 1)
+        if workers == 1:
+            from .workers import WorkerInfo
+
+            return _engine(factory(model, *args, worker=WorkerInfo(0, 1)))
+        from .workers import ProcessRolloutEngine
+
+        return ProcessRolloutEngine(
+            factory,
+            model=model,
+            args=args,
+            workers=workers,
+            sampler=sampler,
+            max_worker_restarts=max_worker_restarts,
+            restart_window=restart_window,
+        )
 
     def resubmit(self, group_id, row):
         """Start a fresh stage of a consumed, complete group in its original queue position.
@@ -644,6 +931,13 @@ class RolloutEngine:
             raise result
         return result
 
+    def prepare_delivery(self, group: CompletedGroup) -> None:
+        """Called in a rollout worker just before ``group`` is delivered to
+        the trainer, synchronously: what it changes in the group's
+        trajectories (a replaced span, a field) is written with them, and the
+        trainer receives them as references without reading them. Nothing
+        by default."""
+
     def accept(self, result):
         """Mark a delivered result as consumed by the caller."""
         self._outbox.remove(result)
@@ -662,6 +956,8 @@ class RolloutEngine:
         ):
             raise RuntimeError("cannot acknowledge an unfinished group")
         del self._groups[group_id]
+        if self._arrivals is not None:
+            self._arrivals.close_key(group_id)
 
     async def rollout(self, rows, *, group_size: int, completion: GroupCompletion):
         """Yield completed trajectory groups; custom algorithms can own updates."""
@@ -712,12 +1008,77 @@ class RolloutEngine:
         return {
             "running": self._dispatcher is not None,
             "groups": len(self._groups),
+            "finished_groups": len({g.id for g in self._outbox if g.final}),
             "sampling": self.sampling_metrics() if self._started_at else {},
             "environment": self._activities.snapshot(),
         }
 
+    def progress_details(self):
+        """What this engine adds to a process worker's periodic progress
+        report, read in the trainer's process through
+        ``ProcessRolloutEngine.worker_progress_details``; None reports
+        nothing. A subclass may return any picklable value, such as per-group
+        state for a run dashboard."""
+        return None
+
+    def _max_result_bytes(self) -> int:
+        """An upper bound on one sampling result's size for this run.
+
+        A call generates at most ``segment_tokens`` (``max_turn_tokens`` only
+        lowers it); each generated token costs 8 bytes per top-K alternative
+        plus about 24 bytes of scalars and text. A prompt echo costs about
+        2.08 bytes per prompt token, requested only for image prompts.
+        """
+        generated = min(self.budget.segment_tokens, self.budget.max_generated_tokens)
+        width = self.top_logprobs or 0
+        size = generated * (8 * width + 24)
+        if self.budget.max_images != 0:
+            size += math.ceil(self.budget.max_context_tokens * 2.08)
+        return size
+
+    def _result_credit_bytes(self, setting: int, mode: str, streams: int) -> int:
+        """The client's credit setting, raised to the per-subscription floor."""
+        if mode == "poll":
+            return setting
+        largest = self._max_result_bytes()
+        floor = 8 * largest * streams
+        budget = max(setting, floor)
+        log = logging.getLogger("river_client.rl")
+        log.info(
+            "Sampling result credit: %d bytes (setting %d, floor %d = 8 x %d "
+            "largest result x %d subscriptions)",
+            budget,
+            setting,
+            floor,
+            largest,
+            streams,
+        )
+        if floor > setting:
+            warnings.warn(
+                f"TransportOptions.result_credit_bytes={setting} is below eight "
+                f"of the largest result ({largest} bytes) per subscription; "
+                f"using {floor} so large results do not serialize.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        return budget
+
     def sampling_metrics(self):
         """Cumulative sampling counters and current admission pressure."""
+        if self._collector is None:
+            core, ready = self._ready.metrics()
+            # The core counts requests; the engine counts what samples hold.
+            return {
+                **self._sampling,
+                **core,
+                "ready_prompts": ready,
+                "max_sample_requests": self.schedule.sample_request_limit,
+                "max_rpc_workers": self.schedule.max_rpc_workers,
+                "max_batch": self.schedule.max_batch,
+                "max_batch_bytes": self.schedule.max_batch_bytes,
+                "elapsed_seconds": (self._stopped_at or time.monotonic())
+                - self._started_at,
+            }
         return {
             **self._sampling,
             "ready_prompts": self._ready.qsize(),
@@ -727,6 +1088,18 @@ class RolloutEngine:
             "max_batch_bytes": self.schedule.max_batch_bytes,
             "completion_rpcs": self._collector.snapshot_rpcs,
             "polled_handles": self._collector.polled_handles,
+            "pushed_results": self._collector.pushed_results,
+            "pushed_bytes": self._collector.pushed_bytes,
+            "not_pushed_results": self._collector.not_pushed,
+            "duplicate_results": self._collector.duplicate_results,
+            "subscription_streams_opened": self._collector.subscription_streams_opened,
+            "subscription_reconnects": self._collector.subscription_reconnects,
+            "subscription_fallbacks": self._collector.subscription_fallbacks,
+            "submit_attempts": self._collector.submit_attempts,
+            "submit_attempt_timeouts": self._collector.submit_attempt_timeouts,
+            "submit_wait_seconds": self._collector.submit_wait_seconds,
+            "result_credit_bytes": self._collector.credit_budget_bytes,
+            "credit_wait_seconds": self._collector.credit_wait_seconds,
             "elapsed_seconds": (self._stopped_at or time.monotonic())
             - self._started_at,
         }
@@ -772,18 +1145,22 @@ class RolloutEngine:
                 request = item[2]
                 if request.future.cancelled():
                     continue
-                if request.cap == first.cap and (
-                    (
-                        self.sampling_policy == "segment"
-                        and (
-                            not self._retained_kv
-                            or (request.kv_anchor_id, request.previous_policy_id)
-                            == (first.kv_anchor_id, first.previous_policy_id)
+                if (
+                    request.cap == first.cap
+                    and request.pin == first.pin
+                    and (
+                        (
+                            self.sampling_policy == "segment"
+                            and (
+                                not self._retained_kv
+                                or (request.kv_anchor_id, request.previous_policy_id)
+                                == (first.kv_anchor_id, first.previous_policy_id)
+                            )
                         )
-                    )
-                    or (
-                        self.sampling_policy == "trajectory"
-                        and request.pinned_policy_id == first.pinned_policy_id
+                        or (
+                            self.sampling_policy == "trajectory"
+                            and request.pinned_policy_id == first.pinned_policy_id
+                        )
                     )
                 ):
                     request_bytes = request.estimated_bytes
@@ -820,6 +1197,7 @@ class RolloutEngine:
     async def _sample(self, requests):
         started = None
         count = 0
+        retry = False
         try:
             for request in requests:
                 if request.member.cause and not request.future.done():
@@ -863,7 +1241,10 @@ class RolloutEngine:
                 kwargs["return_sampling_log_mass"] = True
             if self.return_expert_routing:
                 kwargs["return_expert_routing"] = True
-            if self._retained_kv:
+            if any(r.routing_start is not None for r in requests):
+                kwargs["routing_start"] = [r.routing_start for r in requests]
+            pinned = requests[0].pin
+            if self._retained_kv and pinned is None:
                 kwargs["retained_kv_groups"] = [
                     r.member.traj._kv_cache_group for r in requests
                 ]
@@ -873,10 +1254,13 @@ class RolloutEngine:
                     "previous_policy_id": requests[0].previous_policy_id or "",
                     "refill_on_limit": self.kv_cache.on_limit == "refill",
                 }
-            if (
+            fixed = getattr(self.model, "checkpoint", None) is not None
+            if pinned is not None and not fixed:
+                kwargs["pinned_policy_id"] = pinned
+            elif (
                 self.sampling_policy == "trajectory"
                 and requests[0].pinned_policy_id
-                and getattr(self.model, "checkpoint", None) is None
+                and not fixed
             ):
                 kwargs["pinned_policy_id"] = requests[0].pinned_policy_id
             elif self._latest_snapshot_sampling:
@@ -884,8 +1268,14 @@ class RolloutEngine:
                 # keep its explicit pin instead of selecting newer weights.
                 kwargs["policy_selection"] = "latest_snapshot"
             if self._independent_samples:
+                # The engine holds every prompt it submits, so River's sampler
+                # need not keep a copy of each for routing samples.
                 pending = await _submit_sampling_batch_async(
-                    self.model.submit_sampling_batch, self._collector, **kwargs
+                    self.model.submit_sampling_batch,
+                    self._collector,
+                    report_submitted_ids=False,
+                    routing_chunks_negotiated=self._chunked_routing,
+                    **kwargs,
                 )
                 self._sampling["submitted_requests"] += 1
                 self._sampling["submit_seconds"] += time.monotonic() - started
@@ -904,6 +1294,8 @@ class RolloutEngine:
                     self._sampling["inflight_prompts"] -= 1
                     del request, completion
                 return
+            # Other samplers receive token lists, as model_input documents.
+            kwargs["model_input"] = _model_input_lists(kwargs["model_input"])
             if inspect.iscoroutinefunction(getattr(self.model, "sample", None)):
                 results = await self.model.sample(**kwargs)
             else:
@@ -926,6 +1318,29 @@ class RolloutEngine:
                     # Stop only this member; the rest of the batch still completes.
                     if not request.future.done():
                         request.future.set_exception(stopped)
+        except _RoutingChunksUnsupported as refused:
+            # A sampler that checks the feature itself refused before it sent
+            # anything: the model stopped listing it, or another API replica
+            # answered. Chunks the engine chose on its own give way to
+            # whole-sequence captures; chunks the caller required do not.
+            if self.routing_chunks:
+                for request in requests:
+                    if request is not None and not request.future.done():
+                        request.future.set_exception(refused)
+            else:
+                if self._chunked_routing:
+                    logging.getLogger("river_client.rl").warning(
+                        "The sampler refused routing chunks (%s); this engine "
+                        "captures whole sequences from here on.",
+                        refused,
+                    )
+                self._chunked_routing = False
+                for request in requests:
+                    if request is not None:
+                        request.routing_start = None
+                self._sampling["requests"] -= 1
+                self._sampling["prompts"] -= count
+                retry = True
         except Exception as exc:
             for request in requests:
                 if request is not None and not request.future.done():
@@ -935,6 +1350,8 @@ class RolloutEngine:
                 self._sampling["request_seconds"] += time.monotonic() - started
                 self._sampling["inflight_requests"] -= 1
                 self._sampling["inflight_prompts"] -= count
+        if retry:
+            await self._sample(requests)
 
     def _accept_sample(self, request, sample):
         if (
@@ -943,13 +1360,15 @@ class RolloutEngine:
             and sample.policy_version is None
         ):
             raise RuntimeError("versioned sampling returned no policy provenance")
-        if self._retained_kv and not sample.retained_kv:
+        # A pinned request is sent without retained KV.
+        retained = self._retained_kv and request.pin is None
+        if retained and not sample.retained_kv:
             raise RuntimeError(
                 "serving engine did not acknowledge retained-KV mode; upgrade the inference workers"
             )
-        if not self._retained_kv and sample.retained_kv:
+        if not retained and sample.retained_kv:
             raise RuntimeError("serving engine used retained KV without opting in")
-        if self._retained_kv:
+        if retained:
             anchor = sample.kv_cache_policy_version
             policy = sample.policy_version
             if anchor is None or policy is None:
@@ -996,7 +1415,15 @@ class RolloutEngine:
             raise ValueError("sampler omitted or misaligned sampling log masses")
         self._sampling["prompt_tokens"] += sample.prompt_tokens
         self._sampling["cached_prompt_tokens"] += sample.cached_prompt_tokens
-        if self.sampling_policy == "trajectory":
+        if (
+            request.pin is not None
+            and getattr(self.model, "checkpoint", None) is None
+            and (
+                sample.policy_version is None or sample.policy_version.id != request.pin
+            )
+        ):
+            raise RuntimeError("sampler did not use the request's pinned policy")
+        if self.sampling_policy == "trajectory" and request.pin is None:
             previous = next(
                 (s for s in request.member.traj.spans if s.kind == "generated"), None
             )
@@ -1026,18 +1453,15 @@ class RolloutEngine:
                     if chunk["type"] == "text"
                     else chunk["expected_tokens"]
                 )
-                if (
-                    chunk["type"] == "text"
-                    and sample.prompt_token_ids[offset : offset + length]
-                    != chunk["tokens"]
-                ):
+                if chunk["type"] == "text" and _token_list(
+                    sample.prompt_token_ids[offset : offset + length]
+                ) != _token_list(chunk["tokens"]):
                     raise ValueError("image expansion shifted the echoed text tokens")
                 offset += length
-        elif sample.prompt_token_ids is not None:
-            if sample.prompt_token_ids != [
-                t for c in request.prompt for t in c["tokens"]
-            ]:
-                raise ValueError("sampler echoed a different token prefix")
+        elif sample.prompt_token_ids is not None and not _is_concatenation(
+            sample.prompt_token_ids, request.prompt
+        ):
+            raise ValueError("sampler echoed a different token prefix")
         if (
             self._image_placeholder_id is not None
             and self._image_placeholder_id in sample.tokens
@@ -1211,6 +1635,15 @@ class RolloutEngine:
             member.started = started
             member.env = self._env_instance()
             try:
+                if member.traj is not None and unloaded(member.traj) is not None:
+                    # A restored rollout reads its records off the event loop:
+                    # in a rollout worker its spans only, its messages read
+                    # when used (release_written).
+                    if self._arrivals is not None:
+                        await asyncio.to_thread(load_spans, [member.traj])
+                        readable_messages(member.traj.messages)
+                    else:
+                        await asyncio.to_thread(ensure_loaded, member.traj)
                 if member.traj is None:
                     messages = await self._environment_call(
                         member.env.reset(group.row), operation="reset"
@@ -1302,6 +1735,9 @@ class RolloutEngine:
                             traj.context_tokens,
                             any(c["type"] == "image" for c in prompt),
                             priority,
+                            routing_start=(
+                                traj.routing_start() if self._chunked_routing else None
+                            ),
                         )
                         self._ready_counter += 1
                         await self._ready.put(
@@ -1310,6 +1746,7 @@ class RolloutEngine:
 
                         try:
                             sample = await future
+                            routing_start = request.routing_start
                             del future, request
                         except _RolloutStopped:
                             await self._finish(member, group.row, member.cause)
@@ -1318,7 +1755,22 @@ class RolloutEngine:
                             if not sample.tokens:
                                 await self._finish(member, group.row, "empty_sample")
                                 break
-                            traj.append_span(sample)
+                            traj.append_span(
+                                sample,
+                                policy_step=self._policy_step(sample),
+                                routing_start=routing_start,
+                            )
+                            if self._arrivals is not None:
+                                self._arrivals.write_new(
+                                    traj._spans, group.id, traj.messages
+                                )
+                                # Written: what is not needed for the next
+                                # turn leaves memory.
+                                release_written(
+                                    traj.messages,
+                                    self.messages_kept,
+                                    member.history,
+                                )
                             traj.sample_index += 1
                             traj.pending_tokens.extend(sample.tokens)
                             stop_reason = sample.stop_reason
@@ -1532,6 +1984,8 @@ class RolloutEngine:
             finally:
                 # Finished and dropped rollouts wait for their group with the
                 # trajectory alone.
+                if self._core_module is not None and self._ready is not None:
+                    self._ready.forget(member)
                 member.prompt = member.history = None
                 if member.traj is not None:
                     member.traj.elapsed += time.monotonic() - started
@@ -1591,6 +2045,8 @@ class RolloutEngine:
                                     else "group_deadline"
                                 )
                                 member.stop.set()
+                                if self._core_module is not None:
+                                    self._ready.stop(member)
                     if policy.on_stragglers in {"carry_over", "discard"} and done:
                         group.emitted.update(done)
                         self._emit(
@@ -1611,6 +2067,9 @@ class RolloutEngine:
                         and m.traj.truncated != "group_discard"
                     ]
                     group.finished = True
+                    if self._arrivals is not None:
+                        # Its rollouts sample no more: the file is complete.
+                        self._arrivals.close_key(group.id)
                     self._emit(
                         CompletedGroup(
                             group.id, group.row, remaining, True, group.closed, elapsed
@@ -1638,54 +2097,13 @@ class RolloutEngine:
         restore regenerates it.
         """
         trajectory_state = trajectory_capture.get()
+        if self._arrivals is not None:
+            # Files of groups this engine no longer runs are complete.
+            self._arrivals.retain(self._groups)
         groups = []
         for group in list(self._groups.values()):
-            members = []
-            for member in group.members:
-                recoverable, env_state, omitted = True, None, None
-                if member.restore_pending:
-                    # Still waiting for a slot or inside Env.restore: the new
-                    # environment holds nothing to snapshot yet, so keep the
-                    # state this rollout was loaded with.
-                    env_state = member.recovery_state
-                    trajectory = trajectory_state(member.traj)
-                elif member.traj is not None and not member.traj.done:
-                    contract = member.env.recovery if member.env else "drop"
-                    recoverable = contract == "stateless" or (
-                        contract == "snapshot"
-                        and not member.lock.locked()
-                        and member.traj.phase == "sample"
-                    )
-                    if recoverable and contract == "snapshot":
-                        async with member.lock:
-                            env_state = await member.env.snapshot(member.traj)
-                            trajectory = trajectory_state(member.traj)
-                    elif recoverable:
-                        trajectory = trajectory_state(member.traj)
-                    else:
-                        trajectory, omitted = None, member.traj.id
-                        spill = trajectory_spill.get()
-                        if spill is not None:
-                            # Its arrays may still leave memory.
-                            spill(member.traj)
-                else:
-                    trajectory = (
-                        None if member.traj is None else trajectory_state(member.traj)
-                    )
-                if trajectory is not None and member.started is not None:
-                    trajectory["elapsed"] += time.monotonic() - member.started
-                members.append(
-                    {
-                        "seed": member.seed,
-                        "traj": trajectory,
-                        "recoverable": recoverable,
-                        "env_state": encode_state(env_state),
-                        "cause": member.cause,
-                        # Without content, the ID still matches a result the
-                        # outbox captured after this member finished.
-                        **({"omitted": omitted} if omitted else {}),
-                    }
-                )
+            with _capturing_group(group.id):
+                members = await self._member_states(group, trajectory_state)
             # Re-emit completed groups on restore. The trainer separately records
             # consumed portions, so they are never used twice.
             groups.append(
@@ -1715,8 +2133,63 @@ class RolloutEngine:
             "outbox": [group_state(g, trajectory_state) for g in self._outbox],
         }
 
+    async def _member_states(self, group, trajectory_state):
+        """Each member's saved state, trajectory captured (see state_dict)."""
+        members = []
+        for member in group.members:
+            recoverable, env_state, omitted = True, None, None
+            if member.restore_pending:
+                # Still waiting for a slot or inside Env.restore: the new
+                # environment holds nothing to snapshot yet, so keep the
+                # state this rollout was loaded with.
+                env_state = member.recovery_state
+                trajectory = trajectory_state(member.traj)
+            elif member.traj is not None and not member.traj.done:
+                contract = member.env.recovery if member.env else "drop"
+                recoverable = contract == "stateless" or (
+                    contract == "snapshot"
+                    and not member.lock.locked()
+                    and member.traj.phase == "sample"
+                )
+                if recoverable and contract == "snapshot":
+                    async with member.lock:
+                        env_state = await member.env.snapshot(member.traj)
+                        trajectory = trajectory_state(member.traj)
+                elif recoverable:
+                    trajectory = trajectory_state(member.traj)
+                else:
+                    trajectory, omitted = None, member.traj.id
+                    spill = trajectory_spill.get()
+                    if spill is not None:
+                        # Its arrays may still leave memory.
+                        spill(member.traj)
+            else:
+                trajectory = (
+                    None if member.traj is None else trajectory_state(member.traj)
+                )
+            if trajectory is not None and member.started is not None:
+                trajectory["elapsed"] += time.monotonic() - member.started
+            members.append(
+                {
+                    "seed": member.seed,
+                    "traj": trajectory,
+                    "recoverable": recoverable,
+                    "env_state": encode_state(env_state),
+                    "cause": member.cause,
+                    # Without content, the ID still matches a result the
+                    # outbox captured after this member finished.
+                    **({"omitted": omitted} if omitted else {}),
+                }
+            )
+        return members
+
     def load_state_dict(
-        self, state, *, restart_pinned_trajectories=False, trajectories=None
+        self,
+        state,
+        *,
+        restart_pinned_trajectories=False,
+        trajectories=None,
+        rerun_priority=None,
     ):
         """Restore saved rollout state into a fresh engine before starting it.
 
@@ -1725,6 +2198,12 @@ class RolloutEngine:
         Completed trajectories and standalone engine recovery are unchanged.
         ``trajectories`` maps IDs to completed trajectories the caller already
         restored, such as its pending results, so both share one object.
+
+        Returns the IDs of unfinished groups that kept no generated tokens:
+        every member either reruns from reset or has not sampled yet, so all
+        of the group's samples come from policies current after this restore.
+        ``rerun_priority``, when given, raises those groups' scheduling
+        priority to it; a group that kept older samples keeps its priority.
         """
         trajectories = {} if trajectories is None else trajectories
         if state["version"] != 1 or self._groups:
@@ -1741,7 +2220,39 @@ class RolloutEngine:
         returned = {
             traj.id: traj for result in self._outbox for traj in result.trajectories
         }
-        for admission_order, saved in enumerate(state["groups"]):
+        groups, rerun = self._restore_groups(
+            state["groups"],
+            completed_ids=completed_ids,
+            returned=returned,
+            restart_pinned_trajectories=restart_pinned_trajectories,
+            trajectories=trajectories,
+            rerun_priority=rerun_priority,
+        )
+        for group in groups:
+            self._groups[group.id] = group
+        self._start_restored(self._groups.values())
+        return rerun
+
+    def _restore_groups(
+        self,
+        saved_groups,
+        *,
+        completed_ids=frozenset(),
+        returned=None,
+        restart_pinned_trajectories=False,
+        trajectories=None,
+        rerun_priority=None,
+    ):
+        """Rebuild saved groups and decide which members resume.
+
+        Returns the groups, not yet started, and the IDs of unfinished groups
+        that kept no generated tokens. Saved members may hold restored
+        ``Trajectory`` objects in place of their state.
+        """
+        returned = {} if returned is None else returned
+        trajectories = {} if trajectories is None else trajectories
+        groups, rerun = [], set()
+        for admission_order, saved in enumerate(saved_groups):
             # Outbox serialization happens after awaited environment snapshots.
             # A final result can therefore be newer than the saved members. It
             # authoritatively completes even discarded/already-emitted members
@@ -1810,12 +2321,22 @@ class RolloutEngine:
                 closed=saved["closed"],
                 finished=finished,
             )
-            self._groups[group.id] = group
+            # A dropped member does not train, but it still returns with its
+            # group and its samples are validated against the reservation.
+            if not finished and not any(
+                member.traj is not None and has_generated(member.traj)
+                for member in members
+            ):
+                rerun.add(group.id)
+                if rerun_priority is not None:
+                    group.priority = max(group.priority, rerun_priority)
+            groups.append(group)
+        return groups, rerun
+
+    def _start_restored(self, groups):
         # Register older reservations first, before any initially free slots
         # can be granted. Dictionary order changes when a stage is resubmitted.
-        for group in sorted(
-            self._groups.values(), key=lambda g: (g.priority, g.admission_order)
-        ):
+        for group in sorted(groups, key=lambda g: (g.priority, g.admission_order)):
             # Keep completed metadata for acknowledgement or stage replacement,
             # but the saved outbox already contains its result: do not emit twice.
             if not group.finished:
@@ -1827,13 +2348,18 @@ class RolloutEngine:
 trajectory_capture = ContextVar("trajectory_capture", default=Trajectory.state_dict)
 # Called with each unfinished trajectory a checkpoint omits.
 trajectory_spill = ContextVar("trajectory_spill", default=None)
+# The run directory of a checkpoint that moves span arrays out of memory, while
+# it captures state; rollout worker processes then move theirs too.
+spill_directory = ContextVar("spill_directory", default=None)
 
 
 def group_state(group, trajectory_state=Trajectory.state_dict):
+    with _capturing_group(group.id):
+        trajectories = [trajectory_state(t) for t in group.trajectories]
     return {
         "id": group.id,
         "row": encode_state(group.row),
-        "trajectories": [trajectory_state(t) for t in group.trajectories],
+        "trajectories": trajectories,
         "final": group.final,
         "closed_by_deadline": group.closed_by_deadline,
         "wait_seconds": group.wait_seconds,
@@ -1844,13 +2370,18 @@ def _trajectory_from_state(state):
     trajectory = Trajectory.from_state_dict(state)
     # Only trainer recovery opts into expiry fallback. Public trajectory
     # roundtrips preserve the original data and routing handles unchanged.
-    trajectory._routing_recovery_start = len(trajectory.spans)
+    recover_routing_from_load(trajectory)
     return trajectory
 
 
 def _shared_trajectory(state, restored):
     # Completed trajectories cannot change, so every saved copy of one ID is
-    # the same rollout; unfinished ones restore independently.
+    # the same rollout; unfinished ones restore independently. Rollout workers
+    # receive groups whose trajectories are already restored.
+    if isinstance(state, Trajectory):
+        if not state.done:
+            return state
+        return restored.setdefault(state.id, state)
     if not state.get("done") or state.get("id") is None:
         return _trajectory_from_state(state)
     trajectory = restored.get(state["id"])

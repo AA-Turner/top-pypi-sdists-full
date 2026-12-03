@@ -171,7 +171,7 @@ from .type_defs import (
     ListPoliciesRequestPaginateTypeDef,
     ListPoliciesResponseTypeDef,
     ListPolicyEnginesRequestPaginateTypeDef,
-    ListPolicyEnginesResponseTypeDef,
+    ListPolicyEnginesResponsePaginatorTypeDef,
     ListPolicyEngineSummariesRequestPaginateTypeDef,
     ListPolicyEngineSummariesResponseTypeDef,
     ListPolicyGenerationAssetsRequestPaginateTypeDef,
@@ -927,7 +927,7 @@ class ListPolicyEngineSummariesPaginator(_ListPolicyEngineSummariesPaginatorBase
 
 
 if TYPE_CHECKING:
-    _ListPolicyEnginesPaginatorBase = Paginator[ListPolicyEnginesResponseTypeDef]
+    _ListPolicyEnginesPaginatorBase = Paginator[ListPolicyEnginesResponsePaginatorTypeDef]
 else:
     _ListPolicyEnginesPaginatorBase = Paginator  # type: ignore[assignment]
 
@@ -940,7 +940,7 @@ class ListPolicyEnginesPaginator(_ListPolicyEnginesPaginatorBase):
 
     def paginate(  # type: ignore[override]
         self, **kwargs: Unpack[ListPolicyEnginesRequestPaginateTypeDef]
-    ) -> PageIterator[ListPolicyEnginesResponseTypeDef]:
+    ) -> PageIterator[ListPolicyEnginesResponsePaginatorTypeDef]:
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/paginator/ListPolicyEngines.html#BedrockAgentCoreControl.Paginator.ListPolicyEngines.paginate)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore_control/paginators/#listpolicyenginespaginator)

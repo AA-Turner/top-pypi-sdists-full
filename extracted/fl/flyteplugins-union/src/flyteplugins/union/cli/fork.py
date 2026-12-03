@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import AbstractSet, Any, ClassVar, Dict, List, Optional, Set
 
 import rich_click as click
+from click.core import ParameterSource
 from click.exceptions import NoArgsIsHelpError
 from flyte.cli import _common as common
 from flyte.cli._run import RunArguments, RunTaskCommand, TaskPerFileGroup
@@ -655,6 +656,19 @@ class ForkGroup(common.GroupBase):
         return []  # any run name: there is nothing to list
 
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command:
+        if cmd_name == "sandbox":
+            # `flyte fork sandbox SOURCE NAME` forks a sandbox, not a run: this shadows
+            # only a run named exactly "sandbox" (run names are generated unless --name
+            # set one). The run-forking options before it are not its own.
+            given = [p.opts[0] for p in self.params if ctx.get_parameter_source(p.name) == ParameterSource.COMMANDLINE]
+            if given:
+                raise click.UsageError(
+                    f"{', '.join(given)}: options of forking a run, not of `flyte fork sandbox` (put its own "
+                    f"options after it)."
+                )
+            from flyteplugins.union.cli.sandbox import fork_sandbox
+
+            return fork_sandbox
         # The "command" is RUN, the run to fork.
         return ForkFiles(name=cmd_name, help=f"Fork run {cmd_name} with a task from one of these files.")
 
@@ -663,7 +677,8 @@ fork = ForkGroup(
     name="fork",
     help="""
 Fork a run — finished or still running: reuse its succeeded actions, but run your *current* local
-code.
+code. (`flyte fork sandbox SOURCE NAME` forks a running sandbox instead: see
+`flyte fork sandbox --help`.)
 
 ```bash
 flyte fork ul56wcvgqrb9vzhzz5l2 hello.py my_task

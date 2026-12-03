@@ -6,6 +6,7 @@ from .spill import Spill
 from .config import (
     Adam,
     Admission,
+    Batching,
     DynamicSampling,
     Budget,
     Cosine,
@@ -18,6 +19,7 @@ from .config import (
     cosine,
 )
 from .engine import CompletedGroup, RolloutEngine
+from .workers import WorkerInfo
 from .env import (
     Env,
     ErrorAction,
@@ -58,6 +60,7 @@ __all__ = [
     "DynamicSampling",
     "SamplingExhausted",
     "AsyncTrainer",
+    "Batching",
     "Batchwise",
     "Budget",
     "CheckpointSampler",
@@ -89,6 +92,7 @@ __all__ = [
     "Truncation",
     "TurnResult",
     "WandbSink",
+    "WorkerInfo",
     "build_batch",
     "cosine",
     "decouple_ppo",

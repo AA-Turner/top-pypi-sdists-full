@@ -14,7 +14,7 @@ T = TypeVar("T", bound="ResellerClientVendorRow")
 class ResellerClientVendorRow:
     """
     Attributes:
-        client_org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        client_org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         client_name (str):
         daily_lookup_cap (int | None): Your cap for this client's daily research lookups. `null` means no cap — they get

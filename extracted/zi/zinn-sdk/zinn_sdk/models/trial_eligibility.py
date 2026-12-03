@@ -23,9 +23,9 @@ class TrialEligibility:
     Attributes:
         plan_code (str):
         eligible (bool):
-        reason (TrialEligibilityReason): Empty when eligible. `used_by_you_or_company` (docs/1000 §1): the free-trial
-            abuse guard would refuse — the same person or company already had a trial or paid on another account. Never says
-            which identifier matched.
+        reason (TrialEligibilityReason): Empty when eligible. `used_by_you_or_company`: the free-trial abuse guard would
+            refuse — the same person or company already had a trial or paid on another account. Never says which identifier
+            matched.
         duration_days (int | None | Unset):
         max_sites (int | None | Unset):
         requires_card (bool | Unset):

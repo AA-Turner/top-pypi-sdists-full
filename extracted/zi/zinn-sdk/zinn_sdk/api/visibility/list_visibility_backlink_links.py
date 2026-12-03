@@ -101,7 +101,7 @@ def sync_detailed(
     when they are merely unmeasured.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -153,7 +153,7 @@ def sync(
     when they are merely unmeasured.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -200,7 +200,7 @@ async def asyncio_detailed(
     when they are merely unmeasured.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -250,7 +250,7 @@ async def asyncio(
     when they are merely unmeasured.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

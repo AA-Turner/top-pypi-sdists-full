@@ -116,8 +116,8 @@ def sync_detailed(
     to serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerBrandWrite): The parts of a brand a reseller authors. ⛔ `panel_hostname`,
             `sending_domain`, `sending_domain_verified` and `logo_url` are deliberately absent — see
             the endpoint description. The logo has its own door: `POST /v1/branding/logo`.
@@ -168,8 +168,8 @@ def sync(
     to serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerBrandWrite): The parts of a brand a reseller authors. ⛔ `panel_hostname`,
             `sending_domain`, `sending_domain_verified` and `logo_url` are deliberately absent — see
             the endpoint description. The logo has its own door: `POST /v1/branding/logo`.
@@ -215,8 +215,8 @@ async def asyncio_detailed(
     to serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerBrandWrite): The parts of a brand a reseller authors. ⛔ `panel_hostname`,
             `sending_domain`, `sending_domain_verified` and `logo_url` are deliberately absent — see
             the endpoint description. The logo has its own door: `POST /v1/branding/logo`.
@@ -265,8 +265,8 @@ async def asyncio(
     to serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerBrandWrite): The parts of a brand a reseller authors. ⛔ `panel_hostname`,
             `sending_domain`, `sending_domain_verified` and `logo_url` are deliberately absent — see
             the endpoint description. The logo has its own door: `POST /v1/branding/logo`.

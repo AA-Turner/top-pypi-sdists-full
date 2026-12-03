@@ -25,8 +25,6 @@ from .seguimiento_estado import EstadoDelSeguimiento
 from ..company.assets.ai_agents_v2.chatty_ai_agent_in_chat import ChattyAiAgentInChatStatus
 from ..messages.chatty_messages.base.message_draft import MessageDraft
 from .time_left import TimeLeft
-from ..channels.channel_of import channel_of
-from ..utils.types.channel_types import Channel
 from .reply_window import is_free_window_open
 from ..company.conversation_topic import TopicTimelineEntry
 from ..company.CRM.funnel import ActiveFunnel
@@ -232,12 +230,7 @@ class Chat(CompanyAssetModel):
 
         Si el dato es de la preview, la preview del chat se actualiza también (el guardado hace
         el fan-out a los otros chats de la persona).
-
-        `instagram` no pasa por acá: se escribe con `ClientCollection.set_instagram` (el pendiente lo
-        mandaría a Mongo sin serializar).
         """
-        if name == "instagram":
-            raise ValueError("Use ClientCollection.set_instagram to write the Instagram identity")
         setattr(self.person, name, value)
         self._pending_person_fields[name] = value
         if name in ChatClientPreview.FIELDS:
@@ -323,22 +316,10 @@ class Chat(CompanyAssetModel):
         return (expire_date - now).total_seconds()
 
     @property
-    def channel(self) -> Channel:
-        """The chat's channel, from its `channel_id` (the one reader of the prefix is `channel_of`)."""
-        return channel_of(self.channel_id)
-
-    @property
     def recipient_identity(self) -> Optional[str]:
         """Who this chat's number writes to: the phone if there is one, else the person's BSUID
         in the portfolio of this chat's account (`bsuid`). The legacy scalar `client.user_id` is
-        the default account's BSUID, so it is only the last resort (pre-migration chats).
-
-        Instagram: the person's IGSID for this chat's account, never a phone."""
-        if self.channel == Channel.INSTAGRAM:
-            identity = self.client.instagram
-            if identity is None or (self.account_id is not None and identity.account_id != self.account_id):
-                return None
-            return identity.igsid
+        the default account's BSUID, so it is only the last resort (pre-migration chats)."""
         return self.client.waid or self.bsuid or self.client.user_id
 
     @property
@@ -363,11 +344,10 @@ class Chat(CompanyAssetModel):
 
     @property
     def time_left(self) -> TimeLeft:
-        """The window of this chat, by its channel (WhatsApp: as always)."""
-        return TimeLeft.for_channel(
-            self.channel,
-            free_seconds=self.time_left_for_free_conversation,
-            ad_seconds=self.time_left_for_free_template_window,
+        """Get the time left for the free conversation and the free template window"""
+        return TimeLeft.get_time_left(
+            time_left_for_free_conversation_seconds=self.time_left_for_free_conversation,
+            time_left_for_free_template_window_seconds=self.time_left_for_free_template_window
         )
 
     def is_chat_assigned_to_agent(self, agent_id: StrObjectId) -> bool:

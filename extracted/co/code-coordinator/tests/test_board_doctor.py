@@ -26,8 +26,10 @@ from coord.board_doctor import (
     ALERT_SKIPPED,
     CAUSE_BASELINE_RED,
     CAUSE_BRANCH_MERGED_GUARD,
+    CAUSE_BLOCKED_GATES_CLEAR,
     CAUSE_CEILING_BLOCKED_MERGEABLE,
     CAUSE_CHECKS_STALE_RACE,
+    CAUSE_MERGE_GATE_DISAGREEMENT,
     CAUSE_MERGE_NEVER_ATTEMPTED,
     CAUSE_MERGE_PENDING_STUCK,
     CAUSE_MERGED_PARTIAL,
@@ -53,9 +55,11 @@ from coord.board_doctor import (
     _ceiling_blocked_integration_red_candidates,
     _dispatch_base_sync_fix,
     _episode_stuck_row,
+    _reclassify_blocked_never_nothing_blocking,
     _reclassify_branch_merged_guard,
     _reclassify_ceiling_blocked,
     _reclassify_checks_stale_race,
+    _reclassify_merge_gate_disagreement,
     _reclassify_merge_never_attempted,
     _refresh_ceiling_blocked_settled_rows,
     _resolve_test_failure_evidence,
@@ -626,6 +630,170 @@ class TestReclassifyChecksStaleRace:
         assert out == row
 
 
+class TestReclassifyMergeGateDisagreement:
+    """#4269: relabel a `blocked` row the drive itself already diagnosed as
+    the #1526 review/merge-gate divergence."""
+
+    _REASON = (
+        "drive exited for acme/widgets#301 (exit_code=4): merge escalated: "
+        "review_required — coord merge's own gate reports 'review required "
+        "but not approved', but this driver's OWN view already shows "
+        "review_verdict='approve' — the two cannot converge by retrying "
+        "the identical `coord merge` command (#1526); a human must "
+        "reconcile them"
+    )
+
+    def test_nothing_blocking_row_is_reclassified(self) -> None:
+        entry = QueueEntry(
+            repo="acme/widgets", issue=301, state=STATE_BLOCKED,
+            last_reason=self._REASON,
+        )
+        row = _row("acme/widgets#301", queue_diagnose.CAUSE_NOTHING_BLOCKING, fresh=True)
+
+        [out] = _reclassify_merge_gate_disagreement([row], {entry.key: entry})
+
+        assert out.cause == CAUSE_MERGE_GATE_DISAGREEMENT
+        assert out.evidence[:-1] == row.evidence
+        assert "#4269" in out.evidence[-1]
+
+    def test_stale_row_is_left_alone(self) -> None:
+        entry = QueueEntry(
+            repo="acme/widgets", issue=302, state=STATE_BLOCKED,
+            last_reason=self._REASON,
+        )
+        row = _row("acme/widgets#302", queue_diagnose.CAUSE_NOTHING_BLOCKING, fresh=False)
+
+        [out] = _reclassify_merge_gate_disagreement([row], {entry.key: entry})
+
+        assert out == row
+
+    def test_low_confidence_row_is_left_alone(self) -> None:
+        entry = QueueEntry(
+            repo="acme/widgets", issue=303, state=STATE_BLOCKED,
+            last_reason=self._REASON,
+        )
+        row = StuckRow(
+            queue="drive-queue", key="acme/widgets#303", state="blocked",
+            cause=queue_diagnose.CAUSE_NOTHING_BLOCKING,
+            confidence=queue_diagnose.CONFIDENCE_LOW,
+            evidence=(f"cause={queue_diagnose.CAUSE_NOTHING_BLOCKING}",),
+            fresh=True,
+        )
+
+        [out] = _reclassify_merge_gate_disagreement([row], {entry.key: entry})
+
+        assert out == row
+
+    def test_row_whose_live_entry_is_not_actually_blocked_is_left_alone(self) -> None:
+        # The last_reason text is matched regardless, so a row whose entry
+        # has since moved off `blocked` (e.g. a stale reconstruction) must
+        # not be reclassified off stale prose alone.
+        entry = QueueEntry(
+            repo="acme/widgets", issue=304, state=STATE_WAITING,
+            last_reason=self._REASON,
+        )
+        row = _row("acme/widgets#304", queue_diagnose.CAUSE_NOTHING_BLOCKING, fresh=True)
+
+        [out] = _reclassify_merge_gate_disagreement([row], {entry.key: entry})
+
+        assert out == row
+
+    def test_row_with_an_unrelated_reason_is_left_alone(self) -> None:
+        entry = QueueEntry(
+            repo="acme/widgets", issue=305, state=STATE_BLOCKED,
+            last_reason="merge conflict in foo.py",
+        )
+        row = _row("acme/widgets#305", queue_diagnose.CAUSE_NOTHING_BLOCKING, fresh=True)
+
+        [out] = _reclassify_merge_gate_disagreement([row], {entry.key: entry})
+
+        assert out == row
+
+    def test_merge_queue_rows_are_never_reclassified(self) -> None:
+        entry = QueueEntry(
+            repo="acme/widgets", issue=306, state=STATE_BLOCKED,
+            last_reason=self._REASON,
+        )
+        row = _row(
+            "acme/widgets#306", queue_diagnose.CAUSE_NOTHING_BLOCKING,
+            queue="merge-queue", fresh=True,
+        )
+
+        [out] = _reclassify_merge_gate_disagreement([row], {entry.key: entry})
+
+        assert out == row
+
+    def test_no_matching_entry_is_left_alone(self) -> None:
+        row = _row("acme/widgets#307", queue_diagnose.CAUSE_NOTHING_BLOCKING, fresh=True)
+
+        [out] = _reclassify_merge_gate_disagreement([row], {})
+
+        assert out == row
+
+
+class TestReclassifyBlockedNeverNothingBlocking:
+    """#4269: a `blocked` drive-queue row must never be left classified
+    `queue_diagnose.CAUSE_NOTHING_BLOCKING` — the catch-all that runs after
+    every narrower reclassifier above has had its turn."""
+
+    def test_blocked_nothing_blocking_row_is_renamed(self) -> None:
+        row = StuckRow(
+            queue="drive-queue", key="acme/widgets#401", state=STATE_BLOCKED,
+            cause=queue_diagnose.CAUSE_NOTHING_BLOCKING, confidence="medium",
+            evidence=("gates: ready",),
+        )
+
+        [out] = _reclassify_blocked_never_nothing_blocking([row])
+
+        assert out.cause == CAUSE_BLOCKED_GATES_CLEAR
+        assert out.cause != queue_diagnose.CAUSE_NOTHING_BLOCKING
+        assert out.evidence[:-1] == row.evidence
+        assert "#4269" in out.evidence[-1]
+
+    def test_non_blocked_row_is_left_alone(self) -> None:
+        # `_row`'s default `state` is "stuck", not "blocked".
+        row = _row("acme/widgets#402", queue_diagnose.CAUSE_NOTHING_BLOCKING)
+
+        [out] = _reclassify_blocked_never_nothing_blocking([row])
+
+        assert out == row
+
+    def test_blocked_row_with_a_different_cause_is_left_alone(self) -> None:
+        row = StuckRow(
+            queue="drive-queue", key="acme/widgets#403", state=STATE_BLOCKED,
+            cause=queue_diagnose.CAUSE_MERGE_CONFLICT, confidence="high",
+        )
+
+        [out] = _reclassify_blocked_never_nothing_blocking([row])
+
+        assert out == row
+
+    def test_merge_queue_blocked_row_is_left_alone(self) -> None:
+        # This catch-all only ever applies to a DRIVE-queue row — a
+        # merge-queue row never carries `queue_diagnose` causes at all.
+        row = StuckRow(
+            queue="merge-queue", key="acme/widgets#404", state=STATE_BLOCKED,
+            cause=queue_diagnose.CAUSE_NOTHING_BLOCKING, confidence="medium",
+        )
+
+        [out] = _reclassify_blocked_never_nothing_blocking([row])
+
+        assert out == row
+
+    def test_a_row_already_promoted_to_the_sharper_cause_is_left_alone(self) -> None:
+        # By the time this catch-all runs, `_reclassify_merge_gate_
+        # disagreement` has already had its turn — a row it promoted keeps
+        # its sharper cause rather than being touched again here.
+        row = StuckRow(
+            queue="drive-queue", key="acme/widgets#405", state=STATE_BLOCKED,
+            cause=CAUSE_MERGE_GATE_DISAGREEMENT, confidence="medium",
+        )
+
+        [out] = _reclassify_blocked_never_nothing_blocking([row])
+
+        assert out == row
+
+
 def _widgets_config() -> Config:
     repo = Repo(
         name="acme/widgets", github="acme/widgets",
@@ -911,6 +1079,18 @@ class TestMergeNeverAttemptedAndReviewTestStaleAreWiredToRealActions:
 
         assert board_doctor_policy.ALLOWLIST[CAUSE_MERGE_NEVER_ATTEMPTED] == "merge"
         assert CAUSE_MERGE_NEVER_ATTEMPTED not in board_doctor_policy.INVESTIGATE_CAUSES
+
+    def test_merge_gate_disagreement_dispatches_a_merge_attempt(self) -> None:
+        """#4269: a #1526-escalated row reuses the SAME `merge` action the
+        two causes above dispatch, through `default_tier_of`'s real
+        delegation to `coord.board_doctor_policy.policy_tier_of` — never the
+        generic investigate-tier fix-it leg (there is nothing to fix; the
+        gate is already clear)."""
+        import coord.board_doctor_policy as board_doctor_policy
+
+        assert board_doctor_policy.ALLOWLIST[CAUSE_MERGE_GATE_DISAGREEMENT] == "merge"
+        assert CAUSE_MERGE_GATE_DISAGREEMENT not in board_doctor_policy.INVESTIGATE_CAUSES
+        assert default_tier_of(CAUSE_MERGE_GATE_DISAGREEMENT) == TIER_AUTO
 
 
 class TestSweepClassifiesAndDispatches:
@@ -8219,6 +8399,313 @@ class TestSweepPredictedAfterEdgesIntegration:
         assert entry.after == ("quadraui#9999",)
 
 
+class TestDropStaleOrderOnlyAfterEdges:
+    """#4263: an `--order-only` edge gets the SAME #4037 drop rules as a
+    predicted one — dropped the moment its target is stuck — while a
+    plain `--after` edge in the same position is kept, and the two kinds
+    never cross-contaminate each other's provenance."""
+
+    def test_order_only_edge_to_a_blocked_row_is_dropped(self) -> None:
+        target = QueueEntry(repo="quadraui", issue=3200, state=STATE_BLOCKED)
+        entry = QueueEntry(
+            repo="quadraui", issue=3090, state=STATE_WAITING, after=(target.key,),
+        )
+
+        notes = drop_stale_predicted_after_edges(
+            [target, entry],
+            predicted_keys_for=lambda e: frozenset(),
+            order_only_keys_for=lambda e: frozenset({target.key}),
+        )
+
+        assert notes == [
+            f"{entry.key}: edge dropped: {target.key} (order-only, target blocked)"
+        ]
+
+    # The issue's own named shape — quadraui#3200 hitting the fix-round
+    # ceiling and seven rows chained on it purely for file ordering sitting
+    # stuck behind it — is covered by the integration test below,
+    # `test_a_ceiling_blocked_order_only_target_is_dropped_with_audit_row_
+    # and_last_reason`, which seeds a REAL ceiling stop via
+    # `_seed_ceiling_blocked_entry`. A `blocked` state ceiling-stop reads
+    # identically to any other `blocked` target to this pure-logic sweep,
+    # so no separate unit test duplicates the one above.
+
+    def test_plain_after_edge_in_the_same_position_is_kept(self) -> None:
+        """A plain operator `--after` to the SAME blocked target, from a
+        row no provenance seam names, survives untouched."""
+        target = QueueEntry(repo="quadraui", issue=3200, state=STATE_BLOCKED)
+        entry = QueueEntry(
+            repo="quadraui", issue=3091, state=STATE_WAITING, after=(target.key,),
+        )
+
+        notes = drop_stale_predicted_after_edges(
+            [target, entry],
+            predicted_keys_for=lambda e: frozenset(),
+            order_only_keys_for=lambda e: frozenset(),
+        )
+
+        assert notes == []
+        assert entry.after == (target.key,)
+
+    def test_predicted_and_order_only_edges_are_dropped_and_recorded_separately(
+        self,
+    ) -> None:
+        predicted_target = QueueEntry(repo="quadraui", issue=2532, state=STATE_BLOCKED)
+        order_only_target = QueueEntry(repo="quadraui", issue=3200, state=STATE_BLOCKED)
+        kept = QueueEntry(
+            repo="quadraui", issue=1999, state=STATE_RUNNING,
+            attempts=1, launched_at=1.0,
+        )
+        entry = QueueEntry(
+            repo="quadraui", issue=3090, state=STATE_WAITING,
+            after=(predicted_target.key, order_only_target.key, kept.key),
+        )
+        predicted_recorded: list[tuple[str, tuple[tuple[str, str], ...]]] = []
+        order_only_recorded: list[tuple[str, tuple[tuple[str, str], ...]]] = []
+        writes: list[tuple[str, tuple[str, ...]]] = []
+
+        notes = drop_stale_predicted_after_edges(
+            [predicted_target, order_only_target, kept, entry],
+            predicted_keys_for=lambda e: (
+                frozenset({predicted_target.key}) if e.key == entry.key else frozenset()
+            ),
+            order_only_keys_for=lambda e: (
+                frozenset({order_only_target.key}) if e.key == entry.key else frozenset()
+            ),
+            write_after=lambda e, after: writes.append((e.key, tuple(after))),
+            record_drop=lambda e, drops: predicted_recorded.append((e.key, tuple(drops))),
+            record_order_only_drop=lambda e, drops: order_only_recorded.append(
+                (e.key, tuple(drops))
+            ),
+        )
+
+        assert notes == [
+            f"{entry.key}: edge dropped: {predicted_target.key} (predicted, target blocked)",
+            f"{entry.key}: edge dropped: {order_only_target.key} (order-only, target blocked)",
+        ]
+        assert predicted_recorded == [(entry.key, ((predicted_target.key, "blocked"),))]
+        assert order_only_recorded == [(entry.key, ((order_only_target.key, "blocked"),))]
+        assert writes == [(entry.key, (kept.key,))]
+
+    def test_order_only_keys_for_defaults_to_no_candidates(self) -> None:
+        """Omitting *order_only_keys_for* entirely must reproduce #4037's
+        exact pre-#4263 behaviour — an operator `--after` to a blocked row
+        is kept, with no order-only pass run at all."""
+        target = QueueEntry(repo="quadraui", issue=2000, state=STATE_BLOCKED)
+        entry = QueueEntry(
+            repo="quadraui", issue=2001, state=STATE_WAITING, after=(target.key,),
+        )
+
+        notes = drop_stale_predicted_after_edges(
+            [target, entry], predicted_keys_for=lambda e: frozenset(),
+        )
+
+        assert notes == []
+
+
+class TestSweepOrderOnlyAfterEdgesIntegration:
+    """#4263: the production wiring, end-to-end through the real audit log
+    and drive-queue DB — exactly the provenance
+    :func:`coord.overlap_predict.order_only_after_targets` reads and
+    :func:`coord.drive_queue.record_order_only_after_drop` writes."""
+
+    def test_real_order_only_edge_to_a_dequeued_target_is_dropped_and_persisted(
+        self, monkeypatch,
+    ) -> None:
+        import coord.board_doctor as board_doctor_mod
+        from coord.audit import query_audit_log, record_audit
+        from coord.drive_queue import entries_from_rows
+        from coord.overlap_predict import AUDIT_CATEGORY, EVENT_ORDER_ONLY, EVENT_ORDER_ONLY_DROPPED
+        from coord.state import enqueue_drive_queue, list_drive_queue
+
+        enqueue_drive_queue("quadraui", 3090, after=["quadraui#3200"])
+        record_audit(
+            tier="business",
+            category=AUDIT_CATEGORY,
+            event_type=EVENT_ORDER_ONLY,
+            actor="drive-queue",
+            summary="ordering-only (#4263), not a real dependency",
+            repo="quadraui",
+            issue=3090,
+            details={"after": ["quadraui#3200"]},
+        )
+        monkeypatch.setattr(board_doctor_mod, "_issue_open", lambda repo, issue: True)
+
+        notes = sweep_predicted_after_edges()
+
+        assert notes == [
+            "quadraui#3090: edge dropped: quadraui#3200 (order-only, target dequeued)"
+        ]
+        [entry] = [e for e in entries_from_rows(list_drive_queue()) if e.issue == 3090]
+        assert entry.after == ()
+        dropped_events = query_audit_log(
+            event_type=EVENT_ORDER_ONLY_DROPPED, category=AUDIT_CATEGORY,
+            repo="quadraui", issue=3090,
+        )
+        assert len(dropped_events["entries"]) == 1
+
+    def test_a_ceiling_blocked_order_only_target_is_dropped_with_audit_row_and_last_reason(
+        self, monkeypatch,
+    ) -> None:
+        """The issue's own acceptance shape, end to end: an `--order-only`
+        edge pointed at a row that gave up on the #2972 fix-round ceiling
+        is dropped, with a durable audit row AND an immediately-visible
+        `last_reason`."""
+        import coord.board_doctor as board_doctor_mod
+        from coord.audit import query_audit_log, record_audit
+        from coord.overlap_predict import AUDIT_CATEGORY, EVENT_ORDER_ONLY, EVENT_ORDER_ONLY_DROPPED
+        from coord.state import enqueue_drive_queue, list_drive_queue
+
+        _seed_ceiling_blocked_entry("quadraui", 3200)
+        enqueue_drive_queue("quadraui", 3090, after=["quadraui#3200"])
+        record_audit(
+            tier="business",
+            category=AUDIT_CATEGORY,
+            event_type=EVENT_ORDER_ONLY,
+            actor="drive-queue",
+            summary="ordering-only (#4263), not a real dependency",
+            repo="quadraui",
+            issue=3090,
+            details={"after": ["quadraui#3200"]},
+        )
+        monkeypatch.setattr(board_doctor_mod, "_issue_open", lambda repo, issue: True)
+
+        notes = sweep_predicted_after_edges()
+
+        assert notes == [
+            "quadraui#3090: edge dropped: quadraui#3200 (order-only, target blocked)"
+        ]
+        [row] = [r for r in list_drive_queue() if r["issue_number"] == 3090]
+        assert row["last_reason"] == (
+            "edge dropped: quadraui#3200 (order-only, target blocked)"
+        )
+        dropped_events = query_audit_log(
+            event_type=EVENT_ORDER_ONLY_DROPPED, category=AUDIT_CATEGORY,
+            repo="quadraui", issue=3090,
+        )
+        assert len(dropped_events["entries"]) == 1
+
+    def test_a_plain_after_edge_in_the_same_position_is_kept(self, monkeypatch) -> None:
+        """No `EVENT_ORDER_ONLY` (or `EVENT_PREDICTED`) audit row was ever
+        written for this entry's own `add` — the plain `--after` shape —
+        so the edge survives even though its target gave up on the
+        ceiling."""
+        import coord.board_doctor as board_doctor_mod
+        from coord.drive_queue import entries_from_rows
+        from coord.state import enqueue_drive_queue, list_drive_queue
+
+        _seed_ceiling_blocked_entry("quadraui", 3200)
+        enqueue_drive_queue("quadraui", 3194, after=["quadraui#3200"])
+        monkeypatch.setattr(board_doctor_mod, "_issue_open", lambda repo, issue: True)
+
+        notes = sweep_predicted_after_edges()
+
+        assert notes == []
+        [entry] = [e for e in entries_from_rows(list_drive_queue()) if e.issue == 3194]
+        assert entry.after == ("quadraui#3200",)
+
+
+class TestSplitRepointCarriesPredictedProvenance:
+    """#4263: a split re-point that lands a dependent's edge onto the
+    sink children must not silently turn a PREDICTED edge into an
+    untouchable operator-looking one — see
+    :func:`coord.drive_queue.record_predicted_after_split_rewrite` and its
+    call site in
+    :func:`coord.decomposition_chat._repoint_queued_dependents_at_split`.
+    """
+
+    def test_a_predicted_edge_survives_the_rewrite_as_predicted(self) -> None:
+        from coord.audit import record_audit
+        from coord.drive_queue import (
+            entry_key,
+            record_predicted_after_split_rewrite,
+            rewrite_after_for_split,
+        )
+        from coord.overlap_predict import AUDIT_CATEGORY, EVENT_PREDICTED, predicted_after_targets
+
+        original_key = entry_key("quadraui", 3089)
+        sink_keys = [entry_key("quadraui", 3202)]
+        dependent_repo, dependent_issue = "quadraui", 3090
+        record_audit(
+            tier="business",
+            category=AUDIT_CATEGORY,
+            event_type=EVENT_PREDICTED,
+            actor="drive-queue",
+            summary="predicted file overlap (#2247)",
+            repo=dependent_repo,
+            issue=dependent_issue,
+            details={"applied_after": [original_key], "after": [original_key]},
+        )
+
+        new_after = rewrite_after_for_split([original_key], original_key, sink_keys)
+        record_predicted_after_split_rewrite(
+            dependent_repo, dependent_issue, original_key, sink_keys,
+        )
+
+        assert new_after == sink_keys
+        assert sink_keys[0] in predicted_after_targets(dependent_repo, dependent_issue)
+
+    def test_an_operator_edge_is_rewritten_with_no_new_provenance_record(self) -> None:
+        """No :data:`EVENT_PREDICTED` row was ever written for this
+        dependent — an operator's own `--after` — so the rewrite carries
+        nothing new across the split."""
+        from coord.drive_queue import entry_key, record_predicted_after_split_rewrite
+        from coord.overlap_predict import predicted_after_targets
+
+        original_key = entry_key("quadraui", 3089)
+        sink_keys = [entry_key("quadraui", 3202)]
+        dependent_repo, dependent_issue = "quadraui", 3091
+
+        record_predicted_after_split_rewrite(
+            dependent_repo, dependent_issue, original_key, sink_keys,
+        )
+
+        assert predicted_after_targets(dependent_repo, dependent_issue) == frozenset()
+
+    def test_end_to_end_through_the_real_repoint_helper(self) -> None:
+        """Drives `_repoint_queued_dependents_at_split` itself — the exact
+        quadraui#3089 -> #3200 -> #3202 shape the issue names — and
+        confirms the re-pointed dependent's new edge reads back as
+        predicted."""
+        from coord.audit import record_audit
+        from coord.decomposition_chat import _repoint_queued_dependents_at_split
+        from coord.drive_queue import entries_from_rows, entry_key
+        from coord.milestone_order import WorkOrderNode
+        from coord.overlap_predict import AUDIT_CATEGORY, EVENT_PREDICTED, predicted_after_targets
+        from coord.state import enqueue_drive_queue, list_drive_queue
+
+        original_key = entry_key("quadraui", 3089)
+        enqueue_drive_queue("quadraui", 3090, after=[original_key])
+        record_audit(
+            tier="business",
+            category=AUDIT_CATEGORY,
+            event_type=EVENT_PREDICTED,
+            actor="drive-queue",
+            summary="predicted file overlap (#2247)",
+            repo="quadraui",
+            issue=3090,
+            details={"applied_after": [original_key], "after": [original_key]},
+        )
+        remapped_nodes = (
+            WorkOrderNode(issue_number=3200),
+            WorkOrderNode(issue_number=3201, after=(3200,)),
+            WorkOrderNode(issue_number=3202, after=(3201,)),
+        )
+
+        _repoint_queued_dependents_at_split(
+            repo_name="quadraui",
+            original_issue=3089,
+            epic_number=3199,
+            remapped_nodes=remapped_nodes,
+            origin="test",
+        )
+
+        sink_key = entry_key("quadraui", 3202)
+        [entry] = [e for e in entries_from_rows(list_drive_queue()) if e.issue == 3090]
+        assert entry.after == (sink_key,)
+        assert sink_key in predicted_after_targets("quadraui", 3090)
+
+
 class TestMergedPartialDependentHolds:
     """#4177: a dependent's own ``after=`` edge is satisfied the instant its
     prerequisite's PR merges, whatever ``ISSUE_RESOLUTION:`` it carried —
@@ -8446,6 +8933,140 @@ class TestMergedPartialDependentHolds:
             "coord.github_ops.get_issue_state", lambda repo, issue: "closed",
         ):
             assert _dep_issue_still_unresolved("quadraui", 2984) is False
+
+    def test_an_order_only_edge_to_an_upstream_parked_remainder_is_never_held(
+        self,
+    ) -> None:
+        """#4268: the prereq's issue is still open (parked as an upstream
+        tracker, not closed) — but the dependent's edge to it is purely
+        ordering, so this must never hold at all, let alone need an
+        operator remove+add."""
+        prereq = QueueEntry(
+            repo="quadrafiles", issue=66, state=STATE_MERGED_PARTIAL,
+        )
+        dependent = QueueEntry(
+            repo="quadrafiles", issue=70, state=STATE_WAITING,
+            after=(prereq.key,),
+        )
+        held: list[str] = []
+
+        notes = merged_partial_dependent_holds(
+            [prereq, dependent],
+            issue_open=lambda repo, issue: True,
+            hold=lambda e, reason: held.append(e.key),
+            is_ordering_only_after=lambda repo, issue, dep: True,
+            is_remainder_upstream_parked=lambda repo, issue: True,
+        )
+
+        assert notes == []
+        assert held == []
+
+    def test_an_already_held_order_only_dependent_releases_with_no_remove_add(
+        self,
+    ) -> None:
+        """#4268's own acceptance bar: a dependent THIS sweep already held
+        on an earlier pass resumes the moment the remainder is confirmed
+        upstream-parked — no operator remove+add required."""
+        prereq = QueueEntry(
+            repo="quadrafiles", issue=69, state=STATE_MERGED_PARTIAL,
+        )
+        held_reason = queue_diagnose.partial_remainder_hold_reason((prereq.key,))
+        dependent = QueueEntry(
+            repo="quadrafiles", issue=107, state=STATE_BLOCKED,
+            last_reason=held_reason, after=(prereq.key,),
+        )
+        released: list[str] = []
+
+        notes = merged_partial_dependent_holds(
+            [prereq, dependent],
+            issue_open=lambda repo, issue: True,
+            release=lambda e: released.append(e.key),
+            is_ordering_only_after=lambda repo, issue, dep: True,
+            is_remainder_upstream_parked=lambda repo, issue: True,
+        )
+
+        assert notes == [f"{dependent.key}: released: merged-partial remainder resolved"]
+        assert released == [dependent.key]
+
+    def test_a_plain_declared_edge_to_an_upstream_parked_remainder_still_holds(
+        self,
+    ) -> None:
+        """#4268's other half: an operator/epic plain `--after` edge is
+        unaffected by the remainder being upstream-parked — it keeps
+        waiting for the prereq's own issue to actually close."""
+        prereq = QueueEntry(
+            repo="quadrafiles", issue=66, state=STATE_MERGED_PARTIAL,
+        )
+        dependent = QueueEntry(
+            repo="quadrafiles", issue=70, state=STATE_WAITING,
+            after=(prereq.key,),
+        )
+        held: list[str] = []
+
+        notes = merged_partial_dependent_holds(
+            [prereq, dependent],
+            issue_open=lambda repo, issue: True,
+            hold=lambda e, reason: held.append(e.key),
+            is_ordering_only_after=lambda repo, issue, dep: False,
+            is_remainder_upstream_parked=lambda repo, issue: True,
+        )
+
+        assert notes == [f"{dependent.key}: held: waiting on {prereq.key}"]
+        assert held == [dependent.key]
+
+    def test_an_order_only_edge_whose_remainder_is_not_yet_tracked_still_holds(
+        self,
+    ) -> None:
+        """An order-only edge alone is not enough — the remainder must ALSO
+        be confirmed parked; a still-pending follow-through (no disposition
+        recorded yet) keeps the hold exactly as before #4268."""
+        prereq = QueueEntry(
+            repo="quadrafiles", issue=66, state=STATE_MERGED_PARTIAL,
+        )
+        dependent = QueueEntry(
+            repo="quadrafiles", issue=70, state=STATE_WAITING,
+            after=(prereq.key,),
+        )
+        held: list[str] = []
+
+        notes = merged_partial_dependent_holds(
+            [prereq, dependent],
+            issue_open=lambda repo, issue: True,
+            hold=lambda e, reason: held.append(e.key),
+            is_ordering_only_after=lambda repo, issue, dep: True,
+            is_remainder_upstream_parked=lambda repo, issue: False,
+        )
+
+        assert notes == [f"{dependent.key}: held: waiting on {prereq.key}"]
+        assert held == [dependent.key]
+
+    def test_an_ordering_checker_that_raises_holds_rather_than_releases(
+        self,
+    ) -> None:
+        """Same fail-closed posture as *issue_open*'s own exception case: an
+        unreadable ordering/parked check must never release a hold."""
+        prereq = QueueEntry(
+            repo="quadrafiles", issue=66, state=STATE_MERGED_PARTIAL,
+        )
+        dependent = QueueEntry(
+            repo="quadrafiles", issue=70, state=STATE_WAITING,
+            after=(prereq.key,),
+        )
+        held: list[str] = []
+
+        def _boom(*args: object) -> bool:
+            raise RuntimeError("audit log unreachable")
+
+        notes = merged_partial_dependent_holds(
+            [prereq, dependent],
+            issue_open=lambda repo, issue: True,
+            hold=lambda e, reason: held.append(e.key),
+            is_ordering_only_after=_boom,
+            is_remainder_upstream_parked=lambda repo, issue: True,
+        )
+
+        assert notes == [f"{dependent.key}: held: waiting on {prereq.key}"]
+        assert held == [dependent.key]
 
 
 class TestSweepMergedPartialDependentHoldsIntegration:

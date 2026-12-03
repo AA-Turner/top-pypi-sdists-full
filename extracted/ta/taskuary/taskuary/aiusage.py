@@ -75,6 +75,18 @@ def who(job, caller='') -> str:
 
 TIER_WORDS = {'light': 'quick', 'standard': 'normal', 'strong': 'hard', 'fixed': 'as set', 'held': 'held'}
 RUN_JOBS = ('general', 'coding', 'quick_work')       # an agent's work: one row is a run, not one message's answer
+def is_run(r: dict) -> bool: return bool(r.get('Sid')) or (r.get('Job') in RUN_JOBS and r.get('Rule') != 'agent asked')
+
+
+def ran_model(store, tid, picks=()) -> str:
+    """THE MODEL THAT RAN this task's agent: its newest run's own record (Ran, the model that answered; else the one its route named) - what
+    every surface names it by, never the card's configured model the router stepped past (walk 38: the head read "HIPAA AI · claude-sonnet-5-5"
+    over a run whose every call went to the card's model). Only a run on one of `picks` where they are given (the AI it is on now); ''
+    before any run."""
+    try: rs = store.brain_routes(int(tid), limit=20) if str(tid or '').isdigit() else []
+    except Exception: return ''
+    return next((str(r.get('Ran') or r.get('Model')) for r in rs
+                 if is_run(r) and (r.get('Ran') or r.get('Model')) and (not picks or r.get('Pick') in picks)), '')
 
 
 def note(model: str = '', i=None, cached=None, o=None, cost=None) -> None:
@@ -126,12 +138,18 @@ def openai(j: dict, headers=None) -> None:
          _n(u, 'completion_tokens' if chat else 'output_tokens'), cost)
 
 
+READ = ('inputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens', 'cachedReadTokens', 'cachedWriteTokens')
+def main_model(used: dict) -> str:
+    """THE MODEL THE AGENT'S TURN RAN ON, of {model: its count}: the one that read the most - the agent's own model reads the whole
+    conversation at every step, a side model (Claude Code's Haiku on a web page) only its page, and may write more than the agent did (the
+    whole-app walk, 2026-12-02: the head named Haiku over Sonnet's work). Then what it wrote. '' for none."""
+    return max(used, key=lambda k: (sum(_n(used[k], x) for x in READ), _n(used[k], 'outputTokens')), default='')
+
+
 def claude_result(j: dict) -> None:
-    """A Claude CLI's closing `result` event: the turn's usage, and the model that did the most of it (modelUsage also names the
-    small model Claude Code asks on the side)."""
+    "A Claude CLI's closing `result` event: the turn's usage, and its model (main_model - modelUsage names Claude Code's side model too)."
     if not isinstance(j, dict): return
-    mu = j.get('modelUsage') if isinstance(j.get('modelUsage'), dict) else {}
-    model = max(mu, key=lambda k: _n(mu[k], 'outputTokens'), default='')
+    model = main_model(j.get('modelUsage') if isinstance(j.get('modelUsage'), dict) else {})
     if isinstance(j.get('usage'), dict): anthropic({'usage': j['usage'], 'model': model})
     elif model: note(model)
 
@@ -152,7 +170,7 @@ def acp(r) -> dict:
     if not isinstance(r, dict): return {}
     mu = ((r.get('_meta') or {}).get('quota') or {}).get('model_usage') if isinstance(r.get('_meta'), dict) else None
     ms = [x for x in mu if isinstance(x, dict) and x.get('model')] if isinstance(mu, list) else []
-    out = {'model': max(ms, key=lambda x: _n(x.get('token_count') or {}, 'outputTokens'))['model']} if ms else {}
+    out = {'model': main_model({x['model']: x.get('token_count') or {} for x in ms})} if ms else {}
     u = r.get('usage')
     if not isinstance(u, dict) or not any(_n(u, k) for k in ('inputTokens', 'cachedReadTokens', 'cachedWriteTokens', 'outputTokens')): return out
     hit = _n(u, 'cachedReadTokens')
@@ -357,7 +375,7 @@ def row(store, r: dict, said: dict = None) -> dict:
             'model': r.get('Ran') or r.get('Model') or brain, 'tier': TIER_WORDS.get(r.get('Tier'), r.get('Tier') or ''),
             'tokens_in': i, 'cached': c, 'tokens_out': o, 'tokens': None if i is None and o is None else max(0, (i or 0) - (c or 0)) + (o or 0),
             'seconds': None if ms is None else round(ms / 1000, 1), 'calls': r.get('Calls') or (1 if ms is not None else 0), 'cost': usd, 'billing': how,
-            'run': bool(r.get('Sid')) or (r.get('Job') in RUN_JOBS and r.get('Rule') != 'agent asked'), 'outcome': r.get('Outcome') or 'ok',
+            'run': is_run(r), 'outcome': r.get('Outcome') or 'ok',
             **({'fell_back': fallback_line(r['FellFrom'], r.get('Ran'))} if r.get('FellFrom') and r.get('Ran') else {})}
 
 

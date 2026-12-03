@@ -93,7 +93,7 @@ def sync_detailed(
     Each capped directive carries `cap` — the ceiling this site's **plan** allows — so the panel can
     stop the control at the right place rather than let the customer type a value and meet a refusal.
     `cap_raised_by_support` and `override_expires_at` are how a staff override is made **visible to the
-    customer**, which is one of the three properties `docs/204` §7a requires of one.
+    customer**, which is one of the three properties requires of one.
 
     `lve` reports the site's resource tier and what each limit does when it is reached. ⭐ `ep` is the
     one that emits `508 Resource Limit Is Reached` — a status code that names no resource, no number and
@@ -103,7 +103,7 @@ def sync_detailed(
     "pushed and confirmed", and the only one of the two that needs an engineer. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -147,7 +147,7 @@ def sync(
     Each capped directive carries `cap` — the ceiling this site's **plan** allows — so the panel can
     stop the control at the right place rather than let the customer type a value and meet a refusal.
     `cap_raised_by_support` and `override_expires_at` are how a staff override is made **visible to the
-    customer**, which is one of the three properties `docs/204` §7a requires of one.
+    customer**, which is one of the three properties requires of one.
 
     `lve` reports the site's resource tier and what each limit does when it is reached. ⭐ `ep` is the
     one that emits `508 Resource Limit Is Reached` — a status code that names no resource, no number and
@@ -157,7 +157,7 @@ def sync(
     "pushed and confirmed", and the only one of the two that needs an engineer. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -196,7 +196,7 @@ async def asyncio_detailed(
     Each capped directive carries `cap` — the ceiling this site's **plan** allows — so the panel can
     stop the control at the right place rather than let the customer type a value and meet a refusal.
     `cap_raised_by_support` and `override_expires_at` are how a staff override is made **visible to the
-    customer**, which is one of the three properties `docs/204` §7a requires of one.
+    customer**, which is one of the three properties requires of one.
 
     `lve` reports the site's resource tier and what each limit does when it is reached. ⭐ `ep` is the
     one that emits `508 Resource Limit Is Reached` — a status code that names no resource, no number and
@@ -206,7 +206,7 @@ async def asyncio_detailed(
     "pushed and confirmed", and the only one of the two that needs an engineer. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -248,7 +248,7 @@ async def asyncio(
     Each capped directive carries `cap` — the ceiling this site's **plan** allows — so the panel can
     stop the control at the right place rather than let the customer type a value and meet a refusal.
     `cap_raised_by_support` and `override_expires_at` are how a staff override is made **visible to the
-    customer**, which is one of the three properties `docs/204` §7a requires of one.
+    customer**, which is one of the three properties requires of one.
 
     `lve` reports the site's resource tier and what each limit does when it is reached. ⭐ `ep` is the
     one that emits `508 Resource Limit Is Reached` — a status code that names no resource, no number and
@@ -258,7 +258,7 @@ async def asyncio(
     "pushed and confirmed", and the only one of the two that needs an engineer. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

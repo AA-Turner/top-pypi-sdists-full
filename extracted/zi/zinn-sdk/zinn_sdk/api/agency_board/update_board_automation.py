@@ -99,9 +99,9 @@ def sync_detailed(
     indistinguishable from theirs. Re-enabling a suspended rule clears its failure count.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        rule_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rule_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardAutomationRuleWrite):
 
@@ -143,9 +143,9 @@ def sync(
     indistinguishable from theirs. Re-enabling a suspended rule clears its failure count.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        rule_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rule_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardAutomationRuleWrite):
 
@@ -182,9 +182,9 @@ async def asyncio_detailed(
     indistinguishable from theirs. Re-enabling a suspended rule clears its failure count.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        rule_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rule_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardAutomationRuleWrite):
 
@@ -224,9 +224,9 @@ async def asyncio(
     indistinguishable from theirs. Re-enabling a suspended rule clears its failure count.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        rule_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rule_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardAutomationRuleWrite):
 

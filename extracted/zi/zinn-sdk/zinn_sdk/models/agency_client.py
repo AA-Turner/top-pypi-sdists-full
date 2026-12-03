@@ -19,8 +19,7 @@ class AgencyClient:
     no account here at all.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             name (str):
             currency (str):
             contact_name (str | Unset):
@@ -30,8 +29,7 @@ class AgencyClient:
             tax_number_label (str | Unset):
             tax_number (str | Unset):
             country (None | str | Unset): ISO-3166-1 alpha-2, optional. Required only to bill this client on Zinn®'s own
-                checkout (the platform organisation, docs/670 §3), where the country decides the VAT on the bill and is never
-                guessed.
+                checkout (the platform organisation), where the country decides the VAT on the bill and is never guessed.
             locale (str | Unset): Which language this client's invoices and payment page render in. An agency in Berlin
                 invoicing a French client sends a French invoice.
             notes (str | Unset):

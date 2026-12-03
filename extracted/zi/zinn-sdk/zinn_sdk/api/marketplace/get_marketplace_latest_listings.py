@@ -91,12 +91,12 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceLatestFeed]:
     """The newest live listings, for a site that is not the storefront.
 
-     docs/760 §2. A public, read-only feed of the newest live listings, built from the same card as the
-    hub (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's
-    public price, and no seller detail beyond the public display name is present. Anonymous, single
-    variant, no cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public,
-    max-age=60`, because it is read by a browser island on every page view of `zinnguestposts.com` — a
-    new listing appears within a minute, with no deploy.
+     A public, read-only feed of the newest live listings, built from the same card as the hub
+    (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's public
+    price, and no seller detail beyond the public display name is present. Anonymous, single variant, no
+    cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public, max-age=60`,
+    because it is read by a browser island on every page view of `zinnguestposts.com` — a new listing
+    appears within a minute, with no deploy.
 
     Args:
         locale (str | Unset):
@@ -139,12 +139,12 @@ def sync(
 ) -> Error | MarketplaceLatestFeed | None:
     """The newest live listings, for a site that is not the storefront.
 
-     docs/760 §2. A public, read-only feed of the newest live listings, built from the same card as the
-    hub (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's
-    public price, and no seller detail beyond the public display name is present. Anonymous, single
-    variant, no cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public,
-    max-age=60`, because it is read by a browser island on every page view of `zinnguestposts.com` — a
-    new listing appears within a minute, with no deploy.
+     A public, read-only feed of the newest live listings, built from the same card as the hub
+    (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's public
+    price, and no seller detail beyond the public display name is present. Anonymous, single variant, no
+    cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public, max-age=60`,
+    because it is read by a browser island on every page view of `zinnguestposts.com` — a new listing
+    appears within a minute, with no deploy.
 
     Args:
         locale (str | Unset):
@@ -182,12 +182,12 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceLatestFeed]:
     """The newest live listings, for a site that is not the storefront.
 
-     docs/760 §2. A public, read-only feed of the newest live listings, built from the same card as the
-    hub (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's
-    public price, and no seller detail beyond the public display name is present. Anonymous, single
-    variant, no cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public,
-    max-age=60`, because it is read by a browser island on every page view of `zinnguestposts.com` — a
-    new listing appears within a minute, with no deploy.
+     A public, read-only feed of the newest live listings, built from the same card as the hub
+    (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's public
+    price, and no seller detail beyond the public display name is present. Anonymous, single variant, no
+    cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public, max-age=60`,
+    because it is read by a browser island on every page view of `zinnguestposts.com` — a new listing
+    appears within a minute, with no deploy.
 
     Args:
         locale (str | Unset):
@@ -228,12 +228,12 @@ async def asyncio(
 ) -> Error | MarketplaceLatestFeed | None:
     """The newest live listings, for a site that is not the storefront.
 
-     docs/760 §2. A public, read-only feed of the newest live listings, built from the same card as the
-    hub (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's
-    public price, and no seller detail beyond the public display name is present. Anonymous, single
-    variant, no cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public,
-    max-age=60`, because it is read by a browser island on every page view of `zinnguestposts.com` — a
-    new listing appears within a minute, with no deploy.
+     A public, read-only feed of the newest live listings, built from the same card as the hub
+    (`MarketplaceHubCard`): the domain is only ever the masked form, the price is the listing's public
+    price, and no seller detail beyond the public display name is present. Anonymous, single variant, no
+    cookie. Held for 60 seconds on the server and advertised with `Cache-Control: public, max-age=60`,
+    because it is read by a browser island on every page view of `zinnguestposts.com` — a new listing
+    appears within a minute, with no deploy.
 
     Args:
         locale (str | Unset):

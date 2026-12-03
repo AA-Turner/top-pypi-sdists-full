@@ -16,8 +16,7 @@ T = TypeVar("T", bound="SiteBuildPublish")
 class SiteBuildPublish:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         connect_repo (bool | Unset): Also put the files in the organization's connected git provider. Defaults to false:
             creating a repository on somebody's account is a named, permanent artefact on an account we only borrow, so it
             is opt-in.

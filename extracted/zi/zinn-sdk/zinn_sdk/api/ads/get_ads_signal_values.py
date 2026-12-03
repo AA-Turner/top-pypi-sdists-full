@@ -83,15 +83,15 @@ def sync_detailed(
 ) -> Response[AdsSignalValues | Error]:
     """What one sign-up and one activation are worth, measured, and what the network counts.
 
-     Gated on `ads.view` (docs/1006 §34, za-155). For each signal (`signup` = sign-ups, trials and leads;
-    `activation`): the measured chance one becomes a paid customer (`measured_bp`, over the signals of
-    the last `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash,
-    click id or checkout reference; a signal with nothing to join on is counted in `unjoined` and left
-    out), the business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-
-    signals (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value
-    sales are uploaded with), the value they give (`value_minor`), what the network's conversion action
-    counts now (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for
-    approval, `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
+     Gated on `ads.view`. For each signal (`signup` = sign-ups, trials and leads; `activation`): the
+    measured chance one becomes a paid customer (`measured_bp`, over the signals of the last
+    `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash, click id or
+    checkout reference; a signal with nothing to join on is counted in `unjoined` and left out), the
+    business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-signals
+    (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value sales are
+    uploaded with), the value they give (`value_minor`), what the network's conversion action counts now
+    (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for approval,
+    `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
     `no_revenue`, `unsupported` (only Google Ads takes the value), `unreadable`, or `not_measured`
     before the first run. Reads stored rows only; no network call.
 
@@ -124,15 +124,15 @@ def sync(
 ) -> AdsSignalValues | Error | None:
     """What one sign-up and one activation are worth, measured, and what the network counts.
 
-     Gated on `ads.view` (docs/1006 §34, za-155). For each signal (`signup` = sign-ups, trials and leads;
-    `activation`): the measured chance one becomes a paid customer (`measured_bp`, over the signals of
-    the last `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash,
-    click id or checkout reference; a signal with nothing to join on is counted in `unjoined` and left
-    out), the business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-
-    signals (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value
-    sales are uploaded with), the value they give (`value_minor`), what the network's conversion action
-    counts now (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for
-    approval, `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
+     Gated on `ads.view`. For each signal (`signup` = sign-ups, trials and leads; `activation`): the
+    measured chance one becomes a paid customer (`measured_bp`, over the signals of the last
+    `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash, click id or
+    checkout reference; a signal with nothing to join on is counted in `unjoined` and left out), the
+    business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-signals
+    (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value sales are
+    uploaded with), the value they give (`value_minor`), what the network's conversion action counts now
+    (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for approval,
+    `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
     `no_revenue`, `unsupported` (only Google Ads takes the value), `unreadable`, or `not_measured`
     before the first run. Reads stored rows only; no network call.
 
@@ -160,15 +160,15 @@ async def asyncio_detailed(
 ) -> Response[AdsSignalValues | Error]:
     """What one sign-up and one activation are worth, measured, and what the network counts.
 
-     Gated on `ads.view` (docs/1006 §34, za-155). For each signal (`signup` = sign-ups, trials and leads;
-    `activation`): the measured chance one becomes a paid customer (`measured_bp`, over the signals of
-    the last `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash,
-    click id or checkout reference; a signal with nothing to join on is counted in `unjoined` and left
-    out), the business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-
-    signals (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value
-    sales are uploaded with), the value they give (`value_minor`), what the network's conversion action
-    counts now (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for
-    approval, `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
+     Gated on `ads.view`. For each signal (`signup` = sign-ups, trials and leads; `activation`): the
+    measured chance one becomes a paid customer (`measured_bp`, over the signals of the last
+    `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash, click id or
+    checkout reference; a signal with nothing to join on is counted in `unjoined` and left out), the
+    business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-signals
+    (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value sales are
+    uploaded with), the value they give (`value_minor`), what the network's conversion action counts now
+    (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for approval,
+    `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
     `no_revenue`, `unsupported` (only Google Ads takes the value), `unreadable`, or `not_measured`
     before the first run. Reads stored rows only; no network call.
 
@@ -199,15 +199,15 @@ async def asyncio(
 ) -> AdsSignalValues | Error | None:
     """What one sign-up and one activation are worth, measured, and what the network counts.
 
-     Gated on `ads.view` (docs/1006 §34, za-155). For each signal (`signup` = sign-ups, trials and leads;
-    `activation`): the measured chance one becomes a paid customer (`measured_bp`, over the signals of
-    the last `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash,
-    click id or checkout reference; a signal with nothing to join on is counted in `unjoined` and left
-    out), the business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-
-    signals (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value
-    sales are uploaded with), the value they give (`value_minor`), what the network's conversion action
-    counts now (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for
-    approval, `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
+     Gated on `ads.view`. For each signal (`signup` = sign-ups, trials and leads; `activation`): the
+    measured chance one becomes a paid customer (`measured_bp`, over the signals of the last
+    `window_days` that are past the account's `wait_days`, joined to a sale by e-mail hash, click id or
+    checkout reference; a signal with nothing to join on is counted in `unjoined` and left out), the
+    business type's default (`prior_bp`), the blend of the two with `prior_weight` pseudo-signals
+    (`blended_bp`), the average first sale (`revenue_minor`, account currency, at the value sales are
+    uploaded with), the value they give (`value_minor`), what the network's conversion action counts now
+    (`network_minor`) and the `status` of the last daily run: `sent`, `queued` (waits for approval,
+    `change_id`), `unchanged` (within `change_pct`), `refused`, `failed`, `off`, `no_action`,
     `no_revenue`, `unsupported` (only Google Ads takes the value), `unreadable`, or `not_measured`
     before the first run. Reads stored rows only; no network call.
 

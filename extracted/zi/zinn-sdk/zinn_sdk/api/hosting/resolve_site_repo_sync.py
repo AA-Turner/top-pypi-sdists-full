@@ -98,7 +98,7 @@ def sync_detailed(
     should not produce a file that neither of them wrote. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteRepoSyncResolve):
 
@@ -137,7 +137,7 @@ def sync(
     should not produce a file that neither of them wrote. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteRepoSyncResolve):
 
@@ -171,7 +171,7 @@ async def asyncio_detailed(
     should not produce a file that neither of them wrote. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteRepoSyncResolve):
 
@@ -208,7 +208,7 @@ async def asyncio(
     should not produce a file that neither of them wrote. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteRepoSyncResolve):
 

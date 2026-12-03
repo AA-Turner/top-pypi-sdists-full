@@ -5,6 +5,7 @@ import torch.nn.functional as F
 from attn_gym.linear import Impl
 from attn_gym.linear import chunk_gdn as _chunk_gdn
 from attn_gym.linear import recurrent_gdn as _recurrent_gdn
+from attn_gym.linear._delta_rule.span import pack_dense_batch
 from attn_gym.linear._delta_rule.validation import validate_paged_state
 from attn_gym.testing import cumulative_sequence_offsets
 
@@ -66,6 +67,16 @@ def test_chunk_matches_recurrent(sequence, use_initial_state):
         None,
         torch.arange(inputs[0].shape[0], dtype=torch.int32),
     )
+
+
+def test_dense_packed_offsets_fit_int32() -> None:
+    # Expanded inputs exercise the endpoint without allocating their logical token count.
+    limit = torch.iinfo(torch.int32).max
+    scalar = torch.zeros(1)
+    offsets, _ = pack_dense_batch(scalar.expand(1, limit))
+    assert offsets.tolist() == [0, limit]
+    with pytest.raises(ValueError, match="fit int32"):
+        pack_dense_batch(scalar.expand(2, limit // 2 + 1))
 
 
 def test_segmented_recurrent_execution_matches_full_sequence():
@@ -321,21 +332,23 @@ def test_impl_accepts_enum_and_string(function):
 
 
 def test_chunk_kernel_options_are_strict():
-    """Keep the repo-local path as default and validate the cuDNN opt-in selector."""
+    """Validate the backend selector and require an explicit warpdrive for split schedules."""
     inputs = make_inputs(sequence=2)
     for name in ("split_backward", "split_forward"):
         with pytest.raises(TypeError, match="must be a bool"):
-            chunk_gdn(*inputs[:-1], kernel_options={"backend": "cudnn", name: 1})
-        with pytest.raises(ValueError, match=f"{name} requires.*cudnn"):
+            chunk_gdn(*inputs[:-1], kernel_options={"backend": "warpdrive", name: 1})
+        with pytest.raises(ValueError, match=f"{name} requires.*warpdrive"):
             chunk_gdn(*inputs[:-1], kernel_options={name: True})
-        with pytest.raises(ValueError, match="cuDNN GDN backend requires CUDA"):
-            chunk_gdn(*inputs[:-1], impl="fused", kernel_options={"backend": "cudnn", name: True})
+        with pytest.raises(ValueError, match="warpdrive GDN backend requires CUDA"):
+            chunk_gdn(
+                *inputs[:-1], impl="fused", kernel_options={"backend": "warpdrive", name: True}
+            )
     with pytest.raises(ValueError, match="unsupported chunk_gdn kernel options: unknown"):
         chunk_gdn(*inputs[:-1], impl="fused", kernel_options={"unknown": True})
-    with pytest.raises(ValueError, match="must be 'fused' or 'cudnn'"):
+    with pytest.raises(ValueError, match="must be 'auto', 'fused', 'warpdrive', or 'cudnn'"):
         chunk_gdn(*inputs[:-1], impl="fused", kernel_options={"backend": "other"})
-    with pytest.raises(ValueError, match="cuDNN GDN backend requires CUDA"):
-        chunk_gdn(*inputs[:-1], impl="fused", kernel_options={"backend": "cudnn"})
+    with pytest.raises(ValueError, match="warpdrive GDN backend requires CUDA"):
+        chunk_gdn(*inputs[:-1], impl="fused", kernel_options={"backend": "warpdrive"})
 
 
 def test_recurrent_kernel_options_are_strict():

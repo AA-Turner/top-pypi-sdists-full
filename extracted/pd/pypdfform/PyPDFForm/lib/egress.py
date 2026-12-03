@@ -60,6 +60,7 @@ from .constants import (
     WinAnsiEncoding,
     XObject,
 )
+from .errors import OutputOSError
 from .field_tree import is_widget_annotation, share_inline_objects
 from .middleware.checkbox import Checkbox
 from .middleware.dropdown import Dropdown
@@ -72,10 +73,11 @@ from .patterns import (
     get_text_field_style,
     get_widget_field,
     get_widget_type,
+    is_state_name,
     parse_alignment,
     resolve_inherited_entry,
 )
-from .utils import get_array, get_dictionary, get_entry
+from .utils import get_array, get_dictionary, get_entry, is_appearance_dictionary
 
 # the Python codecs of the font encodings qpdf draws generated appearances in;
 # it draws in ASCII with a font of any other encoding
@@ -100,7 +102,7 @@ def write_path(dest: str | bytes | os.PathLike, content: bytes) -> None:
     else:
         if not stat.S_ISREG(destination_stat.st_mode):
             message = "The output destination must be a regular file."
-            raise OSError(message)
+            raise OutputOSError(message)
         mode = stat.S_IMODE(destination_stat.st_mode)
 
     temporary_path = None
@@ -111,7 +113,7 @@ def write_path(dest: str | bytes | os.PathLike, content: bytes) -> None:
             temporary_path = output.name
             if output.write(content) != len(content):
                 message = "The temporary PDF write was incomplete."
-                raise OSError(message)
+                raise OutputOSError(message)
 
         if mode is not None:
             os.chmod(temporary_path, mode)
@@ -448,7 +450,7 @@ def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
     if AP not in widget:
         return
     appearance = widget[AP].get_object()
-    normal = get_entry(appearance, N) if _is_appearance_dictionary(appearance) else None
+    normal = get_entry(appearance, N) if is_appearance_dictionary(appearance) else None
     # pypdf's streams are dictionaries too, so a single appearance passes
     if not isinstance(normal, (DictionaryObject, ArrayObject)):
         del widget[AP]
@@ -456,7 +458,7 @@ def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
 
     changes: Dict[str, Optional[DictionaryObject]] = {}
     if isinstance(normal, ArrayObject) or (
-        _is_appearance_dictionary(normal) and not _selects_state(widget, normal)
+        is_appearance_dictionary(normal) and not _selects_state(widget, normal)
     ):
         _type = get_widget_type(widget)
         if _type not in (Checkbox, Radio):
@@ -509,9 +511,10 @@ def _is_equivalent_array(
     Checks whether a dictionary of an array's states reads and fills like it.
 
     `get_radio_value`, `update_checkbox_value`, and `update_radio_value`
-    compare and write the array's elements as they are stored, so each must
-    be a name, or a string that spells one, such as `(/b)`, and not an
-    indirect reference. Filling writes the first state other than `/Off`,
+    use the array's elements that `is_state_name` accepts, as they are
+    stored, without resolving an indirect reference, and a dictionary of the
+    states has a name for each element, so every element must be one: a
+    name, or a string that spells one, such as `(/b)`. Filling writes the first state other than `/Off`,
     whose place in a dictionary isn't kept, since qpdf sorts dictionary keys,
     so there must be at most one. `get_checkbox_value` reads an inherited
     value only from a dictionary of states, so a checkbox without a value of
@@ -526,7 +529,7 @@ def _is_equivalent_array(
         bool: True when a dictionary of the array's states reads and fills
             like the array.
     """
-    if not all(isinstance(each, str) and each.startswith("/") for each in states):
+    if not all(is_state_name(each) for each in states):
         return False
     names = {str(each) for each in states} - {Off}
     if len(names) > 1:
@@ -593,22 +596,8 @@ def _is_valid_states_entry(entry: object) -> bool:
         bool: True for a stream or a dictionary of streams.
     """
     return isinstance(entry, StreamObject) or (
-        _is_appearance_dictionary(entry) and _are_streams(cast(DictionaryObject, entry))
+        is_appearance_dictionary(entry) and _are_streams(entry)
     )
-
-
-def _is_appearance_dictionary(obj: object) -> bool:
-    """
-    Checks whether an object is a dictionary and not a stream.
-
-    Args:
-        obj (object): The resolved object.
-
-    Returns:
-        bool: True for a dictionary, and False for a stream, since pypdf's
-            streams are dictionaries too, or any other object.
-    """
-    return isinstance(obj, DictionaryObject) and not isinstance(obj, StreamObject)
 
 
 def _are_streams(states: DictionaryObject) -> bool:
@@ -765,11 +754,11 @@ def _get_stream_states(entry: object) -> Optional[DictionaryObject]:
             streams, or None, which removes the entry, when it isn't a
             dictionary or none of its states is a stream.
     """
-    if not _is_appearance_dictionary(entry):
+    if not is_appearance_dictionary(entry):
         return None
     states = DictionaryObject(
         (state, value)
-        for state, value in cast(DictionaryObject, entry).items()
+        for state, value in entry.items()
         if isinstance(value.get_object(), StreamObject)
     )
 

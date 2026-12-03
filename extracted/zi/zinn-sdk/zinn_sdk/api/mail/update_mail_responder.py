@@ -110,11 +110,11 @@ def sync_detailed(
 
     The responder is returned **as the backend reports it back after the write**, not as it was sent:
     the mail backend answers an applied update and an ignored one with the same empty body, so echoing
-    the request would be a fabricated success (D9256). Requires `mail.manage`.
+    the request would be a fabricated success. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         responder_id (str):
         body (MailResponderUpdate): ⛔ **No `local` on this body** — an auto-reply belongs to a
             mailbox, so the address is which mailbox you are editing, not a field of the reply.
@@ -163,11 +163,11 @@ def sync(
 
     The responder is returned **as the backend reports it back after the write**, not as it was sent:
     the mail backend answers an applied update and an ignored one with the same empty body, so echoing
-    the request would be a fabricated success (D9256). Requires `mail.manage`.
+    the request would be a fabricated success. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         responder_id (str):
         body (MailResponderUpdate): ⛔ **No `local` on this body** — an auto-reply belongs to a
             mailbox, so the address is which mailbox you are editing, not a field of the reply.
@@ -211,11 +211,11 @@ async def asyncio_detailed(
 
     The responder is returned **as the backend reports it back after the write**, not as it was sent:
     the mail backend answers an applied update and an ignored one with the same empty body, so echoing
-    the request would be a fabricated success (D9256). Requires `mail.manage`.
+    the request would be a fabricated success. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         responder_id (str):
         body (MailResponderUpdate): ⛔ **No `local` on this body** — an auto-reply belongs to a
             mailbox, so the address is which mailbox you are editing, not a field of the reply.
@@ -262,11 +262,11 @@ async def asyncio(
 
     The responder is returned **as the backend reports it back after the write**, not as it was sent:
     the mail backend answers an applied update and an ignored one with the same empty body, so echoing
-    the request would be a fabricated success (D9256). Requires `mail.manage`.
+    the request would be a fabricated success. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         responder_id (str):
         body (MailResponderUpdate): ⛔ **No `local` on this body** — an auto-reply belongs to a
             mailbox, so the address is which mailbox you are editing, not a field of the reply.

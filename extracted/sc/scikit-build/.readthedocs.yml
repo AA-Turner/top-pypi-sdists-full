@@ -10,9 +10,14 @@ formats: all
 
 # Set the version of Python
 build:
-  os: ubuntu-22.04
+  os: ubuntu-24.04
   tools:
-    python: "3.11"
+    python: "3.13"
+  jobs:
+    post_checkout:
+      # RTD does a shallow clone, hiding the release tag from setuptools-scm and
+      # producing a bogus 0.1.devN version. Fetch full history + tags.
+      - git fetch --unshallow --tags || true
 
 # Build documentation in the docs/ directory with Sphinx
 sphinx:
@@ -20,7 +25,7 @@ sphinx:
 
 python:
   install:
-  - method: pip
-    path: .
-    extra_requirements:
+  - method: uv
+    command: sync
+    groups:
     - docs

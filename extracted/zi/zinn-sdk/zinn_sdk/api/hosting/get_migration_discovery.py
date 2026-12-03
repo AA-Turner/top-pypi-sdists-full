@@ -89,7 +89,7 @@ def sync_detailed(
     site: another tenant's discovery id is a 404. Requires `hosting.import.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         discovery_id (UUID):
 
@@ -129,7 +129,7 @@ def sync(
     site: another tenant's discovery id is a 404. Requires `hosting.import.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         discovery_id (UUID):
 
@@ -164,7 +164,7 @@ async def asyncio_detailed(
     site: another tenant's discovery id is a 404. Requires `hosting.import.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         discovery_id (UUID):
 
@@ -202,7 +202,7 @@ async def asyncio(
     site: another tenant's discovery id is a 404. Requires `hosting.import.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         discovery_id (UUID):
 

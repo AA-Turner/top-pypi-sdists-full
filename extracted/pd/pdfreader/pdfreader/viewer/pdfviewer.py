@@ -1,11 +1,10 @@
 import logging
 log = logging.getLogger(__name__)
 
-from itertools import islice
-
+from ..cache import create_cache, mapping_cache_statistics, normalize_cache_limits
 from ..document import PDFDocument
 from ..types.content import Operator, InlineImage
-from ..types.objects import StreamBasedObject
+from ..types.objects import StreamBasedObject, clear_resolved_object_caches
 from .graphicsstate import GraphicsStateStack, GraphicsState
 from .resources import Resources
 
@@ -213,11 +212,14 @@ class PDFViewer(ContextualViewer):
 
     operators_aliases = {}
 
-    def __init__(self, fobj, password=''):
+    def __init__(self, fobj, password='', cache_limits=None):
         """ Constructor method """
-        self._pages = {}  # pages cache
+        self.cache_limits = normalize_cache_limits(cache_limits)
+        self._pages = create_cache(self.cache_limits.pages)
         self.current_page_number = None
-        self.doc = PDFDocument(fobj, password=password)
+        self.doc = PDFDocument(
+            fobj, password=password, cache_limits=self.cache_limits
+        )
         super(PDFViewer, self).__init__(None, Resources(), self.graphics_state_stack_class())
 
     @property
@@ -234,6 +236,38 @@ class PDFViewer(ContextualViewer):
         """ :return: Current :class:`~pdfreader.types.objects.Page` instance """
         return self._pages[self.current_page_number]
 
+    @property
+    def cache_statistics(self):
+        """Return document, page, decoder, and canvas cache statistics."""
+        result = {
+            "document": self.doc.cache_statistics,
+            "pages": mapping_cache_statistics(self._pages),
+        }
+        if hasattr(self, "_decoder_cache"):
+            result["decoder"] = self._decoder_cache.statistics
+        if hasattr(self, "_canvas_cache"):
+            result["canvases"] = mapping_cache_statistics(
+                self._canvas_cache
+            )
+        return result
+
+    def clear_caches(self):
+        """Clear caches without invalidating the current viewer page."""
+        current_page = None
+        if self.current_page_number in self._pages:
+            current_page = self._pages[self.current_page_number]
+        self._pages.clear()
+        if current_page is not None:
+            clear_resolved_object_caches(current_page)
+            self._pages[self.current_page_number] = current_page
+        self.doc.clear_caches()
+        if hasattr(self, "_decoder_cache"):
+            self._decoder_cache.clear()
+        if hasattr(self, "_canvas_cache"):
+            self._canvas_cache.clear()
+        if current_page is not None:
+            self.after_navigate(self.current_page_number)
+
     def navigate(self, n):
         """
         Navigates viewer to n-th page of the document.
@@ -246,8 +280,8 @@ class PDFViewer(ContextualViewer):
         """
         if n not in self._pages:
             try:
-                self._pages[n] = next(islice(self.doc.pages(), n - 1, n))
-            except StopIteration:
+                self._pages[n] = self.doc.page(n)
+            except IndexError:
                 raise PageDoesNotExist(n)
         self.before_navigate(n)
         self.current_page_number = n
@@ -310,6 +344,7 @@ class PDFViewer(ContextualViewer):
 
     def after_navigate(self, n):
         self.canvas.reset()
+        self.canvas.annotations = self.current_page.Annots
         self.gss = GraphicsStateStack()
         self.resources = self.get_resources()
 
@@ -323,9 +358,12 @@ class PDFViewer(ContextualViewer):
     @property
     def annotations(self):
         """
-        Current page annotations
+        Compatibility alias for :attr:`canvas.annotations`.
 
-        :getter: Returns list of annotations for current page
-        :type: string
+        This property is deprecated in favor of ``viewer.canvas.annotations``.
+        It remains available throughout the 0.2.x release series and will not
+        be removed before 0.3.0.
+
+        :getter: Returns the current page annotations, or ``None`` when absent.
         """
-        return self.current_page.Annots
+        return self.canvas.annotations

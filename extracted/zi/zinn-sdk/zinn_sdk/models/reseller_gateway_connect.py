@@ -20,7 +20,7 @@ class ResellerGatewayConnect:
     """
     Attributes:
         values (ResellerGatewayConnectValues): `{settings_key: value}` for the fields the gateway declares. Written to
-            Vault, never to a database row, a log line, an audit entry or an error message (CLAUDE.md §2.4).
+            Vault, never to a database row, a log line, an audit entry or an error message.
         mode (ResellerGatewayConnectMode | Unset):
         validate_only (bool | Unset): Check the credentials and return the result without storing.
     """

@@ -1,4 +1,4 @@
-"""Data planes — where a workspace's data and execution live."""
+"""Data planes: they hold the data of a workspace and run its jobs."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, repr=False)
 class Dataplane(Entity[M]):
-    """A data plane an organization can put its workspaces on."""
+    """A data plane that an organization can use for its workspaces."""
 
     id: str
     """Data plane id, e.g. `eu1`; also the subdomain of its URL."""
@@ -57,10 +57,10 @@ class Dataplane(Entity[M]):
 
 
 class Dataplanes(Namespace[M]):
-    """The data planes this caller may choose from.
+    """The data planes that this caller can choose from.
 
-    They arrive in one answer, so there is nothing to page and no count to ask
-    for.
+    The runtime returns them in one response, so there is nothing to page and no
+    count.
     """
 
     @overload
@@ -76,9 +76,10 @@ class Dataplanes(Namespace[M]):
     ) -> tuple[Dataplane[Any], ...] | Awaitable[tuple[Dataplane[Any], ...]]:
         """Return every data plane available to this caller.
 
-        Needs no scope, like :meth:`Organizations.list`.
+        It needs no organization or workspace, like :meth:`Organizations.list`.
 
         Returns:
-            All of them, in the platform's order; awaitable in async mode.
+            All of them, in the order of the runtime. Async mode returns an
+            awaitable.
         """
         return self._ctx.run(lambda t: t.list_dataplanes(), Dataplane._all_from_payload)

@@ -114,8 +114,8 @@ def sync_detailed(
     the machine confirms the switch, the site's composed extension set is pushed for the new version:
     the platform floor, the customer's own toggles, and whatever its one-click application needs.
     Without this, a site landed on the new version's default set; a Drupal site answered 500 on every
-    page with no `dom` (D24906). If that push fails, the switch still stands, and the hourly PHP-
-    settings converge pushes the set on its next pass.
+    page with no `dom`. If that push fails, the switch still stands, and the hourly PHP-settings
+    converge pushes the set on its next pass.
 
     A machine that cannot be **reached at all** — its account does not exist yet, SSH is down, the
     vendor is unavailable — is a `503`, not a `422` and not a `500`: the request was valid and a retry
@@ -123,7 +123,7 @@ def sync_detailed(
     anywhere.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpVersionUpdate): The PHP version to switch a site to.
 
@@ -173,8 +173,8 @@ def sync(
     the machine confirms the switch, the site's composed extension set is pushed for the new version:
     the platform floor, the customer's own toggles, and whatever its one-click application needs.
     Without this, a site landed on the new version's default set; a Drupal site answered 500 on every
-    page with no `dom` (D24906). If that push fails, the switch still stands, and the hourly PHP-
-    settings converge pushes the set on its next pass.
+    page with no `dom`. If that push fails, the switch still stands, and the hourly PHP-settings
+    converge pushes the set on its next pass.
 
     A machine that cannot be **reached at all** — its account does not exist yet, SSH is down, the
     vendor is unavailable — is a `503`, not a `422` and not a `500`: the request was valid and a retry
@@ -182,7 +182,7 @@ def sync(
     anywhere.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpVersionUpdate): The PHP version to switch a site to.
 
@@ -227,8 +227,8 @@ async def asyncio_detailed(
     the machine confirms the switch, the site's composed extension set is pushed for the new version:
     the platform floor, the customer's own toggles, and whatever its one-click application needs.
     Without this, a site landed on the new version's default set; a Drupal site answered 500 on every
-    page with no `dom` (D24906). If that push fails, the switch still stands, and the hourly PHP-
-    settings converge pushes the set on its next pass.
+    page with no `dom`. If that push fails, the switch still stands, and the hourly PHP-settings
+    converge pushes the set on its next pass.
 
     A machine that cannot be **reached at all** — its account does not exist yet, SSH is down, the
     vendor is unavailable — is a `503`, not a `422` and not a `500`: the request was valid and a retry
@@ -236,7 +236,7 @@ async def asyncio_detailed(
     anywhere.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpVersionUpdate): The PHP version to switch a site to.
 
@@ -284,8 +284,8 @@ async def asyncio(
     the machine confirms the switch, the site's composed extension set is pushed for the new version:
     the platform floor, the customer's own toggles, and whatever its one-click application needs.
     Without this, a site landed on the new version's default set; a Drupal site answered 500 on every
-    page with no `dom` (D24906). If that push fails, the switch still stands, and the hourly PHP-
-    settings converge pushes the set on its next pass.
+    page with no `dom`. If that push fails, the switch still stands, and the hourly PHP-settings
+    converge pushes the set on its next pass.
 
     A machine that cannot be **reached at all** — its account does not exist yet, SSH is down, the
     vendor is unavailable — is a `503`, not a `422` and not a `500`: the request was valid and a retry
@@ -293,7 +293,7 @@ async def asyncio(
     anywhere.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpVersionUpdate): The PHP version to switch a site to.
 

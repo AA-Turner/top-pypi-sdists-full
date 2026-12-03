@@ -137,7 +137,7 @@ class AbstractFileSyncPolicy(metaclass=ABCMeta):
         newer_file_mode: NewerFileSyncMode = NewerFileSyncMode.RAISE_ERROR,
     ):
         """
-        Compare two files and determine if the the destination file
+        Compare two files and determine if the destination file
         should be replaced by the source file.
 
         :param b2sdk.v2.AbstractPath source_path: source file object
@@ -214,13 +214,18 @@ class AbstractFileSyncPolicy(metaclass=ABCMeta):
         """
         Yield file actions.
         """
+        transfer = None
         if self._should_transfer():
-            yield self._make_transfer_action()
+            transfer = self._make_transfer_action()
+            yield transfer
             self._transferred = True
 
         assert self._dest_path is not None or self._source_path is not None
 
-        yield from self._get_hide_delete_actions()
+        for action in self._get_hide_delete_actions():
+            if transfer is not None:
+                action._sync_transfer = transfer
+            yield action
 
     def _get_hide_delete_actions(self):
         """
@@ -249,11 +254,13 @@ class DownPolicy(AbstractFileSyncPolicy):
     SOURCE_PREFIX = 'b2://'
 
     def _make_transfer_action(self):
+        self._dest_folder.make_write_path(self._source_path.relative_path + '.b2.sync.tmp')
         return B2DownloadAction(
             cast(B2Path, self._source_path),
             self._source_folder.make_full_path(self._source_path.relative_path),
-            self._dest_folder.make_full_path(self._source_path.relative_path),
+            self._dest_folder.make_write_path(self._source_path.relative_path),
             self._encryption_settings_provider,
+            destination_folder=self._dest_folder,
         )
 
 
@@ -335,7 +342,7 @@ class DownAndDeletePolicy(DownPolicy):
         ):
             yield LocalDeleteAction(
                 self._dest_path.relative_path,
-                self._dest_folder.make_full_path(self._dest_path.relative_path),
+                self._dest_folder.make_write_path(self._dest_path.relative_path),
             )
 
 

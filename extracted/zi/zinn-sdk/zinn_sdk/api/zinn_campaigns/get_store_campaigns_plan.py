@@ -61,12 +61,12 @@ def sync_detailed(
 ) -> Response[Error | GetStoreCampaignsPlanResponse200]:
     """The Zinn® Campaigns WordPress plugin reads whether its Pro add-on is unlocked.
 
-     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin
-    (docs/1052 §11.9b). `active` = the org is in good standing and holds a live, active, non-zero-priced
-    plan on the Zinn® Campaigns line (any paid plan, no separate licence). `trial` = no paid plan, the
-    org is active and fewer than 30 days have passed since the org first connected a store
-    (disconnecting and reconnecting never restarts it). `lapsed` = anything else: the add-on keeps every
-    setting and stops its Pro features until a paid plan is live again.
+     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin. `active`
+    = the org is in good standing and holds a live, active, non-zero-priced plan on the Zinn® Campaigns
+    line (any paid plan, no separate licence). `trial` = no paid plan, the org is active and fewer than
+    30 days have passed since the org first connected a store (disconnecting and reconnecting never
+    restarts it). `lapsed` = anything else: the add-on keeps every setting and stops its Pro features
+    until a paid plan is live again.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -91,12 +91,12 @@ def sync(
 ) -> Error | GetStoreCampaignsPlanResponse200 | None:
     """The Zinn® Campaigns WordPress plugin reads whether its Pro add-on is unlocked.
 
-     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin
-    (docs/1052 §11.9b). `active` = the org is in good standing and holds a live, active, non-zero-priced
-    plan on the Zinn® Campaigns line (any paid plan, no separate licence). `trial` = no paid plan, the
-    org is active and fewer than 30 days have passed since the org first connected a store
-    (disconnecting and reconnecting never restarts it). `lapsed` = anything else: the add-on keeps every
-    setting and stops its Pro features until a paid plan is live again.
+     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin. `active`
+    = the org is in good standing and holds a live, active, non-zero-priced plan on the Zinn® Campaigns
+    line (any paid plan, no separate licence). `trial` = no paid plan, the org is active and fewer than
+    30 days have passed since the org first connected a store (disconnecting and reconnecting never
+    restarts it). `lapsed` = anything else: the add-on keeps every setting and stops its Pro features
+    until a paid plan is live again.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,12 +117,12 @@ async def asyncio_detailed(
 ) -> Response[Error | GetStoreCampaignsPlanResponse200]:
     """The Zinn® Campaigns WordPress plugin reads whether its Pro add-on is unlocked.
 
-     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin
-    (docs/1052 §11.9b). `active` = the org is in good standing and holds a live, active, non-zero-priced
-    plan on the Zinn® Campaigns line (any paid plan, no separate licence). `trial` = no paid plan, the
-    org is active and fewer than 30 days have passed since the org first connected a store
-    (disconnecting and reconnecting never restarts it). `lapsed` = anything else: the add-on keeps every
-    setting and stops its Pro features until a paid plan is live again.
+     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin. `active`
+    = the org is in good standing and holds a live, active, non-zero-priced plan on the Zinn® Campaigns
+    line (any paid plan, no separate licence). `trial` = no paid plan, the org is active and fewer than
+    30 days have passed since the org first connected a store (disconnecting and reconnecting never
+    restarts it). `lapsed` = anything else: the add-on keeps every setting and stops its Pro features
+    until a paid plan is live again.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,12 +145,12 @@ async def asyncio(
 ) -> Error | GetStoreCampaignsPlanResponse200 | None:
     """The Zinn® Campaigns WordPress plugin reads whether its Pro add-on is unlocked.
 
-     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin
-    (docs/1052 §11.9b). `active` = the org is in good standing and holds a live, active, non-zero-priced
-    plan on the Zinn® Campaigns line (any paid plan, no separate licence). `trial` = no paid plan, the
-    org is active and fewer than 30 days have passed since the org first connected a store
-    (disconnecting and reconnecting never restarts it). `lapsed` = anything else: the add-on keeps every
-    setting and stops its Pro features until a paid plan is live again.
+     Store token only (`Authorization: Bearer zou_…`). The ENGINE decides Pro, never the plugin. `active`
+    = the org is in good standing and holds a live, active, non-zero-priced plan on the Zinn® Campaigns
+    line (any paid plan, no separate licence). `trial` = no paid plan, the org is active and fewer than
+    30 days have passed since the org first connected a store (disconnecting and reconnecting never
+    restarts it). `lapsed` = anything else: the add-on keeps every setting and stops its Pro features
+    until a paid plan is live again.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

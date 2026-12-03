@@ -82,6 +82,13 @@ class AbstractFolder(metaclass=ABCMeta):
         :rtype: str
         """
 
+    def make_write_path(self, file_name):
+        """
+        Return the full path to a file that is about to be created, modified or deleted.
+        Folders where that can differ from :meth:`make_full_path` override it.
+        """
+        return self.make_full_path(file_name)
+
 
 def join_b2_path(relative_dir_path: str | Path, file_name: str):
     """
@@ -154,7 +161,11 @@ class LocalFolder(AbstractFolder):
 
     def make_full_path(self, file_name):
         """
-        Convert a file name into an absolute path, ensure it is not outside self.root
+        Convert a file name into an absolute path and check, lexically, that it is inside self.root.
+
+        Symlinks are not resolved, so a symlink inside self.root may point to a location outside
+        it; use :meth:`make_write_path` for a path that will be written or deleted.
+        Raise ``UnsupportedFilename`` if the normalized path is outside self.root.
 
         :param file_name: a file name
         :type file_name: str
@@ -165,14 +176,38 @@ class LocalFolder(AbstractFolder):
         # Generate the full path to the file
         full_path = os.path.normpath(os.path.join(self.root, file_name))
 
-        # Get the common path between the new full_path and self.root
-        common_path = os.path.commonpath([full_path, self.root])
-
-        # Ensure the new full_path is inside the self.root directory
-        if common_path != self.root:
-            raise UnsupportedFilename('illegal file name', full_path)
+        # Lexical containment only: symlinks to targets outside the root are legitimate to scan.
+        self._check_contained(os.path.abspath(full_path), os.path.abspath(self.root), full_path)
 
         return full_path
+
+    def make_write_path(self, file_name):
+        """
+        Like :meth:`make_full_path`, but also resolves symlinks, so a path that would be
+        written through a symlink pointing outside self.root is rejected.
+        Raise ``UnsupportedFilename`` if the path resolves outside the folder.
+
+        :param file_name: a file name
+        :type file_name: str
+        """
+        full_path = self.make_full_path(file_name)
+        lexical_path = os.path.normpath(
+            os.path.join(self.root, file_name.replace('/', os.path.sep))
+        )
+        self._check_contained(
+            os.path.realpath(lexical_path), os.path.realpath(self.root), report=full_path
+        )
+        return full_path
+
+    @staticmethod
+    def _check_contained(path, root, report=None):
+        try:
+            common_path = os.path.commonpath([path, root])
+        except ValueError:  # Paths on different Windows drives.
+            raise UnsupportedFilename('illegal file name', report or path) from None
+
+        if os.path.normcase(common_path) != os.path.normcase(root):
+            raise UnsupportedFilename('illegal file name', report or path)
 
     def ensure_present(self):
         """
@@ -201,7 +236,7 @@ class LocalFolder(AbstractFolder):
         relative_dir_path: Path,
         reporter: ProgressReport,
         policies_manager: ScanPoliciesManager,
-        visited_symlinks: set[int] | None = None,
+        visited_symlinks: set[tuple[int, int]] | None = None,
     ):
         """
         Yield a File object for each of the files anywhere under this folder,
@@ -211,7 +246,7 @@ class LocalFolder(AbstractFolder):
         :param relative_dir_path: the path of this dir relative to the scan point, or Path('') if at scan point
         :param reporter: a reporter object to report errors and warnings
         :param policies_manager: a policies manager object
-        :param visited_symlinks: a set of paths to symlinks that have already been visited. Using inode numbers to reduce memory usage
+        :param visited_symlinks: device and inode pairs for already visited symlink targets
         """
 
         # Collect the names.  We do this before returning any results, because
@@ -230,12 +265,13 @@ class LocalFolder(AbstractFolder):
         visited_symlinks = visited_symlinks or set()
 
         if local_dir.is_symlink():
-            inode_number = local_dir.resolve().stat().st_ino
-            if inode_number in visited_symlinks:
+            target_stat = local_dir.resolve().stat()
+            target_id = (target_stat.st_dev, target_stat.st_ino)
+            if target_id in visited_symlinks:
                 if reporter:
                     reporter.circular_symlink_skipped(str(local_dir))
                 return  # Skip if symlink already visited
-            visited_symlinks.add(inode_number)
+            visited_symlinks.add(target_id)
 
         try:
             dir_children = sorted(local_dir.iterdir())
@@ -413,7 +449,7 @@ class B2Folder(AbstractFolder):
 
     def get_file_versions(self):
         for file_version, _ in self.bucket.ls(
-            self.folder_name,
+            self.prefix,
             latest_only=False,
             recursive=True,
         ):

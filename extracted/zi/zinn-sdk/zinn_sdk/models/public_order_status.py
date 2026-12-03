@@ -18,8 +18,7 @@ class PublicOrderStatus:
     part of the answer.
 
         Attributes:
-            order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            order_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             state (PublicOrderStatusState): `paid` — the money is in (paid, being delivered, delivered). `payment_due` —
                 nothing has arrived, including a card the bank wants authenticated: pay now (card, PayPal or crypto).
                 `processing` — payment is on its way and must NOT be repeated (crypto seen and confirming, a card authorised, a

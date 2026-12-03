@@ -82,7 +82,7 @@ def sync_detailed(
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
     with its starter negatives and whether it is paid by default, the Recommended daily budget (five
     whole units of the account currency, also the floor) and how many prospecting templates wait for
-    approval (docs/1006 §93). Read from stored rows, never a network call in the request.
+    approval. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -117,7 +117,7 @@ def sync(
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
     with its starter negatives and whether it is paid by default, the Recommended daily budget (five
     whole units of the account currency, also the floor) and how many prospecting templates wait for
-    approval (docs/1006 §93). Read from stored rows, never a network call in the request.
+    approval. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
     with its starter negatives and whether it is paid by default, the Recommended daily budget (five
     whole units of the account currency, also the floor) and how many prospecting templates wait for
-    approval (docs/1006 §93). Read from stored rows, never a network call in the request.
+    approval. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -180,7 +180,7 @@ async def asyncio(
     alternative, brand), the match types every keyword starts on (EXACT and PHRASE), each business type
     with its starter negatives and whether it is paid by default, the Recommended daily budget (five
     whole units of the account currency, also the floor) and how many prospecting templates wait for
-    approval (docs/1006 §93). Read from stored rows, never a network call in the request.
+    approval. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):

@@ -21,8 +21,10 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.dataset_join_spec import DatasetJoinSpec
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.dataset_locator import DatasetLocator
 from arthur_client.api_bindings.models.dataset_schema import DatasetSchema
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from typing import Optional, Set
 from typing_extensions import Self
@@ -40,13 +42,15 @@ class AvailableDataset(BaseModel):
     data_plane_id: StrictStr = Field(description="ID of the data plane backing this dataset.")
     dataset_locator: Optional[DatasetLocator] = None
     dataset_schema: Optional[DatasetSchema] = None
+    kind: Optional[DatasetKind] = None
+    ml_task_type: Optional[MLTaskType] = None
     model_problem_type: Optional[ModelProblemType] = None
     join_spec: Optional[DatasetJoinSpec] = None
     is_static: Optional[StrictBool] = Field(default=False, description="Whether this dataset has no time dimension. Static datasets are fully loaded on each metrics run.")
     trace_count: Optional[StrictInt] = None
     inference_count: Optional[StrictInt] = None
     last_activity_at: Optional[datetime] = None
-    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "connector_id", "project_id", "name", "data_plane_id", "dataset_locator", "dataset_schema", "model_problem_type", "join_spec", "is_static", "trace_count", "inference_count", "last_activity_at"]
+    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "connector_id", "project_id", "name", "data_plane_id", "dataset_locator", "dataset_schema", "kind", "ml_task_type", "model_problem_type", "join_spec", "is_static", "trace_count", "inference_count", "last_activity_at"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -116,6 +120,16 @@ class AvailableDataset(BaseModel):
         if self.dataset_schema is None and "dataset_schema" in self.model_fields_set:
             _dict['dataset_schema'] = None
 
+        # set to None if kind (nullable) is None
+        # and model_fields_set contains the field
+        if self.kind is None and "kind" in self.model_fields_set:
+            _dict['kind'] = None
+
+        # set to None if ml_task_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.ml_task_type is None and "ml_task_type" in self.model_fields_set:
+            _dict['ml_task_type'] = None
+
         # set to None if model_problem_type (nullable) is None
         # and model_fields_set contains the field
         if self.model_problem_type is None and "model_problem_type" in self.model_fields_set:
@@ -162,6 +176,8 @@ class AvailableDataset(BaseModel):
             "data_plane_id": obj.get("data_plane_id"),
             "dataset_locator": DatasetLocator.from_dict(obj["dataset_locator"]) if obj.get("dataset_locator") is not None else None,
             "dataset_schema": DatasetSchema.from_dict(obj["dataset_schema"]) if obj.get("dataset_schema") is not None else None,
+            "kind": obj.get("kind"),
+            "ml_task_type": obj.get("ml_task_type"),
             "model_problem_type": obj.get("model_problem_type"),
             "join_spec": DatasetJoinSpec.from_dict(obj["join_spec"]) if obj.get("join_spec") is not None else None,
             "is_static": obj.get("is_static") if obj.get("is_static") is not None else False,

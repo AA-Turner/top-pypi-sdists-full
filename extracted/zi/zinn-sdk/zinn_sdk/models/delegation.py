@@ -38,7 +38,7 @@ class Delegation:
                 'ns2.zinndigital.com'].
             detected (bool): Whether the domain's **public** NS records include the nameservers we asked for, resolved from
                 a public recursive resolver. This — not our configuration and not the DNS vendor's own flag — is what "live"
-                means (docs/72 D243).
+                means.
             live (bool): Whether the domain is being served by us right now.
             state (DelegationState): The four-valued answer, and the field a client should render from. `delegated` — every
                 nameserver we asked for is present. `not_delegated` — we hold this domain's zone, we got a real answer, and our
@@ -51,7 +51,7 @@ class Delegation:
 
                 ⛔ `external` exists because `not_delegated` was being reported for correctly delegated domains: our own
                 Cloudflare-served zones were compared against the platform nameserver constant, which they can never match, and
-                the screen then instructed the customer to replace working nameservers (W41-N, docs/72 D22362).
+                the screen then instructed the customer to replace working nameservers.
             answered_by (DelegationAnsweredBy): Who answered. `resolver` is a public recursive resolver — what the internet
                 sees. `registry` is the registry's own RDAP record, used as a fallback when the resolver says nothing and as
                 corroboration before we ever tell a customer their domain has left us.
@@ -89,9 +89,9 @@ class Delegation:
                 ready to take the domain over (it would move the domain's mail, or it holds no record that would serve the
                 domain), so a client must not ask for a nameserver change yet. `nameservers`: the instruction may be given.
                 Decided by the engine on every read, from local state only.
-            expected_ready (bool | None | Unset): D43760. `false` when the nameserver pair we hold for this domain serves no
-                zone for it: the DNS provider dropped a zone that was never activated. `expected` is then empty and `dns_advice`
-                is `records`, so a dead pair is never shown. Offer `POST /v1/domains/{domainId}/delegation/fresh-nameservers`
+            expected_ready (bool | None | Unset): `false` when the nameserver pair we hold for this domain serves no zone
+                for it: the DNS provider dropped a zone that was never activated. `expected` is then empty and `dns_advice` is
+                `records`, so a dead pair is never shown. Offer `POST /v1/domains/{domainId}/delegation/fresh-nameservers`
                 instead. `null` when the domain is delegated to us, has no pair, or has not been measured.
             zone_removed_at (datetime.datetime | None | Unset): Owner order 1107#22. When our DNS zone for this domain was
                 REMOVED because the domain was never delegated to it within the grace period (30 days; the daily `zinn-dns-zone-

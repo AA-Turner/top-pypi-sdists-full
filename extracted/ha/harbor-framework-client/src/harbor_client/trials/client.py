@@ -25,16 +25,26 @@ from ..types import (
     TooManyRequestsEncoded,
     TrialArtifactType,
     TrialFilterValuesResponse,
+    TrialOptionsResponse,
     TrialPage,
     TrialResponse,
     TrialsCopyRequest,
     TrialsGetFiltersRequestAttempts,
     TrialsGetFiltersRequestFailedOnly,
     TrialsGetFiltersRequestField,
+    TrialsGetFiltersRequestOutcome,
+    TrialsGetFiltersRequestRetried,
     TrialsGetFiltersRequestTerminal,
+    TrialsGetOptionsRequestAttempts,
+    TrialsGetOptionsRequestFailedOnly,
+    TrialsGetOptionsRequestOutcome,
+    TrialsGetOptionsRequestRetried,
+    TrialsGetOptionsRequestTerminal,
     TrialsListBadRequestResponse,
     TrialsListRequestAttempts,
     TrialsListRequestFailedOnly,
+    TrialsListRequestOutcome,
+    TrialsListRequestRetried,
     TrialsListRequestSort,
     TrialsListRequestTerminal,
     TrialSummary,
@@ -69,6 +79,7 @@ class TrialsClient(BaseService):
         self._list_config: SdkConfig = {}
         self._create_config: SdkConfig = {}
         self._get_filters_config: SdkConfig = {}
+        self._get_options_config: SdkConfig = {}
         self._pause_config: SdkConfig = {}
         self._resume_config: SdkConfig = {}
         self._cancel_config: SdkConfig = {}
@@ -114,6 +125,16 @@ class TrialsClient(BaseService):
         :return: The service instance for method chaining.
         """
         self._get_filters_config = config
+        return self
+
+    def set_get_options_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for get_options.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._get_options_config = config
         return self
 
     def set_pause_config(self, config: SdkConfig):
@@ -238,7 +259,10 @@ class TrialsClient(BaseService):
         self,
         *,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsListRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsListRequestRetried = SENTINEL,
         attempts: TrialsListRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsListRequestFailedOnly = SENTINEL,
@@ -255,9 +279,11 @@ class TrialsClient(BaseService):
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         page_size: str = SENTINEL,
         cursor: str = SENTINEL,
         sort: TrialsListRequestSort = SENTINEL,
+        reward_key: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> SyncPager[TrialSummary]:
         """list
@@ -265,7 +291,13 @@ class TrialsClient(BaseService):
         :param task: task, defaults to None
         :type task: List[str], optional
         :param state: state, defaults to None
-        :type state: RunState, optional
+        :type state: List[RunState], optional
+        :param outcome: outcome, defaults to None
+        :type outcome: TrialsListRequestOutcome, optional
+        :param option: option, defaults to None
+        :type option: List[str], optional
+        :param retried: retried, defaults to None
+        :type retried: TrialsListRequestRetried, optional
         :param attempts: attempts, defaults to None
         :type attempts: TrialsListRequestAttempts, optional
         :param error_type: error_type, defaults to None
@@ -298,12 +330,16 @@ class TrialsClient(BaseService):
         :type job_id: str, optional
         :param job_ids: job_ids, defaults to None
         :type job_ids: List[str], optional
+        :param collection_ids: collection_ids, defaults to None
+        :type collection_ids: List[str], optional
         :param page_size: page_size, defaults to None
         :type page_size: str, optional
         :param cursor: cursor, defaults to None
         :type cursor: str, optional
         :param sort: sort, defaults to None
         :type sort: TrialsListRequestSort, optional
+        :param reward_key: reward_key, defaults to None
+        :type reward_key: str, optional
         ...
         :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
         ...
@@ -313,7 +349,10 @@ class TrialsClient(BaseService):
         self = self._for_one_call()
 
         Validator(str).is_array().is_optional().validate(task, "task")
-        Validator(RunState).is_optional().validate(state, "state")
+        Validator(RunState).is_array().is_optional().validate(state, "state")
+        Validator(TrialsListRequestOutcome).is_optional().validate(outcome, "outcome")
+        Validator(str).is_array().is_optional().validate(option, "option")
+        Validator(TrialsListRequestRetried).is_optional().validate(retried, "retried")
         Validator(TrialsListRequestAttempts).is_optional().validate(
             attempts, "attempts"
         )
@@ -340,9 +379,13 @@ class TrialsClient(BaseService):
         Validator(str).is_optional().validate(created_before, "created_before")
         Validator(str).is_optional().validate(job_id, "job_id")
         Validator(str).is_array().is_optional().validate(job_ids, "job_ids")
+        Validator(str).is_array().is_optional().validate(
+            collection_ids, "collection_ids"
+        )
         Validator(str).is_optional().validate(page_size, "page_size")
         Validator(str).is_optional().validate(cursor, "cursor")
         Validator(TrialsListRequestSort).is_optional().validate(sort, "sort")
+        Validator(str).is_optional().validate(reward_key, "reward_key")
 
         resolved_config = self._get_resolved_config(self._list_config, request_options)
 
@@ -361,6 +404,9 @@ class TrialsClient(BaseService):
                     )
                     .add_query("task", task)
                     .add_query("state", state)
+                    .add_query("outcome", outcome)
+                    .add_query("option", option)
+                    .add_query("retried", retried)
                     .add_query("attempts", attempts)
                     .add_query("error_type", error_type)
                     .add_query("failed_only", failed_only)
@@ -377,9 +423,11 @@ class TrialsClient(BaseService):
                     .add_query("created_before", created_before)
                     .add_query("job_id", job_id)
                     .add_query("job_ids", job_ids)
+                    .add_query("collection_ids", collection_ids)
                     .add_query("page_size", page_size)
                     .add_query("cursor", cursor)
                     .add_query("sort", sort)
+                    .add_query("reward_key", reward_key)
                     .add_error(401, UnauthorizedEncoded)
                     .add_error(403, ForbiddenEncoded)
                     .add_error(404, NotFoundEncoded)
@@ -514,7 +562,10 @@ class TrialsClient(BaseService):
         *,
         field: TrialsGetFiltersRequestField,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetFiltersRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetFiltersRequestRetried = SENTINEL,
         attempts: TrialsGetFiltersRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsGetFiltersRequestFailedOnly = SENTINEL,
@@ -531,6 +582,7 @@ class TrialsClient(BaseService):
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         limit: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> TrialFilterValuesResponse:
@@ -541,7 +593,13 @@ class TrialsClient(BaseService):
         :param task: task, defaults to None
         :type task: List[str], optional
         :param state: state, defaults to None
-        :type state: RunState, optional
+        :type state: List[RunState], optional
+        :param outcome: outcome, defaults to None
+        :type outcome: TrialsGetFiltersRequestOutcome, optional
+        :param option: option, defaults to None
+        :type option: List[str], optional
+        :param retried: retried, defaults to None
+        :type retried: TrialsGetFiltersRequestRetried, optional
         :param attempts: attempts, defaults to None
         :type attempts: TrialsGetFiltersRequestAttempts, optional
         :param error_type: error_type, defaults to None
@@ -574,6 +632,8 @@ class TrialsClient(BaseService):
         :type job_id: str, optional
         :param job_ids: job_ids, defaults to None
         :type job_ids: List[str], optional
+        :param collection_ids: collection_ids, defaults to None
+        :type collection_ids: List[str], optional
         :param limit: limit, defaults to None
         :type limit: str, optional
         ...
@@ -585,7 +645,14 @@ class TrialsClient(BaseService):
 
         Validator(TrialsGetFiltersRequestField).validate(field, "field")
         Validator(str).is_array().is_optional().validate(task, "task")
-        Validator(RunState).is_optional().validate(state, "state")
+        Validator(RunState).is_array().is_optional().validate(state, "state")
+        Validator(TrialsGetFiltersRequestOutcome).is_optional().validate(
+            outcome, "outcome"
+        )
+        Validator(str).is_array().is_optional().validate(option, "option")
+        Validator(TrialsGetFiltersRequestRetried).is_optional().validate(
+            retried, "retried"
+        )
         Validator(TrialsGetFiltersRequestAttempts).is_optional().validate(
             attempts, "attempts"
         )
@@ -612,6 +679,9 @@ class TrialsClient(BaseService):
         Validator(str).is_optional().validate(created_before, "created_before")
         Validator(str).is_optional().validate(job_id, "job_id")
         Validator(str).is_array().is_optional().validate(job_ids, "job_ids")
+        Validator(str).is_array().is_optional().validate(
+            collection_ids, "collection_ids"
+        )
         Validator(str).is_optional().validate(limit, "limit")
 
         resolved_config = self._get_resolved_config(
@@ -629,6 +699,9 @@ class TrialsClient(BaseService):
             )
             .add_query("task", task)
             .add_query("state", state)
+            .add_query("outcome", outcome)
+            .add_query("option", option)
+            .add_query("retried", retried)
             .add_query("attempts", attempts)
             .add_query("error_type", error_type)
             .add_query("failed_only", failed_only)
@@ -645,6 +718,7 @@ class TrialsClient(BaseService):
             .add_query("created_before", created_before)
             .add_query("job_id", job_id)
             .add_query("job_ids", job_ids)
+            .add_query("collection_ids", collection_ids)
             .add_query("field", field)
             .add_query("limit", limit)
             .add_error(401, UnauthorizedEncoded)
@@ -663,6 +737,185 @@ class TrialsClient(BaseService):
                 TrialFilterValuesResponse.model_validate(response)
                 if should_validate_response(resolved_config)
                 else construct_lenient(TrialFilterValuesResponse, response)
+            )
+        )
+
+    @cast_models
+    def get_options(
+        self,
+        *,
+        task: List[str] = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetOptionsRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetOptionsRequestRetried = SENTINEL,
+        attempts: TrialsGetOptionsRequestAttempts = SENTINEL,
+        error_type: List[str] = SENTINEL,
+        failed_only: TrialsGetOptionsRequestFailedOnly = SENTINEL,
+        terminal: TrialsGetOptionsRequestTerminal = SENTINEL,
+        name: str = SENTINEL,
+        q: str = SENTINEL,
+        agent_name: List[str] = SENTINEL,
+        agent_version: List[str] = SENTINEL,
+        model_name: List[str] = SENTINEL,
+        model_provider: List[str] = SENTINEL,
+        reasoning_effort: List[str] = SENTINEL,
+        source: List[str] = SENTINEL,
+        created_after: str = SENTINEL,
+        created_before: str = SENTINEL,
+        job_id: str = SENTINEL,
+        job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
+        limit: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> TrialOptionsResponse:
+        """The agent option paths the matching trials set and how many trials have each value. Each path's values are counted under every filter except that path's own option selection. Requires job_id, job_ids or collection_ids.
+
+        :param task: task, defaults to None
+        :type task: List[str], optional
+        :param state: state, defaults to None
+        :type state: List[RunState], optional
+        :param outcome: outcome, defaults to None
+        :type outcome: TrialsGetOptionsRequestOutcome, optional
+        :param option: option, defaults to None
+        :type option: List[str], optional
+        :param retried: retried, defaults to None
+        :type retried: TrialsGetOptionsRequestRetried, optional
+        :param attempts: attempts, defaults to None
+        :type attempts: TrialsGetOptionsRequestAttempts, optional
+        :param error_type: error_type, defaults to None
+        :type error_type: List[str], optional
+        :param failed_only: failed_only, defaults to None
+        :type failed_only: TrialsGetOptionsRequestFailedOnly, optional
+        :param terminal: terminal, defaults to None
+        :type terminal: TrialsGetOptionsRequestTerminal, optional
+        :param name: name, defaults to None
+        :type name: str, optional
+        :param q: q, defaults to None
+        :type q: str, optional
+        :param agent_name: agent_name, defaults to None
+        :type agent_name: List[str], optional
+        :param agent_version: agent_version, defaults to None
+        :type agent_version: List[str], optional
+        :param model_name: model_name, defaults to None
+        :type model_name: List[str], optional
+        :param model_provider: model_provider, defaults to None
+        :type model_provider: List[str], optional
+        :param reasoning_effort: reasoning_effort, defaults to None
+        :type reasoning_effort: List[str], optional
+        :param source: source, defaults to None
+        :type source: List[str], optional
+        :param created_after: created_after, defaults to None
+        :type created_after: str, optional
+        :param created_before: created_before, defaults to None
+        :type created_before: str, optional
+        :param job_id: job_id, defaults to None
+        :type job_id: str, optional
+        :param job_ids: job_ids, defaults to None
+        :type job_ids: List[str], optional
+        :param collection_ids: collection_ids, defaults to None
+        :type collection_ids: List[str], optional
+        :param limit: limit, defaults to None
+        :type limit: str, optional
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: TrialOptionsResponse
+        """
+
+        Validator(str).is_array().is_optional().validate(task, "task")
+        Validator(RunState).is_array().is_optional().validate(state, "state")
+        Validator(TrialsGetOptionsRequestOutcome).is_optional().validate(
+            outcome, "outcome"
+        )
+        Validator(str).is_array().is_optional().validate(option, "option")
+        Validator(TrialsGetOptionsRequestRetried).is_optional().validate(
+            retried, "retried"
+        )
+        Validator(TrialsGetOptionsRequestAttempts).is_optional().validate(
+            attempts, "attempts"
+        )
+        Validator(str).is_array().is_optional().validate(error_type, "error_type")
+        Validator(TrialsGetOptionsRequestFailedOnly).is_optional().validate(
+            failed_only, "failed_only"
+        )
+        Validator(TrialsGetOptionsRequestTerminal).is_optional().validate(
+            terminal, "terminal"
+        )
+        Validator(str).is_optional().validate(name, "name")
+        Validator(str).is_optional().validate(q, "q")
+        Validator(str).is_array().is_optional().validate(agent_name, "agent_name")
+        Validator(str).is_array().is_optional().validate(agent_version, "agent_version")
+        Validator(str).is_array().is_optional().validate(model_name, "model_name")
+        Validator(str).is_array().is_optional().validate(
+            model_provider, "model_provider"
+        )
+        Validator(str).is_array().is_optional().validate(
+            reasoning_effort, "reasoning_effort"
+        )
+        Validator(str).is_array().is_optional().validate(source, "source")
+        Validator(str).is_optional().validate(created_after, "created_after")
+        Validator(str).is_optional().validate(created_before, "created_before")
+        Validator(str).is_optional().validate(job_id, "job_id")
+        Validator(str).is_array().is_optional().validate(job_ids, "job_ids")
+        Validator(str).is_array().is_optional().validate(
+            collection_ids, "collection_ids"
+        )
+        Validator(str).is_optional().validate(limit, "limit")
+
+        resolved_config = self._get_resolved_config(
+            self._get_options_config, request_options
+        )
+
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/trials/options",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_query("task", task)
+            .add_query("state", state)
+            .add_query("outcome", outcome)
+            .add_query("option", option)
+            .add_query("retried", retried)
+            .add_query("attempts", attempts)
+            .add_query("error_type", error_type)
+            .add_query("failed_only", failed_only)
+            .add_query("terminal", terminal)
+            .add_query("name", name)
+            .add_query("q", q)
+            .add_query("agent_name", agent_name)
+            .add_query("agent_version", agent_version)
+            .add_query("model_name", model_name)
+            .add_query("model_provider", model_provider)
+            .add_query("reasoning_effort", reasoning_effort)
+            .add_query("source", source)
+            .add_query("created_after", created_after)
+            .add_query("created_before", created_before)
+            .add_query("job_id", job_id)
+            .add_query("job_ids", job_ids)
+            .add_query("collection_ids", collection_ids)
+            .add_query("limit", limit)
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .serialize()
+            .set_method("GET")
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                TrialOptionsResponse.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(TrialOptionsResponse, response)
             )
         )
 
@@ -1059,7 +1312,10 @@ class RawTrialsClient:
         self,
         *,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsListRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsListRequestRetried = SENTINEL,
         attempts: TrialsListRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsListRequestFailedOnly = SENTINEL,
@@ -1076,9 +1332,11 @@ class RawTrialsClient:
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         page_size: str = SENTINEL,
         cursor: str = SENTINEL,
         sort: TrialsListRequestSort = SENTINEL,
+        reward_key: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> HttpResponse[SyncPager[TrialSummary]]:
         data = TrialsClient.list(
@@ -1089,6 +1347,9 @@ class RawTrialsClient:
                     for k, v in {
                         "task": task,
                         "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
                         "attempts": attempts,
                         "error_type": error_type,
                         "failed_only": failed_only,
@@ -1105,9 +1366,11 @@ class RawTrialsClient:
                         "created_before": created_before,
                         "job_id": job_id,
                         "job_ids": job_ids,
+                        "collection_ids": collection_ids,
                         "page_size": page_size,
                         "cursor": cursor,
                         "sort": sort,
+                        "reward_key": reward_key,
                     }.items()
                     if v is not SENTINEL
                 }
@@ -1182,7 +1445,10 @@ class RawTrialsClient:
         *,
         field: TrialsGetFiltersRequestField,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetFiltersRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetFiltersRequestRetried = SENTINEL,
         attempts: TrialsGetFiltersRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsGetFiltersRequestFailedOnly = SENTINEL,
@@ -1199,6 +1465,7 @@ class RawTrialsClient:
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         limit: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> HttpResponse[TrialFilterValuesResponse]:
@@ -1211,6 +1478,9 @@ class RawTrialsClient:
                     for k, v in {
                         "task": task,
                         "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
                         "attempts": attempts,
                         "error_type": error_type,
                         "failed_only": failed_only,
@@ -1227,6 +1497,72 @@ class RawTrialsClient:
                         "created_before": created_before,
                         "job_id": job_id,
                         "job_ids": job_ids,
+                        "collection_ids": collection_ids,
+                        "limit": limit,
+                    }.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    def get_options(
+        self,
+        *,
+        task: List[str] = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetOptionsRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetOptionsRequestRetried = SENTINEL,
+        attempts: TrialsGetOptionsRequestAttempts = SENTINEL,
+        error_type: List[str] = SENTINEL,
+        failed_only: TrialsGetOptionsRequestFailedOnly = SENTINEL,
+        terminal: TrialsGetOptionsRequestTerminal = SENTINEL,
+        name: str = SENTINEL,
+        q: str = SENTINEL,
+        agent_name: List[str] = SENTINEL,
+        agent_version: List[str] = SENTINEL,
+        model_name: List[str] = SENTINEL,
+        model_provider: List[str] = SENTINEL,
+        reasoning_effort: List[str] = SENTINEL,
+        source: List[str] = SENTINEL,
+        created_after: str = SENTINEL,
+        created_before: str = SENTINEL,
+        job_id: str = SENTINEL,
+        job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
+        limit: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[TrialOptionsResponse]:
+        data = TrialsClient.get_options(
+            self._client,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {
+                        "task": task,
+                        "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
+                        "attempts": attempts,
+                        "error_type": error_type,
+                        "failed_only": failed_only,
+                        "terminal": terminal,
+                        "name": name,
+                        "q": q,
+                        "agent_name": agent_name,
+                        "agent_version": agent_version,
+                        "model_name": model_name,
+                        "model_provider": model_provider,
+                        "reasoning_effort": reasoning_effort,
+                        "source": source,
+                        "created_after": created_after,
+                        "created_before": created_before,
+                        "job_id": job_id,
+                        "job_ids": job_ids,
+                        "collection_ids": collection_ids,
                         "limit": limit,
                     }.items()
                     if v is not SENTINEL
@@ -1366,7 +1702,10 @@ class AsyncTrialsClient(TrialsClient):
         self,
         *,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsListRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsListRequestRetried = SENTINEL,
         attempts: TrialsListRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsListRequestFailedOnly = SENTINEL,
@@ -1383,9 +1722,11 @@ class AsyncTrialsClient(TrialsClient):
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         page_size: str = SENTINEL,
         cursor: str = SENTINEL,
         sort: TrialsListRequestSort = SENTINEL,
+        reward_key: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncPager[TrialSummary]:  # type: ignore[override]
         sync_pager = super().list(
@@ -1395,6 +1736,9 @@ class AsyncTrialsClient(TrialsClient):
                     for k, v in {
                         "task": task,
                         "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
                         "attempts": attempts,
                         "error_type": error_type,
                         "failed_only": failed_only,
@@ -1411,9 +1755,11 @@ class AsyncTrialsClient(TrialsClient):
                         "created_before": created_before,
                         "job_id": job_id,
                         "job_ids": job_ids,
+                        "collection_ids": collection_ids,
                         "page_size": page_size,
                         "cursor": cursor,
                         "sort": sort,
+                        "reward_key": reward_key,
                     }.items()
                     if v is not SENTINEL
                 }
@@ -1495,7 +1841,10 @@ class AsyncTrialsClient(TrialsClient):
         *,
         field: TrialsGetFiltersRequestField,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetFiltersRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetFiltersRequestRetried = SENTINEL,
         attempts: TrialsGetFiltersRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsGetFiltersRequestFailedOnly = SENTINEL,
@@ -1512,6 +1861,7 @@ class AsyncTrialsClient(TrialsClient):
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         limit: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> Awaitable[TrialFilterValuesResponse]:  # type: ignore[override]
@@ -1523,6 +1873,9 @@ class AsyncTrialsClient(TrialsClient):
                     for k, v in {
                         "task": task,
                         "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
                         "attempts": attempts,
                         "error_type": error_type,
                         "failed_only": failed_only,
@@ -1539,6 +1892,70 @@ class AsyncTrialsClient(TrialsClient):
                         "created_before": created_before,
                         "job_id": job_id,
                         "job_ids": job_ids,
+                        "collection_ids": collection_ids,
+                        "limit": limit,
+                    }.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+
+    def get_options(
+        self,
+        *,
+        task: List[str] = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetOptionsRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetOptionsRequestRetried = SENTINEL,
+        attempts: TrialsGetOptionsRequestAttempts = SENTINEL,
+        error_type: List[str] = SENTINEL,
+        failed_only: TrialsGetOptionsRequestFailedOnly = SENTINEL,
+        terminal: TrialsGetOptionsRequestTerminal = SENTINEL,
+        name: str = SENTINEL,
+        q: str = SENTINEL,
+        agent_name: List[str] = SENTINEL,
+        agent_version: List[str] = SENTINEL,
+        model_name: List[str] = SENTINEL,
+        model_provider: List[str] = SENTINEL,
+        reasoning_effort: List[str] = SENTINEL,
+        source: List[str] = SENTINEL,
+        created_after: str = SENTINEL,
+        created_before: str = SENTINEL,
+        job_id: str = SENTINEL,
+        job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
+        limit: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Awaitable[TrialOptionsResponse]:  # type: ignore[override]
+        return to_async(super().get_options)(
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {
+                        "task": task,
+                        "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
+                        "attempts": attempts,
+                        "error_type": error_type,
+                        "failed_only": failed_only,
+                        "terminal": terminal,
+                        "name": name,
+                        "q": q,
+                        "agent_name": agent_name,
+                        "agent_version": agent_version,
+                        "model_name": model_name,
+                        "model_provider": model_provider,
+                        "reasoning_effort": reasoning_effort,
+                        "source": source,
+                        "created_after": created_after,
+                        "created_before": created_before,
+                        "job_id": job_id,
+                        "job_ids": job_ids,
+                        "collection_ids": collection_ids,
                         "limit": limit,
                     }.items()
                     if v is not SENTINEL
@@ -1655,7 +2072,10 @@ class AsyncRawTrialsClient:
         self,
         *,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsListRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsListRequestRetried = SENTINEL,
         attempts: TrialsListRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsListRequestFailedOnly = SENTINEL,
@@ -1672,9 +2092,11 @@ class AsyncRawTrialsClient:
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         page_size: str = SENTINEL,
         cursor: str = SENTINEL,
         sort: TrialsListRequestSort = SENTINEL,
+        reward_key: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> HttpResponse[AsyncPager[TrialSummary]]:
         data = AsyncTrialsClient.list(
@@ -1685,6 +2107,9 @@ class AsyncRawTrialsClient:
                     for k, v in {
                         "task": task,
                         "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
                         "attempts": attempts,
                         "error_type": error_type,
                         "failed_only": failed_only,
@@ -1701,9 +2126,11 @@ class AsyncRawTrialsClient:
                         "created_before": created_before,
                         "job_id": job_id,
                         "job_ids": job_ids,
+                        "collection_ids": collection_ids,
                         "page_size": page_size,
                         "cursor": cursor,
                         "sort": sort,
+                        "reward_key": reward_key,
                     }.items()
                     if v is not SENTINEL
                 }
@@ -1778,7 +2205,10 @@ class AsyncRawTrialsClient:
         *,
         field: TrialsGetFiltersRequestField,
         task: List[str] = SENTINEL,
-        state: RunState = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetFiltersRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetFiltersRequestRetried = SENTINEL,
         attempts: TrialsGetFiltersRequestAttempts = SENTINEL,
         error_type: List[str] = SENTINEL,
         failed_only: TrialsGetFiltersRequestFailedOnly = SENTINEL,
@@ -1795,6 +2225,7 @@ class AsyncRawTrialsClient:
         created_before: str = SENTINEL,
         job_id: str = SENTINEL,
         job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
         limit: str = SENTINEL,
         request_options: Optional[RequestOptions] = None,
     ) -> HttpResponse[TrialFilterValuesResponse]:
@@ -1807,6 +2238,9 @@ class AsyncRawTrialsClient:
                     for k, v in {
                         "task": task,
                         "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
                         "attempts": attempts,
                         "error_type": error_type,
                         "failed_only": failed_only,
@@ -1823,6 +2257,72 @@ class AsyncRawTrialsClient:
                         "created_before": created_before,
                         "job_id": job_id,
                         "job_ids": job_ids,
+                        "collection_ids": collection_ids,
+                        "limit": limit,
+                    }.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    async def get_options(
+        self,
+        *,
+        task: List[str] = SENTINEL,
+        state: List[RunState] = SENTINEL,
+        outcome: TrialsGetOptionsRequestOutcome = SENTINEL,
+        option: List[str] = SENTINEL,
+        retried: TrialsGetOptionsRequestRetried = SENTINEL,
+        attempts: TrialsGetOptionsRequestAttempts = SENTINEL,
+        error_type: List[str] = SENTINEL,
+        failed_only: TrialsGetOptionsRequestFailedOnly = SENTINEL,
+        terminal: TrialsGetOptionsRequestTerminal = SENTINEL,
+        name: str = SENTINEL,
+        q: str = SENTINEL,
+        agent_name: List[str] = SENTINEL,
+        agent_version: List[str] = SENTINEL,
+        model_name: List[str] = SENTINEL,
+        model_provider: List[str] = SENTINEL,
+        reasoning_effort: List[str] = SENTINEL,
+        source: List[str] = SENTINEL,
+        created_after: str = SENTINEL,
+        created_before: str = SENTINEL,
+        job_id: str = SENTINEL,
+        job_ids: List[str] = SENTINEL,
+        collection_ids: List[str] = SENTINEL,
+        limit: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[TrialOptionsResponse]:
+        data = await AsyncTrialsClient.get_options(
+            self._client,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {
+                        "task": task,
+                        "state": state,
+                        "outcome": outcome,
+                        "option": option,
+                        "retried": retried,
+                        "attempts": attempts,
+                        "error_type": error_type,
+                        "failed_only": failed_only,
+                        "terminal": terminal,
+                        "name": name,
+                        "q": q,
+                        "agent_name": agent_name,
+                        "agent_version": agent_version,
+                        "model_name": model_name,
+                        "model_provider": model_provider,
+                        "reasoning_effort": reasoning_effort,
+                        "source": source,
+                        "created_after": created_after,
+                        "created_before": created_before,
+                        "job_id": job_id,
+                        "job_ids": job_ids,
+                        "collection_ids": collection_ids,
                         "limit": limit,
                     }.items()
                     if v is not SENTINEL

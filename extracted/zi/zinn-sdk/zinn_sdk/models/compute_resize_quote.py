@@ -18,9 +18,9 @@ class ComputeResizeQuote:
             spec (str): The size the figure is for. ⛔⛔ An opaque `sz-…` id on a customer response (SUPPLYCHK: a supplier's
                 machine code names the supplier, and server suppliers are never shown to customers).
             plan_code (str): The plan quoted, on an own-account range. `""` on the resold range.
-            price_minor (int | None): ⛔ D24975 (W43-48). OUR price for the plan, in minor units, in the machine's own data
-                centre at its own cadence. On an own-account range this is the only figure; `amount` and `detail` are blank,
-                because the provider's figure there is our cost. `null` on the resold range.
+            price_minor (int | None): ⛔ (W43-48). OUR price for the plan, in minor units, in the machine's own data centre
+                at its own cadence. On an own-account range this is the only figure; `amount` and `detail` are blank, because
+                the provider's figure there is our cost. `null` on the resold range.
             currency (str): ISO currency of `price_minor`, or `""`.
             interval (str): `monthly` or `annual` — the machine's billing cadence — or `""`.
             amount (str): The provider's figure, verbatim. Rendered as the provider stated it and labelled as the provider's

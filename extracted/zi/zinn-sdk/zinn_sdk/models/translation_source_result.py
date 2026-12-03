@@ -16,9 +16,9 @@ class TranslationSourceResult:
     """
     Attributes:
         surface (TranslationSurface): What kind of content a source string is. Drives the admin Translation Status
-            coverage matrix and lets a caller fetch only the surfaces it renders (docs/28). `admin_ui` is the staff
-            console's catalogue and the one surface translated into a SUBSET of the enabled locales — Arabic only, because
-            the admin console ships `en` + `ar` (docs/759). Example: page.
+            coverage matrix and lets a caller fetch only the surfaces it renders. `admin_ui` is the staff console's
+            catalogue and the one surface translated into a SUBSET of the enabled locales — Arabic only, because the admin
+            console ships `en` + `ar`. Example: page.
         object_ref (str): Opaque reference to the owning entity, conventionally `<kind>:<id>` — e.g.
             `kb_article:0190f1a2-…` or `page:pricing`. The engine never parses it; it is the caller's join key back to its
             own content. Example: page:pricing.

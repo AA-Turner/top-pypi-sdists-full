@@ -27,12 +27,9 @@ T = TypeVar("T", bound="ExtraPurchase")
 class ExtraPurchase:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        extra_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        extra_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (ExtraPurchaseStatus): An extra purchase's lifecycle state. `awaiting_payment` (Q225): placed by a one-
             click buy with nothing on file to charge, waiting for the customer to pay its order on-session — never charged,
             never a failure, and not a product the customer holds until it moves to `fulfilling`. `superseded` (Q321): an
@@ -42,7 +39,7 @@ class ExtraPurchase:
         fulfilment_type (ExtraFulfilmentType): How an extra is delivered.
         interval (ExtraInterval): One-off charge or a recurring subscription. `annual` is a PURCHASE term only — an SEO
             tool bought twelve months at a time at V1's yearly saving (D19, 2026-09-25). No catalogue row carries it.
-        price (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        price (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         recurrence (ExtraPurchaseRecurrence): Whether the recurrence behind this purchase is still live. `none` = it
             never recurred (a one-off); `active` = a scheduled charge exists; `ended` = it recurred and no longer does.
             Three values rather than a boolean because a one-off and a lapsed subscription are opposite facts that
@@ -61,12 +58,15 @@ class ExtraPurchase:
             all.
         renews_as (ExtraPurchaseRenewsAsType1 | None | Unset): Q321 — the smaller tier of the same SEO tool chosen for
             the next renewal (`scheduleExtraTierSwitch`), or `null` when the purchase renews as itself.
-        arrears (ExtraPurchaseArrears | None | Unset): s1014 R40 GAP-5/6/7 (docs/747 §2b, V1 parity). `null`, or this
-            add-on's unpaid renewal: `grace` — it keeps working until `freezes_on` (3 days after the renewal fell due);
-            `frozen` — it is paused. `amount_owed` is the total of the unpaid renewal `orders` (tax included); paying all of
-            them is paying in full, and a paused add-on then comes back automatically within minutes.
+        arrears (ExtraPurchaseArrears | None | Unset): s1014 R40 GAP-5/6/7 (V1 parity). `null`, or this add-on's unpaid
+            renewal: `grace` — it keeps working until `freezes_on` (3 days after the renewal fell due); `frozen` — it is
+            paused. `amount_owed` is the total of the unpaid renewal `orders` (tax included); paying all of them is paying
+            in full, and a paused add-on then comes back automatically within minutes.
         sla_due_at (datetime.datetime | None | Unset):
         completed_at (datetime.datetime | None | Unset):
+        comp_ends_at (datetime.datetime | None | Unset): When a staff comp stops granting (`null` = until refunded;
+            always `null` for a bought purchase). Once it has passed the add-on is no longer on the customer's plan, so the
+            dashboard stops saying it is (r123).
         failure_reason (str | Unset):
     """
 
@@ -91,6 +91,7 @@ class ExtraPurchase:
     arrears: ExtraPurchaseArrears | None | Unset = UNSET
     sla_due_at: datetime.datetime | None | Unset = UNSET
     completed_at: datetime.datetime | None | Unset = UNSET
+    comp_ends_at: datetime.datetime | None | Unset = UNSET
     failure_reason: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -200,6 +201,14 @@ class ExtraPurchase:
         else:
             completed_at = self.completed_at
 
+        comp_ends_at: None | str | Unset
+        if isinstance(self.comp_ends_at, Unset):
+            comp_ends_at = UNSET
+        elif isinstance(self.comp_ends_at, datetime.datetime):
+            comp_ends_at = self.comp_ends_at.isoformat()
+        else:
+            comp_ends_at = self.comp_ends_at
+
         failure_reason = self.failure_reason
 
         field_dict: dict[str, Any] = {}
@@ -239,6 +248,8 @@ class ExtraPurchase:
             field_dict["sla_due_at"] = sla_due_at
         if completed_at is not UNSET:
             field_dict["completed_at"] = completed_at
+        if comp_ends_at is not UNSET:
+            field_dict["comp_ends_at"] = comp_ends_at
         if failure_reason is not UNSET:
             field_dict["failure_reason"] = failure_reason
 
@@ -443,6 +454,23 @@ class ExtraPurchase:
 
         completed_at = _parse_completed_at(d.pop("completed_at", UNSET))
 
+        def _parse_comp_ends_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                comp_ends_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return comp_ends_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        comp_ends_at = _parse_comp_ends_at(d.pop("comp_ends_at", UNSET))
+
         failure_reason = d.pop("failure_reason", UNSET)
 
         extra_purchase = cls(
@@ -467,6 +495,7 @@ class ExtraPurchase:
             arrears=arrears,
             sla_due_at=sla_due_at,
             completed_at=completed_at,
+            comp_ends_at=comp_ends_at,
             failure_reason=failure_reason,
         )
 

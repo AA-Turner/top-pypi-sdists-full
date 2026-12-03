@@ -26,7 +26,7 @@ use crate::{
     log_d,
     networking::ResponseData,
     specs_adapter::{
-        SpecsInfo, SpecsSyncTrigger, StatsigHttpSpecsAdapter,
+        SpecsBody, SpecsInfo, SpecsSyncTrigger, StatsigHttpSpecsAdapter,
         remote_config_value_hydrator::{
             MmapRemoteValueProof, StoreHydrationOptions, VerifiedRemoteValue,
         },
@@ -74,9 +74,12 @@ pub(super) async fn fetch_and_write_mmap(
             specs_info.checksum = previous.checksum.clone();
         }
         let response = adapter
-            .fetch_specs_from_network(specs_info, SpecsSyncTrigger::Manual)
+            .fetch_specs(specs_info, SpecsSyncTrigger::Manual, SpecsBody::Optional)
             .await
             .map_err(StatsigErr::NetworkError)?;
+        if response.data.confirmed_no_update {
+            return Ok(MmapWriteOutcome::NoUpdate);
+        }
 
         let project = MmapProjectId::for_sdk_key(sdk_key);
         let _graph_lock = MMAP_GRAPH_WRITE_LOCK.lock().await;

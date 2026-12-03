@@ -16,7 +16,7 @@ class RenewalCreditShortfall:
     """A credit-paid renewal the credit will not cover. Integer minor units.
 
     Attributes:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plan_name (str):
         due_at (datetime.datetime):

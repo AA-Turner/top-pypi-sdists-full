@@ -125,8 +125,8 @@ def sync_detailed(
     """Download the sites in scope as a CSV.
 
      The same sites `listSites` would return for the same query, as a streamed `text/csv` attachment — V1
-    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported in
-    `docs/35` §0.3c until W29-U.
+    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported until
+    W29-U.
 
     ⛔⛔ **Server-side over the WHOLE matching set, and that is the point of it existing as an endpoint at
     all.** `listSites` is cursor-paginated, so a CSV assembled in the browser would contain one page and
@@ -142,29 +142,29 @@ def sync_detailed(
     anchor navigation sends no bearer token and the engine has no cookie authentication to fall back on,
     so an anchor answers **401** and the customer sees nothing happen. Download it with an authenticated
     `fetch` and hand the result to the browser as a blob. This is not hypothetical: the estate shipped
-    three staff download buttons built as anchors and every one of them was dead (`docs/72` D14200).
+    three staff download buttons built as anchors and every one of them was dead.
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
     tooling. Column order is part of the contract — new columns are appended, never inserted.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         server (str | Unset):
@@ -225,8 +225,8 @@ def sync(
     """Download the sites in scope as a CSV.
 
      The same sites `listSites` would return for the same query, as a streamed `text/csv` attachment — V1
-    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported in
-    `docs/35` §0.3c until W29-U.
+    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported until
+    W29-U.
 
     ⛔⛔ **Server-side over the WHOLE matching set, and that is the point of it existing as an endpoint at
     all.** `listSites` is cursor-paginated, so a CSV assembled in the browser would contain one page and
@@ -242,29 +242,29 @@ def sync(
     anchor navigation sends no bearer token and the engine has no cookie authentication to fall back on,
     so an anchor answers **401** and the customer sees nothing happen. Download it with an authenticated
     `fetch` and hand the result to the browser as a blob. This is not hypothetical: the estate shipped
-    three staff download buttons built as anchors and every one of them was dead (`docs/72` D14200).
+    three staff download buttons built as anchors and every one of them was dead.
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
     tooling. Column order is part of the contract — new columns are appended, never inserted.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         server (str | Unset):
@@ -320,8 +320,8 @@ async def asyncio_detailed(
     """Download the sites in scope as a CSV.
 
      The same sites `listSites` would return for the same query, as a streamed `text/csv` attachment — V1
-    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported in
-    `docs/35` §0.3c until W29-U.
+    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported until
+    W29-U.
 
     ⛔⛔ **Server-side over the WHOLE matching set, and that is the point of it existing as an endpoint at
     all.** `listSites` is cursor-paginated, so a CSV assembled in the browser would contain one page and
@@ -337,29 +337,29 @@ async def asyncio_detailed(
     anchor navigation sends no bearer token and the engine has no cookie authentication to fall back on,
     so an anchor answers **401** and the customer sees nothing happen. Download it with an authenticated
     `fetch` and hand the result to the browser as a blob. This is not hypothetical: the estate shipped
-    three staff download buttons built as anchors and every one of them was dead (`docs/72` D14200).
+    three staff download buttons built as anchors and every one of them was dead.
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
     tooling. Column order is part of the contract — new columns are appended, never inserted.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         server (str | Unset):
@@ -418,8 +418,8 @@ async def asyncio(
     """Download the sites in scope as a CSV.
 
      The same sites `listSites` would return for the same query, as a streamed `text/csv` attachment — V1
-    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported in
-    `docs/35` §0.3c until W29-U.
+    parity (`deploy.views.SiteExport`, "Choose sites → Export to CSV"), recorded as unported until
+    W29-U.
 
     ⛔⛔ **Server-side over the WHOLE matching set, and that is the point of it existing as an endpoint at
     all.** `listSites` is cursor-paginated, so a CSV assembled in the browser would contain one page and
@@ -435,29 +435,29 @@ async def asyncio(
     anchor navigation sends no bearer token and the engine has no cookie authentication to fall back on,
     so an anchor answers **401** and the customer sees nothing happen. Download it with an authenticated
     `fetch` and hand the result to the browser as a blob. This is not hypothetical: the estate shipped
-    three staff download buttons built as anchors and every one of them was dead (`docs/72` D14200).
+    three staff download buttons built as anchors and every one of them was dead.
 
     The header row is English and is **not** localized: the consumer is a spreadsheet or a script, and a
     header that changed with the viewer's locale would make one customer's file unreadable by another's
     tooling. Column order is part of the contract — new columns are appended, never inserted.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         server (str | Unset):

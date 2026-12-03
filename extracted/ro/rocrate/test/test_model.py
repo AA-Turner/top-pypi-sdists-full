@@ -101,6 +101,31 @@ def test_dereferencing_equivalent_id(test_data_dir, name):
         assert deref_entity is entity
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="CI sometimes fails on macOS")
+def test_dereferencing_perf():
+    """\
+    Test that dereferencing an entity happens in constant time.
+
+    See https://github.com/ResearchObject/ro-crate-py/issues/270 (this is a
+    regression test). The time required for 100 iterations should be ~0.01s if
+    entities are dereferenced in constant time, ~1s if they are dereferenced
+    in linear time.
+    """
+    n_actions = 250
+    crate = ROCrate()
+    instrument = crate.add(ContextEntity(crate, properties={
+        "@type": "SoftwareApplication"
+    }))
+    actions = []
+    for i in range(n_actions):
+        actions.append(crate.add_action(instrument, properties={
+            "actionStatus": {"@id": "http://schema.org/CompletedActionStatus"}
+        }))
+    assert timeit.Timer(
+        "for a in actions: a.get('actionStatus')", globals=locals()
+    ).timeit(100) < 0.1
+
+
 def test_data_entities(test_data_dir):
     crate = ROCrate()
     file_ = crate.add(File(crate, test_data_dir / 'sample_file.txt'))
@@ -263,6 +288,15 @@ def test_delete(test_data_dir):
     assert file2 not in crate.data_entities
     assert "hasPart" not in crate.root_dataset
     crate.delete(file2)  # no-op
+    # subcrates
+    subcrate = crate.add(Subcrate(crate, test_data_dir / 'crate-1.0'))
+    assert subcrate in crate.subcrate_entities
+    assert subcrate in crate.data_entities
+    assert subcrate in crate.root_dataset["hasPart"]
+    crate.delete(subcrate)
+    assert subcrate not in crate.subcrate_entities
+    assert subcrate not in crate.data_entities
+    assert "hasPart" not in crate.root_dataset
     # contextual entities
     john = crate.add(Person(crate, '#john', {'name': 'John Doe'}))
     assert john in crate.contextual_entities

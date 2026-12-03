@@ -83,13 +83,13 @@ def sync_detailed(
 ) -> Response[Error | SiteApplicationReinstall]:
     """Whether this site's PHP application can be reinstalled, and the latest run.
 
-     MOODLEOPS-r26 (docs/557 §11). The card's one read: which modes are offered (`keep_database` only
-    where the application can reconnect new files to its existing tables) and the latest reinstall with
-    its outcome. Requires `sites.view`. `503` when the workflow engine cannot be asked — "could not ask"
-    never reads as "never ran".
+     The card's one read: which modes are offered (`keep_database` only where the application can
+    reconnect new files to its existing tables) and the latest reinstall with its outcome. Requires
+    `sites.view`. `503` when the workflow engine cannot be asked — "could not ask" never reads as "never
+    ran".
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -118,13 +118,13 @@ def sync(
 ) -> Error | SiteApplicationReinstall | None:
     """Whether this site's PHP application can be reinstalled, and the latest run.
 
-     MOODLEOPS-r26 (docs/557 §11). The card's one read: which modes are offered (`keep_database` only
-    where the application can reconnect new files to its existing tables) and the latest reinstall with
-    its outcome. Requires `sites.view`. `503` when the workflow engine cannot be asked — "could not ask"
-    never reads as "never ran".
+     The card's one read: which modes are offered (`keep_database` only where the application can
+    reconnect new files to its existing tables) and the latest reinstall with its outcome. Requires
+    `sites.view`. `503` when the workflow engine cannot be asked — "could not ask" never reads as "never
+    ran".
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -148,13 +148,13 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteApplicationReinstall]:
     """Whether this site's PHP application can be reinstalled, and the latest run.
 
-     MOODLEOPS-r26 (docs/557 §11). The card's one read: which modes are offered (`keep_database` only
-    where the application can reconnect new files to its existing tables) and the latest reinstall with
-    its outcome. Requires `sites.view`. `503` when the workflow engine cannot be asked — "could not ask"
-    never reads as "never ran".
+     The card's one read: which modes are offered (`keep_database` only where the application can
+    reconnect new files to its existing tables) and the latest reinstall with its outcome. Requires
+    `sites.view`. `503` when the workflow engine cannot be asked — "could not ask" never reads as "never
+    ran".
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -181,13 +181,13 @@ async def asyncio(
 ) -> Error | SiteApplicationReinstall | None:
     """Whether this site's PHP application can be reinstalled, and the latest run.
 
-     MOODLEOPS-r26 (docs/557 §11). The card's one read: which modes are offered (`keep_database` only
-    where the application can reconnect new files to its existing tables) and the latest reinstall with
-    its outcome. Requires `sites.view`. `503` when the workflow engine cannot be asked — "could not ask"
-    never reads as "never ran".
+     The card's one read: which modes are offered (`keep_database` only where the application can
+    reconnect new files to its existing tables) and the latest reinstall with its outcome. Requires
+    `sites.view`. `503` when the workflow engine cannot be asked — "could not ask" never reads as "never
+    ran".
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

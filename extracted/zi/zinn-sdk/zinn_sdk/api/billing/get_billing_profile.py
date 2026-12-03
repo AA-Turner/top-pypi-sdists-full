@@ -84,13 +84,13 @@ def sync_detailed(
 ) -> Response[BillingProfile | Error]:
     """Get the organization's billing profile.
 
-     Returns the customer's one "Bill to" block — what renders on the next invoice (docs/34 §2.5). An
-    organization that has never saved one gets a **200 with an empty profile** (every field blank,
-    `updated_at` null), not a 404, so the form always has a shape to render. Requires `billing.view`.
+     Returns the customer's one "Bill to" block — what renders on the next invoice. An organization that
+    has never saved one gets a **200 with an empty profile** (every field blank, `updated_at` null), not
+    a 404, so the form always has a shape to render. Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,13 +118,13 @@ def sync(
 ) -> BillingProfile | Error | None:
     """Get the organization's billing profile.
 
-     Returns the customer's one "Bill to" block — what renders on the next invoice (docs/34 §2.5). An
-    organization that has never saved one gets a **200 with an empty profile** (every field blank,
-    `updated_at` null), not a 404, so the form always has a shape to render. Requires `billing.view`.
+     Returns the customer's one "Bill to" block — what renders on the next invoice. An organization that
+    has never saved one gets a **200 with an empty profile** (every field blank, `updated_at` null), not
+    a 404, so the form always has a shape to render. Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,13 +147,13 @@ async def asyncio_detailed(
 ) -> Response[BillingProfile | Error]:
     """Get the organization's billing profile.
 
-     Returns the customer's one "Bill to" block — what renders on the next invoice (docs/34 §2.5). An
-    organization that has never saved one gets a **200 with an empty profile** (every field blank,
-    `updated_at` null), not a 404, so the form always has a shape to render. Requires `billing.view`.
+     Returns the customer's one "Bill to" block — what renders on the next invoice. An organization that
+    has never saved one gets a **200 with an empty profile** (every field blank, `updated_at` null), not
+    a 404, so the form always has a shape to render. Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,13 +179,13 @@ async def asyncio(
 ) -> BillingProfile | Error | None:
     """Get the organization's billing profile.
 
-     Returns the customer's one "Bill to" block — what renders on the next invoice (docs/34 §2.5). An
-    organization that has never saved one gets a **200 with an empty profile** (every field blank,
-    `updated_at` null), not a 404, so the form always has a shape to render. Requires `billing.view`.
+     Returns the customer's one "Bill to" block — what renders on the next invoice. An organization that
+    has never saved one gets a **200 with an empty profile** (every field blank, `updated_at` null), not
+    a 404, so the form always has a shape to render. Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

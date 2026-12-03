@@ -17,12 +17,11 @@ T = TypeVar("T", bound="ApiKeyCreated")
 class ApiKeyCreated:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         name (str):  Example: CI deploy key.
         prefix (str): The key's public lookup id (the middle segment of the token). Example: EXAMPLEPREFIX00.
         scopes (list[str]): The RBAC permission keys this key may exercise. Example: ['sites.view', 'sites.create'].
-        sandbox (bool): A sandbox (test-mode) key suppresses billing + provisioning (docs/09 §2). Example: False.
+        sandbox (bool): A sandbox (test-mode) key suppresses billing + provisioning. Example: False.
         created_at (datetime.datetime):
         token (str): The full `zdk_<mode>_<prefix>_<secret>` token. Shown **once, here only** — store it now; it cannot
             be retrieved again, only replaced. Example: zdk_live_EXAMPLE000000000_EXAMPLEONLYNOTAREALKEY0000000000.

@@ -78,7 +78,7 @@ def sync_detailed(
     `hosting.import.manage`.
 
     Args:
-        import_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        import_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -114,7 +114,7 @@ def sync(
     `hosting.import.manage`.
 
     Args:
-        import_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        import_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -145,7 +145,7 @@ async def asyncio_detailed(
     `hosting.import.manage`.
 
     Args:
-        import_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        import_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -179,7 +179,7 @@ async def asyncio(
     `hosting.import.manage`.
 
     Args:
-        import_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        import_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

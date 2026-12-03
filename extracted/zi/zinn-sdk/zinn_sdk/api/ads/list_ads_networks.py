@@ -66,12 +66,12 @@ def sync_detailed(
 ) -> Response[Error | ListAdsNetworksResponse200]:
     """Every ad network Zinn® Ads has a driver for (za-54).
 
-     Gated on `ads.view`. Read from the one network registry (docs/1006 §66), never a call to a vendor.
-    Each row names the network (`label`, a proper noun), the click id it adds to a landing URL, what the
-    autopilot does there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`,
-    `bids`, `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read
-    into the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether
-    it can be connected now (`available`: its app credentials are configured).
+     Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
+    the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
+    there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`, `bids`,
+    `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read into
+    the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether it
+    can be connected now (`available`: its app credentials are configured).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -96,12 +96,12 @@ def sync(
 ) -> Error | ListAdsNetworksResponse200 | None:
     """Every ad network Zinn® Ads has a driver for (za-54).
 
-     Gated on `ads.view`. Read from the one network registry (docs/1006 §66), never a call to a vendor.
-    Each row names the network (`label`, a proper noun), the click id it adds to a landing URL, what the
-    autopilot does there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`,
-    `bids`, `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read
-    into the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether
-    it can be connected now (`available`: its app credentials are configured).
+     Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
+    the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
+    there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`, `bids`,
+    `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read into
+    the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether it
+    can be connected now (`available`: its app credentials are configured).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -122,12 +122,12 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsNetworksResponse200]:
     """Every ad network Zinn® Ads has a driver for (za-54).
 
-     Gated on `ads.view`. Read from the one network registry (docs/1006 §66), never a call to a vendor.
-    Each row names the network (`label`, a proper noun), the click id it adds to a landing URL, what the
-    autopilot does there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`,
-    `bids`, `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read
-    into the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether
-    it can be connected now (`available`: its app credentials are configured).
+     Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
+    the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
+    there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`, `bids`,
+    `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read into
+    the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether it
+    can be connected now (`available`: its app credentials are configured).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -150,12 +150,12 @@ async def asyncio(
 ) -> Error | ListAdsNetworksResponse200 | None:
     """Every ad network Zinn® Ads has a driver for (za-54).
 
-     Gated on `ads.view`. Read from the one network registry (docs/1006 §66), never a call to a vendor.
-    Each row names the network (`label`, a proper noun), the click id it adds to a landing URL, what the
-    autopilot does there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`,
-    `bids`, `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read
-    into the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether
-    it can be connected now (`available`: its app credentials are configured).
+     Gated on `ads.view`. Read from the one network registry, never a call to a vendor. Each row names
+    the network (`label`, a proper noun), the click id it adds to a landing URL, what the autopilot does
+    there (`capabilities[]`, stable codes from `search_terms`, `keywords`, `negatives`, `bids`,
+    `budgets`, `audiences`, `creatives`, `placements`), whether its campaigns and spend are read into
+    the stored reading (`campaign_feed`), whether the daily audit runs on it (`audit`) and whether it
+    can be connected now (`available`: its app credentials are configured).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -18,14 +18,13 @@ T = TypeVar("T", bound="Payment")
 
 @_attrs_define
 class Payment:
-    """A payment summary. The gateway-side `provider_ref` is an engine secret and is never returned (CLAUDE.md §2.4).
+    """A payment summary. The gateway-side `provider_ref` is an engine secret and is never returned.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (PaymentStatus):
         amount_minor (int):
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         wallet_applied_minor (int | Unset): Wallet credit applied before the gateway was charged.
         refunded_minor (int | Unset):
         failure_reason (str | Unset):

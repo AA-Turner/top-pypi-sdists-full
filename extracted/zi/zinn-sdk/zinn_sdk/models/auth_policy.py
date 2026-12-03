@@ -11,7 +11,7 @@ T = TypeVar("T", bound="AuthPolicy")
 
 @_attrs_define
 class AuthPolicy:
-    """An org's per-org authentication policy (docs/35
+    """An org's per-org authentication policy
 
     Attributes:
         require_mfa (bool): When true, members must authenticate with a second factor (TOTP or a passkey) to exercise

@@ -1,5 +1,5 @@
 """SettingKey: the seven settings `settings.json` holds; SetBy: who chose a value. One vocabulary for the
-CLI, the Probe service and the Mac app (plan app-never-waits: settings are a file the service makes true)."""
+CLI and the Probe service (plan app-never-waits: settings are a file the service makes true)."""
 
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ class SettingKey(StrEnum):
 
 
 class SetBy(StrEnum):
-    """Who chose a setting's value: a person at a terminal, a coding agent, the Probe app, or an older Probe
-    copy that wrote the live value directly (adopted by the service)."""
+    """Who chose a setting's value: a person at a terminal, a coding agent, an old desktop app (`app`, still
+    readable on stored rows), or an older Probe copy that wrote the live value directly (adopted by the service)."""
 
     PERSON = "person"
     AGENT = "agent"

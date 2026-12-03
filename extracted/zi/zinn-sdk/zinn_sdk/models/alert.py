@@ -34,7 +34,7 @@ class Alert:
                 that copy under the `notice.body.` prefix the banner path adds. Empty for an operator-authored notice, which has
                 no key — see `title`/`body_html`.
             params (AlertParams): Interpolation values. A `__list`/`__utc` suffix means the client must format the value for
-                the reader's locale (D13240 — an English date welded into a translated sentence was live on every dashboard).
+                the reader's locale (— an English date welded into a translated sentence was live on every dashboard).
             href (str): In-app path to deep-link to, or empty for an alert with nowhere to go.
             at (datetime.datetime | None):
             notice_id (str): Set only for a notice-backed alert — what `POST /v1/notices/{id}/dismiss` needs. Empty for a

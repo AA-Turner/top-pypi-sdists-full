@@ -121,7 +121,7 @@ def sync_detailed(
     nothing and charge nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSetBackupsRequest): ⛔⛔ **Chargeable in one direction and destructive in
             the other.** Enabling automatic backups costs a percentage of the machine's price for as
@@ -179,7 +179,7 @@ def sync(
     nothing and charge nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSetBackupsRequest): ⛔⛔ **Chargeable in one direction and destructive in
             the other.** Enabling automatic backups costs a percentage of the machine's price for as
@@ -232,7 +232,7 @@ async def asyncio_detailed(
     nothing and charge nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSetBackupsRequest): ⛔⛔ **Chargeable in one direction and destructive in
             the other.** Enabling automatic backups costs a percentage of the machine's price for as
@@ -288,7 +288,7 @@ async def asyncio(
     nothing and charge nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSetBackupsRequest): ⛔⛔ **Chargeable in one direction and destructive in
             the other.** Enabling automatic backups costs a percentage of the machine's price for as

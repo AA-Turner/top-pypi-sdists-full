@@ -10,6 +10,8 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+pub(crate) const ACCEPT_NO_UPDATE_204: &str = "accept_no_update_204";
+
 #[derive(Clone)]
 pub struct RequestArgs {
     pub url: String,
@@ -66,23 +68,36 @@ impl RequestArgs {
         }
     }
 
+    pub(crate) fn accepts_no_update_204(&self) -> bool {
+        self.query_params
+            .as_ref()
+            .and_then(|params| params.get(ACCEPT_NO_UPDATE_204))
+            .is_some_and(|value| value == "true")
+    }
+
+    // SFP caches negotiated polls by raw query. Keep sinceTime first, as on SFP's own polls.
+    pub(crate) fn ordered_poll_params(&self) -> Option<Vec<(&String, &String)>> {
+        if !self.accepts_no_update_204() {
+            return None;
+        }
+        let mut params: Vec<_> = self.query_params.as_ref()?.iter().collect();
+        params.sort_unstable_by_key(|(key, _)| (key.as_str() != "sinceTime", *key));
+        Some(params)
+    }
+
     pub fn get_fully_qualified_url(&self) -> String {
         let mut url = self.url.clone();
-        let query_params = match &self.query_params {
-            Some(params) => params,
-            None => return url,
-        };
-
-        let query_params_str = query_params
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("&");
-
-        if !query_params_str.is_empty() {
-            url.push_str(&format!("?{query_params_str}"));
+        let params = self
+            .ordered_poll_params()
+            .unwrap_or_else(|| self.query_params.iter().flatten().collect());
+        let mut separator = '?';
+        for (key, value) in params {
+            url.push(separator);
+            url.push_str(key);
+            url.push('=');
+            url.push_str(value);
+            separator = '&';
         }
-
         url
     }
 
@@ -239,6 +254,7 @@ impl<T: std::io::Read + std::io::Seek + std::fmt::Debug + Send + Sync> ResponseD
 pub struct ResponseData {
     stream: Box<dyn ResponseDataStream>,
     is_buffered: bool,
+    pub(crate) confirmed_no_update: bool,
     headers: Option<HashMap<String, String>>,
     repeated_headers: Vec<(String, String)>,
     shared_bytes: Option<Arc<[u8]>>,
@@ -262,6 +278,7 @@ impl ResponseData {
         Self {
             stream: Box::new(Cursor::new(bytes)),
             is_buffered: true,
+            confirmed_no_update: false,
             headers,
             repeated_headers: Vec::new(),
             shared_bytes: None,
@@ -277,6 +294,7 @@ impl ResponseData {
         Self {
             stream: Box::new(Cursor::new(Arc::clone(&bytes))),
             is_buffered: true,
+            confirmed_no_update: false,
             headers,
             repeated_headers: Vec::new(),
             shared_bytes: Some(bytes),
@@ -296,6 +314,7 @@ impl ResponseData {
         Self {
             stream,
             is_buffered: false,
+            confirmed_no_update: false,
             headers,
             repeated_headers: Vec::new(),
             shared_bytes: None,
@@ -389,6 +408,7 @@ impl ResponseData {
     pub(crate) fn replace_bytes(&mut self, bytes: Vec<u8>) {
         self.stream = Box::new(Cursor::new(bytes));
         self.is_buffered = true;
+        self.confirmed_no_update = false;
         self.shared_bytes = None;
         self.prepared_protobuf_stream = None;
         self.data_store_protobuf_bytes = None;

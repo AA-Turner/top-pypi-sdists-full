@@ -19,6 +19,7 @@ JobsListTasksRequestSortBy = typing.Union[
         "input_tokens",
         "output_tokens",
         "cache_tokens",
+        "cache_write_tokens",
         "cost_usd",
     ],
     typing.Any,

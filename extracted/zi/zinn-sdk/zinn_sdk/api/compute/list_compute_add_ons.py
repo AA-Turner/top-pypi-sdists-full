@@ -84,10 +84,10 @@ def sync_detailed(
      The add-on catalogue — bare, CloudLinux, Plesk, and the managed service — priced in the currency
     asked for and filtered to what is actually in stock.
 
-    ⭐ These are the decisions `docs/127` §2 took on 2026-08-15 (D1–D5), expressed as rows a customer can
-    buy. They are **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the
-    two multiply rather than choosing between each other. What the API calls a `ComputeTier` elsewhere
-    is the SIZE; this is the software.
+    ⭐ These are the decisions took on 2026-08-15 (D1–D5), expressed as rows a customer can buy. They are
+    **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the two multiply
+    rather than choosing between each other. What the API calls a `ComputeTier` elsewhere is the SIZE;
+    this is the software.
 
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
@@ -135,10 +135,10 @@ def sync(
      The add-on catalogue — bare, CloudLinux, Plesk, and the managed service — priced in the currency
     asked for and filtered to what is actually in stock.
 
-    ⭐ These are the decisions `docs/127` §2 took on 2026-08-15 (D1–D5), expressed as rows a customer can
-    buy. They are **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the
-    two multiply rather than choosing between each other. What the API calls a `ComputeTier` elsewhere
-    is the SIZE; this is the software.
+    ⭐ These are the decisions took on 2026-08-15 (D1–D5), expressed as rows a customer can buy. They are
+    **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the two multiply
+    rather than choosing between each other. What the API calls a `ComputeTier` elsewhere is the SIZE;
+    this is the software.
 
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
@@ -181,10 +181,10 @@ async def asyncio_detailed(
      The add-on catalogue — bare, CloudLinux, Plesk, and the managed service — priced in the currency
     asked for and filtered to what is actually in stock.
 
-    ⭐ These are the decisions `docs/127` §2 took on 2026-08-15 (D1–D5), expressed as rows a customer can
-    buy. They are **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the
-    two multiply rather than choosing between each other. What the API calls a `ComputeTier` elsewhere
-    is the SIZE; this is the software.
+    ⭐ These are the decisions took on 2026-08-15 (D1–D5), expressed as rows a customer can buy. They are
+    **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the two multiply
+    rather than choosing between each other. What the API calls a `ComputeTier` elsewhere is the SIZE;
+    this is the software.
 
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to
@@ -230,10 +230,10 @@ async def asyncio(
      The add-on catalogue — bare, CloudLinux, Plesk, and the managed service — priced in the currency
     asked for and filtered to what is actually in stock.
 
-    ⭐ These are the decisions `docs/127` §2 took on 2026-08-15 (D1–D5), expressed as rows a customer can
-    buy. They are **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the
-    two multiply rather than choosing between each other. What the API calls a `ComputeTier` elsewhere
-    is the SIZE; this is the software.
+    ⭐ These are the decisions took on 2026-08-15 (D1–D5), expressed as rows a customer can buy. They are
+    **orthogonal to the machine size**: a customer picks a size *and* an add-on, and the two multiply
+    rather than choosing between each other. What the API calls a `ComputeTier` elsewhere is the SIZE;
+    this is the software.
 
     ⛔ **An empty list is the correct answer on the resold range**, not an error. There the supplier
     installs its own managed image and exposes no `user_data` seam, so there is no add-on question to

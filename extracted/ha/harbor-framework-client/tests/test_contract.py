@@ -28,44 +28,126 @@ UUID = "00000000-0000-4000-8000-000000000001"
 BASE = "https://api.harborframework.com/functions/v1/api"
 
 
+def flatten(schema):
+    """Inline $ref and fold allOf, so each API version's composition reads as one schema."""
+    while "$ref" in schema:
+        siblings = {key: value for key, value in schema.items() if key != "$ref"}
+        target = SPEC["components"]["schemas"][schema["$ref"].split("/")[-1]]
+        schema = {**target, **siblings}
+    merged = {key: value for key, value in schema.items() if key != "allOf"}
+    for part in map(flatten, schema.get("allOf", [])):
+        for key, value in part.items():
+            if key == "properties":
+                properties = dict(merged.get("properties", {}))
+                for name, subschema in value.items():
+                    properties[name] = (
+                        {"allOf": [properties[name], subschema]}
+                        if name in properties
+                        else subschema
+                    )
+                merged["properties"] = properties
+            elif key == "required":
+                merged["required"] = list(
+                    dict.fromkeys([*merged.get("required", []), *value])
+                )
+            elif key == "dependentRequired":
+                merged["dependentRequired"] = {**merged.get(key, {}), **value}
+            elif key in {"if", "then", "else"}:
+                continue
+            else:
+                merged.setdefault(key, value)
+        if "if" in part:
+            merged["conditions"] = [*merged.get("conditions", []), part]
+    if "if" in schema:
+        merged["conditions"] = [*merged.get("conditions", []), schema]
+    return merged
+
+
+def satisfies(value, schema):
+    return Draft202012Validator({**SPEC, **schema}).is_valid(value)
+
+
+def example_string(schema):
+    by_format = {
+        "date-time": "2026-11-06T12:00:00Z",
+        "date": "2026-11-06",
+        "uuid": UUID,
+        "uri": "https://example.com",
+    }
+    candidates = [by_format.get(schema.get("format"), "example")]
+    candidates += [UUID, "2026-11-06T12:00:00Z", "a" * 64, "example", "0"]
+    for candidate in candidates:
+        if schema.get("minLength", 0) <= len(candidate) <= schema.get(
+            "maxLength", len(candidate)
+        ) and re.search(schema.get("pattern", ""), candidate):
+            return candidate
+    raise ValueError(f"No example string satisfies {schema}")
+
+
+def example_object(schema):
+    properties = schema.get("properties", {})
+    required = list(schema.get("required", []))
+    value = {}
+    # Each pass adds the fields that dependentRequired and if/then/else now demand.
+    for _ in range(len(properties) + 2):
+        constraints = {}
+        for name in list(value):
+            required += schema.get("dependentRequired", {}).get(name, [])
+        for condition in schema.get("conditions", []):
+            branch = condition.get(
+                "then" if satisfies(value, condition["if"]) else "else", {}
+            )
+            required += branch.get("required", [])
+            for name, subschema in branch.get("properties", {}).items():
+                constraints.setdefault(name, []).append(subschema)
+        missing = [
+            name
+            for name in dict.fromkeys(required)
+            if name not in value
+            or not all(satisfies(value[name], c) for c in constraints.get(name, []))
+        ]
+        if not missing:
+            return value
+        for name in missing:
+            value[name] = example(
+                {"allOf": [properties.get(name, {}), *constraints.get(name, [])]}
+            )
+    raise ValueError(f"No example object satisfies {schema}")
+
+
 def example(schema, allow_null=True):
     """Construct synthetic response fixtures, then validate them against the spec."""
-    if "$ref" in schema:
-        return example(
-            SPEC["components"]["schemas"][schema["$ref"].split("/")[-1]], allow_null
-        )
-    if "anyOf" in schema:
-        options = schema["anyOf"]
+    schema = flatten(schema)
+    options = schema.get("anyOf") or schema.get("oneOf")
+    if options:
         chosen = (
-            next((s for s in options if s.get("type") == "null"), options[0])
+            next((s for s in options if flatten(s).get("type") == "null"), options[0])
             if allow_null
-            else next(s for s in options if s.get("type") != "null")
+            else next(s for s in options if flatten(s).get("type") != "null")
         )
         return example(chosen)
+    if "const" in schema:
+        return schema["const"]
     if "enum" in schema:
         return schema["enum"][0]
     kind = schema.get("type")
-    if kind == "object":
-        return {
-            name: example(schema["properties"][name])
-            for name in schema.get("required", [])
-        }
+    if isinstance(kind, list):
+        kind = (
+            "null"
+            if allow_null and "null" in kind
+            else next(k for k in kind if k != "null")
+        )
+    if kind == "object" or "properties" in schema:
+        return example_object(schema)
     if kind == "array":
         return [example(schema["items"]) for _ in range(schema.get("minItems", 0))]
     if kind == "string":
-        candidates = (
-            [UUID, "2026-11-06T12:00:00Z", "a" * 64, "example", "0"]
-            if schema.get("pattern")
-            else ["example"]
-        )
-        return next(
-            s
-            for s in candidates
-            if len(s) >= schema.get("minLength", 0)
-            and re.search(schema.get("pattern", ""), s)
-        )
+        return example_string(schema)
     if kind in {"integer", "number"}:
-        return max(0, schema.get("minimum", 0))
+        value = max(0, schema.get("minimum", 0))
+        if "exclusiveMinimum" in schema:
+            value = max(value, schema["exclusiveMinimum"] + 1)
+        return min(value, schema.get("maximum", value))
     if kind == "boolean":
         return False
     return None
@@ -78,6 +160,10 @@ def response_fixture(path, method="get"):
     data = example(schema, allow_null=False)
     Draft202012Validator({**SPEC, **schema}).validate(data)
     return data
+
+
+# The current contract's empty job page; tests override only the fields they exercise.
+EMPTY_JOBS = {**response_fixture("/v1/jobs"), "items": [], "next_cursor": None}
 
 
 def submit_request(config):
@@ -165,12 +251,7 @@ def test_checked_reads_send_auth_and_preserve_empty_strings_and_opaque_cursors()
         requests.append(request)
         return httpx.Response(
             200,
-            json={
-                "items": [],
-                "total": 0,
-                "next_cursor": "opaque/+=token",
-                "prev_cursor": None,
-            },
+            json={**EMPTY_JOBS, "next_cursor": "opaque/+=token"},
         )
 
     with sync_client(token="key", transport=httpx.MockTransport(handler)) as client:
@@ -184,13 +265,7 @@ def test_checked_reads_send_auth_and_preserve_empty_strings_and_opaque_cursors()
 
 @pytest.mark.parametrize("total", [True, "0"])
 def test_known_response_types_are_strict_without_rejecting_future_fields(total):
-    payload = {
-        "items": [],
-        "total": total,
-        "next_cursor": None,
-        "prev_cursor": None,
-        "future_field": True,
-    }
+    payload = {**EMPTY_JOBS, "total": total, "future_field": True}
     with sync_client(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
     ) as client:
@@ -246,7 +321,7 @@ def test_one_pool_is_reused_and_closed_even_on_failure(failure):
     pool = Pool(
         lambda request: httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
     )
     try:
@@ -268,7 +343,7 @@ async def test_async_checked_client_reuses_the_same_contract_transport():
         with_requests.append(request)
         return httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
 
     async with async_client(
@@ -290,7 +365,7 @@ async def test_cancelled_async_workflow_waits_for_inflight_request_before_closin
         assert not closed.is_set()
         return httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
 
     class Pool(httpx.MockTransport):
@@ -380,15 +455,7 @@ def test_encoded_slash_remains_one_logical_path_parameter():
         requests.append(request)
         return httpx.Response(
             200,
-            json={
-                "protocol": "http",
-                "method": "GET",
-                "url": "https://storage.example/signed",
-                "headers": {},
-                "expires_at": "2099-01-01T00:00:00Z",
-                "version": "version",
-                "size_bytes": 5,
-            },
+            json=response_fixture("/v1/packages/versions/{version_id}/files/{file}"),
         )
 
     with sync_client(transport=httpx.MockTransport(handler)) as client:

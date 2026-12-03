@@ -21,8 +21,7 @@ class MemberClientAccess:
     anyone's client access, or create API keys.
 
         Attributes:
-            user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            user_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             limited (bool):
             client_org_ids (list[UUID]): The named client accounts, sorted. Empty when not limited.
             clients (list[MemberClientAccessClientsItem]): The named client accounts that still exist, with their names.

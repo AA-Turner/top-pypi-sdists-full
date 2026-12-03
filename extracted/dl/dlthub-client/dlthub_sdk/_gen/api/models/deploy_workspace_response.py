@@ -55,7 +55,7 @@ class DeployWorkspaceResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.jobs_deploy_receipt import JobsDeployReceipt
+        from ..models.jobs_deploy_receipt import JobsDeployReceipt  # noqa: PLC0415
 
         d = dict(src_dict)
         job_receipt = JobsDeployReceipt.from_dict(d.pop("job_receipt"))

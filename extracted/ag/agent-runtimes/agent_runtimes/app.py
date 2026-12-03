@@ -56,9 +56,9 @@ from .routes import (
     acp_router,
     agent_node_router,
     agents_router,
-    agui_router,
     agentspec_plugins_router,
     agentspecs_router,
+    agui_router,
     browser_sessions_router,
     checkpoints_router,
     configure_router,
@@ -86,7 +86,6 @@ from .routes import (
     spaces_router,
     start_a2a_task_managers,
     stop_a2a_task_managers,
-    tool_approvals_legacy_router,
     tool_approvals_router,
     tool_approvals_ws_router,
     triggers_webhook_router,
@@ -579,8 +578,6 @@ async def _create_and_register_cli_agent(
     }
     if capabilities:
         agent_kwargs["capabilities"] = capabilities
-    if usage_limits is not None:
-        agent_kwargs["usage_limits"] = usage_limits
     approval_tool_ids: list[str] = []
     if not tool_approvals_disabled:
         approval_tool_ids = tools_requiring_approval_ids(tool_ids)
@@ -619,28 +616,11 @@ async def _create_and_register_cli_agent(
     agent_kwargs["capabilities"] = credentials_withheld(
         list(agent_kwargs.get("capabilities") or [])
     )
-    try:
-        resolved_model = resolve_model_for_inference_provider(
-            model,
-            inference_provider,
-        )
-        pydantic_agent = PydanticAgent(resolved_model, **agent_kwargs)
-    except Exception as exc:
-        # Keep compatibility across pydantic-ai versions where Agent()
-        # may not accept `usage_limits` as a constructor kwarg.
-        if "usage_limits" in agent_kwargs and "usage_limits" in str(exc):
-            logger.warning(
-                "PydanticAgent constructor rejected usage_limits for agent '%s'; retrying without usage_limits.",
-                agent_id,
-            )
-            agent_kwargs.pop("usage_limits", None)
-            resolved_model = resolve_model_for_inference_provider(
-                model,
-                inference_provider,
-            )
-            pydantic_agent = PydanticAgent(resolved_model, **agent_kwargs)
-        else:
-            raise
+    resolved_model = resolve_model_for_inference_provider(
+        model,
+        inference_provider,
+    )
+    pydantic_agent = PydanticAgent(resolved_model, **agent_kwargs)
 
     # Register runtime tools declared in Agentspec.
     registered_tools = register_agent_tools(
@@ -672,15 +652,26 @@ async def _create_and_register_cli_agent(
     codemode_builder = None
     if enable_codemode:
 
-        def rebuild_codemode(new_servers: list[str | dict[str, str]]) -> Any:
+        def rebuild_codemode(
+            new_servers: list[str | dict[str, str]],
+            enable_discovery_tools: bool = True,
+        ) -> Any:
             """Rebuild codemode toolset with new MCP server selection.
 
             This function properly rebuilds the codemode toolset by:
             1. Creating a new ToolRegistry with the specified servers
             2. Adding MCPServerConfig for each server from mcp_manager
             3. Creating a new CodemodeToolset with the new registry
+
+            A sandbox-only toolset (no discovery tools) is not built here:
+            ``None``, and the agent keeps the toolset it has.
             """
             nonlocal codemode_toolset
+            if not enable_discovery_tools:
+                logger.warning(
+                    "rebuild_codemode: a sandbox-only rebuild is not supported here"
+                )
+                return None
             logger.info(f"Rebuild codemode requested with servers: {new_servers}")
 
             try:
@@ -892,7 +883,6 @@ async def _create_and_register_cli_agent(
         codemode_builder=codemode_builder,
     )
 
-    # Create agent info with protocol
     info = AgentInfo(
         id=agent_id,
         name=agent_spec.name,
@@ -902,7 +892,7 @@ async def _create_and_register_cli_agent(
             tool_calling=True,
             code_execution=enable_codemode,
         ),
-        protocol=protocol,
+        transport=protocol,
     )
 
     # Register with ACP (base registration)
@@ -1055,11 +1045,15 @@ async def _create_and_register_cli_agent(
     env_model = os.environ.get("AGENT_RUNTIMES_MODEL")
     startup_model = env_model or agent_spec.model or DEFAULT_MODEL.value
 
+    from .sessions import agent_uid_of
+
     startup_info: dict[str, Any] = {
         "agent": {
             "id": agent_id,
+            # Its ULID: what its sessions are addressed under.
+            "agent_uid": agent_uid_of(agent_id),
             "name": agent_spec.name,
-            "protocol": protocol,
+            "transport": protocol,
             "model": startup_model,
             "inference_provider": inference_provider,
             "codemode": enable_codemode,
@@ -1127,7 +1121,7 @@ class ServerConfig(BaseModel):
 
 async def _create_harness_agent(app: FastAPI, harness_id: str, api_prefix: str) -> None:
     """Make the agent of a catalogue harness through the runtime's own create
-    route, in process (as `apps/mounting.create_agent` mounts an
+    route, in process (as `agents/mounting.create_agent` mounts an
     agent); what refuses it is raised, so the runtime does not start
     without the agent it was started for.
     """
@@ -1202,11 +1196,16 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
         nonlocal _mcp_toolsets_task, _mcp_servers_task, _durable_lifecycle
         logger.info("Starting agent-runtimes server...")
 
-        # One session store, chosen by configuration: two named, or
-        # one nothing contributes, refuse the host before it serves a session.
-        from .agents.session_store import active_store
+        # Where this runtime keeps its agents' sessions: in files on a
+        # machine, in the process on Datalayer.
+        from .sessions import LOCAL, runtime_locality, sessions_root
 
-        logger.info("Sessions are kept in the %s store", active_store().name)
+        logger.info(
+            "Sessions are %s",
+            f"local, in {sessions_root()}"
+            if runtime_locality() == LOCAL
+            else "cloud, in this process until the Operator exports them",
+        )
 
         # pydantic-ai's GenAI spans for every agent, on AgentCore
         # Runtime also to AgentCore Observability's endpoint.
@@ -1414,7 +1413,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
                         "No CLI --mcp-servers specified: using agent spec servers"
                     )
                     # What it declares optional and is not set up for here is
-                    # left out, as a created agent's is (agentspecs 0.0.188).
+                    # left out, as a created agent's is.
                     spec_servers = [
                         server
                         for server in agent_spec.mcp_servers
@@ -1518,7 +1517,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
                     capabilities=AgentCapabilities(
                         tool_calling=False, code_execution=False
                     ),
-                    protocol="acp",
+                    transport="acp",
                 ),
             )
             logger.info(
@@ -1588,7 +1587,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
 
             _agentcore_seat = await start_seat()
 
-        # The agent's addresses (the user, 16 November 2026): its MCP, API and web
+        # The agent's addresses: its MCP, API and web
         # servers beside this one, in this process, on 8766, 8767 and 8768, answering
         # for the runtime's agent once it is made (`agent_runtimes.addresses`).
         from .addresses.servers import RUNTIME_ADDRESSES
@@ -1708,7 +1707,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
-    # One gate (the release gates, decided 14 October 2026): the
+    # One gate: the
     # Anonymous Shared Runtime, and a runtime that serves a deployment —
     # always-on, or launched by a hosted page — answer anybody but the
     # pod itself only on the agent's own routes, websockets and the
@@ -1802,7 +1801,6 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
     # Who the runtime runs for, and its agent's events, asked by a skill.
     app.include_router(owner_router, prefix=config.api_prefix)
     app.include_router(tool_approvals_router, prefix=config.api_prefix)
-    app.include_router(tool_approvals_legacy_router)
     app.include_router(tool_approvals_ws_router)
     app.include_router(evals_router, prefix=config.api_prefix)
     app.include_router(evals_adapters_router, prefix=config.api_prefix)
@@ -1998,8 +1996,8 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
             StaticFiles(directory=str(_dist_dir), html=True),
             name="frontend-static",
         )
-        # Backward-compatible alias used by some clients/tools.
-        # Keep serving the same built artifacts at /html as well.
+        # The same built pages at /html, the address the pages and the
+        # terminal open.
         app.mount(
             "/html",
             StaticFiles(directory=str(_dist_dir), html=True),

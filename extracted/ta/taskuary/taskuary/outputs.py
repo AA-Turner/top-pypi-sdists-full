@@ -313,49 +313,6 @@ def turns_folder(tid: int) -> Path: return config.home() / 'scratch' / 'output-t
 def turn_folder(tid: int, turn: int) -> Path: return turns_folder(tid) / str(int(turn))
 
 
-# WHAT HIS AGENT HANDED HIM, NOT WHAT IT WORKED WITH (the owner's live task, 2026-11-25: "it should work through what it needs and action cards,
-# not a bunch of artifacts"): a script's charts and a drafts file were drawn in the chat beside the cards that carried them, as every file a
-# turn wrote was. A file of the folder is drawn in its turn only once `show` hands it over - several at once one artifact; the rest stay in
-# the task's files
-def hand(tid: int, paths, named: dict = None) -> None:
-    """Mark these files of task `tid`'s folder (paths in it, or under it) as handed over to the owner, in the order they were handed - ONE CALL,
-    ONE HAND-OVER (the card gallery, 2026-11-25: a chart and its workbook, each shown by a call of its own, stood as one artifact "2 files"):
-    what one call hands is one group (calls), and a file handed before keeps the place it has. `named`: {path: the title its agent gave it}."""
-    got, new = calls(tid), []
-    for p in paths:
-        try: r = rel(tid, Path(p))
-        except (OSError, ValueError): continue
-        if r not in new and not any(r in g for g in got): new.append(r)
-    if named and (ts := {rel(tid, Path(p)): t for p, t in named.items()}):
-        turns_folder(tid).mkdir(parents=True, exist_ok=True)
-        (turns_folder(tid) / 'titles.json').write_text(json.dumps({**titles(tid), **ts}), encoding='utf-8')
-    if not new: return
-    turns_folder(tid).mkdir(parents=True, exist_ok=True)
-    (turns_folder(tid) / 'handed.json').write_text(json.dumps(got + [new]), encoding='utf-8')
-def titles(tid: int) -> dict:
-    "{path: title} - the titles its agent gave the files it handed over (show's {path, title}); a file with none is drawn by its name."
-    try: got = json.loads((turns_folder(tid) / 'titles.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError): return {}
-    return got if isinstance(got, dict) else {}
-def calls(tid: int) -> list:
-    "What each `show` call handed over, a list of paths per call, in order. A list kept before calls were (bare paths) is one hand-over."
-    try: got = list(json.loads((turns_folder(tid) / 'handed.json').read_text(encoding='utf-8')))
-    except (OSError, ValueError): return []
-    old = [g for g in got if isinstance(g, str)]
-    return ([old] if old else []) + [list(g) for g in got if isinstance(g, list)]
-def handed(tid: int) -> list:
-    "The files of task `tid`'s folder its agent handed over (hand), by their paths in it - in the order it handed them."
-    return [p for g in calls(tid) for p in g]
-def call_of(tid: int) -> dict:
-    "{path: which hand-over it was in} - the page draws each hand-over as an artifact of its own."
-    return {p: i for i, g in enumerate(calls(tid)) for p in g}
-def as_handed(rows: list, gave: list) -> list:
-    """`rows` with the handed ones among them in the order they were handed (the card gallery, 2026-11-25: "three versions - pick one" stood
-    newest first, the third version leading; a board pack led with its clip): each keeps a handed row's place, the rest stay where they were."""
-    own = iter(sorted((r for r in rows if r.get('handed')), key=lambda r: gave.index(r['path']) if r['path'] in gave else len(gave)))
-    return [next(own) if r.get('handed') else r for r in rows]
-
-
 def _kept_copy(tid: int, path: str, made: list):
     "The newest copy an earlier turn kept of `path`, from turns_made's list - None where none was kept."
     turn = next((t for t, ks in reversed(made) for k in ks if k['path'] == path and k.get('kept')), None)
@@ -443,14 +400,14 @@ def turn_versions(tid: int) -> list:
     from urllib.parse import quote
     made_ = turns_made(tid)
     if not made_: return []
-    now, out, gave = {r['path']: r for r in listing(tid)}, [], call_of(tid)
+    now, out = {r['path']: r for r in listing(tid)}, []
     for turn, made in made_:
         for k in made:
             cur, p = now.get(k['path']), resolve(tid, k['path'])
             c = resolve(tid, k['path'], turn_folder(tid, turn)) if k.get('kept') else None
             # ...nor one written back since as it was (keep_turn): the file as it is now IS this turn's
             if cur and p and ((p.stat().st_mtime, p.stat().st_size) == (k['mtime'], k['size']) or _same(c, p)): continue
-            mine = {'id': f"output:{k['path']}@{turn}", 'turn': f'comment-{turn}', 'by': f'comment-{turn}', **({'after': f'comment-{turn}', 'handed': True, 'call': gave[k['path']]} if k['path'] in gave else {})}
+            mine = {'id': f"output:{k['path']}@{turn}", 'turn': f'comment-{turn}', 'by': f'comment-{turn}'}
             if c:
                 out.append({**row(tid, c, k['path']), **mine, 'url': f"/api/task-outputs/{int(tid)}/{quote(k['path'])}?turn={turn}"})
             elif cur: out.append({**cur, **mine, 'later': True, 'note': 'Changed later - this opens its newest version.'})
@@ -584,17 +541,6 @@ def page_row(a: dict) -> dict:
             # a page a Claude session published: its claude.ai link (claude_artifacts); `url` is the local copy
             **({'external_url': a['Url'], 'version': a.get('Version') or ''} if a.get('Url') else {})}
 
-PAGES = ('shown', 'claude_artifact')
-def pages(store, tid: int) -> list:
-    """The pages task `tid`'s agents showed (agenttools.show_files) or published (claude_artifacts), as rows - each chat places them by its turns.
-    NEVER A FILE A CARD CARRIES, whichever tool made or showed it and whether its card is drawn yet or queued (on_cards; walks 22 and 23: an
-    agent's `show` of a queued card's picture stood beside the cards with Download): that is drawn on its card only. NOR A COPY OF A FILE OF THE
-    FOLDER `show` HANDED OVER (the owner, 2026-11-27: a GIF shown in a turn at work "and the whole page flickered" - its copy came with the chat's
-    list a beat before the file came with the task's read, drawn as a page, then swapped for the file): the file is drawn in its turn (`after`)."""
-    own = on_cards(store, tid) | {Path(p).name for p in handed(tid)}
-    return [page_row(a) for a in store.list_task_artifacts(int(tid)) if a.get('Kind') in PAGES and not (a['Kind'] == 'shown' and a.get('Name') in own)]
-
-
 def find(store, query: str = '', kind: str = '', tid: int = None, limit: int = 8) -> list:
     """The files agents made, best match first: [{tid, title, name, url, at, earlier, ...}] - each family once (deliverables), whatever
     its kind. `query` is matched against the task's title and summary and the file's own name by MEANING (embeddings, textsim) -
@@ -631,12 +577,31 @@ def _cell(v) -> str:
     return s if len(s) <= CELL else s[:CELL - 1] + '…'
 
 
-_REF = re.compile(r"(?<![A-Za-z_!'])\$?([A-Z]{1,3})\$?(\d+)(?![\w(!])")
-_RANGE = re.compile(r"(?<![A-Za-z_!'])\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)")
+# ...a reference may name its sheet (Data!$B$2, 'Q4 data'!B2): a summary sheet sums the data sheet beside it (walk 38: =SUMIF(Data!...) previewed)
+_SHEET_OF = r"(?:('[^']+'|[A-Za-z_][\w.]*)!)?"
+_REF = re.compile(rf"(?<![\w!'.]){_SHEET_OF}\$?([A-Z]{{1,3}})\$?(\d+)(?![\w(!])")
+_RANGE = re.compile(rf"(?<![\w!'.]){_SHEET_OF}\$?([A-Z]{{1,3}})\$?(\d+):\$?([A-Z]{{1,3}})\$?(\d+)")
+_OPS = {'=': lambda a, b: a == b, '<>': lambda a, b: a != b, '<': lambda a, b: a < b, '>': lambda a, b: a > b, '<=': lambda a, b: a <= b, '>=': lambda a, b: a >= b}
+def _meets(v, crit) -> bool:
+    "Does cell value `v` meet a SUMIF criterion - a number, a word (any case), or either after an operator ('>100', '<>Rye')."
+    op, x = (m[1] or '=', m[2]) if isinstance(crit, str) and (m := re.fullmatch(r'\s*(<=|>=|<>|<|>|=)?(.*)', crit, re.S)) else ('=', crit)
+    try: x = float(x)
+    except (TypeError, ValueError): return op in ('=', '<>') and _OPS[op](str(v).strip().lower(), str(x).strip().lower())
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and _OPS[op](v, x)
+def _sumif(rng, crit, total=None): return sum(_flat([t for r, t in zip(rng, rng if total is None else total) if _meets(r, crit)]))
 _FNS = {'SUM': lambda *a: sum(_flat(a)), 'AVERAGE': lambda *a: (lambda v: sum(v) / len(v))(_flat(a)), 'MIN': lambda *a: min(_flat(a)),
-        'MAX': lambda *a: max(_flat(a)), 'COUNT': lambda *a: len(_flat(a)), 'ROUND': lambda x, n=0: round(x, int(n)), 'ABS': abs}
+        'MAX': lambda *a: max(_flat(a)), 'COUNT': lambda *a: len(_flat(a)), 'ROUND': lambda x, n=0: round(x, int(n)), 'ABS': abs, 'SUMIF': _sumif}
 def _flat(a): return [x for v in a for x in (v if isinstance(v, list) else [v]) if isinstance(x, (int, float)) and not isinstance(x, bool)]
 def _col(c: str) -> int: return functools.reduce(lambda n, ch: n * 26 + ord(ch) - 64, c, 0)
+
+
+class Book(dict):
+    "A workbook's cells as written, formulas kept, {sheet: {(row, col): value}} - each sheet read up to GRID rows the first time it is named."
+    def __init__(self, wb): super().__init__(); self.wb = wb
+    def __missing__(self, k):
+        if k not in self.wb.sheetnames: return None
+        g = self[k] = {(i + 1, j + 1): v for i, r in enumerate(self.wb[k].iter_rows(max_row=GRID, values_only=True)) for j, v in enumerate(r) if v is not None}
+        return g
 
 
 # ...EACH CELL WORKED OUT ONCE A PREVIEW, AND NONE PAST WHAT WAS READ (walk 35: a workbook's preview never came, and every request of the page
@@ -644,42 +609,56 @@ def _col(c: str) -> int: return functools.reduce(lambda n, ch: n * 26 + ord(ch) 
 # named twice, multiplied it - with no bound. `memo` keeps each cell's value for one sheet; a range past the rows read (GRID) or larger than
 # SPAN cells is not worked out (its formula shows), and a number is a float, so a power too large is an overflow, never a computation
 SPAN = 100_000
-def worked_out(grid: dict, at: tuple, seen=None, memo: dict = None):
-    """A formula's value from the sheet's own cells - references, ranges, + - * / ^ and SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS - or None
-    where it uses anything else (another sheet, text, a function not here). A workbook an agent writes with openpyxl keeps no values, and its
-    preview read "=B8+E8" where the owner wanted 48,500 (walk 2, 2026-11-21). The formula is parsed and checked node by node, never run."""
-    v, seen, memo = grid.get(at), seen or set(), {} if memo is None else memo
-    # ...an empty cell is 0 as Excel reads it, a word is '' - skipped in a range, a failure in a sum of its own
-    if not (isinstance(v, str) and v.startswith('=')): return v if isinstance(v, (int, float)) and not isinstance(v, bool) else (0 if v is None else '')
+def worked_out(book: dict, at: tuple, seen=None, memo: dict = None):
+    """A formula's value from the book's own cells - references (its own sheet's, or another's by name), ranges, + - * / ^, comparisons, and
+    SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS, SUMIF, IF - or None where it uses anything else (a function not here, a sheet not in the book).
+    A workbook an agent writes with openpyxl keeps no values, and its preview read "=B8+E8" where the owner wanted 48,500 (walk 2, 2026-11-21).
+    `at` is (sheet, row, col). The formula is parsed and checked node by node, never run."""
+    s, r, c = at
+    g, seen, memo = book[s], seen or set(), {} if memo is None else memo
+    if g is None: return None
+    v = g.get((r, c))
+    # ...an empty cell is 0 as Excel reads it, a word itself - skipped in a range, a failure in a sum of its own, matched by SUMIF
+    if not (isinstance(v, str) and v.startswith('=')): return v if isinstance(v, (int, float, str)) and not isinstance(v, bool) else (0 if v is None else '')
     if at in memo: return memo[at]
     if at in seen: return None
     seen = seen | {at}
-    cell = lambda c, r: worked_out(grid, (int(r), _col(c)), seen, memo) if int(r) <= GRID else None
-    def span(a, b, c, d):
+    on = lambda sh: sh.strip("'") if sh else s
+    cell = lambda sh, c, r: worked_out(book, (on(sh), int(r), _col(c)), seen, memo) if int(r) <= GRID else None
+    def span(sh, a, b, c, d):
         if int(d) > GRID or (int(d) - int(b) + 1) * (_col(c) - _col(a) + 1) > SPAN: return [None]
-        return [cell(c_, r_) for r_ in range(int(b), int(d) + 1) for c_ in (_letters(i) for i in range(_col(a), _col(c) + 1))]
-    memo[at] = out = _worked(grid, v, cell, span)
+        return [cell(sh, c_, r_) for r_ in range(int(b), int(d) + 1) for c_ in (_letters(i) for i in range(_col(a), _col(c) + 1))]
+    memo[at] = out = _worked(v, cell, span)
     return out
-def _worked(grid: dict, v: str, cell, span):
+def _worked(v: str, cell, span):
     import ast
     vals = {}
     def put(x): vals[k := f'_v{len(vals)}'] = x; return k
     e = _RANGE.sub(lambda m: put(span(*m.groups())), v[1:])
-    e = _REF.sub(lambda m: put(cell(*m.groups())), e).replace('^', '**')
+    e = _REF.sub(lambda m: put(cell(*m.groups())), e).replace('^', '**').replace('<>', '!=')
+    e = re.sub(r'(?<![<>!=])=(?!=)', '==', e)                        # ...Excel's = compares
     try: tree = ast.parse(e, mode='eval')
     except SyntaxError: return None
-    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Load, ast.Name, ast.Call, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
+    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Load, ast.Name, ast.Call, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub,
+          ast.UAdd, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.Gt, ast.LtE, ast.GtE)
     for n in ast.walk(tree):
-        if not isinstance(n, ok) or (isinstance(n, ast.Constant) and not isinstance(n.value, (int, float))): return None
-        if isinstance(n, ast.Name) and n.id not in vals and n.id not in _FNS: return None
-        if isinstance(n, ast.Call) and not (isinstance(n.func, ast.Name) and n.func.id in _FNS and not n.keywords): return None
+        if not isinstance(n, ok) or (isinstance(n, ast.Constant) and not isinstance(n.value, (int, float, str))): return None
+        if isinstance(n, ast.Name) and n.id not in vals and n.id not in (*_FNS, 'IF'): return None
+        if isinstance(n, ast.Call) and not (isinstance(n.func, ast.Name) and n.func.id in (*_FNS, 'IF') and not n.keywords): return None
+        if isinstance(n, ast.Call) and n.func.id == 'IF' and len(n.args) not in (2, 3): return None
+    # ...IF takes only the branch its test chose (=IF(B7=0, 0, C7/B7) never divides by the 0 it guards against)
+    class _If(ast.NodeTransformer):
+        def visit_Call(self, n):
+            self.generic_visit(n)
+            return ast.IfExp(n.args[0], n.args[1], n.args[2] if len(n.args) == 3 else ast.Constant(False)) if n.func.id == 'IF' else n
+    tree = ast.fix_missing_locations(_If().visit(tree))
     if any(x is None or (isinstance(x, list) and None in x) for x in vals.values()): return None
     fl = lambda x: [fl(y) for y in x] if isinstance(x, list) else float(x) if isinstance(x, int) and not isinstance(x, bool) else x
     for n in ast.walk(tree):
         if isinstance(n, ast.Constant) and isinstance(n.value, int): n.value = float(n.value)
     try: out = eval(compile(tree, '<cell>', 'eval'), {'__builtins__': {}}, {**_FNS, **{k: fl(x) for k, x in vals.items()}})
     except (ArithmeticError, TypeError, ValueError): return None
-    return (int(out) if isinstance(out, float) and out.is_integer() and abs(out) < 2 ** 53 else out) if isinstance(out, (int, float)) else None
+    return (int(out) if isinstance(out, float) and out.is_integer() and abs(out) < 2 ** 53 else out) if isinstance(out, (int, float)) and not isinstance(out, bool) else None
 def _letters(n: int) -> str: return '' if n <= 0 else _letters((n - 1) // 26) + chr(65 + (n - 1) % 26)
 def _num(x) -> str: return f'{x:.2f}'.rstrip('0').rstrip('.') if isinstance(x, float) and round(x, 2) != int(x) else str(int(round(x)))   # as a stored number reads
 
@@ -711,12 +690,12 @@ def sheet(p: Path, name: str = '') -> dict:
         names = wb.sheetnames
         ws = wb[name] if name in names else wb[names[0]]
         fs = fx[ws.title].iter_rows(values_only=True)
-        # ...and one nothing worked out is worked out here from the sheet's own cells (worked_out), else read as itself
-        grid, memo = {(i + 1, j + 1): g for i, f in enumerate(fx[ws.title].iter_rows(max_row=GRID, values_only=True)) for j, g in enumerate(f) if g is not None}, {}
+        # ...and one nothing worked out is worked out here from the book's own cells (worked_out), else read as itself
+        book, memo = Book(fx), {}
         def shown(c, g, at):
             v, fmt = getattr(c, 'value', None), getattr(c, 'number_format', '') or ''
             if v is None and isinstance(g, str) and g.startswith('='):
-                try: v = worked_out(grid, at, memo=memo)
+                try: v = worked_out(book, (ws.title, *at), memo=memo)
                 except RecursionError: v = None                  # ...a chain deeper than Python goes shows its formula
                 if v is None: return g
             return formatted(v, fmt)

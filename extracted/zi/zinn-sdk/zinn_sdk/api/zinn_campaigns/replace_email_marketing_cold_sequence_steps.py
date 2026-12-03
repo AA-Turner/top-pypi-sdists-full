@@ -107,12 +107,14 @@ def sync_detailed(
 
      Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
     needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}` and any imported column.
+    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+    `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
+    sends it) and any imported column.
 
     Args:
         sequence_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingColdSteps):
 
     Raises:
@@ -147,12 +149,14 @@ def sync(
 
      Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
     needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}` and any imported column.
+    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+    `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
+    sends it) and any imported column.
 
     Args:
         sequence_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingColdSteps):
 
     Raises:
@@ -182,12 +186,14 @@ async def asyncio_detailed(
 
      Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
     needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}` and any imported column.
+    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+    `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
+    sends it) and any imported column.
 
     Args:
         sequence_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingColdSteps):
 
     Raises:
@@ -220,12 +226,14 @@ async def asyncio(
 
      Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
     needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}` and any imported column.
+    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+    `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
+    sends it) and any imported column.
 
     Args:
         sequence_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingColdSteps):
 
     Raises:

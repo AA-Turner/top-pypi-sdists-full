@@ -68,9 +68,9 @@ def sync_detailed(
 ) -> Response[Error | ListMarketplaceListingOffersResponse200]:
     """Your organisation's offers on a listing, and whether you may make one (buyer).
 
-     s1014 L69 (docs/1068 §8, Q13). A live listing. `available` is false while the deal-room switch is
-    off or the seller does not ask for an NDA; `nda_signed` says whether your organisation signed it (an
-    offer needs it). Amounts are integer minor units of `currency`.
+     A live listing. `available` is false while the deal-room switch is off or the seller does not ask
+    for an NDA; `nda_signed` says whether your organisation signed it (an offer needs it). Amounts are
+    integer minor units of `currency`.
 
     Args:
         listing_id (UUID):
@@ -101,9 +101,9 @@ def sync(
 ) -> Error | ListMarketplaceListingOffersResponse200 | None:
     """Your organisation's offers on a listing, and whether you may make one (buyer).
 
-     s1014 L69 (docs/1068 §8, Q13). A live listing. `available` is false while the deal-room switch is
-    off or the seller does not ask for an NDA; `nda_signed` says whether your organisation signed it (an
-    offer needs it). Amounts are integer minor units of `currency`.
+     A live listing. `available` is false while the deal-room switch is off or the seller does not ask
+    for an NDA; `nda_signed` says whether your organisation signed it (an offer needs it). Amounts are
+    integer minor units of `currency`.
 
     Args:
         listing_id (UUID):
@@ -129,9 +129,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListMarketplaceListingOffersResponse200]:
     """Your organisation's offers on a listing, and whether you may make one (buyer).
 
-     s1014 L69 (docs/1068 §8, Q13). A live listing. `available` is false while the deal-room switch is
-    off or the seller does not ask for an NDA; `nda_signed` says whether your organisation signed it (an
-    offer needs it). Amounts are integer minor units of `currency`.
+     A live listing. `available` is false while the deal-room switch is off or the seller does not ask
+    for an NDA; `nda_signed` says whether your organisation signed it (an offer needs it). Amounts are
+    integer minor units of `currency`.
 
     Args:
         listing_id (UUID):
@@ -160,9 +160,9 @@ async def asyncio(
 ) -> Error | ListMarketplaceListingOffersResponse200 | None:
     """Your organisation's offers on a listing, and whether you may make one (buyer).
 
-     s1014 L69 (docs/1068 §8, Q13). A live listing. `available` is false while the deal-room switch is
-    off or the seller does not ask for an NDA; `nda_signed` says whether your organisation signed it (an
-    offer needs it). Amounts are integer minor units of `currency`.
+     A live listing. `available` is false while the deal-room switch is off or the seller does not ask
+    for an NDA; `nda_signed` says whether your organisation signed it (an offer needs it). Amounts are
+    integer minor units of `currency`.
 
     Args:
         listing_id (UUID):

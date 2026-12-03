@@ -17,16 +17,17 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from .authoring.builders import instantiate_action, instantiate_condition
 from .authoring.compiler import BuildContext, CompiledScenario, compile_document
-from .authoring.models import Entity, ScenarioDocument
+from .authoring.models import Entity, ScenarioDocument, color_attribute
 from .authoring.persistence import load_document
 from .authoring.registry import get_action_spec, get_condition_spec
+from .action_state import ActionState
 from .actions.base import TickTiming
 from .conditions import TimeoutCondition
 from .signals import (
@@ -44,7 +45,9 @@ from .coordinate import (
 from .entity._spawn import SpawnTransform
 from .entity.pedestrian_entity import PedestrianEntity, PedestrianEntityConfig
 from .entity.vehicle_entity import (
+    ANY_BICYCLE,
     ANY_MOTORCYCLE,
+    BicycleEntity,
     MotorcycleEntity,
     VehicleEntity,
     VehicleEntityConfig,
@@ -86,7 +89,14 @@ _HIDDEN_GAP_M = 1.0
 _WAITING_LENGTH_M: dict[str, float] = {
     "pedestrian": 1.0,
     "motorcycle": 3.0,
+    "bicycle": 2.0,
     "vehicle": 14.0,
+}
+#: The NPC entity class an entity of a kind other than a plain vehicle is
+#: spawned as: one that picks the server's blueprint of its kind.
+_NPC_CLASSES: dict[str, type[VehicleEntity]] = {
+    "motorcycle": MotorcycleEntity,
+    "bicycle": BicycleEntity,
 }
 #: How much longer (m) than the size it is to fill a ``vehicle_type: auto``
 #: vehicle is taken to be: the nearest one the server has may be longer.
@@ -94,6 +104,22 @@ _SIZE_MARGIN_M = 4.0
 #: Where hidden entities wait: ``(x, y, z, radius)`` in CARLA world, the
 #: radius (m) of the circle each one's footprint fits in, whatever its yaw.
 WaitingSpots = list[tuple[float, float, float, float]]
+
+
+class _NotBuiltAction:
+    """What an action a case leaves out (``enabled`` false) stands as, for
+    the conditions that name it: an action that never started.
+
+    It is never registered, so nothing ticks it; an ``action_state``
+    condition (:class:`~autoware_carla_scenario.conditions.ActionStateCondition`)
+    reads its :attr:`state`, which stays ``standbyState`` for the whole run:
+    one waiting on ``completeState`` never holds, one on ``standbyState``
+    always does.
+    """
+
+    def __init__(self, action_id: str) -> None:
+        self.label = action_id
+        self.state = ActionState.STANDBY
 
 
 def document_digest(document: ScenarioDocument) -> str:
@@ -138,9 +164,19 @@ class DeclarativeScenarioConfig:
             the constraint sweeper too, and the sweeper only knows how to write
             a Hydra key.
         route: A logical scenario's route match, as ``scenario-expand``
-            writes it (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`).
-            Empty -- a run that was not expanded -- searches the map the run
+            writes it (:meth:`~autoware_carla_scenario.route.model.RouteMatch.to_config`),
+            with the expansion's ``case_count`` and ``drawn_params`` (the
+            parameters drawn for the case, which its gate case does not key
+            by).  Empty -- a run that was not expanded -- searches the map the run
             is on and takes the document's ``route.match_index``.
+        params: The document's parameter values, ``{name: value}``
+            (``scenario.params.<name>``), each in place of its default;
+            ``None`` leaves the default.  A case of the document's sweep
+            sets them; an exported package declares every parameter's key,
+            ``null``.
+        case_tags: The tags the case carries (``scenario.case_tags``, which
+            an expansion of a sweep with ``tags`` writes); logged and
+            recorded, read by nothing else.
     """
 
     name: str = "declarative"
@@ -149,6 +185,8 @@ class DeclarativeScenarioConfig:
     spawn_overrides: dict[str, Any] = field(default_factory=dict)
     param_overrides: dict[str, Any] = field(default_factory=dict)
     route: dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
+    case_tags: list[str] = field(default_factory=list)
 
 
 class DeclarativeScenario(BaseScenario):
@@ -201,8 +239,29 @@ class DeclarativeScenario(BaseScenario):
         self._apply_param_overrides()
         self._apply_ego_goal()
         # Compiling here (not in setup) surfaces an invalid document before the
-        # runner has spent anything on a CARLA session.
-        self._compiled: CompiledScenario = compile_document(self._document)
+        # runner has spent anything on a CARLA session.  A document with
+        # parameters compiles at the values the run was given; from here on
+        # the scenario runs that concrete document, every expression a number.
+        self._params = _params_setting(self._config.params)
+        self._case_tags = _tags_setting(self._config.case_tags)
+        # The parameters the expansion drew for this case: recorded beside its
+        # gate case, not as part of it (docs/gate.md, "Case coverage").
+        self._drawn_params = _drawn_params_setting(
+            (self._config.route or {}).get("drawn_params")
+        )
+        self._compiled: CompiledScenario = compile_document(
+            self._document, params=self._params
+        )
+        if self._params or self._case_tags:
+            logger.info(
+                "DeclarativeScenario '%s': parameters %s, tags %s",
+                self._document.id,
+                {k: v for k, v in self._params.items() if v is not None},
+                self._case_tags,
+            )
+        self._document = self._compiled.document
+        # After validation, which refuses a colour that is none.
+        self._apply_ego_color()
         for warning in self._compiled.warnings:
             logger.warning("%s: %s", warning.path, warning.message)
 
@@ -282,7 +341,9 @@ class DeclarativeScenario(BaseScenario):
         A list of records (a ``record_list`` field) is overridden one record's
         field at a time, ``...<field>.<index>.<sub>=<value>``: the value
         arrives as ``{index: {sub: value}}`` and is merged into that record.
-        A whole list replaces the field as any other value does.
+        A whole list replaces the field as any other value does.  A single
+        record (a ``record`` field) is overridden a field at a time,
+        ``...<field>.<sub>=<value>``, merged into it.
 
         Raises:
             ValueError: When a node's override is not a mapping, naming
@@ -305,6 +366,9 @@ class DeclarativeScenario(BaseScenario):
             records = {
                 f.name for f in (spec.fields if spec else ()) if f.kind == "record_list"
             }
+            singles = {
+                f.name for f in (spec.fields if spec else ()) if f.kind == "record"
+            }
             for name, value in override.items():
                 if value is None:
                     continue
@@ -315,6 +379,13 @@ class DeclarativeScenario(BaseScenario):
                     and isinstance(value, Mapping)
                 ):
                     _merge_records(str(node_id), str(name), current, value)
+                elif (
+                    str(name) in singles
+                    and isinstance(current, dict)
+                    and isinstance(value, Mapping)
+                ):
+                    # One record's fields: ``...<field>.<sub>=<value>``.
+                    node.params[str(name)] = {**current, **dict(value)}
                 else:
                     node.params[str(name)] = value
 
@@ -334,10 +405,33 @@ class DeclarativeScenario(BaseScenario):
             return
         self.goal_pose = Lanelet2Pose(lanelet_id=ego.goal.lanelet_id, s=ego.goal.s)
 
+    def _apply_ego_color(self) -> None:
+        """Paint the ego the colour the document names, unless the run's ego
+        config names one.
+
+        The runner spawns the ego from :attr:`ego_config` after
+        :meth:`setup`, so the colour lands there, as the goal does.
+        """
+        ego = self._document.ego
+        if ego is None or ego.color is None or self.ego_config.color is not None:
+            return
+        self.ego_config.color = entity_color(ego)
+
     @property
     def document(self) -> ScenarioDocument:
-        """The document this scenario runs."""
+        """The document this scenario runs: concrete, its case's values in
+        place of every expression."""
         return self._document
+
+    @property
+    def params(self) -> dict[str, Any]:
+        """The parameter values the run was given (``scenario.params``)."""
+        return dict(self._params)
+
+    @property
+    def case_tags(self) -> list[str]:
+        """The tags of the case this run runs (``scenario.case_tags``)."""
+        return list(self._case_tags)
 
     @property
     def compiled(self) -> CompiledScenario:
@@ -558,6 +652,22 @@ class DeclarativeScenario(BaseScenario):
         self._start_signal_controllers()
 
         ctx = BuildContext(scenario=self)
+        # An action this case leaves out (``enabled`` false, or its entity's)
+        # is not built; a condition naming it sees it never started.
+        for entity_id in self._compiled.disabled_entities:
+            logger.info(
+                "DeclarativeScenario '%s': %s is disabled in this case: not spawned",
+                self._document.id,
+                entity_id,
+            )
+        for action_id in self._compiled.disabled_actions:
+            ctx.actions[action_id] = _NotBuiltAction(action_id)
+            logger.info(
+                "DeclarativeScenario '%s': action %s is disabled in this case: "
+                "not built",
+                self._document.id,
+                action_id,
+            )
 
         for compiled_action in self._compiled.actions:
             action = instantiate_action(compiled_action, ctx)
@@ -653,6 +763,12 @@ class DeclarativeScenario(BaseScenario):
                 segment_kinds=tuple(seg.kind for seg in match.segments),
                 segment_ends=tuple(float(seg.end) for seg in match.segments),
                 segment_lanelets=tuple(len(seg.lanelet_ids) for seg in match.segments),
+                parameters=_parameters_text(
+                    self._params, lambda name: name not in self._drawn_params
+                ),
+                drawn_parameters=_parameters_text(
+                    self._params, lambda name: name in self._drawn_params
+                ),
             ),
             passed=result.passed,
             message=result.message,
@@ -794,9 +910,10 @@ class DeclarativeScenario(BaseScenario):
 
     def _build_npc(self, entity: Entity, world: "object") -> VehicleEntity:
         """Return the :class:`VehicleEntity` for *entity*, snapped to the road:
-        a :class:`MotorcycleEntity` for a ``motorcycle``."""
+        a :class:`MotorcycleEntity` for a ``motorcycle``, a
+        :class:`BicycleEntity` for a ``bicycle``."""
         vehicle_type = _vehicle_type(entity, world)
-        npc_class = MotorcycleEntity if entity.kind == "motorcycle" else VehicleEntity
+        npc_class = _NPC_CLASSES.get(entity.kind, VehicleEntity)
         role = self._compiled.role_of(entity.id)
         if self._parked(entity):
             self._declared[role] = self._parked_declared(entity, world)
@@ -805,7 +922,7 @@ class DeclarativeScenario(BaseScenario):
                     role_name=self._compiled.role_of(entity.id),
                     spawn_location=SpawnTransform(self._parking_transform(entity)),
                     vehicle_type=vehicle_type,
-                    initial_speed_kmh=entity.initial_speed_kmh,
+                    initial_speed_kmh=float(entity.initial_speed_kmh),
                     # Parked under the map, in its own waiting spot: nothing
                     # is in the way, and a retry would move it off the spot
                     # the next one is stacked against.
@@ -813,6 +930,7 @@ class DeclarativeScenario(BaseScenario):
                     spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
                     spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
                     ground_projection=self._ground_projection,
+                    color=entity_color(entity),
                 )
             )
         pose = _spawn_pose(entity)
@@ -832,7 +950,7 @@ class DeclarativeScenario(BaseScenario):
                     _hidden_if_asked(entity, declared, self._waiting)
                 ),
                 vehicle_type=vehicle_type,
-                initial_speed_kmh=entity.initial_speed_kmh,
+                initial_speed_kmh=float(entity.initial_speed_kmh),
                 # Under the map nothing is in the way, so no retries either.
                 spawn_retry_max_count=(
                     0 if entity.spawn.hidden else self.ego_config.spawn_retry_max_count
@@ -840,8 +958,18 @@ class DeclarativeScenario(BaseScenario):
                 spawn_retry_t_step=self.ego_config.spawn_retry_t_step,
                 spawn_retry_z_step=self.ego_config.spawn_retry_z_step,
                 ground_projection=self._ground_projection,
+                color=entity_color(entity),
             )
         )
+
+
+def entity_color(entity: Entity) -> Optional[str]:
+    """*entity*'s colour as its blueprint's ``color`` attribute takes it,
+    ``"R,G,B"``: its :attr:`~.authoring.models.Entity.color` read by
+    :func:`~.authoring.models.color_attribute`; ``None`` for none."""
+    if entity.color is None:
+        return None
+    return color_attribute(entity.color)
 
 
 def _vehicle_type(entity: Entity, world: "object") -> str:
@@ -855,6 +983,9 @@ def _vehicle_type(entity: Entity, world: "object") -> str:
     if entity.kind == "motorcycle":
         # MotorcycleEntity picks the server's motorcycle when it spawns.
         return ANY_MOTORCYCLE
+    if entity.kind == "bicycle":
+        # BicycleEntity picks the server's bicycle when it spawns.
+        return ANY_BICYCLE
     from .entity.fit import fitted_vehicle  # noqa: PLC0415
 
     size = entity.size
@@ -942,6 +1073,65 @@ def _spawn_pose(entity: Entity) -> Lanelet2Pose:
         t=spawn.t,
         heading=spawn.heading,
     )
+
+
+def _drawn_params_setting(value: Any) -> frozenset[str]:
+    """``scenario.route.drawn_params``: the names of the parameters the
+    expansion drew for the case (a distribution, the ODD), which its gate
+    case does not key by (:class:`~autoware_carla_scenario.gate.record.GateCase`).
+
+    Raises:
+        ValueError: When it is not a list, naming the key.
+    """
+    if value is None:
+        return frozenset()
+    if isinstance(value, (str, bytes, Mapping)) or not hasattr(value, "__iter__"):
+        raise ValueError(
+            "scenario.route.drawn_params must be a list of parameter names, got "
+            f"{shown(value)}"
+        )
+    return frozenset(str(name) for name in value)
+
+
+def _parameters_text(params: Mapping[str, Any], keep: Callable[[str], bool]) -> str:
+    """The parameters of *params* that *keep* (a predicate over a name)
+    keeps and that hold a value, as a gate case writes them: ``name=value``
+    pairs sorted by name, joined by spaces."""
+    return " ".join(
+        f"{name}={value}"
+        for name, value in sorted(params.items())
+        if value is not None and keep(name)
+    )
+
+
+def _tags_setting(value: Any) -> list[str]:
+    """``scenario.case_tags`` as a list of tags.
+
+    Raises:
+        ValueError: When it is not a list, naming the key.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes, Mapping)) or not hasattr(value, "__iter__"):
+        raise ValueError(
+            f"scenario.case_tags must be a list of tags, got {shown(value)}"
+        )
+    return [str(tag) for tag in value]
+
+
+def _params_setting(value: Any) -> dict[str, Any]:
+    """``scenario.params`` as a plain mapping.
+
+    Raises:
+        ValueError: When it is not a mapping, naming the key.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(
+            f"scenario.params must be a mapping of parameter values, got {shown(value)}"
+        )
+    return {str(name): raw for name, raw in value.items()}
 
 
 def _check_override_mapping(key: str, override: Any) -> None:

@@ -114,7 +114,7 @@ class SeguimientosDeIa(BaseModel):
       Las dos formas pueden ir juntas; cada seguimiento necesita al menos una de las dos.
     - `pasos[i].despues_de_minutos`: como los fijos, desde el primer envío, en orden y sin repetir.
     - `solo_dias_habiles`: los seguimientos salen de lunes a viernes (en la zona de la recepción); se combina
-      con `Seguimientos.solo_en_horario`.
+      con el horario de la cuenta (`HorarioDeAtencion.para_seguimientos`).
 
     El runtime (api-chatty) los arma como una cadena de copilot igual que los fijos: cada paso le pide a la IA
     UN seguimiento con su instrucción, y el último termina en «Sin respuesta» con `al_terminar`, exactamente
@@ -354,7 +354,13 @@ class Seguimientos(BaseModel):
         ),
     )
     fast_answer_ids: list[StrObjectId] = Field(default_factory=list)
-    solo_en_horario: bool = Field(default=False, description="Usa el horario de la recepción")
+    solo_en_horario: bool = Field(
+        default=False,
+        description=(
+            "Desde 0.6.116 / 0.6.57.28 no se lee: el horario de los seguimientos es de la cuenta "
+            "(`HorarioDeAtencion.para_seguimientos`). Queda para leer lo guardado"
+        ),
+    )
     al_terminar: AlTerminar = Field(default_factory=AlTerminar)
     si_responde: Optional[AccionesFijas] = Field(
         default=None,

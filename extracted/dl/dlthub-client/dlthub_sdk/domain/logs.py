@@ -1,4 +1,4 @@
-"""Log lines — what a run printed, historic or live."""
+"""Log lines: what a job run printed, stored or live."""
 
 from __future__ import annotations
 
@@ -21,44 +21,44 @@ class LogSource(StrEnum):
     """Who emitted a log line."""
 
     USER = "user"
-    """The user's own code."""
+    """The code of the user."""
     SETUP = "setup"
-    """The install and build commands that prepare the run."""
+    """The install and build commands that prepare the job run."""
     RUNNER = "runner"
-    """The platform's bootstrap around the user's code."""
+    """The runtime code that starts the code of the user and wraps it."""
     UNKNOWN = "unknown"
-    """A source this SDK version does not know."""
+    """A source that this SDK version does not know."""
 
 
 class LogStage(StrEnum):
-    """Which stage of the run a log line belongs to."""
+    """The stage of the job run that a log line belongs to."""
 
     BUILD = "build"
-    """Preparing the environment the code runs in."""
+    """The dependencies of the job install before its code runs."""
     RUN = "run"
-    """Executing the code."""
+    """The job code runs."""
     UNKNOWN = "unknown"
-    """A stage this SDK version does not know."""
+    """A stage that this SDK version does not know."""
 
 
 class LogIoStream(StrEnum):
-    """The stream a log line was written to."""
+    """The stream that a log line went to."""
 
     STDOUT = "stdout"
     """Standard output."""
     STDERR = "stderr"
     """Standard error."""
     OTHER = "other"
-    """Neither: an info channel of the compute backend, or a line stored before the
-    stream was recorded.
+    """Neither: an info channel of the compute backend, or a line that the runtime
+    stored before it recorded streams.
     """
     UNKNOWN = "unknown"
-    """A stream this SDK version does not know."""
+    """A stream that this SDK version does not know."""
 
 
 @dataclass(frozen=True)
 class LogLine:
-    """One line a run emitted."""
+    """One line that a job run emitted."""
 
     content: str
     """Contents of the log message."""

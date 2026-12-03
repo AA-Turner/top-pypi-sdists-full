@@ -88,12 +88,12 @@ def sync_detailed(
 ) -> Response[Error | ListDomainGlueResponse200]:
     """List the glue records the registry holds for nameservers inside this domain.
 
-     TKT13577 (docs/845 §11). Read from the registry through the domain's registrar on every call (no
-    mirror). Requires `sites.view`. Only a domain registered with us (409 otherwise, and 409
-    `refusal.dns.glueUnsupported` when its registrar cannot manage glue).
+     Read from the registry through the domain's registrar on every call (no mirror). Requires
+    `sites.view`. Only a domain registered with us (409 otherwise, and 409 `refusal.dns.glueUnsupported`
+    when its registrar cannot manage glue).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -122,12 +122,12 @@ def sync(
 ) -> Error | ListDomainGlueResponse200 | None:
     """List the glue records the registry holds for nameservers inside this domain.
 
-     TKT13577 (docs/845 §11). Read from the registry through the domain's registrar on every call (no
-    mirror). Requires `sites.view`. Only a domain registered with us (409 otherwise, and 409
-    `refusal.dns.glueUnsupported` when its registrar cannot manage glue).
+     Read from the registry through the domain's registrar on every call (no mirror). Requires
+    `sites.view`. Only a domain registered with us (409 otherwise, and 409 `refusal.dns.glueUnsupported`
+    when its registrar cannot manage glue).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -151,12 +151,12 @@ async def asyncio_detailed(
 ) -> Response[Error | ListDomainGlueResponse200]:
     """List the glue records the registry holds for nameservers inside this domain.
 
-     TKT13577 (docs/845 §11). Read from the registry through the domain's registrar on every call (no
-    mirror). Requires `sites.view`. Only a domain registered with us (409 otherwise, and 409
-    `refusal.dns.glueUnsupported` when its registrar cannot manage glue).
+     Read from the registry through the domain's registrar on every call (no mirror). Requires
+    `sites.view`. Only a domain registered with us (409 otherwise, and 409 `refusal.dns.glueUnsupported`
+    when its registrar cannot manage glue).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -183,12 +183,12 @@ async def asyncio(
 ) -> Error | ListDomainGlueResponse200 | None:
     """List the glue records the registry holds for nameservers inside this domain.
 
-     TKT13577 (docs/845 §11). Read from the registry through the domain's registrar on every call (no
-    mirror). Requires `sites.view`. Only a domain registered with us (409 otherwise, and 409
-    `refusal.dns.glueUnsupported` when its registrar cannot manage glue).
+     Read from the registry through the domain's registrar on every call (no mirror). Requires
+    `sites.view`. Only a domain registered with us (409 otherwise, and 409 `refusal.dns.glueUnsupported`
+    when its registrar cannot manage glue).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

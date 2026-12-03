@@ -43,17 +43,17 @@ class SiteDatabase:
                 ⛔ This paragraph used to end: *"the File Manager URL is null by design rather than pending: the panel on a
                 worker box has a single administrator account whose home is `/`, so it cannot be scoped to one site."* That was
                 true for one day and was **reversed by the owner on 2026-08-15** — the engine now mints a per-site File Manager
-                token scoped to one account's home with no `chmod`. The code changed and this description did not (W22-H,
-                D10418). A null File Manager URL today means the site has no box of ours to scope a home on, e.g. it is hosted
-                on the managed platform — a fact about the hosting, not a policy about the customer.
+                token scoped to one account's home with no `chmod`. The code changed and this description did not. A null File
+                Manager URL today means the site has no box of ours to scope a home on, e.g. it is hosted on the managed
+                platform — a fact about the hosting, not a policy about the customer.
             reason_code (str | Unset): A stable, machine-readable name for the reason above — the half a CLIENT should
                 render. `reason` is English prose for staff, SDK consumers and support tickets; this platform ships in 58
                 languages, so a client that prints `reason` to a customer has shipped English into every one of them.
 
-                ⛔ Added by W22-H (D11371) after exactly that gap was measured: the engine composed five distinct `reason`
-                values, the OpenAPI schema declared the field, and the dashboard's own `SiteDatabase` type omitted it — so every
-                cause rendered as one generic "Not available for this site". A field being in the spec is not evidence anything
-                reads it.
+                ⛔ Added by W22-H after exactly that gap was measured: the engine composed five distinct `reason` values, the
+                OpenAPI schema declared the field, and the dashboard's own `SiteDatabase` type omitted it — so every cause
+                rendered as one generic "Not available for this site". A field being in the spec is not evidence anything reads
+                it.
 
                 Clients map this to their own translated string and fall back to a generic translated line for a code they do
                 not know, exactly as the dashboard's migration warnings already do. Adding a value here is therefore safe and
@@ -63,9 +63,9 @@ class SiteDatabase:
                 `panel_host_unreachable` (retrying is sensible), `panel_cannot_open_needs_support` (retrying is futile, a human
                 must intervene), `filemanager_not_on_our_fleet`. Empty string when nothing is wrong.
 
-                ⛔ `panel_host_unreachable` and `panel_cannot_open_needs_support` are the two halves of #2840 and MUST stay
-                distinct: both were reported as "try again in a few minutes", so a customer whose credential can never resolve
-                was told to wait, and waiting was not the remedy.
+                ⛔ `panel_host_unreachable` and `panel_cannot_open_needs_support` are the two halves of and MUST stay distinct:
+                both were reported as "try again in a few minutes", so a customer whose credential can never resolve was told to
+                wait, and waiting was not the remedy.
             tools (list[SiteDatabaseToolsItem] | Unset): The per-site tools this site has a door for (open one with
                 `createSitePanelSession`). On the full read it is exactly the tools whose URL is non-null; on `links=false` it
                 comes from the last stored reading.

@@ -98,6 +98,9 @@ __all__ = [
     "build_communication_loss_action",
     "build_emergency_action",
     "build_turn_indicator_action",
+    "build_vehicle_lights_action",
+    "build_arrive_together_action",
+    "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
     "build_routing_action",
@@ -128,6 +131,7 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "walk_straight",
         "emergency",
         "turn_indicator",
+        "vehicle_lights",
         "lane_change",
         "routing",
         "set_relative_speed",
@@ -163,6 +167,9 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "communication_loss",
         "emergency",
         "turn_indicator",
+        "vehicle_lights",
+        "arrive_together",
+        "follow_speed",
         "despawn",
         "lane_change",
         "routing",
@@ -907,6 +914,7 @@ def build_collision_condition(
         target=(str(params["target"]) if params["target"] is not None else None),
         target_type=CollisionTargetType[str(params["target_type"])],
         label=compiled.label,
+        min_relative_speed_kmh=params["min_relative_speed_kmh"],
     )
 
 
@@ -1514,6 +1522,8 @@ def build_environment_action(
         sun_azimuth_angle=params["sun_azimuth_angle"],
         condition=condition,
         timing=timing,
+        street_lights=str(params["street_lights"]),
+        building_lights=str(params["building_lights"]),
         label=compiled.label,
         once=compiled.node.once,
     )
@@ -1843,6 +1853,113 @@ def build_turn_indicator_action(
     )
 
 
+def build_vehicle_lights_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`VehicleLightsAction`."""
+    from ..actions import VehicleLightsAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return VehicleLightsAction(
+        entity_name=compiled.actor_role,
+        low_beam=str(params["low_beam"]),
+        high_beam=str(params["high_beam"]),
+        position=str(params["position"]),
+        fog=str(params["fog"]),
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+    )
+
+
+def build_arrive_together_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build an :class:`ArriveTogetherAction`."""
+    from ..actions import ArriveTogetherAction  # noqa: PLC0415
+    from ..trajectory.authoring import authored_optional_place  # noqa: PLC0415
+    from ..trajectory.authoring import authored_body_point  # noqa: PLC0415
+    from ..actions import MeetingPoint  # noqa: PLC0415
+    from ..actions import ArrivalStart  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    position = authored_optional_place(
+        lanelet_id=params["lanelet_id"],
+        s=params["s"],
+        route_vertex=params["position"],
+    )
+    partner_position = authored_optional_place(
+        lanelet_id=params["partner_lanelet_id"],
+        s=params["partner_s"],
+        route_vertex=params["partner_position"],
+    )
+    partner_reference = authored_body_point(
+        record=params["partner_reference"],
+    )
+    actor_reference = authored_body_point(
+        record=params["actor_reference"],
+    )
+    return ArriveTogetherAction(
+        entity_name=compiled.actor_role,
+        position=position,
+        partner_position=partner_position,
+        partner=(str(params["partner"]) if params["partner"] is not None else None),
+        meet=MeetingPoint[str(params["meet"]).upper()],
+        final_speed_ms=params["final_speed_ms"],
+        final_speed_delta_ms=params["final_speed_delta_ms"],
+        final_speed_factor=params["final_speed_factor"],
+        steady_state_time_s=params["steady_state_time_s"],
+        steady_state_distance_m=params["steady_state_distance_m"],
+        tolerance_m=params["tolerance_m"],
+        partner_tolerance_m=params["partner_tolerance_m"],
+        max_acceleration_mps2=params["max_acceleration_mps2"],
+        max_deceleration_mps2=params["max_deceleration_mps2"],
+        max_speed_ms=params["max_speed_ms"],
+        start=ArrivalStart[str(params["start"]).upper()],
+        partner_reference_ahead_m=params["partner_reference_ahead_m"],
+        across_partner_m=params["across_partner_m"],
+        actor_reference_ahead_m=params["actor_reference_ahead_m"],
+        partner_reference=partner_reference,
+        actor_reference=actor_reference,
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+    )
+
+
+def build_follow_speed_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`FollowSpeedAction`."""
+    from ..actions import FollowSpeedAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return FollowSpeedAction(
+        entity_name=compiled.actor_role,
+        target_speed_ms=params["target_speed_ms"],
+        rate_mps2=params["rate_mps2"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+    )
+
+
 def build_despawn_action(
     compiled: "CompiledAction",
     condition: "BaseCondition | None",
@@ -1950,6 +2067,8 @@ def build_routing_action(
         initial_distance_offset=params["initial_distance_offset"],
         speed=params["speed_ms"],
         stop_at_goal=params["stop_at_goal"],
+        initial_speed=params["initial_speed_ms"],
+        acceleration=params["acceleration_mps2"],
     )
 
 

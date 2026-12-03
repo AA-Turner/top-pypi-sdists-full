@@ -17,8 +17,7 @@ T = TypeVar("T", bound="SiteMakerPublishRequest")
 class SiteMakerPublishRequest:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         disposition (SiteMakerDisposition): What to do with what is already on the destination. `add_to` keeps every
             existing byte, `revamp` replaces presentation and keeps content, `replace` is destructive and requires a typed
             confirmation and a completed backup. `wordpress` (offered only on a WordPress or WooCommerce site on our own

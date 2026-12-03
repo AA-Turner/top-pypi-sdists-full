@@ -99,9 +99,8 @@ def sync_detailed(
 ) -> Response[Error | RestoreAdsZarazVersionResponse200]:
     """Undo - write an earlier version of the zone's Zaraz configuration back (30 days).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another
-    connection is 404; one older than 30 days is `undoExpired`; a zone holding secret variables not ours
-    is `foreignSecrets`.
+     Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another connection is 404; one
+    older than 30 days is `undoExpired`; a zone holding secret variables not ours is `foreignSecrets`.
 
     Args:
         connection_id (UUID):
@@ -138,9 +137,8 @@ def sync(
 ) -> Error | RestoreAdsZarazVersionResponse200 | None:
     """Undo - write an earlier version of the zone's Zaraz configuration back (30 days).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another
-    connection is 404; one older than 30 days is `undoExpired`; a zone holding secret variables not ours
-    is `foreignSecrets`.
+     Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another connection is 404; one
+    older than 30 days is `undoExpired`; a zone holding secret variables not ours is `foreignSecrets`.
 
     Args:
         connection_id (UUID):
@@ -172,9 +170,8 @@ async def asyncio_detailed(
 ) -> Response[Error | RestoreAdsZarazVersionResponse200]:
     """Undo - write an earlier version of the zone's Zaraz configuration back (30 days).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another
-    connection is 404; one older than 30 days is `undoExpired`; a zone holding secret variables not ours
-    is `foreignSecrets`.
+     Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another connection is 404; one
+    older than 30 days is `undoExpired`; a zone holding secret variables not ours is `foreignSecrets`.
 
     Args:
         connection_id (UUID):
@@ -209,9 +206,8 @@ async def asyncio(
 ) -> Error | RestoreAdsZarazVersionResponse200 | None:
     """Undo - write an earlier version of the zone's Zaraz configuration back (30 days).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another
-    connection is 404; one older than 30 days is `undoExpired`; a zone holding secret variables not ours
-    is `foreignSecrets`.
+     Gated on `ads.manage`; audit action `ads.zaraz_undo`. A version of another connection is 404; one
+    older than 30 days is `undoExpired`; a zone holding secret variables not ours is `foreignSecrets`.
 
     Args:
         connection_id (UUID):

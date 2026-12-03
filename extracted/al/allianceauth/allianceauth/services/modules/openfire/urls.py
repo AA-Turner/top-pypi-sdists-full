@@ -10,9 +10,9 @@ module_urls = [
     path('deactivate/', views.deactivate_jabber, name='deactivate'),
     path('reset_password/', views.reset_jabber_password, name='reset_password'),
     path('set_password/', views.set_jabber_password, name='set_password'),
-    path('broadcast/', views.jabber_broadcast_view, name='broadcast'),
+    path('webhook/<str:uuid>', views.webhook, name='webhook'),
 ]
 
 urlpatterns = [
-    path('openfire/', include((module_urls, app_name), namespace=app_name)),
+    path('', include(module_urls)),
 ]

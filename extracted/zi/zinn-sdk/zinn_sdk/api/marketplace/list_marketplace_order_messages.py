@@ -86,8 +86,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceMessageList]:
     """The order chat.
 
-     docs/82 §4. A per-order conversation between buyer and seller, and staff on a dispute. Messages are
-    part of the order record and are evidence in a dispute.
+     A per-order conversation between buyer and seller, and staff on a dispute. Messages are part of the
+    order record and are evidence in a dispute.
 
     A held message is excluded from **both** parties, not just the recipient: showing a sender their own
     held message as if it had been delivered is how someone concludes they are being ignored and leaves
@@ -133,8 +133,8 @@ def sync(
 ) -> Error | MarketplaceMessageList | None:
     """The order chat.
 
-     docs/82 §4. A per-order conversation between buyer and seller, and staff on a dispute. Messages are
-    part of the order record and are evidence in a dispute.
+     A per-order conversation between buyer and seller, and staff on a dispute. Messages are part of the
+    order record and are evidence in a dispute.
 
     A held message is excluded from **both** parties, not just the recipient: showing a sender their own
     held message as if it had been delivered is how someone concludes they are being ignored and leaves
@@ -175,8 +175,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceMessageList]:
     """The order chat.
 
-     docs/82 §4. A per-order conversation between buyer and seller, and staff on a dispute. Messages are
-    part of the order record and are evidence in a dispute.
+     A per-order conversation between buyer and seller, and staff on a dispute. Messages are part of the
+    order record and are evidence in a dispute.
 
     A held message is excluded from **both** parties, not just the recipient: showing a sender their own
     held message as if it had been delivered is how someone concludes they are being ignored and leaves
@@ -220,8 +220,8 @@ async def asyncio(
 ) -> Error | MarketplaceMessageList | None:
     """The order chat.
 
-     docs/82 §4. A per-order conversation between buyer and seller, and staff on a dispute. Messages are
-    part of the order record and are evidence in a dispute.
+     A per-order conversation between buyer and seller, and staff on a dispute. Messages are part of the
+    order record and are evidence in a dispute.
 
     A held message is excluded from **both** parties, not just the recipient: showing a sender their own
     held message as if it had been delivered is how someone concludes they are being ignored and leaves

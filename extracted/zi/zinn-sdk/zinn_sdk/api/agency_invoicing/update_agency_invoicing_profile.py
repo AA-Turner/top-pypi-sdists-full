@@ -105,8 +105,8 @@ def sync_detailed(
     Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoicingProfileUpdate): ⛔ `next_number` is deliberately absent — see the read
             schema.
 
@@ -143,8 +143,8 @@ def sync(
     Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoicingProfileUpdate): ⛔ `next_number` is deliberately absent — see the read
             schema.
 
@@ -176,8 +176,8 @@ async def asyncio_detailed(
     Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoicingProfileUpdate): ⛔ `next_number` is deliberately absent — see the read
             schema.
 
@@ -212,8 +212,8 @@ async def asyncio(
     Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoicingProfileUpdate): ⛔ `next_number` is deliberately absent — see the read
             schema.
 

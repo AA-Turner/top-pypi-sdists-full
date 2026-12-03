@@ -44,7 +44,8 @@ class ComputeNodeType(object):
         'gcp_advanced_configurations_json': 'object',
         'advanced_configurations_json': 'object',
         'flags': 'object',
-        'head_options': 'list[HeadNodeOption]'
+        'head_options': 'list[HeadNodeOption]',
+        'warm_pool': 'str'
     }
 
     attribute_map = {
@@ -59,10 +60,11 @@ class ComputeNodeType(object):
         'gcp_advanced_configurations_json': 'gcp_advanced_configurations_json',
         'advanced_configurations_json': 'advanced_configurations_json',
         'flags': 'flags',
-        'head_options': 'head_options'
+        'head_options': 'head_options',
+        'warm_pool': 'warm_pool'
     }
 
-    def __init__(self, name=None, instance_type=None, resources=None, physical_resources=None, required_resources=None, labels=None, required_labels=None, aws_advanced_configurations_json=None, gcp_advanced_configurations_json=None, advanced_configurations_json=None, flags=None, head_options=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, name=None, instance_type=None, resources=None, physical_resources=None, required_resources=None, labels=None, required_labels=None, aws_advanced_configurations_json=None, gcp_advanced_configurations_json=None, advanced_configurations_json=None, flags=None, head_options=None, warm_pool=None, local_vars_configuration=None):  # noqa: E501
         """ComputeNodeType - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -80,6 +82,7 @@ class ComputeNodeType(object):
         self._advanced_configurations_json = None
         self._flags = None
         self._head_options = None
+        self._warm_pool = None
         self.discriminator = None
 
         self.name = name
@@ -105,6 +108,8 @@ class ComputeNodeType(object):
             self.flags = flags
         if head_options is not None:
             self.head_options = head_options
+        if warm_pool is not None:
+            self.warm_pool = warm_pool
 
     @property
     def name(self):
@@ -383,6 +388,29 @@ class ComputeNodeType(object):
         """
 
         self._head_options = head_options
+
+    @property
+    def warm_pool(self):
+        """Gets the warm_pool of this ComputeNodeType.  # noqa: E501
+
+        The name of a warm pool in the cloud for this node type's nodes to run on. Set instance_type to the pool's instance type. The pool sets the market and zones, and this node type's advanced configurations apply over the pool's.  # noqa: E501
+
+        :return: The warm_pool of this ComputeNodeType.  # noqa: E501
+        :rtype: str
+        """
+        return self._warm_pool
+
+    @warm_pool.setter
+    def warm_pool(self, warm_pool):
+        """Sets the warm_pool of this ComputeNodeType.
+
+        The name of a warm pool in the cloud for this node type's nodes to run on. Set instance_type to the pool's instance type. The pool sets the market and zones, and this node type's advanced configurations apply over the pool's.  # noqa: E501
+
+        :param warm_pool: The warm_pool of this ComputeNodeType.  # noqa: E501
+        :type: str
+        """
+
+        self._warm_pool = warm_pool
 
     def to_dict(self):
         """Returns the model properties as a dict"""

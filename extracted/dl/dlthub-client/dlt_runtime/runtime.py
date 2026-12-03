@@ -5,18 +5,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Union
 
-# Other libraries
-from dlt._workspace._workspace_context import WorkspaceRunContext, active
-from dlt._workspace.cli import echo as fmt
-from dlt._workspace.cli.config_toml_writer import WritableConfigValue, write_values
-from dlt._workspace.exceptions import WorkspaceRunContextNotAvailable
-from dlt.common.configuration.providers.toml import (
-    ConfigTomlProvider,
-    SecretsTomlProvider,
-)
-from dlt.common.configuration.specs.pluggable_run_context import RunContextBase
-from dlt.common.configuration.specs.runtime_configuration import RuntimeConfiguration
-
 # Current package
 from dlt_runtime._telemetry import DEVICE_ID_HEADER, get_telemetry_device_id
 from dlt_runtime.exceptions import (
@@ -29,10 +17,31 @@ from dlt_runtime.exceptions import (
     WorkspaceLimitReached,
     handle_client_exceptions,
 )
-from dlt_runtime.strings import API_KEY_UNRECOGNIZED
+from dlt_runtime.strings import (
+    API_KEY_UNRECOGNIZED,
+    REMOTE_WORKSPACE_NOT_ACCESSIBLE,
+    REMOTE_WORKSPACE_NOT_ACCESSIBLE_IN_ENVIRONMENT,
+)
 from dlt_runtime.typing import CallerInfo, WorkspaceInfo
 from dlt_runtime.urls import normalize_api_base_url
 from dlt_runtime.version import USER_AGENT
+from dlthub_dlt_shim import (
+    get_current_environment,
+    get_remote_organization_id,
+    get_remote_workspace_id,
+)
+from dlthub_dlt_shim.workspace import (
+    RunContextBase,
+    RuntimeConfiguration,
+    SecretsTomlProvider,
+    WorkspaceRunContext,
+    WorkspaceRunContextNotAvailable,
+    active,
+    connect_remote_workspace,
+    disconnect_remote_workspace,
+    fmt,
+    set_global_secret,
+)
 from dlthub_sdk import (
     Organization,
     OrganizationCaller,
@@ -62,7 +71,7 @@ class PrincipalKind(str, Enum):
     """Who the stored credential acts as.
 
     Derived from the credential the CLI holds, never read off a response, so it
-    is the CLI's own vocabulary rather than the platform's.
+    is the vocabulary of the CLI, not of the runtime.
     """
 
     HUMAN = "human"
@@ -91,16 +100,18 @@ class AuthInfo:
 class CliSession:
     """Who the caller is, what proves it, and which workspace they are on.
 
-    One per command. Owns the credential on disk — the JWT and refresh token in
-    the global secrets, the workspace and organization pinned in the local
-    config — so the SDK never touches the filesystem. Most reads need a
-    `WorkspaceRunContext`; `has_workspace` probes for one.
+    One per command. Owns what the CLI stores on disk: the JWT and the refresh token
+    in the global secrets, and the remote workspace and the connected organization of
+    the environment in the local config. The SDK never touches the filesystem. Most
+    reads need a `WorkspaceRunContext`. `has_workspace` probes for a connected remote
+    workspace.
     """
 
     auth_info: Optional[AuthInfo] = None
 
     _run_context: RunContextBase
-    _local_workspace_id: Optional[str] = None
+    _remote_workspace_id: Optional[str] = None
+    """The remote workspace that this command connected the environment to."""
 
     def __init__(self, run_context: RunContextBase):
         self._run_context = run_context
@@ -122,9 +133,8 @@ class CliSession:
 
     @property
     def workspace_id(self) -> str:
-        ws_id = (
-            self._local_workspace_id
-            or self.workspace_run_context.runtime_config.workspace_id
+        ws_id = self._remote_workspace_id or get_remote_workspace_id(
+            self.workspace_run_context
         )
         if not ws_id:
             raise RuntimeOperationNotAuthorized()
@@ -154,11 +164,9 @@ class CliSession:
 
     @property
     def organization_id(self) -> Optional[str]:
-        """Return the pinned organization_id from the dlt config, or None."""
-        # Org pinning is write-once: `workspace connect` filters
-        # listings and creates new workspaces in this org, but the CLI never
-        # mutates this value — user removes it manually to switch orgs.
-        return self.workspace_run_context.runtime_config.organization_id
+        """The connected organization of the environment, as dlt reads it, or None."""
+        # write-once: the CLI never changes it, and the user removes it to switch
+        return get_remote_organization_id(self.workspace_run_context)
 
     def authenticate(self) -> AuthInfo:
         try:
@@ -196,11 +204,7 @@ class CliSession:
         if tokens is None:
             return False
 
-        # Persist the new JWT and refresh token in a single file write so
-        # a crash or concurrent process can never observe a state where the
-        # JWT was updated but the refresh token still holds the old (now
-        # server-side revoked) value — that stale token would trigger theft
-        # detection on the next refresh attempt.
+        # both tokens in one write, see `_save_token_and_refresh_token`
         self._save_token_and_refresh_token(tokens.access_token, tokens.refresh_token)
         return True
 
@@ -220,45 +224,27 @@ class CliSession:
         except Exception:
             return None
 
-    def _write_runtime_config(self, **values: Optional[str]) -> None:
-        """Persist `[runtime]` keys to .dlt/config.toml and mirror onto the
-        cached `runtime_config` so reads later in this process see the change.
-
-        Pass None as a value to delete the key (relies on dlt-core
-        `set_value(key, None, ...)` semantics — TOML can't represent None).
-        """
-        provider = ConfigTomlProvider(self.workspace_run_context.settings_dir)
-        cfg = self.workspace_run_context.runtime_config
-        for key, val in values.items():
-            provider.set_value(key, val, None, RuntimeConfiguration.__section__)
-            setattr(cfg, key, val)
-        provider.write_toml()
-        if "workspace_id" in values:
-            self._local_workspace_id = values["workspace_id"]
-
     def write_connection(self, workspace_id: str, organization_id: str) -> None:
-        """Persist workspace_id (always) and organization_id (write-once) to [runtime]."""
-        kw: dict[str, Optional[str]] = {"workspace_id": str(workspace_id)}
-        # Skip org_id if a value is already present — switching orgs requires
-        # the user to remove the line manually.
-        existing_org_id = self.workspace_run_context.runtime_config.organization_id
-        if existing_org_id is None:
-            kw["organization_id"] = str(organization_id)
-        else:
-            # invariant: organization associated with workspace cannot differ from
-            # the one pinned in config.toml.
+        """Persist the remote workspace of the environment (always) and the organization
+        (write-once) to `.dlt/config.toml`."""
+        # the connected organization is write-once; to switch, the user removes it
+        existing_org_id = self.organization_id
+        if existing_org_id is not None:
+            # invariant: the organization of the workspace is the connected organization
             assert organization_id == existing_org_id, (
                 f"organization_id mismatch: caller passed {organization_id!r}, "
-                f"pinned is {existing_org_id!r}"
+                f"connected is {existing_org_id!r}"
             )
-
-        self._write_runtime_config(**kw)
+        connect_remote_workspace(
+            self.workspace_run_context,
+            workspace_id=str(workspace_id),
+            organization_id=str(organization_id) if existing_org_id is None else None,
+        )
+        self._remote_workspace_id = str(workspace_id)
 
     def write_workspace_name(self, name: str) -> None:
-        """Persist the workspace name to `.dlt/config.toml` `[workspace.settings]`."""
-        local_toml_config = ConfigTomlProvider(self.workspace_run_context.settings_dir)
-        local_toml_config.set_value("name", name, None, "workspace", "settings")
-        local_toml_config.write_toml()
+        """Persist the name of the connected remote workspace to `.dlt/config.toml`."""
+        connect_remote_workspace(self.workspace_run_context, workspace_name=name)
 
     def _read_token(self) -> AuthInfo:
         config = self.workspace_run_context.runtime_config
@@ -270,41 +256,32 @@ class CliSession:
     def _save_token_and_refresh_token(
         self, token: str, refresh_token: Optional[str] = None
     ) -> AuthInfo:
-        """Persist the JWT (and optionally the refresh token) in a single
-        atomic file write.
+        """Persist the JWT, and the refresh token when given, in one write of the global secrets.
 
-        Writing both values in one shot prevents a crash or concurrent
-        process from observing a state where the JWT was updated but the
-        refresh token still holds the old (server-side revoked) value.
-        That stale refresh token would trigger theft detection on the next
-        refresh attempt, revoking *all* user tokens.
+        A new JWT next to the old, server-revoked refresh token would trip theft detection on the
+        next refresh and revoke every token of the user.
         """
         self.auth_info = self._validate_and_decode_user_jwt(token)
-        values = [
-            WritableConfigValue(
-                "auth_token", str, token, (RuntimeConfiguration.__section__,)
-            )
-        ]
+        tokens = {"auth_token": token}
         if refresh_token is not None:
-            values.append(
-                WritableConfigValue(
-                    "refresh_token",
-                    str,
-                    refresh_token,
-                    (RuntimeConfiguration.__section__,),
-                )
-            )
-        # write global secrets — single read-modify-write cycle
-        global_path = self.run_context.global_dir
-        os.makedirs(global_path, exist_ok=True)
-        secrets = SecretsTomlProvider(settings_dir=global_path)
-        write_values(secrets._config_toml, values, overwrite_existing=True)
-        secrets.write_toml()
+            tokens["refresh_token"] = refresh_token
+        # a dict merges into the section, so both tokens land in one write. The session
+        # sends `auth_info`, so the resolved config of the command needs no reload.
+        set_global_secret(
+            self.run_context,
+            RuntimeConfiguration.__section__,
+            tokens,
+            reload_context=False,
+        )
         return self.auth_info
 
     def _bootstrap_caller(self) -> None:
-        """Call /user at login to self-bootstrap the caller's org, then validate local state."""
-        error_message = "Failed to get your user info from the dltHub API. Run 'dlthub login' or update your API key"
+        """Call `/me` at login to bootstrap the organization of the caller, then
+        validate the local state."""
+        # no final period: `handle_client_exceptions` appends ". <error>"
+        error_message = (
+            "Failed to get your user info from the dltHub API. Run `dlthub login` again"
+        )
         # Only a user token reaches `/me`; login always holds one by here.
         with handle_client_exceptions(error_message):
             get_sdk_runtime(self).me()
@@ -312,8 +289,12 @@ class CliSession:
         self.fetch_caller_info()
 
     def fetch_caller_info(self) -> CallerInfo:
-        """Workspaces and organizations of the caller, via org endpoints available to all principals."""
-        error_message = "Failed to get workspace info from the dltHub API. Run 'dlthub login' or update your API key"
+        """Return the workspaces and organizations of the caller, from the organization
+        endpoints that every principal can call."""
+        error_message = (
+            "Failed to get workspace info from the dltHub API. Run `dlthub login`, or"
+            " update your API key"
+        )
         with handle_client_exceptions(error_message):
             runtime = get_sdk_runtime(self)
             # One `me` per organization; the SDK keeps the fan-out visible.
@@ -344,7 +325,7 @@ class CliSession:
                 "organization_membership_id": first.organization_membership_id,
             }
         if self.principal_kind() is PrincipalKind.HUMAN:
-            self._validate_local_workspace(caller_info)
+            self._validate_remote_workspace(caller_info)
         return caller_info
 
     def _caller_to_workspace_infos(
@@ -360,21 +341,28 @@ class CliSession:
             workspaces.append(info)
         return workspaces
 
-    def _validate_local_workspace(self, caller_info: CallerInfo) -> None:
-        """Wipe stale workspace_id from .dlt/config.toml."""
-        # Runs on every human caller-info fetch; workspace-key pins are instead
-        # validated explicitly by `workspace connect` (pin-mismatch errors).
-        # `organization_id` is write-once and the user removes it manually to
-        # switch orgs — the CLI never overwrites it (matches `write_connection`).
-        cfg = self.workspace_run_context.runtime_config
+    def _validate_remote_workspace(self, caller_info: CallerInfo) -> None:
+        """Remove the connection of the environment to a remote workspace that the
+        caller cannot access."""
+        # `workspace connect` checks the connection of a workspace API key instead. The
+        # connected organization stays: the CLI never changes it.
+        workspace_id = get_remote_workspace_id(self.workspace_run_context)
         accessible_ws = {ws["id"] for ws in caller_info["workspaces"]}
-        if not cfg.workspace_id or cfg.workspace_id in accessible_ws:
+        if not workspace_id or workspace_id in accessible_ws:
             return
-        self._write_runtime_config(workspace_id=None)
-        fmt.warning(
-            "Local workspace in `.dlt/config.toml` is no longer accessible —"
-            " cleared. Reconnect with `dlthub workspace connect`."
-        )
+        environment = get_current_environment()
+        disconnect_remote_workspace(self.workspace_run_context)
+        self._remote_workspace_id = None
+        if environment is None:
+            fmt.warning(
+                REMOTE_WORKSPACE_NOT_ACCESSIBLE.format(workspace_id=workspace_id)
+            )
+        else:
+            fmt.warning(
+                REMOTE_WORKSPACE_NOT_ACCESSIBLE_IN_ENVIRONMENT.format(
+                    workspace_id=workspace_id, environment=environment["name"]
+                )
+            )
 
     def _convert_workspace(self, workspace: "Workspace[Sync]") -> WorkspaceInfo:
         info: WorkspaceInfo = {
@@ -413,7 +401,8 @@ class CliSession:
         return created.id
 
     def set_organization_region(self, organization_id: str, dataplane_id: str) -> None:
-        """Set the org's region (set-once). Raises on failure (e.g. already set)."""
+        """Set the region of the organization, once. Raises on failure, for example when
+        the region is already set."""
         with handle_client_exceptions("Failed to set organization region"):
             runtime = get_sdk_runtime(self)
             runtime.organizations.get(id=organization_id).set_dataplane(
@@ -421,15 +410,13 @@ class CliSession:
             )
 
     def _delete_token(self) -> None:
-        # delete from global secrets directly, because in other cases config deletion is not supported
-        local_toml_config = SecretsTomlProvider(self.workspace_run_context.global_dir)
-        local_toml_config.set_value(
+        set_global_secret(
+            self.workspace_run_context,
             "auth_token",
             "",
-            None,
             RuntimeConfiguration.__section__,
+            reload_context=False,
         )
-        local_toml_config.write_toml()
 
     def _read_refresh_token(self) -> Optional[str]:
         """Read the refresh token from the global secrets.toml, or None if absent."""
@@ -443,14 +430,13 @@ class CliSession:
 
     def _delete_refresh_token(self) -> None:
         """Remove the refresh token from the global secrets.toml."""
-        secrets = SecretsTomlProvider(self.workspace_run_context.global_dir)
-        secrets.set_value(
+        set_global_secret(
+            self.workspace_run_context,
             "refresh_token",
             "",
-            None,
             RuntimeConfiguration.__section__,
+            reload_context=False,
         )
-        secrets.write_toml()
 
     def _validate_and_decode_user_jwt(self, token: Union[str, bytes]) -> AuthInfo:
         # The SDK reads the claims; the CLI owns the type callers recover on and
@@ -461,7 +447,7 @@ class CliSession:
             raise RuntimeNotAuthenticated(f"Failed to decode JWT: {e}") from e
         if claims.expires_at is not None and claims.expires_at < time.time():
             raise RuntimeNotAuthenticated(
-                "Your authentication token has expired. Please run 'dlthub login' to re-authenticate"
+                "Your authentication token expired. Run `dlthub login` to log in again."
             )
         raw = token.decode("utf-8") if isinstance(token, bytes) else token
         return AuthInfo(
@@ -477,19 +463,19 @@ def get_auth_transport(*, include_device_id: bool = False) -> AuthTransport:
     """Build a transport for the configured auth service.
 
     Args:
-        include_device_id: Send the telemetry device id, which the login flows
-            do so a device can be recognised across attempts.
+        include_device_id: Send the telemetry device ID, which the login flows
+            do so a device can be recognized across attempts.
 
     Returns:
         A transport bound to the configured auth service.
 
     Raises:
-        RuntimeError: No api_base_url is configured.
+        RuntimeError: No `api_base_url` in the `[runtime]` section of the dlt config.
     """
     api_base_url = active().runtime_config.api_base_url
     if not api_base_url:
         raise RuntimeError(
-            "api_base_url is not configured in the runtime configuration"
+            "`api_base_url` is not set in the `[runtime]` section of your dlt config."
         )
     headers = {"User-Agent": USER_AGENT}
     if include_device_id:
@@ -517,8 +503,8 @@ class _JwtCredentials:
         """Return the JWT to send, renewing first if it is close to expiry.
 
         Returns:
-            The bearer token, or an empty string when nothing is stored — the
-            platform's 401 is a better error than one invented here.
+            The bearer token, or an empty string when nothing is stored — a 401
+            from the server is a better error than one invented here.
         """
         auth = self._session.auth_info
         if auth is not None and self._is_expiring():
@@ -530,7 +516,7 @@ class _JwtCredentials:
         return auth.jwt_token if auth is not None else ""
 
     def refreshed(self) -> Optional[str]:
-        """Renew after the platform rejected the token, or give up and log out.
+        """Renew after the server rejected the token, or give up and log out.
 
         Returns:
             A token to retry with, or ``None`` once there is nothing left to try.
@@ -578,24 +564,22 @@ class _ApiKeyCredentials:
 
 
 def get_sdk_runtime(session: Optional[CliSession] = None) -> Runtime[Sync]:
-    """Build the SDK client the CLI reads the platform through.
-
-    The only client the CLI reads the platform through.
+    """Build the SDK client, the only client that the CLI reads the runtime through.
 
     Args:
         session: Owner of the stored token. Built and authenticated here
             when the caller has none.
 
     Returns:
-        A blocking SDK runtime, scoped to the pinned organization when there is one.
+        A blocking SDK runtime, scoped to the connected organization when there is one.
 
     Raises:
-        RuntimeError: No `api_base_url` in the runtime configuration.
+        RuntimeError: No `api_base_url` in the `[runtime]` section of the dlt config.
     """
     config = active().runtime_config
     if not config.api_base_url:
         raise RuntimeError(
-            "api_base_url is not configured in the runtime configuration"
+            "`api_base_url` is not set in the `[runtime]` section of your dlt config."
         )
     credentials: Union[_JwtCredentials, _ApiKeyCredentials]
     if config.api_key:
@@ -608,8 +592,7 @@ def get_sdk_runtime(session: Optional[CliSession] = None) -> Runtime[Sync]:
     return connect(
         credentials=credentials,
         base_url=normalize_api_base_url(config.api_base_url),
-        # Read off the config, not the auth service: the pin is the same either
-        # way, and an api key reaches here without one.
+        # from the config, not the auth service: an API key reaches here without a login
         organization_id=config.organization_id,
         verify_ssl=_tls_verify(),
         headers={"User-Agent": USER_AGENT},

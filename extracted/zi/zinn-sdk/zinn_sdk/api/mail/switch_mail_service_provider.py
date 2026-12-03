@@ -117,14 +117,14 @@ def sync_detailed(
     their contents are gone at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
-    (`dns_managed_externally` on the platform domain, docs/845 §9).
+    (`dns_managed_externally` on the platform domain).
 
     Switching to the provider a domain is already on is a no-op that returns the service, so a retry is
     idempotent. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailProviderSwitch):
 
     Raises:
@@ -173,14 +173,14 @@ def sync(
     their contents are gone at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
-    (`dns_managed_externally` on the platform domain, docs/845 §9).
+    (`dns_managed_externally` on the platform domain).
 
     Switching to the provider a domain is already on is a no-op that returns the service, so a retry is
     idempotent. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailProviderSwitch):
 
     Raises:
@@ -224,14 +224,14 @@ async def asyncio_detailed(
     their contents are gone at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
-    (`dns_managed_externally` on the platform domain, docs/845 §9).
+    (`dns_managed_externally` on the platform domain).
 
     Switching to the provider a domain is already on is a no-op that returns the service, so a retry is
     idempotent. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailProviderSwitch):
 
     Raises:
@@ -278,14 +278,14 @@ async def asyncio(
     their contents are gone at the vendor the moment this runs.
 
     ⛔ `422`, writing nothing and changing nothing, when the domain's DNS is managed by an external app
-    (`dns_managed_externally` on the platform domain, docs/845 §9).
+    (`dns_managed_externally` on the platform domain).
 
     Switching to the provider a domain is already on is a no-op that returns the service, so a retry is
     idempotent. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailProviderSwitch):
 
     Raises:

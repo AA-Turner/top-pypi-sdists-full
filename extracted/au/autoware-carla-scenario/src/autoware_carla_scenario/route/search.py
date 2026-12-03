@@ -43,7 +43,13 @@ from typing import TYPE_CHECKING, Optional
 
 from ..kinematics.angle import normalize_angle_rad
 from ..trajectory.relative_lane import _centreline, _heading_at
-from .geometry import MapFeatures, junction_turn, paths_from_left
+from .geometry import (
+    MapFeatures,
+    _joined_centreline,
+    junction_turn,
+    paths_from_left,
+    polylines_cross,
+)
 from .model import (
     MAX_EXPANSIONS,
     MAX_JUNCTION_LANELETS,
@@ -291,15 +297,22 @@ class _Search:
             ):
                 return False
         last = lanelets[-1]
-        if not tristate_holds(seg.stop_line, f.has_stop_line(last)):
+        stop_s = f.length(last) if end_s is None else end_s
+        stop_line = f.has_stop_line(last)
+        traffic_light_stop_line = f.has_traffic_light_stop_line(last)
+        if stop_s < f.length(last) - 1e-9:
+            # Cut short of its last lanelet's end, the segment reaches only
+            # the stop lines up to where it ends (#2807).
+            stop_line = stop_line and f.stop_line_by(last, stop_s, False)
+            traffic_light_stop_line = traffic_light_stop_line and f.stop_line_by(
+                last, stop_s, True
+            )
+        if not tristate_holds(seg.stop_line, stop_line):
             return False
-        if not tristate_holds(
-            seg.traffic_light_stop_line, f.has_traffic_light_stop_line(last)
-        ):
+        if not tristate_holds(seg.traffic_light_stop_line, traffic_light_stop_line):
             return False
         if seg.shape != "any":
             start_s = self._start_trim(path, starts) if k == 0 else 0.0
-            stop_s = f.length(last) if end_s is None else end_s
             before = _heading_at(_centreline(lanelets[0]), start_s)
             after = _heading_at(_centreline(last), max(0.0, stop_s - 1e-6))
             if lane_shape(normalize_angle_rad(after - before)) != seg.shape:
@@ -377,7 +390,7 @@ class _Search:
                     path.after.min,
                     path.after.max,
                 )
-                if all(bound is None for bound in bounds):
+                if all(bound is None for bound in bounds) and path.crosses == "any":
                     continue
                 if path.path is not None:
                     chosen = paths_from_left(options)[path.path - 1]
@@ -387,9 +400,23 @@ class _Search:
                     chosen = min(
                         options, key=lambda m: (not m.conflicts, int(m.lanelet.id))
                     )
-                before, _through, after = f.path_reach(chosen.lanelet)
+                before, after = f.path_reach(chosen.lanelet)
                 if not path.before.contains(before) or not path.after.contains(after):
                     return False
+                if path.crosses != "any":
+                    ego_way: list[ConstLanelet] = []
+                    if entry is not None:
+                        entering: ConstLanelet = entry
+                        ego_way.append(entering)
+                    ego_way.extend(way)
+                    if exit_ is not None:
+                        leaving: ConstLanelet = exit_
+                        ego_way.append(leaving)
+                    crossed = polylines_cross(
+                        f.path_centreline(chosen.lanelet), _joined_centreline(ego_way)
+                    )
+                    if not tristate_holds(path.crosses, crossed):
+                        return False
         if seg.crosswalk_entry != "any" or seg.crosswalk_exit != "any":
             crosswalks = f.junction_crosswalks(way, entry, exit_)
             for leg, want in (

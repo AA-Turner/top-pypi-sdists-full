@@ -98,7 +98,7 @@ def sync_detailed(
     Ports 587/2525 (STARTTLS), 465 (SSL/TLS) or 25. Requires `mail.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteMailSmtpUpdate):
 
@@ -137,7 +137,7 @@ def sync(
     Ports 587/2525 (STARTTLS), 465 (SSL/TLS) or 25. Requires `mail.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteMailSmtpUpdate):
 
@@ -171,7 +171,7 @@ async def asyncio_detailed(
     Ports 587/2525 (STARTTLS), 465 (SSL/TLS) or 25. Requires `mail.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteMailSmtpUpdate):
 
@@ -208,7 +208,7 @@ async def asyncio(
     Ports 587/2525 (STARTTLS), 465 (SSL/TLS) or 25. Requires `mail.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteMailSmtpUpdate):
 

@@ -4,6 +4,10 @@ from typing import IO, Generator
 import sqlglot
 import sqlparse
 
+from mycli.packages.utils.sqlparse_utils import use_mysql_hash_comments
+
+use_mysql_hash_comments()
+
 MAX_MULTILINE_BATCH_STATEMENT = 5000
 
 DELIMITER_RE = re.compile(r'^\s*delimiter\s+(\S+)\s*$', re.IGNORECASE)
@@ -61,6 +65,12 @@ def statements_from_filehandle(file_h: IO) -> Generator[tuple[str, int], None, N
                 for statement in sqlparse.split(statements):
                     yield (statement, batch_counter)
                     batch_counter += 1
+                statements = ''
+                line_counter = 0
+            elif len(tokens) > 1 and tokens[-2].text == '\\' and tokens[-1].text in ('G', 'g'):
+                # \G and \g end a statement too, as in the vendor client
+                yield (statements.strip(), batch_counter)
+                batch_counter += 1
                 statements = ''
                 line_counter = 0
         except sqlglot.errors.TokenError:

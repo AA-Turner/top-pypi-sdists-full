@@ -88,13 +88,13 @@ def sync_detailed(
 ) -> Response[Error | MailForwarderList]:
     """The forwarders on this domain.
 
-     Read through to the mail backend (#662). **Filtered to this service's own domain** — the backend
-    lists forwarders per *account*, and one account can hold several domains, so returning its whole set
-    would show a customer another domain's routing. Requires `mail.view`.
+     Read through to the mail backend. **Filtered to this service's own domain** — the backend lists
+    forwarders per *account*, and one account can hold several domains, so returning its whole set would
+    show a customer another domain's routing. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -122,13 +122,13 @@ def sync(
 ) -> Error | MailForwarderList | None:
     """The forwarders on this domain.
 
-     Read through to the mail backend (#662). **Filtered to this service's own domain** — the backend
-    lists forwarders per *account*, and one account can hold several domains, so returning its whole set
-    would show a customer another domain's routing. Requires `mail.view`.
+     Read through to the mail backend. **Filtered to this service's own domain** — the backend lists
+    forwarders per *account*, and one account can hold several domains, so returning its whole set would
+    show a customer another domain's routing. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,13 +151,13 @@ async def asyncio_detailed(
 ) -> Response[Error | MailForwarderList]:
     """The forwarders on this domain.
 
-     Read through to the mail backend (#662). **Filtered to this service's own domain** — the backend
-    lists forwarders per *account*, and one account can hold several domains, so returning its whole set
-    would show a customer another domain's routing. Requires `mail.view`.
+     Read through to the mail backend. **Filtered to this service's own domain** — the backend lists
+    forwarders per *account*, and one account can hold several domains, so returning its whole set would
+    show a customer another domain's routing. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,13 +183,13 @@ async def asyncio(
 ) -> Error | MailForwarderList | None:
     """The forwarders on this domain.
 
-     Read through to the mail backend (#662). **Filtered to this service's own domain** — the backend
-    lists forwarders per *account*, and one account can hold several domains, so returning its whole set
-    would show a customer another domain's routing. Requires `mail.view`.
+     Read through to the mail backend. **Filtered to this service's own domain** — the backend lists
+    forwarders per *account*, and one account can hold several domains, so returning its whole set would
+    show a customer another domain's routing. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

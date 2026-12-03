@@ -15,6 +15,9 @@ class TemplateBuildRequestV3:
     Attributes:
         alias (Union[Unset, str]): Alias of the template. Deprecated, use name instead.
         cpu_count (Union[Unset, int]): CPU cores for the sandbox
+        disk_size_mb (Union[Unset, int]): Free disk space of sandboxes created from the template, in MiB. Must be at
+            least 1024 MiB and a multiple of 1024 MiB. When omitted, the server default (20480 MiB unless configured
+            higher) is used. An explicit value must not exceed the team's disk quota.
         memory_mb (Union[Unset, int]): Memory for the sandbox in MiB
         name (Union[Unset, str]): Name of the template. Can include a tag with colon separator (e.g. "my-template" or
             "my-template:v1"). If tag is included, it will be treated as if the tag was provided in the tags array.
@@ -24,6 +27,7 @@ class TemplateBuildRequestV3:
 
     alias: Union[Unset, str] = UNSET
     cpu_count: Union[Unset, int] = UNSET
+    disk_size_mb: Union[Unset, int] = UNSET
     memory_mb: Union[Unset, int] = UNSET
     name: Union[Unset, str] = UNSET
     tags: Union[Unset, list[str]] = UNSET
@@ -34,6 +38,8 @@ class TemplateBuildRequestV3:
         alias = self.alias
 
         cpu_count = self.cpu_count
+
+        disk_size_mb = self.disk_size_mb
 
         memory_mb = self.memory_mb
 
@@ -52,6 +58,8 @@ class TemplateBuildRequestV3:
             field_dict["alias"] = alias
         if cpu_count is not UNSET:
             field_dict["cpuCount"] = cpu_count
+        if disk_size_mb is not UNSET:
+            field_dict["diskSizeMB"] = disk_size_mb
         if memory_mb is not UNSET:
             field_dict["memoryMB"] = memory_mb
         if name is not UNSET:
@@ -70,6 +78,8 @@ class TemplateBuildRequestV3:
 
         cpu_count = d.pop("cpuCount", UNSET)
 
+        disk_size_mb = d.pop("diskSizeMB", UNSET)
+
         memory_mb = d.pop("memoryMB", UNSET)
 
         name = d.pop("name", UNSET)
@@ -81,6 +91,7 @@ class TemplateBuildRequestV3:
         template_build_request_v3 = cls(
             alias=alias,
             cpu_count=cpu_count,
+            disk_size_mb=disk_size_mb,
             memory_mb=memory_mb,
             name=name,
             tags=tags,

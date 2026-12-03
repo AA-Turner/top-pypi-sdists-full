@@ -36,7 +36,7 @@ class PartnerProvenPluginRelease:
             (licensed rows only).
         db_state (PartnerProvenPluginReleaseDbState | Unset): What of a site's database the plugin owns, as SQL LIKE
             patterns: its options, its tables (relative to the site's table prefix) and its post-meta keys. Snapshot them
-            before the update and restore them on a rollback (docs/899 §11).
+            before the update and restore them on a rollback.
     """
 
     plugin: PartnerProvenPluginReleasePlugin

@@ -16,7 +16,7 @@ from trajectory.lib._exceptions import FileUploadError
 from trajectory.lib.cli import assistants, auth_commands
 from trajectory.lib.cli.benchmark_source import BenchmarkSource
 from trajectory.lib.cli.cookbook_prompt import EXAMPLES
-from trajectory.lib.cli.guides import BundledDocs
+from trajectory.lib.cli.guides import DocsError, PublishedDocs
 from trajectory.lib.cli.presentation import Presenter
 from trajectory.lib.cli.project import Project
 from trajectory.lib.cli.workflows import WorkflowService
@@ -72,10 +72,8 @@ class CLI:
       "--repo", help="Local benchmark directory or repository URL (implies --template benchmark)"
     )
     init.add_argument("--agent-id")
-    docs = subs.add_parser("docs", help="Locate bundled integration skill and guides")
-    docs.add_argument(
-      "--topic", choices=("skill", "onboarding", "capture", "index"), default="onboarding"
-    )
+    docs = subs.add_parser("docs", help="Read published integration skills and guides")
+    docs.add_argument("--topic", choices=PublishedDocs.topics, default="onboarding")
     schema = subs.add_parser("schema", help="Machine-readable configuration schemas")
     schema.add_argument(
       "resource",
@@ -326,7 +324,6 @@ class CLI:
         assistant,
         directory,
         template,
-        CLI.docs("skill")["content"],
         args.profile,
         args.base_url,
         interactive,
@@ -335,21 +332,6 @@ class CLI:
         organization_key,
       )
     return result
-
-  @staticmethod
-  def docs(topic: str) -> object:
-    relative = {
-      "skill": "skills/trajectory/SKILL.md",
-      "index": "introduction.mdx",
-      "capture": "guides/production-traces.mdx",
-      "onboarding": "guides/cli.mdx",
-    }[topic]
-    resource = BundledDocs.path(relative)
-    return {
-      "path": str(resource),
-      "directory": str(BundledDocs.path("introduction.mdx").parent),
-      "content": resource.read_text(),
-    }
 
   @staticmethod
   def execute(args: argparse.Namespace) -> object:
@@ -402,7 +384,7 @@ class CLI:
     if args.command == "init":
       return CLI.init(args)
     if args.command == "docs":
-      return CLI.docs(args.topic)
+      return PublishedDocs.fetch(args.topic)
     if args.command == "schema":
       if args.resource in {"evals", "training"}:
         return WorkflowService.run_schema(args.resource)
@@ -535,6 +517,8 @@ class CLI:
           f"Diagnostic results are not ready. Run tj diagnostics watch {args.id} "
           f"--timeout 300, then tj diagnostics results {args.id}."
         )
+    except DocsError as error:
+      code, name, message = 1, "docs_unavailable", str(error)
     except APIConnectionError:
       code, name, message = (
         1,

@@ -1,0 +1,784 @@
+"""基于双观察者 TCP 会话的 C2C 节点存活检测。"""
+from __future__ import annotations
+
+import logging
+import random
+import threading
+import time
+from typing import Any
+
+from adp_operator.c2c.protocol import connection_closed, send_json
+from adp_operator.c2c.socket_channel import read_json_response_line
+
+
+OBSERVE_INTERVAL = 10
+OBSERVER_LEASE = 30
+STABLE_OBSERVER_COUNT = 2
+MAX_OBSERVER_CONNECTIONS = 3
+STARTUP_GRACE = 10
+CONSECUTIVE_FAILURE_LIMIT = 3
+
+
+class LivenessMonitor:
+    def __init__(self, registry, state, event_bus, stop_event) -> None:
+        self.registry = registry
+        self.state = state
+        self.event_bus = event_bus
+        self.stop_event = stop_event
+        self._lock = threading.Lock()
+        self._observers: dict[str, dict[str, Any]] = {}
+        self._formal_observers: set[str] = set()
+        self._generation = 0
+        self._snapshots: dict[str, dict[str, Any]] = {}
+        self._suspects: dict[tuple[str, int], set[str]] = {}
+        self._consecutive_failures: dict[
+            tuple[str, int, str], dict[str, float | int]
+        ] = {}
+        self._offline: set[str] = set()
+        self._online_announced: set[str] = set()
+        self._connections = {}
+        self._connection_instances: dict[str, str] = {}
+        self._ready_at = float("inf")
+        self.event_bus.add_listener(self._on_event)
+
+    def run(self) -> None:
+        try:
+            # TCP 已监听并完成首次上线广播后，给算子和同批节点留出启动时间。
+            self._ready_at = time.monotonic() + STARTUP_GRACE
+            if self.stop_event.wait(max(0, self._ready_at - time.monotonic())):
+                return
+            while not self.stop_event.is_set():
+                self._prune_closed_observers()
+                desired = self._select_targets()
+                self._refresh_outbound_connections()
+                self._connect_missing_neighbors(desired)
+                self._promote_stable_neighbors(desired)
+                self._close_obsolete_connections(desired)
+                self._update_registry_neighbors()
+                self._update_topology_stability(desired)
+                self._expire_leases(time.monotonic())
+                self.stop_event.wait(OBSERVE_INTERVAL)
+        finally:
+            for peer_id, connection in list(self._connections.items()):
+                connection.close()
+            self._connections.clear()
+            self._connection_instances.clear()
+            self.registry.tcp_neighbors = ()
+            self.registry.observer_instances = ()
+            self.registry.observer_generation = self._generation
+            self.registry.set_observer_topology_stable(False)
+
+    def _prune_closed_observers(self) -> None:
+        with self._lock:
+            candidates = [
+                (instance_id, observer.get("session"))
+                for instance_id, observer in self._observers.items()
+            ]
+        for instance_id, session in candidates:
+            if session is None or connection_closed(session):
+                self.unregister_observer(instance_id, session)
+
+    def register_observer(
+        self, instance_id: str, node_id: str, session=None
+    ) -> dict[str, Any] | None:
+        now = time.monotonic()
+        own_node_id, own_instance_id = self.state.identity()
+        if node_id == own_node_id or instance_id == own_instance_id:
+            return None
+        desired = self._desired_instance_ids({instance_id: node_id})
+        with self._lock:
+            previous = self._observers.get(instance_id)
+            relationships = self._relationship_instances_locked()
+            if previous is None and (
+                (instance_id in desired and instance_id > own_instance_id)
+                or instance_id in self._connection_instances.values()
+                or len(relationships) >= MAX_OBSERVER_CONNECTIONS
+            ):
+                return None
+            self._promote_stable_locked(desired)
+            if (
+                previous is not None
+                and instance_id not in desired
+                and instance_id not in self._formal_observers
+            ):
+                return None
+            changed = previous is None or previous.get("node_id") != node_id
+            if changed:
+                self._observers[instance_id] = {
+                    "node_id": node_id,
+                    "last_seen": now,
+                    "session": session,
+                }
+            else:
+                previous["last_seen"] = now
+                previous["session"] = session
+            self._promote_stable_locked(desired)
+            snapshot = self._own_snapshot_locked()
+        self.registry.update_instance_runtime(instance_id, {}, refresh=True)
+        if changed:
+            self.registry.set_observer_topology_stable(False)
+        self._update_registry_neighbors()
+        return snapshot
+
+    def unregister_observer(self, instance_id: str, session=None) -> None:
+        peer = None
+        with self._lock:
+            current = self._observers.get(instance_id)
+            if current is None or (
+                session is not None and current.get("session") is not session
+            ):
+                return
+            peer = {
+                "instance_id": instance_id,
+                "node_id": current.get("node_id"),
+            }
+            self._observers.pop(instance_id, None)
+            should_suspect = instance_id in self._formal_observers
+        self.registry.set_observer_topology_stable(False)
+        self._update_registry_neighbors()
+        if should_suspect:
+            self._publish_suspect(peer)
+
+    def _select_targets(self) -> dict[str, dict[str, Any]]:
+        own_node_id, own_instance_id = self.state.identity()
+        ready_before = time.time() - STARTUP_GRACE
+        peers = {
+            peer_id: peer
+            for peer_id, peer in self.registry.direct_peers().items()
+            if isinstance(peer.get("instance_id"), str)
+            and peer_id != own_node_id
+            and peer["instance_id"] != own_instance_id
+            and peer.get("port")
+            and not peer.get("reverse")
+            and (
+                not isinstance(peer.get("started_at"), (int, float))
+                or peer["started_at"] <= ready_before
+            )
+        }
+        if not peers:
+            return {}
+        by_instance = {peer["instance_id"]: peer_id for peer_id, peer in peers.items()}
+        ring = sorted([own_instance_id, *by_instance])
+        position = ring.index(own_instance_id)
+        neighbor_instances = {
+            ring[(position - 1) % len(ring)],
+            ring[(position + 1) % len(ring)],
+        } - {own_instance_id}
+        return {
+            by_instance[instance_id]: peers[by_instance[instance_id]]
+            for instance_id in neighbor_instances
+        }
+
+    def _desired_instance_ids(
+        self, extra: dict[str, str] | None = None
+    ) -> set[str]:
+        _, own_instance_id = self.state.identity()
+        instances = {
+            peer["instance_id"]
+            for peer in self._select_targets().values()
+        }
+        if extra:
+            own_node_id, _ = self.state.identity()
+            all_instances = {
+                peer["instance_id"]
+                for peer_id, peer in self.registry.direct_peers().items()
+                if isinstance(peer.get("instance_id"), str)
+                and peer_id != own_node_id
+                and peer["instance_id"] != own_instance_id
+                and not peer.get("reverse")
+            }
+            all_instances.update(extra)
+            all_instances.add(own_instance_id)
+            ring = sorted(all_instances)
+            position = ring.index(own_instance_id)
+            instances = {
+                ring[(position - 1) % len(ring)],
+                ring[(position + 1) % len(ring)],
+            } - {own_instance_id}
+        return instances
+
+    def _relationship_instances_locked(self) -> set[str]:
+        return set(self._observers) | set(self._connection_instances.values())
+
+    def _relationship_node_ids_locked(self) -> set[str]:
+        node_ids = {
+            observer["node_id"]
+            for observer in self._observers.values()
+            if isinstance(observer.get("node_id"), str)
+        }
+        node_ids.update(self._connections)
+        return node_ids
+
+    def _update_registry_neighbors(self) -> None:
+        with self._lock:
+            neighbors = tuple(sorted(self._relationship_node_ids_locked()))
+            observer_instances = tuple(sorted(
+                self._relationship_instances_locked()
+            ))
+            relationship_node_ids = {
+                instance_id: observer.get("node_id")
+                for instance_id, observer in self._observers.items()
+                if isinstance(observer.get("node_id"), str)
+                and observer["node_id"]
+            }
+            relationship_node_ids.update({
+                instance_id: peer_id
+                for peer_id, instance_id
+                in self._connection_instances.items()
+                if isinstance(peer_id, str) and peer_id
+            })
+        previous_instances = tuple(self.registry.observer_instances)
+        if (
+            self.registry.tcp_neighbors == neighbors
+            and self.registry.observer_instances == observer_instances
+            and self.registry.observer_generation == self._generation
+        ):
+            return
+        self.registry.tcp_neighbors = neighbors
+        self.registry.observer_instances = observer_instances
+        self.registry.observer_generation = self._generation
+        self.state.identity_changed.set()
+        own_node_id, own_instance_id = self.state.identity()
+        local_runtime_info = getattr(
+            self.registry, "local_runtime_info", None
+        )
+        local_operator_info = getattr(
+            self.registry, "local_operator_info", None
+        )
+        runtime_info = (
+            local_runtime_info()
+            if callable(local_runtime_info)
+            else {}
+        )
+        operator_info = (
+            local_operator_info()
+            if callable(local_operator_info)
+            else {}
+        )
+        source = {
+            **runtime_info,
+            "node_id": own_node_id,
+            "instance_id": own_instance_id,
+            "port": self.state.service_port,
+            "broadcast_port": self.state.broadcast_port,
+            "started_at": self.state.started_at,
+            "operator_info": operator_info,
+            "observer_instances": list(observer_instances),
+            "observer_generation": self._generation,
+            "status": "online",
+        }
+        previous = set(previous_instances)
+        current = set(observer_instances)
+        # 断边只发布差集；只要本节点的观察关系发生变化，就完整重放当前
+        # 邻接表。这样新入网节点和刚重启的 Panel 可以从相邻稳定节点立即
+        # 恢复既有边，不必等待周期全图兜底。
+        for action, changed_instances in (
+            ("disconnected", previous - current),
+            ("connected", current),
+        ):
+            for target_instance_id in sorted(changed_instances):
+                target = self.registry.get(target_instance_id)
+                if target is None:
+                    target_node_id = relationship_node_ids.get(
+                        target_instance_id
+                    )
+                    if not target_node_id:
+                        logging.warning(
+                            "[观察] 忽略缺少 node_id 的观察边: "
+                            "source_instance_id=%s target_instance_id=%s "
+                            "action=%s",
+                            own_instance_id,
+                            target_instance_id,
+                            action,
+                        )
+                        continue
+                    target = {
+                        "node_id": target_node_id,
+                        "instance_id": target_instance_id,
+                        "status": "online",
+                    }
+                self.event_bus.publish({
+                    "type": "observer_edge_changed",
+                    "action": action,
+                    "generation": self._generation,
+                    "source": source,
+                    "target": target,
+                    "observed_at": time.time(),
+                })
+
+    def _update_topology_stability(
+        self, desired: dict[str, dict[str, Any]]
+    ) -> None:
+        desired_instances = {peer["instance_id"] for peer in desired.values()}
+        own_node_id, own_instance_id = self.state.identity()
+        ready_before = time.time() - STARTUP_GRACE
+        known_physical_peers = [
+            peer
+            for peer_id, peer in self.registry.direct_peers().items()
+            if isinstance(peer.get("instance_id"), str)
+            and peer_id != own_node_id
+            and peer["instance_id"] != own_instance_id
+            and not peer.get("reverse")
+        ]
+        startup_converged = all(
+            not isinstance(peer.get("started_at"), (int, float))
+            or peer["started_at"] <= ready_before
+            for peer in known_physical_peers
+        )
+        with self._lock:
+            stable = (
+                startup_converged
+                and desired_instances <= self._relationship_instances_locked()
+                and self._formal_observers == desired_instances
+            )
+        self.registry.set_observer_topology_stable(stable)
+
+    def _refresh_outbound_connections(self) -> None:
+        for peer_id in list(self._connections):
+            peer = self.registry.get(peer_id)
+            if peer is None:
+                self._drop_outbound(peer_id)
+                continue
+            self._observe(peer_id, peer)
+
+    def _connect_missing_neighbors(
+        self, desired: dict[str, dict[str, Any]]
+    ) -> None:
+        for peer_id, peer in desired.items():
+            peer_instance_id = peer["instance_id"]
+            with self._lock:
+                relationships = self._relationship_instances_locked()
+            if peer_instance_id in relationships:
+                continue
+            if len(relationships) >= STABLE_OBSERVER_COUNT:
+                continue
+            self._observe(peer_id, peer)
+
+    def _promote_stable_locked(self, desired: set[str]) -> bool:
+        relationships = self._relationship_instances_locked()
+        formal_count = min(STABLE_OBSERVER_COUNT, len(desired))
+        if desired <= relationships:
+            target = set(desired)
+        else:
+            target = set()
+            for instance_id in sorted(desired & relationships):
+                if len(target) >= formal_count:
+                    break
+                target.add(instance_id)
+            for instance_id in sorted(self._formal_observers & relationships):
+                if len(target) >= formal_count:
+                    break
+                target.add(instance_id)
+            if len(target) < formal_count:
+                return False
+        if target == self._formal_observers:
+            return False
+        self._formal_observers = target
+        self._generation += 1
+        return True
+
+    def _promote_stable_neighbors(
+        self, desired: dict[str, dict[str, Any]]
+    ) -> None:
+        desired_instances = {peer["instance_id"] for peer in desired.values()}
+        with self._lock:
+            self._promote_stable_locked(desired_instances)
+
+    def _close_obsolete_connections(
+        self, desired: dict[str, dict[str, Any]]
+    ) -> None:
+        del desired
+        with self._lock:
+            relationships = self._relationship_instances_locked()
+            remove_count = max(
+                0, len(relationships) - STABLE_OBSERVER_COUNT
+            )
+            if remove_count == 0:
+                return
+            candidates = [
+                ("outbound", peer_id, instance_id)
+                for peer_id, instance_id
+                in self._connection_instances.items()
+            ]
+            candidates.extend(
+                ("inbound", observer.get("session"), instance_id)
+                for instance_id, observer in self._observers.items()
+                if observer.get("session") is not None
+            )
+            selected = random.sample(
+                candidates, min(remove_count, len(candidates))
+            )
+        for direction, connection, instance_id in selected:
+            if direction == "outbound":
+                self._drop_outbound(connection)
+            else:
+                connection.close()
+            logging.info(
+                "[存活] 观察关系超过 %s 条，随机关闭连接: "
+                "instance_id=%s direction=%s",
+                STABLE_OBSERVER_COUNT,
+                instance_id,
+                direction,
+            )
+
+    def _drop_outbound(self, peer_id: str) -> None:
+        connection = self._connections.pop(peer_id, None)
+        with self._lock:
+            self._connection_instances.pop(peer_id, None)
+        if connection is None:
+            return
+        self.registry.set_observer_topology_stable(False)
+        connection.close()
+
+    def _observe(self, peer_id: str, peer: dict[str, Any]) -> None:
+        connection = self._connections.get(peer_id)
+        try:
+            if connection is None:
+                connection = self.registry.open_connection(peer_id, timeout=5)
+                self._connections[peer_id] = connection
+                with self._lock:
+                    self._connection_instances[peer_id] = peer["instance_id"]
+                self.registry.set_observer_topology_stable(False)
+            connection.settimeout(5)
+            node_id, instance_id = self.state.identity()
+            send_json(connection, {
+                "type": "observe",
+                "session": True,
+                "node_id": node_id,
+                "instance_id": instance_id,
+            })
+            response = read_json_response_line(connection)
+            if (
+                response.get("type") == "observe_ack"
+                and response.get("status") == "rejected"
+            ):
+                self._drop_outbound(peer_id)
+                logging.debug(
+                    "[存活] %s 拒绝观察连接: %s",
+                    peer_id, response.get("reason", "rejected"),
+                )
+                return
+            if response.get("type") != "observe_ack" or response.get("status") != "ok":
+                raise ValueError("observe 响应无效")
+            self._remember_snapshot(response)
+            # observe_ack 证明同一实例仍可达，不能继续沿用最初发现时间触发 TTL。
+            self.registry.refresh_if_unchanged(peer_id, peer)
+        except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
+            self._drop_outbound(peer_id)
+            logging.info(
+                "[存活] 观察连接断开，等待观察者共识确认下线 %s: %s",
+                peer.get("instance_id"),
+                error,
+            )
+            self._publish_suspect(peer)
+
+    def _own_snapshot_locked(self) -> dict[str, Any]:
+        node_id, instance_id = self.state.identity()
+        return {
+            "node_id": node_id,
+            "instance_id": instance_id,
+            "generation": self._generation,
+            "observers": sorted(self._formal_observers),
+            "tcp_neighbors": sorted(self._relationship_node_ids_locked()),
+            "observed_at": time.time(),
+        }
+
+    def _remember_snapshot(self, snapshot: dict[str, Any]) -> None:
+        instance_id = snapshot.get("instance_id")
+        generation = snapshot.get("generation")
+        observers = snapshot.get("observers")
+        tcp_neighbors = snapshot.get("tcp_neighbors", [])
+        if (
+            not isinstance(instance_id, str)
+            or not isinstance(generation, int)
+            or not isinstance(observers, list)
+            or not all(isinstance(value, str) and value for value in observers)
+            or not isinstance(tcp_neighbors, list)
+            or not all(isinstance(value, str) and value for value in tcp_neighbors)
+        ):
+            raise ValueError("存活观察快照无效")
+        _, observer_instance_id = self.state.identity()
+        publish_online = False
+        with self._lock:
+            current = self._snapshots.get(instance_id)
+            observed_at = snapshot.get("observed_at")
+            if not isinstance(observed_at, (int, float)):
+                raise ValueError("存活观察时间无效")
+            if current is not None and (
+                generation < current["generation"]
+                or (
+                    generation == current["generation"]
+                    and observed_at <= current["observed_at"]
+                )
+            ):
+                return
+            self._snapshots[instance_id] = {
+                "node_id": snapshot.get("node_id"),
+                "generation": generation,
+                "observers": set(observers),
+                "last_seen": time.monotonic(),
+                "observed_at": observed_at,
+            }
+            self._offline.discard(instance_id)
+            if (
+                observers
+                and observer_instance_id == min(observers)
+                and instance_id not in self._online_announced
+            ):
+                self._online_announced.add(instance_id)
+                publish_online = True
+            for key in list(self._suspects):
+                if key[0] == instance_id and key[1] <= generation:
+                    self._suspects.pop(key, None)
+            for key in list(self._consecutive_failures):
+                if key[0] == instance_id and key[1] <= generation:
+                    self._consecutive_failures.pop(key, None)
+        if publish_online:
+            peer = self.registry.get(instance_id) or {}
+            self.event_bus.publish({
+                "type": "node_online",
+                "node_id": snapshot.get("node_id"),
+                "instance_id": instance_id,
+                "generation": generation,
+                "observers": sorted(observers),
+                "observed_at": observed_at,
+                "node": {
+                    **peer,
+                    "node_id": snapshot.get("node_id"),
+                    "instance_id": instance_id,
+                    "status": "online",
+                },
+            })
+        if self.registry.maintains_full_topology():
+            self.registry.update_instance_runtime(
+                instance_id,
+                {"tcp_neighbors": sorted(tcp_neighbors)},
+                refresh=True,
+            )
+
+    def _publish_suspect(self, peer: dict[str, Any]) -> None:
+        target_instance_id = peer.get("instance_id")
+        if not isinstance(target_instance_id, str):
+            return
+        with self._lock:
+            snapshot = self._snapshots.get(target_instance_id)
+        if snapshot is None:
+            return
+        _, observer_instance_id = self.state.identity()
+        if self._record_consecutive_failure(
+            target_instance_id,
+            snapshot,
+            observer_instance_id,
+        ):
+            return
+        self.event_bus.publish(
+            {
+                "type": "node_suspect",
+                "scope": "local_network",
+                "instance_id": target_instance_id,
+                "node_id": peer.get("node_id"),
+                "generation": snapshot["generation"],
+                "observer_instance_id": observer_instance_id,
+            },
+            target_instance_ids=sorted(snapshot["observers"]),
+            relay=False,
+        )
+
+    def _record_consecutive_failure(
+        self,
+        target_instance_id: str,
+        snapshot: dict[str, Any],
+        observer_instance_id: str,
+    ) -> bool:
+        generation = snapshot["generation"]
+        key = (target_instance_id, generation, observer_instance_id)
+        now = time.monotonic()
+        with self._lock:
+            failure = self._consecutive_failures.get(key)
+            # 同一轮里的连接失败和租约检查只能算一次。
+            if failure is not None and now - float(failure["recorded_at"]) < OBSERVE_INTERVAL:
+                return False
+            count = int(failure["count"]) + 1 if failure is not None else 1
+            self._consecutive_failures[key] = {
+                "count": count,
+                "recorded_at": now,
+            }
+        if count < CONSECUTIVE_FAILURE_LIMIT:
+            return False
+        if not snapshot["observers"]:
+            return True
+        logging.info(
+            "[存活] 实例连续 %s 次不可达，观察者故障转移确认下线 %s",
+            count,
+            target_instance_id,
+        )
+        self._declare_offline(
+            target_instance_id,
+            snapshot.get("node_id"),
+            generation,
+            sorted(snapshot["observers"]),
+            evidence=[observer_instance_id],
+            reason="consecutive_observation_failures",
+            consecutive_failures=count,
+        )
+        return True
+
+    def _on_event(self, envelope: dict) -> None:
+        event = envelope.get("event") or {}
+        event_type = event.get("type")
+        if event_type == "node_suspect":
+            self._record_suspect(event)
+            return
+        if event_type == "node_online":
+            instance_id = event.get("instance_id")
+            if isinstance(instance_id, str):
+                with self._lock:
+                    self._offline.discard(instance_id)
+            return
+        if event_type == "node_offline":
+            self._accept_offline(event)
+
+    def _record_suspect(self, event: dict[str, Any]) -> None:
+        target = event.get("instance_id")
+        observer = event.get("observer_instance_id")
+        generation = event.get("generation")
+        if not isinstance(target, str) or not isinstance(observer, str) or not isinstance(generation, int):
+            return
+        with self._lock:
+            snapshot = self._snapshots.get(target)
+            if snapshot is None or snapshot["generation"] != generation:
+                return
+            suspects = self._suspects.setdefault((target, generation), set())
+            if observer not in snapshot["observers"]:
+                return
+            suspects.add(observer)
+            should_offline = bool(snapshot["observers"]) and snapshot["observers"] <= suspects
+            node_id = snapshot.get("node_id")
+        _, own_instance_id = self.state.identity()
+        if (
+            should_offline
+            and snapshot["observers"]
+            and own_instance_id == min(snapshot["observers"])
+        ):
+            self._declare_offline(
+                target,
+                node_id,
+                generation,
+                sorted(snapshot["observers"]),
+            )
+
+    def _declare_offline(
+        self,
+        instance_id: str,
+        node_id: str | None,
+        generation: int,
+        observers: list[str],
+        *,
+        evidence: list[str] | None = None,
+        reason: str = "observer_consensus",
+        consecutive_failures: int | None = None,
+    ) -> None:
+        with self._lock:
+            if instance_id in self._offline:
+                return
+            self._offline.add(instance_id)
+        event = {
+            "type": "node_offline",
+            "instance_id": instance_id,
+            "node_id": node_id,
+            "generation": generation,
+            "observers": observers,
+            "evidence": observers if evidence is None else evidence,
+            "reason": reason,
+        }
+        if consecutive_failures is not None:
+            event["consecutive_failures"] = consecutive_failures
+        self._accept_offline(event)
+        self.event_bus.publish(event)
+
+    def _accept_offline(self, event: dict[str, Any]) -> None:
+        instance_id = event.get("instance_id")
+        generation = event.get("generation")
+        observers = event.get("observers")
+        evidence = event.get("evidence")
+        reason = event.get("reason")
+        consecutive_failures = event.get("consecutive_failures")
+        consensus_confirmed = (
+            isinstance(observers, list)
+            and isinstance(evidence, list)
+            and set(observers) <= set(evidence)
+        )
+        lease_expired = (
+            reason == "consecutive_observation_failures"
+            and isinstance(consecutive_failures, int)
+            and consecutive_failures >= CONSECUTIVE_FAILURE_LIMIT
+            and isinstance(evidence, list)
+            and len(evidence) == 1
+            and isinstance(observers, list)
+            and set(evidence) <= set(observers)
+        )
+        graceful_leave = (
+            reason == "graceful_leave"
+            and isinstance(evidence, list)
+            and evidence == [instance_id]
+        )
+        if (
+            not isinstance(instance_id, str)
+            or not isinstance(generation, int)
+            or not isinstance(observers, list)
+            or not all(isinstance(value, str) and value for value in observers)
+            or not isinstance(evidence, list)
+            or not all(isinstance(value, str) and value for value in evidence)
+            or not (consensus_confirmed or lease_expired or graceful_leave)
+        ):
+            return
+        with self._lock:
+            snapshot = self._snapshots.get(instance_id)
+            if snapshot is not None and (
+                snapshot["generation"] != generation
+                or snapshot["observers"] != set(observers)
+            ):
+                return
+            self._offline.add(instance_id)
+            affected = [
+                (target, snapshot)
+                for target, snapshot in self._snapshots.items()
+                if instance_id in snapshot["observers"] and target not in self._offline
+            ]
+        self.registry.discard_instance(
+            instance_id,
+            reason="authoritative_offline",
+        )
+        for target, snapshot in affected:
+            self._record_suspect({
+                "instance_id": target,
+                "generation": snapshot["generation"],
+                "observer_instance_id": instance_id,
+            })
+
+    def _expire_leases(self, now: float) -> None:
+        _, observer_instance_id = self.state.identity()
+        with self._lock:
+            expired = [
+                (instance_id, snapshot)
+                for instance_id, snapshot in self._snapshots.items()
+                if observer_instance_id in snapshot["observers"]
+                and instance_id not in self._offline
+                and now - snapshot["last_seen"] > OBSERVER_LEASE
+            ]
+        for instance_id, snapshot in expired:
+            event = {
+                "type": "node_suspect",
+                "scope": "local_network",
+                "instance_id": instance_id,
+                "node_id": snapshot.get("node_id"),
+                "generation": snapshot["generation"],
+                "observer_instance_id": observer_instance_id,
+                "reason": "observer_lease_expired",
+            }
+            self._record_suspect(event)
+            self.event_bus.publish(
+                event,
+                target_instance_ids=sorted(snapshot["observers"]),
+                relay=False,
+            )

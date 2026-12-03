@@ -1,18 +1,33 @@
-"""Tools that restore a platform pipeline's state into the local workspace."""
+"""Tools that restore the state of a deployed dlt pipeline into the local workspace.
+
+The environment names the remote workspace with the job run. Restoring reads the
+destination with the credentials of a profile of that environment and writes the
+state where that profile keeps it.
+"""
 
 from __future__ import annotations
 
 # Python internals
 from typing import Optional
 
-# Other libraries
-from dlt.common.typing import Annotated
-
 # Current package
+from dlthub_dlt_shim import HAS_ENVIRONMENTS, Annotated
+from dlthub_dlt_shim.mcp_context import (
+    TEnvironmentArgument,
+    TProfileArgument,
+    create_tool_error_for_old_dlt,
+    with_mcp_tool_telemetry,
+)
 from dlthub_mcp._access import RESTORE_ACCESS
 from dlthub_mcp._client import tool, tool_error, workspace
 from dlthub_mcp._restore import RestoredPipeline, restore_pipeline
 from dlthub_mcp.telemetry_tools import ACTIVITY_DAYS, _window
+
+
+def _check_profile_supported(profile: Optional[str]) -> None:
+    # dlt before 1.33 cannot select a profile for a call, so the restore ignores it
+    if profile is not None and not HAS_ENVIRONMENTS:
+        raise create_tool_error_for_old_dlt("profile")
 
 
 def _restore(
@@ -26,76 +41,99 @@ def _restore(
     return restore_pipeline(pipeline_name, destination, dataset)
 
 
+@with_mcp_tool_telemetry()
 @tool
-def dlthub_restore_pipeline_from_run(
-    run_id: str, pipeline_name: Optional[str] = None
+def dlthub_restore_pipeline_from_job_run(
+    job_run_id: str,
+    pipeline_name: Optional[str] = None,
+    environment: TEnvironmentArgument = None,
+    profile: TProfileArgument = None,
 ) -> Annotated[RestoredPipeline, RESTORE_ACCESS]:
-    """Restore a pipeline a job run executed, from the destination it used.
+    """Restore a dlt pipeline from a job run into the local workspace.
 
-    Afterwards dlt's ``pipeline`` and ``dataset`` tools work on it by name. Call
-    again to pull a newer remote state; it replaces the local one.
+    The tool pulls the state and the schemas from the destination of the pipeline.
+    They replace the local state. Afterwards, the pipeline and dataset tools of dlt
+    find the pipeline by name under the returned profile.
 
     Args:
-        run_id: The job run's uuid, from ``dlthub_list_runs``.
-        pipeline_name: Required only when the run executed several pipelines.
+        job_run_id: Job run ID from `dlthub_list_job_runs`.
+        pipeline_name: Required when the job run ran more than one pipeline.
+        environment: The environment whose remote workspace has the job run. The
+            default is the environment of `profile`, else of the active profile.
+        profile: The profile whose credentials dlt uses to read the destination.
+            Its local state receives the pipeline. The default is the active
+            profile, else the default write profile of the environment.
 
     Returns:
-        The restored pipeline.
+        The restored pipeline and the profile it was restored under.
 
     Raises:
-        Exception: A ``ToolError`` naming the run's pipelines when the choice is
-            ambiguous, or why the restore failed.
+        Exception: A ``ToolError`` naming the pipelines of the job run when the
+            choice is ambiguous, or why the restore failed.
     """
-    run = workspace().job_runs.get(id=run_id)
-    pipelines = {p.pipeline_name: p for p in run.pipeline_run_summaries}
+    _check_profile_supported(profile)
+    job_run = workspace().job_runs.get(id=job_run_id)
+    pipelines = {p.pipeline_name: p for p in job_run.pipeline_run_summaries}
     if not pipelines:
         raise tool_error(
-            f"Run {run_id} executed no pipelines that telemetry reported. A run"
-            " still in flight may not have reported yet."
+            f"Telemetry reported no pipelines for job run {job_run_id}. A job run"
+            " that is still running can report its pipelines later."
         )
     eligible = ", ".join(sorted(pipelines))
     if pipeline_name is None:
         if len(pipelines) > 1:
             raise tool_error(
-                f"Run {run_id} executed several pipelines: {eligible}. Pass"
-                " pipeline_name to pick one."
+                f"Job run {job_run_id} ran several pipelines: {eligible}."
+                " Pass pipeline_name to select one."
             )
         (summary,) = pipelines.values()
     elif pipeline_name in pipelines:
         summary = pipelines[pipeline_name]
     else:
         raise tool_error(
-            f"Run {run_id} executed no pipeline named {pipeline_name!r}. It"
-            f" executed: {eligible}."
+            f"Job run {job_run_id} ran no pipeline named {pipeline_name!r}."
+            f" It ran: {eligible}."
         )
     return _restore(
         summary.pipeline_name,
         summary.destination_name,
         summary.dataset_name,
-        f"run {run_id}",
+        f"job run {job_run_id}",
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_restore_pipeline(
-    pipeline_name: str, days: int = ACTIVITY_DAYS
+    pipeline_name: str,
+    days: int = ACTIVITY_DAYS,
+    environment: TEnvironmentArgument = None,
+    profile: TProfileArgument = None,
 ) -> Annotated[RestoredPipeline, RESTORE_ACCESS]:
-    """Restore a pipeline by name, from the destination its latest run used.
+    """Restore a dlt pipeline by name into the local workspace.
 
-    Afterwards dlt's ``pipeline`` and ``dataset`` tools work on it by name. Call
-    again to pull a newer remote state; it replaces the local one.
+    The tool pulls the state and the schemas from the destination of the latest
+    pipeline run that telemetry recorded. They replace the local state. Afterwards,
+    the pipeline and dataset tools of dlt find the pipeline by name under the
+    returned profile.
 
     Args:
-        pipeline_name: The dlt pipeline, as ``dlthub_list_pipelines`` names it.
-        days: How far back to look for its latest run, at most 365.
+        pipeline_name: The pipeline name, as `dlthub_list_pipelines` gives it.
+        days: Days back to search for the latest pipeline run, at most 365.
+        environment: The environment whose remote workspace has the telemetry. The
+            default is the environment of `profile`, else of the active profile.
+        profile: The profile whose credentials dlt uses to read the destination.
+            Its local state receives the pipeline. The default is the active
+            profile, else the default write profile of the environment.
 
     Returns:
-        The restored pipeline.
+        The restored pipeline and the profile it was restored under.
 
     Raises:
-        Exception: A ``ToolError`` when telemetry saw no run in the window, or
-            why the restore failed.
+        Exception: A ``ToolError`` when telemetry recorded no pipeline run in the
+            window, or why the restore failed.
     """
+    _check_profile_supported(profile)
     since, until = _window(days)
     latest = next(
         iter(
@@ -107,9 +145,10 @@ def dlthub_restore_pipeline(
     )
     if latest is None:
         raise tool_error(
-            f"Telemetry recorded no run of pipeline {pipeline_name!r} in the last"
-            f" {days} days. dlthub_list_pipelines names the pipelines it has seen;"
-            " dlthub_telemetry_status says whether telemetry is reporting at all."
+            f"Telemetry recorded no pipeline run of {pipeline_name!r} in the last"
+            f" {days} days. To see the pipelines that telemetry recorded, call"
+            " dlthub_list_pipelines. To see whether telemetry reports, call"
+            " dlthub_get_telemetry_status."
         )
     return _restore(
         pipeline_name,
@@ -119,4 +158,4 @@ def dlthub_restore_pipeline(
     )
 
 
-__tools__ = (dlthub_restore_pipeline_from_run, dlthub_restore_pipeline)
+__tools__ = (dlthub_restore_pipeline_from_job_run, dlthub_restore_pipeline)

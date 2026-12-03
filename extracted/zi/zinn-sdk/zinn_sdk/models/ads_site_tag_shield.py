@@ -12,9 +12,9 @@ T = TypeVar("T", bound="AdsSiteTagShield")
 
 @_attrs_define
 class AdsSiteTagShield:
-    """What the click shield has seen through this tag (SHIELDTAG, docs/1006.d/features/za-316-shieldtag.md): when the last
-    paid-click landing beacon arrived and the clicks scored from it in 30 days. Set on the list and the single read; the
-    tag protects a site we do not host as soon as it is installed and the organisation has the shield.
+    """What the click shield has seen through this tag: when the last paid-click landing beacon arrived and the clicks
+    scored from it in 30 days. Set on the list and the single read; the tag protects a site we do not host as soon as it
+    is installed and the organisation has the shield.
 
         Attributes:
             last_landing_at (datetime.datetime | None):

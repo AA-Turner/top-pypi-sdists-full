@@ -109,7 +109,7 @@ def sync_detailed(
      Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         rule_id (str):
         body (SiteCdnPageRuleUpdate):
@@ -147,7 +147,7 @@ def sync(
      Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         rule_id (str):
         body (SiteCdnPageRuleUpdate):
@@ -180,7 +180,7 @@ async def asyncio_detailed(
      Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         rule_id (str):
         body (SiteCdnPageRuleUpdate):
@@ -216,7 +216,7 @@ async def asyncio(
      Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         rule_id (str):
         body (SiteCdnPageRuleUpdate):

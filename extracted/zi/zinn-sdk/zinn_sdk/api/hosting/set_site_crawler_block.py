@@ -94,11 +94,11 @@ def sync_detailed(
      Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
     rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
     never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns
-    (D30500). Requires `sites.crawler.manage`.
+    rules; a background workflow writes the server and records the outcome, which the GET then returns.
+    Requires `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerBlockUpdate):
 
@@ -133,11 +133,11 @@ def sync(
      Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
     rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
     never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns
-    (D30500). Requires `sites.crawler.manage`.
+    rules; a background workflow writes the server and records the outcome, which the GET then returns.
+    Requires `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerBlockUpdate):
 
@@ -167,11 +167,11 @@ async def asyncio_detailed(
      Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
     rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
     never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns
-    (D30500). Requires `sites.crawler.manage`.
+    rules; a background workflow writes the server and records the outcome, which the GET then returns.
+    Requires `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerBlockUpdate):
 
@@ -204,11 +204,11 @@ async def asyncio(
      Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
     rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
     never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns
-    (D30500). Requires `sites.crawler.manage`.
+    rules; a background workflow writes the server and records the outcome, which the GET then returns.
+    Requires `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerBlockUpdate):
 

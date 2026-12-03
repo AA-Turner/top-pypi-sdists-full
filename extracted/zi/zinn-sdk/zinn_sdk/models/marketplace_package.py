@@ -20,17 +20,17 @@ class MarketplacePackage:
         id (UUID):
         name (str):
         description (str):
-        price_minor (int): Integer MINOR units (CLAUDE.md §2.8). Never a float, never a decimal.
+        price_minor (int): Integer MINOR units. Never a float, never a decimal.
         currency (str):
         delivery_days (int):
         revisions_included (int): ⛔ `0` is a coherent offer — "no revisions" is a real thing to sell — so this is NOT
             nullable-means-unlimited. Contrast `auto_accept_days`, where null IS meaningful; the two are deliberately
             different.
         position (int):
-        billing_mode (MarketplaceBillingMode | Unset): How an offer is charged (docs/82 §2a). A property of the OFFER,
-            chosen by the seller from what the listing type permits — a $200 one-off audit and $150/month of link building
-            sit side by side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds
-            the permitted set.
+        billing_mode (MarketplaceBillingMode | Unset): How an offer is charged. A property of the OFFER, chosen by the
+            seller from what the listing type permits — a $200 one-off audit and $150/month of link building sit side by
+            side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds the permitted
+            set.
         billing_interval (None | str | Unset): `monthly` or `annual`. Required for a `subscription` package and null for
             a `one_time` one — the database enforces the pairing. A subscription with no interval has no renewal date; a
             one-time package with one is one refactor from renewing something nobody sold as recurring.

@@ -16,7 +16,7 @@ T = TypeVar("T", bound="CreateSiteTransfer")
 class CreateSiteTransfer:
     """
     Attributes:
-        target_org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         recipient_email (str): Where to notify the recipient, and the record of who the sender meant to send it to.
             **Not** how the receiving organization is resolved — that is `target_org_id`.

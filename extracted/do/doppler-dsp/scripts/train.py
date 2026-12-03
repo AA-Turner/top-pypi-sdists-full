@@ -99,9 +99,18 @@ A re-cut:
    refused too: a stale list is a mistake. A head with no record (a train
    cut before ``source`` existed) is read from GitHub, which holds a
    closed PR's head where the train left it.
-3. Composes from those heads exactly as above, every refusal intact
+3. Refuses when ``T``'s own branch carries a commit that is not one of
+   its recorded picks: one that carries no recorded ``source``'s diff and
+   message. A re-cut composes from the constituents alone, so a fix
+   pushed straight onto the train would be dropped without a word (#250).
+   Each such commit is named; move it onto the constituent that needs it
+   (then ``--moved``), or rebase the train in place instead. A clean merge
+   (GitHub's "Update branch") is skipped; a merge whose own combined diff
+   is not empty -- a conflict resolution -- is refused with its own
+   message, since no constituent holds it.
+4. Composes from those heads exactly as above, every refusal intact
    except that a constituent may be closed, since the train closed it.
-4. With ``--push``, and only once the gate has passed on the combined
+5. With ``--push``, and only once the gate has passed on the combined
    tree: closes ``T``; reopens each closed constituent. If GitHub refuses
    to reopen an accepted moved PR, pushes its branch back to the closed
    head (``--force-with-lease`` pinned to the new head), reopens it, and
@@ -501,9 +510,7 @@ def read_train(t: int, base: str) -> dict[str, Any]:
         )
     tr["heads"] = constituents(tr["body"])
     if not tr["heads"]:
-        raise RefusedError(
-            f"#{t} is not a train: its body has no train table"
-        )
+        raise RefusedError(f"#{t} is not a train: its body has no train table")
     return tr
 
 
@@ -515,10 +522,12 @@ def constituents(body: str) -> dict[int, str | None]:
     and each one's head is the ``source`` of its last row (None for a
     train cut before that column existed).
 
-    >>> body = ("| commit | from | source |\\n|---|---|---|\\n"
-    ...         "| `a` | #3 | `" + "1" * 40 + "` |\\n"
-    ...         "| `b` | #3 | `" + "2" * 40 + "` |\\n"
-    ...         "| `c` | #5 |\\n")
+    >>> body = (
+    ...     "| commit | from | source |\\n|---|---|---|\\n"
+    ...     "| `a` | #3 | `" + "1" * 40 + "` |\\n"
+    ...     "| `b` | #3 | `" + "2" * 40 + "` |\\n"
+    ...     "| `c` | #5 |\\n"
+    ... )
     >>> heads = constituents(body)
     >>> list(heads), heads[3][:4], heads[5]
     ([3, 5], '2222', None)
@@ -533,12 +542,37 @@ def constituents(body: str) -> dict[int, str | None]:
     A train's table beside other tables reads only the train's rows:
 
     >>> issues = "| item | issue |\\n|---|---|\\n| `x` | #7 |\\n"
-    >>> train_t = ("| commit | from | source |\\n|---|---|---|\\n"
-    ...            "| `a` | #3 | `" + "1" * 40 + "` |\\n")
+    >>> train_t = (
+    ...     "| commit | from | source |\\n|---|---|---|\\n"
+    ...     "| `a` | #3 | `" + "1" * 40 + "` |\\n"
+    ... )
     >>> list(constituents(issues + "\\n" + train_t + "\\n" + issues))
     [3]
     """
     heads: dict[int, str | None] = {}
+    for n, src, _ in rows(body):
+        heads[n] = src
+    return heads
+
+
+def rows(body: str) -> list[tuple[int, str | None, str]]:
+    """Every row of a train body's table, in order: ``(from, source,
+    subject)``.
+
+    One row per commit the train picked, so this is also the list of its
+    recorded picks (``extra_commits``). ``source`` is None for a train cut
+    before that column existed; ``subject`` is the pick's, as ``body_for``
+    wrote it in the ``commit`` column.
+
+    >>> body = (
+    ...     "| commit | from | source |\\n|---|---|---|\\n"
+    ...     "| `a` | #3 | `" + "1" * 40 + "` |\\n"
+    ...     "| `c | d` | #5 |\\n"
+    ... )
+    >>> [(n, s and s[:4], t) for n, s, t in rows(body)]
+    [(3, '1111', 'a'), (5, None, 'c | d')]
+    """
+    out: list[tuple[int, str | None, str]] = []
     inside = False
     for line in body.splitlines():
         if HEADER.match(line):
@@ -551,8 +585,85 @@ def constituents(body: str) -> dict[int, str | None]:
             continue
         m = ROW.search(line)
         if m:
-            heads[int(m.group(1))] = m.group(2)
-    return heads
+            subj = line[: m.start()].strip()
+            subj = subj.removeprefix("| `").removesuffix("`")
+            out.append((int(m.group(1)), m.group(2), subj))
+    return out
+
+
+def extra_commits(old: dict[str, Any], remote: str, base: str) -> list[str]:
+    """The commits on train ``old``'s head that are not its recorded picks.
+
+    A re-cut composes from the constituents alone, so a commit pushed
+    straight onto the train's branch -- a fix that belongs on a
+    constituent -- is in no constituent, and a re-cut drops it without a
+    word (#250). The train's commits over ``base`` are read from its head
+    (``refs/pull/<T>/head``, which GitHub keeps for a closed PR too).
+
+    A merge commit -- GitHub's default "Update branch" makes one -- is
+    never a pick. A clean one (``git diff-tree --cc`` prints nothing: the
+    result is one parent's side in every hunk) carries nothing a re-cut
+    drops, and is skipped. One whose combined diff is not empty resolved a
+    conflict or changed code in the merge itself, and that is in no
+    constituent: it is refused here, with its own message.
+
+    Each other commit must carry exactly the diff and message
+    (``same_commit``) of a ``source`` the table records; a source not in
+    this clone is fetched by sha. A row with no source to compare -- a
+    train cut before that column existed, or a source the remote no longer
+    serves -- vouches for the oldest unmatched commit carrying the subject
+    it records, so an extra commit is never taken for a pick by position.
+    Returned oldest first.
+    """
+    t = old["number"]
+    ref = f"refs/train/recut-{t}"
+    git("fetch", "--quiet", "--no-tags", remote, f"+refs/pull/{t}/head:{ref}")
+    if git("rev-parse", ref) != old["headRefOid"]:
+        raise RefusedError(
+            f"the train #{t} is not at {old['headRefOid'][:9]}, the head "
+            "GitHub reports; it moved, re-run"
+        )
+    span = f"{remote}/{base}..{ref}"
+    evil = [
+        m
+        for m in git("rev-list", "--reverse", "--merges", span).split()
+        if git("diff-tree", "--cc", "--no-commit-id", m)
+    ]
+    if evil:
+        raise RefusedError(
+            f"the train #{t}'s branch {old['headRefName']} carries merge "
+            "commit(s) whose own diff is not empty (`git diff-tree --cc`): "
+            "a conflict resolution or a change made in the merge, which no "
+            "constituent holds and a re-cut would drop:\n"
+            + "".join(f"  {m[:9]} {subject(m)}\n" for m in evil)
+            + "Rebase the train in place (gh pr update-branch "
+            f"{t} --rebase) instead of re-cutting it, or rebase the "
+            "constituent that conflicted onto the base and re-cut once no "
+            "merge carries a resolution"
+        )
+    commits = git("rev-list", "--reverse", "--no-merges", span).split()
+    table = rows(old["body"])
+
+    def have(sha: str) -> bool:
+        return not run(
+            "git", "cat-file", "-e", f"{sha}^{{commit}}", check=False
+        ).returncode
+
+    known = []
+    unsourced = []
+    for _, src, subj in table:
+        if src and not have(src):
+            git("fetch", "--quiet", "--no-tags", remote, src, check=False)
+        if src and have(src):
+            known.append(src)
+        else:
+            unsourced.append(subj)
+    unvouched = [c for c in commits if all(same_commit(s, c) for s in known)]
+    for subj in unsourced:
+        match = next((c for c in unvouched if subject(c) == subj), None)
+        if match:
+            unvouched.remove(match)
+    return unvouched
 
 
 def subject(sha: str) -> str:
@@ -599,14 +710,11 @@ def plan_reopen(
 
 def moved_line(n: int, old: str, new: str) -> str:
     return (
-        f"#{n} moved: {old[:9]} ({subject(old)}) -> "
-        f"{new[:9]} ({subject(new)})"
+        f"#{n} moved: {old[:9]} ({subject(old)}) -> {new[:9]} ({subject(new)})"
     )
 
 
-def moved(
-    pr: dict[str, Any], old: dict[str, Any], remote: str
-) -> str | None:
+def moved(pr: dict[str, Any], old: dict[str, Any], remote: str) -> str | None:
     """Why constituent ``pr`` of train ``old`` counts as moved, or None.
 
     A closed one is planned for reopening (``plan_reopen``). An open one
@@ -691,9 +799,7 @@ def reopen(pr: dict[str, Any], remote: str, rerun: str) -> None:
                 f"#{n}: gh pr reopen exited {first.returncode}: "
                 f"{(first.stderr or first.stdout).strip()}"
             )
-        print(
-            f"train: #{n} refused to reopen; restoring {old[:9]} around it"
-        )
+        print(f"train: #{n} refused to reopen; restoring {old[:9]} around it")
         push_lease(remote, br, new, old)
         try:
             gh("pr", "reopen", str(n))
@@ -990,11 +1096,18 @@ def compose(args: argparse.Namespace) -> int:
         return rc
     finally:
         for n in args.prs:
-            for r in ("pr-{}", "closed-{}") + (() if not ok else (
-                "closed-{}-new",
-            )):
+            for r in ("pr-{}", "closed-{}") + (
+                () if not ok else ("closed-{}-new",)
+            ):
                 ref = "refs/train/" + r.format(n)
                 git("update-ref", "-d", ref, check=False)
+        if args.recut:
+            git(
+                "update-ref",
+                "-d",
+                f"refs/train/recut-{args.recut}",
+                check=False,
+            )
 
 
 def compose_train(args: argparse.Namespace) -> int:
@@ -1007,9 +1120,7 @@ def compose_train(args: argparse.Namespace) -> int:
     if args.recut:
         old = read_train(args.recut, args.base)
         args.prs = list(old["heads"])
-    prs = [
-        check_pr(n, args.base, repo, closed_ok=bool(old)) for n in args.prs
-    ]
+    prs = [check_pr(n, args.base, repo, closed_ok=bool(old)) for n in args.prs]
     if old is not None:
         moves = {}
         for p in prs:
@@ -1097,6 +1208,20 @@ def compose_train(args: argparse.Namespace) -> int:
             "-- or pass TRAIN_BRANCH=<another name>"
         )
 
+    if old is not None:
+        extra = extra_commits(old, args.remote, args.base)
+        if extra:
+            raise RefusedError(
+                f"the train #{args.recut}'s branch {old['headRefName']} "
+                "carries commit(s) that are not its recorded picks, and a "
+                "re-cut composes from the constituents alone, so it would "
+                "drop them:\n"
+                + "".join(f"  {c[:9]} {subject(c)}\n" for c in extra)
+                + "Move each onto the constituent that needs it and name "
+                "that PR in MOVED= once the new head is reviewed, or "
+                "rebase the train in place (gh pr update-branch "
+                f"{args.recut} --rebase) instead of re-cutting it"
+            )
     start = git(
         "symbolic-ref", "--quiet", "--short", "HEAD", check=False
     ) or git("rev-parse", "HEAD")
@@ -1143,9 +1268,7 @@ def compose_train(args: argparse.Namespace) -> int:
         title = args.title or (
             "train: " + ", ".join(f"#{p['number']}" for p in prs)
         )
-        body = body_for(
-            prs, picks, base_sha, args.base, args.gate, args.recut
-        )
+        body = body_for(prs, picks, base_sha, args.base, args.gate, args.recut)
         close_keywords(title, body, head, base_sha, repo, len(picks))
 
         if not args.push:
@@ -1253,8 +1376,7 @@ def retire_one(n: int, was: str | None, remote: str) -> tuple[str, str]:
     tip = line.split()[0]
     if tip != was:
         return "kept", (
-            f"#{n}: {br} moved after the train took it: "
-            f"{was[:9]} -> {tip[:9]}"
+            f"#{n}: {br} moved after the train took it: {was[:9]} -> {tip[:9]}"
         )
     # The lease makes the compare and the delete one step on the remote:
     # a push landing after the ls-remote above keeps the branch.

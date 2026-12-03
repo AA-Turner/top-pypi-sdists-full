@@ -23,21 +23,19 @@ T = TypeVar("T", bound="MarketplaceVendorSale")
 @_attrs_define
 class MarketplaceVendorSale:
     """One sale, as the SELLER sees it — including the split, because it is their deal. The rate is per sale rather than
-    one dashboard percentage: docs/82 §10c #4 resolves commission per period, so a vendor with a scheduled rate change
-    has sales at two rates at once.
+    one dashboard percentage: #4 resolves commission per period, so a vendor with a scheduled rate change has sales at
+    two rates at once.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            state (MarketplaceSaleState): Where one purchased package is in its life (docs/82 §3). The terminal state is
-                `accepted`, not `delivered`: delivery is the vendor's claim, acceptance is the buyer's act, and it is acceptance
-                that ends the refund window and releases the money.
-            listing_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            state (MarketplaceSaleState): Where one purchased package is in its life. The terminal state is `accepted`, not
+                `delivered`: delivery is the vendor's claim, acceptance is the buyer's act, and it is acceptance that ends the
+                refund window and releases the money.
+            listing_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             listing_title (str):
             package_name (str):
             gross_minor (int): What the buyer paid for this line, excluding tax.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             delivery_days (int | Unset):
             revisions_included (int | Unset):
             guarantee (MarketplaceVendorSaleGuaranteeType0 | None | Unset): The free replacement guarantee frozen on this
@@ -45,10 +43,10 @@ class MarketplaceVendorSale:
             revision_count (int | Unset):
             link_guarantee (MarketplaceLinkGuarantee | None | Unset): The watched page of a guaranteed link sale ([A283]);
                 null before delivery or when not watched.
-            billing_mode (MarketplaceBillingMode | Unset): How an offer is charged (docs/82 §2a). A property of the OFFER,
-                chosen by the seller from what the listing type permits — a $200 one-off audit and $150/month of link building
-                sit side by side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds
-                the permitted set.
+            billing_mode (MarketplaceBillingMode | Unset): How an offer is charged. A property of the OFFER, chosen by the
+                seller from what the listing type permits — a $200 one-off audit and $150/month of link building sit side by
+                side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds the permitted
+                set.
             billing_interval (None | str | Unset):
             period_index (int | Unset):
             commission_bps (int | Unset):

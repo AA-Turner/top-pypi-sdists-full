@@ -23,13 +23,13 @@ class MailResponder:
         start_time (datetime.datetime | None): When the auto-reply starts. `null` when unscheduled (it replies from now
             on).
 
-            ⭐ This used to be declared **"Opaque - do not parse, compare or render as a date"** (#664), out of a sound fear
-            that a backend's internal format would leak into this contract. The remedy was backwards: it did not keep the
-            vendor's format out, it put the vendor's format in and forbade anyone from reading it — which is why the
-            scheduling feature was parked for a wave as unbuildable (D9246), a date picker being impossible against a field
-            nobody was allowed to interpret. The format was never mysterious, only unmeasured. It is RFC 3339, the seam
-            lives in the driver where every other vendor difference lives, and a future replacement mail backend cannot
-            change what this schema says.
+            ⭐ This used to be declared **"Opaque - do not parse, compare or render as a date"**, out of a sound fear that a
+            backend's internal format would leak into this contract. The remedy was backwards: it did not keep the vendor's
+            format out, it put the vendor's format in and forbade anyone from reading it — which is why the scheduling
+            feature was parked for a wave as unbuildable, a date picker being impossible against a field nobody was allowed
+            to interpret. The format was never mysterious, only unmeasured. It is RFC 3339, the seam lives in the driver
+            where every other vendor difference lives, and a future replacement mail backend cannot change what this schema
+            says.
         end_time (datetime.datetime | None): When the auto-reply stops. `null` to run until switched off.
     """
 

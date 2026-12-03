@@ -15,7 +15,7 @@ T = TypeVar("T", bound="SiteOriginKey")
 
 @_attrs_define
 class SiteOriginKey:
-    """Where one site's origin-lock key rotation is (docs/1211). Never carries the key.
+    """Where one site's origin-lock key rotation is. Never carries the key.
 
     Attributes:
         site_id (UUID):

@@ -16,7 +16,7 @@ T = TypeVar("T", bound="PaymentConfigProvider")
 class PaymentConfigProvider:
     """
     Attributes:
-        code (PaymentProviderCode): A gateway the platform can be configured with (docs/36 §1).
+        code (PaymentProviderCode): A gateway the platform can be configured with.
         mode (PaymentProviderMode): Which credential set. Both are stored per provider; exactly one is enabled, and that
             is the one that charges money.
     """

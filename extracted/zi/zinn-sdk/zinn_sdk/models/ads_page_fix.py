@@ -24,9 +24,8 @@ T = TypeVar("T", bound="AdsPageFix")
 
 @_attrs_define
 class AdsPageFix:
-    """za-210 (docs/1006 §111): a landing-page fix applied on a page hosted with us — the text edits, the page file, its
-    state, and the before/after measurement (landing-page Quality Score part and first-party outcomes, 14 days each
-    side).
+    """a landing-page fix applied on a page hosted with us — the text edits, the page file, its state, and the before/after
+    measurement (landing-page Quality Score part and first-party outcomes, 14 days each side).
 
         Attributes:
             id (UUID):

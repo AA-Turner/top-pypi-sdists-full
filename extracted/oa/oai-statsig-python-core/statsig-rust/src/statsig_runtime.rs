@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -110,51 +110,76 @@ impl StatsigRuntime {
             return Ok(handle);
         }
 
-        if let Some(handle) = self.get_owned_runtime_handle()? {
-            return Ok(handle);
-        }
-
-        Err(StatsigErr::ThreadFailure(
-            "No tokio runtime found".to_string(),
-        ))
-    }
-
-    fn get_owned_runtime_handle(&self) -> Result<Option<Handle>, StatsigErr> {
         let global = StatsigGlobal::get();
         let mut rt = global
             .tokio_runtime
             .try_lock_for(Duration::from_secs(5))
             .ok_or_else(|| StatsigErr::LockFailure("Failed to lock tokio runtime".to_string()))?;
-        if rt.is_none() {
-            *rt = Some(Arc::new(create_new_runtime_with_options(
+        Ok(self
+            .get_or_create_owned_handle(&mut rt)
+            .expect("Failed to create a tokio Runtime"))
+    }
+
+    fn get_or_create_owned_handle(
+        &self,
+        slot: &mut Option<Arc<Runtime>>,
+    ) -> std::io::Result<Handle> {
+        let rt = match slot {
+            Some(rt) => rt,
+            None => slot.insert(Arc::new(try_create_new_runtime_with_options(
                 self.sdk_runtime_thread_count,
                 self.runtime_thread_start_callback.clone(),
-            )));
-        }
-        if let Some(rt) = rt.as_ref() {
-            return Ok(Some(rt.handle().clone()));
-        }
-
-        Ok(None)
+            )?)),
+        };
+        Ok(rt.handle().clone())
     }
 
-    /// Prepare the process-wide SDK runtime before a synchronous evaluation needs it.
-    pub(crate) fn prepare_owned_runtime(&self) {
-        let _ = self.get_owned_runtime_handle();
-    }
-
-    pub(crate) fn try_get_owned_runtime_handle(&self) -> Option<Handle> {
+    pub(crate) async fn try_prepare_owned_runtime(
+        self: Arc<Self>,
+        budget: Duration,
+    ) -> Option<tokio::runtime::Id> {
         let global = StatsigGlobal::get();
-        let runtime = global.tokio_runtime.try_lock()?;
+        if let Some(rt) = global.tokio_runtime.try_lock()?.as_ref() {
+            return Some(rt.handle().id());
+        }
+        // Only cold startup needs a temporary thread. The caller's blocking pool
+        // may be saturated, and Local refresh must continue if setup fails.
+        let deadline = Instant::now() + budget;
+        let (ready, result) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let mut slot = global.tokio_runtime.try_lock()?;
+                if ready.is_closed() || Instant::now() >= deadline {
+                    return None;
+                }
+                let handle = self.get_or_create_owned_handle(&mut slot).ok()?;
+                ready.send(handle.id()).ok()
+            })
+            .ok()?;
+        tokio::time::timeout_at(deadline.into(), result)
+            .await
+            .ok()?
+            .ok()
+    }
+
+    pub(crate) fn try_get_owned_runtime_handle(deadline: Instant) -> Option<Handle> {
+        let global = StatsigGlobal::get();
+        let runtime = global.tokio_runtime.try_lock_until(deadline)?;
         runtime.as_ref().map(|runtime| runtime.handle().clone())
     }
 
-    /// Submit latency-sensitive work only if its shutdown registration is immediately available.
-    pub(crate) fn try_spawn_on<F>(&self, runtime: &Handle, tag: &'static str, task: F) -> bool
+    /// Charge shutdown registration to the same deadline as the lookup.
+    pub(crate) fn try_spawn_on<F>(
+        &self,
+        runtime: &Handle,
+        deadline: Instant,
+        tag: &'static str,
+        task: F,
+    ) -> bool
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let Some(mut tasks) = self.spawned_tasks.try_lock() else {
+        let Some(mut tasks) = self.spawned_tasks.try_lock_until(deadline) else {
             return false;
         };
         if self.is_shutdown.load(Ordering::Acquire) {
@@ -341,6 +366,14 @@ fn create_new_runtime_with_options(
     sdk_runtime_thread_count: Option<usize>,
     runtime_thread_start_callback: Option<RuntimeThreadStartCallback>,
 ) -> Runtime {
+    try_create_new_runtime_with_options(sdk_runtime_thread_count, runtime_thread_start_callback)
+        .expect("Failed to create a tokio Runtime")
+}
+
+fn try_create_new_runtime_with_options(
+    sdk_runtime_thread_count: Option<usize>,
+    runtime_thread_start_callback: Option<RuntimeThreadStartCallback>,
+) -> std::io::Result<Runtime> {
     let worker_threads = get_runtime_thread_count(sdk_runtime_thread_count);
 
     #[cfg(not(target_family = "wasm"))]
@@ -353,15 +386,14 @@ fn create_new_runtime_with_options(
         if let Some(callback) = runtime_thread_start_callback {
             builder.on_thread_start(move || callback());
         }
-        builder.build().expect("Failed to create a tokio Runtime")
+        builder.build()
     }
 
     #[cfg(target_family = "wasm")]
     return Builder::new_current_thread()
         .thread_name("statsig")
         .enable_all()
-        .build()
-        .expect("Failed to create a tokio Runtime (single-threaded for wasm");
+        .build();
 }
 
 fn get_runtime_thread_count(sdk_runtime_thread_count: Option<usize>) -> usize {

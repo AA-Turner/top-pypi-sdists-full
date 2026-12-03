@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Pkce:
-    """One authorization-code attempt's proof material.
+    """The proof material of one authorization-code attempt.
 
     Attributes:
         verifier: Held locally and presented at exchange.
@@ -28,7 +28,7 @@ def generate_pkce() -> Pkce:
     """Generate a fresh verifier, its S256 challenge, and a state value.
 
     Returns:
-        Material for one login attempt; never reuse it across attempts.
+        Material for one login attempt. Each attempt needs new material.
     """
     verifier = secrets.token_urlsafe(64)
     digest = hashlib.sha256(verifier.encode("ascii")).digest()

@@ -338,6 +338,27 @@ def test_native_remote_values_and_overrides_precede_packaged_fallback(
         sdk.get_typed_config("typed", StatsigUser("user"), **kwargs)
 
 
+@pytest.mark.parametrize("native_sdk", [{"initialize": False}], indirect=True)
+def test_missing_list_returns_typed_default_with_partial_reason(native_sdk):
+    sdk, _, current = native_sdk
+    current["specs"]["condition_map"]["excluded"] = {
+        "type": "unit_id",
+        "operator": "not_in_segment_list",
+        "targetValue": "blocklist",
+        "idType": "userID",
+    }
+    config = _config("excluded", {"limit": 100})
+    config["defaultValue"] = {"limit": 5}
+    current["specs"]["dynamic_configs"]["limits"] = config
+    assert sdk.initialize().wait(10)
+
+    result = _read(sdk, "limits")
+    assert result.value == {"limit": 5}
+    assert result.details.reason.endswith(
+        ":Recognized:PartialEvaluation:IdListUnavailable"
+    )
+
+
 def test_native_current_users_attributes_options_and_coherent_metadata(native_sdk):
     sdk, _, _ = native_sdk
     first_user = StatsigUser("first", custom={"marker": "A"})

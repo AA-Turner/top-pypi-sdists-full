@@ -37,13 +37,16 @@ class TestDatasetReference(unittest.TestCase):
             return DatasetReference(
                 dataset_id = '',
                 dataset_name = '',
-                dataset_connector_type = 'shield'
+                dataset_connector_type = 'shield',
+                kind = 'tabular',
+                ml_task_type = 'regression'
             )
         else:
             return DatasetReference(
                 dataset_id = '',
                 dataset_name = '',
                 dataset_connector_type = 'shield',
+                kind = 'tabular',
         )
         """
 

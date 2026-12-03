@@ -14,7 +14,7 @@ r'''
 Use this CDK construct to create ephemeral [self-hosted GitHub runners](https://docs.github.com/en/actions/hosting-your-own-runners/about-self-hosted-runners) on-demand inside your AWS account.
 
 * 🛡️ Battle tested in production since 2022, from small teams to large organizations
-* 📈 Scales to hundreds of runner types and as many runners as your AWS quotas allow, with serverless orchestration
+* 📈 Automatically scales to hundreds of runner types and as many runners as your AWS quotas allow
 * 🧩 Easy to configure GitHub integration with a web-based interface
 * 🧠 Customizable runners with decent defaults
 * 🏃🏻 Multiple runner configurations controlled by labels
@@ -1534,7 +1534,7 @@ class GitHubRunners(
         :param security_groups: Security groups attached to all management functions. Use this to provide outbound access from management functions to GitHub Enterprise Server hosted inside a VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting. **Note:** Defining inbound rules on this security group does nothing. This security group only controls outbound access FROM the management functions. To limit access TO the webhook or setup functions, use {@link GitHubRunnersProps.webhookAccess} and {@link GitHubRunnersProps.setupAccess} instead.
         :param setup_access: Access configuration for the setup function. Once you finish the setup process, you can set this to {@link LambdaAccess.noAccess} to remove access to the setup function. You can also use ``LambdaAccess.apiGateway({ allowedIps: ['my-ip/0']})`` to limit access to your IP only. Default: {@link LambdaAccess.lambdaUrl }
         :param status_access: Access configuration for the status function. This function returns a lot of sensitive information about the runner, so you should only allow access to it from trusted IPs, if at all. Default: {@link LambdaAccess.noAccess }
-        :param vpc: VPC used for all management functions. Use this with GitHub Enterprise Server hosted that's inaccessible from outside the VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting and will run outside the VPC. Make sure the selected VPC and subnets have access to the following with either NAT Gateway or VPC Endpoints: - GitHub Enterprise Server - Secrets Manager - SQS - Step Functions - DynamoDB - Lambda (only with {@link GitHubRunnersProps.providerSelector}) - CloudFormation (status function only) - EC2 - ECR (status function only)
+        :param vpc: VPC used for all management functions. Use this with GitHub Enterprise Server hosted that's inaccessible from outside the VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting and will run outside the VPC. Make sure the selected VPC and subnets have access to the following with either NAT Gateway or VPC Endpoints: - GitHub Enterprise Server - Secrets Manager - SQS - Step Functions - DynamoDB - Lambda (only with {@link GitHubRunnersProps.providerSelector}) - CloudFormation (status function only) - EC2 - ECR (status function only) - S3 (only with {@link AlwaysOnWarmRunner }) The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
         :param vpc_subnets: VPC subnets used for all management functions. Use this with GitHub Enterprise Server hosted that's inaccessible from outside the VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting.
         :param webhook_access: Access configuration for the webhook function. This function is called by GitHub when a new workflow job is scheduled. For an extra layer of security, you can set this to ``LambdaAccess.apiGateway({ allowedIps: LambdaAccess.githubWebhookIps() })``. You can also set this to ``LambdaAccess.apiGateway({allowedVpc: vpc, allowedIps: ['GHES.IP.ADDRESS/32']})`` if your GitHub Enterprise Server is hosted in a VPC. This will create an API Gateway endpoint that's only accessible from within the VPC. *WARNING*: changing access type may change the URL. When the URL changes, you must update GitHub as well. Default: {@link LambdaAccess.lambdaUrl }
         '''
@@ -2143,7 +2143,7 @@ class GitHubRunnersProps:
         :param security_groups: Security groups attached to all management functions. Use this to provide outbound access from management functions to GitHub Enterprise Server hosted inside a VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting. **Note:** Defining inbound rules on this security group does nothing. This security group only controls outbound access FROM the management functions. To limit access TO the webhook or setup functions, use {@link GitHubRunnersProps.webhookAccess} and {@link GitHubRunnersProps.setupAccess} instead.
         :param setup_access: Access configuration for the setup function. Once you finish the setup process, you can set this to {@link LambdaAccess.noAccess} to remove access to the setup function. You can also use ``LambdaAccess.apiGateway({ allowedIps: ['my-ip/0']})`` to limit access to your IP only. Default: {@link LambdaAccess.lambdaUrl }
         :param status_access: Access configuration for the status function. This function returns a lot of sensitive information about the runner, so you should only allow access to it from trusted IPs, if at all. Default: {@link LambdaAccess.noAccess }
-        :param vpc: VPC used for all management functions. Use this with GitHub Enterprise Server hosted that's inaccessible from outside the VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting and will run outside the VPC. Make sure the selected VPC and subnets have access to the following with either NAT Gateway or VPC Endpoints: - GitHub Enterprise Server - Secrets Manager - SQS - Step Functions - DynamoDB - Lambda (only with {@link GitHubRunnersProps.providerSelector}) - CloudFormation (status function only) - EC2 - ECR (status function only)
+        :param vpc: VPC used for all management functions. Use this with GitHub Enterprise Server hosted that's inaccessible from outside the VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting and will run outside the VPC. Make sure the selected VPC and subnets have access to the following with either NAT Gateway or VPC Endpoints: - GitHub Enterprise Server - Secrets Manager - SQS - Step Functions - DynamoDB - Lambda (only with {@link GitHubRunnersProps.providerSelector}) - CloudFormation (status function only) - EC2 - ECR (status function only) - S3 (only with {@link AlwaysOnWarmRunner }) The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
         :param vpc_subnets: VPC subnets used for all management functions. Use this with GitHub Enterprise Server hosted that's inaccessible from outside the VPC. **Note:** This only affects management functions that interact with GitHub. Lambda functions that help with runner image building and don't interact with GitHub are NOT affected by this setting.
         :param webhook_access: Access configuration for the webhook function. This function is called by GitHub when a new workflow job is scheduled. For an extra layer of security, you can set this to ``LambdaAccess.apiGateway({ allowedIps: LambdaAccess.githubWebhookIps() })``. You can also set this to ``LambdaAccess.apiGateway({allowedVpc: vpc, allowedIps: ['GHES.IP.ADDRESS/32']})`` if your GitHub Enterprise Server is hosted in a VPC. This will create an API Gateway endpoint that's only accessible from within the VPC. *WARNING*: changing access type may change the URL. When the URL changes, you must update GitHub as well. Default: {@link LambdaAccess.lambdaUrl }
         '''
@@ -2375,6 +2375,9 @@ class GitHubRunnersProps:
         - CloudFormation (status function only)
         - EC2
         - ECR (status function only)
+        - S3 (only with {@link AlwaysOnWarmRunner })
+
+        The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
         '''
         result = self._values.get("vpc")
         return typing.cast(typing.Optional["_aws_cdk_aws_ec2_ceddda9d.IVpc"], result)
@@ -3287,7 +3290,7 @@ class MicroVmRunnerProvider(
         :param security_groups: (experimental) Security groups to assign to the outbound traffic. Default: a new security group, if VPC is used
         :param subnet_selection: (experimental) Where to place the network interfaces within the VPC. Default: default subnets of the VPC
         :param timeout: (experimental) Time after which the MicroVM is terminated, whether the job is done or not. Must be 8 hours or less. Default: Duration.hours(1)
-        :param vpc: (experimental) VPC to send the runner's outbound traffic through. The network interfaces never get a public IP, so the subnets need a NAT gateway (or VPC endpoints) to reach GitHub, ECR and CloudWatch. Public subnets won't work. Default: no VPC, runners get public internet access
+        :param vpc: (experimental) VPC to send the runner's outbound traffic through. Runners need access to GitHub, ECR, CloudWatch, Step Functions and SSM. The network interfaces never get a public IP, so that's usually through a NAT gateway, or VPC endpoints for the AWS services. Public subnets won't work. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: no VPC, runners get public internet access
         :param default_labels: Add default labels based on OS and architecture of the runner. This will tell GitHub Runner to add default labels like ``self-hosted``, ``linux``, ``x64``, and ``arm64``. Default: true
         :param log_retention: The number of days log events are kept in CloudWatch Logs. When updating this property, unsetting it doesn't remove the log retention policy. To remove the retention policy, set the value to ``INFINITE``. Default: logs.RetentionDays.ONE_MONTH
 
@@ -3447,6 +3450,43 @@ class MicroVmRunnerProvider(
         :stability: experimental
         '''
         return typing.cast("_aws_cdk_aws_logs_ceddda9d.ILogGroup", jsii.get(self, "logGroup"))
+
+
+class NetworkCheck(
+    metaclass=jsii.JSIIMeta,
+    jsii_type="@cloudsnorkel/cdk-github-runners.NetworkCheck",
+):
+    '''Deployment check that runners and management functions in a VPC can reach the AWS services they need.
+
+    Every stack with such resources gets a custom resource that launches a small instance for each subnet and security group combination, with the
+    same network settings, and fails the deployment with a list of anything unreachable. It catches missing VPC endpoints, routes, firewalls and DNS
+    the same way runners would hit them.
+
+    The scope can be an app, a stage, a stack, or a single construct like a runner provider::
+
+       NetworkCheck.of(stack).skip();
+    '''
+
+    @jsii.member(jsii_name="of")
+    @builtins.classmethod
+    def of(cls, scope: "_constructs_77d1e7e8.IConstruct") -> "NetworkCheck":
+        '''Network check settings for everything this library creates in the given scope.
+
+        :param scope: -
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__5bbde22119824cdb6c7fff922e47d0d4b9bcb38f240e485eb4db95eec0cda264)
+            check_type(argname="argument scope", value=scope, expected_type=type_hints["scope"])
+        return typing.cast("NetworkCheck", jsii.sinvoke(cls, "of", [scope]))
+
+    @jsii.member(jsii_name="skip")
+    def skip(self) -> None:
+        '''Skip the check for everything in this scope.
+
+        Use it when the check fails, but you know for sure the network is actually reachable. This can be
+        useful when you have strict SCP blocking our network check instances, or when the checks take too long, and you know the network is fine.
+        '''
+        return typing.cast(None, jsii.invoke(self, "skip", []))
 
 
 class Os(metaclass=jsii.JSIIMeta, jsii_type="@cloudsnorkel/cdk-github-runners.Os"):
@@ -5480,7 +5520,7 @@ class CodeBuildRunnerProvider(
         :param security_groups: Security groups to assign to this instance. Default: a new security group, if {@link CodeBuildRunnerProviderProps.vpc } is used
         :param subnet_selection: Where to place the network interfaces within the VPC. Default: no subnet
         :param timeout: The number of minutes after which AWS CodeBuild stops the build if it's not complete. For valid values, see the timeoutInMinutes field in the AWS CodeBuild User Guide. Default: Duration.hours(1)
-        :param vpc: VPC to launch the runners in. Default: no VPC
+        :param vpc: VPC to launch the runners in. Runners need access to GitHub, CloudWatch Logs and ECR (with S3 for image layers). CodeBuild never gives them a public IP, so that's usually through a NAT gateway, or VPC endpoints for the AWS services. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: no VPC
         :param default_labels: Add default labels based on OS and architecture of the runner. This will tell GitHub Runner to add default labels like ``self-hosted``, ``linux``, ``x64``, and ``arm64``. Default: true
         :param log_retention: The number of days log events are kept in CloudWatch Logs. When updating this property, unsetting it doesn't remove the log retention policy. To remove the retention policy, set the value to ``INFINITE``. Default: logs.RetentionDays.ONE_MONTH
         '''
@@ -5675,7 +5715,7 @@ class CodeBuildRunnerProviderProps(RunnerProviderProps):
         :param security_groups: Security groups to assign to this instance. Default: a new security group, if {@link CodeBuildRunnerProviderProps.vpc } is used
         :param subnet_selection: Where to place the network interfaces within the VPC. Default: no subnet
         :param timeout: The number of minutes after which AWS CodeBuild stops the build if it's not complete. For valid values, see the timeoutInMinutes field in the AWS CodeBuild User Guide. Default: Duration.hours(1)
-        :param vpc: VPC to launch the runners in. Default: no VPC
+        :param vpc: VPC to launch the runners in. Runners need access to GitHub, CloudWatch Logs and ECR (with S3 for image layers). CodeBuild never gives them a public IP, so that's usually through a NAT gateway, or VPC endpoints for the AWS services. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: no VPC
         '''
         if isinstance(subnet_selection, dict):
             subnet_selection = _aws_cdk_aws_ec2_ceddda9d.SubnetSelection(**subnet_selection)
@@ -5880,6 +5920,9 @@ class CodeBuildRunnerProviderProps(RunnerProviderProps):
     def vpc(self) -> typing.Optional["_aws_cdk_aws_ec2_ceddda9d.IVpc"]:
         '''VPC to launch the runners in.
 
+        Runners need access to GitHub, CloudWatch Logs and ECR (with S3 for image layers). CodeBuild never gives them a public IP, so that's usually
+        through a NAT gateway, or VPC endpoints for the AWS services. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
+
         :default: no VPC
         '''
         result = self._values.get("vpc")
@@ -5942,7 +5985,7 @@ class Ec2RunnerProvider(
         :param storage_size: Size of volume available for launched runner instances. This modifies the boot volume size and doesn't add any additional volumes. Default: 30GB
         :param subnet_selection: Where to place the network interfaces within the VPC. Only the first matched subnet will be used. Default: default VPC subnet
         :param tags: Additional tags to apply to launched runner instances and their volumes. These additional tags are set on top of ``Name``, ``GitHubRunners:Provider``, ``GitHubRunners:Repo``, and ``GitHubRunners:Labels``, and ``GitHubRunners:Runner``. You may only override ``Name``. Tags prefixed ``GitHubRunners:`` are reserved and rejected. Some of our reserved tags are used for house-keeping purposes. Default: no additional tags
-        :param vpc: VPC where runner instances will be launched. Default: default account VPC
+        :param vpc: VPC where runner instances will be launched. Runners need access to GitHub, Step Functions and CloudWatch Logs. That's usually through a public IP, which is what runners in the default VPC get, or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: default account VPC
         :param default_labels: Add default labels based on OS and architecture of the runner. This will tell GitHub Runner to add default labels like ``self-hosted``, ``linux``, ``x64``, and ``arm64``. Default: true
         :param log_retention: The number of days log events are kept in CloudWatch Logs. When updating this property, unsetting it doesn't remove the log retention policy. To remove the retention policy, set the value to ``INFINITE``. Default: logs.RetentionDays.ONE_MONTH
         '''
@@ -6141,7 +6184,7 @@ class Ec2RunnerProviderProps(RunnerProviderProps):
         :param storage_size: Size of volume available for launched runner instances. This modifies the boot volume size and doesn't add any additional volumes. Default: 30GB
         :param subnet_selection: Where to place the network interfaces within the VPC. Only the first matched subnet will be used. Default: default VPC subnet
         :param tags: Additional tags to apply to launched runner instances and their volumes. These additional tags are set on top of ``Name``, ``GitHubRunners:Provider``, ``GitHubRunners:Repo``, and ``GitHubRunners:Labels``, and ``GitHubRunners:Runner``. You may only override ``Name``. Tags prefixed ``GitHubRunners:`` are reserved and rejected. Some of our reserved tags are used for house-keeping purposes. Default: no additional tags
-        :param vpc: VPC where runner instances will be launched. Default: default account VPC
+        :param vpc: VPC where runner instances will be launched. Runners need access to GitHub, Step Functions and CloudWatch Logs. That's usually through a public IP, which is what runners in the default VPC get, or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: default account VPC
         '''
         if isinstance(storage_options, dict):
             storage_options = StorageOptions(**storage_options)
@@ -6353,6 +6396,9 @@ class Ec2RunnerProviderProps(RunnerProviderProps):
     def vpc(self) -> typing.Optional["_aws_cdk_aws_ec2_ceddda9d.IVpc"]:
         '''VPC where runner instances will be launched.
 
+        Runners need access to GitHub, Step Functions and CloudWatch Logs. That's usually through a public IP, which is what runners in the default VPC
+        get, or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
+
         :default: default account VPC
         '''
         result = self._values.get("vpc")
@@ -6444,7 +6490,7 @@ class EcsRunnerProvider(
         :param storage_size: Size of volume available for launched cluster instances. This modifies the boot volume size and doesn't add any additional volumes. Each instance can be used by multiple runners, so make sure there is enough space for all of them. Default: default size for AMI (usually 30GB for Linux and 50GB for Windows)
         :param subnet_selection: Subnets to run the runners in. Default: ECS default
         :param tags: Additional tags to apply to launched runner tasks. These additional tags are set on top of ``Name``, ``GitHubRunners:Provider``, ``GitHubRunners:Repo``, and ``GitHubRunners:Labels``. You may not override tags with the ``GitHubRunners:`` prefix. Default: no additional tags
-        :param vpc: VPC to launch the runners in. Default: default account VPC
+        :param vpc: VPC to launch the runners in. Cluster instances need access to GitHub, ECS, CloudWatch Logs and ECR (with S3 for image layers). That's usually through a public IP, which is what instances in the default VPC get, or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: default account VPC
         :param default_labels: Add default labels based on OS and architecture of the runner. This will tell GitHub Runner to add default labels like ``self-hosted``, ``linux``, ``x64``, and ``arm64``. Default: true
         :param log_retention: The number of days log events are kept in CloudWatch Logs. When updating this property, unsetting it doesn't remove the log retention policy. To remove the retention policy, set the value to ``INFINITE``. Default: logs.RetentionDays.ONE_MONTH
         '''
@@ -6695,7 +6741,7 @@ class EcsRunnerProviderProps(RunnerProviderProps):
         :param storage_size: Size of volume available for launched cluster instances. This modifies the boot volume size and doesn't add any additional volumes. Each instance can be used by multiple runners, so make sure there is enough space for all of them. Default: default size for AMI (usually 30GB for Linux and 50GB for Windows)
         :param subnet_selection: Subnets to run the runners in. Default: ECS default
         :param tags: Additional tags to apply to launched runner tasks. These additional tags are set on top of ``Name``, ``GitHubRunners:Provider``, ``GitHubRunners:Repo``, and ``GitHubRunners:Labels``. You may not override tags with the ``GitHubRunners:`` prefix. Default: no additional tags
-        :param vpc: VPC to launch the runners in. Default: default account VPC
+        :param vpc: VPC to launch the runners in. Cluster instances need access to GitHub, ECS, CloudWatch Logs and ECR (with S3 for image layers). That's usually through a public IP, which is what instances in the default VPC get, or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: default account VPC
         '''
         if isinstance(storage_options, dict):
             storage_options = StorageOptions(**storage_options)
@@ -7070,6 +7116,9 @@ class EcsRunnerProviderProps(RunnerProviderProps):
     def vpc(self) -> typing.Optional["_aws_cdk_aws_ec2_ceddda9d.IVpc"]:
         '''VPC to launch the runners in.
 
+        Cluster instances need access to GitHub, ECS, CloudWatch Logs and ECR (with S3 for image layers). That's usually through a public IP, which is
+        what instances in the default VPC get, or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
+
         :default: default account VPC
         '''
         result = self._values.get("vpc")
@@ -7136,7 +7185,7 @@ class FargateRunnerProvider(
         :param spot: Use Fargate spot capacity provider to save money. - Runners may fail to start due to missing capacity. - Runners might be stopped prematurely with spot pricing. Default: false
         :param subnet_selection: Subnets to run the runners in. Default: Fargate default
         :param tags: Additional tags to apply to launched runner tasks. These additional tags are set on top of ``Name``, ``GitHubRunners:Provider``, ``GitHubRunners:Repo``, and ``GitHubRunners:Labels``. You may not override tags with the ``GitHubRunners:`` prefix. Default: no additional tags
-        :param vpc: VPC to launch the runners in. Default: default account VPC
+        :param vpc: VPC to launch the runners in. Runners need access to GitHub, CloudWatch Logs and ECR (with S3 for image layers). That's usually through a public IP, which runners get by default (see {@link FargateRunnerProviderProps.assignPublicIp}), or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: default account VPC
         :param default_labels: Add default labels based on OS and architecture of the runner. This will tell GitHub Runner to add default labels like ``self-hosted``, ``linux``, ``x64``, and ``arm64``. Default: true
         :param log_retention: The number of days log events are kept in CloudWatch Logs. When updating this property, unsetting it doesn't remove the log retention policy. To remove the retention policy, set the value to ``INFINITE``. Default: logs.RetentionDays.ONE_MONTH
         '''
@@ -7343,7 +7392,7 @@ class FargateRunnerProviderProps(RunnerProviderProps):
         :param spot: Use Fargate spot capacity provider to save money. - Runners may fail to start due to missing capacity. - Runners might be stopped prematurely with spot pricing. Default: false
         :param subnet_selection: Subnets to run the runners in. Default: Fargate default
         :param tags: Additional tags to apply to launched runner tasks. These additional tags are set on top of ``Name``, ``GitHubRunners:Provider``, ``GitHubRunners:Repo``, and ``GitHubRunners:Labels``. You may not override tags with the ``GitHubRunners:`` prefix. Default: no additional tags
-        :param vpc: VPC to launch the runners in. Default: default account VPC
+        :param vpc: VPC to launch the runners in. Runners need access to GitHub, CloudWatch Logs and ECR (with S3 for image layers). That's usually through a public IP, which runners get by default (see {@link FargateRunnerProviderProps.assignPublicIp}), or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: default account VPC
         '''
         if isinstance(subnet_selection, dict):
             subnet_selection = _aws_cdk_aws_ec2_ceddda9d.SubnetSelection(**subnet_selection)
@@ -7589,6 +7638,9 @@ class FargateRunnerProviderProps(RunnerProviderProps):
     @builtins.property
     def vpc(self) -> typing.Optional["_aws_cdk_aws_ec2_ceddda9d.IVpc"]:
         '''VPC to launch the runners in.
+
+        Runners need access to GitHub, CloudWatch Logs and ECR (with S3 for image layers). That's usually through a public IP, which runners get by
+        default (see {@link FargateRunnerProviderProps.assignPublicIp}), or a NAT gateway or VPC endpoints for the AWS services in private subnets. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
 
         :default: default account VPC
         '''
@@ -7962,7 +8014,7 @@ class MicroVmRunnerProviderProps(RunnerProviderProps):
         :param security_groups: (experimental) Security groups to assign to the outbound traffic. Default: a new security group, if VPC is used
         :param subnet_selection: (experimental) Where to place the network interfaces within the VPC. Default: default subnets of the VPC
         :param timeout: (experimental) Time after which the MicroVM is terminated, whether the job is done or not. Must be 8 hours or less. Default: Duration.hours(1)
-        :param vpc: (experimental) VPC to send the runner's outbound traffic through. The network interfaces never get a public IP, so the subnets need a NAT gateway (or VPC endpoints) to reach GitHub, ECR and CloudWatch. Public subnets won't work. Default: no VPC, runners get public internet access
+        :param vpc: (experimental) VPC to send the runner's outbound traffic through. Runners need access to GitHub, ECR, CloudWatch, Step Functions and SSM. The network interfaces never get a public IP, so that's usually through a NAT gateway, or VPC endpoints for the AWS services. Public subnets won't work. The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached. Default: no VPC, runners get public internet access
 
         :stability: experimental
         '''
@@ -8130,8 +8182,9 @@ class MicroVmRunnerProviderProps(RunnerProviderProps):
     def vpc(self) -> typing.Optional["_aws_cdk_aws_ec2_ceddda9d.IVpc"]:
         '''(experimental) VPC to send the runner's outbound traffic through.
 
-        The network interfaces never get a public IP, so the subnets
-        need a NAT gateway (or VPC endpoints) to reach GitHub, ECR and CloudWatch. Public subnets won't work.
+        Runners need access to GitHub, ECR, CloudWatch, Step Functions and SSM. The network
+        interfaces never get a public IP, so that's usually through a NAT gateway, or VPC endpoints for the AWS services. Public subnets won't work.
+        The deployment launches a small instance in each subnet to check this, and fails if anything can't be reached.
 
         :default: no VPC, runners get public internet access
 
@@ -8463,6 +8516,7 @@ __all__ = [
     "LogOptions",
     "MicroVmRunnerProvider",
     "MicroVmRunnerProviderProps",
+    "NetworkCheck",
     "Os",
     "ProviderRetryOptions",
     "ProviderSelectorInput",
@@ -8860,6 +8914,12 @@ def _typecheckingstub__c675a6554625fe3320b99cebe659cfc789e5e5e5431d691bcf9ca8f42
     subnet_selection: typing.Optional[typing.Union[_aws_cdk_aws_ec2_ceddda9d.SubnetSelection, typing.Dict[builtins.str, typing.Any]]] = None,
     vpc: typing.Optional[_aws_cdk_aws_ec2_ceddda9d.IVpc] = None,
     wait_on_deploy: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__5bbde22119824cdb6c7fff922e47d0d4b9bcb38f240e485eb4db95eec0cda264(
+    scope: _constructs_77d1e7e8.IConstruct,
 ) -> None:
     """Type checking stubs"""
     pass

@@ -106,7 +106,7 @@ def sync_detailed(
     dashboard renders translated.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TicketReplyCreate):
 
@@ -148,7 +148,7 @@ def sync(
     dashboard renders translated.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TicketReplyCreate):
 
@@ -185,7 +185,7 @@ async def asyncio_detailed(
     dashboard renders translated.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TicketReplyCreate):
 
@@ -225,7 +225,7 @@ async def asyncio(
     dashboard renders translated.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TicketReplyCreate):
 

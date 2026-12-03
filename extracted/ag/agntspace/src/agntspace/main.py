@@ -10450,6 +10450,17 @@ async def lifespan(app: FastAPI):
     heartbeat._email_style_rule_detector = getattr(app.state, "email_style_rule_detector", None)  # noqa: SLF001  # Rule 21: repeated draft edits → style-rule proposals (2026-11-21)
     heartbeat._career_screener_runner = career_screener_runner  # noqa: SLF001  # career coach: unscreened listings → career_screen_listing jobs (2026-08-16)
     heartbeat._shared_slug_detector = shared_slug_detector  # noqa: SLF001  # Rule 21: two subject articles under one slug
+    # A base's library holding the same file more than once (Rule 21,
+    # 2026-11-24). One card per base; built here because it needs the
+    # knowledge service.
+    from agntspace.automation.library_duplicate_detector import LibraryDuplicateDetector
+
+    library_duplicate_detector = LibraryDuplicateDetector(
+        settings.root_dir, kb_service, config=_load_detector_cfg("duplicate-article-detect"),
+    )
+    library_duplicate_detector._activity = activity_logger
+    app.state.library_duplicate_detector = library_duplicate_detector
+    heartbeat._library_duplicate_detector = library_duplicate_detector  # noqa: SLF001
     heartbeat._duplicate_article_detector = duplicate_article_detector  # noqa: SLF001  # Rule 21: one subject split across taxonomy buckets
     heartbeat._pseudo_entity_detector = pseudo_entity_detector  # noqa: SLF001  # Rule 21: stubs whose title names no referent
     heartbeat._ontology_gap_detector = ontology_gap_detector  # noqa: SLF001  # Rule 21 slice 2: unmapped extractor predicates → add-predicate proposals

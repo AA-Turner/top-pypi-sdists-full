@@ -12,6 +12,7 @@ import os
 import shlex
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -22,6 +23,7 @@ from superdoc.errors import (
     HOST_HANDSHAKE_FAILED,
     HOST_PROTOCOL_ERROR,
     HOST_QUEUE_FULL,
+    HOST_SHUTDOWN_FAILED,
     HOST_TIMEOUT,
     SuperDocError,
 )
@@ -339,6 +341,137 @@ class TestSyncDisconnect:
             _cleanup_wrapper(cli2)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True], ids=['sync', 'async'])
+@pytest.mark.parametrize('forced', [False, True], ids=['nonzero', 'timeout'])
+async def test_dispose_reports_unsuccessful_host_exit_after_cleanup(asynchronous, forced, tmp_path):
+    scenario = {'shutdown_delay_ms': 30_000} if forced else {'shutdown_exit_code': 17}
+    cli = _mock_cli_bin(scenario)
+    transport_type = AsyncHostTransport if asynchronous else SyncHostTransport
+    env = {'SUPERDOC_CLI_STATE_DIR': str(tmp_path / 'named-state')} if forced else {
+        'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'SUPERDOC_CLI_STATE_DIR': '',
+    }
+    expected_state = tmp_path / ('named-state' if forced else '.superdoc-cli/state/v1')
+    transport = transport_type(cli, env=env, shutdown_timeout_ms=100 if forced else 2000)
+    try:
+        if asynchronous:
+            await transport.connect()
+        else:
+            transport.connect()
+        child = transport._process
+        with pytest.raises(SuperDocError) as failure:
+            if asynchronous:
+                await transport.dispose()
+            else:
+                transport.dispose()
+        assert failure.value.code == 'HOST_SHUTDOWN_FAILED'
+        if forced:
+            assert child.returncode != 0
+        else:
+            assert child.returncode == 17
+        assert Path(failure.value.details['path']) == expected_state
+        assert failure.value.details['returncode'] == child.returncode
+        assert failure.value.details['timed_out'] is forced
+        assert transport.state == 'DISCONNECTED'
+        if asynchronous:
+            await transport.dispose()
+        else:
+            transport.dispose()
+    finally:
+        _cleanup_wrapper(cli)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True], ids=['sync', 'async'])
+@pytest.mark.parametrize('body_fails', [False, True], ids=['clean-body', 'body-error'])
+async def test_context_manager_reports_shutdown_unless_body_already_failed(asynchronous, body_fails):
+    from superdoc import AsyncSuperDocClient, SuperDocClient
+
+    cli = _mock_cli_bin({'shutdown_exit_code': 17})
+    try:
+        with pytest.raises(ValueError if body_fails else SuperDocError) as failure:
+            if asynchronous:
+                async with AsyncSuperDocClient(env={'SUPERDOC_CLI_BIN': cli}):
+                    if body_fails:
+                        raise ValueError('body failed')
+            else:
+                with SuperDocClient(env={'SUPERDOC_CLI_BIN': cli}):
+                    if body_fails:
+                        raise ValueError('body failed')
+        if body_fails:
+            assert str(failure.value) == 'body failed'
+        else:
+            assert failure.value.code == 'HOST_SHUTDOWN_FAILED'
+    finally:
+        _cleanup_wrapper(cli)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True], ids=['sync', 'async'])
+async def test_dispose_after_a_reported_disconnect(asynchronous):
+    cli = _mock_cli_bin({'responses': [{'crash': True}]})
+    transport = (AsyncHostTransport if asynchronous else SyncHostTransport)(cli)
+    try:
+        with pytest.raises(SuperDocError) as failure:
+            if asynchronous:
+                await transport.invoke(_TEST_OP, {})
+            else:
+                transport.invoke(_TEST_OP, {})
+        assert failure.value.code == HOST_DISCONNECTED
+        if asynchronous:
+            await transport.dispose()
+        else:
+            transport.dispose()
+        assert transport.state == 'DISCONNECTED'
+    finally:
+        _cleanup_wrapper(cli)
+
+
+def test_sync_dispose_reports_previously_unobserved_host_exit():
+    cli = _mock_cli_bin({'responses': [{'data': {}, 'after': {'exit': 17}}]})
+    transport = SyncHostTransport(cli)
+    try:
+        transport.invoke(_TEST_OP, {})
+        assert transport._process.wait(timeout=3) == 17
+        with pytest.raises(SuperDocError) as failure:
+            transport.dispose()
+        assert failure.value.code == 'HOST_SHUTDOWN_FAILED'
+        assert failure.value.details['returncode'] == 17
+        assert transport.state == 'DISCONNECTED'
+        transport.dispose()
+    finally:
+        _cleanup_wrapper(cli)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True], ids=['sync', 'async'])
+async def test_unknown_state_root_allows_host_start_and_shutdown(asynchronous, monkeypatch):
+    if os.name == 'posix':
+        import pwd
+
+        def no_home(user_id):
+            raise KeyError(user_id)
+
+        monkeypatch.setattr(pwd, 'getpwuid', no_home)
+    cli = _mock_cli_bin({'shutdown_exit_code': 17})
+    env = {'HOME': '', 'USERPROFILE': '', 'SUPERDOC_CLI_STATE_DIR': ''}
+    transport = (AsyncHostTransport if asynchronous else SyncHostTransport)(cli, env=env)
+    try:
+        if asynchronous:
+            await transport.connect()
+        else:
+            transport.connect()
+        with pytest.raises(SuperDocError) as failure:
+            if asynchronous:
+                await transport.dispose()
+            else:
+                transport.dispose()
+        assert failure.value.code == 'HOST_SHUTDOWN_FAILED'
+        assert 'path' not in failure.value.details
+    finally:
+        _cleanup_wrapper(cli)
+
+
 class TestSyncDispose:
     def test_graceful_dispose(self):
         cli = _mock_cli_bin({'handshake': 'ok'})
@@ -613,8 +746,95 @@ class TestAsyncDisconnect:
         finally:
             _cleanup_wrapper(cli)
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('cancel_during_drain', [False, True])
+    async def test_cancelled_request_does_not_mask_a_later_host_failure(
+        self, monkeypatch, tmp_path, cancel_during_drain,
+    ):
+        release = tmp_path / 'exit'
+        cli = _mock_cli_bin({
+            'handshake': 'ok',
+            'responses': [{'release_file': str(release), 'crash': True}],
+        })
+        transport = AsyncHostTransport(cli)
+        request_sent = asyncio.Event()
+        try:
+            await transport.connect()
+            process = transport._process
+            reader = transport._reader_task
+            assert process is not None and process.stdin is not None and reader is not None
+            drain = process.stdin.drain
+
+            async def observe_request():
+                await drain()
+                request_sent.set()
+                if cancel_during_drain:
+                    await asyncio.Future()
+
+            monkeypatch.setattr(process.stdin, 'drain', observe_request)
+            request = asyncio.create_task(transport.invoke(_TEST_OP, {'query': 'cancelled'}))
+            await asyncio.wait_for(request_sent.wait(), timeout=5)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            release.touch()
+            await asyncio.wait_for(asyncio.shield(reader), timeout=5)
+            with pytest.raises(SuperDocError) as shutdown:
+                await transport.dispose()
+            assert shutdown.value.code == HOST_SHUTDOWN_FAILED
+            assert shutdown.value.details['returncode'] == 1
+        finally:
+            await transport.dispose()
+            _cleanup_wrapper(cli)
+
 
 class TestAsyncDispose:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(('cancellations', 'exit_code'), [(0, 17), (1, 0), (1, 17), (2, 17)])
+    async def test_dispose_waits_for_one_host_exit(self, monkeypatch, cancellations, exit_code):
+        cli = _mock_cli_bin({
+            'handshake': 'ok',
+            'shutdown_delay_ms': 150,
+            'shutdown_exit_code': exit_code,
+        })
+        transport = AsyncHostTransport(cli)
+        process_wait_started = asyncio.Event()
+        try:
+            await transport.connect()
+            process = transport._process
+            assert process is not None
+            wait_for_exit = process.wait
+
+            async def observe_process_wait():
+                process_wait_started.set()
+                return await wait_for_exit()
+
+            monkeypatch.setattr(process, 'wait', observe_process_wait)
+            first = asyncio.create_task(transport.dispose())
+            await asyncio.wait_for(process_wait_started.wait(), timeout=5)
+            if cancellations:
+                for _ in range(cancellations):
+                    first.cancel()
+                    await asyncio.sleep(0)
+                with pytest.raises(asyncio.CancelledError) as cancelled:
+                    await first
+                if exit_code:
+                    shutdown = cancelled.value.__cause__
+                    assert isinstance(shutdown, SuperDocError)
+                    assert shutdown.code == HOST_SHUTDOWN_FAILED
+                    assert shutdown.details['returncode'] == exit_code
+            else:
+                outcomes = await asyncio.gather(first, transport.dispose(), return_exceptions=True)
+                for outcome in outcomes:
+                    assert isinstance(outcome, SuperDocError)
+                    assert outcome.code == HOST_SHUTDOWN_FAILED
+                    assert outcome.details['returncode'] == exit_code
+            assert process.returncode == exit_code
+            assert transport.state == 'DISCONNECTED'
+        finally:
+            await transport.dispose()
+            _cleanup_wrapper(cli)
+
     @pytest.mark.asyncio
     async def test_graceful_dispose(self):
         cli = _mock_cli_bin({'handshake': 'ok'})

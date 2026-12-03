@@ -81,18 +81,18 @@ def sync_detailed(
 ) -> Response[AgentOpenLink | Error]:
     """A one-click, single-use link that opens the agent app signed in.
 
-     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod
-    (docs/1047 §12): only the OWNER of the agent's organisation gets through (`agents.login.reveal`; not
-    `dev`, not any read role, not an owner of another organisation), and everyone else gets 401/403 from
-    the check. This call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is
-    signed, bound to this agent, its organisation, the caller and the agent's host, valid for
-    `expires_in` seconds and redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-
-    only session cookie on the agent's host and redirects to the app, already signed in: OpenClaw runs
-    in trusted-proxy mode with device auto-approval (no token, no pairing step) and Hermes receives its
-    basic-auth credentials from the check. The session is re-checked on every request, so a removed
-    owner or a paused agent loses access within seconds. Session users only (an API key gets 404).
-    Refused with `409 LOGIN_PAUSED` while the agent is paused and `402 LOGIN_UNPAID` while its plan is
-    not in good standing. A POST, `no-store`.
+     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod: only
+    the OWNER of the agent's organisation gets through (`agents.login.reveal`; not `dev`, not any read
+    role, not an owner of another organisation), and everyone else gets 401/403 from the check. This
+    call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is signed, bound to
+    this agent, its organisation, the caller and the agent's host, valid for `expires_in` seconds and
+    redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-only session cookie on the
+    agent's host and redirects to the app, already signed in: OpenClaw runs in trusted-proxy mode with
+    device auto-approval (no token, no pairing step) and Hermes receives its basic-auth credentials from
+    the check. The session is re-checked on every request, so a removed owner or a paused agent loses
+    access within seconds. Session users only (an API key gets 404). Refused with `409 LOGIN_PAUSED`
+    while the agent is paused and `402 LOGIN_UNPAID` while its plan is not in good standing. A POST,
+    `no-store`.
 
     Args:
         agent_id (UUID):
@@ -123,18 +123,18 @@ def sync(
 ) -> AgentOpenLink | Error | None:
     """A one-click, single-use link that opens the agent app signed in.
 
-     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod
-    (docs/1047 §12): only the OWNER of the agent's organisation gets through (`agents.login.reveal`; not
-    `dev`, not any read role, not an owner of another organisation), and everyone else gets 401/403 from
-    the check. This call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is
-    signed, bound to this agent, its organisation, the caller and the agent's host, valid for
-    `expires_in` seconds and redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-
-    only session cookie on the agent's host and redirects to the app, already signed in: OpenClaw runs
-    in trusted-proxy mode with device auto-approval (no token, no pairing step) and Hermes receives its
-    basic-auth credentials from the check. The session is re-checked on every request, so a removed
-    owner or a paused agent loses access within seconds. Session users only (an API key gets 404).
-    Refused with `409 LOGIN_PAUSED` while the agent is paused and `402 LOGIN_UNPAID` while its plan is
-    not in good standing. A POST, `no-store`.
+     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod: only
+    the OWNER of the agent's organisation gets through (`agents.login.reveal`; not `dev`, not any read
+    role, not an owner of another organisation), and everyone else gets 401/403 from the check. This
+    call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is signed, bound to
+    this agent, its organisation, the caller and the agent's host, valid for `expires_in` seconds and
+    redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-only session cookie on the
+    agent's host and redirects to the app, already signed in: OpenClaw runs in trusted-proxy mode with
+    device auto-approval (no token, no pairing step) and Hermes receives its basic-auth credentials from
+    the check. The session is re-checked on every request, so a removed owner or a paused agent loses
+    access within seconds. Session users only (an API key gets 404). Refused with `409 LOGIN_PAUSED`
+    while the agent is paused and `402 LOGIN_UNPAID` while its plan is not in good standing. A POST,
+    `no-store`.
 
     Args:
         agent_id (UUID):
@@ -160,18 +160,18 @@ async def asyncio_detailed(
 ) -> Response[AgentOpenLink | Error]:
     """A one-click, single-use link that opens the agent app signed in.
 
-     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod
-    (docs/1047 §12): only the OWNER of the agent's organisation gets through (`agents.login.reveal`; not
-    `dev`, not any read role, not an owner of another organisation), and everyone else gets 401/403 from
-    the check. This call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is
-    signed, bound to this agent, its organisation, the caller and the agent's host, valid for
-    `expires_in` seconds and redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-
-    only session cookie on the agent's host and redirects to the app, already signed in: OpenClaw runs
-    in trusted-proxy mode with device auto-approval (no token, no pairing step) and Hermes receives its
-    basic-auth credentials from the check. The session is re-checked on every request, so a removed
-    owner or a paused agent loses access within seconds. Session users only (an API key gets 404).
-    Refused with `409 LOGIN_PAUSED` while the agent is paused and `402 LOGIN_UNPAID` while its plan is
-    not in good standing. A POST, `no-store`.
+     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod: only
+    the OWNER of the agent's organisation gets through (`agents.login.reveal`; not `dev`, not any read
+    role, not an owner of another organisation), and everyone else gets 401/403 from the check. This
+    call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is signed, bound to
+    this agent, its organisation, the caller and the agent's host, valid for `expires_in` seconds and
+    redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-only session cookie on the
+    agent's host and redirects to the app, already signed in: OpenClaw runs in trusted-proxy mode with
+    device auto-approval (no token, no pairing step) and Hermes receives its basic-auth credentials from
+    the check. The session is re-checked on every request, so a removed owner or a paused agent loses
+    access within seconds. Session users only (an API key gets 404). Refused with `409 LOGIN_PAUSED`
+    while the agent is paused and `402 LOGIN_UNPAID` while its plan is not in good standing. A POST,
+    `no-store`.
 
     Args:
         agent_id (UUID):
@@ -200,18 +200,18 @@ async def asyncio(
 ) -> AgentOpenLink | Error | None:
     """A one-click, single-use link that opens the agent app signed in.
 
-     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod
-    (docs/1047 §12): only the OWNER of the agent's organisation gets through (`agents.login.reveal`; not
-    `dev`, not any read role, not an owner of another organisation), and everyone else gets 401/403 from
-    the check. This call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is
-    signed, bound to this agent, its organisation, the caller and the agent's host, valid for
-    `expires_in` seconds and redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-
-    only session cookie on the agent's host and redirects to the app, already signed in: OpenClaw runs
-    in trusted-proxy mode with device auto-approval (no token, no pairing step) and Hermes receives its
-    basic-auth credentials from the check. The session is re-checked on every request, so a removed
-    owner or a paused agent loses access within seconds. Session users only (an API key gets 404).
-    Refused with `409 LOGIN_PAUSED` while the agent is paused and `402 LOGIN_UNPAID` while its plan is
-    not in good standing. A POST, `no-store`.
+     Every `*.zinnagents.com` request passes our sign-in check before it can reach the agent's pod: only
+    the OWNER of the agent's organisation gets through (`agents.login.reveal`; not `dev`, not any read
+    role, not an owner of another organisation), and everyone else gets 401/403 from the check. This
+    call returns `url` — `https://<agent>/_zinn/open?t=<ticket>` — where the ticket is signed, bound to
+    this agent, its organisation, the caller and the agent's host, valid for `expires_in` seconds and
+    redeemable ONCE. Redeeming it audit-logs `agent.edge_login`, sets a host-only session cookie on the
+    agent's host and redirects to the app, already signed in: OpenClaw runs in trusted-proxy mode with
+    device auto-approval (no token, no pairing step) and Hermes receives its basic-auth credentials from
+    the check. The session is re-checked on every request, so a removed owner or a paused agent loses
+    access within seconds. Session users only (an API key gets 404). Refused with `409 LOGIN_PAUSED`
+    while the agent is paused and `402 LOGIN_UNPAID` while its plan is not in good standing. A POST,
+    `no-store`.
 
     Args:
         agent_id (UUID):

@@ -18,7 +18,7 @@ T = TypeVar("T", bound="SettleAdsBudgetDecisionResponse200")
 class SettleAdsBudgetDecisionResponse200:
     """
     Attributes:
-        data (AdsBudgetDecision): The customer's own budget for one campaign (za-84, docs/1006 §84).
+        data (AdsBudgetDecision): The customer's own budget for one campaign.
         change (AdsChange | None):
     """
 

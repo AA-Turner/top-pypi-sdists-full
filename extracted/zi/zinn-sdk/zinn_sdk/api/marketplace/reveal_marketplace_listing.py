@@ -73,9 +73,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceReveal]:
     """The identifying value behind the mask (authenticated).
 
-     docs/83 §3. The masking rule is "not signed in", and a crawler is never signed in — so this is a
-    SEPARATE authenticated endpoint rather than a richer variant of the public page. A user-agent branch
-    would be cloaking, and the penalty lands on the whole storefront.
+     The masking rule is "not signed in", and a crawler is never signed in — so this is a SEPARATE
+    authenticated endpoint rather than a richer variant of the public page. A user-agent branch would be
+    cloaking, and the penalty lands on the whole storefront.
 
     ⚠️ Today the gate is "signed in". M4 tightens it to "has bought" when orders exist; that is the
     honest state rather than the final one.
@@ -109,9 +109,9 @@ def sync(
 ) -> Error | MarketplaceReveal | None:
     """The identifying value behind the mask (authenticated).
 
-     docs/83 §3. The masking rule is "not signed in", and a crawler is never signed in — so this is a
-    SEPARATE authenticated endpoint rather than a richer variant of the public page. A user-agent branch
-    would be cloaking, and the penalty lands on the whole storefront.
+     The masking rule is "not signed in", and a crawler is never signed in — so this is a SEPARATE
+    authenticated endpoint rather than a richer variant of the public page. A user-agent branch would be
+    cloaking, and the penalty lands on the whole storefront.
 
     ⚠️ Today the gate is "signed in". M4 tightens it to "has bought" when orders exist; that is the
     honest state rather than the final one.
@@ -140,9 +140,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceReveal]:
     """The identifying value behind the mask (authenticated).
 
-     docs/83 §3. The masking rule is "not signed in", and a crawler is never signed in — so this is a
-    SEPARATE authenticated endpoint rather than a richer variant of the public page. A user-agent branch
-    would be cloaking, and the penalty lands on the whole storefront.
+     The masking rule is "not signed in", and a crawler is never signed in — so this is a SEPARATE
+    authenticated endpoint rather than a richer variant of the public page. A user-agent branch would be
+    cloaking, and the penalty lands on the whole storefront.
 
     ⚠️ Today the gate is "signed in". M4 tightens it to "has bought" when orders exist; that is the
     honest state rather than the final one.
@@ -174,9 +174,9 @@ async def asyncio(
 ) -> Error | MarketplaceReveal | None:
     """The identifying value behind the mask (authenticated).
 
-     docs/83 §3. The masking rule is "not signed in", and a crawler is never signed in — so this is a
-    SEPARATE authenticated endpoint rather than a richer variant of the public page. A user-agent branch
-    would be cloaking, and the penalty lands on the whole storefront.
+     The masking rule is "not signed in", and a crawler is never signed in — so this is a SEPARATE
+    authenticated endpoint rather than a richer variant of the public page. A user-agent branch would be
+    cloaking, and the penalty lands on the whole storefront.
 
     ⚠️ Today the gate is "signed in". M4 tightens it to "has bought" when orders exist; that is the
     honest state rather than the final one.

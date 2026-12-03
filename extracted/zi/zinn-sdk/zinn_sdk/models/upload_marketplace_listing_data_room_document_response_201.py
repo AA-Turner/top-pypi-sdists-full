@@ -17,9 +17,8 @@ T = TypeVar("T", bound="UploadMarketplaceListingDataRoomDocumentResponse201")
 class UploadMarketplaceListingDataRoomDocumentResponse201:
     """
     Attributes:
-        document (MarketplaceDataRoomDocument): s1014 L69 (docs/1068 §7) — one data-room document. `title` is the
-            seller's words (Class B), `filename` Class A. `state`, `review_reason` and `reviewed_at` are shown to the seller
-            and staff only.
+        document (MarketplaceDataRoomDocument): one data-room document. `title` is the seller's words (Class B),
+            `filename` Class A. `state`, `review_reason` and `reviewed_at` are shown to the seller and staff only.
     """
 
     document: MarketplaceDataRoomDocument

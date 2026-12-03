@@ -166,6 +166,8 @@ class EpisodeRecord(BaseModel):
         return cls(session_id=sid, agent=str(meta.get("agent") or ""), template_id=meta.get("template_id") or None,
                    lineage_key=meta.get("lineage_key") or None, tenant_id=meta.get("tenant_id") or None,
                    namespace=meta.get("namespace") or None, target=meta.get("target_pod") or None,
+                   # the workload behind the pod, so a legacy episode links to its component in the graph
+                   workload=re.sub(r"-[a-z0-9]{8,10}-[a-z0-9]{5}$", "", str(meta.get("target_pod") or "")) or None,
                    success_score=score, outcome="resolved" if score >= 0.7 else "unresolved", finding=finding,
                    steps=steps, summary=_line(text, 2000), at=str(meta.get("ingested_at") or ""), legacy=True)
 

@@ -93,7 +93,7 @@ def sync_detailed(
     conversions and value, why money does not move to or from one (`reason`: `otherCurrency`, `held`,
     `unreadable`, `noReturn`), and the proposal (the new monthly ceiling per network, never past the one
     ceiling; `blocked: noReturnYet` until at least one network has a measured return). Measured once a
-    day by a Temporal workflow (docs/1006 §67).
+    day by a Temporal workflow.
 
     Args:
         org_id (UUID | Unset):
@@ -128,7 +128,7 @@ def sync(
     conversions and value, why money does not move to or from one (`reason`: `otherCurrency`, `held`,
     `unreadable`, `noReturn`), and the proposal (the new monthly ceiling per network, never past the one
     ceiling; `blocked: noReturnYet` until at least one network has a measured return). Measured once a
-    day by a Temporal workflow (docs/1006 §67).
+    day by a Temporal workflow.
 
     Args:
         org_id (UUID | Unset):
@@ -158,7 +158,7 @@ async def asyncio_detailed(
     conversions and value, why money does not move to or from one (`reason`: `otherCurrency`, `held`,
     `unreadable`, `noReturn`), and the proposal (the new monthly ceiling per network, never past the one
     ceiling; `blocked: noReturnYet` until at least one network has a measured return). Measured once a
-    day by a Temporal workflow (docs/1006 §67).
+    day by a Temporal workflow.
 
     Args:
         org_id (UUID | Unset):
@@ -191,7 +191,7 @@ async def asyncio(
     conversions and value, why money does not move to or from one (`reason`: `otherCurrency`, `held`,
     `unreadable`, `noReturn`), and the proposal (the new monthly ceiling per network, never past the one
     ceiling; `blocked: noReturnYet` until at least one network has a measured return). Measured once a
-    day by a Temporal workflow (docs/1006 §67).
+    day by a Temporal workflow.
 
     Args:
         org_id (UUID | Unset):

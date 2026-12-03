@@ -22,8 +22,7 @@ class SiteCdnSecurity:
     """How hard the edge is on suspicious traffic, and how it treats AI crawlers.
 
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         supported (bool): Whether the CDN serving this site can express these settings at all. `false` for a provider
             with no equivalent vocabulary; the other fields then carry defaults and a client should render the controls
             disabled rather than hiding the screen. Example: True.

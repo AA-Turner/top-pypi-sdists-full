@@ -11,6 +11,46 @@ from attn_gym.sparse.indexer import lightning_indexer
 from attn_gym.testing import indexer
 
 
+def test_paged_oracle_requires_strict_winners_among_cutoff_ties():
+    args = indexer.make_paged_indexer_test_inputs(
+        (1,), (3,), heads=1, head_dim=1, page_size=3, compress_ratio=1, device="cpu"
+    )
+    q, k, w = args[:3]
+    q.fill_(1)
+    w.fill_(1)
+    k[:, :, 0] = k.new_tensor([10, 0, 0])
+    for tied_id in (1, 2):
+        ids = torch.tensor([[tied_id, 0]], dtype=torch.int32)
+        indexer.assert_paged_indexer_selection(args, ids, topk=2, ratio=1)
+    with pytest.raises(AssertionError, match="selection regret"):
+        indexer.assert_paged_indexer_selection(
+            args, torch.tensor([[1, 2]], dtype=torch.int32), topk=2, ratio=1
+        )
+
+
+def test_mxfp8_selection_accepts_only_ties_from_dot_underflow():
+    # Put the nonzero dot at eager topk's tie winner, so eager's FP64 regret is zero.
+    winner = int(torch.zeros(1, 2, 2).topk(1).indices[0, 0, 0])
+    q, k = torch.zeros(1, 2, 32, 128), torch.zeros(1, 2, 128)
+    q[:, :, 0, 0] = k[:, winner, 0] = 2.0**-9
+    q, k = q.to(torch.float8_e4m3fn), k.to(torch.float8_e4m3fn)
+    weights = torch.zeros(1, 2, 32)
+    weights[:, :, 0] = 2.0**120
+    ks = torch.full((1, 2, 4), 2.0**-66).to(torch.float8_e8m0fnu)
+
+    def check(selected: int, q_scale_exponent: int) -> None:
+        qs = torch.full((1, 2, 32, 4), 2.0**q_scale_exponent).to(ks.dtype)
+        ids = torch.full((1, 2, 1), selected, dtype=torch.int32)
+        indexer.assert_indexer_selection(ids, q, k, weights, 1, False, q_scale=qs, k_scale=ks)
+
+    # The 2^-150 dot rounds to zero before weighting. FP64 instead scores it 2^-36.
+    for selected in (winner, 1 - winner):
+        check(selected, -66)
+    # Doubling the scale leaves a representable 2^-149 dot: the keys no longer tie.
+    with pytest.raises(AssertionError, match="selection regret"):
+        check(1 - winner, -65)
+
+
 def unchunked_errors(
     actual: torch.Tensor,
     q: torch.Tensor,
@@ -20,7 +60,7 @@ def unchunked_errors(
     causal: bool,
     compress_ratio: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    batch, tokens, heads, dim = q.shape
+    _, tokens, heads, dim = q.shape
     q64, k64, w64 = q.double(), k.double(), weights.double()
     dots = q64.permute(0, 2, 1, 3) @ k64.transpose(-1, -2).unsqueeze(1)
     scores = (dots.relu() * w64.transpose(1, 2).unsqueeze(-1)).sum(1)
@@ -29,24 +69,20 @@ def unchunked_errors(
     magnitude = (absolute_dots * w64.abs().transpose(1, 2).unsqueeze(-1)).sum(1)
     magnitude /= math.sqrt(heads * dim)
     visible = (torch.arange(tokens, device=q.device).view(1, tokens, 1) + 1) // compress_ratio
-    counts = visible.clamp_max(topk) if causal else torch.full_like(visible, topk)
     if causal:
         future = torch.arange(k.shape[1], device=q.device).view(1, 1, -1) >= visible
         scores.masked_fill_(future, -torch.inf)
         magnitude.masked_fill_(future, 0)
-    boundary = scores.sort(-1, descending=True).values.gather(
-        -1, (counts - 1).clamp_min(0).expand(batch, -1, -1)
-    )
+    best = scores.sort(-1, descending=True).values[..., :topk]
     eager = lightning_indexer(
         q, k, weights, topk, causal=causal, compress_ratio=compress_ratio, impl="reference"
     )
-    actual_scores = scores.gather(-1, actual.long().clamp_min(0))
-    eager_scores = scores.gather(-1, eager.long().clamp_min(0))
-    return (
-        (boundary - actual_scores).clamp_min(0).masked_fill(actual < 0, 0),
-        (boundary - eager_scores).clamp_min(0).masked_fill(eager < 0, 0),
-        magnitude.amax(-1, keepdim=True),
-    )
+
+    def sorted_gaps(ids: torch.Tensor) -> torch.Tensor:
+        chosen = scores.gather(-1, ids.long().clamp_min(0)).masked_fill(ids < 0, -torch.inf)
+        return (best - chosen.sort(descending=True).values).masked_fill(best == -torch.inf, 0)
+
+    return sorted_gaps(actual), sorted_gaps(eager), magnitude.amax(-1, keepdim=True)
 
 
 DEVICES = [

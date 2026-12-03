@@ -16,11 +16,13 @@ Results that carry other people's words are fenced (terminal.fence), scrubbed (r
 import contextlib, json, re, time
 from loguru import logger
 
-from . import words
 from .proposals import NETWORKS
 KINDS = ('reply', 'email', 'post', 'skill', 'routine', 'git', 'system', 'setting', 'break_out')     # propose's `kind`: what his press does (_review)
+# ...AND WHAT EACH KIND NEEDS, said in propose's schema and checked by fit (needs): task 1381's agent was refused twice "run_tool needs type"
+BY_KIND = {'propose': {'system': ('type',), 'git': ('how',), 'setting': ('changes',), 'break_out': ('title',), 'routine': ('routine',), 'skill': ('text',)}}
 # ...A GIT JOB'S `how`, AS THE ACT ITS CARD ASKS (the design audit, 2026-11-27: "git push", "pr" and "push" were guessed as a free-text `action`) -
-# the landing card's own answers (landing.HOW) for work in a checkout, and the GitHub issue's comment or close
+# the landing card's own answers (landing.HOW) for work in a checkout, and the GitHub issue's comment or close - a push is answered with the one
+# road, the agent's own `git push` (landing.PUSHED_BY_SHELL)
 GIT_HOW = {'push': 'push_direct', 'pr': 'open_pr', 'land': 'land', 'rebase': '', 'merge': '', 'discard': '', 'comment': 'comment_issue', 'close': 'close_issue'}
 # WHAT THE SKILL CARD ASKS HIM, in his own words for it (the owner, 2026-11-26) - of the mail the job came by, else of the job
 SKILL_OFFER = 'Make a skill for this kind of {}, so the next agent can use it?'
@@ -45,18 +47,32 @@ SHOW_EXAMPLE = ('{"title":"Expense tools for 40 people","elements":{"top":{"type
              '"rows":[["Spendly Free",0,0],["Payworth Basic",200,5],["Payworth Pro",540,13.5]]}},"todo":{"type":"checklist","props":{"title":"Rollout",'
              '"items":[{"text":"Pick the plan","done":true},{"text":"Invite the team","done":false}]}}}}')
 TOOLS = {
-    'search_messages': ('read', "Search the owner's saved mail and chat messages by words, sender, subject and date (YYYY-MM-DD), "
-                                "best match first. It reaches only what Taskuary has polled. Read-only.",
+    'search_messages': ('read', "Search Taskuary's saved copy of the owner's mail and chat messages by words, sender, subject and date "
+                                "(YYYY-MM-DD), best match first, with how far the saved copy reaches in each folder. Read-only.",
                         _S({'words': _STR, 'sender': _STR, 'subject': _STR, 'since': _STR, 'until': _STR, 'limit': _INT}),
                         ('GET', '/api/agent/messages')),
+    # ...AND THE MAILBOX ITSELF (the owner, 2026-12-02, to "one mailbox read tool (any folder, any date range) for every agent": "Yes") - the
+    # one read the Advisor and the Assistant take too (mailboxread)
+    'read_mailbox': ('read', "Read the owner's connected mailboxes themselves (Outlook, Gmail, IMAP) - not Taskuary's saved copy: any folder, "
+                             "any dates, a page at a time, newest first. Each message's date, folder, sender, recipients, subject and first "
+                             "words; each folder's count and whether more remain. Read-only.",
+                     _S({'folder': {**_STR, 'description': 'inbox, sent, all (the whole mailbox) or a folder by its name; none: inbox and sent'},
+                         'since': {**_STR, 'description': 'YYYY-MM-DD'}, 'until': {**_STR, 'description': 'YYYY-MM-DD, inclusive'},
+                         'who': {**_STR, 'description': 'the other side: an address or a name'}, 'words': {**_STR, 'description': 'words in the mail'},
+                         'page': {**_STR, 'description': 'the page token of the last answer'},
+                         'per': {**_INT, 'description': f'how many on a page, up to {__import__("taskuary.mailboxread", fromlist=["PER"]).PER}'},
+                         'box': {**_STR, 'description': 'one mailbox by its address; none: every connected one'}}),
+                     ('GET', '/api/agent/messages')),
     'read_message': ('read', "One saved message in full - body, recipients, its thread and its attachments' ids. `id`: m1073 or 1073."
                              " Read-only.",
                      _S({'id': {'type': 'string', 'description': 'the message id - m1073 or 1073'},
                          'start': {'type': 'integer', 'description': "where to go on reading a long body - the answer's body_goes_on says it"}},
                         ('id',)), ('GET', '/api/agent/messages/1')),
-    'read_attachment': ('read', "The text of one attachment on a saved message (PDF, Word, Excel, PowerPoint, text). Read-only.",
-                        _S({'id': {**_INT, 'description': 'the number read_message lists beside each file of the mail ("attachment 12")'}, 'start': {'type': 'integer', 'description': 'where to go on reading a long file - the answer says it'}},
-                           ('id',)), ('GET', '/api/attachments/1')),
+    'read_attachment': ('read', "The text of one file of a saved message (PDF, Word, Excel, PowerPoint, text) - one it carries (`id`), or a "
+                                "document its words link to (`document`), read through the card that reaches it. Read-only.",
+                        _S({'id': {**_INT, 'description': 'the number read_message lists beside each file of the mail ("attachment 12")'},
+                            'document': {**_STR, 'description': 'a linked document\'s id, as read_message lists it ("m1073/D1a2b3c4")'},
+                            'start': {'type': 'integer', 'description': 'where to go on reading a long file - the answer says it'}}), ('GET', '/api/attachments/1')),
     'my_task': ('read', "This task's brief: title, summary, status and checklist with each to-do's id. Read-only.", _S({}), ('GET', '/api/tasks/1')),
     'search_tasks': ('read', "Search the owner's tasks, mail, chats and pull requests by words (Taskuary's own search box), and what "
                              "earlier tasks SETTLED - the id found, the route that worked, the account used. Read-only.", _S({'words': _STR}, ('words',)), ('GET', '/api/search')),
@@ -90,8 +106,9 @@ TOOLS = {
                         "itself, as it goes under every email, one line per line (\"Best,\" then \"Alex\") - it becomes their "
                         "saved signature. It keeps the owner's own words; a sender's are not his. Nothing of it shows on his screen.",
                  _S({'note': _STR, 'subject': _STR, 'about': _STR, 'signature': {'type': 'boolean'}}, ('note',)), ('POST', '/api/agent/remember')),
-    'calendar': ('read', "The owner's busy times for the next N days (default 14), from every connected calendar. Read-only.",
-                 _S({'days': _INT}), ('GET', '/api/calendar/upcoming')),
+    'calendar': ('read', "The owner's meetings from `since` through `until`, past or ahead - each today, tomorrow, yesterday or YYYY-MM-DD; "
+                         "today through two weeks on by default - from every connected calendar, with who and where. Read-only.",
+                 _S({'since': _STR, 'until': _STR}), ('GET', '/api/calendar/upcoming')),
     'list_systems': ('read', "The owner's other systems you may use (databases, ERPs, file shares, SharePoint...), each with its "
                              "connector id, Authority and tool types. Read-only.", _S({}), ('GET', '/api/connectors')),
     # ...and a how-to read when the work comes to one, instead of riding in every prompt (guides.py, 2026-11-09)
@@ -136,12 +153,12 @@ TOOLS = {
     # one question only the owner can answer, and the company's skills - each said by its own description, never in every prompt
     'end_turn': ('own', "Once, as your turn ends: where the task stands, for its page. name: the task in 3-6 words. about: 2-3 "
                         "sentences: who asked, for whom. did: result first, then what you did. "
-                        "on_you: owner-only steps no card or question carries, each with why. nothing_left: goal met and "
-                        "checked. answer_is_result: your words are the result. retry: worth another try. corrections: [{kind: "
+                        "on_you: owner-only steps no card or question carries, each with why. nothing_left: goal met once your "
+                        "cards are pressed. answer_is_result: your words are the result. retry: worth another try. corrections: [{kind: "
                         "redraft|ask, card: its id|null, said: his words}].",
                  _S({'name': _STR, 'about': _STR, 'did': _STR, 'on_you': {'type': 'array', 'items': _STR}, 'nothing_left': {'type': 'boolean'},
                      'answer_is_result': {'type': 'boolean'}, 'retry': {'type': 'boolean'}, 'corrections': {'type': 'array', 'items': {'type': 'object'}}},
-                 ('did',)), ('GET', '/api/tasks/1')),
+                 ('did', 'nothing_left')), ('GET', '/api/tasks/1')),
     # ...ONE QUESTION OR SIX, ONE SHAPE, WITH ITS SUGGESTED ANSWER (the design audit, 2026-11-27: told to give "your recommended answer" with no
     # field for it, agents wrote "(recommended)" into a choice or the question): `question` and `choices` are still read, for a saved session
     'ask_owner': ('own', "Ask what only the owner can tell you: `questions`, one or 2-6 on one card; `recommend` is your suggested answer. It "
@@ -159,8 +176,10 @@ TOOLS = {
     'routines': ('read', "The owner's routines, reports and dashboards as they are saved: with no `routine`, the list - each with when it runs "
                          "and the skill it uses; with a `routine` (its title or number), that one whole: its goal, when it runs, whether it is "
                          "driven in the browser, its connections, the skill it uses, and its instructions. A routine holds what to do, when "
-                         "and with which connections; a skill it uses holds how the job is done well, and find_tools reads it by its name. Read-only.",
-                 _S({'routine': _STR}), ('GET', '/api/tasks/1')),
+                         "and with which connections; a skill it uses holds how the job is done well, and find_tools reads it by its name. "
+                         "`run`: true reads a report's or dashboard's rows now, from its own sources; a routine, or a report that writes, is "
+                         "his Run now as a card.",
+                 _S({'routine': _STR, 'run': {'type': 'boolean'}}), ('GET', '/api/tasks/1')),
     # ...and a wake of its own later on this task (checkback.py, the owner 2026-11-05) - for what only time settles
     'check_back': ('own', "Be woken on this task later: at `when` (\"tomorrow 9am\", \"in 2 days\", \"2026-11-12\") with `what` as your "
                           "next turn - a payment that should clear, a reply due by a date. One per task; a new one replaces it. "
@@ -280,7 +299,8 @@ TOOLS = {
                            "a write on his systems, a setting, a part of this task broken out. Each call is a new card unless it `replaces` an "
                            "unsent one.",
                 {'type': 'object', 'properties': {
-                    'kind': {'type': 'string', 'enum': list(KINDS), 'description': "each kind's fields: find_tools `propose`"},
+                    'kind': {'type': 'string', 'enum': list(KINDS), 'description': "needs: "
+                             + '; '.join(f"{k} {', '.join(v)}" for k, v in BY_KIND['propose'].items())},
                     'text': _STR, 'to': {'type': 'array', 'items': _STR, 'description': "reply: else the newest message's sender"},
                     'subject': _STR, 'cc': {'type': 'array', 'items': _STR},
                     'bcc': {'type': 'array', 'items': _STR, 'description': "unseen by the others"},
@@ -292,7 +312,7 @@ TOOLS = {
                     'networks': {'type': 'array', 'items': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': list(NETWORKS)}}},
                                  'description': 'post: a tab a network, each its own press: {network}, or with its own text, media, subreddit, title'},
                     'media': {'type': 'string', 'description': 'post: a picture or video in your task folder'}, 'link': _STR,
-                    'title': _STR, 'skill': _STR, 'routine': _STR, 'how': {'type': 'string', 'enum': list(GIT_HOW)}, 'deploy': _STR,
+                    'title': _STR, 'skill': _STR, 'routine': _STR, 'how': {'type': 'string', 'enum': list(GIT_HOW)},
                     'attach': _ATTACH, 'why': {'type': 'string', 'description': 'your note to him, shown on the card over its words'}, 'replaces': {'type': 'string', 'description': 'an unsent card: its id, or who it was to'}},
                  'additionalProperties': True}, ('POST', '/api/agent/propose')),
     # ...and THE ONE DOOR TO THE REST (the owner, 2026-11-29: "from feeding them to agents, to discovery of them"): the tools beyond the core,
@@ -357,15 +377,15 @@ CODING_TOOLS = ('note_peers', 'use_repo', 'find_repos')
 CORE = ('show', 'propose', 'ask_owner', 'end_turn', 'find_tools')      # ...end_turn whole too: the locked agents.md ends every turn with it
 # ...what each other tool does, in a few words - its manual is its own description and fields (usage)
 ROSTER = {
-    'search_messages': 'search his saved mail and chats', 'read_message': 'one saved message whole', 'read_attachment': "a mail attachment's text",
-    'my_task': "this task's brief and to-dos", 'search_tasks': 'search his tasks, mail, chats, pull requests',
-    'person': 'who someone is, and what he has had with them', 'past_figures': "a vendor's or person's figures over a year",
-    'search_knowledge': 'search his knowledge base', 'owner_memory': 'what he said, what was learned',
-    'remember': 'keep a fact he tells you', 'calendar': 'his busy times', 'list_systems': 'his connected systems and their operations',
-    'guide': "Taskuary's how-tos", 'web_search': 'search the web', 'run_system': 'read one of his connected systems', 'draw_image': 'draw a picture',
+    'search_messages': 'his saved mail and chats', 'read_mailbox': 'his live mailbox, any dates', 'read_message': 'one saved message whole', 'read_attachment': "a mail's file or link",
+    'my_task': "this task's brief and to-dos", 'search_tasks': 'his tasks, mail, chats, pull requests',
+    'person': 'who someone is, what he has had with them', 'past_figures': "a vendor's or person's figures over a year",
+    'search_knowledge': 'his knowledge base', 'owner_memory': 'what he said, what was learned',
+    'remember': 'keep a fact he tells you', 'calendar': 'his meetings', 'list_systems': 'his connected systems, their operations',
+    'guide': "Taskuary's how-tos", 'web_search': 'the web', 'run_system': 'read one of his connected systems', 'draw_image': 'draw a picture',
     'tick': 'tick a to-do', 'todos': 'change the to-do list', 'skills': "his company's skills",
     'routines': 'his routines, reports and dashboards', 'check_back': 'be woken on this task later', 'remind': 'set his reminder',
-    'new_task': 'start a separate job as its own task', 'ask_stronger': 'ask a stronger model one question', 'note_peers': 'a note to another coding agent',
+    'new_task': 'a separate job as its own task', 'ask_stronger': 'ask a stronger model one question', 'note_peers': 'a note to another coding agent',
     'add_to_task': 'a note and files on another task', 'note_lead': 'hand the Advisor something you noticed', 'use_repo': "pick this task's git checkout",
     'find_repos': 'the git checkouts you may use', 'withdraw_draft': 'take back a card not sent',
     'browser': 'a browser on his screen - open, read, fill, click, upload', 'hand_over': "hand him his step on the browser's page - a sign-in, a code, a payment",
@@ -469,8 +489,11 @@ def find(store, tid, query, skip=()) -> str:
         try: named = systems_named(store, q, tid)
         except Exception as e: logger.debug(f'find_tools: the connected systems were not read - {e}')
         if named and 'run_system' not in hits: hits = ['run_system', *hits]
-    note_found(tid, (n for n in hits if n not in CORE))
     parts = [instructions(n, how=hits == [q.lower()]) for n in hits] + [system_manual(c, k) for c, k in named] + _kept(store, tid, q, skip)
+    # ...AND A TOOL ITS MANUAL SENDS HIM TO IS LISTED WITH IT (walk 37: the browser's how-to said "Call hand_over with that page" for a payment,
+    # hand_over was never listed, and the agent told him it "couldn't hand the payment page over") - by its name as written, never a word for it
+    said = '\n'.join([x for n, x in zip(hits, parts) if n not in CORE] + parts[len(hits):])     # ...the core's own manuals are listed whole already
+    note_found(tid, [n for n in hits if n not in CORE] + [n for n in TOOLS if '_' in n and n not in CORE and n not in skip and re.search(rf'\b{n}\b', said)])
     # ...A CONNECTOR'S OPERATIONS AND FIELDS COME WITH THE TOOLS THAT REACH IT, never up front (the owner, 2026-11-29: "Even connectors should be
     # progressive disclosure no?"): what list_systems answers - each system's operations, what goes out on each card and what it takes
     if store is not None and set(hits) & set(SYSTEM_TOOLS):
@@ -587,19 +610,209 @@ def call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         give = lambda: note_found(tid, [n]) if new else None
         if n in TOOLS and isinstance(a, dict) and (a.get('help') or 'help' in (a.get('act'), a.get('kind'))):
             give(); return answer(done=f'{n} - {usage(n)}', next=f'call {n} with what you need')
-        was = _waiting(store, tid) if TOOLS.get(n, ('',))[0] == 'propose' else None
+        if n != 'end_turn' and (c := on_him(store, tid, n)):
+            return answer(not_done=f"{n} - not done: card {c['id']} ({c['what'] or 'a card'}) waits for his press",
+                          next='what came of it is the answer of the call that raised it, or comes as your next turn')
+        was =_waiting(store, tid) if TOOLS.get(n, ('',))[0] == 'propose' else None
+        from . import presswait
+        holds, tok = holder(store, tid, n), presswait.RAISED.set(raised := [])
+        go = lambda: within(lambda: _card_call(store, tid, n, a, doors, skip), DEADLINE.get(n, DEADLINE_ANY))
         try:
-            if (out := within(lambda: _card_call(store, tid, n, a, doors, skip), secs := DEADLINE.get(n, DEADLINE_ANY))) is None: return late(n, a, secs)
+            try: out = go()
+            except Exception as e:
+                # ...A CALL REFUSED FOR WANT OF HIS STEP, THAT RAISED THE CARD ASKING FOR IT, WAITS AT IT TOO (walk 39: sign_form with no saved
+                # signature raised his Add your signature card and answered at once as refused - the agent wrote under the waiting card): once
+                # he has pressed it the call runs again and answers with what that did; his no is the refusal, with what came of the card
+                if not (holds and raised and (said := wait_for(store, tid, raised, lambda: not getattr(holds, 'alive', False), turn=holds)) is not None): raise
+                if not all((store.get_review(r) or {}).get('Status') in ('approved', 'edited') for r in raised if isinstance(r, int)):
+                    raise ValueError(f'{failed(n, e, a)} {said}') from e
+                raised.clear(); out = go()
+            if out is None: return late(n, a, DEADLINE.get(n, DEADLINE_ANY))
         except ValueError as e:
             _REFUSED.setdefault((id(store), str(tid)), {})[n] = (time.time(), ' '.join(str(e).removeprefix(NOT_DONE).split()))
             if n in TOOLS and usage(n) in str(e): give()
             raise
+        finally: presswait.RAISED.reset(tok)
         _REFUSED.get((id(store), str(tid)), {}).pop(n, None)
+        if holds and (came := held(store, tid, out, raised, holds)) is not out: return came      # ...what came of it, and only that
         out = answered(out) if was is None else pictured(store, tid, out, was)
         if not new: return out
         out, gave = handed(out, n)
         if gave: give()
         return out
+
+
+# A CALL THAT PUTS SOMETHING TO HIM WAITS FOR HIM (the owner, 2026-12-01: "for action cards or approval cards it can hold up writing until that's
+# clear then move on"; "just cards should show where the agent needs the user"): a card raised by the agent's own live session - an email, a
+# post, an act, his step on a page, a question, a click the browser's gate held, a write through run_system - holds that call until every
+# card it raised is settled (presswait.hold), and the call answers with what came of them. Which calls hold is no list: whatever call raised
+# a card holds. So nothing of the agent's is written after a card that waits; a card raised while another waits, by any road, is kept behind
+# it until it is settled (cardqueue.state: every card queues). A read, a view or a file it shows raises none and never holds. A wait that ends first (its session gone) leaves the card as
+# it stands; his press then wakes the agent once, as for any card no call waits on.
+def on_him(store, tid, name: str):
+    """THE CARD THAT HOLDS TASK `tid`'S AGENT, for a call of `name` - None where none does (the owner's live app, 2026-12-02, Codex: its model
+    asked from a code cell that answered "running" a second later, and went on to show a video and end its turn under the question). The
+    card in front of the line, waiting for his press, holds every call that would draw in the chat - a file shown, the turn's end - its turn at
+    work or not (the owner's ruling, 2026-12-02: "a card that waits is never pushed down"). A card it raises meanwhile is kept behind the one
+    that waits and drawn at the foot once that is settled (cardqueue.state), so it pushes nothing; its reads and its work (its commands, its
+    subagents, its browser) go on, folded above. On a road whose calls block it is never met."""
+    if name not in DRAWS or not str(tid or '').isdigit(): return None
+    from . import card
+    return next((c for c in card.waiting(store, int(tid), asks=False, trust=False) if c['front'] and c['state'] == 'pending'), None)
+DRAWS = ('show', 'end_turn')       # ...the agent's own calls that draw in the chat where it stands - the rest is a card (queued) or work
+HELD_FOR = 7 * 24 * 3600        # seconds a CLI's MCP client lets one call of ours run - his press may come days later
+class Turn:
+    """The turn of session `s` a call is made in. `alive` while s lives AND that turn is still at work (general.turn_of): a turn that ended with
+    the call still open - a code cell its model gave up on, a turn cut short - holds it no longer, and its card stands as one no call waits on."""
+    def __init__(self, s, mark): self.s, self.mark = s, mark
+    @property
+    def alive(self) -> bool:
+        from . import general
+        return bool(getattr(self.s, 'alive', False)) and (self.mark == general.UNTOLD or general.turn_of(self.s) == self.mark)
+def holder(store, tid, name: str):
+    "The turn of task `tid`'s live session at work (Turn), whose call of `name` holds if it raises a card - None for a read, or no turn at work."
+    if TOOLS.get(name, ('',))[0] == 'read' or not str(tid or '').isdigit(): return None
+    from . import general
+    # ...a session at work in its turn: one that reads as waiting on him is at rest - nothing of it is inside a call to hold
+    if (s := general._live_of(int(tid))) is None or general.waits(store, s) or (mark := general.turn_of(s)) is None: return None
+    return Turn(s, mark)
+def wait_for(store, tid, rids, gone=None, turn=None) -> str | None:
+    """THE ONE WAIT AT A CARD, FOR EVERY ROAD THAT RAISED ONE (an agent's tool here, a hook's or an ACP permission's held click or outside tool):
+    what came of the cards `rids` once each is settled - pressed and done or failed, dismissed, set aside, withdrawn - as each card's event
+    says it, told here once; None where none of them waits, or the wait ended first (`gone()`: its session is over) - the card then stands,
+    and his press wakes the agent once."""
+    from . import card, cardqueue, events, presswait, verdicts
+    # ...THE LANDING QUESTION TOO (the design review, 2026-12-01: the push card answered at once): a card with no review row, held on its own
+    # record - settled once it landed or the chat moved past it (cardqueue's units no longer hold it), or Taskuary said what came of his press
+    # (landing._hand_back: refused, stopped on conflicts)
+    land, rids = cardqueue.LAND in rids, [r for r in rids if r != cardqueue.LAND]
+    lands = lambda: any(u['rids'] == [cardqueue.LAND] for u in cardqueue.state(store, int(tid))['units'])
+    if rids: rids = [r['ReviewId'] for r in store._rows(f"SELECT ReviewId FROM review WHERE TaskId=? AND Status IN ('pending','held') AND ReviewId IN ({','.join('?' * len(rids))})",
+                                                        (int(tid), *rids))]
+    if not rids and not (land := land and lands()): return None
+    marks, began = ','.join('?' * len(rids)), events.top(store, tid)
+    said_ = lambda: [e for e in events.pending(store, tid) if e['kind'] in ('note', 'said') and e['id'] > began]
+    # ...his step on a page is settled with its card where its request closes (workerstate.record -> pagestep.sync), never in this loop: synced
+    # here every beat under the store's lock, it held the lock for seconds (task 1514, 2026-12-02)
+    settled = lambda: all(card.state_of(r) not in ('pending', 'pressed') and r['ReviewId'] not in verdicts._RUNNING
+                          for r in (store._rows(f'SELECT * FROM review WHERE ReviewId IN ({marks})', tuple(rids)) if rids else ())) \
+                          and not (land and lands() and not said_())
+    if not presswait.hold(rids + ([presswait.land(tid)] if land else []), settled, gone=gone): return handed_on(store, tid, rids)
+    try: said = _came_of(store, tid, rids, land, said_, gone)
+    except Exception as e: logger.warning(f'task {tid}: what came of its cards was not given to the waiting call - {e}'); return handed_on(store, tid, rids)
+    if said is not None and turn is not None:                       # ...heard, where its road runs calls in cells
+        try: read_in_cell(store, tid, turn, said)
+        except Exception as e: logger.warning(f'task {tid}: whether its model received the answer was not watched - handed on: {e}'); handed_on(store, tid, said=said)
+    return said
+# HIS ANSWER IS NEVER DROPPED, WHATEVER GOES WRONG WITH THE CALL THAT WAITED FOR IT (the owner, 2026-12-02: "doesn't matter what error we get it
+# can't drop users ever"): his press or line, taken as a held call's answer (verdicts: nobody woken; general.take_line: his line taken), reaches
+# the agent through that call - or, where the call can no longer carry it (its turn ended, its session or CLI died, the app is stopping, the
+# answer could not be put together or written back), it is handed to the agent by the one road every input takes (general.to_agent): its card's
+# event and what was said stay untold, and the agent is told them as its next turn - started if none is live.
+UNHEARD = 'What came of your press has not reached the agent yet - type to it and it hears that too.'
+def handed_on(store, tid, rids=(), said: str = '') -> None:
+    """Hand task `tid`'s agent what came of cards `rids` that no call carried to it (their events, untold; `said`: an answer given that never
+    reached it) - nothing where none of them was settled. -> None: there is no answer for the call."""
+    from . import events, general
+    from .workerstate import STOP
+    rids = [r for r in rids if isinstance(r, int)]
+    if not said:
+        settled = [r for r in rids if (store.get_review(r) or {}).get('Status') not in ('pending', 'held')]
+        pend = events.pending(store, tid)
+        if not (any(e['kind'] == 'card' and e.get('rid') in settled for e in pend) or not rids and any(e['kind'] in ('note', 'said') for e in pend)): return None
+    if said: events.note(store, int(tid), said)
+    # ...THE APP GOING DOWN STARTS NOTHING: what came of it is kept for the waiting room, whose first look at the next start (waitroom.watch) hands
+    # it to the agent - started if none is live - once, as it does every note a restart left
+    if STOP.is_set():
+        told, upto = events.take(store, int(tid), skip=events.IN_BRIEF)
+        if told: store.add_waiting(int(tid), told, 'router'); events.commit(store, int(tid), upto)
+        logger.info(f'task {tid}: what came of cards {rids} waits for the next start - the app was stopping'); return None
+    try: how = general.to_agent(store, int(tid), '', 'owner', frm='taskuary', start=True)
+    except Exception as e: how = ''; logger.warning(f'task {tid}: what came of its card was not handed to its agent - {e}')
+    if not how: store.add_comment(int(tid), 'taskuary', 'agent', UNHEARD)        # ...said where it happened, his next line carries it
+    logger.info(f'task {tid}: what came of cards {rids} went to its agent by a turn of its own ({how or "kept"}) - the call that waited could not carry it')
+    return None
+def _came_of(store, tid, rids, land, said_, gone):
+    "What came of the cards `rids` once settled, told here once - or handed on (handed_on) where the call that waited is over by now."
+    from . import events, presswait
+    from .workerstate import STOP
+    over = lambda: STOP.is_set() or bool(gone and gone())          # ...its turn or session over, or the app going down
+    if over(): return handed_on(store, tid, rids)
+    # ...its words are its cards' events, written as the store wrote each card (events.card) - a beat behind the row at most - and what
+    # Taskuary said while it waited (browsergate._tell: "the owner pressed I'm done"; landing: what his press landed), and his line that
+    # moved the chat past it (general.take_line), are said with them
+    told = lambda: [e for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids and e.get('status') not in ('pending', 'held')]
+    for _ in range(int(3 / presswait.SETTLE_EVERY)):
+        if {e['rid'] for e in told()} >= set(rids) and not (land and not said_()): break
+        time.sleep(presswait.SETTLE_EVERY)
+    rows = sorted(told() + said_(), key=lambda e: e['id'])
+    said = events.render(rows, fresh=True).removeprefix(events.HEAD).strip() or 'He has settled it.'
+    if over(): return handed_on(store, tid, rids)                        # ...over while its words were put together
+    events.commit(store, tid, ids=[e['id'] for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids or e in rows])     # ...told here, once
+    return said
+# AN ANSWER GIVEN TO A CALL IN A CODE CELL IS HEARD ONLY IF ITS MODEL READ THE CELL (the owner, 2026-12-02: "it can't drop users ever"): Codex runs
+# its tools inside code cells that yield, and a model that stopped polling one never receives what the cell got - his answer came while its
+# turn still ran, and went nowhere. Once that turn is over, Codex's own record of it (its rollout) says whether the answer was in an output the
+# model received; where it was not, or the record cannot be read, it is handed on - once. A road whose calls answer the model directly reads
+# nothing here: the call's answer is what it heard (locked rule 4).
+CELL_OUTPUTS = ('function_call_output', 'custom_tool_call_output')
+def rollout_of(s):
+    "(the Codex home, its conversation) of a session whose turns run on Codex - its own CLI or an AI card's Codex harness - else None."
+    from . import harness
+    from .climodels import codex_home
+    s = getattr(s, 's', s)
+    road = s.road() if callable(getattr(s, 'road', None)) else f"cli:{getattr(s, 'cli', '')}"
+    if (cid := harness.card_id(road)) is not None:
+        return (home, str(getattr(s, 'cli_sid', '') or '')) if (home := harness.folder(cid) / 'codex').is_dir() else None
+    if road != 'cli:codex': return None
+    return codex_home(), str(getattr(s, 'cli_sid', '') or getattr(s, 'ext_id', '') or getattr(getattr(s, 'client', None), 'session_id', '') or '')
+def _letters(x) -> str:
+    "Its letters and digits alone, an escape (\\n, \\u2014, \\\") read as a gap - a cell's output carries an answer JSON-quoted, maybe twice."
+    import re
+    return re.sub(r'[^a-z0-9]', '', re.sub(r'\\+(u[0-9a-fA-F]{4}|[nrt"/\\])', ' ', str(x)).lower())
+def received(home, thread: str, said: str) -> bool:
+    "Was `said` in an output the model of Codex conversation `thread` received (its rollout under `home`)? False where the rollout cannot be read."
+    from pathlib import Path
+    if not (thread and (needle := _letters(said)[:120])): return False
+    for f in sorted(Path(home, 'sessions').glob(f'**/rollout-*{thread}.jsonl'), key=lambda p: -p.stat().st_mtime)[:1]:
+        try: lines = f.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError: return False
+        for l in lines:
+            try: j = json.loads(l)
+            except ValueError: continue
+            p = j.get('payload') if isinstance(j, dict) else None
+            if isinstance(p, dict) and p.get('type') in CELL_OUTPUTS and needle in _letters(json.dumps(p.get('output'), ensure_ascii=False)): return True
+    return False
+CELL_SETTLE = 1.0                # seconds after its turn's end for Codex to have written the rollout through
+def read_in_cell(store, tid, turn, said: str) -> None:
+    "Once `turn` is over, hand on `said` - the answer its call was given - where its Codex model never received it. Nothing on other roads."
+    if (road := rollout_of(turn)) is None: return
+    import threading
+    from .workerstate import STOP
+    def watch():
+        while turn.alive and not STOP.is_set(): STOP.wait(0.5)
+        time.sleep(CELL_SETTLE)
+        if received(*road, said): return
+        logger.info(f'task {tid}: its Codex model never received the answer its call was given - handed on')
+        handed_on(store, tid, said=f'Your call was answered after it had gone: {said}')
+    threading.Thread(target=watch, daemon=True, name=f'cell-{tid}').start()
+def unheard(store, tid, out: list) -> None:
+    "The answers of held calls (`came_of_it`) in the replies `out` that never reached their caller (the request dropped first): handed on."
+    for m in out or ():
+        try: got = json.loads(((m.get('result') or {}).get('content') or [{}])[0].get('text') or '{}')
+        except (ValueError, AttributeError, IndexError, TypeError): continue
+        if isinstance(got, dict) and got.get('came_of_it'): handed_on(store, tid, said=f"Your call was answered after it had gone: {got['came_of_it']}")
+def held(store, tid, out, raised: list, s):
+    """`out` once every card the call raised (`raised`, as the store filed them - and the standing card a call made again was answered with)
+    is settled - with what came of each (wait_for) - else `out`."""
+    try: got = json.loads(out) if isinstance(out, str) else None
+    except ValueError: got = None
+    named = [v for k in ('review', 'review_id') if isinstance(got, dict) and isinstance(v := got.get(k), int) and not isinstance(v, bool)]
+    if not (cand := list(dict.fromkeys([*raised, *named]))): return out
+    if (said := wait_for(store, tid, cand, lambda: not getattr(s, 'alive', False), turn=s)) is None: return out
+    # ...AND ONLY THAT (the hold probe, 2026-12-01: "it waits and nothing went" beside "he changed your words and sent it" - one answer saying
+    # two opposite things): what the call said before his press is over once he has pressed
+    return _j({**{k: got[k] for k in ('ok', 'review', 'review_id') if isinstance(got, dict) and k in got}, 'came_of_it': said})
 
 
 # EVERY CALL ANSWERS IN TIME (another owner's machine, 2026-11-29: a browser open stood five minutes with no word until he pressed Stop - "regardless
@@ -670,7 +883,13 @@ def card_pictures(store, tid, rids) -> tuple:
 def pictured(store, tid, out, was: dict) -> str:
     "A card call's answer (answered), with the pictures of each card it raised or changed riding on it, and its text saying which."
     now = _waiting(store, tid)
-    pics, not_sent = card_pictures(store, tid, [r for r, v in now.items() if was.get(r) != v])
+    pics, not_sent = card_pictures(store, tid, raised := [r for r, v in now.items() if was.get(r) != v])
+    # ...AND A CARD QUEUED BEHIND THE ONE ON HIS SCREEN IS SAID SO (cardqueue.state: every card queues) - never "shown"
+    from .cardqueue import behind_says
+    if (q := behind_says(store, tid, raised)):
+        try: got = json.loads(out) if isinstance(out, str) else out
+        except ValueError: got = None
+        out = _j({**got, 'queued': q, **({k: f'{got[k]} {q}'} if (k := next((k for k in ('says', 'shown') if got.get(k)), '')) else {'shown': q})}) if isinstance(got, dict) else f'{out} {q}'
     if not (pics or not_sent): return answered(out)
     said = ' '.join([*([f"{', '.join(n for *_, n in pics)}, as the card shows {'it' if len(pics) == 1 else 'them'}, "
                         f"{'comes' if len(pics) == 1 else 'come'} with this answer as {'an image' if len(pics) == 1 else 'images'}."] if pics else []),
@@ -803,19 +1022,15 @@ def _card_call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> 
         return _j({'ok': True, 'item': it, 'done': False, 'says': f"Not ticked yet: it ticks when his press on the card {_named_cards(store, tid, tied)} goes; "
                                                                   'his no leaves it open.'})
     raises = TOOLS[name][0] == 'propose'
-    # A QUESTION TO HIM HOLDS THE TURN THERE (the owner's live task, 2026-11-25: "it asked a question, then underneath it created the post that was
-    # greyed out ... if it asks a question it has to wait there"): a card raised under the agent's own standing question was greyed by his answer
-    # to it. Nothing is raised while it stands; a card raised before it stays as it is
-    if raises and cardqueue.asking(store, tid):
-        raise ValueError(refusal('your question to the owner stands - nothing was raised', 'wait for his answer, then raise it; if this card does '
-                                 'not hang on the question, take the question back with ask_owner withdraw: true and raise it'))
     then, todo, args = ((args or {}).get('after_press') or (args or {}).get('then'), (args or {}).get('todo'),
                         {k: v for k, v in (args or {}).items() if k not in ('after_press', 'then', 'todo')}) if raises else (None, None, args)
     # ...an email's to-do IS the line it fills (`slot` folded into `todo`, the card-tool design 2026-11-27; `slot` still read for a saved session)
     if todo and name == 'propose' and str(args.get('kind') or '').strip().lower() == 'email' and not args.get('slot'): args = {**args, 'slot': str(todo).strip().strip('[]')}
     try:
         with (card.raising(store, tid, then, todo) if raises else contextlib.nullcontext()):
-            if raises and isinstance((args or {}).get('items'), list): out = _many(store, tid, name, args, doors)
+            if raises and isinstance((args or {}).get('items'), list):
+                from . import chatlog
+                with chatlog.filing(store, tid): out = _many(store, tid, name, args, doors)
             else: out = _call(store, tid, name, args, doors, skip)
     except ValueError:
         if TOOLS[name][0] == 'propose': _failed(store, tid, name)
@@ -891,7 +1106,7 @@ def _many(store, tid: int, name: str, args: dict, doors: dict) -> str:
         # ...each named as the agent gave it: a post's network by its name ("x: ..."), never "item 2" of a list it never wrote
         tag = str(it["network"]) if base.get('kind') == 'post' and it.get('network') else f'item {i + 1}'
         try: out = _call(store, tid, name, {**base, **it}, doors)
-        except Exception as e: refused.append(f'{tag}: {failed(name, e)}'); continue
+        except Exception as e: refused.append(f'{tag}: {failed(name, e, {**base, **it})}'); continue
         # ...a door that answers {ok: false, why} filed nothing either: the item was dropped unsaid, and an all-refused run read "ONE card"
         try: got = out if isinstance(out, dict) else json.loads(out.body if hasattr(out, 'body') else out)
         except (TypeError, ValueError): got = None
@@ -962,42 +1177,37 @@ INT_MAX = 2 ** 63 - 1                  # ...the largest number a tool's id or co
 def fit(name: str, args) -> dict:
     """`args` as tool `name`'s schema has them: one value where a list is wanted is a list of it, a number written with its mark (m12, #12,
     attachment 12, "20") that number. A required field missing, or a number that is none, is a ValueError saying what to give."""
-    s, a = TOOLS[name][2], dict(args or {}) if isinstance(args, dict) else {}
+    s, a = spec(name)[1], dict(args or {}) if isinstance(args, dict) else {}
     for k, p in (s.get('properties') or {}).items():
         v, t = a.get(k), (p or {}).get('type')
         if v is None: continue
         if t == 'array' and not isinstance(v, (list, tuple)): a[k] = [v] if v != '' else []
-        elif t == 'integer' and isinstance(v, int) and not isinstance(v, bool) and abs(v) > INT_MAX:
-            raise ValueError(wrong(name, f"`{k}` is a number - {echo(v)!r} is too big to be one", f"call {name} again with the number"))
-        elif t == 'integer' and (isinstance(v, bool) or not isinstance(v, int)):
+        elif t == 'integer':
             if isinstance(v, float) and v.is_integer() and abs(v) <= INT_MAX: a[k] = int(v); continue
-            m = re.fullmatch(r'\s*-?\d+\s*', str(v)) or _NUM.fullmatch(str(v))
-            if not m: raise ValueError(wrong(name, f"`{k}` is a number - {echo(v)!r} is not one", f"call {name} again with the number"
-                                               + (f" ({p['description']})" if (p or {}).get('description') else '')))
+            m = None if isinstance(v, bool) else re.fullmatch(r'\s*-?\d+\s*', str(v)) or _NUM.fullmatch(str(v))
+            if not m: raise ValueError(wrong(name, f"`{k}` is a number - {echo(v)!r} is not one", a, k))
             digits = m[1] if m.re is _NUM else m[0]
-            # ...a number too big to be one is said so, never Python's own limit text (a 5000-digit attachment id)
-            sig = digits.strip().lstrip('-').lstrip('0')          # ...its significant digits: leading zeros make no number longer
-            if len(sig) > 19 or (sig and int(sig) > INT_MAX): raise ValueError(wrong(name, f"`{k}` is a number - {echo(v)!r} is too big to be one", f"call {name} again with the number"))
+            # ...a number too big to be one is said so, never Python's own limit text (a 5000-digit attachment id); leading zeros make none longer
+            if len(sig := digits.strip().lstrip('-').lstrip('0')) > 19 or (sig and int(sig) > INT_MAX):
+                raise ValueError(wrong(name, f"`{k}` is a number - {echo(v)!r} is too big to be one", a, k))
             a[k] = int(digits)
     # ...A FIELD WITH ONE OBVIOUS MEANING, MISSING, IS THAT MEANING (the owner's own Claude, 2026-11-29: `browser {"url": ...}` with no act): said
     # in the answer as what was taken (IMPLIED), never a refusal of a call whose intent its shape already says
     for k, (v, by) in IMPLIED.get(name, {}).items():
         if a.get(k) in (None, '') and a.get(by) not in (None, ''): a[k], a[TOOK] = v, f'no `{k}` was given - a `{by}` alone is {k} {v}'
-    need = s.get('required') or ([] if a.get('items') else next((x['required'] for x in s.get('anyOf') or []), []))
-    if miss := [k for k in need if a.get(k) is None]:
-        raise ValueError(wrong(name, f"{', '.join(f'`{k}`' for k in miss)} {'was' if len(miss) == 1 else 'were'} not given",
-                               f"call {name} again with {'it' if len(miss) == 1 else 'them'}{_allowed(s, miss)}"))
+    if miss := [k for k in needs(name, a) if a.get(k) is None]:
+        raise ValueError(wrong(name, f"{', '.join(f'`{k}`' for k in miss)} {'was' if len(miss) == 1 else 'were'} not given{_allowed(s, miss)}", a, *miss))
     # ...AND A VALUE THE SCHEMA CANNOT TAKE IS ANSWERED AT ONCE, NAMED, WITH WHAT IT TAKES (the owner, 2026-11-29: "i thought we fixed this"): a
     # word outside a field's list, text where a yes/no or an object goes, an entry of a list missing what each entry needs - its own schema's
     for k, p in (s.get('properties') or {}).items() if name not in OWN_CHECKS else ():
-        if (bad := _off(k, a.get(k), p or {})): raise ValueError(wrong(name, bad, f'call {name} again with that fixed'))
+        if (bad := _off(k, a.get(k), p or {})): raise ValueError(wrong(name, bad, a, k))
     return a
 # ...AND A CALL THAT IS WRONG IS HANDED THE TOOL'S WHOLE USAGE (the owner, 2026-11-29: "Why can't it say what it can do with progressive
 # disclosure?"): what it does and every field it takes - from the one schema the call was checked against, so the two never drift
 def usage(name: str) -> str:
     """Tool `name`'s manual, in a line: its description, then each field - needed or not, its kind, the values it is one of, its own words -
     and an example call. What find_tools, a wrong call, `help` and a first call hand out (handed)."""
-    _, d, s, _ = TOOLS[name]
+    d, s = spec(name)
     need, ps = set(s.get('required') or ()), s.get('properties') or {}
     said = lambda p: f" - {p['description']}" if p.get('description') else ''
     fields = '; '.join(f"{k}{' (needed)' if k in need else ''}: {_kind(p or {})}{said(p or {})}" for k, p in ps.items())
@@ -1009,18 +1219,30 @@ def _kind(p: dict) -> str:
     # ...a field of several kinds (sign_form's `date`: yes/no or text) is said as each of them - a list is no dict key
     ts = p.get('type') if isinstance(p.get('type'), list) else [p.get('type')]
     return ' or '.join(dict.fromkeys({'object': 'object', 'boolean': 'yes/no', 'integer': 'number', 'number': 'number'}.get(x, 'text') for x in ts))
-def example(name: str) -> dict:
-    "A call of tool `name` its schema takes: its needed fields (and what a field implies goes with, IMPLIED), else its first one."
-    s = TOOLS[name][2]; ps = s.get('properties') or {}
-    keys = [*(s.get('required') or ()), *(by for _, by in IMPLIED.get(name, {}).values())] or list(ps)[:1]
-    return {k: _sample(k, ps[k] or {}) for k in dict.fromkeys(keys) if k in ps}
+def example(name: str, given: dict = None, bad=()) -> dict:
+    "A call tool `name` takes: its needed fields (IMPLIED's too), else its first - for a refused call `given`, it, its `bad` fields made right."
+    s, given = spec(name)[1], {k: v for k, v in (given if isinstance(given, dict) else {}).items() if k not in bad and k != TOOK and v not in (None, '')}
+    ps = s.get('properties') or {}
+    keys = [*needs(name, given), *bad, *(by for _, by in IMPLIED.get(name, {}).values())] or list(ps)[:1]
+    kept = {k: v if len(json.dumps(v, default=str)) <= 200 else f'<your {k}>' if isinstance(v, str) else _sample(k, ps.get(k) or {})
+            for k, v in given.items() if (k in ps or s.get('additionalProperties')) and not _off(k, v, p := ps.get(k) or {})
+            and (p.get('type') != 'integer' or _NUM.fullmatch(str(v)))}
+    return {**kept, **{k: UNLISTED[k]() if k in UNLISTED and k not in ps else _sample(k, ps.get(k) or {})
+                       for k in dict.fromkeys(keys) if (k in ps or s.get('additionalProperties')) and k not in kept}}
+UNLISTED = {'changes': lambda: __import__('taskuary.proposals', fromlist=['a_change']).a_change()}     # ...a needed field the listing leaves out
+def needs(name: str, a: dict) -> list:
+    "The fields call `a` of tool `name` needs: its schema's required (or an anyOf's first, where it carries no `items`), and its kind's (BY_KIND)."
+    return [*((s := spec(name)[1]).get('required') or ([] if a.get('items') else next((x['required'] for x in s.get('anyOf') or []), []))),
+            *BY_KIND.get(name, {}).get(str(a.get('kind') or ''), ())]
+HANDS = {}                      # ...a road's own tools beyond these (apiagent's files, web and shell): name -> (description, schema)
+def spec(name: str) -> tuple: return TOOLS[name][1:3] if name in TOOLS else HANDS[name]       # (description, schema), Taskuary's or a road's own
 def _sample(k: str, p: dict):
     t = p.get('type'); t = t[0] if isinstance(t, list) and t else t      # ...a field of several kinds takes its first
     if p.get('enum'): return p['enum'][0]
     if t in ('integer', 'number'): return 12
     if t == 'boolean': return True
     if t == 'array': return [_sample(k, p.get('items') or {})]
-    if t == 'object': return {n: _sample(n, q or {}) for n, q in (p.get('properties') or {}).items() if n in (p.get('required') or ())}
+    if t == 'object': return {n: _sample(n, q or {}) for n, q in (p.get('properties') or {}).items() if n in (p.get('required') or list(p.get('properties') or {})[:1])}
     return f'<{k}>'
 MANUAL = 'MANUAL: '
 def handed(out, name: str):
@@ -1035,9 +1257,16 @@ def with_manual(out) -> str:
     if not getattr(out, 'manual', ''): return out
     p = Pictured(f'{out}\n{out.manual}'); p.pictures = out.pictures
     return p
-def wrong(name: str, what: str, step: str) -> str:
-    "The refusal of a call to `name` whose shape is wrong: what is wrong, then all it takes (usage), and the step."
-    return _said(f'{what}. {name} - {usage(name)}', step)
+def wrong(name: str, what: str, a: dict = None, *bad) -> str:
+    "The refusal of call `a` to `name` whose shape is wrong: what is wrong, then all it takes (usage), and the step - that call made right (example)."
+    return _said(f'{what}. {name} - {usage(name)}', call_of(name, a, *bad))
+def call_of(name: str, a=None, *bad) -> str:
+    "The step that is a call that works: tool `name`'s call `a` made right (example) - a system's tool type's from its own fields (docsync)."
+    if name not in TOOLS and name not in HANDS: return f'call {name} again with that changed'
+    from .docsync import system_call
+    ex = example(name, a, bad)
+    if name == 'run_system' and str(ex.get('type')) in __import__('taskuary.reports', fromlist=['REGISTRY']).REGISTRY: ex = system_call(ex['type'], ex.get('connector_id'))
+    return f'call {name} {json.dumps(ex, ensure_ascii=False, default=str)}'
 IMPLIED = {'browser': {'act': ('open', 'url')}}
 # ...but a tool that reads its own shapes past its schema - an old kind's call, a view's entry whose kind its fields say - answers them itself,
 # in its own exact words (propose, show): their schema lists what to send, not all they take
@@ -1098,7 +1327,12 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'search_messages':
         hits = mailsearch.search(store, a.get('sender', ''), a.get('subject', ''), a.get('words', ''), a.get('since', ''), a.get('until', ''),
                                  a.get('limit') or 20, tid=tid)
-        return _out(mailsearch.says(hits, store), fence_it=bool(hits))
+        return _out(mailsearch.says(hits, store, tid), fence_it=bool(hits))
+    if name == 'read_mailbox':
+        from . import mailboxread
+        r = mailboxread.read(store, **{k: a.get(k) or '' for k in ('folder', 'since', 'until', 'who', 'words', 'page', 'box')},
+                             per=a.get('per') or mailboxread.PER, tid=tid)
+        return _out(mailboxread.says(r), fence_it=bool(r['hits']))
     if name == 'read_message':
         mid = mailsearch.message_id(a.get('id'))
         m = mailsearch.message(store, mid, tid)
@@ -1107,6 +1341,30 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'read_attachment':
         from pathlib import Path
         from . import attachtext
+        # ...A DOCUMENT ITS WORDS LINK TO IS READ BY THE SAME CALL (linkdocs.full, the task page's own read): `m1073/D1a2b3c4` as read_message
+        # lists it, or the bare id of one on this task. It was a curl line only a coding agent's context carried, which the shell gate could hold
+        if a.get('document') not in (None, ''):
+            if not (doc := _DOC.match(str(a['document']))):
+                raise ValueError(refusal(f"there is no linked document {echo(a['document'])}", see=('read_message', "lists a message's linked documents with their ids")))
+            from . import linkdocs
+            on = store.get_message(int(doc[1])) if doc[1] else None
+            if on: mailsearch.wall(store, tid, on, f"read a document on m{on['MessageId']}")
+            d = next((x for x in (linkdocs.of_message(store, on['MessageId']) if on else linkdocs.of_task(store, tid)) if x['id'] == doc[2]), None)
+            if not d: raise ValueError(refusal(f"there is no linked document {echo(a['document'])}", see=('read_message', "lists a message's linked documents with their ids")))
+            at = int(a.get('start') or 0)
+            got = linkdocs.full(store, d, at, DOC_ROWS)
+            if 'note' in got: raise ValueError(refusal(f"{got['name']} was not read: {got['note']}", 'open it in the browser, or go on without it'))
+            head = f"{got['name']} ({got['kind']}) {got['url']}" + (
+                '\nBESIDE IT IN ITS FOLDER: ' + '; '.join(f"{r.get('name')} ({r.get('modified') or '?'}) {r.get('url') or ''}" for r in got['related'][:12])
+                if got.get('related') else '')
+            if 'rows' in got:                  # a table: `start` counts its rows
+                end = at + len(got['rows']) - 1
+                more = f' - read_attachment again with start={end}' if got['total_rows'] > end else ''
+                return _out(f"{head} - {got['more']}{more}\n{got['text']}", fence_it=True)
+            part = got['text'][:CAP - 400]; end = at + len(part)
+            more = f" - {got['chars'] - end:,} more characters - read_attachment again with start={end}" if end < got['chars'] else ''
+            return _out(f'{head}{more}\n{part}', fence_it=True)
+        if a.get('id') is None: raise ValueError(wrong(name, '`id` or `document` was not given', a, 'id'))
         # ...by the id as the attach parameter spells it ("attachment 12"), never Python's "invalid literal for int()"
         n = _AID.match(str(a['id']))
         x = store.get_attachment(int(n[1])) if n else None
@@ -1183,7 +1441,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         from . import memory
         return _out(memory.lookup(store, str(a.get('about') or ''), target=f'task:{tid}'))
     if name == 'calendar':
-        from .calendar import reachable, run_calendar
+        from .calendar import reachable, read as cal_read
         # ...READING IT SWITCHED OFF IS HIS CARD TO SWITCH IT ON (the owner, 2026-11-25: "what should a user do next when it refuses things?"):
         # it answered "No calendar is connected" over a connected one, and its Connect link could not lift the switch - the one press is his
         if store.get_setting('calendar_enabled', '1') != '1':
@@ -1199,8 +1457,8 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
             from .calwrite import connect_fix
             fix = connect_fix(store)
             return f"No calendar is connected, so the owner's busy times cannot be read. Give the owner this link: [{fix['label']}]({fix['href']})"
-        head, body = run_calendar({'store': store, 'days': a.get('days') or 14, '_task': tid})
-        return _out(f'{head}\n{body}', fence_it=True)
+        try: return _out(cal_read(store, a.get('since'), a.get('until'), tid), fence_it=True)
+        except ValueError as e: raise ValueError(refusal(f'nothing was read - {e}', 'call calendar again with those days')) from e
     if name == 'list_systems':
         from .docsync import agent_systems
         # ...AND WHAT TO DO FOR ONE THAT IS NOT THERE (the recorded walk, 2026-11-11): an agent asked to sign in to a site read this list, found
@@ -1215,7 +1473,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         # ...SEVERAL SEARCHES IN ONE CALL RUN TOGETHER (the walk, 2026-11-22: a price check was minutes on the HIPAA road - each search its own
         # model round, one after another): `queries` are searched at once, each answer under its own query
         qs = list(dict.fromkeys(q for q in [str(a.get('query') or '').strip(), *(str(x).strip() for x in a.get('queries') or [])] if q))[:6]
-        if not qs: raise ValueError('`query` is empty - say what to search for')
+        if not qs: raise ValueError(wrong(name, '`query` was not given', a, 'query'))
         one = lambda q: apiagent.search(store, tid, q, harness.searcher(store, tid), lambda x: _call(store, tid, 'run_system', x, doors, skip),
                                         lambda u: apiagent._hands(store, tid, '', 'web_fetch', {'url': u}))
         if len(qs) == 1: return _out(one(qs[0]), fence_it=True)
@@ -1246,13 +1504,12 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
             # ...A REFUSAL SAYS WHAT DID NOT HAPPEN (walk 27: refused twice with only the rule it broke, the agent told him it had shown the table)
             if not said: raise ValueError(f'Nothing was shown in his chat - {e}') from e
             view, said = '', [f'The view was not drawn - {e}.', *said]
-        said += [view] if view else []
-        # ...and the view kept on the task (session_artifacts.view): the trace that carries it is the CLI's log, which does not last
-        if viewspec.MARK in view:
-            from . import session_artifacts
-            try: session_artifacts.view(store, tid, view.partition(viewspec.MARK)[2])
-            except (OSError, ValueError) as e: logger.warning(f'the view shown on task {tid} was not kept - {e}')
-        return ' '.join(said)
+        said = ' '.join([*said, view] if view else said)
+        # ...and drawn from this call, whatever the agent's trace echoes of it (chatlog.shown): said shown only where it now stands
+        from . import chatlog
+        if any(m in said for m in _MARKED) and not chatlog.shown(store, tid, said):
+            raise ValueError('Nothing was shown in his chat - his Stop ended this turn.')
+        return said
     if name == 'draw_image':
         from . import images, outbound
         # ...nothing to draw with is his one Connect card in this chat (outbound.connect_fix, the card a post on a network not connected shows)
@@ -1273,53 +1530,42 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'end_turn':
         from . import selfclose
         keep = {k: a[k] for k in ('name', 'about', 'did', 'on_you', 'nothing_left', 'answer_is_result', 'retry', 'corrections') if k in a}
+        # ...UNDER A CARD THAT WAITS ITS FACTS ARE KEPT AND NOTHING IS DRAWN (the owner's ruling, 2026-12-02: "a card that waits is never pushed
+        # down"): whether its job is met still decides who his press wakes (card.unmet); its words stay off the chat (chatlog.read: `held`)
+        if (c := on_him(store, tid, 'end_turn')):
+            selfclose.keep_mark(tid, 'summary', selfclose.summary_mark({**keep, 'held': True}))
+            return f"Kept; card {c['id']} ({c['what'] or 'a card'}) still waits for his press - nothing drawn."
         selfclose.keep_mark(tid, 'summary', selfclose.summary_mark(keep))
         # ...ITS CHECK-BACK SET NOW, THROUGH THE check_back TOOL'S OWN DOOR (walk 14, 2026-11-24): kept unread and answered "Kept", a
         # "Thursday 26 November" it could not read was set nowhere at filing, while the agent told the owner "On Thursday, I'll check"
         return 'Kept - it shows on the task when your answer is filed.' + left_open(store, tid) + refused_now(store, tid) + (_end_check(store, tid, a['check_back'], doors, skip) if a.get('check_back') else '')
     if name == 'ask_owner':
-        from . import selfclose, workerstate
-        from . import cardqueue, proposals
+        from . import cardqueue, proposals, workerstate
         if a.get('withdraw') is True:
-            had, gone = selfclose.asks_now(tid), workerstate.let_go(store, tid, 'the agent took the question back')
-            selfclose.drop_asks(tid)
+            gone = workerstate.let_go(store, tid, 'the agent took the question back')
             # ...and its questions card, greyed where it stood as any card its agent takes back
             gone += [cardqueue.what(store, {'rids': [r['ReviewId']], 'rows': [r]}) for r in proposals.asks_waiting(store, tid)
                      if store.decide_review(r['ReviewId'], 'superseded', None, 'agent', note='the agent took its questions back')]
-            if had and not gone: gone = ['the question you asked in this turn']
             return f"Withdrawn: {'; '.join(gone)}" if gone else 'No question of yours stands on the task - nothing to withdraw.'
-        # SEVERAL, ASKED TOGETHER, ARE ONE CARD (proposals 'questions'): his one press answers them all, and it is the question that stands -
-        # one alone is the plain question it always was
+        # ONE QUESTION OR SIX IS ONE CARD (proposals 'questions'; the owner, 2026-12-01: "just cards should show where the agent needs the user"):
+        # raised as every card is, and held as every card is (held) - his answer, pressed on it or typed in the box, is this call's answer
         # ...EACH WITH ITS SUGGESTED ANSWER FIRST AMONG HIS PICKS: one press takes it
         qs = [{**q, 'choices': ([q['recommend']] if str(q.get('recommend') or '').strip() else []) + [c for c in (q.get('choices') if isinstance(q.get('choices'), list) else []) if c != q.get('recommend')]}
               for q in (a.get('questions') if isinstance(a.get('questions'), list) else [{'question': a.get('question'), 'choices': a.get('choices')}]) if isinstance(q, dict)]
-        # ...one with a choice for his own words is its card, where that choice opens his box (proposals.asks_of `other`)
-        if len(qs) == 1 and not str(qs[0].get('other') or '').strip(): a, qs = {**a, **qs[0]}, None
-        if isinstance(qs, list) and qs:
-            if cardqueue.asking(store, tid):
-                raise ValueError(refusal('a question of yours to the owner already stands - nothing was raised', 'wait for his answer, or take it back with withdraw: true and ask these'))
-            p, why = proposals.asks_card(a.get('question') if isinstance(a.get('questions'), list) else '', qs)
-            if not p: raise ValueError(refusal(why, 'call ask_owner again with them so'))
-            if not (q := proposals.queue(store, int(tid), p, 'agent', refused=(miss := []))):
-                raise ValueError(refusal(miss[0] if miss else 'the card could not be raised', 'go on with what does not hang on his answers'))
-            return (f"Asked - your {(n := len(p[proposals.ASKS]))} question{'s' if n > 1 else ''} stand{'' if n > 1 else 's'} as one card in his chat for his answers; they come to you together "
-                    "at his press, and nothing is raised under it until then." + _stepped(store, tid))
-        if not str(a.get('question') or '').strip(): raise ValueError('`questions` holds no question - write the one thing you need from the owner')
-        ch = a.get('choices') if isinstance(a.get('choices'), list) else ()
-        selfclose.keep_mark(tid, 'ask', selfclose.ask_mark(a['question'], ch))
-        # ...ON HIS SCREEN THE MOMENT IT IS ASKED, ON EVERY ROAD (the owner's written OK, 2026-11-30: "don't say I'm asking then ask 5 minutes
-        # later"; his coding task: Claude over ACP ends its turn by its own Stop hook, which never saw this mark - "asked you a question" stood
-        # with no card under it). Its id is the one each turn's end files it by, so that filing finds it standing (workerstate.record)
-        q = ' '.join(str(a['question']).split())
-        live = workerstate._live(int(tid))
-        workerstate.record(store, int(tid), SID.get() or getattr(live, 'sid', '') or 'agent', 'input_needed', request_id=workerstate.request_id_for(q),
-                           text=q, choices=[str(c) for c in ch if str(c).strip()] or None, source='api')
-        return "Asked - it is a question card in his chat now; his answer comes to you once." + _stepped(store, tid)
+        p, why = proposals.asks_card(a.get('question') if isinstance(a.get('questions'), list) else '', qs)
+        if not p: raise ValueError(wrong(name, why, a, 'questions'))
+        if not proposals.queue(store, int(tid), p, 'agent', refused=(miss := [])):
+            raise ValueError(refusal(miss[0] if miss else 'the card could not be raised', 'go on with what does not hang on his answers'))
+        n = len(p[proposals.ASKS])
+        return f"Asked - {'your question stands' if n == 1 else f'your {n} questions stand'} as one card in his chat; {'his answer comes' if n == 1 else 'his answers come'} to you once."
     if name == 'skills':
         from . import skills
         return _out(skills.lookup(store, store.get_task(tid), str(a.get('skill') or '')))
     if name == 'routines':
         from . import workflows
+        if a.get('run') is True:
+            try: return _out(workflows.read_now(store, tid, str(a.get('routine') or '')), fence_it=True)
+            except ValueError as e: raise ValueError(refusal(f'nothing was run - {e}', 'call routines with no name for the list')) from e
         return _out(workflows.lookup(store, str(a.get('routine') or '')))
     if name == 'remember': return doors['remember'](tid, str(a.get('note') or ''), str(a.get('subject') or ''), str(a.get('about') or ''), bool(a.get('signature')))['says']
     if name == 'ask_stronger':
@@ -1351,21 +1597,10 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'set_up_meeting':
         from . import calwrite, verdicts
         was = verdicts.unsent(store, tid)
-        return _j(replaced(store, doors, tid, was, doors['meeting'](tid, calwrite.from_people({k: v for k, v in a.items() if k != 'replaces'})), a.get('replaces'), 'the invite takes its place'))
+        return _j(replaced(store, doors, tid, was, doors['meeting'](tid, calwrite.from_people({k: v for k, v in a.items() if k != 'replaces'}, store, tid)), a.get('replaces'), 'the invite takes its place'))
     if name == 'share': return _j(doors['share'](tid, a))
     if name == 'propose': return _versioned(store, tid, a, doors)
-    raise ValueError(f'no tool {name!r} - tools/list names them; use one of those')
-
-def _stepped(store, tid) -> str:
-    """A QUESTION MOVES THE CHAT ON (the owner, 2026-11-30: "never have action card open after we moved on.."): every card of task `tid` that
-    still waited is set aside for good as it is asked - greyed where it stands, his edits kept, never brought back by Taskuary - and its agent
-    is told which (proposals.set_aside_drafts, the one road every input greys by). '' for none."""
-    import time
-    from . import cardqueue, proposals
-    ids = [i for i in proposals.set_aside_drafts(store, int(tid), time.time() + 1) if i != proposals.LAND]
-    if not ids: return ''
-    said = '; '.join(cardqueue.called(store, store.get_review(i)) for i in ids)
-    return f' The chat moved on with it: {said} - set aside for good, greyed where it stood; what still applies after his answer is a new card.'
+    raise ValueError(no_tool(name))
 
 
 # THE ROAD A REVIEW'S PRESS TAKES, by its kind - the one place that knows one (TOOLS' propose): the card it files is the same card for all
@@ -1408,9 +1643,8 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
     from .proposals import post_of, post_type
     from .wrapup import no_correspondent
     k = str(a.get('kind') or ('act' if a.get('action') else 'post' if a.get('network') else '')).strip().lower()
-    if k == 'act': a, k = old_act(a)
-    if k not in KINDS: raise ValueError(refusal(f"`kind` {echo(a.get('kind'))!r} is not one of {', '.join(KINDS)}" if a.get('kind') else '`kind` was not given',
-                                                f"call propose again with `kind`: {', '.join(KINDS)}"))
+    if k == 'act': a, k = old_act(a); fit('propose', {**a, 'kind': k})       # ...its kind's needed fields, as a call by its kind has them checked
+    if k not in KINDS: raise ValueError(wrong('propose', f"`kind` {echo(a.get('kind'))!r} is not one of {', '.join(KINDS)}" if a.get('kind') else '`kind` was not given', a, 'kind'))
     idle = unused(k, a)
     if k == 'reply' and no_correspondent(store, tid):
         raise ValueError(refusal('nobody is behind this task to read a reply - it is the owner\'s own ask, or a machine\'s notice',
@@ -1443,9 +1677,12 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
         who = lambda x: {slots.split(y)[1].casefold() for y in (x if isinstance(x, list) else str(x).split(',')) if str(y).strip()}
         if old and who(to) and who(to) != who(old['to']): old = None
         slot = slots.of_review(store.get_review(old['rid'])) if old else str(a.get('slot') or '').strip()
-        out = read_back(doors['draft'](tid, str(a.get('text') or ''), to, str(a.get('subject') or ''), files,
-                                       a.get('cc') or (), str(a.get('from') or ''), **({'guessed': a['guessed']} if a.get('guessed') else {}),
-                                       **({'slot': slot} if slot else {}), **({'replaces': True} if old else {}), **({'bcc': a['bcc']} if a.get('bcc') else {})), files)
+        # ...its line is added, then written: drawn once it is written whole (chatlog.filing) - drawn between, it stood a beat as a blank to-do
+        from . import chatlog
+        with chatlog.filing(store, tid):
+            out = read_back(doors['draft'](tid, str(a.get('text') or ''), to, str(a.get('subject') or ''), files,
+                                           a.get('cc') or (), str(a.get('from') or ''), **({'guessed': a['guessed']} if a.get('guessed') else {}),
+                                           **({'slot': slot} if slot else {}), **({'replaces': True} if old else {}), **({'bcc': a['bcc']} if a.get('bcc') else {})), files)
         out = whyd(store, out, a)
         return _j(card_roads(store, seen_by(store, said_once(replaced(store, doors, tid, was, out, a.get('replaces'), f"the email to {a.get('to') or 'someone else'} takes its place"), files)), {}))
     if k == 'post' and not post_type(a.get('network')):
@@ -1457,8 +1694,8 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
         was, p = verdicts.unsent(store, tid), {'action': o['action'], **{x: str(a[x]) for x in ('text', 'why') if a.get(x)}}
         return _j(idle(card_roads(store, replaced(store, doors, tid, was, doors['propose'](tid, p), a.get('replaces'), 'a new proposal takes its place'), p)))
     if k == 'git' and not GIT_HOW.get(how := str(a.get('how') or '').strip().lower()):
-        if how not in GIT_HOW: raise ValueError(refusal(f"`how` {echo(how)!r} is not one of {', '.join(GIT_HOW)}" if how else '`how` was not given', 'call propose again with kind git and its `how`'))
-        return _j(idle(doors['propose_land'](tid, how, str(a.get('why') or ''), **({'deploy': str(a['deploy'])} if a.get('deploy') else {}))))
+        if how not in GIT_HOW: raise ValueError(wrong('propose', f"`how` {echo(how)!r} is not one of {', '.join(GIT_HOW)}" if how else '`how` was not given', a, 'how'))
+        return _j(idle(doors['propose_land'](tid, how, str(a.get('why') or ''))))
     rest = {x: v for x, v in a.items() if x not in ('replaces', 'kind')}
     # ONE SKILL CARD ON A TASK (the owner, 2026-11-26): what it asks is said for him, and a second takes the waiting one's place
     if k == 'skill':
@@ -1468,7 +1705,12 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
         a = {**a, 'replaces': a.get('replaces') or next((f"rv{r['rid']}" for r in verdicts.unsent(store, tid) if r['to'] == 'save_skill'), None)}
     if k == 'git': rest = git_act(store, tid, a)
     if k == 'routine': rest = routine_act(store, a)
-    if k == 'system': rest = {**rest, 'action': 'run_tool'}
+    # ...ITS WORDS ONCE (the visual check, 2026-12-01: a DELETE's SQL stood as `text` and as `query` - in the box, as a row and in the head): words
+    # that only repeat a field the act runs are not a field of their own, where its words are not `text` itself
+    if k == 'system':
+        from .connectorcatalog import action_for, text_key
+        dup = text_key(action_for(rest.get('type'))) != 'text' and any(y != 'text' and w == rest.get('text') for y, w in rest.items())
+        rest = {**{x: v for x, v in rest.items() if not (dup and x == 'text')}, 'action': 'run_tool'}
     if k == 'setting': rest = {**rest, 'action': 'settings'}
     if k == 'break_out': rest = {'action': 'break_out', **{x: a[x] for x in ('title', 'summary', 'messages', 'why') if a.get(x)}, 'items': a.get('todos') or []}
     old, was, p = a.get('replaces'), verdicts.unsent(store, tid), post_of(rest) if k == 'post' else rest
@@ -1483,8 +1725,8 @@ ACT_KIND = {'run_tool': 'system', 'settings': 'setting', 'break_out': 'break_out
 def old_act(a: dict) -> tuple:
     "(the call as its kind takes it, that kind) - a ValueError naming the kinds for an act no agent asks for."
     act = str(a.get('action') or '').strip()
-    if act not in ACT_KIND: raise ValueError(refusal(f"there is no act {echo(act)!r} - what his press does is the card's `kind`",
-                                                     f"call propose again with `kind`: {', '.join(KINDS)} (a push or a pull request is kind git with `how`)"))
+    if act not in ACT_KIND: raise ValueError(wrong('propose', f"there is no act {echo(act)!r} - what his press does is the card's `kind` (a push or a pull "
+                                                   "request is kind git with `how`)", a, 'action', 'kind'))
     b, k = {x: v for x, v in a.items() if x not in ('action', 'kind')}, ACT_KIND[act]
     if k == 'git': b = {**b, 'how': next(h for h, x in GIT_HOW.items() if x == ('push_direct' if act in ('push', 'deploy') else act)), **({'text': a['body']} if a.get('body') else {})}
     if act == 'save_routine': b = {**{x: v for x, v in b.items() if x != 'title'}, 'routine': a.get('title')}
@@ -1497,9 +1739,12 @@ def git_act(store, tid: int, a: dict) -> dict:
     """A git job's proposal: its act by `how`, from the checkout this task's work is in and the repository its origin pushes to, unless the
     call names them (the HIPAA road, walk 26: a pull request refused for no `cwd`, then for no `repo` - four calls for one card)."""
     from . import landing
-    cwd = str(a.get('cwd') or '') or landing.checkout(store, tid)
-    return {'action': GIT_HOW[a['how'].strip().lower()], **{x: str(a[x]) for x in ('why', 'repo', 'deploy', 'title') if a.get(x)}, **({'cwd': cwd} if cwd else {}),
-            **({'body': str(a['text'])} if a.get('text') else {})}
+    cwd, act = str(a.get('cwd') or '') or landing.checkout(store, tid), GIT_HOW[a['how'].strip().lower()]
+    # ...ITS REPOSITORY BY ITS ORIGIN, AND WORDS ONLY WHERE THE ACT POSTS WORDS (the visual check, 2026-12-01: a push card read "On this task", its
+    # editable box holding "git push origin fix:main (in the ledger checkout)" - prose no press would use)
+    repo = str(a.get('repo') or '') or (landing._repo(cwd) if cwd else '')
+    return {'action': act, **{x: str(a[x]) for x in ('why', 'title') if a.get(x)}, **({'repo': repo} if repo else {}), **({'cwd': cwd} if cwd else {}),
+            **({'body': str(a['text'])} if a.get('text') and act in ('comment_issue', 'close_issue') else {})}
 
 
 # A ROUTINE IS NAMED BY ONE FIELD, AND ONE CALL MAKES OR CHANGES IT (walk 26: five calls to change one routine - "save_routine" with its name,
@@ -1515,7 +1760,7 @@ def routine_act(store, a: dict) -> dict:
 
 # A FIELD THE CARD DOES NOT USE IS SAID SO IN ITS ANSWER (the design audit, 2026-11-27: `subject` rode on almost every reply, `title` on others -
 # each left the agent sure it had set something). Locked rule 1: it is ignored, never a refusal - the card stands, and the answer names it
-USES = {'skill': ('skill', 'name', 'slug', 'text', 'why'), 'routine': ('routine', 'text', *ROUTINE), 'git': ('how', 'cwd', 'repo', 'deploy', 'why', 'title', 'text'),
+USES = {'skill': ('skill', 'name', 'slug', 'text', 'why'), 'routine': ('routine', 'text', *ROUTINE), 'git': ('how', 'cwd', 'repo', 'why', 'title', 'text'),
         'setting': ('changes', 'why'), 'break_out': ('title', 'summary', 'messages', 'todos', 'why')}
 NOT_DRAWN = {'reply': {'subject': "a reply's subject is its thread's", 'title': 'a reply has no title', 'bcc': 'a reply takes no bcc - an email does'}}
 COMMON = ('kind', 'replaces', 'attach', 'items')
@@ -1544,15 +1789,23 @@ def _show_roots() -> list:
 # "Starter ,400" while the chat said "$1,400", and nothing read the file back. What each says rides in show's answer - the file as he will open
 # it, read by the reader a card's files are (read_back): a fact, on every brain and shell. A picture is skipped - it has no text to read
 SHOWN_SAY, SHOWN_CHARS = 'WHAT THE FILES YOU SHOWED SAY, as the owner will open them', 1500
+# WHY A FILE WAS NOT SHOWN, IN ITS READER'S WORDS: the agent is told how to show it again, he is told what was not shown and why, plainly
+NOT_SHOWN = {'outside': ("only a file in your task's outputs folder ($TASKUARY_OUTPUTS) or your own temp scratch folder can be shown - save it there "
+                         'and show it again', "it is not one of this task's files, so it was kept out of your chat"),
+             'missing': ('there is no such file', 'the agent named a file that is not there')}
+def not_shown(name: str, why: str, owner: bool = False) -> str:
+    "File `name` not shown for `why` (a NOT_SHOWN key, else the reason itself), said to the agent - or, `owner`, to him."
+    w = NOT_SHOWN[why][owner] if why in NOT_SHOWN else why
+    return f'{name} was not shown - {w}.' if owner else f'{name}: {w}'
 
 
-def show_files(store, tid: int, paths) -> str:
-    "show's `files`: each copied onto task `tid` and drawn in its chat; ValueError when none could be, saying why for each."
+def show_files(store, tid: int, paths, refused: list = None) -> str:
+    "show's `files`: each copied onto task `tid` and drawn in its chat; ValueError when none could be, saying why for each - to him in `refused`."
     from pathlib import Path
     from . import outputs, session_artifacts
     from .general import file_name
     if isinstance(paths, str): paths = [paths]
-    roots, rows, why, drawn, reads, gave, named, ok = _show_roots(), [], [], [], [], [], {}, []
+    roots, rows, why, reads, ok = _show_roots(), [], [], [], []
     for raw in list(paths or [])[:12]:
         # ...EACH FILE MAY CARRY ITS OWN TITLE (walk 26, 2026-11-27: a call per file, to title each, made three artifacts of one hand-over)
         raw, title = (raw.get('path') or '', ' '.join(str(raw.get('title') or '').split())[:120]) if isinstance(raw, dict) else (raw, '')
@@ -1565,38 +1818,28 @@ def show_files(store, tid: int, paths) -> str:
         except (OSError, ValueError): p = None
         n = file_name(raw)
         if p is None or not any(p.is_relative_to(r) for r in roots):
-            why.append(f"{n}: only a file in your task's outputs folder ($TASKUARY_OUTPUTS) or your own temp scratch folder can be shown - "
-                       'save it there and show it again'); continue
-        if not p.is_file(): why.append(f'{n}: there is no such file'); continue
+            why.append((n, 'outside')); continue
+        if not p.is_file(): why.append((n, 'missing')); continue
         # ...AND EVERY FILE IS READ BACK, DRAWN OR NOT (walk 10, 2026-11-23: a deck's ".pptx cannot be shown" read nothing back, and a stale
         # "212" in it went to the board after "update everything")
         reads.append(p); ok.append((n, p, title))
-        # ...and one of its task's folder is HANDED OVER: drawn in its turn as the file of the folder (this call's, one artifact), never also as a copy
-        if p.is_relative_to(outputs.folder(tid).resolve()):
-            gave.append(p)
-            if title: named[p] = title
-    # ...HANDED BEFORE ITS COPY IS KEPT (the owner, 2026-11-27: a GIF shown in a turn at work "and the whole page flickered"): a chat read between
-    # the two drew the copy as a page of its own, then swapped it for the file - the copy is the agent's handle (FILES_MARK), never drawn (pages)
-    outputs.hand(tid, gave, named)      # ...this call's files together: one hand-over, one artifact
     for n, p, title in ok:
-        # ...A WORKBOOK OR A DOCUMENT IN THE TASK'S OWN OUTPUTS FOLDER IS ALREADY IN FRONT OF HIM (the walks, 2026-11-21: show answered ".xlsx
-        # cannot be shown" while the chat drew the sheet, and the agent told him it could not be previewed): the page previews what it makes there
-        # under the turn that made it (outputs.preview_of) - said so, never refused
+        # ...ONE OF ITS TASK'S FOLDER IS THE FILE OF THE FOLDER (a workbook or a deck previewed as it is - the walks, 2026-11-21: ".xlsx cannot be
+        # shown" while the chat drew the sheet): its row, drawn at this step like every file shown - never also as a copy, never at the turn's foot
+        if p.is_relative_to(outputs.folder(tid).resolve()):
+            rows.append({**outputs.row(tid, p, outputs.rel(tid, p)), **({'title': title} if title else {})}); continue
         try: a = session_artifacts.shown(store, tid, p, 'agent')
-        except ValueError as e:
-            if p.is_relative_to(outputs.folder(tid).resolve()) and outputs.preview_of(p): drawn.append(p.name)
-            else: why.append(f'{n}: {e}')
-            continue
-        except OSError as e: why.append(f'{n}: {e}'); continue
+        except (OSError, ValueError) as e: why.append((n, str(e))); continue
         rows.append({'id': a['ArtifactId'], 'name': a.get('Name') or p.name, **({'title': title} if title else {}), 'path': f"shown:{a['ArtifactId']}", 'kind': 'shown',
                      'content_type': a.get('ContentType') or '', 'size': a.get('Size') or 0, 'url': f"/api/task-artifacts/{a['ArtifactId']}"})
     from . import attachtext
+    if refused is not None: refused.extend(not_shown(n, w, owner=True) for n, w in why)
+    why = [not_shown(n, w) for n, w in why]
     say = attachtext.block(attachtext.of_paths(reads), SHOWN_SAY, file_cap=SHOWN_CHARS)
-    if not rows and not drawn and not say: raise ValueError('nothing was shown - ' + '; '.join(why))
+    if not rows and not say: raise ValueError('nothing was shown - ' + '; '.join(why))
     # ...WHERE it stands is the chat's, not the agent's to say (the walk, 2026-11-22: told "under your answer", the agent wrote "the chart below"
     # over a picture drawn above its words): shown, at this step
     said = ' '.join(x for x in (f"Shown in the owner's chat at this step: {', '.join(r['name'] for r in rows)}." if rows else '',
-                                f"In the owner's chat already, previewed as a file of this task: {', '.join(drawn)}." if drawn else '',
                                 f"Not shown - {'; '.join(why)}." if why else '') if x)
     if say: said = f'{said}\n{say}'
     return f'{said} {FILES_MARK}{json.dumps(rows, ensure_ascii=False, separators=(",", ":"))}' if rows else said
@@ -1668,7 +1911,8 @@ def replaced(store, doors, tid: int, was: list, out, old, why: str):
     # as its earlier reply having gone out, and it told the owner to check before Send - four times in one chat (the owner, 2026-11-09)
     now = {r['rid'] for r in verdicts.unsent(store, tid)}
     hit = [r['rid'] for r in was if _names(old, r)]
-    gone = next((i for i in hit if i not in now and (store.get_review(i) or {}).get('Status') == 'closed_unsent'), None)
+    from .card import state_of
+    gone = next((i for i in hit if i not in now and state_of(store.get_review(i) or {}) == 'withdrawn'), None)     # ...taken back in its place
     return {**o, 'replaced': gone} if gone else {**o, 'not_replaced': w.get('why')}
 
 
@@ -1677,6 +1921,8 @@ def replaced(store, doors, tid: int, was: list, out, old, why: str):
 # it had to save the mail's file there first. It names the file by the id its brief and read_message already show; only a file on a message
 # OF THIS TASK, checked here, at the server's door (server._agent_files) and again at the Send that carries it (verdicts._deliver_review)
 _AID = re.compile(r'^\s*(?:attachment\s*)?#?(\d+)\s*$', re.I)
+_DOC = re.compile(r'^\s*(?:m(\d+)/)?(D[0-9a-f]{7})\s*$')      # a linked document: m1073/D1a2b3c4 as read_message lists it, or one on this task
+DOC_ROWS = 100                                  # a linked table's rows a read hands back - CAP holds about that many
 def attached(store, tid: int, names) -> list:
     """The files a propose tool names to attach: one in the task's own folder, or anywhere it may read, copied there (outputs.take), its bytes - or one that came on
     this task's own mail by its attachment id (mail_file), by that id. Anything else is a ValueError."""
@@ -1815,10 +2061,10 @@ def rpc(msg: dict, run, skip=(), tid=None, told: list = None, store=None) -> dic
         # ...as the data it is where it is JSON (scrub_json): read decoded, a value's line starts where it starts and its key is its label
         from .redact import scrub, scrub_json
         had = set(found_on(tid))
-        try: said = run(name, args); out = ok({'content': [{'type': 'text', 'text': scrub_json(said)},
-                                                           *([{'type': 'text', 'text': said.manual}] if getattr(said, 'manual', '') else []),
-                                                           *({'type': 'image', 'data': b, 'mimeType': m} for m, b in getattr(said, 'pictures', ()))], 'isError': False})
-        except Exception as e: out = ok({'content': [{'type': 'text', 'text': scrub(failed(name, e))}], 'isError': True})
+        said, bad = reply(name, lambda: run(name, args), args)
+        out = ok({'content': [{'type': 'text', 'text': scrub(said) if bad else scrub_json(said)},
+                              *([{'type': 'text', 'text': said.manual}] if getattr(said, 'manual', '') else []),
+                              *({'type': 'image', 'data': b, 'mimeType': m} for m, b in getattr(said, 'pictures', ()))], 'isError': bad})
         if found_on(tid) - had and told is not None: told.append({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'})
         return out
     return err(-32601, f'method {m!r} is not served here')
@@ -1848,6 +2094,12 @@ def answer(done: str = '', not_done: str = '', next: str = '', data: dict = None
     # ...a view's or files' mark is read from where it stands to the end of the answer (viewSpec.specIn, filesOf): what carries one goes last
     return '\n'.join([*lines, f'{DONE}{done}'] if any(m in done for m in _MARKED) else [f'{DONE}{done}', *lines])
 _MARKED = ('TASKUARY-VIEW ', 'TASKUARY-FILES ')
+def reply(name: str, go, args: dict = None) -> tuple:
+    "THE ONE WRAPPER every road's call ends in (rpc, apiagent.turn): (go()'s answer in the one shape - or its failure - and whether it failed)."
+    try: out = go()
+    except Exception as e: return failed(name, e, args), True
+    if (said := answered(out)) is not out and isinstance(out, Pictured): said = Pictured(said); said.pictures, said.manual = out.pictures, out.manual
+    return said, False
 def answered(out) -> str:
     "A tool's answer in the one shape (answer): what it gave as done - its JSON fields kept, a failure in them as not done - unless it is so already."
     out = out if isinstance(out, str) else _j(out)
@@ -1859,8 +2111,8 @@ def answered(out) -> str:
     if got.get('ok') is False:
         return answer(not_done=one_line(got.get('why') or got.get('says') or got.get('error') or got.get('send_error') or 'it did not go'),
                       next=one_line(got.get('fix') or '') or 'go on with what does not hang on it', data=got)
-    # ...what it says it did is its done - a card's, what it stands as (propose's `shown`), before the record of every card
-    k = next((k for k in ('says', 'shown', 'your_cards') if got.get(k)), '')
+    # ...what it says it did is its done - a card's press, what came of it; a card's, what it stands as (propose's `shown`), before the record of every card
+    k = next((k for k in ('came_of_it', 'says', 'shown', 'your_cards') if got.get(k)), '')
     return answer(done=one_line(got[k]) if k else 'as its fields say', data=got)
 # ...AND THE STEP IS ONE THE AGENT CAN TAKE THROUGH THE DOOR IT CAME IN BY (the truth judge, 2026-11-18): `taskuary --message ZZZ` from a shell
 # agent read "Next: search_messages lists them" - a tool it does not have. A thing an agent can do is named from ONE table, by its name on each
@@ -1945,33 +2197,30 @@ def no_message(mid) -> str:
 
 def fields_of(name: str) -> set:
     "Every field name a tool's schema names, nested ones too - what a missing-key failure may fairly blame on the call."
-    def walk(o):
-        if isinstance(o, dict): return set(o.get('properties') or {}) | {k for v in o.values() for k in walk(v)}
-        return {k for v in o for k in walk(v)} if isinstance(o, list) else set()
-    return walk(TOOLS[name][2]) if name in TOOLS else set()
-def failed(name: str, e: Exception) -> str:
-    """A tool's failure in plain words the agent can pass on - never a Python type name or traceback (a picture post came back as a raw
-    "ValueError: ... is not in the subpath of ...", and the agent read the owner that)."""
-    detail = getattr(e, 'detail', None)                      # an HTTPException from a door: its words are the refusal
-    # ...a KeyError is the agent's missing field only when the key IS one of the tool's fields: one raised inside Taskuary's own reading (walk 35:
-    # the calendar answered a bare `'status'`, a record lacking the key) is Taskuary's failure, said so, with the way on - never "you left it out"
+    return set(re.findall(r'"(\w+)": \{', json.dumps(spec(name)[1]))) - {'properties', 'items', 'additionalProperties'}
+def failed(name: str, e: Exception, a: dict = None) -> str:
+    "Call `a` of `name` failing, in plain words - never a type name or traceback: the call made right where it was at fault, else the way on."
+    detail, known = getattr(e, 'detail', None), name in TOOLS or name in HANDS          # an HTTPException from a door: its words are the refusal
+    inside = lambda what: refusal(f'{name} failed inside Taskuary - {what}; your call was not at fault', 'go on without it and tell the owner it could '
+                                  'not be read' if TOOLS.get(name, ('',))[0] == 'read' else 'my_task shows what came of it; do not call it again')
+    # ...a KeyError is the agent's only when the key IS a field of the tool (walk 35: the calendar's own record lacked `'status'`)
     if isinstance(e, KeyError):
         k = e.args[0] if e.args else '?'
-        if name not in TOOLS or k in fields_of(name): return refusal(f'`{echo(k)}` was not given', f'call {name} again with it')     # ...an executor's fields are its own
+        if not known or k in fields_of(name) or spec(name)[1].get('additionalProperties'): return refusal(f'`{echo(k)}` was not given', call_of(name, a, k))
         logger.warning(f'mcp tool {name} failed inside Taskuary: {e!r}')
-        return refusal(f'{name} failed inside Taskuary - a record it read had no `{echo(k)}`; your call was not at fault',
-                       'go on without it and tell the owner it could not be read' if TOOLS.get(name, ('',))[0] == 'read'
-                       else 'my_task shows what came of it; do not call it again')
+        return inside(f'a record it read had no `{echo(k)}`')
     # ...and a door's own model refusing a field says which and how, never a Pydantic dump with its web address
     if callable(getattr(e, 'errors', None)) and type(e).__name__ == 'ValidationError':
-        bad = '; '.join(f"`{'.'.join(map(str, x.get('loc') or ())) or '?'}` {str(x.get('msg') or 'is not right').lower()}" for x in e.errors()[:5])
-        return refusal(bad, f'call {name} again with that fixed', see=('find_tools', f'{name} has its whole instructions'))
-    if detail is None and not isinstance(e, (ValueError, TypeError, PermissionError, LookupError)): logger.warning(f'mcp tool {name} failed: {e!r}')
-    # ...cut to 1000 characters in what happened, never in the next step - and the step only one refusal wrote (steps_of), else none
+        locs = [x.get('loc') or ('?',) for x in e.errors()[:5]]
+        return refusal('; '.join(f"`{'.'.join(map(str, l))}` {str(x.get('msg') or 'is not right').lower()}" for l, x in zip(locs, e.errors())), call_of(name, a, *(l[0] for l in locs)))
+    refused = detail is not None or isinstance(e, (ValueError, TypeError, PermissionError, LookupError))
+    if not refused: logger.warning(f'mcp tool {name} failed: {e!r}')
+    # ...cut to 1000 characters in what happened, never in the next step - and the step only one refusal wrote (steps_of), else its call
     said, step = steps_of(str(detail if detail is not None else e).strip())
-    said = said.strip()[:1000]
-    # ...and never without the way on (no dead ends): a refusal that named none is answered with the plain one
-    return _said(said, step or f'fix what it names and call {name} again') if said else refusal('it did not work, and said nothing about why', 'try it once more')
+    if not refused and not step and known: return inside(said.strip()[:1000] or 'it said nothing about why')
+    return _said(said.strip()[:1000] or 'it was refused, and said nothing about why',
+                 step or call_of(name, {k: v for k, v in a.items() if k in ('type', 'connector_id') or (spec(name)[1]['properties'].get(k) or {}).get('enum')}
+                                 if known and isinstance(a, dict) else None))
 
 
 # ── wiring it into a session ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -2019,7 +2268,9 @@ def codex_args(task_id) -> list:
     # ...and its commands run in a Windows sandbox that works here (harness.windows_sandbox): his own elevated one stands where his home holds
     # its setup - never named here, as an AI card's own home holds none and runs MXC from its config.toml
     win = ['-c', f'windows.sandbox="{harness.MXC}"'] if harness.windows_sandbox(codex_home()) == harness.MXC else []
-    return codex_roots(['-c', f'mcp_servers.{SERVER}.url="{url(task_id)}"', '-c', f'mcp_servers.{SERVER}.env_http_headers={hdrs}', *harness.tool_args(), *win],
+    # ...and a call of ours may wait days for his press (held): Codex's own tool timeout would cut it at once
+    return codex_roots(['-c', f'mcp_servers.{SERVER}.url="{url(task_id)}"', '-c', f'mcp_servers.{SERVER}.env_http_headers={hdrs}',
+                        '-c', f'mcp_servers.{SERVER}.tool_timeout_sec={HELD_FOR}', *harness.tool_args(), *win],
                        outputs.env_folder(task_id) or outputs.folder(int(task_id)))
 
 

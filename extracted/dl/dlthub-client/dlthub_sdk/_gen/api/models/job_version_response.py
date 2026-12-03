@@ -7,7 +7,6 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
 from ..models.instance_size import InstanceSize
 from ..models.job_type import JobType
@@ -15,6 +14,7 @@ from ..models.run_provider import RunProvider
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.retry_policy_response import RetryPolicyResponse
     from ..models.t_job_definition import TJobDefinition
 
 
@@ -37,6 +37,8 @@ class JobVersionResponse:
         max_run_time_seconds (int): Maximum allowed run duration in seconds for this job version
         profile (str): The profile the job runs under
         provider (RunProvider | str): Run provider for runs using this job version (e.g. 'tower', 'modal', 'local')
+        retry_policy (None | RetryPolicyResponse): The job's retry settings, resolved from its `__retry*` tags; `null`
+            when there is no `__retry` tag or the tags are malformed.
         updated_at (datetime.datetime): When it was last changed.
         version (int): Version number, starting at 1 and incremented by each update to the job: a job's current version,
             or a job version's own number.
@@ -72,6 +74,7 @@ class JobVersionResponse:
     max_run_time_seconds: int
     profile: str
     provider: RunProvider | str
+    retry_policy: None | RetryPolicyResponse
     updated_at: datetime.datetime
     version: int
     default_trigger: None | str | Unset = UNSET
@@ -89,6 +92,8 @@ class JobVersionResponse:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.retry_policy_response import RetryPolicyResponse  # noqa: PLC0415
+
         created_at = self.created_at.isoformat()
 
         created_by = str(self.created_by)
@@ -120,6 +125,12 @@ class JobVersionResponse:
             provider = self.provider.value
         else:
             provider = self.provider
+
+        retry_policy: dict[str, Any] | None
+        if isinstance(self.retry_policy, RetryPolicyResponse):
+            retry_policy = self.retry_policy.to_dict()
+        else:
+            retry_policy = self.retry_policy
 
         updated_at = self.updated_at.isoformat()
 
@@ -225,6 +236,7 @@ class JobVersionResponse:
                 "max_run_time_seconds": max_run_time_seconds,
                 "profile": profile,
                 "provider": provider,
+                "retry_policy": retry_policy,
                 "updated_at": updated_at,
                 "version": version,
             }
@@ -258,10 +270,11 @@ class JobVersionResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.t_job_definition import TJobDefinition
+        from ..models.retry_policy_response import RetryPolicyResponse  # noqa: PLC0415
+        from ..models.t_job_definition import TJobDefinition  # noqa: PLC0415
 
         d = dict(src_dict)
-        created_at = isoparse(d.pop("created_at"))
+        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         created_by = UUID(d.pop("created_by"))
 
@@ -307,7 +320,22 @@ class JobVersionResponse:
 
         provider = _parse_provider(d.pop("provider"))
 
-        updated_at = isoparse(d.pop("updated_at"))
+        def _parse_retry_policy(data: object) -> None | RetryPolicyResponse:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                retry_policy_type_0 = RetryPolicyResponse.from_dict(data)
+
+                return retry_policy_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | RetryPolicyResponse, data)
+
+        retry_policy = _parse_retry_policy(d.pop("retry_policy"))
+
+        updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
         version = d.pop("version")
 
@@ -380,7 +408,7 @@ class JobVersionResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                interval_end_type_0 = isoparse(data)
+                interval_end_type_0 = datetime.datetime.fromisoformat(data)
 
                 return interval_end_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -397,7 +425,7 @@ class JobVersionResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                interval_start_type_0 = isoparse(data)
+                interval_start_type_0 = datetime.datetime.fromisoformat(data)
 
                 return interval_start_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -472,6 +500,7 @@ class JobVersionResponse:
             max_run_time_seconds=max_run_time_seconds,
             profile=profile,
             provider=provider,
+            retry_policy=retry_policy,
             updated_at=updated_at,
             version=version,
             default_trigger=default_trigger,

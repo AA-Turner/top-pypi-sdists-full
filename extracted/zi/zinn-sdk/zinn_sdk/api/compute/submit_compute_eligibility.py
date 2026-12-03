@@ -101,12 +101,11 @@ def sync_detailed(
     ⛔ An organisation that is already verified, or already pending, is refused `422` rather than
     silently re-queued: resubmitting would otherwise let a customer suspend their own verification, and
     let a rejected applicant re-enter the queue for ever. Requires `billing.payment.manage` — ⛔ **not**
-    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said until
-    D10689.
+    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeEligibilityRequest):
 
     Raises:
@@ -143,12 +142,11 @@ def sync(
     ⛔ An organisation that is already verified, or already pending, is refused `422` rather than
     silently re-queued: resubmitting would otherwise let a customer suspend their own verification, and
     let a rejected applicant re-enter the queue for ever. Requires `billing.payment.manage` — ⛔ **not**
-    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said until
-    D10689.
+    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeEligibilityRequest):
 
     Raises:
@@ -180,12 +178,11 @@ async def asyncio_detailed(
     ⛔ An organisation that is already verified, or already pending, is refused `422` rather than
     silently re-queued: resubmitting would otherwise let a customer suspend their own verification, and
     let a rejected applicant re-enter the queue for ever. Requires `billing.payment.manage` — ⛔ **not**
-    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said until
-    D10689.
+    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeEligibilityRequest):
 
     Raises:
@@ -220,12 +217,11 @@ async def asyncio(
     ⛔ An organisation that is already verified, or already pending, is refused `422` rather than
     silently re-queued: resubmitting would otherwise let a customer suspend their own verification, and
     let a rejected applicant re-enter the queue for ever. Requires `billing.payment.manage` — ⛔ **not**
-    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said until
-    D10689.
+    `billing.entitlement.manage`, a staff key no customer role holds, which is what this said.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeEligibilityRequest):
 
     Raises:

@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class LoadPackageStatus(str, Enum):
+class LoadPackageStatus(StrEnum):
     ABORTED = "aborted"
     EXTRACTED = "extracted"
     LOADED = "loaded"

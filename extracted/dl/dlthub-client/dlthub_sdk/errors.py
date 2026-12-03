@@ -1,7 +1,7 @@
 """Public exception tree.
 
-Every failure talking to the platform raises a `DlthubError`, so one `except`
-catches them. Invalid arguments raise `ValueError` before any request is sent,
+Every failed call to the runtime raises a `DlthubError`, so one `except` catches
+them all. An invalid argument raises `ValueError` before the SDK sends a request,
 and `with` on an async client raises `TypeError`.
 """
 
@@ -18,39 +18,39 @@ from packaging.version import InvalidVersion, Version
 from dlthub_sdk._glue.enums import EntityKind
 from dlthub_sdk.version import PKG_NAME, __version__
 
-#: Response header carrying the lowest client version the platform supports.
+#: Response header that carries the lowest client version that the runtime supports.
 MIN_CLIENT_VERSION_HEADER = "x-dlthub-min-client-version"
 
 
 @dataclass(frozen=True)
 class FieldError:
-    """One reason the platform rejected a request, as it reported it."""
+    """One reason that the runtime gave for a rejected request."""
 
     key: str | None
-    """The field at fault, when the platform named one."""
+    """The field at fault, when the runtime named one."""
     message: str
     """What is wrong with it."""
 
 
 @dataclass(frozen=True)
 class ClientUpdate:
-    """The platform requires a newer ``dlthub-client`` than the one installed."""
+    """The runtime requires a newer ``dlthub-client`` than the installed one."""
 
     installed: str
-    """The version running here."""
+    """The installed version."""
     minimum: str
-    """The lowest version the platform supports."""
+    """The lowest version that the runtime supports."""
 
     @classmethod
     def from_headers(cls, headers: Mapping[str, str]) -> ClientUpdate | None:
-        """Read the platform's minimum client version off one response.
+        """Read the minimum client version of the runtime from one response.
 
         Args:
             headers: The response headers, looked up case-insensitively.
 
         Returns:
-            The update, or ``None`` when the installed version is not below the
-            advertised minimum, or the response advertised none.
+            The update, or ``None`` when the installed version is not older than
+            the advertised minimum, or the response advertised none.
         """
         wanted = next(
             (v for k, v in headers.items() if k.lower() == MIN_CLIENT_VERSION_HEADER),
@@ -67,25 +67,25 @@ class ClientUpdate:
 
     def __str__(self) -> str:
         return (
-            f"Note: {PKG_NAME} {self.installed} is below the platform's supported "
-            f"minimum ({self.minimum}) and may be the cause of this error. Upgrade "
-            f"it (`uv sync --upgrade-package {PKG_NAME}` or `pip install --upgrade "
-            f"{PKG_NAME}`) and restart or redeploy to the dlthub platform."
+            f"Note: {PKG_NAME} {self.installed} is older than the runtime's supported "
+            f"minimum ({self.minimum}). This can cause the error. Upgrade it "
+            f"(`uv sync --upgrade-package {PKG_NAME}` or `pip install --upgrade "
+            f"{PKG_NAME}`). Then restart, or deploy again to the dltHub Runtime."
         )
 
 
 class DlthubError(Exception):
-    """Base for every error raised by the SDK.
+    """Base for every error that the SDK raises.
 
     Args:
         message: Human-readable description.
-        code: Stable platform error code, when the response carried one. Branch
-            on this; ``message`` is prose and may change between releases.
-        status: HTTP status the platform returned, when known.
-        fields: Per-field reasons, when the platform reported any.
+        code: Stable error code of the runtime, when the response carried one.
+            Unlike ``message``, it does not change between releases.
+        status: HTTP status that the server returned, when known.
+        fields: Per-field reasons, when the runtime reported any.
         client_update: Set when the failing response advertised a minimum
-            client version above the installed one, a likely cause of the
-            failure.
+            client version newer than the installed one. This is a likely cause
+            of the failure.
     """
 
     def __init__(
@@ -130,18 +130,18 @@ class NotAuthenticated(DlthubError):
 
 
 class DataplaneTokenRejected(NotAuthenticated):
-    """The data plane rejected the short-lived token the platform issued for it.
+    """The data plane rejected the short-lived token that the runtime issued for it.
 
-    Your own credential was accepted (it obtained that token), so renewing or
-    replacing it will not help. For regular calls the SDK has already fetched a
-    fresh token and retried once; uploads are not retried.
+    The runtime accepted the credential of the caller, which got that token, so a
+    renewed or new credential does not help. For regular calls, the SDK already
+    got a new token and retried once. The SDK does not retry an upload.
     """
 
 
 class NotAuthorized(DlthubError):
-    """The caller is authenticated but lacks the access the call needs.
+    """The caller is authenticated but lacks the access that the call needs.
 
-    `message` says what was missing.
+    `message` says what is missing.
     """
 
 
@@ -149,12 +149,12 @@ class NotFound(DlthubError):
     """The addressed resource does not exist.
 
     Args:
-        kind: What was looked for.
-        ref: The id or name that was not found, or ``None`` when the call
+        kind: The kind of entity that the call looked for.
+        ref: The ID or name that the call did not find, or ``None`` when the call
             addressed no particular one.
-        code: Stable platform error code, when the response carried one.
-        status: HTTP status the platform returned, when known.
-        fields: Per-field reasons, when the platform reported any.
+        code: Stable error code of the runtime, when the response carried one.
+        status: HTTP status that the server returned, when known.
+        fields: Per-field reasons, when the runtime reported any.
         client_update: As for :class:`DlthubError`.
     """
 
@@ -180,41 +180,41 @@ class NotFound(DlthubError):
 
 
 class Conflict(DlthubError):
-    """The current state does not allow the call, e.g. the workspace is archived.
+    """The current state does not allow the call, for example an archived workspace.
 
-    `code` names the reason when the platform gave one (`workspace_archived`,
-    `upstream_not_fresh`, ...) and `message` describes it. The set of reasons grows
-    with the platform, so branch on `code` rather than on this class alone.
+    `code` names the reason when the runtime gave one (`workspace_archived`,
+    `upstream_not_fresh`, ...), and `message` describes it. The set of reasons
+    grows with the runtime, so `code` is more specific than this class.
     """
 
 
 class ApiError(DlthubError):
-    """The platform rejected the request or returned an unusable response."""
+    """The runtime rejected the request or returned an unusable response."""
 
 
 class BadRequest(ApiError):
-    """The request itself was rejected. Retrying it unchanged will fail again.
+    """The runtime rejected the request itself. The same request fails again.
 
-    `message` says why, `code` names the reason when the platform gave one, and
-    `fields` carries the per-field reasons when the platform named any. Also
-    raised before sending when an argument cannot form a request, e.g. an id
-    that is not a uuid; `status` is then `None`.
+    `message` says why. `code` names the reason when the runtime gave one, and
+    `fields` carries the per-field reasons when the runtime named any. The SDK
+    also raises it before it sends a request, when an argument cannot form one,
+    for example an ID that is not a UUID. `status` is then `None`.
     """
 
 
 class ServerError(ApiError):
-    """The platform failed to handle the request. Retrying may succeed."""
+    """The server failed to handle the request. A retry can succeed."""
 
 
 class InvalidResponse(ApiError):
-    """A response did not parse, or broke an invariant the SDK depends on."""
+    """A response did not parse, or broke an invariant that the SDK depends on."""
 
 
 class TransportError(DlthubError):
-    """The request never produced a response.
+    """The request did not produce a response.
 
-    Nothing was applied platform-side only if the request never arrived, which
-    this error cannot distinguish — treat a mutation as of unknown outcome.
+    This error cannot tell if the request reached the runtime. As a result, the
+    outcome of a mutation is unknown.
     """
 
 
@@ -226,24 +226,24 @@ class TransportTimeout(TransportError, TimeoutError):
 
 
 class ConnectionFailed(TransportError, ConnectionError):
-    """The platform could not be reached."""
+    """The SDK did not reach the runtime."""
 
 
 class WaitTimeout(DlthubError, TimeoutError):
-    """What was awaited had not settled before the deadline. Nothing failed."""
+    """The awaited state did not settle before the deadline. Nothing failed."""
 
 
 class ScopeMissing(DlthubError, ValueError):
-    """The call needs an organization or workspace that was not given.
+    """The call needs an organization or workspace that the caller did not give.
 
-    For example, `runtime.workspaces.list()` without `organization_id` at
+    An example is `runtime.workspaces.list()` with no `organization_id`, at
     connect time or as an argument.
     """
 
 
 class UnboundEntity(DlthubError, AttributeError):
-    """The object was constructed directly, so it cannot call the platform.
+    """The object was constructed directly, so it cannot call the runtime.
 
-    Only objects returned by the SDK can. Also an `AttributeError`, so `hasattr`
-    keeps working.
+    Only an object that the SDK returns can call the runtime. The class is also an
+    `AttributeError`, so `hasattr` keeps working.
     """

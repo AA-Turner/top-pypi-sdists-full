@@ -1,4 +1,4 @@
-"""dltHub platform SDK.
+"""dltHub Runtime SDK.
 
     import dlthub_sdk
 
@@ -7,7 +7,7 @@
     for job in ws.jobs.list():
         print(job.job_ref, job.is_paused)
 
-The same calls, awaited, off `connect_async`:
+The same calls, awaited, from `connect_async`:
 
     runtime = dlthub_sdk.connect_async(token="...")
     ws = await runtime.workspaces.get(id="...")
@@ -15,8 +15,8 @@ The same calls, awaited, off `connect_async`:
         print(job.job_ref, job.is_paused)
 
 The entry point fixes the mode: nothing reached from `connect` returns an
-awaitable. From `connect_async`, calls to the platform return awaitables and
-listings return async iterables; navigating (e.g. `ws.jobs`) never awaits.
+awaitable. From `connect_async`, calls to the runtime return awaitables, and
+listings return async iterables. Navigation, for example `ws.jobs`, never awaits.
 """
 
 from __future__ import annotations
@@ -119,21 +119,21 @@ def connect(
     verify_ssl: bool = True,
     headers: Mapping[str, str] | None = None,
 ) -> Runtime[Sync]:
-    """Connect to the platform for blocking use.
+    """Connect to the runtime for blocking use.
 
     Args:
-        token: An API key (``dlt_u_``/``dlt_sa_`` prefixed) or a user JWT, when
-            the credential does not change. A JWT is not renewed, so a
-            long-lived client should hold an API key or pass ``credentials``.
-        credentials: Where to read the credential before each request, for one
-            that rotates. Renewed once if the platform rejects it. Exactly one
-            of this and ``token`` is required.
-        base_url: Platform base URL. Override for local or staging.
+        token: A personal or workspace API key (``dlt_u_`` or ``dlt_sa_`` prefix)
+            or a user JWT, when the credential does not change. The SDK does not
+            renew a JWT. A long-lived client needs an API key or ``credentials``.
+        credentials: Where the SDK reads a rotating credential before each
+            request. The SDK renews it once if the runtime rejects it. The call
+            needs exactly one of this and ``token``.
+        base_url: Base URL of the runtime. Set it for a local or staging runtime.
         organization_id: Default organization, so ``workspaces.list()`` needs no
             argument.
-        verify_ssl: Verify the platform's TLS certificate. Applies on both
-            planes.
-        headers: Sent with every request, on both planes.
+        verify_ssl: Whether the SDK verifies the TLS certificate of the runtime,
+            on both planes.
+        headers: Headers that the SDK sends with every request, on both planes.
 
     Returns:
         A blocking :class:`Runtime`.
@@ -168,12 +168,12 @@ def connect_async(
     verify_ssl: bool = True,
     headers: Mapping[str, str] | None = None,
 ) -> Runtime[Async]:
-    """Connect to the platform for awaited use.
+    """Connect to the runtime for awaited use.
 
     Args:
         token: As for :func:`connect`.
         credentials: As for :func:`connect`, awaited.
-        base_url: Platform base URL. Override for local or staging.
+        base_url: Base URL of the runtime. Set it for a local or staging runtime.
         organization_id: Default organization, so ``workspaces.list()`` needs no
             argument.
         verify_ssl: As for :func:`connect`.

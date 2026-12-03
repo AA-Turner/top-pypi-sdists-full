@@ -133,6 +133,16 @@ def test_sm86_launches_fit_shared_memory(heads, head_dim, window, topk, forward_
     assert not over_shared_memory(launches, SM86_MAX_SHARED_MEMORY)
 
 
+def test_launches_after_compile_only_build_real_kernels():
+    """Compile-only builds skip ptxas; afterwards the same launches compile and run locally."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for Triton")
+    inputs = make_inputs(4, 128, topk=8)
+    with compile_only_for_target(SM86_CAPABILITY, SM86_MAX_SHARED_MEMORY):
+        gather_attn(**inputs, sliding_window_size=64, kernel_options={"backend": "triton"})
+    assert_training_matches_reference(inputs, window=64, tolerance=2e-2)
+
+
 @pytest.mark.parametrize(
     "heads,latent_dim,rope_dim",
     [(96, 512, 0), (96, 512, 64), (96, 512, 128), (128, 128, 128)],
@@ -249,7 +259,9 @@ def test_fp32_window_training_matches_reference(head_dim):
         (256, 64, torch.bfloat16),
         (128, 64, torch.bfloat16),
         (256, 64, torch.float32),
+        (384, 64, torch.float32),
         (512, 64, torch.float32),
+        (512, 64, torch.float16),
     ],
 )
 def test_sm86_tiles_match_reference(head_dim, window, dtype):
@@ -265,7 +277,9 @@ def test_sm86_tiles_match_reference(head_dim, window, dtype):
 
 
 @pytest.mark.parametrize("head_dim", [64, 128, 256, 512])
-@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32], ids=["bf16", "fp32"])
+@pytest.mark.parametrize(
+    "dtype", [torch.float16, torch.bfloat16, torch.float32], ids=["fp16", "bf16", "fp32"]
+)
 def test_sm100_launches_fit_shared_and_tensor_memory(dtype, head_dim):
     """Every generic-schedule launch has a config within SM100 shared and tensor memory."""
     if not torch.cuda.is_available():

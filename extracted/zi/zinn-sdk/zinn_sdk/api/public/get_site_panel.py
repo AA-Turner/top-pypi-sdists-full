@@ -92,7 +92,7 @@ def sync_detailed(
     become an oracle for which site ids exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePanelRequest): What the must-use plugin tells us about itself when it asks.
 
@@ -142,7 +142,7 @@ def sync(
     become an oracle for which site ids exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePanelRequest): What the must-use plugin tells us about itself when it asks.
 
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     become an oracle for which site ids exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePanelRequest): What the must-use plugin tells us about itself when it asks.
 
@@ -235,7 +235,7 @@ async def asyncio(
     become an oracle for which site ids exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePanelRequest): What the must-use plugin tells us about itself when it asks.
 

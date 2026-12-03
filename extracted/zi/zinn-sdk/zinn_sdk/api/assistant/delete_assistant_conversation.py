@@ -73,11 +73,13 @@ def sync_detailed(
     """Delete a conversation and everything in it.
 
      ⭐ A real delete, cascading to the turns — not an archive flag. A customer asking us to forget a
-    conversation about their own account is entitled to have it gone.
+    conversation about their own account is entitled to have it gone. Writes an
+    `assistant.conversation_deleted` audit row. Another organization's or a colleague's conversation is
+    a `404`.
 
     Args:
-        conversation_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,11 +108,13 @@ def sync(
     """Delete a conversation and everything in it.
 
      ⭐ A real delete, cascading to the turns — not an archive flag. A customer asking us to forget a
-    conversation about their own account is entitled to have it gone.
+    conversation about their own account is entitled to have it gone. Writes an
+    `assistant.conversation_deleted` audit row. Another organization's or a colleague's conversation is
+    a `404`.
 
     Args:
-        conversation_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,11 +138,13 @@ async def asyncio_detailed(
     """Delete a conversation and everything in it.
 
      ⭐ A real delete, cascading to the turns — not an archive flag. A customer asking us to forget a
-    conversation about their own account is entitled to have it gone.
+    conversation about their own account is entitled to have it gone. Writes an
+    `assistant.conversation_deleted` audit row. Another organization's or a colleague's conversation is
+    a `404`.
 
     Args:
-        conversation_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -165,11 +171,13 @@ async def asyncio(
     """Delete a conversation and everything in it.
 
      ⭐ A real delete, cascading to the turns — not an archive flag. A customer asking us to forget a
-    conversation about their own account is entitled to have it gone.
+    conversation about their own account is entitled to have it gone. Writes an
+    `assistant.conversation_deleted` audit row. Another organization's or a colleague's conversation is
+    a `404`.
 
     Args:
-        conversation_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        conversation_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

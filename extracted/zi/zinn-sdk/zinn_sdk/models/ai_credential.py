@@ -24,8 +24,7 @@ class AiCredential:
     """A pointer to a customer's own provider key. ⛔ There is deliberately no field here that could carry the secret.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         provider (AiProviderCode): An LLM vendor a customer may bring their own key for. `xai` was added by W24-G on the
             owner's 2026-08-20 instruction naming Grok alongside Claude and ChatGPT.
         label (str):
@@ -43,10 +42,10 @@ class AiCredential:
         last_error (str | Unset): The provider's own reason, trimmed, for the customer to act on. "Your credit balance
             is too low" needs a different response from "this key was revoked".
         failure (None | Unset | VendorFailure): What the customer is told about the last failure, and where they may be
-            sent (CLAUDE.md §57). `null` when the key works or has never been tried — ⛔ which is not the same as "fine", and
-            the screen must keep `state`'s three-way distinction rather than reading a null here as healthy. It sits beside
-            `last_error` rather than replacing it: the vendor's own words are what a support engineer needs, and the class
-            plus the link are what the customer needs.
+            sent. `null` when the key works or has never been tried — ⛔ which is not the same as "fine", and the screen must
+            keep `state`'s three-way distinction rather than reading a null here as healthy. It sits beside `last_error`
+            rather than replacing it: the vendor's own words are what a support engineer needs, and the class plus the link
+            are what the customer needs.
         verified_at (datetime.datetime | None | Unset): The last time a real call on this key succeeded. ⛔ `null` means
             **never proven**, not broken — telling a customer their valid key is invalid is worse than saying nothing.
         last_used_at (datetime.datetime | None | Unset):

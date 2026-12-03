@@ -19,6 +19,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from arthur_client.api_bindings.models.patch_dataset_locator import PatchDatasetLocator
 from typing import Optional, Set
@@ -30,8 +31,9 @@ class PatchDataset(BaseModel):
     """ # noqa: E501
     name: Optional[StrictStr] = None
     dataset_locator: Optional[PatchDatasetLocator] = None
+    ml_task_type: Optional[MLTaskType] = None
     model_problem_type: Optional[ModelProblemType] = None
-    __properties: ClassVar[List[str]] = ["name", "dataset_locator", "model_problem_type"]
+    __properties: ClassVar[List[str]] = ["name", "dataset_locator", "ml_task_type", "model_problem_type"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -85,6 +87,11 @@ class PatchDataset(BaseModel):
         if self.dataset_locator is None and "dataset_locator" in self.model_fields_set:
             _dict['dataset_locator'] = None
 
+        # set to None if ml_task_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.ml_task_type is None and "ml_task_type" in self.model_fields_set:
+            _dict['ml_task_type'] = None
+
         # set to None if model_problem_type (nullable) is None
         # and model_fields_set contains the field
         if self.model_problem_type is None and "model_problem_type" in self.model_fields_set:
@@ -104,6 +111,7 @@ class PatchDataset(BaseModel):
         _obj = cls.model_validate({
             "name": obj.get("name"),
             "dataset_locator": PatchDatasetLocator.from_dict(obj["dataset_locator"]) if obj.get("dataset_locator") is not None else None,
+            "ml_task_type": obj.get("ml_task_type"),
             "model_problem_type": obj.get("model_problem_type")
         })
         return _obj

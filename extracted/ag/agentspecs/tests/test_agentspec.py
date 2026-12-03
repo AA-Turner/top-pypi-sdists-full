@@ -373,7 +373,7 @@ def test_the_catalogue_has_one_application_of_each_kind() -> None:
     assert get_agent("web-research:0.0.1") is AGENT_CATALOGUE["web-research"]
     assert get_agent("nope") is None
     assert [found.id for found in list_agents(AgentKind.WORKER) if found.id in WITH_INTERFACE] == [
-        "aws-steward-agent",
+        "clouder",
         "inbox-triage",
         "pipeline-report",
     ]
@@ -928,8 +928,8 @@ EXAMPLES = {
     "report-from-a-file": AgentKind.WIDGET,
     "pipeline-report": AgentKind.WORKER,
     "inbox-triage": AgentKind.WORKER,
-    # Cloud Steward: an AWS account's savings, read with a read-only role.
-    "aws-steward-agent": AgentKind.WORKER,
+    # Clouder: an AWS account's savings, read with a read-only role.
+    "clouder": AgentKind.WORKER,
     # The Personal Agent Protocol's: a personal agent at a shop, and a company.
     "order-desk": AgentKind.CHAT,
     "exchange-desk": AgentKind.CHAT,
@@ -3090,3 +3090,21 @@ def test_the_traveller_demo_finds_real_places_with_overture_in_any_city() -> Non
     # The map comes with the overture server and show_trip_map, not the agent's own ui.
     server = agentspecs.agents._catalogue("mcp-servers")["overture"]
     assert [ui["plugin"] for ui in server["ui"]] == ["trip-map"]
+
+
+@pytest.mark.parametrize(
+    ("section", "said"),
+    [
+        ({"interface": {"bogus": 1}}, "interface.bogus is not a field of the spec"),
+        (
+            {"deployment": {"hosted": {"bogus": 1}}},
+            "deployment.hosted.bogus is not a field of the spec",
+        ),
+    ],
+)
+def test_a_key_the_interface_or_the_hosted_deployment_does_not_know_is_refused(
+    section: dict, said: str
+) -> None:
+    spec = {"id": "x", "name": "X", "kind": "chat", "extends": "chat-agent"}
+    with pytest.raises(AgentError, match=re.escape(said)):
+        parse_agent({**spec, **section})

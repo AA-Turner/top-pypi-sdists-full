@@ -1,37 +1,50 @@
 """Qwen3 decode megakernel: each instruction alone, then whole decode steps."""
 
+import dataclasses
+
 import pytest
 import torch
 import torch.nn.functional as F
 
 pytest.importorskip("cutlass.cute")
 
+from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.testing.perfetto_trace import read_slices
 from attn_gym.warpdrive import ProtocolError, RoleConfig
 from attn_gym.warpdrive.examples import qwen_megakernel as mk
-from attn_gym.warpdrive.examples import qwen_megakernel_trace as mk_trace
-from attn_gym.warpdrive.examples.qwen_megakernel_ref import (
-    LAYER_TENSORS,
+from attn_gym.warpdrive.examples.megakernel.constants import COMPUTE_WARPS, HEAD_DIM, ROWS
+from attn_gym.warpdrive.examples.qwen_megakernel import trace as mk_trace
+from attn_gym.warpdrive.examples.qwen_megakernel.ref import (
     QwenConfig,
-    QwenWeights,
+    YarnScaling,
     compare_logits,
     decode_step_ref,
     forward_tokens,
     load_qwen3_weights,
     make_decode_state,
+    random_weights,
     rms_norm,
     rope,
 )
 from attn_gym.warpdrive.profiler import Range
-from attn_gym.warpdrive.trace_session import work_item_ranges
+from attn_gym.warpdrive.trace_session import _roles, work_item_ranges
+
+pytestmark = pytest.mark.usefixtures("release_cuda_memory")
 
 MAX_LEN = 256
 
 
+def require_decode_engine(engine: str) -> None:
+    if not cuda_runs_sm100_kernels() and not (
+        engine == "cuda_core"
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_capability() == (12, 1)
+    ):
+        pytest.skip("requires an SM100-family GPU or the CUDA-core engine on SM121")
+
+
 def cached_weights(repo: str):
     """Load the checkpoint from the local HF cache; skip if it is missing, never download."""
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 10:
-        pytest.skip("the megakernel requires an SM100-family GPU")
     hub = pytest.importorskip("huggingface_hub")
     pytest.importorskip("safetensors")
     path = hub.try_to_load_from_cache(repo, "config.json")
@@ -41,7 +54,13 @@ def cached_weights(repo: str):
 
 
 @pytest.fixture(scope="module")
-def weights_0_6b():
+def sm100_checkpoint_matrix():
+    if not cuda_runs_sm100_kernels():
+        pytest.skip("the checkpoint matrix requires an SM100-family GPU")
+
+
+@pytest.fixture(scope="module")
+def weights_0_6b(sm100_checkpoint_matrix):
     return cached_weights("Qwen/Qwen3-0.6B")
 
 
@@ -59,7 +78,7 @@ LARGE = pytest.mark.xdist_group("qwen-large-checkpoints")
         pytest.param("Qwen/Qwen3-32B", marks=LARGE),
     ],
 )
-def weights(request):
+def weights(request, sm100_checkpoint_matrix):
     """Family members that each change a tiling: 1.7B doubles the hidden size; 8B runs two
     attention rows per kv head, 8-head o_proj splits and an untied LM head; 14B serves one q
     head per attention row (GQA group 5), splits the o_proj combine into partial passes and
@@ -76,15 +95,16 @@ def cache_shape(config: QwenConfig) -> tuple[int, int, int, int]:
 
 
 def rope_at(pos: int):
-    table = mk.rope_table(pos + 1, "cuda")[pos]
+    table = mk.rope_table(QwenConfig(), pos + 1, "cuda")[pos]
     return table[0][None], table[1][None]
 
 
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
 @pytest.mark.parametrize("op", ["qkv", "attn", "gateup", "down", "lmhead"])
-def test_single_instruction(weights, op):
+def test_single_instruction(weights, op, engine):
     """One instruction type over all layers, from random inputs in its scratch buffers."""
     torch.manual_seed(0)
-    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(getattr(mk, op.upper()),))
+    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(getattr(mk, op.upper()),), engine=engine)
     config = weights.config
     q_heads, kv_heads = config.num_q_heads, config.num_kv_heads
     view = runner.values
@@ -100,7 +120,7 @@ def test_single_instruction(weights, op):
     runner.step_info.copy_(torch.tensor([token, pos], dtype=torch.int32))
     runner.launch(*caches)
     torch.cuda.synchronize()
-    assert runner.state.tolist() == [1, 0], "the last CTA advances the epoch"
+    assert runner.state[0].item() == 1 and not runner.state[1:].any(), "one epoch per step"
 
     w, eps = weights, 1e-6
     for layer in range(config.num_layers):
@@ -115,7 +135,7 @@ def test_single_instruction(weights, op):
         elif op == "attn":
             qkv = inputs["qkv"][layer].bfloat16()
             cos, sin = rope_at(pos)
-            q, k, v = qkv.view(-1, mk.HEAD_DIM).split((q_heads, kv_heads, kv_heads))
+            q, k, v = qkv.view(-1, HEAD_DIM).split((q_heads, kv_heads, kv_heads))
             q = rope(rms_norm(q, w.q_norm[layer], eps), cos, sin)
             k = rope(rms_norm(k, w.k_norm[layer], eps), cos, sin)
             torch.testing.assert_close(caches[0][layer, :, pos], k)
@@ -151,10 +171,60 @@ def test_single_instruction(weights, op):
         torch.testing.assert_close(runner.logits, expected, atol=2e-2, rtol=1e-2)
 
 
-def test_oproj_instruction(weights):
+def test_tcgen05_qkv_combines_k_partials_before_bf16_rounding():
+    require_decode_engine("tcgen05")
+    config = QwenConfig(
+        hidden_size=2048, num_layers=1, num_q_heads=8, num_kv_heads=8,
+        intermediate_size=1024, vocab_size=1024,
+    )  # fmt: skip
+    weights = random_weights(config)
+    weights.embed[0].fill_(1)
+    weights.input_ln[0].fill_(1)  # the normalized GEMV input rounds to all ones
+    row = weights.q_proj[0, 0]
+    row.fill_(2**-30)
+    row[0], row[1] = 1, 2**-8
+    # 1 + 2^-8 is the bf16 midpoint. Each K=16 MMA contributes less than one fp32 ulp
+    # there, but the tail moves the exact dot strictly above the midpoint.
+    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(mk.QKV,), engine="tcgen05")
+    runner.step_info[1] = 1
+    caches = [torch.empty(cache_shape(config), dtype=torch.bfloat16, device="cuda") for _ in "kv"]
+    runner.launch(*caches)
+    assert runner.values("qkv")[0, 0].item() == 1 + 2**-7
+
+
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_gateup_sums_a_residual_wider_than_registers(engine):
+    """Batch-one gate/up sums h_in and o_proj's partials itself. Past 8192 hidden columns a
+    thread's share outgrows its registers and is staged through SMEM: h_mid and the activation
+    must match the reference either way."""
+    torch.manual_seed(2)
+    config = QwenConfig(
+        hidden_size=9216, num_layers=1, num_q_heads=8, num_kv_heads=8, intermediate_size=1024,
+        vocab_size=1024,
+    )  # fmt: skip
+    weights = random_weights(config)
+    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(mk.GATEUP,), engine=engine)
+    inputs = {}
+    for name in ("h_in", "o_part"):
+        shape = runner.values(name).shape
+        values = torch.randn(shape, device="cuda") / 4 if name == "o_part" else bf16_values(*shape)
+        runner.set_values(name, values)
+        inputs[name] = values
+    runner.step_info.copy_(torch.tensor([0, 10], dtype=torch.int32))
+    runner.launch(*[bf16_values(*cache_shape(config)).bfloat16() for _ in "kv"])
+    torch.cuda.synchronize()
+    h = (inputs["h_in"][0] + inputs["o_part"][0].sum(0).bfloat16()).bfloat16()
+    norm = rms_norm(h, weights.post_ln[0], 1e-6)
+    expected = F.silu(F.linear(norm, weights.gate[0])) * F.linear(norm, weights.up[0])
+    torch.testing.assert_close(runner.values("h_mid")[0], h.float())
+    torch.testing.assert_close(runner.values("act")[0], expected.float(), atol=1e-2, rtol=2e-2)
+
+
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_oproj_instruction(weights, engine):
     """o_proj combines KV-split partials: split s carries weight 2^m_s and sum l_s."""
     torch.manual_seed(1)
-    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(mk.OPROJ,))
+    runner = mk.QwenMegakernel(weights, MAX_LEN, ops=(mk.OPROJ,), engine=engine)
     o = torch.randn(runner.values("attn_o").shape, device="cuda")  # (L, group, split, head, d)
     m = torch.randn(runner.values("attn_ml").shape[:-1], device="cuda") * 3  # (L, grp, head, sp)
     den = torch.rand(m.shape, device="cuda") + 0.5
@@ -180,7 +250,21 @@ def test_oproj_instruction(weights):
         (1500, 1536, "static", 19),
     ],
 )
-def test_decode_steps(weights, ctx, max_len, schedule, splits):
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_decode_steps(weights, ctx, max_len, schedule, splits, engine):
+    check_decode_steps(weights, ctx, max_len, schedule, splits, engine)
+
+
+def test_sm121_checkpoint_decode_steps():
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (12, 1):
+        pytest.skip("requires SM121")
+    weights = cached_weights("Qwen/Qwen3-0.6B")
+    check_decode_steps(
+        weights, ctx=127, max_len=256, schedule="static", splits=16, engine="cuda_core"
+    )
+
+
+def check_decode_steps(weights, ctx, max_len, schedule, splits, engine):
     """Test teacher-forced decode steps under both schedules against an fp32 oracle.
 
     Context 127 crosses a KV-block boundary at position 128. Context 1500 gives each split
@@ -188,7 +272,7 @@ def test_decode_steps(weights, ctx, max_len, schedule, splits):
     bf16 reference's error budget. Pick the oracle's token when its lead exceeds 0.5, write
     only cache row pos, mask NaN-poisoned unused rows, and repeat launches bit for bit.
     """
-    runner = mk.QwenMegakernel(weights, max_len, schedule=schedule, splits=splits)
+    runner = mk.QwenMegakernel(weights, max_len, schedule=schedule, splits=splits, engine=engine)
     caches, token, pos = make_decode_state(weights, ctx, max_len, seed=ctx)
     for cache in caches:
         cache[:, :, pos:] = float("nan")
@@ -223,45 +307,102 @@ def test_decode_steps(weights, ctx, max_len, schedule, splits):
         for cache, source in zip((*ours, *theirs), (*oracle, *oracle)):
             cache[:, :, pos + step] = source[:, :, pos + step].bfloat16()  # same inputs next step
     assert sum(errors) <= 2 * sum(ref_errors), (errors, ref_errors)
-    assert runner.state.tolist() == [6, 0]  # one epoch per launch
+    assert runner.state[0].item() == 6 and not runner.state[1:].any()  # one epoch per step
 
 
-def random_weights(config: QwenConfig, seed: int = 0) -> QwenWeights:
-    """bf16 weights of ``config``'s shapes: N(0, 1/fan_in) projections, norms near 1."""
-    generator = torch.Generator(device="cuda").manual_seed(seed)
-    q, kv, d = config.num_q_heads, config.num_kv_heads, config.head_dim
-    h, inter = config.hidden_size, config.intermediate_size
-    shapes = {
-        "input_ln": (h,), "post_ln": (h,), "q_norm": (d,), "k_norm": (d,),
-        "q_proj": (q * d, h), "k_proj": (kv * d, h), "v_proj": (kv * d, h),
-        "o_proj": (h, q * d), "gate": (inter, h), "up": (inter, h), "down": (h, inter),
-    }  # fmt: skip
-    assert set(shapes) == set(LAYER_TENSORS)
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_atomic_schedule_matches_the_static_schedule(engine):
+    """The atomic schedule's per-layer launches match the default static schedule bit for bit,
+    logits and new K/V rows, across repeated steps. The epoch advances once per step."""
+    require_decode_engine(engine)
+    config = QwenConfig(
+        hidden_size=1024, num_layers=3, num_q_heads=16, num_kv_heads=8,
+        intermediate_size=3072, vocab_size=4096,
+    )  # fmt: skip
+    weights = random_weights(config)
+    caches, token, pos = make_decode_state(weights, 130, MAX_LEN, seed=5)
+    ours, theirs = [c.clone() for c in caches], [c.clone() for c in caches]
+    runner = mk.QwenMegakernel(weights, MAX_LEN, engine=engine, schedule="atomic")
+    reference = mk.QwenMegakernel(weights, MAX_LEN, engine=engine)
+    assert len(runner.tables) == config.num_layers + 1  # a launch per layer, then the LM head
+    for step in range(3):
+        logits = runner(weights, token, pos + step, *ours)
+        expected = reference(weights, token, pos + step, *theirs)
+        assert torch.equal(logits, expected)
+        token = expected.argmax()
+    for mine, other in zip(ours, theirs):
+        assert torch.equal(mine[:, :, : pos + 3], other[:, :, : pos + 3])
+    assert runner.state[0].item() == 3 and not runner.state[1:].any()
 
-    def tensor(*shape, norm=False):
-        x = torch.randn(shape, device="cuda", generator=generator)
-        return (1 + 0.1 * x if norm else x * shape[-1] ** -0.5).bfloat16()
 
-    layers = config.num_layers
-    return QwenWeights(
-        embed=torch.randn(config.vocab_size, h, device="cuda", generator=generator).bfloat16(),
-        final_norm=tensor(h, norm=True),
-        config=config,
-        **{name: tensor(layers, *shape, norm=len(shape) == 1) for name, shape in shapes.items()},
-    )
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_cuda_graph_of_steps_matches_eager(engine):
+    """A CUDA graph of several steps (as ``chat.py`` captures: position and token advanced on the
+    device) replays to the same tokens, logits, K/V rows and step state as eager steps."""
+    require_decode_engine(engine)
+    config = QwenConfig(
+        hidden_size=1024, num_layers=3, num_q_heads=16, num_kv_heads=8,
+        intermediate_size=3072, vocab_size=4096,
+    )  # fmt: skip
+    weights = random_weights(config)
+    caches, token, pos = make_decode_state(weights, 120, MAX_LEN, seed=7)
+    steps, replays = 4, 2
+
+    def decode(runner, caches, out):
+        for i in range(steps):
+            runner.step_info[1].add_(1)
+            runner.launch(*caches)
+            runner.step_info[0].copy_(runner.logits.argmax())
+            out[i].copy_(runner.step_info[0])
+
+    def start(runner):
+        runner.step_info[0] = token
+        runner.step_info[1] = pos - 1
+
+    eager = mk.QwenMegakernel(weights, MAX_LEN, engine=engine)
+    graphed = mk.QwenMegakernel(weights, MAX_LEN, engine=engine)
+    ours, theirs = [c.clone() for c in caches], [c.clone() for c in caches]
+    graphed(weights, token, pos, *[c.clone() for c in caches])  # compile and warm
+    out = torch.zeros(steps, device="cuda", dtype=torch.long)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        decode(graphed, ours, out)
+    start(graphed)
+    start(eager)
+    expected = torch.zeros_like(out)
+    for _ in range(replays):
+        graph.replay()
+        decode(eager, theirs, expected)
+        assert torch.equal(out, expected)
+        assert torch.equal(graphed.logits, eager.logits)
+    end = pos + steps * replays
+    for mine, other in zip(ours, theirs):
+        assert torch.equal(mine[:, :, :end], other[:, :, :end])
+    assert graphed.state[0].item() == 1 + steps * replays and not graphed.state[1:].any()
 
 
-def test_odd_gqa_group_random_weights():
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_odd_gqa_group_random_weights(engine):
     """A GQA group of 3 (like Qwen3-14B's 5) serves one q head per attention row; its o_proj
     splits hold 6 heads, so the combine runs a full and a partial pass. No checkpoint needed."""
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 10:
-        pytest.skip("the megakernel requires an SM100-family GPU")
+    require_decode_engine(engine)
     config = QwenConfig(
         hidden_size=1024, num_layers=2, num_q_heads=24, num_kv_heads=8,
         intermediate_size=2048, vocab_size=4096,
     )  # fmt: skip
     weights = random_weights(config)
-    runner = mk.QwenMegakernel(weights, MAX_LEN)
+    packed = torch.stack((weights.gate, weights.up), dim=-2)
+    weights = dataclasses.replace(
+        weights, packed_gate_up=packed, gate=packed.select(-2, 0), up=packed.select(-2, 1)
+    )
+    with pytest.raises(ValueError, match="smem_bytes is determined by the weights' device"):
+        mk.QwenMegakernel(weights, MAX_LEN, smem_bytes=65536)
+    runner = mk.QwenMegakernel(weights, MAX_LEN, engine=engine)
+    assert runner.wgu.is_set_to(packed.view(-1, config.hidden_size))
+    # Replacing a logical weight must also change what decode reads.
+    weights = dataclasses.replace(weights, gate=-weights.gate)
+    runner = mk.QwenMegakernel(weights, MAX_LEN, engine=engine)
+    assert not runner.wgu.is_set_to(packed.view(-1, config.hidden_size))
     assert (runner.op.per_row, runner.op.heads_per_split) == (1, 6)
     caches, token, pos = make_decode_state(weights, 150, MAX_LEN, seed=3)
     ours, theirs, exact = ([c.clone() for c in caches] for _ in range(3))
@@ -274,46 +415,111 @@ def test_odd_gqa_group_random_weights():
         torch.testing.assert_close(mine[:, :, pos], oracle[:, :, pos], atol=0.05, rtol=0.02)
 
 
-def test_moved_roles_match_defaults(weights_0_6b):
-    """The roles index their own threads: moving compute off warp 0 changes no bit."""
-    moved = {"load": RoleConfig(0), "compute": RoleConfig(range(1, 1 + mk.COMPUTE_WARPS))}
+def test_cache_capacity_reuses_the_kernel():
+    """The cache capacity is a runtime size (``compile_megakernel``): runners of another
+    capacity reuse the compiled kernel."""
+    if not cuda_runs_sm100_kernels():
+        pytest.skip("the megakernel requires an SM100-family GPU")
+    config = QwenConfig(
+        hidden_size=1024, num_layers=2, num_q_heads=16, num_kv_heads=8,
+        intermediate_size=2048, vocab_size=4096,
+    )  # fmt: skip
+    weights = random_weights(config)
+    mk.compile_megakernel(mk.QwenMegakernel(weights, MAX_LEN).op)
+    compiled = mk.compile_megakernel.cache_info().currsize
+    mk.compile_megakernel(mk.QwenMegakernel(weights, 6 * MAX_LEN).op)
+    assert mk.compile_megakernel.cache_info().currsize == compiled
+
+
+def test_yarn_rope_random_weights():
+    """A YaRN config past its original context: the runner's RoPE table follows the config's
+    scaling, so the step matches the reference, and it reuses the plain config's kernel."""
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 10:
+        pytest.skip("the megakernel requires an SM100-family GPU")
+    yarn = YarnScaling.from_hf({"factor": 8.0, "original_max_position_embeddings": 32}, 32)
+    config = QwenConfig(
+        hidden_size=1024, num_layers=2, num_q_heads=16, num_kv_heads=8,
+        intermediate_size=2048, vocab_size=4096, rope_scaling=yarn,
+    )  # fmt: skip
+    weights = random_weights(config)
+    plain = dataclasses.replace(weights, config=dataclasses.replace(config, rope_scaling=None))
+    mk.compile_megakernel(mk.QwenMegakernel(plain, MAX_LEN).op)
+    compiled = mk.compile_megakernel.cache_info().currsize
+    runner = mk.QwenMegakernel(weights, MAX_LEN)
+    mk.compile_megakernel(runner.op)
+    assert mk.compile_megakernel.cache_info().currsize == compiled  # the plain config's kernel
+    caches, token, pos = make_decode_state(weights, 200, MAX_LEN, seed=5)
+    ours, theirs, exact = ([c.clone() for c in caches] for _ in range(3))
+    logits = runner(weights, token, pos, *ours)
+    ref = decode_step_ref(weights, token, pos, *theirs)
+    high = forward_tokens(weights, token.reshape(1), pos, *exact, dtype=torch.float32)
+    metrics = compare_logits(logits, ref, high)
+    assert metrics["passed"], metrics
+    for mine, oracle in zip(ours, exact):
+        torch.testing.assert_close(mine[:, :, pos], oracle[:, :, pos], atol=0.05, rtol=0.02)
+
+
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_moved_roles_match_defaults(weights_0_6b, engine):
+    """The roles index their own threads: moving compute off warp 0 changes no bit. With the
+    tcgen05 engine the TMEM loads then run on other hardware warps, whose subpartitions (warp
+    index % 4) are rotated."""
+    moved = {"load": RoleConfig(0), "compute": RoleConfig(range(1, 1 + COMPUTE_WARPS))}
     caches, token, pos = make_decode_state(weights_0_6b, 100, MAX_LEN, seed=0)
     ours, theirs = [c.clone() for c in caches], [c.clone() for c in caches]
-    logits = mk.QwenMegakernel(weights_0_6b, MAX_LEN, roles=moved)(weights_0_6b, token, pos, *ours)
-    expected = mk.QwenMegakernel(weights_0_6b, MAX_LEN)(weights_0_6b, token, pos, *theirs)
+    runner = mk.QwenMegakernel(weights_0_6b, MAX_LEN, roles=moved, engine=engine)
+    logits = runner(weights_0_6b, token, pos, *ours)
+    reference = mk.QwenMegakernel(weights_0_6b, MAX_LEN, engine=engine)
+    expected = reference(weights_0_6b, token, pos, *theirs)
     assert torch.equal(logits, expected)
     for mine, other in zip(ours, theirs):  # rows past pos are uninitialized
         assert torch.equal(mine[:, :, : pos + 1], other[:, :, : pos + 1])
 
 
-def test_globaltimer_trace(weights_0_6b, tmp_path):
-    """Tracing preserves logits and records every table row's load and compute ranges.
+@pytest.mark.parametrize("engine", ["cuda_core", "tcgen05"])
+def test_globaltimer_trace(weights_0_6b, tmp_path, engine):
+    """Tracing preserves logits and records every table row's load and compute ranges, across
+    all of a step's launches.
 
-    Ranges carry row IDs, each phase has a span, and the trace links rows across CTAs.
+    Every role's work items carry distinct table rows, each row's CTA is the one the schedule
+    gave it, each phase has a span, and the trace links rows across CTAs.
     """
     caches, token, pos = make_decode_state(weights_0_6b, 100, MAX_LEN, seed=0)
     ours, theirs = [c.clone() for c in caches], [c.clone() for c in caches]
-    runner = mk.QwenMegakernel(weights_0_6b, MAX_LEN, trace="globaltimer")
+    runner = mk.QwenMegakernel(weights_0_6b, MAX_LEN, trace="globaltimer", engine=engine)
     with mk_trace.trace_session(runner, trace_path=str(tmp_path / "step.pftrace")) as session:
         logits = runner(weights_0_6b, token, pos, *ours)
-    expected = mk.QwenMegakernel(weights_0_6b, MAX_LEN)(weights_0_6b, token, pos, *theirs)
-    assert torch.equal(logits, expected)
-    rows = [r for r, words in enumerate(runner.table.tolist()) if words[0] >= 0]
+    reference = mk.QwenMegakernel(weights_0_6b, MAX_LEN, engine=engine)
+    assert torch.equal(logits, reference(weights_0_6b, token, pos, *theirs))
+    table = runner.table.tolist()
+    rows = [r for r, words in enumerate(table) if words[0] >= 0]
     for role in ("compute", "load"):
         ranges = [e for e in session.ranges if e.name == role]
         assert sorted(e.payload for e in ranges) == rows
+    for role in _roles(runner.op):  # e.g. tcgen05's mma and xload: one item per row at most
+        payloads = [
+            e.payload for e in session.ranges if e.name == role.name and e.payload is not None
+        ]
+        assert len(payloads) == len(set(payloads)) and set(payloads) <= set(rows), role.name
+    op, ctas = runner.op, runner.max_ctas
+    planned = {
+        tuple(words): span.cta
+        for (words, _, _), span in zip(
+            mk.instruction_rows(op),
+            mk.list_schedule(op, mk.instruction_rows(op), ctas),
+        )
+    }
     computed = work_item_ranges(session.ranges, "compute")
-    cta = {row: e.cta[0] for row, e in computed.items()}
-    ctas = runner.max_ctas
-    assert all(cta[row] == row % ctas for row in rows)  # the static [slot][cta] layout
+    assert all(computed[row].cta[0] == planned[tuple(table[row][:4])] for row in rows)
     spans = mk_trace.phase_spans(session.ranges, runner.table)
-    assert set(spans) == set(mk.OP_NAMES) and all(v > 0 for v in spans.values())
-    assert set(mk_trace.input_waits(session.ranges, runner.table)) == set(mk.OP_NAMES)
+    ops = {mk.OP_NAMES[op] for op in runner.table[:, 0].tolist() if op >= 0}
+    assert set(spans) == ops and all(v > 0 for v in spans.values())
+    assert set(mk_trace.input_waits(session.ranges, runner.table)) == ops
     slices = read_slices(tmp_path / "step.pftrace")
     flows = [flow for item in slices for flow in item.flows_out]
     # Layer 0's QKV rows wait on nothing.
-    assert len(flows) >= len(rows) - runner.op.qkv_rows // mk.ROWS
-    assert {item.name for item in slices if item.track == "compute"} >= set(mk.OP_NAMES)
+    assert len(flows) >= len(rows) - runner.op.qkv_rows // ROWS
+    assert {item.name for item in slices if item.track == "compute"} >= ops
 
 
 def test_trace_analysis_on_synthetic_rows():
@@ -350,3 +556,15 @@ def test_trace_analysis_on_synthetic_rows():
 def test_compute_size_is_fixed(warps):
     with pytest.raises(ProtocolError, match="one instance of 8 warps"):
         mk.QwenDecodeMegakernel(roles={"compute": RoleConfig(warps)})
+
+
+def test_tcgen05_engine_rejects_shapes_its_tiles_do_not_cover():
+    """128-row tiles: a vocabulary the CUDA-core kernel covers (a multiple of 32) but not of 128
+    is rejected by the tcgen05 kernel's constructor."""
+    config = QwenConfig(
+        hidden_size=1024, num_layers=1, num_q_heads=16, num_kv_heads=8, intermediate_size=3072,
+        vocab_size=4128,
+    )  # fmt: skip
+    mk.QwenDecodeMegakernel(model=config)
+    with pytest.raises(ValueError, match="vocabulary size 4128 must be a multiple of 128"):
+        mk.QwenDecodeMegakernelTc(model=config)

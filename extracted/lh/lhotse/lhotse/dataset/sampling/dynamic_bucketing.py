@@ -2,6 +2,7 @@ import random
 import threading
 import time
 import warnings
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from itertools import islice
 from queue import Queue
@@ -28,12 +29,18 @@ from lhotse.cut import Cut
 from lhotse.dataset.dataloading import resolve_seed
 from lhotse.dataset.sampling.base import (
     CutSampler,
-    EpochDiagnostics,
     SamplingConstraint,
     SamplingDiagnostics,
     TimeConstraint,
+    has_graph_restorable_sources,
+    require_graph_restorable_sources,
 )
 from lhotse.dataset.sampling.dynamic import DurationBatcher, Filter, check_constraint
+from lhotse.lazy import (
+    require_graph_origin,
+    resolve_iterator_source,
+    supports_graph_restore,
+)
 from lhotse.utils import ifnone
 
 
@@ -76,6 +83,9 @@ class DynamicBucketingSampler(CutSampler):
     .. caution:: when using :meth:`DynamicBucketingSampler.filter` to filter some cuts with more than
         one CutSet to sample from, we sample one cut from every CutSet, and expect that all of the cuts
         satisfy the predicate -- otherwise, they are all discarded from being sampled.
+
+    .. note:: ``state_dict()`` and ``load_state_dict()`` require indexed lazy inputs,
+        e.g. ``CutSet.from_file(..., indexed=True)``; see :doc:`/indexed-manifests`.
     """
 
     def __init__(
@@ -97,6 +107,7 @@ class DynamicBucketingSampler(CutSampler):
         seed: Union[int, Literal["randomized", "trng"]] = 0,
         sync_buckets: bool = True,
         concurrent: bool = False,
+        compact_state: bool = False,
         strict=None,
         shuffle_buffer_size=None,
     ) -> None:
@@ -137,6 +148,12 @@ class DynamicBucketingSampler(CutSampler):
             bucketing buffers before the sampler starts yielding examples. For tarred/Lhotse Shar data
             this can speed up the start of the training. Note that enabling concurrency will cause the
             sampling results to be non-deterministic. This feature is experimental.
+            Concurrent bucketing does not support checkpointing, so it is disabled (with a warning)
+            when all inputs are indexed, which keeps sampling deterministic and resumable.
+        :param compact_state: Store buffered graph tokens as immutable bytes instead of nested lists.
+            This reduces object reconstruction and garbage collection in worker-to-parent snapshot transport.
+            Tokens may be any pickle-compatible objects; only load checkpoints from trusted sources.
+            Legacy checkpoints remain loadable; JSON checkpoint export expands the tokens to the legacy representation.
         :param world_size: Total number of distributed nodes. We will try to infer it by default.
         :param rank: Index of distributed node. We will try to infer it by default.
         :param seed: Random seed used to consistently shuffle the dataset across different processes.
@@ -160,7 +177,14 @@ class DynamicBucketingSampler(CutSampler):
         self.buffer_size = buffer_size
         self.quadratic_duration = quadratic_duration
         self.sync_buckets = sync_buckets
+        if concurrent and has_graph_restorable_sources(cuts):
+            warnings.warn(
+                "DynamicBucketingSampler: disabling concurrent bucketing for indexed inputs "
+                "to keep sampling deterministic and checkpointable."
+            )
+            concurrent = False
         self.concurrent = concurrent
+        self.compact_state = compact_state
         self.rng = None
         check_constraint(constraint, max_duration, max_cuts)
 
@@ -195,9 +219,11 @@ class DynamicBucketingSampler(CutSampler):
             )
 
     def state_dict(self) -> Dict[str, Any]:
-        assert (
-            self.constraint is None
-        ), "state_dict() is not supported with samplers that use a custom constraint."
+        # The custom-constraint object itself is not serialized: constraints are
+        # reconstructed from config on each run. We still capture the iteration
+        # state (bucketer_state, epoch, diagnostics) which is what
+        # actually drives exact resume.
+        require_graph_restorable_sources(self, self.cuts)
         sd = super().state_dict()
         sd.update(
             {
@@ -209,9 +235,50 @@ class DynamicBucketingSampler(CutSampler):
                 "quadratic_duration": self.quadratic_duration,
             }
         )
+        bucketer_state = self._checkpoint_bucketer_state()
+        if bucketer_state is not None:
+            sd["bucketer_state"] = bucketer_state
         return sd
 
+    def _checkpoint_bucketer_state(self) -> Optional[Dict[str, Any]]:
+        if self._pending_restore is not None:
+            saved_state = self._pending_restore["bucketer_state"]
+        else:
+            bucketer = getattr(self, "_bucketer", None)
+            if bucketer is None:
+                return None
+            # A restored bucketer applies its saved buffers lazily on the first batch;
+            # until then they remain authoritative.
+            saved_state = bucketer._saved_state
+            if saved_state is None:
+                # Buckets are only filled once the iteration loop has started;
+                # saving them earlier would look like an exhausted iterator.
+                if bucketer._selection_state is None:
+                    return None
+                return bucketer.get_state(compact=self.compact_state)
+        if saved_state is None:
+            return None
+        state = deepcopy(saved_state)
+        tokens = state["bucket_tokens"]
+        if self.compact_state and not isinstance(tokens, bytes):
+            from lhotse.dataset.sampling.token_codec import pack_bucket_tokens
+
+            state["bucket_tokens"] = pack_bucket_tokens(tokens)
+        elif not self.compact_state and isinstance(tokens, bytes):
+            from lhotse.dataset.sampling.token_codec import unpack_bucket_tokens
+
+            state["bucket_tokens"] = unpack_bucket_tokens(tokens)
+        return state
+
     def load_state_dict(self, sd: Dict[str, Any]) -> None:
+        require_graph_restorable_sources(self, self.cuts)
+        # Indexed inputs disable concurrent bucketing, but older checkpoints may have
+        # been captured while the producer thread was mutating the buffers.
+        if sd.pop("concurrent", False):
+            raise RuntimeError(
+                "Cannot restore a DynamicBucketingSampler checkpoint saved with concurrent=True: "
+                "the background bucketing thread made the saved state non-deterministic."
+            )
         self.max_duration = sd.pop("max_duration")
         self.max_cuts = sd.pop("max_cuts")
         self.consistent_ids = sd.pop("consistent_ids")
@@ -223,29 +290,45 @@ class DynamicBucketingSampler(CutSampler):
             self.buffer_size += shuffle_buffer_size
         self.quadratic_duration = sd.pop("quadratic_duration", None)
         sd.pop("strict", None)  # backward compatibility
+        # Older checkpoints duplicate the RNG state stored in bucketer_state.
+        sd.pop("rng_state", None)
+        bucketer_state = sd.pop("bucketer_state", None)
         super().load_state_dict(sd)
-        self._fast_forward()
+        self._pending_restore["bucketer_state"] = bucketer_state
 
-    def _fast_forward(self):
-        current_epoch = self.diagnostics.current_epoch
-        num_batches_to_iter = self.diagnostics.current_epoch_stats.total_batches
-
-        # Set the right epoch
-        self.set_epoch(current_epoch)
-        # Reset diagnostics for this epoch as we're about to re-iterate
-        self.diagnostics.stats_per_epoch[current_epoch] = EpochDiagnostics(
-            epoch=current_epoch
-        )
-
-        self._just_restored_state = False
-        iter(self)
-        for _ in range(num_batches_to_iter):
-            next(self)
-        self._just_restored_state = True
+    def _restore_iteration_state(self, pending: Dict[str, Any]) -> None:
+        if pending["bucketer_state"] is not None:
+            if pending["cuts_state"] is None:
+                raise RuntimeError(
+                    "DynamicBucketingSampler checkpoint is missing 'cuts_state' "
+                    "required to restore the source iterators."
+                )
+            self._restore_sources(self.cuts, pending["cuts_state"])
+            self._initialize_epoch_iterator()
+            self._bucketer.set_state(pending["bucketer_state"])
+        elif self.diagnostics.current_epoch_stats.total_batches == 0:
+            # Saved before the first batch of the epoch: start the epoch afresh.
+            self._initialize_epoch_iterator()
+        else:
+            raise RuntimeError(
+                "DynamicBucketingSampler checkpoint is missing 'bucketer_state' "
+                "required to restore the buffered cuts."
+            )
+        super()._restore_iteration_state(pending)
 
     def __iter__(self) -> "DynamicBucketingSampler":
-        if self._just_restored_state:
+        if self._consume_pending_restore():
             return self
+        # Why reset the current epoch?
+        # Either we are iterating the epoch for the first time and it's a no-op,
+        # or we are iterating the same epoch again, in which case setting more steps
+        # than are actually available per epoch would have broken the checkpoint restoration.
+        self.diagnostics.reset_current_epoch()
+        self._start_sources_afresh()
+        self._initialize_epoch_iterator()
+        return self
+
+    def _initialize_epoch_iterator(self) -> None:
         seed = resolve_seed(self.seed)
         self.rng = random.Random(seed + self.epoch)
         if self.sync_buckets:
@@ -262,13 +345,9 @@ class DynamicBucketingSampler(CutSampler):
             bucket_rng = random.Random(bucket_rng_seed)
         else:
             bucket_rng = None
-        # Why reset the current epoch?
-        # Either we are iterating the epoch for the first time and it's a no-op,
-        # or we are iterating the same epoch again, in which case setting more steps
-        # than are actually available per epoch would have broken the checkpoint restoration.
-        self.diagnostics.reset_current_epoch()
         # Initiate iteration
-        cuts_iter = [iter(cs) for cs in self.cuts]
+        restore_sources = [resolve_iterator_source(cs) for cs in self.cuts]
+        cuts_iter = [iter(src) for src in restore_sources]
         # Apply filter predicate
         cuts_iter = Filter(
             iterator=zip(*cuts_iter),
@@ -276,7 +355,7 @@ class DynamicBucketingSampler(CutSampler):
             diagnostics=self.diagnostics,
         )
         # Convert Iterable[Cut] -> Iterable[CutSet]
-        cuts_iter = DynamicBucketer(
+        self._bucketer = DynamicBucketer(
             cuts_iter,
             duration_bins=self.duration_bins,
             world_size=self.world_size,
@@ -291,9 +370,9 @@ class DynamicBucketingSampler(CutSampler):
             bucket_rng=bucket_rng,
             concurrent=self.concurrent,
             diagnostics=self.diagnostics,
+            restore_sources=restore_sources,
         )
-        self.cuts_iter = iter(cuts_iter)
-        return self
+        self.cuts_iter = iter(self._bucketer)
 
     def _next_batch(self) -> Union[CutSet, Tuple[CutSet]]:
         batch = next(self.cuts_iter)
@@ -528,8 +607,10 @@ class DynamicBucketer:
         bucket_rng: random.Random = None,
         concurrent: bool = False,
         diagnostics: Optional[SamplingDiagnostics] = None,
+        restore_sources: Optional[List[Iterable]] = None,
     ) -> None:
         self.cuts = cuts
+        self.restore_sources = restore_sources
         self.duration_bins = duration_bins
         self.world_size = world_size
         self.max_duration = max_duration
@@ -576,30 +657,207 @@ class DynamicBucketer:
         self.buckets: List[Queue] = [Queue() for _ in range(len(duration_bins) + 1)]
 
         self._producer_thread = None
+        self._producer_error = None
         self._source_exhausted = False
+        self._saved_state = None
+        self._selection_state = None
+
+    @staticmethod
+    def _supports_graph_restore(source: Any) -> bool:
+        return source is not None and supports_graph_restore(source)
+
+    def _restore_source_capabilities(self) -> List[bool]:
+        """Check each restore source once for the current save/restore operation."""
+        return [
+            self._supports_graph_restore(source)
+            for source in self.restore_sources or ()
+        ]
+
+    def _capture_item_token(self, item: Cut, source_is_restorable: bool) -> Any:
+        if not source_is_restorable:
+            raise RuntimeError(
+                "DynamicBucketer checkpoint requires graph-restorable sources "
+                "when saving buffered O(1) restore state."
+            )
+        return require_graph_origin(
+            item, "DynamicBucketer checkpoint", "buffered items"
+        )
+
+    def _restore_item_token(
+        self, token: Any, source: Any, source_is_restorable: bool
+    ) -> Cut:
+        if not source_is_restorable:
+            raise RuntimeError(
+                "DynamicBucketer checkpoint captured a graph-local restore token, "
+                "but the current iterator graph does not support constant-time "
+                "restoration."
+            )
+        return source[token]
+
+    # ------------------------------------------------------------------
+    # State save / restore for O(1) indexed checkpoint
+    # ------------------------------------------------------------------
+
+    def get_state(self, *, compact: bool = False) -> Dict[str, Any]:
+        """Capture bucketer state, optionally streaming buffered tokens into immutable bytes."""
+        from lhotse.checkpoint import _rng_state_to_json
+
+        source_capabilities = self._restore_source_capabilities()
+        if compact:
+            from lhotse.dataset.sampling.token_codec import _TokenWriter
+
+            writer = _TokenWriter()
+            writer.start_list(len(self.buckets))
+            for bucket in self.buckets:
+                with bucket.mutex:
+                    writer.start_bucket(len(bucket.queue))
+                    for item in bucket.queue:
+                        cuts = item if isinstance(item, tuple) else (item,)
+                        writer.start_list(len(cuts))
+                        for cut_idx, cut in enumerate(cuts):
+                            source_is_restorable = (
+                                source_capabilities[cut_idx]
+                                if cut_idx < len(source_capabilities)
+                                else False
+                            )
+                            writer.write(
+                                self._capture_item_token(cut, source_is_restorable)
+                            )
+            bucket_tokens = writer.finish()
+        else:
+            bucket_tokens = self._get_plain_bucket_tokens(source_capabilities)
+
+        state = {
+            "bucket_tokens": bucket_tokens,
+            "rng_state": _rng_state_to_json(self.rng.getstate()),
+        }
+        if self._selection_state is not None:
+            state["selection_state"] = self._selection_state.save()
+        return state
+
+    def _get_plain_bucket_tokens(self, source_capabilities: List[bool]) -> List[List]:
+        """Keep the default and legacy checkpoint representation unchanged."""
+        bucket_tokens: List[List] = []
+        for bucket in self.buckets:
+            tokens = []
+            with bucket.mutex:
+                for item in bucket.queue:
+                    cuts = item if isinstance(item, tuple) else (item,)
+                    item_tokens = []
+                    for cut_idx, cut in enumerate(cuts):
+                        source_is_restorable = (
+                            source_capabilities[cut_idx]
+                            if cut_idx < len(source_capabilities)
+                            else False
+                        )
+                        item_tokens.append(
+                            self._capture_item_token(cut, source_is_restorable)
+                        )
+                    tokens.append(item_tokens)
+            bucket_tokens.append(tokens)
+
+        return bucket_tokens
+
+    def set_state(self, state: Dict[str, Any]) -> None:
+        """Store state to be consumed at the top of the next __iter__ call."""
+        if self.concurrent:
+            raise RuntimeError(
+                "DynamicBucketer with concurrent=True does not support restoring a saved state. "
+                "Use concurrent=False."
+            )
+        self._saved_state = state
+
+    def _restore_from_saved_state(self) -> "BucketSelectionState":
+        """
+        Restore bucket contents and RNG from saved state.
+        Returns a BucketSelectionState ready for iteration.
+        """
+        from lhotse.checkpoint import _rng_state_from_json
+
+        state = self._saved_state
+        self._saved_state = None
+
+        # Restore RNG
+        rng_state = _rng_state_from_json(state["rng_state"])
+        self.rng.setstate(rng_state)
+
+        # Restore buffered items from saved graph tokens.
+        bucket_tokens = state["bucket_tokens"]
+        if isinstance(bucket_tokens, bytes):
+            from lhotse.dataset.sampling.token_codec import unpack_bucket_tokens
+
+            bucket_tokens = unpack_bucket_tokens(bucket_tokens)
+        if len(bucket_tokens) != len(self.buckets):
+            raise RuntimeError(
+                "DynamicBucketer checkpoint is inconsistent: "
+                f"saved {len(bucket_tokens)} buckets, expected {len(self.buckets)}."
+            )
+        source_capabilities = self._restore_source_capabilities()
+        for bucket, tokens in zip(self.buckets, bucket_tokens):
+            with bucket.mutex:
+                bucket.queue.clear()
+            for item_tokens in tokens:
+                items = []
+                for cut_idx, token in enumerate(item_tokens):
+                    source = (
+                        self.restore_sources[cut_idx]
+                        if self.restore_sources is not None
+                        and cut_idx < len(self.restore_sources)
+                        else None
+                    )
+                    source_is_restorable = (
+                        source_capabilities[cut_idx]
+                        if cut_idx < len(source_capabilities)
+                        else False
+                    )
+                    items.append(
+                        self._restore_item_token(token, source, source_is_restorable)
+                    )
+                # Match the runtime ingestion format (`zip(*sources)` always
+                # yields tuples, even for the 1-source case), so the queue is
+                # type-uniform across initial fill, refill, and restore.
+                bucket.put(tuple(items))
+
+        # Create and restore BucketSelectionState
+        selection_state = BucketSelectionState(
+            bucket_rng=self.bucket_rng,
+            num_buckets=len(self.buckets),
+            world_size=self.world_size,
+        )
+        if "selection_state" in state:
+            selection_state.restore(state["selection_state"])
+        return selection_state
+
+    # ------------------------------------------------------------------
 
     def __iter__(self) -> Generator[CutSet, None, None]:
         # Init: sample `buffer_size` cuts and assign them to the right buckets.
         self.cuts_iter = iter(self.cuts)
 
-        if self.concurrent:
-            self._source_exhausted = False
-            self._start_data_producer_thread()
-            self._maybe_wait_for_producer()
+        # Check if we need to restore from a saved state (O(1) path)
+        if self._saved_state is not None:
+            state = self._restore_from_saved_state()
+            self._selection_state = state
         else:
-            self._collect_cuts_in_buckets(self.buffer_size)
+            if self.concurrent:
+                self._source_exhausted = False
+                self._start_data_producer_thread()
+                self._maybe_wait_for_producer()
+            else:
+                self._collect_cuts_in_buckets(self.buffer_size)
 
-        state = BucketSelectionState(
-            bucket_rng=self.bucket_rng,
-            num_buckets=len(self.buckets),
-            world_size=self.world_size,
-        )
+            state = BucketSelectionState(
+                bucket_rng=self.bucket_rng,
+                num_buckets=len(self.buckets),
+                world_size=self.world_size,
+            )
+            self._selection_state = state
 
         # The iteration code starts here.
         # On each step we're sampling a new batch.
         try:
             while True:
-                sampling_bucket = self._select_bucket(state)
+                sampling_bucket = self._select_bucket(self._selection_state)
                 # Apply random shuffling if requested: we'll shuffle the items present within the bucket.
                 maybe_shuffled = sampling_bucket
                 indexes_used = []
@@ -621,24 +879,32 @@ class DynamicBucketer:
                     batch_size = len(batch[0])
                 else:
                     batch_size = len(batch)
-                yield batch
-                # Remove sampled cuts from the bucket.
+                # Commit the sampled batch before yielding so checkpoints always
+                # point to the next batch in both main-process and worker-process
+                # iteration.
                 if indexes_used:
-                    # Shuffling, sort indexes of yielded elements largest -> smallest and remove them
                     indexes_used.sort(reverse=True)
                     with sampling_bucket.mutex:
                         _q = sampling_bucket.queue
                         for idx in indexes_used:
                             del _q[idx]
                 else:
-                    # No shuffling, remove first N
                     for _ in range(batch_size):
                         sampling_bucket.get()
-                # Fetch new cuts and add them to appropriate buckets.
+                stop_after_yield = False
                 if self.concurrent:
-                    self._maybe_wait_for_producer()
+                    try:
+                        self._maybe_wait_for_producer()
+                    except StopIteration:
+                        stop_after_yield = True
                 else:
-                    self._collect_cuts_in_buckets(batch_size)
+                    try:
+                        self._collect_cuts_in_buckets(batch_size)
+                    except StopIteration:
+                        stop_after_yield = True
+                yield batch
+                if stop_after_yield:
+                    break
         except StopIteration:
             pass
         finally:
@@ -757,17 +1023,33 @@ class DynamicBucketer:
                     self.buckets[bucket_idx].put(cuts)
             except StopIteration:
                 self._source_exhausted = True
+            except BaseException as e:
+                # Hand the error over to the consumer thread, which re-raises it in __iter__.
+                # Without this, the consumer would wait forever for data that never arrives.
+                self._producer_error = e
 
-        self._producer_thread = threading.Thread(target=producer)
+        self._producer_error = None
+        # ``daemon=True`` so this background thread does not block process shutdown
+        self._producer_thread = threading.Thread(target=producer, daemon=True)
         self._producer_thread.start()
 
     def _maybe_wait_for_producer(self):
         """Triggers wait for producer if the bucket buffers are less than 10% utilized."""
+        self._raise_if_producer_failed()
         while (
             sum(b.qsize() for b in self.buckets) < self.buffer_size / 10
             and not self._source_exhausted
         ):
-            time.sleep(1.0)
+            self._raise_if_producer_failed()
+            time.sleep(0.1)
+        self._raise_if_producer_failed()
+
+    def _raise_if_producer_failed(self) -> None:
+        """Re-raise in the consumer thread an exception that terminated the producer thread."""
+        error = self._producer_error
+        if error is not None:
+            self._producer_error = None
+            raise error
 
     def _collect_cuts_in_buckets(self, n_cuts: int) -> None:
         """Fetches ``n_cuts`` from the input data iterable. Doesn't use concurrency."""

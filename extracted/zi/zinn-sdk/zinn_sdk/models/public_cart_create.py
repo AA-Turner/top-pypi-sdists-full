@@ -15,8 +15,7 @@ T = TypeVar("T", bound="PublicCartCreate")
 class PublicCartCreate:
     """
     Attributes:
-        currency (str | Unset): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example:
-            USD.
+        currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Example: USD.
         product_line (str | Unset):
     """
 

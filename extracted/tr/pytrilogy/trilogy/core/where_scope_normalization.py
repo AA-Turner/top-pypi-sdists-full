@@ -73,12 +73,8 @@ def _resolve_where_scope_target(
 ) -> Concept | None:
     """Resolve a WHERE-referenced select output to the concept whose lineage
     scope-analysis should run on, following pure-rename ALIAS chains. Returns
-    None for concepts the dual-scope split must not touch: single-row scalars
-    (`sum(x) by *` gating is handled by the scalar-output filter path, which
-    keys off the shared address) and lineage-less roots."""
+    None for lineage-less roots, which the dual-scope split must not touch."""
     if concept is None or isinstance(concept, (UndefinedConcept, UndefinedConceptFull)):
-        return None
-    if concept.granularity == Granularity.SINGLE_ROW:
         return None
     lineage = concept.lineage
     if lineage is None:
@@ -270,27 +266,6 @@ def _where_is_prefix_atomic(
     return all(_is_prefix_gate(leaf, ref_address) for leaf in gates)
 
 
-def _where_is_navigation_atomic(
-    ref_address: str,
-    window: NavigationWindowItem,
-    base: SelectLineage,
-    environment: Environment,
-) -> bool:
-    """A navigation-window (lead/lag) gate keeps the single shared instance
-    when the gate cannot change the window's input population: every conjunct
-    referencing the target is a bare gate on the computed value — which
-    condition placement defers to after the window — and every other conjunct
-    only drops whole partitions. Unlike numbering windows the gate shape is
-    unrestricted: recomputing lead/lag over rows admitted by its own
-    population value is never coherent (`where ratio is not null` would emit
-    rows whose displayed ratio is null), so the population value IS the
-    output value and a twin would only duplicate the window."""
-    return (
-        _target_gates_within_partition(ref_address, window, base, environment)
-        is not None
-    )
-
-
 def _where_scopes_coincide(
     ref_address: str,
     target: Concept,
@@ -300,9 +275,11 @@ def _where_scopes_coincide(
 ) -> bool:
     """The population-gate and select-scope values of every cross-row part are
     provably equal, so the WHERE can keep the single shared instance: aggregate
-    parts must be group-atomic, numbering-window parts prefix-atomic,
-    navigation-window parts partition-atomic. Group-to splits — row admission
-    reshuffles it."""
+    parts must be group-atomic, numbering-window parts prefix-atomic. A
+    navigation window always splits: the WHERE drops rows before it reads its
+    neighbours, so a gate on its own value moves them (`where lag_amt is not
+    null` shows the first kept row's lag over the kept rows; HAVING tests the
+    shown value). Group-to splits too: row admission reshuffles it."""
     for part in parts:
         if isinstance(part, AggregateWrapper):
             if not _where_is_group_atomic(ref_address, part, base, environment):
@@ -311,9 +288,6 @@ def _where_scopes_coincide(
             if not _where_is_prefix_atomic(
                 ref_address, target, part, base, environment
             ):
-                return False
-        elif isinstance(part, NavigationWindowItem):
-            if not _where_is_navigation_atomic(ref_address, part, base, environment):
                 return False
         else:
             return False
@@ -412,9 +386,7 @@ def _scope_sensitive(
     cache: dict[str, bool],
 ) -> bool:
     """The address's value depends on which rows are visible: its lineage
-    closure holds a cross-row computation. Single-row scalars are excluded —
-    their gating is owned by the scalar-output filter path, which keys off the
-    shared address (skip gate 1)."""
+    closure holds a cross-row computation."""
     if address in cache:
         return cache[address]
     cache[address] = False
@@ -422,7 +394,6 @@ def _scope_sensitive(
     sensitive = bool(
         concept is not None
         and concept.lineage is not None
-        and concept.granularity != Granularity.SINGLE_ROW
         and collect_cross_row_parts(concept.lineage, local, environment, set())
     )
     cache[address] = sensitive

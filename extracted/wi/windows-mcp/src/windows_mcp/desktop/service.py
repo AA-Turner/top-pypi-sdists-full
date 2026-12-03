@@ -156,6 +156,7 @@ class Desktop:
         display_indices: list[int] | None = None,
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
+        update_labels: bool = False,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -257,6 +258,14 @@ class Desktop:
                 sorted(other_windows_handles, key=lambda h: z_order.get(h, len(z_order))),
                 use_dom=use_dom,
             )
+            if tree_state.failed_handles:
+                known_windows = windows if active_window is None else [active_window, *windows]
+                failed_set = set(tree_state.failed_handles)
+                tree_state.failed_windows = {
+                    window.handle: window.name
+                    for window in known_windows
+                    if window.handle in failed_set and window.name
+                }
         else:
             root_box = screenshot_region or self.tree.screen_box
             tree_state = TreeState(
@@ -347,7 +356,7 @@ class Desktop:
         else:
             screenshot = None
 
-        self.desktop_state = DesktopState(
+        desktop_state = DesktopState(
             active_window=active_window,
             windows=windows,
             active_desktop=active_desktop,
@@ -365,6 +374,11 @@ class Desktop:
             else None,
             capture_sec=time() - start_time,
         )
+        if update_labels:
+            # Click, Type, Scroll, Move and the Multi tools resolve label=<id> against the
+            # elements of this state, so only a Snapshot that lists them replaces it. A
+            # Screenshot, WaitFor or Scrape capture must not renumber what the caller saw.
+            self.desktop_state = desktop_state
         if profile_enabled:
             state_build_ms = (perf_counter() - stage_started_at) * 1000
             total_profile_ms = (perf_counter() - profile_started_at) * 1000
@@ -386,7 +400,7 @@ class Desktop:
         # Log the time taken to capture the state
         end_time = time()
         logger.info(f"Desktop State capture took {end_time - start_time:.2f} seconds")
-        return self.desktop_state
+        return desktop_state
 
     def get_window_status(self, control: uia.Control) -> Status:
         if uia.IsIconic(control.NativeWindowHandle):
@@ -873,6 +887,11 @@ class Desktop:
 
         Returns a short note for the tool's answer: how the field was cleared and
         what it reads back, when the focused element exposes its text.
+
+        Raises:
+            RuntimeError: The field can be read and the typed text is not in it
+                (wrong characters or nothing arrived). Enter is then not pressed, so a
+                wrong value is never submitted.
         """
         clear = as_bool(clear, "clear")
         press_enter = as_bool(press_enter, "press_enter")
@@ -913,7 +932,12 @@ class Desktop:
                 uia.SendKeys(_escape_text_for_sendkeys(ch), interval=0.04, waitTime=0.05)
                 owner.record_step_current()
         if clear or text:
-            notes.append(self._read_back(target, text, clear, has_control_chars))
+            note, landed = self._read_back(target, text, clear, has_control_chars)
+            notes.append(note)
+            if not landed:
+                if press_enter:
+                    notes.append("Enter was not pressed.")
+                raise RuntimeError(" ".join(note for note in notes if note))
         if press_enter:
             owner.checkpoint_current()
             uia.SendKeys("{Enter}", waitTime=0.05)
@@ -1083,17 +1107,25 @@ class Desktop:
             return f"Warning: {self._describe(control)} still held text after clearing ({how})."
         return f"Cleared {self._describe(control)} with {how}."
 
-    def _read_back(self, control, text: str, clear: bool, has_control_chars: bool) -> str:
+    def _read_back(
+        self, control, text: str, clear: bool, has_control_chars: bool
+    ) -> tuple[str, bool]:
         """Say what the field holds after typing, and whether focus moved away.
 
         control is the element focused before typing (known only after a clear, which
         waits for focus to settle); without it the element focused now is read.
+
+        Returns the note and whether the text landed. It counts as not landed only when
+        the field was read and the typed letters and digits are nowhere in it, ignoring
+        case: fields that autocomplete, change case, keep text a clear could not remove,
+        or format what is typed (a phone mask, thousands separators, a date picker's
+        dashes) still hold the typed text, and those stay warnings.
         """
         now = self._focused_control()
         if control is None:
             control = now
             if control is None:
-                return ""
+                return "", True
         elif now is not None:
             try:
                 moved = not uia.ControlsAreSame(control, now)
@@ -1102,24 +1134,41 @@ class Desktop:
             if moved:
                 return (
                     f"Warning: focus moved to {self._describe(now)} while typing;"
-                    " some keystrokes may have gone there."
+                    " some keystrokes may have gone there.",
+                    True,
                 )
         if self._is_password(control) or (not clear and self._is_multiline(control)):
-            return ""
+            return "", True
         value = self._read_value(control)
         if value is None:
             if clear or self._is_text_field(control):
-                return ""
+                return "", True
             return (
-                f"Could not read the text back: the focused element is {self._describe(control)}."
+                f"Could not read the text back: the focused element is {self._describe(control)}.",
+                True,
             )
         limit = self._READ_BACK_LIMIT
         shown = value if len(value) <= limit else value[:limit] + "…"
         if has_control_chars:
-            return f"Field reads back '{shown}'."
-        if (clear and value != text) or (not clear and text not in value):
-            return f"Warning: the field reads back '{shown}', not the typed text."
-        return f"Field reads back '{shown}'."
+            return f"Field reads back '{shown}'.", True
+        wanted = self._letters_and_digits(text)
+        # Text with no letter or digit (only symbols) has nothing left to compare, so
+        # it is compared as typed, ignoring case.
+        landed = (
+            wanted in self._letters_and_digits(value)
+            if wanted
+            else text.casefold() in value.casefold()
+        )
+        if not landed:
+            return f"The typed text did not arrive: the field reads back '{shown}'.", False
+        if clear and value != text:
+            return f"Warning: the field reads back '{shown}', not the typed text.", True
+        return f"Field reads back '{shown}'.", True
+
+    @staticmethod
+    def _letters_and_digits(text: str) -> str:
+        """Lower-cased letters and digits of *text*, dropping spaces and punctuation."""
+        return "".join(char for char in text.casefold() if char.isalnum())
 
     def _paste_text(self, text: str):
         """Stash text on the clipboard, Ctrl+V, restore prior clipboard.
@@ -1511,9 +1560,7 @@ class Desktop:
                 sleep(self._UIA_RETRY_SLEEP_MS / 1000.0)
                 continue
         if last_error is not None:
-            logger.error(
-                f"Error in get_active_window after {attempt + 1} attempt(s): {last_error}"
-            )
+            logger.error(f"Error in get_active_window after {attempt + 1} attempt(s): {last_error}")
         return None
 
     def get_foreground_window(self) -> uia.Control | None:
@@ -2025,4 +2072,6 @@ class Desktop:
             semantic_tree_root=filtered_semantic_root,
             truncated=tree_state.truncated,
             element_limit=tree_state.element_limit,
+            failed_handles=list(tree_state.failed_handles),
+            failed_windows=dict(tree_state.failed_windows),
         )

@@ -330,7 +330,11 @@ def split_env_provenance(info: dict[str, Any]) -> tuple[dict[str, Any], dict[str
 
 
 def capture_gpu() -> list[dict[str, Any]]:
-    """Best-effort in-container GPU inventory via nvidia-smi (RunPod path)."""
+    """Best-effort in-container GPU inventory: nvidia-smi (RunPod path), else the SDK's GPU resource (AMD)."""
+    return _capture_nvidia_smi() or _capture_gpu_resource()
+
+
+def _capture_nvidia_smi() -> list[dict[str, Any]]:
     query = "index,name,memory.total,driver_version"
     try:
         proc = subprocess.run(
@@ -355,6 +359,33 @@ def capture_gpu() -> list[dict[str, Any]]:
                     "driver_version": parts[3],
                 }
             )
+    return gpus
+
+
+def _capture_gpu_resource() -> list[dict[str, Any]]:
+    """The same rows as nvidia-smi's, from the GPU resource's inventory."""
+    from probe.sdk.hardware.resources.gpu import open_gpu_resource  # lazy: only when nvidia-smi gave none
+
+    try:
+        resource = open_gpu_resource()
+    except Exception:  # noqa: BLE001 -- inventory is best-effort
+        return []
+    if resource is None:
+        return []
+    try:
+        inventory = resource.probe()
+    except Exception:  # noqa: BLE001
+        return []
+    finally:
+        resource.close()
+    driver = inventory.get("driver_version")
+    gpus: list[dict[str, Any]] = []
+    pairs = zip(inventory.get("gpu_names", []), inventory.get("gpu_memory_total_bytes", []))
+    for index, (name, total) in enumerate(pairs):
+        row = {"index": str(index), "name": name, "memory_total_mib": str(int(total) // 2**20)}
+        if driver:
+            row["driver_version"] = driver
+        gpus.append(row)
     return gpus
 
 

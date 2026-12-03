@@ -20,21 +20,20 @@ T = TypeVar("T", bound="SiteBlueprint")
 class SiteBlueprint:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         name (str):  Example: Standard PBN site.
         notes (str): The customer's own note, so they can tell their templates apart.
         status (SiteBlueprintStatus): Where a capture got to. `ready` means the backup behind the blueprint is
             restorable, not merely that the row was written — a backup that ended "on host only" (no object storage
             configured) cannot be restored onto a *different* site and does not make a blueprint ready. A failed capture is
             kept rather than deleted so the customer can see that it failed and why.
-        stack_type (StackType): The application stack a site runs (docs/04 §1).
+        stack_type (StackType): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139, docs/564): we install
-            them ourselves from each project's own distribution, and the tuning that makes them work — PHP extensions
-            through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a
-            resold package. A site on one of those stacks whose placement is not our fleet is refused rather than
-            provisioned as an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install them ourselves from
+            each project's own distribution, and the tuning that makes them work — PHP extensions through CloudLinux's
+            selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A
+            site on one of those stacks whose placement is not our fleet is refused rather than provisioned as an empty
+            account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not interchangeable. `one_click`
             installs from a resold platform's own catalogue and can only be built on a resold deploy target; `php_app`
@@ -42,8 +41,8 @@ class SiteBlueprint:
             built there. The applications each offers are read from different endpoints — `/v1/hosting/applications` for the
             first, `/v1/hosting/fleet-applications` for the second.
         runtime (Runtime): The runtime the web server serves the site with. `node`, `python` and `ruby` are long-lived
-            application processes the web server itself runs (docs/715); `dotnet` is one the platform supervises and the web
-            server proxies to (docs/681 §6b).
+            application processes the web server itself runs; `dotnet` is one the platform supervises and the web server
+            proxies to.
         product_line (str): The line the source site was on. **Advisory** — shown so a customer can tell a PBN template
             from a mainstream one — and deliberately NOT part of the compatibility guard: moving a site between your own
             lines is legitimate.

@@ -6,9 +6,11 @@ from linguatag._bcp47 import parse as parse_tag
 from linguatag._lects import LECT_MODES, lect_places, lect_steps, lookup_tags
 from linguatag._lineage import (ancestors, ancestry_similarity, catalog_ids, family, family_path,
                                geographic_distance, parent, temporal_distance)
+from linguatag._macrolanguage import default_member, macrolanguage_members
 from linguatag._matching import (DEFAULT_MAX_LANGUAGE_DISTANCE, closest_lang,
                                 is_arabic_variety, lang_distance, lang_matches)
-from linguatag._regions import OVERRIDES, default_region, likely_script, with_default_region
+from linguatag._regions import (OVERRIDES, default_region, likely_script, region_contains,
+                               region_members, with_default_region)
 from linguatag._standardize import standard_tag, standardize_lang
 from linguatag._writing_systems import script_distance, script_distance_by_name, script_features
 
@@ -22,6 +24,7 @@ __all__ = [
     "catalog_ids",
     "ancestry_similarity",
     "closest_lang",
+    "default_member",
     "default_region",
     "family",
     "family_path",
@@ -34,9 +37,12 @@ __all__ = [
     "lect_steps",
     "lookup_tags",
     "likely_script",
+    "macrolanguage_members",
     "maximize",
     "parent",
     "parse_tag",
+    "region_contains",
+    "region_members",
     "script_distance",
     "script_distance_by_name",
     "script_features",

@@ -43,7 +43,9 @@ __all__ = (
     "ListRegistryRecordsPaginatorName",
     "PaginatorName",
     "ProvenanceRelationType",
+    "QuarantineStatusType",
     "RecordTypeType",
+    "RecordVisibilityConfigurationChangeType",
     "RegistryAuthorizerTypeType",
     "RegistryFilterNameType",
     "RegistryReadyWaiterName",
@@ -66,7 +68,7 @@ AgentSkillsRepositoryProviderType = Literal["GITHUB"]
 AssociationApprovalStatusType = Literal["APPROVED", "REJECTED"]
 AssociationStatusType = Literal["APPROVED", "PENDING_APPROVAL", "REJECTED", "SUSPENDED"]
 AutoApprovalRuleType = Literal["APPROVE_ALL"]
-AutoDetectionScopeType = Literal["ORGANIZATION"]
+AutoDetectionScopeType = Literal["ACCOUNT", "ORGANIZATION"]
 AutoDetectionStatusType = Literal["ACTIVE", "INACTIVE"]
 BotCategoryType = Literal[
     "advertising",
@@ -98,7 +100,9 @@ ListPublishersPaginatorName = Literal["list_publishers"]
 ListRegistriesPaginatorName = Literal["list_registries"]
 ListRegistryRecordsPaginatorName = Literal["list_registry_records"]
 ProvenanceRelationType = Literal["DETECTED_FROM"]
+QuarantineStatusType = Literal["QUARANTINED", "QUARANTINING", "UNQUARANTINING"]
 RecordTypeType = Literal["AGENT", "CUSTOM", "GATEWAY", "MCP", "SKILL", "WEB_BOT"]
+RecordVisibilityConfigurationChangeType = Literal["DELETE", "PUT"]
 RegistryAuthorizerTypeType = Literal["AWS_IAM", "CUSTOM_JWT"]
 RegistryFilterNameType = Literal["discoveryConfiguration.authorizerType", "status"]
 RegistryReadyWaiterName = Literal["registry_ready"]
@@ -122,7 +126,13 @@ RegistryRecordStatusType = Literal[
 RegistryStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
-SourceTypeType = Literal["AWS::BedrockAgentCore::Gateway", "AWS::BedrockAgentCore::Runtime"]
+SourceTypeType = Literal[
+    "AWS::BedrockAgentCore::Gateway",
+    "AWS::BedrockAgentCore::Runtime",
+    "AWS::DevOpsAgent::AgentSpace",
+    "AWS::EKS::Deployment",
+    "AWS::QuickSight::Agent",
+]
 VerificationStatusType = Literal["ACTION_REQUIRED", "ACTIVE", "DELETING", "FAILED", "SUSPENDED"]
 AgentRegistryControlServiceName = Literal["agent-registry-control"]
 ServiceName = Literal[
@@ -164,6 +174,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -243,6 +254,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",

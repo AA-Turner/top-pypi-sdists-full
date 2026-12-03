@@ -192,9 +192,7 @@
 #include "doppler/symsync/symsync_core.h"
 #include "doppler/agc/agc_core.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
-#include "doppler/ber/ber_core.h"
 #include "doppler/telemetry/telemetry_core.h"
-#include "doppler/boxcar/boxcar_core.h"
 #ifdef __cplusplus
 extern "C"
 {
@@ -247,8 +245,8 @@ extern "C"
    *                        filter is an m_out-tap sum spanning it, and a
    *                        smaller m_out samples the same integral more
    *                        coarsely. Measured on QPSK at sps = 8 against
-   *                        EVM_dB = -(Es/N0)_dB, at 18 dB Es/N0: 0.41 dB off
-   *                        the bound at 8, 3.11 dB at 4.
+   *                        EVM_dB = -(Es/N0)_dB, at 18 dB Es/N0: on the
+   *                        bound to 0.05 dB at 8, 0.8 dB off it at 4.
    *                        And the M-th-power discriminator: `z^M`
    *                        auto-convolves the spectrum M times, spreading
    *                        energy over ~`M*Rs`, and whatever exceeds the
@@ -596,7 +594,7 @@ extern "C"
   mpsk_receiver_step_ted (dp_mpsk_receiver_state_t *s, float _Complex x,
                           float _Complex *y_out, int ted)
   {
-    float _Complex ys[4];
+    float _Complex ys[RATESYNC_FOLD_MAX];
     size_t        n     = dp_ddc_execute_ctrl_push_tap2 (
         s->fe.c, x, s->l.timing.ctrl, s->l.freq_ctrl, ys,
         sizeof (ys) / sizeof (ys[0]), NULL, NULL, NULL, NULL);
@@ -623,7 +621,7 @@ extern "C"
   mpsk_receiver_step_real_ted (dp_mpsk_receiver_state_t *s, float x,
                                float _Complex *y_out, int ted)
   {
-    float _Complex ys[4];
+    float _Complex ys[RATESYNC_FOLD_MAX];
     size_t        n     = dp_ddcr_execute_ctrl_push_tap2 (
         s->fe.r, x, s->l.timing.ctrl, s->l.freq_ctrl, ys,
         sizeof (ys) / sizeof (ys[0]), NULL, NULL, NULL, NULL);
@@ -872,6 +870,15 @@ extern "C"
    * @return 1 while carrier lock is declared, else 0 (0 after create and
    *         reset). */
   int dp_mpsk_receiver_get_locked (const dp_mpsk_receiver_state_t *state);
+  /** @brief Binary timing (sync) lock flag: the hysteretic detector on
+   *  `sync.lock`, under dp_mpsk_receiver_get_sync_lock_rule() -- the
+   *  decision its two threshold getters describe, and the
+   *  `<prefix>.sync.locked` telemetry probe's value. An indicator only,
+   *  like the carrier's: it steers no loop and gates no output.
+   * @param state  Receiver state. Must be non-NULL.
+   * @return 1 while timing lock is declared, else 0 (0 after create and
+   *         reset). */
+  int dp_mpsk_receiver_get_sync_locked (const dp_mpsk_receiver_state_t *state);
 
   /**
    * @brief Symbols from reset to the FIRST carrier-lock declaration, or -1 if
@@ -893,6 +900,38 @@ extern "C"
    *         receiver has never declared lock since create/reset.
    */
   int64_t dp_mpsk_receiver_get_lock_time (const dp_mpsk_receiver_state_t *state);
+
+  /**
+   * @brief Symbols emitted before both loops have settled: where a
+   *        steady-state measurement of the output may start.
+   *
+   * The timing loop's dp_ratesync_loop_settle_time() plus the carrier
+   * loop's dp_loop_filter_settle_time() at DP_LOOP_FILTER_SETTLE_EPS, each
+   * from its own bandwidth and the shared damping. They add because the
+   * loops are in cascade: the carrier discriminator reads the on-time
+   * strobe, so the carrier settles after the timing has. At the default
+   * damping that is `2.59 / bn_timing + 2.59 / bn_carrier` symbols.
+   *
+   * A design figure, known at construction, where
+   * dp_mpsk_receiver_get_lock_time() is an observation: `locked` declares
+   * on a statistic that crossed a threshold, which it does while the loops
+   * are still moving, so the first declaration comes well before this.
+   * It is the linear loops' figure, for a start inside each detector's
+   * range; a carrier offset's own transient is not counted.
+   *
+   * Example (Python):
+   * >>> from doppler.track import MpskReceiver
+   * >>> rx = MpskReceiver(m=2, sps=8, m_out=4, bn_carrier=0.01,
+   * ...                   bn_timing=0.005)
+   * >>> round(rx.settle_time)
+   * 779
+   *
+   * @param state  Receiver state. Must be non-NULL.
+   * @return Symbols, from the first one emitted; infinity when either
+   *         bandwidth is 0.
+   */
+  double dp_mpsk_receiver_get_settle_time (
+      const dp_mpsk_receiver_state_t *state);
   /** @brief Carrier loop phase discriminator (rad) — the residual phase the
    * loop is trying to null; loop stress.
    * @param state  Receiver state. Must be non-NULL.
@@ -1066,7 +1105,8 @@ extern "C"
   size_t dp_mpsk_receiver_get_num_phases (const dp_mpsk_receiver_state_t *state);
 
   /** @brief Has the cascade's CIC stage clipped its input since the last
-   *  reset? A CIC bounds its input to +-1.0 and clips silently past that,
+   *  reset? A CIC bounds its input to its full scale (4.0 as built) and
+   *  clips silently at and past that,
    *  which costs ~25 dB of EVM behind a perfectly healthy lock.
    * @param state  Receiver state. Must be non-NULL.
    *  @return 1 if the front end reports a clip since create/reset, else 0

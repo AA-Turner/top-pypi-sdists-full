@@ -125,10 +125,10 @@ def sync_detailed(
     not match the PayPal order id while it is still pending. Requires `billing.payment.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CaptureClientWalletTopUpPayPalBody):
 
     Raises:
@@ -171,10 +171,10 @@ def sync(
     not match the PayPal order id while it is still pending. Requires `billing.payment.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CaptureClientWalletTopUpPayPalBody):
 
     Raises:
@@ -212,10 +212,10 @@ async def asyncio_detailed(
     not match the PayPal order id while it is still pending. Requires `billing.payment.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CaptureClientWalletTopUpPayPalBody):
 
     Raises:
@@ -256,10 +256,10 @@ async def asyncio(
     not match the PayPal order id while it is still pending. Requires `billing.payment.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CaptureClientWalletTopUpPayPalBody):
 
     Raises:

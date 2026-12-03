@@ -47,7 +47,13 @@ _C = {
 MAX_METRIC_CALLS_HELP = (
     "Budget for the search, as metric calls (one per example the metric scores). The search starts no "
     "iteration once it has spent the budget and finishes the iteration in flight, so a run can spend "
-    "more. Required unless --auto is given"
+    "more. Required unless --auto or --max-proposals is given"
+)
+
+MAX_PROPOSALS_HELP = (
+    "Budget for the search, as proposals. A proposal sends one minibatch's results to the reflection "
+    "model and gets one candidate back, and the run stops after this many, accepted or rejected. With "
+    "--max-metric-calls, the run stops at whichever it reaches first"
 )
 
 # The run's labels' help, shared by `cmpnd optimize` and `optimizations continue`.
@@ -1081,6 +1087,12 @@ def cmd_deploy(client: api_client.ApiClient, args: Any) -> None:
     if credential_name is not None:
         credential_name = _ProviderLookup(client)(f"--provider {credential_name}", credential_name).name
     kernel_line = kernel_line_for_dspy(client, getattr(args, "dspy", None))
+    from_candidate = getattr(args, "from_candidate", None)
+    if from_candidate is not None:
+        try:
+            deployment.from_candidate_body(from_candidate)
+        except ValueError as exc:
+            raise api_client.CliError(f"--from-candidate: {exc}") from exc
     try:
         if args.source == "-" or args.source is None:
             prepared = authored.prepare_stdin(
@@ -1114,6 +1126,7 @@ def cmd_deploy(client: api_client.ApiClient, args: Any) -> None:
             kernel_line=kernel_line,
             dependency_versions=prepared.dependency_versions,
             lm_overrides=lm_overrides,
+            from_candidate=from_candidate,
         )
     except ValueError as exc:
         raise api_client.CliError(str(exc)) from exc
@@ -1373,6 +1386,7 @@ def cmd_optimize(client: api_client.ApiClient, args: Any) -> Any:
             lm_credentials=lm_credentials,
             max_metric_calls=getattr(args, "max_metric_calls", None),
             auto=getattr(args, "auto", None),
+            max_proposals=getattr(args, "max_proposals", None),
             seed=getattr(args, "seed", 0),
             labels=labels,
         )
@@ -1735,6 +1749,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
             "  cmpnd deploy program.py capital-qa --provider luna-exec\n"
             "  cmpnd deploy program.py capital-qa --dspy 3.5\n"
             "  cmpnd deploy program.py capital-qa --lm-override reasoning_effort=high --lm-override temperature=0.2\n"
+            "  cmpnd deploy program.py capital-qa --from-candidate op_KPuid0d4UHWR/ca_5OYLW5LuRlGa\n"
             '  cmpnd deploy - capital-qa --run \'{"question":"2+2?"}\' < program.py\n'
         ),
         formatter_class=raw,
@@ -1786,6 +1801,15 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         help="One LM setting the deployment runs with over the program's own, as reasoning_effort=high or "
         "temperature=0.2. KEY is model or a sampling parameter (temperature, max_tokens, top_p, stop, seed, "
         "reasoning_effort, ...), and VALUE parses as that key's type. Repeat it for each setting",
+    )
+    dp.add_argument(
+        "--from-candidate",
+        dest="from_candidate",
+        metavar="op_RUN/ca_CANDIDATE",
+        default=None,
+        help="The optimization candidate this source runs, as `cmpnd optimizations candidates op_RUN` lists "
+        "it. The deployment records the run and the candidate and reads as optimized. The platform refuses "
+        "the upload when an instruction the candidate names differs from the source's",
     )
     dp.add_argument("--json", action="store_true", help="Emit --run output as JSON")
     dp.set_defaults(func=_handler("deploy"))
@@ -1907,6 +1931,13 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         type=int,
         default=None,
         help=MAX_METRIC_CALLS_HELP,
+    )
+    opt.add_argument(
+        "--max-proposals",
+        dest="max_proposals",
+        type=int,
+        default=None,
+        help=MAX_PROPOSALS_HELP,
     )
     opt.add_argument(
         "--auto",

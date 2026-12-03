@@ -88,7 +88,7 @@ function(add_f2py_target _name)
     # if extension provided, _name is the source file
     if(_name_ext)
       set(_source_file ${_name})
-      string(REGEX REPLACE "\\.[^.]*$" "" _name ${_source})
+      string(REGEX REPLACE "\\.[^.]*$" "" _name ${_source_file})
 
     # otherwise, assume the source file is ${_name}.pyf
     else()
@@ -96,17 +96,13 @@ function(add_f2py_target _name)
     endif()
   endif()
 
-  set(_embed_main FALSE)
-
   if("C" IN_LIST languages)
     set(_output_syntax "C")
   else()
     message(FATAL_ERROR "C must be enabled to use F2PY")
   endif()
 
-  set(extension "c")
-
-  set(generated_file "${CMAKE_CURRENT_BINARY_DIR}/${_name}module.${extension}")
+  set(generated_file "${CMAKE_CURRENT_BINARY_DIR}/${_name}module.c")
   set(generated_wrappers
     "${CMAKE_CURRENT_BINARY_DIR}/${_name}-f2pywrappers.f"
     "${CMAKE_CURRENT_BINARY_DIR}/${_name}-f2pywrappers2.f90"
@@ -141,6 +137,6 @@ function(add_f2py_target _name)
                      DEPENDS ${_source_file}
                              ${_args_DEPENDS}
                      WORKING_DIRECTORY ${generated_file_dir}
-                     COMMENT ${source_comment})
+                     COMMENT "${comment}")
 
 endfunction()

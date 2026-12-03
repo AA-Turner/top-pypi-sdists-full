@@ -98,7 +98,7 @@ def sync_detailed(
     Incremental copies restore with every archive they depend on. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RestoreSiteFromOffsiteBody):
 
@@ -135,7 +135,7 @@ def sync(
     Incremental copies restore with every archive they depend on. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RestoreSiteFromOffsiteBody):
 
@@ -167,7 +167,7 @@ async def asyncio_detailed(
     Incremental copies restore with every archive they depend on. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RestoreSiteFromOffsiteBody):
 
@@ -202,7 +202,7 @@ async def asyncio(
     Incremental copies restore with every archive they depend on. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RestoreSiteFromOffsiteBody):
 

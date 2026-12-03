@@ -10,6 +10,11 @@ Dataset Details:
 Pseudo Labels:
 - The `seglst.json` labels downloaded from Google Drive are pseudo labels generated
   using the Parakeet v3 model.
+
+Channels:
+- Each session is one stereo FLAC with one speaker per channel. The speaker-to-channel
+  mapping comes from the session's own `<session_id>.json` (`speakers[].channel`),
+  so each supervision is placed on its speaker's channel.
 """
 
 import json
@@ -18,19 +23,21 @@ import os
 import tarfile
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Tuple, Union
+from typing import Dict, Optional, Tuple, Union
 
 from tqdm import tqdm
 
 from lhotse import (
+    CutSet,
     Recording,
     RecordingSet,
     SupervisionSegment,
     SupervisionSet,
     fix_manifests,
 )
+from lhotse.recipes.utils import create_cuts_per_recording
 from lhotse.supervision import AlignmentItem
-from lhotse.utils import Pathlike
+from lhotse.utils import Pathlike, safe_extract
 
 # Set up the logger
 logger = logging.getLogger(__name__)
@@ -113,7 +120,7 @@ def extract_and_flatten_tar(tar_path: Path, extract_dir: Path):
         return
 
     with tarfile.open(tar_path) as tar:
-        tar.extractall(path=extract_dir)
+        safe_extract(tar, path=extract_dir)
 
     # Flatten structure and ignore marker files
     for p in extract_dir.rglob("*"):
@@ -126,17 +133,34 @@ def extract_and_flatten_tar(tar_path: Path, extract_dir: Path):
     marker_file.touch()
 
 
+def load_channel_map(meta_path: Path) -> Dict[str, int]:
+    """Session metadata JSON -> {speaker_id: channel}."""
+    with open(meta_path, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+    return {s["speaker_id"]: int(s["channel"]) for s in meta.get("speakers", [])}
+
+
 def prepare_oto_speech(
     corpus_dir: Pathlike,
-    output_dir: Pathlike,
+    output_dir: Optional[Pathlike] = None,
     parts: Tuple[str, ...] = ("train",),
     target_sr: int = 16000,
-) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet]]]:
-    """Prepares the dataset, utilizing Lhotse's lazy resampling and extraction caching."""
+) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet, CutSet]]]:
+    """
+    Prepares the dataset, utilizing Lhotse's lazy resampling and extraction caching.
+
+    :param corpus_dir: Pathlike, the path of the data dir (see :func:`download_oto_speech`).
+    :param output_dir: Pathlike, the path where to write the manifests (nothing is written when ``None``).
+        The tar shards are always unpacked inside ``corpus_dir``.
+    :param parts: the dataset parts to prepare (the release only has ``"train"``).
+    :param target_sr: the sampling rate of the lazily resampled recordings.
+    :return: a Dict whose key is the dataset part, and the value is Dicts with the keys 'recordings', 'supervisions', and 'cuts'.
+    """
     corpus_dir = Path(corpus_dir)
     data_dir = corpus_dir / "data"
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    if output_dir is not None:
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
 
     labels_path = corpus_dir / "seglst.json"
     if not labels_path.exists():
@@ -179,6 +203,9 @@ def prepare_oto_speech(
 
         # 3. Create SupervisionSet from the GDrive JSON
         logger.info("--- [3/3] Building SupervisionSet ---")
+        channel_maps = {
+            p.stem: load_channel_map(p) for p in unpacked_dir.glob("*.json")
+        }
         supervisions = []
 
         for idx, seg in tqdm(
@@ -187,6 +214,14 @@ def prepare_oto_speech(
             rec_id = seg["session_id"]
 
             if rec_id not in recordings:
+                continue
+
+            channel = channel_maps.get(rec_id, {}).get(seg["speaker"])
+            if channel is None:
+                logger.warning(
+                    f"Skipped segment for rec: {rec_id}: speaker {seg['speaker']} "
+                    f"is not in the session's channel map"
+                )
                 continue
 
             start = seg["start_time"]
@@ -216,7 +251,7 @@ def prepare_oto_speech(
                     recording_id=rec_id,
                     start=start,
                     duration=duration,
-                    channel=0,
+                    channel=channel,
                     text=seg["words"],
                     speaker=seg["speaker"],
                     language="en",
@@ -229,14 +264,19 @@ def prepare_oto_speech(
         logger.info("Fixing and validating manifests...")
         recordings, supervision_set = fix_manifests(recordings, supervision_set)
 
-        recordings_path = output_dir / f"oto_recordings_{part}.jsonl.gz"
-        supervisions_path = output_dir / f"oto_supervisions_{part}.jsonl.gz"
+        cuts_path = None
+        if output_dir is not None:
+            recordings.to_file(output_dir / f"oto_recordings_{part}.jsonl.gz")
+            supervision_set.to_file(output_dir / f"oto_supervisions_{part}.jsonl.gz")
+            cuts_path = output_dir / f"oto_cuts_{part}.jsonl.gz"
+        cuts = create_cuts_per_recording(
+            recordings, supervision_set, output_path=cuts_path
+        )
 
-        recordings.to_file(recordings_path)
-        supervision_set.to_file(supervisions_path)
-
-        logger.info(f"Saved to:\n - {recordings_path}\n - {supervisions_path}")
-
-        manifests[part] = {"recordings": recordings, "supervisions": supervision_set}
+        manifests[part] = {
+            "recordings": recordings,
+            "supervisions": supervision_set,
+            "cuts": cuts,
+        }
 
     return dict(manifests)

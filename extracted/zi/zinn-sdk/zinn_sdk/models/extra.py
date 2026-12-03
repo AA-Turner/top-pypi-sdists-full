@@ -26,8 +26,7 @@ T = TypeVar("T", bound="Extra")
 class Extra:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         code (str):
         name (str):
         description (str):
@@ -35,7 +34,7 @@ class Extra:
         fulfilment_type (ExtraFulfilmentType): How an extra is delivered.
         interval (ExtraInterval): One-off charge or a recurring subscription. `annual` is a PURCHASE term only — an SEO
             tool bought twelve months at a time at V1's yearly saving (D19, 2026-09-25). No catalogue row carries it.
-        price (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        price (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         sla_hours (int | None):
         product_lines (list[str]): Product-line codes this extra is offered on; empty = all lines.
         is_active (bool):

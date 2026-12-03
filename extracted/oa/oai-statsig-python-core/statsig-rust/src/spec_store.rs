@@ -2436,6 +2436,10 @@ impl SpecStore {
 
 #[async_trait]
 impl SpecsUpdateListener for SpecStore {
+    fn supports_bodyless_no_update(&self) -> bool {
+        true
+    }
+
     fn did_receive_specs_update(&self, update: SpecsUpdate) -> Result<(), StatsigErr> {
         self.set_values(update)
     }

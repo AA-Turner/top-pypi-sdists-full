@@ -15,8 +15,7 @@ class ComputeCreateNetworkRequest:
     Attributes:
         name (str):
         ip_range (str): A private IPv4 block, like `10.10.0.0/16`.
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
     """
 
     name: str

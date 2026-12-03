@@ -68,7 +68,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Materialize Flywheel skeleton
-        uses: invoice-cloud/Flywheel/.github/actions/materialize-flywheel-skeleton@v1.3.3
+        uses: invoice-cloud/Flywheel/.github/actions/materialize-flywheel-skeleton@v1.3.4
         with:
           flywheel-version: ${{ inputs.flywheel_version }}
           flywheel-package-version: ${{ steps.ver.outputs.pkg }}

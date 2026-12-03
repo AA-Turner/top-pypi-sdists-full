@@ -20,8 +20,8 @@ class AppReleaseList:
     """
     Attributes:
         runtime (Runtime): The runtime the web server serves the site with. `node`, `python` and `ruby` are long-lived
-            application processes the web server itself runs (docs/715); `dotnet` is one the platform supervises and the web
-            server proxies to (docs/681 §6b).
+            application processes the web server itself runs; `dotnet` is one the platform supervises and the web server
+            proxies to.
         releases (list[AppRelease]):
     """
 

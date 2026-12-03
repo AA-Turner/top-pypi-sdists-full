@@ -10,7 +10,7 @@
    Copyright (c) 2003      Greg Stein <gstein@users.sourceforge.net>
    Copyright (c) 2005-2007 Steven Solie <steven@solie.ca>
    Copyright (c) 2005-2012 Karl Waclawek <karl@waclawek.net>
-   Copyright (c) 2016-2022 Sebastian Pipping <sebastian@pipping.org>
+   Copyright (c) 2016-2026 Sebastian Pipping <sebastian@pipping.org>
    Copyright (c) 2017-2022 Rhodri James <rhodri@wildebeest.org.uk>
    Copyright (c) 2017      Joe Orton <jorton@redhat.com>
    Copyright (c) 2017      José Gutiérrez de la Concha <jose@zeroc.com>
@@ -44,6 +44,9 @@
 
 #ifndef XML_DUMMY_H
 #define XML_DUMMY_H
+
+#include "expat.h"          // for XML_Content
+#include "expat_external.h" // for XMLCALL, XML_Char
 
 #define DUMMY_START_DOCTYPE_HANDLER_FLAG (1UL << 0)
 #define DUMMY_END_DOCTYPE_HANDLER_FLAG (1UL << 1)

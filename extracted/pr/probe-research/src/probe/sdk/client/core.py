@@ -82,7 +82,8 @@ class CoreMixin:
         # A team key outranking the stored login (D13) is sent instead of it, and a key is never re-read.
         if self._ambient_credentials and self.settings.token and not self.settings.should_use_service_token:
             self._credential_source = "config"
-            if os.environ.get(config_module.TOKEN_ENV) and not self._is_the_login(
+            # A forwarded PROBE_RUN_TOKEN too: re-read from the env only, never swapped for the stored login.
+            if config_module.read_env_token(os.environ) and not self._is_the_login(
                 config_module.current_context_name() or None
             ):
                 self._credential_source = "env"

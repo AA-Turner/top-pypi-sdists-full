@@ -1,0 +1,177 @@
+#  Project:   scalo
+#  File:      src/scalo/config/env_layer.py
+#  Purpose:   The env var layer of get_config: prefix rule, env map, raw values
+#  Language:  Python
+#
+#  License:   Apache-2.0
+#  Copyright: (c) 2026 HYPERI PTY LIMITED
+
+"""The env var layer of :func:`scalo.config.get_config`.
+
+``<PREFIX>_SECTION__KEY`` and ``<PREFIX>__SECTION__KEY`` both land at
+``section.key``. An env map names any other variable and the dotted key it
+sets, so an app with established env names reaches the cascade without renaming
+them. A value is typed as scalo-rs types it (:mod:`scalo.config.env_value`), one
+starting ``@`` goes to Dynaconf's markers, a raw layer keeps the text, and an
+empty value can count as unset. A value merges into the layers beneath as a settings file does: into a
+mapping key by key, and over anything else, a list included, by replacing it.
+"""
+
+import functools
+import hashlib
+import os
+import sys
+import types
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from dynaconf.loaders import env_loader
+from dynaconf.loaders.base import SourceMetadata
+from dynaconf.utils import missing, upperfy
+from dynaconf.utils.parse_conf import parse_conf_data
+
+from scalo.config.env_value import env_value
+from scalo.config.file_layer import overlay
+
+
+@dataclass(frozen=True, slots=True)
+class EnvLayer:
+    """How get_config reads env vars.
+
+    Attributes:
+        prefix: Env var prefix, upper-cased. Empty reads every env var as a key.
+        env_map: Env var name to dotted config key, read whatever the prefix.
+        raw: Keep every value as the string the env holds.
+        empty_as_unset: Skip a variable set to the empty string.
+    """
+
+    prefix: str = ""
+    env_map: Mapping[str, str] = field(default_factory=dict)
+    raw: bool = False
+    empty_as_unset: bool = False
+
+    def __post_init__(self) -> None:
+        for name, key in self.env_map.items():
+            parts = key.split(".")
+            if not name or not key or any(not part for part in parts):
+                raise ValueError(f"env_map entry {name!r}: {key!r} is not a dotted config key")
+
+    def items(self, environ: Mapping[str, str]) -> dict[str, str]:
+        """Return ``{KEY__PATH: value}`` for every env var this layer reads from ``environ``."""
+        data: dict[str, str] = {}
+        if self.prefix:
+            head = f"{self.prefix.upper()}_"
+            for name, value in environ.items():
+                if not name.startswith(head) or name in self.env_map:
+                    continue
+                key = name.removeprefix(head)
+                key = key.removeprefix("_")
+                if key:
+                    data[key] = value
+        else:
+            data.update((name, value) for name, value in environ.items() if name not in self.env_map)
+        for name, dotted in self.env_map.items():
+            if name in environ:
+                data[dotted.upper().replace(".", "__")] = environ[name]
+        if self.empty_as_unset:
+            data = {key: value for key, value in data.items() if value != ""}
+        return data
+
+
+@dataclass(frozen=True, slots=True)
+class _Literal:
+    """A raw env value, held where Dynaconf's parser would turn ``@int 5`` into 5."""
+
+    text: str
+
+
+def _nest(flat: Mapping[str, Any]) -> dict[str, Any]:
+    """Turn ``{"A__B": value}`` into ``{"A": {"B": value}}``, keeping each value as it is.
+
+    A deeper name goes in after a shallower one, so ``A__B`` lands inside the mapping ``A`` sets.
+    """
+    tree: dict[str, Any] = {}
+    for name, value in sorted(flat.items(), key=lambda item: item[0].count("__")):
+        *sections, leaf = name.split("__")
+        node = tree
+        for part in sections:
+            child = node.get(part)
+            if not isinstance(child, dict):
+                child = node[part] = {}
+            node = child
+        node[leaf] = value
+    return tree
+
+
+def _restore(node: Any) -> Any:
+    """Return ``node`` with each ``_Literal`` in it, at any mapping depth, swapped for its text."""
+    if isinstance(node, _Literal):
+        return node.text
+    if isinstance(node, dict):
+        for name, value in list(dict.items(node)):
+            dict.__setitem__(node, name, _restore(value))
+    return node
+
+
+def _load(
+    layer: EnvLayer,
+    obj: Any,
+    env: Any = None,
+    silent: bool = True,
+    key: str | None = None,
+    validate: bool = False,
+    identifier: str = "global",
+) -> None:
+    """Dynaconf loader entry point for ``layer``."""
+    # DYNACONF_* variables set Dynaconf's own options, as the stock loader reads them.
+    env_loader.load_from_env(
+        obj, "DYNACONF", key, silent, f"{env_loader.IDENTIFIER_PREFIX}_{identifier}", validate=validate
+    )
+    data = layer.items(os.environ)
+    if key is not None:
+        wanted = key.upper().replace(".", "__")
+        data = {name: value for name, value in data.items() if name.upper() == wanted}
+    ignore_unknown = obj.get("IGNORE_UNKNOWN_ENVVARS_FOR_DYNACONF")
+    parsed: dict[str, Any] = {}
+    for name, value in data.items():
+        if ignore_unknown and obj.get(name, default=missing) is missing:
+            continue
+        if layer.raw:
+            parsed[name] = _Literal(value)
+        elif value.startswith("@"):
+            parsed[name] = parse_conf_data(value, tomlfy=True, box_settings=obj)
+        else:
+            parsed[name] = env_value(value)
+    if not parsed:
+        return
+    if obj.filter_strategy:
+        parsed = obj.filter_strategy(parsed)
+    metadata = SourceMetadata(f"{env_loader.IDENTIFIER_PREFIX}_{identifier}", layer.prefix, "global")
+    for name, value in _nest(parsed).items():
+        # Dynaconf's set unsets a key for a top-level @del, which an overlay can't express.
+        if not getattr(value, "_dynaconf_del", False):
+            value = overlay(dict.get(obj.store, upperfy(name)), value)
+        obj.set(name, value, loader_identifier=metadata, merge=False, dotted_lookup=False, validate=False)
+        if layer.raw:
+            stored = upperfy(name)
+            dict.__setitem__(obj.store, stored, _restore(dict.__getitem__(obj.store, stored)))
+    if layer.raw:
+        _restore(obj.loaded_by_loaders.get(metadata))
+    if validate is True:
+        obj.validators.validate()
+    elif validate == "all":
+        obj.validators.validate_all()
+
+
+def loader_module(layer: EnvLayer) -> str:
+    """Register a Dynaconf loader for ``layer`` and return the import path to list in ``loaders``."""
+    digest = hashlib.sha256(
+        repr((layer.prefix, sorted(layer.env_map.items()), layer.raw, layer.empty_as_unset)).encode()
+    ).hexdigest()[:16]
+    name = f"{__name__}._loader_{digest}"
+    if name not in sys.modules:
+        module = types.ModuleType(name)
+        module.__dict__["load"] = functools.partial(_load, layer)
+        sys.modules[name] = module
+    return name

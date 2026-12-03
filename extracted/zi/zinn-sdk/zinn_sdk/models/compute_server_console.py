@@ -36,11 +36,11 @@ class ComputeServerConsole:
                 mean "never" — these last minutes by design. A `url` and a `wss` console are both one-shot and expire; a `vnc`
                 allow-list entry persists until it is cleared.
             kind (ComputeServerConsoleKind): ⛔⛔ **THREE genuinely different consoles, not three spellings of one, and `wss`
-                was missing** (W22-B, D10906). `url` is a page a browser opens. `wss` is a one-shot WebSocket endpoint for a VNC
-                client — our own cloud returns one, it was classified `url`, and `window.open` on it produced a blank tab; there
-                is no `https` twin to fall back on (the same URL over `https` answers 503, measured). `vnc` is a display, a
-                password and an IP allow-list with **no address at all**, because that range expects a native client pointed at
-                the machine.
+                was missing**. `url` is a page a browser opens. `wss` is a one-shot WebSocket endpoint for a VNC client — our
+                own cloud returns one, it was classified `url`, and `window.open` on it produced a blank tab; there is no
+                `https` twin to fall back on (the same URL over `https` answers 503, measured). `vnc` is a display, a password
+                and an IP allow-list with **no address at all**, because that range expects a native client pointed at the
+                machine.
                 ⛔ A client must test each member POSITIVELY. Branching `=== "url"` / `else` is what put a Launch button in front
                 of a WebSocket endpoint, and it is how the next member added here would break the same screen again.
             host (str): The VNC host, for `kind: vnc`. ⛔ **May be blank, and that is a refusal rather than a gap**: where

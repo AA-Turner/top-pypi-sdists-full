@@ -409,3 +409,85 @@ def test_execute_delay_is_what_execute_delays(rate):
     assert abs(-ph / (2 * np.pi * f) - r.execute_delay) < 0.02
     if rate >= 1.0:
         assert r.execute_delay == r.delay
+
+
+# -- the second bank and the paired call (#3423) ------------------------------
+
+_P, _T, _N = 8, 5, 600
+_I = np.arange(_P * _T)
+_BANK = (0.5 + 0.25 * np.sin(0.7 * _I)).astype(np.float32).reshape(_P, _T)
+_DBANK = (0.3 * np.cos(1.3 * _I)).astype(np.float32).reshape(_P, _T)
+_X = (np.cos(0.21 * np.arange(_N)) + 1j * np.sin(0.13 * np.arange(_N))).astype(
+    np.complex64
+)
+_CTRL = 3e-3 * np.sin(0.011 * np.arange(_N))
+
+
+def test_the_pair_reads_the_second_bank_at_the_first_banks_arm() -> None:
+    """y is execute_ctrl's; dy is the second bank read as the only bank.
+
+    The arm a sample is read at depends on the rate and ctrl, never on the
+    taps, so a Resampler built with the second bank as its only bank gives
+    dy. Both match to a T-tap dot product's rounding, never to the byte:
+    each side is one C body inlined at its own call site, and -O3 with
+    fast math reassociates each copy's reduction in its own order.
+    """
+    y0 = Resampler(rate=0.73, bank=_BANK).execute_ctrl(_X, _CTRL)
+    y, dy, arm = Resampler(
+        rate=0.73, bank=_BANK, dbank=_DBANK
+    ).execute_ctrl_pair(_X, _CTRL)
+    yd = Resampler(rate=0.73, bank=_DBANK).execute_ctrl(_X, _CTRL)
+    assert len(y) == len(dy) == len(arm) == len(y0) == len(yd) > 100
+    assert arm.dtype == np.uint32
+    assert int(arm.max()) < _P
+    assert np.all(np.abs(y - y0) <= _bound(_BANK, arm))
+    assert np.all(np.abs(dy - yd) <= _bound(_DBANK, arm))
+    assert np.any(dy != 0)
+
+
+def _bound(bank: np.ndarray, arm: np.ndarray) -> np.ndarray:
+    """T * eps * sum|h[arm]| * max|x|: a T-tap dot product's rounding."""
+    t = bank.shape[1]
+    return (
+        t
+        * np.finfo(np.float32).eps
+        * np.abs(bank).sum(axis=1)[arm]
+        * np.abs(_X).max()
+    )
+
+
+def test_a_second_bank_over_the_built_in_bank() -> None:
+    """Bank omitted: the dbank is read at the built-in 4096 x 19's arm."""
+    big = (0.2 * np.cos(0.37 * np.arange(4096 * 19))).astype(np.float32)
+    big = big.reshape(4096, 19)
+    _, dy, arm = Resampler(rate=0.73, dbank=big).execute_ctrl_pair(_X, _CTRL)
+    yd = Resampler(rate=0.73, bank=big).execute_ctrl(_X, _CTRL)
+    assert len(dy) == len(yd) > 100
+    assert np.any(dy != 0)
+    assert np.all(np.abs(dy - yd) <= _bound(big, arm))
+
+
+def test_no_second_bank_reads_as_zero() -> None:
+    y, dy, _arm = Resampler(rate=0.73, bank=_BANK).execute_ctrl_pair(_X, _CTRL)
+    assert len(dy) == len(y) > 100
+    assert not np.any(dy)
+
+
+@pytest.mark.parametrize(
+    ("bank", "dbank"),
+    [
+        (_BANK, _DBANK[:, :-1]),  # fewer taps
+        (_BANK, _DBANK[: _P // 2]),  # fewer arms
+        (None, _DBANK),  # not the built-in bank's 4096 x 19
+    ],
+)
+def test_a_second_bank_of_another_shape_is_refused(bank, dbank) -> None:
+    kw = {} if bank is None else {"bank": bank}
+    with pytest.raises(ValueError, match="a dbank of the bank's shape"):
+        Resampler(rate=0.73, dbank=np.ascontiguousarray(dbank), **kw)
+
+
+def test_the_pair_refuses_a_short_ctrl() -> None:
+    r = Resampler(rate=0.73, bank=_BANK, dbank=_DBANK)
+    with pytest.raises(ValueError, match="ctrl must be at least as long"):
+        r.execute_ctrl_pair(_X, _CTRL[:-1])

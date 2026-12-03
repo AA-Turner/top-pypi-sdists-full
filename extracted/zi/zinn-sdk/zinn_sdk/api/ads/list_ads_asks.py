@@ -82,7 +82,7 @@ def sync_detailed(
     """The organisation's recent "Ask your ads" questions and their checked answers (za-N7).
 
      Gated on `ads.view`; the 20 most recent asks of the caller's organisation (narrow with `?org_id=`),
-    newest first. Never another organisation's (docs/1006 §ASKADS).
+    newest first. Never another organisation's.
 
     Args:
         org_id (UUID | Unset):
@@ -114,7 +114,7 @@ def sync(
     """The organisation's recent "Ask your ads" questions and their checked answers (za-N7).
 
      Gated on `ads.view`; the 20 most recent asks of the caller's organisation (narrow with `?org_id=`),
-    newest first. Never another organisation's (docs/1006 §ASKADS).
+    newest first. Never another organisation's.
 
     Args:
         org_id (UUID | Unset):
@@ -141,7 +141,7 @@ async def asyncio_detailed(
     """The organisation's recent "Ask your ads" questions and their checked answers (za-N7).
 
      Gated on `ads.view`; the 20 most recent asks of the caller's organisation (narrow with `?org_id=`),
-    newest first. Never another organisation's (docs/1006 §ASKADS).
+    newest first. Never another organisation's.
 
     Args:
         org_id (UUID | Unset):
@@ -171,7 +171,7 @@ async def asyncio(
     """The organisation's recent "Ask your ads" questions and their checked answers (za-N7).
 
      Gated on `ads.view`; the 20 most recent asks of the caller's organisation (narrow with `?org_id=`),
-    newest first. Never another organisation's (docs/1006 §ASKADS).
+    newest first. Never another organisation's.
 
     Args:
         org_id (UUID | Unset):

@@ -1,7 +1,7 @@
 import asyncio
 import copy
 import json
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, cast, Dict, List, Optional, Tuple, Union
 
 from packaging.version import InvalidVersion, Version
 from urllib3.exceptions import HTTPError
@@ -67,7 +67,7 @@ from anyscale.service.models import (
     VersionChecklist,
 )
 from anyscale.shared_anyscale_utils.constants import SERVICE_VERSION_ID_TRUNCATED_LEN
-from anyscale.shared_anyscale_utils.utils.asyncio import run_sync
+from anyscale.shared_anyscale_utils.utils.asyncio import gather_in_batches, run_sync
 from anyscale.utils.runtime_env import parse_requirements_file
 from anyscale.utils.workspace_notification import (
     WorkspaceNotification,
@@ -933,6 +933,16 @@ class PrivateServiceSDK(WorkloadSDK):
                 f"Service '{name}' is managed by a KubeRay RayService applied directly to the "
                 "cluster; change or re-apply the RayService in the cluster instead."
             )
+        if (
+            existing_service is not None
+            and existing_service.kuberay_source == WorkloadSource.PLATFORM
+        ):
+            # Before any write: a platform version has no compute config, so the rollout and
+            # in-place paths below fail on its empty compute_config_id (a bare 405).
+            raise ValueError(
+                f"Service '{name}' runs from a RayService; roll out a new version with "
+                "`anyscale apply -f rayservice.yaml`."
+            )
         if existing_service is None:
             self.logger.info(f"Starting new service '{name}'.")
         elif existing_service.current_state == ServiceEventCurrentState.TERMINATED:
@@ -1155,7 +1165,7 @@ class PrivateServiceSDK(WorkloadSDK):
         service_name: str,
         project_id: str,
         query_auth_token_enabled: bool,
-        cluster_submitted: bool,
+        from_rayservice: bool,
     ) -> ServiceVersionStatus:
         # A version of a cluster-submitted KubeRay service runs the RayService's own image on
         # the customer's cluster: the API leaves build_id and compute_config_id empty, and a
@@ -1207,7 +1217,7 @@ class PrivateServiceSDK(WorkloadSDK):
             "version_name": version_name,
             # A customer's serveConfigV2 is stored as written and may lack the key.
             "applications": ray_serve_config.get("applications", [])
-            if cluster_submitted
+            if from_rayservice
             else ray_serve_config["applications"],
             "image_uri": str(image_uri) if image_uri is not None else None,
             "compute_config": compute_config,
@@ -1231,9 +1241,10 @@ class PrivateServiceSDK(WorkloadSDK):
             else None,
         }
         config: Union[ServiceConfig, Dict[str, Any]]
-        if cluster_submitted:
-            # The customer wrote this Serve config and Anyscale never validated it, so it is
-            # shown as given: a dict in the shape ServiceConfig.to_dict() would give.
+        if from_rayservice:
+            # The customer wrote this Serve config (applied or submitted in the cluster) and
+            # Anyscale never validated it, so it is shown as given: a dict in the shape
+            # ServiceConfig.to_dict() would give.
             config = {
                 key: _serialized(value)
                 for key, value in config_kwargs.items()
@@ -1321,7 +1332,10 @@ class PrivateServiceSDK(WorkloadSDK):
         # which means that the per-version `query_auth_token_enabled` field will lie if
         # it's changed.
         query_auth_token_enabled = model.auth_token is not None
-        cluster_submitted = model.kuberay_source == WorkloadSource.EXTERNAL
+        from_rayservice = model.kuberay_source in (
+            WorkloadSource.EXTERNAL,
+            WorkloadSource.PLATFORM,
+        )
         all_versions = None
         primary_version = None
         canary_version = None
@@ -1336,7 +1350,7 @@ class PrivateServiceSDK(WorkloadSDK):
                         service_name=model.name,
                         project_id=model.project_id,
                         query_auth_token_enabled=query_auth_token_enabled,
-                        cluster_submitted=cluster_submitted,
+                        from_rayservice=from_rayservice,
                     )
                 )
                 for version in model.versions
@@ -1355,7 +1369,7 @@ class PrivateServiceSDK(WorkloadSDK):
                         service_name=model.name,
                         project_id=model.project_id,
                         query_auth_token_enabled=query_auth_token_enabled,
-                        cluster_submitted=cluster_submitted,
+                        from_rayservice=from_rayservice,
                     )
                 )
 
@@ -1367,12 +1381,18 @@ class PrivateServiceSDK(WorkloadSDK):
                         service_name=model.name,
                         project_id=model.project_id,
                         query_auth_token_enabled=query_auth_token_enabled,
-                        cluster_submitted=cluster_submitted,
+                        from_rayservice=from_rayservice,
                     )
                 )
 
-            primary_version = await primary_version_task if primary_version_task else None
-            canary_version = await canary_version_task if canary_version_task else None
+            # Awaited together, else a canary failing while the primary's error propagates logs
+            # "Task exception was never retrieved". The cast holds: return_exceptions is False.
+            primary_version, canary_version = cast(
+                List[Optional[ServiceVersionStatus]],
+                await gather_in_batches(
+                    2, primary_version_task or _none(), canary_version_task or _none()
+                ),
+            )
 
             if primary_version:
                 project_name = _config_project(primary_version.config)

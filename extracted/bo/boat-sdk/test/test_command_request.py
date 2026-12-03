@@ -37,6 +37,11 @@ class TestCommandRequest(unittest.TestCase):
             return CommandRequest(
                 command = '',
                 cwd = '',
+                env = {
+                    'key' : ''
+                    },
+                stdin = '',
+                user = '',
                 timeout_seconds = 1,
                 detached = True,
                 stream = True

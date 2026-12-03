@@ -100,8 +100,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceMessage]:
     """Reply in a thread, as whichever side of it you are on.
 
-     docs/147 §5. The same contact policy as every other marketplace message; on a pre-sales thread
-    attachments are refused.
+     The same contact policy as every other marketplace message; on a pre-sales thread attachments are
+    refused.
 
     Args:
         conversation_id (UUID):
@@ -138,8 +138,8 @@ def sync(
 ) -> Error | MarketplaceMessage | None:
     """Reply in a thread, as whichever side of it you are on.
 
-     docs/147 §5. The same contact policy as every other marketplace message; on a pre-sales thread
-    attachments are refused.
+     The same contact policy as every other marketplace message; on a pre-sales thread attachments are
+    refused.
 
     Args:
         conversation_id (UUID):
@@ -171,8 +171,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceMessage]:
     """Reply in a thread, as whichever side of it you are on.
 
-     docs/147 §5. The same contact policy as every other marketplace message; on a pre-sales thread
-    attachments are refused.
+     The same contact policy as every other marketplace message; on a pre-sales thread attachments are
+    refused.
 
     Args:
         conversation_id (UUID):
@@ -207,8 +207,8 @@ async def asyncio(
 ) -> Error | MarketplaceMessage | None:
     """Reply in a thread, as whichever side of it you are on.
 
-     docs/147 §5. The same contact policy as every other marketplace message; on a pre-sales thread
-    attachments are refused.
+     The same contact policy as every other marketplace message; on a pre-sales thread attachments are
+    refused.
 
     Args:
         conversation_id (UUID):

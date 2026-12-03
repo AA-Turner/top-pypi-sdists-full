@@ -123,13 +123,15 @@ main (void)
    *
    * What this holds, and what it does not: the Data bodies are compared with
    * the library's OWN points, so that check ties the renderer (the layout,
-   * the pilots, the transform and the scale) to the mapper by Parseval; it
-   * does not tie the mapper to the standard: no test in this tree does, and
-   * the Annex I.1 stage-by-stage comparison was run downstream (#3148). The
-   * two training fields reading exactly one holds the library to its own
-   * convention, unit power, and nothing more: Annex I's printed samples equal
-   * ours times sqrt(52)/64, which the unit tests hold with a table whose three
-   * scales are 1/64. */
+   * the pilots, the transform and the scale) to the mapper by Parseval, and
+   * nothing more. test_wlan_core.c holds the mapper to the encodings that
+   * ETSI TS 101 475 V1.3.1, 5.5, prints, and, with no window at M = 1
+   * and 2, the fields' samples at all eight rates to points made without it.
+   * Neither shows that the library meets IEEE 802.11; Annex I.1's comparison
+   * was run downstream (#3148). The two training fields reading exactly one
+   * holds the library to its own convention, unit power, and nothing more:
+   * Annex I's printed samples equal ours times sqrt(52)/64, which the unit
+   * tests hold with a table whose three scales are 1/64. */
   double p_stf = 0, p_ltf = 0;
   for (size_t i = 0; i < 160; i++)
     {

@@ -82,8 +82,8 @@ def sync_detailed(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path (CLAUDE.md §2.16). A scan is a durable Temporal workflow (§2.9)
-    that writes the row this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
+    this returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -101,7 +101,7 @@ def sync_detailed(
     the host account handle and the fleet's filesystem layout (§2.4).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -136,8 +136,8 @@ def sync(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path (CLAUDE.md §2.16). A scan is a durable Temporal workflow (§2.9)
-    that writes the row this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
+    this returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -155,7 +155,7 @@ def sync(
     the host account handle and the fleet's filesystem layout (§2.4).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -185,8 +185,8 @@ async def asyncio_detailed(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path (CLAUDE.md §2.16). A scan is a durable Temporal workflow (§2.9)
-    that writes the row this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
+    this returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -204,7 +204,7 @@ async def asyncio_detailed(
     the host account handle and the fleet's filesystem layout (§2.4).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -237,8 +237,8 @@ async def asyncio(
 
     **This reads a stored projection and never calls the scanner.** The card mounts with the Tools tab
     for every site and polls while a scan is in flight, so a vendor round-trip here would be an un-
-    cached external call in a hot path (CLAUDE.md §2.16). A scan is a durable Temporal workflow (§2.9)
-    that writes the row this returns.
+    cached external call in a hot path. A scan is a durable Temporal workflow (§2.9) that writes the row
+    this returns.
 
     `status: clean` with `last_scan_at: null` means **not scanned yet** — one nullable timestamp rather
     than a fourth status. "We could not look" is deliberately distinguishable from "we looked and it is
@@ -256,7 +256,7 @@ async def asyncio(
     the host account handle and the fleet's filesystem layout (§2.4).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

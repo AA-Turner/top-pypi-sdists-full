@@ -28,7 +28,7 @@ T = TypeVar("T", bound="SiteDomainPointing")
 
 @_attrs_define
 class SiteDomainPointing:
-    """Where a site's domain actually sends traffic, as measured (docs/823).
+    """Where a site's domain actually sends traffic, as measured.
 
     Attributes:
         hostname (str):  Example: example.com.
@@ -40,8 +40,8 @@ class SiteDomainPointing:
             informational only. `zone_expired` means the zone we assigned was deleted and the old nameservers are dead.
             `not_registered` means the parent zone answers NXDOMAIN: the name is registered nowhere (or lapsed or on hold),
             so no record or nameserver can fix it (P4-013). `unknown` means we could not measure — never green, never an
-            accusation. `moving_in` means a partner is moving the site in (docs/808 §12): the zone stays where it is and
-            `move` says who switches it.
+            accusation. `moving_in` means a partner is moving the site in: the zone stays where it is and `move` says who
+            switches it.
         reason (str): A stable machine code for the leg that decided the state. Example:
             answers_elsewhere_site_unreachable.
         next_action (SiteDomainPointingNextAction): The step the customer takes, or empty when there is none. A stable

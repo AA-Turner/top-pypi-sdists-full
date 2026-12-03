@@ -76,14 +76,27 @@ class Remedy:
         return "\n".join(f"  {s}" for s in self.steps if str(s))
 
 
+#: The fields of serve's error body that belong to the body itself. Every other
+#: field is a value the message names, such as ``trace_id`` or ``limit_bytes``.
+RESERVED_ERROR_FIELDS: frozenset[str] = frozenset({"error", "error_code", "remedy", "retryable", "retry_after"})
+
+
+def refusal_values(body: dict[str, Any]) -> dict[str, Any]:
+    """The values a refusal's message names: every field of ``body`` outside
+    ``RESERVED_ERROR_FIELDS``."""
+    return {name: value for name, value in body.items() if name not in RESERVED_ERROR_FIELDS}
+
+
 class ApiError(Exception):
     """An error from a cmpnd backend request.
 
     ``status_code`` is the HTTP status when the server answered one, or ``None``
     for a transport-level failure (could not connect, timed out). ``error_code``
     is the code serve sent with a refusal, such as ``unknown_tag``, for a caller to
-    branch on, ``remedy`` holds the steps that clear a versioning refusal, and
-    ``detail`` is the refusal's JSON body. ``retry_after`` is the wait in seconds
+    branch on, and ``values`` maps the names of the values its message names,
+    such as ``trace_id``, to what serve sent. ``remedy`` holds the steps that
+    clear a versioning refusal, and ``detail`` is the refusal's whole JSON body.
+    ``retry_after`` is the wait in seconds
     the refusal asked for, from its ``Retry-After`` header or body, or ``None``.
     ``exit_code`` is the process exit the CLI maps the error to; the library
     client ignores it.
@@ -107,6 +120,7 @@ class ApiError(Exception):
         self.status_code = status_code
         self.error_code = error_code
         self.detail = detail or {}
+        self.values = refusal_values(self.detail)
         self.remedy = remedy if remedy is not None else Remedy.from_body(self.detail)
         # Set once a CLI command printed this error as its JSON answer, so the
         # top-level handler prints no second document.

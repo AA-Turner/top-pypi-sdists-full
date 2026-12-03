@@ -109,7 +109,7 @@ def sync_detailed(
     (`minimum_micros`). Spends nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind): Which product an audit belongs to. `ai_visibility` — do the
             answer engines cite this site, and is it fit to be cited at all. `reputation` — ratings
@@ -185,7 +185,7 @@ def sync(
     (`minimum_micros`). Spends nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind): Which product an audit belongs to. `ai_visibility` — do the
             answer engines cite this site, and is it fit to be cited at all. `reputation` — ratings
@@ -256,7 +256,7 @@ async def asyncio_detailed(
     (`minimum_micros`). Spends nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind): Which product an audit belongs to. `ai_visibility` — do the
             answer engines cite this site, and is it fit to be cited at all. `reputation` — ratings
@@ -330,7 +330,7 @@ async def asyncio(
     (`minimum_micros`). Spends nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind): Which product an audit belongs to. `ai_visibility` — do the
             answer engines cite this site, and is it fit to be cited at all. `reputation` — ratings

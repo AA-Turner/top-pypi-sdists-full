@@ -84,14 +84,14 @@ def sync_detailed(
 ) -> Response[Delegation | Error]:
     """Get a working nameserver pair again when the one we gave has expired.
 
-     D43760. When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS
-    provider dropped a zone nobody activated), this re-creates the domain's zone with our copy of its
-    records and answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is
-    delegated to us or its pair still works: a working zone is never replaced. Requires
-    `domains.dns.manage`, because it creates a zone at the DNS provider.
+     When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS provider
+    dropped a zone nobody activated), this re-creates the domain's zone with our copy of its records and
+    answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is delegated to
+    us or its pair still works: a working zone is never replaced. Requires `domains.dns.manage`, because
+    it creates a zone at the DNS provider.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -120,14 +120,14 @@ def sync(
 ) -> Delegation | Error | None:
     """Get a working nameserver pair again when the one we gave has expired.
 
-     D43760. When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS
-    provider dropped a zone nobody activated), this re-creates the domain's zone with our copy of its
-    records and answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is
-    delegated to us or its pair still works: a working zone is never replaced. Requires
-    `domains.dns.manage`, because it creates a zone at the DNS provider.
+     When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS provider
+    dropped a zone nobody activated), this re-creates the domain's zone with our copy of its records and
+    answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is delegated to
+    us or its pair still works: a working zone is never replaced. Requires `domains.dns.manage`, because
+    it creates a zone at the DNS provider.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -151,14 +151,14 @@ async def asyncio_detailed(
 ) -> Response[Delegation | Error]:
     """Get a working nameserver pair again when the one we gave has expired.
 
-     D43760. When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS
-    provider dropped a zone nobody activated), this re-creates the domain's zone with our copy of its
-    records and answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is
-    delegated to us or its pair still works: a working zone is never replaced. Requires
-    `domains.dns.manage`, because it creates a zone at the DNS provider.
+     When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS provider
+    dropped a zone nobody activated), this re-creates the domain's zone with our copy of its records and
+    answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is delegated to
+    us or its pair still works: a working zone is never replaced. Requires `domains.dns.manage`, because
+    it creates a zone at the DNS provider.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -185,14 +185,14 @@ async def asyncio(
 ) -> Delegation | Error | None:
     """Get a working nameserver pair again when the one we gave has expired.
 
-     D43760. When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS
-    provider dropped a zone nobody activated), this re-creates the domain's zone with our copy of its
-    records and answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is
-    delegated to us or its pair still works: a working zone is never replaced. Requires
-    `domains.dns.manage`, because it creates a zone at the DNS provider.
+     When the pair we hold for a domain serves no zone for it (`expected_ready: false`; the DNS provider
+    dropped a zone nobody activated), this re-creates the domain's zone with our copy of its records and
+    answers the `Delegation` carrying the NEW pair. Refused with `409` when the domain is delegated to
+    us or its pair still works: a working zone is never replaced. Requires `domains.dns.manage`, because
+    it creates a zone at the DNS provider.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

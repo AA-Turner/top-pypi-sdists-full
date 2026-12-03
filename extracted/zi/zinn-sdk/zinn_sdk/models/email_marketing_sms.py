@@ -34,10 +34,10 @@ class EmailMarketingSms:
         whatsapp_connected (bool):
         whatsapp_display_phone (str):
         whatsapp_health (EmailMarketingWhatsappHealth): Whether Meta lets the organisation's OWN WhatsApp Business
-            Account send (docs/1052 §3.5j), as last read (`checked_at`). `blocked`: Meta refuses its messages and our sends
-            are refused with `whatsapp_cannot_send` until every blocking reason is fixed. `limited`: sends go out, capped.
-            `unknown`: Meta could not be read yet (not blocked by us). `not_connected`: no account. Each reason says where
-            it is fixed: `meta` = a Meta Business page (open in a new tab), `app` = a dashboard path.
+            Account send, as last read (`checked_at`). `blocked`: Meta refuses its messages and our sends are refused with
+            `whatsapp_cannot_send` until every blocking reason is fixed. `limited`: sends go out, capped. `unknown`: Meta
+            could not be read yet (not blocked by us). `not_connected`: no account. Each reason says where it is fixed:
+            `meta` = a Meta Business page (open in a new tab), `app` = a dashboard path.
         whatsapp_signup (EmailMarketingSmsWhatsappSignupType0 | None): Embedded Signup's app and configuration ids; null
             when not offered yet.
     """

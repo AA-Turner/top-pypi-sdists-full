@@ -4,7 +4,7 @@
 """
 List agents command for the Agent Runtimes CLI.
 
-This module provides the list-agents command that queries running agents
+This module provides `agent runtimes ls --local`, which queries running agents
 from an agent-runtimes server. It can be used directly by other libraries
 or through the CLI.
 
@@ -43,7 +43,7 @@ class OutputFormat(str, Enum):
 
 
 class ListAgentsError(Exception):
-    """Error raised during list-agents command execution."""
+    """Error raised while listing a server's agents."""
 
     pass
 
@@ -56,7 +56,7 @@ def list_agents_from_server(
     """
     Query running agents from an agent-runtimes server.
 
-    This is the core logic of the list-agents command, usable by other libraries.
+    This is the core logic of `agent runtimes ls --local`, usable by other libraries.
 
     Args:
         host: Server host to query
@@ -141,13 +141,13 @@ def _print_agents(
         table.add_column("ID", style="green", no_wrap=True)
         table.add_column("Name", style="bold white")
         table.add_column("Model", style="cyan")
-        table.add_column("Protocol", style="magenta", justify="center")
+        table.add_column("Transport", style="magenta", justify="center")
         table.add_column("Status", style="yellow", justify="center")
 
         for agent in agents:
             agent_id = agent.get("id", "unknown")
             name = agent.get("name", "unknown")
-            protocol = agent.get("protocol", "ag-ui")
+            transport = agent.get("transport", "ag-ui")
             status = agent.get("status", "unknown")
             model = agent.get("model", "unknown")
 
@@ -161,7 +161,7 @@ def _print_agents(
             else:
                 status_display = f"[dim]{status}[/dim]"
 
-            table.add_row(agent_id, name, model, protocol, status_display)
+            table.add_row(agent_id, name, model, transport, status_display)
 
         console.print()
         console.print(table)

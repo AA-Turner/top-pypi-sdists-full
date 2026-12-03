@@ -110,7 +110,7 @@ def sync_detailed(
     cannot carry the check. Audit-logged. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteLoginCheckKeys):
 
@@ -151,7 +151,7 @@ def sync(
     cannot carry the check. Audit-logged. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteLoginCheckKeys):
 
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     cannot carry the check. Audit-logged. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteLoginCheckKeys):
 
@@ -226,7 +226,7 @@ async def asyncio(
     cannot carry the check. Audit-logged. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteLoginCheckKeys):
 

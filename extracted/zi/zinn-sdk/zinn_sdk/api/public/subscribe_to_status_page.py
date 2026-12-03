@@ -72,7 +72,7 @@ def sync_detailed(
 ) -> Response[Error | StatusSubscribeResult]:
     """Ask for email updates from the public status page.
 
-     docs/121. Unauthenticated — a prospect subscribing has no account.
+     Unauthenticated — a prospect subscribing has no account.
 
     ⛔ **Double opt-in.** The address receives exactly one thing until it confirms: its own confirmation
     link. Anyone can type anyone's address into a public form, and single opt-in would make this
@@ -115,7 +115,7 @@ def sync(
 ) -> Error | StatusSubscribeResult | None:
     """Ask for email updates from the public status page.
 
-     docs/121. Unauthenticated — a prospect subscribing has no account.
+     Unauthenticated — a prospect subscribing has no account.
 
     ⛔ **Double opt-in.** The address receives exactly one thing until it confirms: its own confirmation
     link. Anyone can type anyone's address into a public form, and single opt-in would make this
@@ -153,7 +153,7 @@ async def asyncio_detailed(
 ) -> Response[Error | StatusSubscribeResult]:
     """Ask for email updates from the public status page.
 
-     docs/121. Unauthenticated — a prospect subscribing has no account.
+     Unauthenticated — a prospect subscribing has no account.
 
     ⛔ **Double opt-in.** The address receives exactly one thing until it confirms: its own confirmation
     link. Anyone can type anyone's address into a public form, and single opt-in would make this
@@ -194,7 +194,7 @@ async def asyncio(
 ) -> Error | StatusSubscribeResult | None:
     """Ask for email updates from the public status page.
 
-     docs/121. Unauthenticated — a prospect subscribing has no account.
+     Unauthenticated — a prospect subscribing has no account.
 
     ⛔ **Double opt-in.** The address receives exactly one thing until it confirms: its own confirmation
     link. Anyone can type anyone's address into a public form, and single opt-in would make this

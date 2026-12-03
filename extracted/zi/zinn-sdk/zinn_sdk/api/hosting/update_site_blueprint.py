@@ -96,8 +96,8 @@ def sync_detailed(
     note, or would wipe one on every rename. Requires `sites.blueprint.manage`.
 
     Args:
-        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBlueprintUpdate): ⛔ Omitted is not the same as empty. Omitting a field leaves it
             alone; sending `""` for `notes` clears it. Collapsing the two would make it impossible to
             clear a note, or would wipe one on every rename.
@@ -135,8 +135,8 @@ def sync(
     note, or would wipe one on every rename. Requires `sites.blueprint.manage`.
 
     Args:
-        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBlueprintUpdate): ⛔ Omitted is not the same as empty. Omitting a field leaves it
             alone; sending `""` for `notes` clears it. Collapsing the two would make it impossible to
             clear a note, or would wipe one on every rename.
@@ -169,8 +169,8 @@ async def asyncio_detailed(
     note, or would wipe one on every rename. Requires `sites.blueprint.manage`.
 
     Args:
-        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBlueprintUpdate): ⛔ Omitted is not the same as empty. Omitting a field leaves it
             alone; sending `""` for `notes` clears it. Collapsing the two would make it impossible to
             clear a note, or would wipe one on every rename.
@@ -206,8 +206,8 @@ async def asyncio(
     note, or would wipe one on every rename. Requires `sites.blueprint.manage`.
 
     Args:
-        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_blueprint_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBlueprintUpdate): ⛔ Omitted is not the same as empty. Omitting a field leaves it
             alone; sending `""` for `notes` clears it. Collapsing the two would make it impossible to
             clear a note, or would wipe one on every rename.

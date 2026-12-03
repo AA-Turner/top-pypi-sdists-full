@@ -19,6 +19,7 @@ from attn_gym.warpdrive import (
     Consumer,
     Producer,
     Ring,
+    RoundRobin,
     Sharing,
     Slots,
     SmemPlan,
@@ -29,11 +30,14 @@ from attn_gym.warpdrive import (
     Umma,
     Warps,
     WarpSpecialized,
+    advance_state,
     fence_async_shared,
     named_barrier,
     role,
 )
+from attn_gym.warpdrive.alias import RoleEvents, completion
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
+from attn_gym.warpdrive.protocol import Event
 
 
 @jit_cache
@@ -51,7 +55,8 @@ def compile_quietly(op, name: str):
 
 
 def record_arch_calls(monkeypatch, labels: dict[str, str]) -> list[str]:
-    """Record ``labels[name]`` each time tracing calls ``cute.arch.<name>``."""
+    """Record ``labels[name]`` each time tracing calls ``cute.arch.<name>``, outside the TMEM
+    teardown (its drain waits are not channel fences)."""
     emitted = []
     for name, label in labels.items():
         original = getattr(cute.arch, name)
@@ -61,6 +66,14 @@ def record_arch_calls(monkeypatch, labels: dict[str, str]) -> list[str]:
             return _original(*args, **kwargs)
 
         monkeypatch.setattr(cute.arch, name, record)
+    teardown = WarpSpecialized._tmem_teardown
+
+    def quiet_teardown(self, unit, *args):
+        start = len(emitted)
+        teardown(self, unit, *args)
+        del emitted[start:]
+
+    monkeypatch.setattr(WarpSpecialized, "_tmem_teardown", quiet_teardown)
     return emitted
 
 
@@ -90,7 +103,7 @@ class Model(WarpSpecialized):
 
 
 class CrossWarpPOverS(Model):
-    def __init__(self, barrier: bool):
+    def __init__(self, barrier: str):
         self.barrier = barrier
         self.s = Slots(1, Umma, Threads, release_fence="tmem_store")
         self.tmem_plan = TmemPlan().region("S", 128).alias("P", of="S", offset=64, cols=64)
@@ -108,43 +121,68 @@ class CrossWarpPOverS(Model):
     def softmax(self, ctx, *, s: Consumer, tmem: Tmem):
         for _ in cutlass.range(ctx.n, unroll=1):
             with s.consume(0):
-                tmem.access("S", read=True)  # every warp loads S on its 32 lanes
-                if cutlass.const_expr(self.barrier):
-                    named_barrier(3, 256)
-                # Warpgroup g writes P columns [32 g, 32 g + 32): the other warpgroup's warp on
-                # the same lanes reads those S columns.
-                tmem.access(
-                    "P", write=True, cols=lambda w: range(32 * (w // 4), 32 * (w // 4) + 32)
-                )
+                if cutlass.const_expr(self.barrier == "access_branch"):
+                    if ctx.n > 1:
+                        self.softmax_accesses(ctx, tmem)
+                else:
+                    self.softmax_accesses(ctx, tmem)
         return s
+
+    @cute.jit
+    def softmax_accesses(self, ctx, tmem):
+        tmem.access("S", read=True)  # every warp loads S on its 32 lanes
+        if cutlass.const_expr(self.barrier == "branch"):
+            if ctx.n > 1:
+                named_barrier(3, 256)
+        elif cutlass.const_expr(self.barrier == "loop"):
+            for _ in cutlass.range(ctx.n - 1, unroll=1):
+                named_barrier(3, 256)
+        elif cutlass.const_expr(self.barrier != "none"):
+            named_barrier(3, 256)
+        # Warpgroup g writes P columns [32 g, 32 g + 32): the other warpgroup's warp on
+        # the same lanes reads those S columns.
+        tmem.access("P", write=True, cols=lambda w: range(32 * (w // 4), 32 * (w // 4) + 32))
 
 
 def test_cross_warp_p_over_s_needs_a_barrier():
-    op = CrossWarpPOverS(barrier=False)
+    op = CrossWarpPOverS(barrier="none")
     _, alias = compile_quietly(op, "cross_warp_0")
     assert len(alias) == 1 and "P~S" in alias[0]
     text = alias_section(op)
     assert status(op, "P ~ S") == "unverified"
     found = re.search(
         r"softmax read S\[0\] by threads @ .*and softmax write P\[0\] by threads @ .*: warps "
-        r"(\d) and (\d) touch the same TMEM lanes and columns in one handle with no recorded "
+        r"(\d) and (\d) touch the same TMEM lanes and columns in one handle with no applicable "
         r"named_barrier",
         text,
     )
     assert found and abs(int(found[1]) - int(found[2])) == 4, text  # same lanes, other group
 
-    fixed = CrossWarpPOverS(barrier=True)
+    fixed = CrossWarpPOverS(barrier="always")
     _, alias = compile_quietly(fixed, "cross_warp_1")
     assert alias == []
     assert status(fixed, "P ~ S") == "no hazard found"
+
+
+@pytest.mark.parametrize(
+    "barrier, expected",
+    [("branch", "unverified"), ("loop", "unverified"), ("access_branch", "no hazard found")],
+)
+def test_cross_warp_barrier_must_run_when_the_accesses_do(barrier, expected):
+    op = CrossWarpPOverS(barrier=barrier)
+    _, alias = compile_quietly(op, f"cross_warp_{barrier}")
+    assert status(op, "P ~ S") == expected
+    if expected == "unverified":
+        assert len(alias) == 1 and "P~S" in alias[0], alias
+    else:
+        assert alias == []
 
 
 def test_diagnostic_emits_no_device_code():
     """The same kernel lowers to identical IR with the diagnostic on and off."""
     ir = []
     for mode in ("warn", "off"):
-        op = CrossWarpPOverS(barrier=True)
-        op.alias_check = mode
+        op = CrossWarpPOverS(barrier="always", alias_check=mode)
         fn = compile_toy.__wrapped__(op, "cross_warp_1")  # the compiled IR, not a cached artifact
         ir.append(str(fn.ir_module))
     assert ir[0] == ir[1]
@@ -155,8 +193,11 @@ def test_diagnostic_emits_no_device_code():
 
 
 class RingTmemHandoff(Model):
-    def __init__(self, stages: int):
-        self.acc = Ring(stages, Umma, Threads)
+    """The MMA writes S on ``acc``; the epilogue reads P (in S) and releases, waiting for its
+    loads first (``tmem_load``) unless ``waited=False``."""
+
+    def __init__(self, stages: int, waited: bool = True):
+        self.acc = Ring(stages, Umma, Threads, release_fence="tmem_load" if waited else ())
         self.tmem_plan = TmemPlan().region("S", 128).alias("P", of="S", offset=64, cols=64)
 
     @role(warps=4)
@@ -174,6 +215,58 @@ class RingTmemHandoff(Model):
             with acc.consume():
                 tmem.access("P", read=True)
         return acc
+
+
+class RingTmemHandoffBesideControl(RingTmemHandoff):
+    """``RingTmemHandoff(1, waited=False)`` with a second one-stage ring held around both
+    accesses. Its thread arrivals cannot complete the MMA write, so that handoff fails with a
+    hazard; ``acc`` alone still orders the pair up to the unrecorded load wait."""
+
+    def __init__(self):
+        super().__init__(1, waited=False)
+        self.ctl = Ring(1, Threads, Threads)
+
+    @role(warps=4)
+    @cute.jit
+    def mma(self, ctx, *, acc: Producer, ctl: Producer, tmem: Tmem):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with ctl.produce(), acc.produce():
+                tmem.access("S", write=True, by="umma")
+        return acc, ctl
+
+    @role(warps=range(4))
+    @cute.jit
+    def epilogue(self, ctx, *, acc: Consumer, ctl: Consumer, tmem: Tmem):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with ctl.consume(), acc.consume():
+                tmem.access("P", read=True)
+        return acc, ctl
+
+
+class UmmaReadReleasedByThreads(Model):
+    """``prod`` writes TMEM S without waiting for its stores and hands it over on ``s``; the
+    consumer's MMA reads P (in S) and releases ``s`` with a thread arrival, which does not
+    complete the MMA read before ``prod`` rewrites S."""
+
+    def __init__(self):
+        self.s = Slots(1, Threads, Threads)
+        self.tmem_plan = TmemPlan().region("S", 128).alias("P", of="S", offset=64, cols=64)
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, s: Producer, tmem: Tmem):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with s.produce(0):
+                tmem.access("S", write=True)
+        return s
+
+    @role(warps=1)
+    @cute.jit
+    def cons(self, ctx, *, s: Consumer, tmem: Tmem):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with s.consume(0):
+                tmem.access("P", read=True, by="umma")
+        return s
 
 
 # One role, no synchronization between iterations: an MMA's D write to S in iteration i and the
@@ -897,11 +990,169 @@ class RoundRobinRoundTrip(Model):
         return s, back
 
 
+class JoinedRawEpoch(Model):
+    """Three epochs on a two-stage ring. The joiner's first wait follows the producer's
+    first commit (publish); its first release precedes the producer's third acquire (reuse).
+    X/Y/Z alias one stage. The consumer writing Z is unordered against the joiner reading Y;
+    raw state cannot hide this conflict. The TMEM pairs rely on the channel edges alone.
+    """
+
+    def __init__(self, raw: str):
+        self.raw = raw
+        self.smem_plan = SmemPlan()
+        x = self.smem_plan.buffer("X", cutlass.Int32)
+        y = self.smem_plan.buffer("Y", cutlass.Int32, overlaps=x)
+        z = self.smem_plan.buffer("Z", cutlass.Int32, overlaps=x)
+        self.ch = Ring(
+            2,
+            consumer_sharing=RoundRobin("even", "odd"),
+            buffer={"X": x, "Y": y, "Z": z},
+            commit_fence="tmem_store",
+            release_fence="tmem_load",
+        )
+        self.other = Ring(1)
+        self.tmem_plan = (
+            TmemPlan()
+            .region("sent", 32)
+            .alias("received", of="sent", offset=0, cols=32)
+            .region("released", 32)
+            .alias("reused", of="released", offset=0, cols=32)
+        )
+
+    def layouts(self):
+        return {name: cute.make_layout((32, 2)) for name in ("X", "Y", "Z")}
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, ch: Producer, other: Producer, tmem: Tmem):
+        if cutlass.const_expr(self.raw == "prod"):
+            advance_state(ch.state, 2)  # same stage, opposite phase
+        if cutlass.const_expr(self.raw == "other"):
+            other.state.advance()
+        with ch.produce() as h:
+            tmem.access("sent", write=True)
+            h.access("X", write=True)
+        ch.acquire().commit()
+        with ch.produce():
+            tmem.access("reused", write=True)
+        return ch, other
+
+    @role(warps=4)  # same TMEM lanes as warp 0
+    @cute.jit
+    def tap(self, ctx, *, ch: Consumer, tmem: Tmem):
+        if cutlass.const_expr(self.raw == "tap"):
+            advance_state(ch.state, 2)
+        with ch.consume() as h:
+            tmem.access("received", read=True)
+            tmem.access("released", read=True)
+            h.access("Y", read=True)
+        for _ in cutlass.range_constexpr(2):
+            ch.wait().release()
+        return ch
+
+    @role(warps=2)
+    @cute.jit
+    def even(self, ctx, *, ch: Consumer, other: Consumer):
+        for _ in cutlass.range_constexpr(2):
+            with ch.consume() as h:
+                h.access("Z", write=True)
+        return ch, other
+
+    @role(warps=3)
+    @cute.jit
+    def odd(self, ctx, *, ch: Consumer):
+        if cutlass.const_expr(self.raw == "odd"):
+            ch.state.advance()  # redirect this rotator's arrival to an even stage
+        ch.wait().release()
+        return ch
+
+
+@pytest.mark.parametrize("raw", ["prod", "tap", "odd", "other"])
+def test_joined_handoffs_require_known_channel_epochs(raw):
+    op = JoinedRawEpoch(raw)
+    compile_quietly(op, f"joined_raw_{raw}")
+    expected = "no hazard found" if raw == "other" else "unverified"
+    assert op.checks().aliases == {
+        ("received", "sent"): expected,
+        ("reused", "released"): expected,
+        ("Y", "X"): expected,
+        ("Z", "X"): expected,
+        ("Z", "Y"): "potential hazard",
+    }, alias_section(op)
+
+
+class InitialCredit(Model):
+    """Two consumers write the same TMEM lanes under a single publication. The initial
+    producer acquire doesn't wait for either reader, even if a third consumer moves its end."""
+
+    def __init__(self, guarded: bool):
+        self.guarded = guarded
+        self.ch = Ring(1)
+        self.tmem_plan = TmemPlan().region("S", 32).alias("P", of="S", offset=0, cols=32)
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, ch: Producer):
+        if cutlass.const_expr(not self.guarded) or ctx.n > 0:
+            ch.acquire().commit()
+        return ch
+
+    @role(warps=1)
+    @cute.jit
+    def left(self, ctx, *, ch: Consumer, tmem: Tmem):
+        if cutlass.const_expr(not self.guarded) or ctx.n > 0:
+            with ch.consume():
+                tmem.access("S", write=True)
+        return ch
+
+    @role(warps=5)  # Same TMEM lanes as warp 1.
+    @cute.jit
+    def right(self, ctx, *, ch: Consumer, tmem: Tmem):
+        if cutlass.const_expr(not self.guarded) or ctx.n > 0:
+            with ch.consume():
+                tmem.access("P", write=True)
+        return ch
+
+    @role(warps=2)
+    @cute.jit
+    def third(self, ctx, *, ch: Consumer):
+        if cutlass.const_expr(not self.guarded) or ctx.n > 0:
+            ch.state.advance()
+            ch.wait().release()
+        return ch
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+def test_initial_empty_stage_does_not_order_two_readers(guarded):
+    op = InitialCredit(guarded)
+    compile_quietly(op, "initial_credit")
+    assert op.checks().aliases[("P", "S")] == "potential hazard", alias_section(op)
+
+
 HAZARD, UNVERIFIED, SAFE = "potential hazard", "unverified", "no hazard found"
 CHANNEL = r"no channel path orders them \[channel\]"
 VERDICTS = {  # id: (model, pair, status, evidence regex in the alias section)
     "ring1": (lambda: RingTmemHandoff(1), "P ~ S", SAFE, ""),
+    # tcgen05.ld completes only at tcgen05.wait::ld: a release without it may let the next MMA
+    # overwrite columns a load still reads.
+    "ring1_unwaited_load": (
+        lambda: RingTmemHandoff(1, waited=False),
+        "P ~ S",
+        UNVERIFIED,
+        r"tcgen05\.ld completes only at .*\[tmem_load\]",
+    ),
+    # One shared handoff stopped only by an unverified completion orders the pair on its own:
+    # another shared channel that cannot complete the accesses must not turn it into a hazard.
+    "ring1_unwaited_load_beside_control": (
+        RingTmemHandoffBesideControl,
+        "P ~ S",
+        UNVERIFIED,
+        r"tcgen05\.ld completes only at .*\[tmem_load\]",
+    ),
     "ring2": (lambda: RingTmemHandoff(2), "P ~ S", HAZARD, CHANNEL),
+    # One handoff fails twice: an unverified store and an MMA read a thread arrival cannot
+    # complete. The hazard must not hide behind the unverified finding.
+    "umma_read_thread_release": (UmmaReadReleasedByThreads, "P ~ S", HAZARD, r"\[commit\]"),
     "loop_carried": (
         LoopCarriedMma,
         "P ~ S",
@@ -951,8 +1202,65 @@ def test_alias_verdicts(case):
     op = make()
     # no_proxy_fence also has a missing fence, which raises in strict mode.
     if expected != HAZARD and case != "no_proxy_fence":
-        op.alias_check = "strict"
+        op = op.with_settings(alias_check="strict")
     compile_quietly(op, case)
     text = alias_section(op)
     assert status(op, pair) == expected, text
     assert re.search(evidence, text), text
+
+
+def _event(kind: str, where: tuple = (), /, **data) -> Event:
+    return Event(kind, data, "toy.py:1", where, ())
+
+
+IF, LOOP = ((7, "if"),), ((7, "loop"),)
+
+
+@pytest.mark.parametrize(
+    "load, store, wait, signal, completed",
+    [
+        ((), None, (), (), False),  # nothing completes the load
+        ((), (), (), (), True),  # a later same-warp store, waited: ld -> st is pipelined
+        ((), IF, (), (), False),  # the store may be skipped
+        ((), LOOP, (), (), False),  # in a loop that may run zero times
+        ((), (), IF, (), False),  # the wait::st may be skipped
+        ((), IF, IF, IF, True),  # the signal runs only where the store and its wait ran
+        (IF, IF, IF, (), True),  # and the load only there
+    ],
+    ids=[
+        "no_store",
+        "store",
+        "store_in_if",
+        "store_in_loop",
+        "wait_in_if",
+        "signal_in_if",
+        "load_in_if",
+    ],
+)
+def test_load_completes_only_through_a_store_on_every_path(load, store, wait, signal, completed):
+    """A tcgen05.ld handed to a later writer completes through a later tcgen05.st of the same
+    warp and its wait::st only if both run whenever the load and the signal do. The wait::st is
+    another channel's fenced release, as managed signals record it: on the close event."""
+    loaded = SimpleNamespace(
+        agent="threads", read=True, write=False, storage=("tmem", "x"), parts=None
+    )
+    writer = SimpleNamespace(agent="umma", read=False, write=True)
+    events = [_event("access", load)]
+    if store is not None:
+        events.append(
+            _event("access", store, write=True, agent="threads", storage=("tmem", "y"), warps=None)
+        )
+    other = Slots(1, Umma, Threads, release_fence="tmem_store")
+    release = SimpleNamespace(chan=other, producer=False, role="r")
+    events += [
+        _event("close", wait, handle=release, signal=True, fenced=True),
+        _event("close", signal),
+    ]
+    role = RoleEvents("r", (0,), False, events, None)
+    seq = list(range(len(events)))
+    found = completion(
+        loaded, writer, role, seq, 0, len(events) - 1, mech="Threads", fence=(), own=False
+    )
+    assert (found is None) == completed, found
+    if not completed:
+        assert (found.severity, found.rule) == (UNVERIFIED, "tmem_load")

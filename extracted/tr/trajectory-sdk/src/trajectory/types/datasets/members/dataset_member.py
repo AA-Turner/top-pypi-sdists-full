@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from trajectory._models import BaseModel
+from trajectory.types.task_split import TaskSplit
 
 
 class DatasetMember(BaseModel):
   trajectory_id: str
+  """The member trajectory's ID; members are named by it."""
 
-  split: Literal["train", "heldout"]
+  split: TaskSplit
+  """`train` trajectories are trained on; `test` trajectories are scored, as in RL."""
 
   source_type: str
   """Kind of source the trajectory was added from."""

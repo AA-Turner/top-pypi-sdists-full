@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tyba-client
-Version: 0.6.0
+Version: 0.6.1
 Summary: A Python API client for the Tyba Public API
 Author: Tyler Nisonoff
 Author-email: Tyler Nisonoff <tyler@tybaenergy.com>

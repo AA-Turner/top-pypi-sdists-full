@@ -20,11 +20,11 @@ from muxtower.approval.models import ApprovalResult
 from muxtower.continuing.ports import Place
 from muxtower.errors import Conflict, Invalid, NotFound
 from muxtower.nodes.hub import Node, Nodes
-from muxtower.runtimes.models import AgentState
+from muxtower.runtimes.models import AgentState, Queue
 from muxtower.sessions.images import ImageFile
 from muxtower.sessions.models import Capabilities, Conversation, CreateSession, Session, UpdateSession
 from muxtower.sessions.names import NameSeen
-from muxtower.sessions.ports import SessionSource
+from muxtower.sessions.ports import PaneInputSource, SessionSource
 from muxtower.terminal.models import ImageInput, Resize, Screen, SendInput
 
 logger = logging.getLogger("muxtower.nodes")
@@ -40,7 +40,7 @@ def hub_id(node: str, session: Session) -> str:
     return session.id if session.source == SessionSource.REMOTE_CONTROL else f"{node}{SEPARATOR}{session.id}"
 
 
-class NodeSource:
+class NodeSource(PaneInputSource):
     def __init__(self, nodes: Nodes) -> None:
         self.nodes = nodes
         nodes.listed_as = self.listed_as
@@ -82,7 +82,8 @@ class NodeSource:
     def view(self, node: Node, session: Session) -> Session:
         update: dict[str, object] = {"id": hub_id(node.record.name, session), "node": node.record.name}
         if not node.online:
-            update.update(offline=True, capabilities=OFFLINE, needs_attention=False, can_auto_approve=False)
+            update.update(offline=True, capabilities=OFFLINE, needs_attention=False)
+            update.update(can_auto_approve=False, queue=Queue.NONE)
         return session.model_copy(update=update)
 
     def listed_as(self, name: str, session: Session) -> str | None:
@@ -218,6 +219,9 @@ class NodeSource:
 
     def accept_suggestion(self, session_id: str, text: str) -> None:
         self._call(session_id, "accept_suggestion", {"text": text})
+
+    def send_now(self, session_id: str) -> None:
+        self._call(session_id, "send_now")
 
     def send_text(self, session_id: str, text: str, images: list[ImageInput] | None = None) -> None:
         self.send_input(session_id, SendInput(text=text, enter=True, images=images or []))

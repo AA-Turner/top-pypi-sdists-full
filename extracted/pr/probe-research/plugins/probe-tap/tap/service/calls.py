@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from . import paths, procid
 from .env import REPORT_ENV
-from .service_api import DESKTOP_TIMEOUT_S, HANDOFF_BUDGET_S, TIMEOUT_S, call, call_within
+from .service_api import HANDOFF_BUDGET_S, TIMEOUT_S, call, call_within
 from .start import ensure
 from .vocabularies import Client
 from .wire import Method
@@ -195,32 +195,10 @@ def queue_hook(
     return answer if isinstance(answer, dict) else {}
 
 
-def desktop_request(
-    request: dict,
-    context: dict | None = None,
-    *,
-    origin: str | None = None,
-    client: str = Client.APP,
-    client_version: str = "unknown",
-    timeout: float = DESKTOP_TIMEOUT_S,
-) -> dict:
-    """`desktop.request`: one management request (`probe desktop request
-    --json`'s stdin object) -> its v1 envelope, `{v, ok, data | error}`.
-    `origin="desktop"`: a person asked. ServiceError for a refusal (its
-    `data.reason`), OSError when no service answers: the caller then runs the
-    CLI, as before (`agent/src/probe/service/DESIGN.md`)."""
-    params: dict = {"request": request}
-    if context:
-        params["context"] = context
-    if origin is not None:
-        params["origin"] = origin
-    return _dict(call(Method.DESKTOP_REQUEST, params, client=client, client_version=client_version, timeout=timeout))
-
-
 def locations() -> dict:
     """Where this machine's service keeps its files, for a client that speaks
-    API v1 itself and must not work out the machine key again (the desktop
-    app, pi's tool guard): `socket` (connect here first), `legacy_socket`
+    API v1 itself and must not work out the machine key again (pi's
+    tool guard): `socket` (connect here first), `legacy_socket`
     (then here: a service from before the machine key), `service_dir`,
     `root_dir`, `runtime` (the CLI's interpreter, `runtime.json`) and
     `machine_key`. All absolute; nothing is created."""

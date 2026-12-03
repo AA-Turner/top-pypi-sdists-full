@@ -24,7 +24,6 @@ from novita_sandbox.core.api.client.models import (
     PostSandboxesSandboxIDTimeoutBody,
     Sandbox,
     SandboxAutoResumeConfig,
-    SandboxNetworkConfig,
     SandboxVolumeMount as SandboxVolumeMountAPI,
 )
 from novita_sandbox.core.api.client.types import UNSET
@@ -45,6 +44,7 @@ from novita_sandbox.core.sandbox.sandbox_api import (
     SandboxInfo,
     SandboxMetrics,
     SandboxNetworkOpts,
+    network_config_to_api,
     SandboxQuery,
     SnapshotInfo,
     SandboxQuota,
@@ -255,6 +255,28 @@ class SandboxApi(SandboxBase):
         allow_public_traffic: Optional[bool] = None,
         **opts: Unpack[ApiParams],
     ) -> Tuple[bool, Optional[str]]:
+        success, traffic_access_token, _ = await cls._cls_reset_with_tokens(
+            sandbox_id=sandbox_id,
+            resume=resume,
+            secure=secure,
+            network=network,
+            timeout=timeout,
+            allow_public_traffic=allow_public_traffic,
+            **opts,
+        )
+        return success, traffic_access_token
+
+    @classmethod
+    async def _cls_reset_with_tokens(
+        cls,
+        sandbox_id: str,
+        resume: Optional[bool] = None,
+        secure: Optional[bool] = None,
+        network: Optional[SandboxNetworkOpts] = None,
+        timeout: Optional[int] = None,
+        allow_public_traffic: Optional[bool] = None,
+        **opts: Unpack[ApiParams],
+    ) -> Tuple[bool, Optional[str], Optional[str]]:
         config = ConnectionConfig(**opts)
 
         payload: Dict[str, object] = {
@@ -265,7 +287,7 @@ class SandboxApi(SandboxBase):
         if allow_public_traffic is not None:
             payload["allowPublicTraffic"] = bool(allow_public_traffic)
         elif network is not None:
-            payload["network"] = SandboxNetworkConfig(**network).to_dict()
+            payload["network"] = network_config_to_api(network).to_dict()
         if timeout is not None:
             payload["timeout"] = int(timeout)
 
@@ -279,12 +301,13 @@ class SandboxApi(SandboxBase):
             raise SandboxNotFoundException(f"Sandbox {sandbox_id} not found")
 
         if res.status_code == 409:
-            return False, None
+            return False, None, None
 
         if res.status_code >= 300:
             raise handle_api_exception(res)
 
         traffic_access_token = None
+        envd_access_token = None
         if getattr(res, "content", b""):
             try:
                 data = res.json()
@@ -293,10 +316,13 @@ class SandboxApi(SandboxBase):
                 )
                 if isinstance(token, str):
                     traffic_access_token = token
+                envd_token = data.get("envdAccessToken") if isinstance(data, dict) else None
+                if isinstance(envd_token, str) and envd_token:
+                    envd_access_token = envd_token
             except ValueError:
                 pass
 
-        return True, traffic_access_token
+        return True, traffic_access_token, envd_access_token
 
     @classmethod
     async def _cls_set_network(
@@ -455,7 +481,7 @@ class SandboxApi(SandboxBase):
         allow_internet_access: bool,
         metadata: Optional[Dict[str, str]],
         env_vars: Optional[Dict[str, str]],
-        secure: bool,
+        secure: Optional[bool],
         mcp: Optional[McpServer] = None,
         network: Optional[SandboxNetworkOpts] = None,
         secret_envs: Optional[Dict[str, str]] = None,
@@ -465,6 +491,7 @@ class SandboxApi(SandboxBase):
         resources: Optional[SandboxResourceTargets] = None,
         **opts: Unpack[ApiParams],
     ) -> SandboxCreateResponse:
+        resolved_secure = True if secure is None else bool(secure)
         config = ConnectionConfig(**opts)
         resources_body = (
             resource_targets_to_api(resources) if resources is not None else None
@@ -488,7 +515,7 @@ class SandboxApi(SandboxBase):
                 "metadata": metadata or {},
                 **({} if long_running else {"timeout": timeout}),
                 "envVars": env_vars or {},
-                "secure": secure,
+                "secure": resolved_secure,
                 "allowInternetAccess": allow_internet_access,
                 **({"network": legacy_network} if legacy_network is not None else {}),
             }
@@ -524,9 +551,9 @@ class SandboxApi(SandboxBase):
             timeout=UNSET if long_running else timeout,
             env_vars=env_vars or {},
             mcp=cast(Any, mcp) or UNSET,
-            secure=secure,
+            secure=resolved_secure,
             allow_internet_access=allow_internet_access,
-            network=SandboxNetworkConfig(**network) if network else UNSET,
+            network=network_config_to_api(network) if network else UNSET,
             volume_mounts=volume_mounts if volume_mounts else UNSET,
         )
         if auto_resume_enabled is not None:
@@ -792,13 +819,13 @@ class SandboxApi(SandboxBase):
 
         if should_use_legacy(opts):
             api_client = get_api_client(config)
-            payload = {"timeout": timeout, "autoPause": False}
+            payload: Dict[str, Any] = {"timeout": timeout, "autoPause": False}
             if secure is not None:
                 payload["secure"] = bool(secure)
             if allow_public_traffic is not None:
                 payload["allowPublicTraffic"] = bool(allow_public_traffic)
             elif network is not None:
-                payload["network"] = SandboxNetworkConfig(**network).to_dict()
+                payload["network"] = network_config_to_api(network).to_dict()
             res = await api_client.get_async_httpx_client().post(
                 f"/sandboxes/{sandbox_id}/connect",
                 json=payload,
@@ -822,7 +849,7 @@ class SandboxApi(SandboxBase):
         if allow_public_traffic is not None:
             body.allow_public_traffic = bool(allow_public_traffic)
         elif network is not None:
-            body.network = SandboxNetworkConfig(**network)
+            body.network = network_config_to_api(network)
 
         res = await post_sandboxes_sandbox_id_connect.asyncio_detailed(
             sandbox_id,

@@ -124,16 +124,15 @@ def sync_detailed(
         status (TicketStatus | Unset): Where a ticket sits in its lifecycle. `open` = waiting on
             us; `pending` = waiting on the customer; `solved` = we believe it is resolved and a
             customer reply reopens it; `closed` = terminal until staff reopen it.
-        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting
-            an improvement (docs/41, docs/1006). Every ticket that predates the field is a `problem`.
-            `feature_request` (the dashboard's "Request a feature": an integration, a feature, an add-
-            on or a bigger size of something we sell) and `bug_report` (the dashboard's "Report a
-            bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ,
-            owner 2026-11-29).
+            an improvement. Every ticket that predates the field is a `problem`. `feature_request`
+            (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
+            size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
+            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -180,16 +179,15 @@ def sync(
         status (TicketStatus | Unset): Where a ticket sits in its lifecycle. `open` = waiting on
             us; `pending` = waiting on the customer; `solved` = we believe it is resolved and a
             customer reply reopens it; `closed` = terminal until staff reopen it.
-        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting
-            an improvement (docs/41, docs/1006). Every ticket that predates the field is a `problem`.
-            `feature_request` (the dashboard's "Request a feature": an integration, a feature, an add-
-            on or a bigger size of something we sell) and `bug_report` (the dashboard's "Report a
-            bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ,
-            owner 2026-11-29).
+            an improvement. Every ticket that predates the field is a `problem`. `feature_request`
+            (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
+            size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
+            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -231,16 +229,15 @@ async def asyncio_detailed(
         status (TicketStatus | Unset): Where a ticket sits in its lifecycle. `open` = waiting on
             us; `pending` = waiting on the customer; `solved` = we believe it is resolved and a
             customer reply reopens it; `closed` = terminal until staff reopen it.
-        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting
-            an improvement (docs/41, docs/1006). Every ticket that predates the field is a `problem`.
-            `feature_request` (the dashboard's "Request a feature": an integration, a feature, an add-
-            on or a bigger size of something we sell) and `bug_report` (the dashboard's "Report a
-            bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ,
-            owner 2026-11-29).
+            an improvement. Every ticket that predates the field is a `problem`. `feature_request`
+            (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
+            size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
+            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -285,16 +282,15 @@ async def asyncio(
         status (TicketStatus | Unset): Where a ticket sits in its lifecycle. `open` = waiting on
             us; `pending` = waiting on the customer; `solved` = we believe it is resolved and a
             customer reply reopens it; `closed` = terminal until staff reopen it.
-        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting
-            an improvement (docs/41, docs/1006). Every ticket that predates the field is a `problem`.
-            `feature_request` (the dashboard's "Request a feature": an integration, a feature, an add-
-            on or a bigger size of something we sell) and `bug_report` (the dashboard's "Report a
-            bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ,
-            owner 2026-11-29).
+            an improvement. Every ticket that predates the field is a `problem`. `feature_request`
+            (the dashboard's "Request a feature": an integration, a feature, an add-on or a bigger
+            size of something we sell) and `bug_report` (the dashboard's "Report a bug") go to the
+            team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner 2026-11-29).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

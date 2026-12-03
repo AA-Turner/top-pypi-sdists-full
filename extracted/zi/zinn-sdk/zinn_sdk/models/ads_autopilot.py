@@ -30,11 +30,10 @@ class AdsAutopilot:
             `modes.negatives`).
         steps (list[AdsAutopilotStepsItem]):
         last_run (AdsAutopilotLastRunType0 | None):
-        account_hold (AdsAutopilotAccountHoldType0 | None): za-80 (docs/1006 §53): whether Google has paused the whole
-            account (advertiser verification, suspension, billing), read every hour. While `held`, no automatic change
-            judged on traffic is sent or queued; the hour it lifts the autopilot resumes and every running push test's end
-            date moves on by the days it was paused (`tests_extended`). Null before the account was first checked. Read from
-            rows only.
+        account_hold (AdsAutopilotAccountHoldType0 | None): whether Google has paused the whole account (advertiser
+            verification, suspension, billing), read every hour. While `held`, no automatic change judged on traffic is sent
+            or queued; the hour it lifts the autopilot resumes and every running push test's end date moves on by the days
+            it was paused (`tests_extended`). Null before the account was first checked. Read from rows only.
     """
 
     connection_id: UUID

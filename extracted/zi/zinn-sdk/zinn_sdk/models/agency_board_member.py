@@ -22,19 +22,16 @@ T = TypeVar("T", bound="AgencyBoardMember")
 class AgencyBoardMember:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        member_org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        member_org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         role (AgencyBoardMemberRole):
         last_read_at (datetime.datetime | None | Unset):
         created_at (datetime.datetime | Unset):
         user (AgencyBoardActor | None | Unset): Who holds this seat, by name. ⛔ Render THIS, never `user_id` — the
-            People drawer printed the id at a colleague's name until 2026-09-01 (`docs/425`).
+            People drawer printed the id at a colleague's name until 2026-09-01.
         invited_by (AgencyBoardActor | None | Unset): Who gave the seat. A seat given by our staff from an impersonated
             session reads `{"id": null, "name": "support"}` — never the customer the session was minted for and never the
             staff member (ACTORS7); a reseller's own person signed in through the reseller's single sign-on reads `{"id":

@@ -27,9 +27,9 @@ class MarketplaceVerification:
     """
     Attributes:
         id (UUID):
-        track (MarketplaceVerificationTrack): Which set of rules the identity file is judged against (docs/82 §7a). The
-            company track is not the individual track with extra fields: the required documents, the number of natural
-            persons and the approval rule all differ.
+        track (MarketplaceVerificationTrack): Which set of rules the identity file is judged against. The company track
+            is not the individual track with extra fields: the required documents, the number of natural persons and the
+            approval rule all differ.
         state (MarketplaceVerificationState): Where the identity file is. `expired` is reached automatically when a
             recorded document expiry passes; the payout gate re-reads the dates rather than trusting this column, so it
             holds even if the sweep has not run.
@@ -42,9 +42,9 @@ class MarketplaceVerification:
         document_requests (list[MarketplaceVerificationDocumentRequest]):
         company_number (str | Unset):
         registered_address (str | Unset):
-        tin (str | Unset): Your Tax Identification Number as we hold it (`docs/331`). Returned so the screen can show
-            what is on file and let you correct it — until Wave 37 this endpoint accepted a TIN and returned none, so the
-            seller could not see whether theirs had saved.
+        tin (str | Unset): Your Tax Identification Number as we hold it. Returned so the screen can show what is on file
+            and let you correct it — until Wave 37 this endpoint accepted a TIN and returned none, so the seller could not
+            see whether theirs had saved.
         tin_issued_in (str | Unset): ISO-3166-1 alpha-2 jurisdiction that issued the TIN.
         tin_unavailable_reason (str | Unset): Set instead of `tin` where the jurisdiction legitimately issues or
             requires none. Empty when a TIN is held.

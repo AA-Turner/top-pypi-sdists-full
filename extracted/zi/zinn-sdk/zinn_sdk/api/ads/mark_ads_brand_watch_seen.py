@@ -79,7 +79,7 @@ def sync_detailed(
     """Mark every new competitor alert on this account as seen (za-N9).
 
      Gated on `ads.manage`. The dashboard's "Got it": each alert is shown as new once; a bidder already
-    seen is never alerted again (docs/1006 §80).
+    seen is never alerted again.
 
     Args:
         connection_id (UUID):
@@ -111,7 +111,7 @@ def sync(
     """Mark every new competitor alert on this account as seen (za-N9).
 
      Gated on `ads.manage`. The dashboard's "Got it": each alert is shown as new once; a bidder already
-    seen is never alerted again (docs/1006 §80).
+    seen is never alerted again.
 
     Args:
         connection_id (UUID):
@@ -138,7 +138,7 @@ async def asyncio_detailed(
     """Mark every new competitor alert on this account as seen (za-N9).
 
      Gated on `ads.manage`. The dashboard's "Got it": each alert is shown as new once; a bidder already
-    seen is never alerted again (docs/1006 §80).
+    seen is never alerted again.
 
     Args:
         connection_id (UUID):
@@ -168,7 +168,7 @@ async def asyncio(
     """Mark every new competitor alert on this account as seen (za-N9).
 
      Gated on `ads.manage`. The dashboard's "Got it": each alert is shown as new once; a bidder already
-    seen is never alerted again (docs/1006 §80).
+    seen is never alerted again.
 
     Args:
         connection_id (UUID):

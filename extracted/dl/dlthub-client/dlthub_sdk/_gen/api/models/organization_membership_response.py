@@ -60,7 +60,7 @@ class OrganizationMembershipResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.organization_response import OrganizationResponse
+        from ..models.organization_response import OrganizationResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))

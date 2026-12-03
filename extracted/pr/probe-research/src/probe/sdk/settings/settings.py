@@ -3,8 +3,10 @@
 Precedence (highest first): explicit argument -> environment -> config file.
 
 Env vars:
-  PROBE_BASE_URL      e.g. https://api.research.prbe.ai
+  PROBE_BASE_URL      e.g. https://api.prbe.ai
   PROBE_TOKEN         a user API token (probe_pat_...) for /v1
+  PROBE_RUN_TOKEN     a run's own token (probe_run_..., forwarded over ssh): used only when
+                      PROBE_TOKEN is unset, and only if it is a per-run token
   PROBE_MCP_TOKEN     a read-only token for the MCP surface (see mcp_token below)
   PROBE_MCP_URL       the Probe MCP to read from (default: the stock MCP, only beside
                       the stock API; see mcp_url)
@@ -89,9 +91,9 @@ from .workspace_limit import LIMIT_ENV
 if TYPE_CHECKING:
     from .workspace_limit import WorkspaceLimit
 
-DEFAULT_BASE_URL = "https://api.research.prbe.ai"
+DEFAULT_BASE_URL = "https://api.prbe.ai"
 #: The hosted Probe MCP that serves the stock API's tenants.
-STOCK_MCP_URL = "https://mcp.research.prbe.ai/mcp"
+STOCK_MCP_URL = "https://mcp.prbe.ai/mcp"
 
 # Repository configs are preferences, so they are size-bounded: a repo symlink to a device or
 # a giant file must not exhaust a hook/CLI process. Machine configs stay unbounded (compat).
@@ -103,6 +105,9 @@ DEFAULT_CONTEXT = "default"
 # Environment variables the settings read.
 BASE_URL_ENV = "PROBE_BASE_URL"
 TOKEN_ENV = "PROBE_TOKEN"
+#: A run's own token as ssh forwards it (`compute_connect` SendEnv): read only when PROBE_TOKEN is unset, and only
+#: a per-run token, so a forwarded value never acts as a full credential (`read_env_token`).
+RUN_TOKEN_ENV = "PROBE_RUN_TOKEN"
 SERVICE_TOKEN_ENV = "PROBE_SERVICE_TOKEN"
 MCP_TOKEN_ENV = "PROBE_MCP_TOKEN"
 MCP_URL_ENV = "PROBE_MCP_URL"
@@ -207,11 +212,21 @@ def run_token_run_id(token: str | None) -> str | None:
     return rid if isinstance(rid, str) and rid else None
 
 
+def read_env_token(env: Mapping[str, str]) -> str | None:
+    """PROBE_TOKEN when it is set (empty: None), else PROBE_RUN_TOKEN when it is a whole per-run token for this
+    process's run (PROBE_RUN_ID, when set): any other value there, a stale one or a cut one, is ignored. Both
+    without surrounding whitespace: a Secret made with `--from-file` keeps the file's newline."""
+    if TOKEN_ENV in env:
+        return env[TOKEN_ENV].strip() or None
+    run_token = (env.get(RUN_TOKEN_ENV) or "").strip()
+    rid = run_token_run_id(run_token) if run_token.count(".") == 2 else None
+    wanted = (env.get(RUN_ID_ENV) or "").strip()
+    return run_token if rid and (not wanted or rid == wanted) else None
+
+
 def env_run_id() -> str:
-    """The run this process must join: PROBE_RUN_ID, else the one a per-run PROBE_TOKEN records ("" for neither)."""
-    return os.environ.get(RUN_ID_ENV, "").strip() or (
-        run_token_run_id(os.environ.get(TOKEN_ENV)) or ""
-    )
+    """The run this process must join: PROBE_RUN_ID, else the one the env's per-run token records ("" for neither)."""
+    return os.environ.get(RUN_ID_ENV, "").strip() or (run_token_run_id(read_env_token(os.environ)) or "")
 
 
 def read_launch_id() -> str | None:
@@ -226,15 +241,15 @@ def read_launch_id() -> str | None:
 
 
 def mcp_url(base_url: str) -> str | None:
-    """The MCP for a credential belonging to `base_url`: `PROBE_MCP_URL`, else the stock MCP
-    beside the stock API, else none (a key must never go to a deployment that did not mint
-    it). Used by the daemon's reader and `probe mcp tools|call`."""
+    """The MCP for a credential belonging to `base_url`: `PROBE_MCP_URL`, else the hosted MCP
+    paired with that hosted API name (`hosted.get_hosted_mcp_url`), else none (a key must never
+    go to a deployment that did not mint it). Used by the daemon's reader and `probe mcp tools|call`."""
     explicit = os.environ.get(MCP_URL_ENV)
     if explicit:
         return explicit
-    from urllib.parse import urlparse
+    from .hosted import get_hosted_mcp_url
 
-    return STOCK_MCP_URL if urlparse(base_url).netloc == urlparse(DEFAULT_BASE_URL).netloc else None
+    return get_hosted_mcp_url(base_url)
 
 
 def config_path() -> Path:
@@ -684,7 +699,7 @@ def resolve(
     project, project_source = next(((value, source) for value, source in projects if value), (None, None))
     # D13: a team key given more explicitly than a personal token outranks it (a server's PROBE_SERVICE_TOKEN
     # beats a login stored on the box); a tie as arguments or env vars is refused on use.
-    service_token_env, token_env = env.get(SERVICE_TOKEN_ENV), env.get(TOKEN_ENV)
+    service_token_env, token_env = env.get(SERVICE_TOKEN_ENV), read_env_token(env)
     credential = choose_api_credential(
         token or token_env or file.get(TOKEN_KEY),
         rank_of(token, token_env, file.get(TOKEN_KEY)),
@@ -742,9 +757,10 @@ def keep_stored_keys_home(settings: Settings, stored: Mapping, context_name: str
     dropped. AuthError when no key is left. The one rule for the drain and the box watcher."""
     from .. import errors
     from ..session_marker import SIGN_IN_HINT
+    from .hosted import is_same_service
 
     stored_base = normalize_endpoint(stored.get("base_url") or DEFAULT_BASE_URL)
-    if stored_base == normalize_endpoint(settings.base_url):
+    if is_same_service(stored_base, settings.base_url):
         return settings
     if settings.token and settings.token == stored.get("token") and not os.environ.get("PROBE_TOKEN"):
         settings.token = None

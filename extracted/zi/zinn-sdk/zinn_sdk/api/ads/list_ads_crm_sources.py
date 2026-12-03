@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | ListAdsCrmSourcesResponse200]:
     """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
 
-     Gated on `ads.view` (za-160, docs/1006 §101). Every source feeding this ad account's offline
-    conversions: HubSpot, Pipedrive, Salesforce, a link-shared Google Sheet, or CSV uploads of leads or
-    calls. A credential is never returned (`has_secret`). Read from stored rows only.
+     Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
+    Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
+    returned (`has_secret`). Read from stored rows only.
 
     Args:
         connection_id (UUID):
@@ -111,9 +111,9 @@ def sync(
 ) -> Error | ListAdsCrmSourcesResponse200 | None:
     """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
 
-     Gated on `ads.view` (za-160, docs/1006 §101). Every source feeding this ad account's offline
-    conversions: HubSpot, Pipedrive, Salesforce, a link-shared Google Sheet, or CSV uploads of leads or
-    calls. A credential is never returned (`has_secret`). Read from stored rows only.
+     Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
+    Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
+    returned (`has_secret`). Read from stored rows only.
 
     Args:
         connection_id (UUID):
@@ -139,9 +139,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsCrmSourcesResponse200]:
     """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
 
-     Gated on `ads.view` (za-160, docs/1006 §101). Every source feeding this ad account's offline
-    conversions: HubSpot, Pipedrive, Salesforce, a link-shared Google Sheet, or CSV uploads of leads or
-    calls. A credential is never returned (`has_secret`). Read from stored rows only.
+     Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
+    Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
+    returned (`has_secret`). Read from stored rows only.
 
     Args:
         connection_id (UUID):
@@ -170,9 +170,9 @@ async def asyncio(
 ) -> Error | ListAdsCrmSourcesResponse200 | None:
     """The account's CRM, sheet and call-log sources and their stage mapping (za-160).
 
-     Gated on `ads.view` (za-160, docs/1006 §101). Every source feeding this ad account's offline
-    conversions: HubSpot, Pipedrive, Salesforce, a link-shared Google Sheet, or CSV uploads of leads or
-    calls. A credential is never returned (`has_secret`). Read from stored rows only.
+     Gated on `ads.view`. Every source feeding this ad account's offline conversions: HubSpot, Pipedrive,
+    Salesforce, a link-shared Google Sheet, or CSV uploads of leads or calls. A credential is never
+    returned (`has_secret`). Read from stored rows only.
 
     Args:
         connection_id (UUID):

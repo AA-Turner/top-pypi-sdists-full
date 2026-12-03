@@ -13,8 +13,7 @@ T = TypeVar("T", bound="ResellerAiClient")
 class ResellerAiClient:
     """
     Attributes:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         name (str):
         balance_micros (int): The client's OWN AI credit, USD micros. Their money, not yours.
         status (str):

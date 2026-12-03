@@ -25,6 +25,9 @@ from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
 from attn_gym.linear.kda.validation import resolve_kernel_options
 from attn_gym.testing.kda import cumulative_sequence_offsets, make_kda_test_inputs
 
+# Exercise the Triton kernels even where auto would select warpdrive.
+pytestmark = pytest.mark.usefixtures("fused_chunk_default")
+
 SM100_SM_COUNT = 152
 CHUNK_SIZE = 64
 # Output composition flattens (head, 64-wide value tile) pairs; recompute flattens heads.
@@ -69,26 +72,18 @@ def test_heavy_ragged_kernels_stay_static_under_auto(monkeypatch, shape):
         (None, ScheduleRequest.AUTO),
         ({"schedule": "static"}, ScheduleRequest.STATIC),
         ({"backend": "fused", "schedule": "persistent"}, ScheduleRequest.PERSISTENT),
-        ({"backend": "cudnn", "schedule": "auto"}, ScheduleRequest.AUTO),
+        ({"backend": "warpdrive", "schedule": "auto"}, ScheduleRequest.AUTO),
+        # warpdrive accepts and ignores explicit schedules; its grids stride over active work.
+        ({"backend": "warpdrive", "schedule": "static"}, ScheduleRequest.STATIC),
     ],
 )
 def test_kernel_options_resolve_schedule(kernel_options, expected_schedule):
     assert resolve_kernel_options(kernel_options).schedule is expected_schedule
 
 
-@pytest.mark.parametrize(
-    ("kernel_options", "match"),
-    [
-        ({"schedule": "eager"}, "must be 'auto', 'static', or 'persistent'"),
-        (
-            {"backend": "cudnn", "schedule": "static"},
-            "requires kernel_options\\['backend'\\]='fused'",
-        ),
-    ],
-)
-def test_kernel_options_reject_invalid_schedule(kernel_options, match):
-    with pytest.raises(ValueError, match=match):
-        resolve_kernel_options(kernel_options)
+def test_kernel_options_reject_invalid_schedule():
+    with pytest.raises(ValueError, match="must be 'auto', 'static', or 'persistent'"):
+        resolve_kernel_options({"schedule": "eager"})
 
 
 @pytest.mark.skipif(
@@ -97,7 +92,6 @@ def test_kernel_options_reject_invalid_schedule(kernel_options, match):
 )
 def test_public_chunk_kda_schedule_option_selects_kernels(monkeypatch):
     """``kernel_options['schedule']`` reaches both heavy kernels in forward and backward."""
-    pytest.importorskip("cutlass", reason="the fused chunk_kda core is CuTeDSL-backed")
     launches: list[str] = []
 
     class RecordingKernel:

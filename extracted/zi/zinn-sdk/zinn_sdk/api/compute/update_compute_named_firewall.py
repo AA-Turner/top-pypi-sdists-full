@@ -108,7 +108,7 @@ def sync_detailed(
     `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeUpdateNamedFirewallRequest): Send `name`, `rules` or both. `rules` replaces
             the whole set.
@@ -151,7 +151,7 @@ def sync(
     `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeUpdateNamedFirewallRequest): Send `name`, `rules` or both. `rules` replaces
             the whole set.
@@ -189,7 +189,7 @@ async def asyncio_detailed(
     `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeUpdateNamedFirewallRequest): Send `name`, `rules` or both. `rules` replaces
             the whole set.
@@ -230,7 +230,7 @@ async def asyncio(
     `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeUpdateNamedFirewallRequest): Send `name`, `rules` or both. `rules` replaces
             the whole set.

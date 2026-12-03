@@ -29,6 +29,7 @@ __all__ = (
     "AgentManagedRuntimeTypeType",
     "AgentRuntimeArchitectureType",
     "AgentRuntimeEndpointStatusType",
+    "AgentRuntimeQuarantineStatusType",
     "AgentRuntimeStatusType",
     "AmazonPayEnvironmentTypeType",
     "AmazonPayRegionTypeType",
@@ -165,6 +166,7 @@ __all__ = (
     "PolicyEngineStatusType",
     "PolicyGenerationCompletedWaiterName",
     "PolicyGenerationStatusType",
+    "PolicyInformationProviderParameterTypeNameType",
     "PolicyStatusType",
     "PolicyValidationModeType",
     "PrincipalMatchOperatorType",
@@ -189,6 +191,7 @@ __all__ = (
     "SigningAlgorithmType",
     "StaticQueryParameterConflictResolutionType",
     "StatusType",
+    "SvidSigningAlgorithmType",
     "SynchronizationTypeType",
     "TargetProtocolTypeType",
     "TargetStatusType",
@@ -208,6 +211,7 @@ AgentRuntimeArchitectureType = Literal["ARM64", "X86_64"]
 AgentRuntimeEndpointStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
+AgentRuntimeQuarantineStatusType = Literal["QUARANTINED", "QUARANTINING", "UNQUARANTINING"]
 AgentRuntimeStatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
@@ -249,7 +253,7 @@ ConsentPortalStatusType = Literal[
 ContentLevelType = Literal["FULL_CONTENT", "METADATA_ONLY"]
 ContentTypeType = Literal["MEMORY_RECORDS"]
 CredentialProviderTypeType = Literal[
-    "API_KEY", "CALLER_IAM_CREDENTIALS", "GATEWAY_IAM_ROLE", "JWT_PASSTHROUGH", "OAUTH"
+    "API_KEY", "CALLER_IAM_CREDENTIALS", "GATEWAY_IAM_ROLE", "JWT_PASSTHROUGH", "JWT_SVID", "OAUTH"
 ]
 CredentialProviderVendorTypeType = Literal[
     "AtlassianOauth2",
@@ -452,6 +456,9 @@ PolicyEngineStatusType = Literal[
 ]
 PolicyGenerationCompletedWaiterName = Literal["policy_generation_completed"]
 PolicyGenerationStatusType = Literal["DELETE_FAILED", "GENERATED", "GENERATE_FAILED", "GENERATING"]
+PolicyInformationProviderParameterTypeNameType = Literal[
+    "bool", "decimal", "integer", "long", "record", "set", "string"
+]
 PolicyStatusType = Literal[
     "ACTIVE", "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "UPDATE_FAILED", "UPDATING"
 ]
@@ -490,6 +497,7 @@ StaticQueryParameterConflictResolutionType = Literal["CLIENT_OVERRIDE", "STATIC_
 StatusType = Literal[
     "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING", "READY", "UPDATE_FAILED", "UPDATING"
 ]
+SvidSigningAlgorithmType = Literal["ES384", "RS256"]
 SynchronizationTypeType = Literal["URL"]
 TargetProtocolTypeType = Literal["HTTP", "MCP"]
 TargetStatusType = Literal[
@@ -534,6 +542,7 @@ ServiceName = Literal[
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
@@ -557,6 +566,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -636,6 +646,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",

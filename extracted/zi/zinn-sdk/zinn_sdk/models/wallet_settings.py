@@ -21,8 +21,7 @@ class WalletSettings:
     """A customer's own low-balance warning and standing top-up instruction.
 
     Attributes:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         currency (str):
         low_balance_threshold_minor (int): Warn when spendable credit falls below this. **`0` means our default**
             (`low_balance_threshold_default_minor`), never off: the low-credit warning is on by default, always (owner

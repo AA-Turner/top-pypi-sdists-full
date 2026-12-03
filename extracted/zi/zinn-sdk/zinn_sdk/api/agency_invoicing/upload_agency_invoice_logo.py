@@ -108,8 +108,8 @@ def sync_detailed(
     which is what keeps the render offline. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadAgencyInvoiceLogoBody):
 
     Raises:
@@ -148,8 +148,8 @@ def sync(
     which is what keeps the render offline. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadAgencyInvoiceLogoBody):
 
     Raises:
@@ -183,8 +183,8 @@ async def asyncio_detailed(
     which is what keeps the render offline. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadAgencyInvoiceLogoBody):
 
     Raises:
@@ -221,8 +221,8 @@ async def asyncio(
     which is what keeps the render offline. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadAgencyInvoiceLogoBody):
 
     Raises:

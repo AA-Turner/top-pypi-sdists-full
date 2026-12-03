@@ -67,6 +67,7 @@ from river_client.renderers.kimi import (
     parse_kimi_k2_content_blocks,
 )
 from river_client.renderers.kimi_k3 import KimiK3Renderer
+from river_client.renderers.muse_spark import MuseSparkRenderer
 from river_client.renderers.qwen3 import (
     QWEN38_REASONING_EFFORT_INSTRUCTIONS,
     Qwen35DisableThinkingRenderer,
@@ -190,6 +191,15 @@ def _is_deepseek_v41(name_lower: str) -> bool:
     return "deepseek-v4.1" in name_lower
 
 
+def _is_muse_spark(name_lower: str) -> bool:
+    """Detect Muse Spark checkpoints (``meta-models/Muse-Spark-Open-816B-A42B``)."""
+    segments = [segment for segment in re.split(r"[^a-z0-9]+", name_lower) if segment]
+    return any(
+        segments[index : index + 2] == ["muse", "spark"]
+        for index in range(len(segments) - 1)
+    )
+
+
 def get_renderer(
     model_name: str,
     *,
@@ -221,6 +231,8 @@ def get_renderer(
             ``low``. GLM5.2 accepts ``max`` (default) or ``high``.
             GLM-5.3 Flash and Kimi K3 accept ``max`` (default), ``high`` or ``low``.
             DeepSeek V4.1 accepts ``low``, ``high`` (default) or ``max``.
+            Muse Spark accepts ``low``, ``medium``, ``high`` or ``xhigh``
+            (default).
             None takes the family default. Passing it
             for a family whose template has no such control is an error
             rather than a silent no-op.
@@ -279,6 +291,18 @@ def get_renderer(
             )
         return RippleRenderer(
             tokenizer,
+            strip_thinking_from_history=bool(strip_thinking_from_history),
+        )
+
+    if _is_muse_spark(name_lower):
+        if thinking is False:
+            raise ValueError(
+                "Muse Spark has no thinking switch; use reasoning_effort='low' "
+                "for short reasoning."
+            )
+        return MuseSparkRenderer(
+            tokenizer,
+            reasoning_effort=reasoning_effort or "xhigh",
             strip_thinking_from_history=bool(strip_thinking_from_history),
         )
 
@@ -375,7 +399,8 @@ def get_renderer(
         f"Qwen/Qwen3.8-27B-FP8), Kimi K2.5/K2.6 (e.g. "
         f"nvidia/Kimi-K2.6-NVFP4), Kimi K3 (moonshotai/Kimi-K3), GLM-5.3 Flash (e.g. "
         f"zai-org/GLM-5.3-Flash), DeepSeek V4 / V4.1 (e.g. "
-        f"deepseek-ai/DeepSeek-V4.1-Flash), GLM-5.2 and Nemotron 3.5 Lightning. Construct a renderer "
+        f"deepseek-ai/DeepSeek-V4.1-Flash), GLM-5.2, Muse Spark (e.g. "
+        f"meta-models/Muse-Spark-Open-816B-A42B) and Nemotron 3.5 Lightning. Construct a renderer "
         f"directly, e.g., Qwen35VLRenderer(tokenizer) / Glm53FlashRenderer(tokenizer) / "
         f"KimiRenderer(tokenizer) / DeepSeekV4Renderer(tokenizer)."
     )
@@ -412,6 +437,7 @@ __all__ = [
     "NemotronSuperVLRenderer",
     "KimiRenderer",
     "KimiK3Renderer",
+    "MuseSparkRenderer",
     "QWEN38_REASONING_EFFORT_INSTRUCTIONS",
     "Qwen35DisableThinkingRenderer",
     "Qwen35Renderer",

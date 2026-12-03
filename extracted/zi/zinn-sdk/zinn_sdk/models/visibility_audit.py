@@ -26,10 +26,8 @@ class VisibilityAudit:
     """One run of one product against one watched domain.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind): Which product an audit belongs to. `ai_visibility` — do the answer engines cite this
             site, and is it fit to be cited at all. `reputation` — ratings and recent reviews across Google, Trustpilot and
             Tripadvisor. `onpage` — a whole-site technical crawl. `product_data` — who else is selling this customer's

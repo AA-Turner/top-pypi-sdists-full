@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TWorkspaceAccessLocalItemType0(str, Enum):
+class TWorkspaceAccessLocalItemType0(StrEnum):
     ALL = "all"
     EXECUTE = "execute"
     NETWORK = "network"

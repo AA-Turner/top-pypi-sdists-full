@@ -25,8 +25,8 @@ class TimeProject:
             currency; a rate card in another currency is refused rather than converted.
         archived (bool):
         created_at (datetime.datetime):
-        source_quote_id (None | Unset | UUID): The free-quote request this project was started from (docs/670 §2), or
-            `null` for a project made by hand. At most one project per quote.
+        source_quote_id (None | Unset | UUID): The free-quote request this project was started from, or `null` for a
+            project made by hand. At most one project per quote.
     """
 
     id: UUID

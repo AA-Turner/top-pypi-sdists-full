@@ -24,19 +24,16 @@ T = TypeVar("T", bound="BoardAutomationRun")
 class BoardAutomationRun:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        rule_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        rule_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         trigger (str):
         outcome (BoardAutomationOutcome):
         created_at (datetime.datetime):
         rule_name (str | Unset): The rule's name as it was when the run happened, copied onto the run for the same
             reason `card_title` below is: deleting a rule must not erase the account of what it did while it existed. Empty
             on rows written before the field existed, where a client falls back to `rule_id`.
-        card_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        card_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         card_title (str | Unset): Kept as text rather than joined, so the history survives the card being deleted
             instead of reading "(deleted) moved to Done".

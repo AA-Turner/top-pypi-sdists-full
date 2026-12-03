@@ -77,9 +77,9 @@ def sync_detailed(
 ) -> Response[Error | SignupLinkState]:
     """Read what state a sign-up link is in.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs
-    and referrers. Reading never consumes the link.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
+    referrers. Reading never consumes the link.
 
     Args:
         body (SignupTokenRequest):
@@ -110,9 +110,9 @@ def sync(
 ) -> Error | SignupLinkState | None:
     """Read what state a sign-up link is in.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs
-    and referrers. Reading never consumes the link.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
+    referrers. Reading never consumes the link.
 
     Args:
         body (SignupTokenRequest):
@@ -138,9 +138,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SignupLinkState]:
     """Read what state a sign-up link is in.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs
-    and referrers. Reading never consumes the link.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
+    referrers. Reading never consumes the link.
 
     Args:
         body (SignupTokenRequest):
@@ -169,9 +169,9 @@ async def asyncio(
 ) -> Error | SignupLinkState | None:
     """Read what state a sign-up link is in.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs
-    and referrers. Reading never consumes the link.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`, 60/hour). `POST`, not `GET ?token=`, so the token stays out of access logs and
+    referrers. Reading never consumes the link.
 
     Args:
         body (SignupTokenRequest):

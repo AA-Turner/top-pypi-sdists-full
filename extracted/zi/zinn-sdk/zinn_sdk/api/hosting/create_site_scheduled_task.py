@@ -109,7 +109,7 @@ def sync_detailed(
     `site.cron.created`. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteScheduledTaskWrite): The fields of a task. On create, `name`, `kind` and
             `schedule` are expected (`kind` defaults to `command` and `name` to "Scheduled task" for
@@ -155,7 +155,7 @@ def sync(
     `site.cron.created`. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteScheduledTaskWrite): The fields of a task. On create, `name`, `kind` and
             `schedule` are expected (`kind` defaults to `command` and `name` to "Scheduled task" for
@@ -196,7 +196,7 @@ async def asyncio_detailed(
     `site.cron.created`. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteScheduledTaskWrite): The fields of a task. On create, `name`, `kind` and
             `schedule` are expected (`kind` defaults to `command` and `name` to "Scheduled task" for
@@ -240,7 +240,7 @@ async def asyncio(
     `site.cron.created`. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteScheduledTaskWrite): The fields of a task. On create, `name`, `kind` and
             `schedule` are expected (`kind` defaults to `command` and `name` to "Scheduled task" for

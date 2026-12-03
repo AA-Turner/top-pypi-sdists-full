@@ -19,17 +19,17 @@ errors every tick.
 Configuration (settings.yaml):
     metrics:
       backend: opentelemetry
-      opentelemetry:
+      otel:
         enabled: true                            # master switch for OTLP push
         endpoint: http://otel-collector:4317     # or OTEL_EXPORTER_OTLP_ENDPOINT
         protocol: grpc                           # grpc|http, or OTEL_EXPORTER_OTLP_PROTOCOL
-        export_interval_millis: 60000
-        export_timeout_millis: 10000
+        export_interval_secs: 60
+        export_timeout_secs: 10
         headers: {}                              # commonly a backend API key
         resource_attributes: {}                  # applied last, so they win
         prometheus_scrape: true                  # also expose /metrics (default: true)
         auto_convert_names: true                 # Prometheus->OTEL name conversion
-        service_version: "1.0.0"
+        service_version: "2.4.1"                # else SERVICE_VERSION, else none
 """
 
 import os
@@ -37,6 +37,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .._bools import read_bool
 from ..logger import logger
 from ..otel_backoff import DEFAULT_ENDPOINTS, append_signal_path, normalise_protocol, signal_env
 from .base import MetricsBackend, NoOpMetric
@@ -264,11 +265,29 @@ class ResolvedOtelConfig:
         return self.enabled and bool(self.endpoint)
 
 
+def otel_section(metrics_config: dict[str, Any] | None) -> dict[str, Any]:
+    """Return ``metrics.otel`` with its intervals in milliseconds, ``metrics.opentelemetry`` read beneath it.
+
+    ``metrics.otel`` takes ``export_interval_secs`` and ``export_timeout_secs``, as scalo-rs does.
+    """
+    from scalo._aliases import renamed_section
+
+    metrics_config = {str(k).lower(): v for k, v in (metrics_config or {}).items()}
+    new = {str(k).lower(): v for k, v in (metrics_config.get("otel") or {}).items()}
+    for secs, millis in (
+        ("export_interval_secs", "export_interval_millis"),
+        ("export_timeout_secs", "export_timeout_millis"),
+    ):
+        if new.get(secs) is not None:
+            new[millis] = int(float(new.pop(secs)) * 1000)
+    return dict(renamed_section(new, metrics_config.get("opentelemetry"), "metrics.otel", "metrics.opentelemetry"))
+
+
 def resolve_otel_config(otel_config: dict[str, Any] | None) -> ResolvedOtelConfig:
     """Resolve OTLP settings from config, with OTel env vars taking precedence.
 
     Precedence per field: the standard ``OTEL_*`` env var, then the config
-    cascade's ``metrics.opentelemetry.*``, then the default. The env vars win
+    cascade's ``metrics.otel.*``, then the default. The env vars win
     because they are what a deployment sets and what the charts already emit.
     For the endpoint and protocol the per-signal ``OTEL_EXPORTER_OTLP_METRICS_*``
     form outranks the generic one.
@@ -292,7 +311,7 @@ def resolve_otel_config(otel_config: dict[str, Any] | None) -> ResolvedOtelConfi
     from ..config import get_app_env
 
     return ResolvedOtelConfig(
-        enabled=bool(otel_config.get("enabled", True)),
+        enabled=read_bool(otel_config.get("enabled"), "metrics.otel.enabled", default=True),
         endpoint=endpoint,
         endpoint_verbatim=verbatim,
         protocol=protocol,
@@ -462,7 +481,7 @@ class OpenTelemetryBackend(MetricsBackend):
             self.enabled = False
             return
 
-        otel_config = config.get("opentelemetry", {}) if config else {}
+        otel_config = otel_section(config)
 
         self.resolved = resolve_otel_config(otel_config)
         resolved = self.resolved
@@ -475,11 +494,10 @@ class OpenTelemetryBackend(MetricsBackend):
         import socket
 
         service_name = os.environ.get("OTEL_SERVICE_NAME") or app_name
-        service_version = otel_config.get("service_version", "1.0.0")
-        resource_attrs: dict[str, Any] = {
-            "service.name": service_name,
-            "service.version": service_version,
-        }
+        service_version = otel_config.get("service_version") or os.environ.get("SERVICE_VERSION", "").strip()
+        resource_attrs: dict[str, Any] = {"service.name": service_name}
+        if service_version:
+            resource_attrs["service.version"] = str(service_version)
         # Instance identity: OTEL_RESOURCE_ATTRIBUTES, then POD_NAME, then the
         # hostname. Resource.create() lets explicit attributes override the env
         # ones, so the env value is left to the SDK rather than set here.

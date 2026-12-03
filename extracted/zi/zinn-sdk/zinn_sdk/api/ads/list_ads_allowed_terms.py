@@ -79,9 +79,9 @@ def sync_detailed(
     """Competitor names allowed in one ad group each (za-237).
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
-    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name
-    (docs/1006 §53); each allowance names ONE ad group and stays there. Read from the stored rows —
-    never a network call in the request.
+    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
+    allowance names ONE ad group and stays there. Read from the stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):
@@ -113,9 +113,9 @@ def sync(
     """Competitor names allowed in one ad group each (za-237).
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
-    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name
-    (docs/1006 §53); each allowance names ONE ad group and stays there. Read from the stored rows —
-    never a network call in the request.
+    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
+    allowance names ONE ad group and stays there. Read from the stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):
@@ -142,9 +142,9 @@ async def asyncio_detailed(
     """Competitor names allowed in one ad group each (za-237).
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
-    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name
-    (docs/1006 §53); each allowance names ONE ad group and stays there. Read from the stored rows —
-    never a network call in the request.
+    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
+    allowance names ONE ad group and stays there. Read from the stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):
@@ -174,9 +174,9 @@ async def asyncio(
     """Competitor names allowed in one ad group each (za-237).
 
      Gated on `ads.view`. On the caller's own connection. Every ad-copy gate refuses another company's
-    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name
-    (docs/1006 §53); each allowance names ONE ad group and stays there. Read from the stored rows —
-    never a network call in the request.
+    name in ad text (`competitorInText`) unless the ad group carries an allowance for that name; each
+    allowance names ONE ad group and stays there. Read from the stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):

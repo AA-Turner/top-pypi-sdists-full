@@ -86,9 +86,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceHandoverResult]:
     """Tick one handover item — from your side of the order.
 
-     docs/83 §4.4. Each item carries **two** confirmations: the seller marks it transferred, and the
-    buyer marks it received. Funds release only when every required item is buyer-confirmed — a seller-
-    only tick is not delivery.
+     Each item carries **two** confirmations: the seller marks it transferred, and the buyer marks it
+    received. Funds release only when every required item is buyer-confirmed — a seller-only tick is not
+    delivery.
 
     Which action a caller may take is decided server-side by which side of the order they are on. A
     seller marking an item received on the buyer's behalf would be a seller releasing their own money.
@@ -133,9 +133,9 @@ def sync(
 ) -> Error | MarketplaceHandoverResult | None:
     """Tick one handover item — from your side of the order.
 
-     docs/83 §4.4. Each item carries **two** confirmations: the seller marks it transferred, and the
-    buyer marks it received. Funds release only when every required item is buyer-confirmed — a seller-
-    only tick is not delivery.
+     Each item carries **two** confirmations: the seller marks it transferred, and the buyer marks it
+    received. Funds release only when every required item is buyer-confirmed — a seller-only tick is not
+    delivery.
 
     Which action a caller may take is decided server-side by which side of the order they are on. A
     seller marking an item received on the buyer's behalf would be a seller releasing their own money.
@@ -175,9 +175,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceHandoverResult]:
     """Tick one handover item — from your side of the order.
 
-     docs/83 §4.4. Each item carries **two** confirmations: the seller marks it transferred, and the
-    buyer marks it received. Funds release only when every required item is buyer-confirmed — a seller-
-    only tick is not delivery.
+     Each item carries **two** confirmations: the seller marks it transferred, and the buyer marks it
+    received. Funds release only when every required item is buyer-confirmed — a seller-only tick is not
+    delivery.
 
     Which action a caller may take is decided server-side by which side of the order they are on. A
     seller marking an item received on the buyer's behalf would be a seller releasing their own money.
@@ -220,9 +220,9 @@ async def asyncio(
 ) -> Error | MarketplaceHandoverResult | None:
     """Tick one handover item — from your side of the order.
 
-     docs/83 §4.4. Each item carries **two** confirmations: the seller marks it transferred, and the
-    buyer marks it received. Funds release only when every required item is buyer-confirmed — a seller-
-    only tick is not delivery.
+     Each item carries **two** confirmations: the seller marks it transferred, and the buyer marks it
+    received. Funds release only when every required item is buyer-confirmed — a seller-only tick is not
+    delivery.
 
     Which action a caller may take is decided server-side by which side of the order they are on. A
     seller marking an item received on the buyer's behalf would be a seller releasing their own money.

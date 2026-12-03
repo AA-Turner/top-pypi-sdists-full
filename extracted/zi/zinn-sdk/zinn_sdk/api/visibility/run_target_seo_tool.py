@@ -111,7 +111,7 @@ def sync_detailed(
     (`403`): the plugin uses `runSeoProduct`.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product (SeoProductCode): `geo_grid` local rank grid (zs-520) · `reviews`
             Google/Trustpilot/Tripadvisor reviews (zs-521) · `shopping` Google Shopping price and
@@ -166,7 +166,7 @@ def sync(
     (`403`): the plugin uses `runSeoProduct`.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product (SeoProductCode): `geo_grid` local rank grid (zs-520) · `reviews`
             Google/Trustpilot/Tripadvisor reviews (zs-521) · `shopping` Google Shopping price and
@@ -216,7 +216,7 @@ async def asyncio_detailed(
     (`403`): the plugin uses `runSeoProduct`.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product (SeoProductCode): `geo_grid` local rank grid (zs-520) · `reviews`
             Google/Trustpilot/Tripadvisor reviews (zs-521) · `shopping` Google Shopping price and
@@ -269,7 +269,7 @@ async def asyncio(
     (`403`): the plugin uses `runSeoProduct`.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product (SeoProductCode): `geo_grid` local rank grid (zs-520) · `reviews`
             Google/Trustpilot/Tripadvisor reviews (zs-521) · `shopping` Google Shopping price and

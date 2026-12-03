@@ -635,7 +635,7 @@ class RednoteNamespace:
         Look up a RedNote (Xiaohongshu) profile by user ID and return normalized
         profile details.
 
-        Price: $0.01 per request.
+        Price: $0.012 per request.
 
         Example:
             res = client.rednote.profile(userId="56b0a4491c07df6365277af7")
@@ -860,7 +860,7 @@ class AsyncRednoteNamespace:
         Look up a RedNote (Xiaohongshu) profile by user ID and return normalized
         profile details.
 
-        Price: $0.01 per request.
+        Price: $0.012 per request.
 
         Example:
             res = client.rednote.profile(userId="56b0a4491c07df6365277af7")

@@ -67,6 +67,11 @@ __all__ = (
     "ListUserTagsPaginatorName",
     "ListUsersPaginatorName",
     "ListVirtualMFADevicesPaginatorName",
+    "ListWorkloadIdentityProviderOutboundSignersPaginatorName",
+    "ListWorkloadIdentityProviderTagsPaginatorName",
+    "ListWorkloadIdentityProvidersPaginatorName",
+    "ListWorkloadIdentityTemplateTagsPaginatorName",
+    "ListWorkloadIdentityTemplatesPaginatorName",
     "ManagedByTypeTypeType",
     "PaginatorName",
     "ParameterTypeTypeType",
@@ -96,6 +101,13 @@ __all__ = (
     "SummaryStateTypeType",
     "UserExistsWaiterName",
     "WaiterName",
+    "WorkloadIdentityOutboundSignerDeletionStatusTypeType",
+    "WorkloadIdentityOutboundSignerStatusTypeType",
+    "WorkloadIdentityOutboundSignerTypeTypeType",
+    "WorkloadIdentityProviderSchemeTypeType",
+    "WorkloadIdentityProviderScopeTypeType",
+    "WorkloadIdentityResourceScopeTypeType",
+    "WorkloadIdentityTemplateDeletionStatusTypeType",
 )
 
 AccessAdvisorUsageGranularityTypeType = Literal["ACTION_LEVEL", "SERVICE_LEVEL"]
@@ -119,7 +131,7 @@ ContextKeyTypeEnumType = Literal[
 DeletionTaskStatusTypeType = Literal["FAILED", "IN_PROGRESS", "NOT_STARTED", "SUCCEEDED"]
 EncodingTypeType = Literal["PEM", "SSH"]
 EntityTypeType = Literal["AWSManagedPolicy", "Group", "LocalManagedPolicy", "Role", "User"]
-FeatureTypeType = Literal["RootCredentialsManagement", "RootSessions"]
+FeatureTypeType = Literal["OrganizationIamResources", "RootCredentialsManagement", "RootSessions"]
 GetAccountAuthorizationDetailsPaginatorName = Literal["get_account_authorization_details"]
 GetGroupPaginatorName = Literal["get_group"]
 GlobalEndpointTokenVersionType = Literal["v1Token", "v2Token"]
@@ -155,6 +167,13 @@ ListUserPoliciesPaginatorName = Literal["list_user_policies"]
 ListUserTagsPaginatorName = Literal["list_user_tags"]
 ListUsersPaginatorName = Literal["list_users"]
 ListVirtualMFADevicesPaginatorName = Literal["list_virtual_mfa_devices"]
+ListWorkloadIdentityProviderOutboundSignersPaginatorName = Literal[
+    "list_workload_identity_provider_outbound_signers"
+]
+ListWorkloadIdentityProviderTagsPaginatorName = Literal["list_workload_identity_provider_tags"]
+ListWorkloadIdentityProvidersPaginatorName = Literal["list_workload_identity_providers"]
+ListWorkloadIdentityTemplateTagsPaginatorName = Literal["list_workload_identity_template_tags"]
+ListWorkloadIdentityTemplatesPaginatorName = Literal["list_workload_identity_templates"]
 ManagedByTypeTypeType = Literal["Service"]
 ParameterTypeTypeType = Literal["Arn", "ArnList", "Number", "NumberList", "String", "StringList"]
 PermissionCheckResultTypeType = Literal["ALLOWED", "DENIED", "UNSURE"]
@@ -226,6 +245,15 @@ SummaryKeyTypeType = Literal[
 ]
 SummaryStateTypeType = Literal["AVAILABLE", "FAILED", "NOT_AVAILABLE", "NOT_SUPPORTED"]
 UserExistsWaiterName = Literal["user_exists"]
+WorkloadIdentityOutboundSignerDeletionStatusTypeType = Literal["SUCCEEDED"]
+WorkloadIdentityOutboundSignerStatusTypeType = Literal[
+    "ACTIVE", "INACTIVE", "IN_TRANSITION", "VALIDATING"
+]
+WorkloadIdentityOutboundSignerTypeTypeType = Literal["JWT", "X509"]
+WorkloadIdentityProviderSchemeTypeType = Literal["NONE", "SPIFFE"]
+WorkloadIdentityProviderScopeTypeType = Literal["ACCOUNT", "ORGANIZATION"]
+WorkloadIdentityResourceScopeTypeType = Literal["ACCOUNT", "ORGANIZATION"]
+WorkloadIdentityTemplateDeletionStatusTypeType = Literal["SUCCEEDED"]
 IAMServiceName = Literal["iam"]
 ServiceName = Literal[
     "abuse-signal",
@@ -266,6 +294,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -345,6 +374,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
@@ -717,6 +747,11 @@ PaginatorName = Literal[
     "list_user_tags",
     "list_users",
     "list_virtual_mfa_devices",
+    "list_workload_identity_provider_outbound_signers",
+    "list_workload_identity_provider_tags",
+    "list_workload_identity_providers",
+    "list_workload_identity_template_tags",
+    "list_workload_identity_templates",
     "simulate_custom_policy",
     "simulate_principal_policy",
 ]

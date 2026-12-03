@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class WriteDisposition(str, Enum):
+class WriteDisposition(StrEnum):
     APPEND = "append"
     MERGE = "merge"
     REPLACE = "replace"

@@ -27,7 +27,7 @@ class SlaPolicy:
             they cannot audit it and we can. Example: 95.
         exclusions (list[SlaPolicyExclusionsItem]): What is not credited. ⛔ There is deliberately **no upstream-provider
             exclusion**: a hosting customer bought hosting from Zinn Digital® and never chose our suppliers, so whose
-            hardware failed is our problem by construction (`CLAUDE.md` §2.57).
+            hardware failed is our problem by construction.
         tiers (list[SlaPolicyTiersItem]):
     """
 

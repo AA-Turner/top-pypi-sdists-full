@@ -98,6 +98,7 @@ class VideoGenerationRequestOptionsTypedDict(TypedDict):
     baseten: NotRequired[Dict[str, Any]]
     black_forest_labs: NotRequired[Dict[str, Any]]
     byteplus: NotRequired[Dict[str, Any]]
+    celeris: NotRequired[Dict[str, Any]]
     centml: NotRequired[Dict[str, Any]]
     cerebras: NotRequired[Dict[str, Any]]
     chutes: NotRequired[Dict[str, Any]]
@@ -149,6 +150,7 @@ class VideoGenerationRequestOptionsTypedDict(TypedDict):
     krea: NotRequired[Dict[str, Any]]
     kt: NotRequired[Dict[str, Any]]
     lambda_: NotRequired[Dict[str, Any]]
+    langchain: NotRequired[Dict[str, Any]]
     lepton: NotRequired[Dict[str, Any]]
     liquid: NotRequired[Dict[str, Any]]
     lynn: NotRequired[Dict[str, Any]]
@@ -300,6 +302,8 @@ class VideoGenerationRequestOptions(BaseModel):
 
     byteplus: Optional[Dict[str, Any]] = None
 
+    celeris: Optional[Dict[str, Any]] = None
+
     centml: Optional[Dict[str, Any]] = None
 
     cerebras: Optional[Dict[str, Any]] = None
@@ -417,6 +421,8 @@ class VideoGenerationRequestOptions(BaseModel):
     kt: Optional[Dict[str, Any]] = None
 
     lambda_: Annotated[Optional[Dict[str, Any]], pydantic.Field(alias="lambda")] = None
+
+    langchain: Optional[Dict[str, Any]] = None
 
     lepton: Optional[Dict[str, Any]] = None
 
@@ -639,6 +645,7 @@ class VideoGenerationRequestOptions(BaseModel):
                 "baseten",
                 "black-forest-labs",
                 "byteplus",
+                "celeris",
                 "centml",
                 "cerebras",
                 "chutes",
@@ -690,6 +697,7 @@ class VideoGenerationRequestOptions(BaseModel):
                 "krea",
                 "kt",
                 "lambda",
+                "langchain",
                 "lepton",
                 "liquid",
                 "lynn",

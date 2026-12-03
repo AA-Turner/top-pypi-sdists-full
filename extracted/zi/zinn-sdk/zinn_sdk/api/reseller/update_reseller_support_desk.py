@@ -104,8 +104,8 @@ def sync_detailed(
     none is chosen); without one it is refused with a 422. Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerSupportDeskInput):
 
     Raises:
@@ -140,8 +140,8 @@ def sync(
     none is chosen); without one it is refused with a 422. Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerSupportDeskInput):
 
     Raises:
@@ -171,8 +171,8 @@ async def asyncio_detailed(
     none is chosen); without one it is refused with a 422. Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerSupportDeskInput):
 
     Raises:
@@ -205,8 +205,8 @@ async def asyncio(
     none is chosen); without one it is refused with a 422. Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerSupportDeskInput):
 
     Raises:

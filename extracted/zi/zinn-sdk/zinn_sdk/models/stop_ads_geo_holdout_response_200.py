@@ -17,7 +17,7 @@ T = TypeVar("T", bound="StopAdsGeoHoldoutResponse200")
 class StopAdsGeoHoldoutResponse200:
     """
     Attributes:
-        data (AdsGeoHoldout): One geo hold-out (za-202, docs/1006 §80).
+        data (AdsGeoHoldout): One geo hold-out.
     """
 
     data: AdsGeoHoldout

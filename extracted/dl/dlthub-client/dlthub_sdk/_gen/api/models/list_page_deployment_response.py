@@ -68,7 +68,7 @@ class ListPageDeploymentResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.deployment_response import DeploymentResponse
+        from ..models.deployment_response import DeploymentResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         items = []

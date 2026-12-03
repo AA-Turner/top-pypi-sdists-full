@@ -111,7 +111,7 @@ def sync_detailed(
     without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
     `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
     (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (docs/1309 §1 rule 1a).
+    Requires authentication — any signed-in user (rule 1a).
 
     Args:
         language (str | Unset):
@@ -170,7 +170,7 @@ def sync(
     without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
     `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
     (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (docs/1309 §1 rule 1a).
+    Requires authentication — any signed-in user (rule 1a).
 
     Args:
         language (str | Unset):
@@ -224,7 +224,7 @@ async def asyncio_detailed(
     without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
     `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
     (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (docs/1309 §1 rule 1a).
+    Requires authentication — any signed-in user (rule 1a).
 
     Args:
         language (str | Unset):
@@ -281,7 +281,7 @@ async def asyncio(
     without a real domain is left out of this list (and is 404 on `getGuestPostSite` and
     `orderGuestPostSite`), and the sync raises an ops alert naming the count; a blurred ZinnHub feed
     (consumer `v2-catalogue`) raises a critical alert. Responses are `Cache-Control: private, no-store`.
-    Requires authentication — any signed-in user (docs/1309 §1 rule 1a).
+    Requires authentication — any signed-in user (rule 1a).
 
     Args:
         language (str | Unset):

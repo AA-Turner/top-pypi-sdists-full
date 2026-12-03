@@ -33,6 +33,8 @@ from .paginator import (
     DescribeBudgetNotificationsForAccountPaginator,
     DescribeBudgetPerformanceHistoryPaginator,
     DescribeBudgetsPaginator,
+    DescribeBudgetSpendForPrincipalPaginator,
+    DescribeBudgetSpendPaginator,
     DescribeNotificationsForBudgetPaginator,
     DescribeSubscribersForNotificationPaginator,
 )
@@ -61,6 +63,10 @@ from .type_defs import (
     DescribeBudgetPerformanceHistoryResponseTypeDef,
     DescribeBudgetRequestTypeDef,
     DescribeBudgetResponseTypeDef,
+    DescribeBudgetSpendForPrincipalRequestTypeDef,
+    DescribeBudgetSpendForPrincipalResponseTypeDef,
+    DescribeBudgetSpendRequestTypeDef,
+    DescribeBudgetSpendResponseTypeDef,
     DescribeBudgetsRequestTypeDef,
     DescribeBudgetsResponseTypeDef,
     DescribeNotificationsForBudgetRequestTypeDef,
@@ -283,6 +289,27 @@ class BudgetsClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_budgets/client/#describe_budget_performance_history)
         """
 
+    def describe_budget_spend(
+        self, **kwargs: Unpack[DescribeBudgetSpendRequestTypeDef]
+    ) -> DescribeBudgetSpendResponseTypeDef:
+        """
+        Describes the spend of a budget for the budget's current period.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/client/describe_budget_spend.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_budgets/client/#describe_budget_spend)
+        """
+
+    def describe_budget_spend_for_principal(
+        self, **kwargs: Unpack[DescribeBudgetSpendForPrincipalRequestTypeDef]
+    ) -> DescribeBudgetSpendForPrincipalResponseTypeDef:
+        """
+        Describes one principal's spend in each user-based budget in the account, for
+        each budget's current period.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/client/describe_budget_spend_for_principal.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_budgets/client/#describe_budget_spend_for_principal)
+        """
+
     def describe_budgets(
         self, **kwargs: Unpack[DescribeBudgetsRequestTypeDef]
     ) -> DescribeBudgetsResponseTypeDef:
@@ -433,6 +460,28 @@ class BudgetsClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_budget_performance_history"]
     ) -> DescribeBudgetPerformanceHistoryPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_budgets/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_budget_spend_for_principal"]
+    ) -> DescribeBudgetSpendForPrincipalPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_budgets/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_budget_spend"]
+    ) -> DescribeBudgetSpendPaginator:
         """
         Create a paginator for an operation.
 

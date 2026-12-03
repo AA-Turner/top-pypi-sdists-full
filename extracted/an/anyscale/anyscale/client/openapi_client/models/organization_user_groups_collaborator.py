@@ -336,7 +336,7 @@ class OrganizationUserGroupsCollaborator(object):
     def created_by_type(self):
         """Gets the created_by_type of this OrganizationUserGroupsCollaborator.  # noqa: E501
 
-        Type of creator: 'user' for manually created groups, 'scim' for IdP-synced groups.  # noqa: E501
+        Type of creator: 'user' for groups managed in Anyscale, 'scim' for IdP-synced groups.  # noqa: E501
 
         :return: The created_by_type of this OrganizationUserGroupsCollaborator.  # noqa: E501
         :rtype: str
@@ -347,7 +347,7 @@ class OrganizationUserGroupsCollaborator(object):
     def created_by_type(self, created_by_type):
         """Sets the created_by_type of this OrganizationUserGroupsCollaborator.
 
-        Type of creator: 'user' for manually created groups, 'scim' for IdP-synced groups.  # noqa: E501
+        Type of creator: 'user' for groups managed in Anyscale, 'scim' for IdP-synced groups.  # noqa: E501
 
         :param created_by_type: The created_by_type of this OrganizationUserGroupsCollaborator.  # noqa: E501
         :type: str

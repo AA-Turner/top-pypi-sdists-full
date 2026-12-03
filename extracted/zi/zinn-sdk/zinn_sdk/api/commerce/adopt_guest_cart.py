@@ -83,8 +83,7 @@ def sync_detailed(
     """Carry a guest basket into the signed-in account.
 
      Moves the items of an anonymous guest cart into the caller's organization cart, so a visitor who
-    built a basket on the public site and then signed in continues instead of starting again (`docs/87`
-    §575, #2599).
+    built a basket on the public site and then signed in continues instead of starting again.
 
     ⛔ **Two credentials, both required.** The raw cart `token` proves the caller built the basket; the
     authenticated principal decides which organization it lands in. Neither alone is sufficient — a
@@ -125,8 +124,7 @@ def sync(
     """Carry a guest basket into the signed-in account.
 
      Moves the items of an anonymous guest cart into the caller's organization cart, so a visitor who
-    built a basket on the public site and then signed in continues instead of starting again (`docs/87`
-    §575, #2599).
+    built a basket on the public site and then signed in continues instead of starting again.
 
     ⛔ **Two credentials, both required.** The raw cart `token` proves the caller built the basket; the
     authenticated principal decides which organization it lands in. Neither alone is sufficient — a
@@ -162,8 +160,7 @@ async def asyncio_detailed(
     """Carry a guest basket into the signed-in account.
 
      Moves the items of an anonymous guest cart into the caller's organization cart, so a visitor who
-    built a basket on the public site and then signed in continues instead of starting again (`docs/87`
-    §575, #2599).
+    built a basket on the public site and then signed in continues instead of starting again.
 
     ⛔ **Two credentials, both required.** The raw cart `token` proves the caller built the basket; the
     authenticated principal decides which organization it lands in. Neither alone is sufficient — a
@@ -202,8 +199,7 @@ async def asyncio(
     """Carry a guest basket into the signed-in account.
 
      Moves the items of an anonymous guest cart into the caller's organization cart, so a visitor who
-    built a basket on the public site and then signed in continues instead of starting again (`docs/87`
-    §575, #2599).
+    built a basket on the public site and then signed in continues instead of starting again.
 
     ⛔ **Two credentials, both required.** The raw cart `token` proves the caller built the basket; the
     authenticated principal decides which organization it lands in. Neither alone is sufficient — a

@@ -115,10 +115,10 @@ def sync_detailed(
     entirely from this line (they are platform-managed) — the returned set never contains them (register
     #93).
 
-    **Paginated (issue #466).** Keyset cursor over `(name, type, value, id)`, default page size 50, hard
-    maximum 200. Filtering by product line happens **before** pagination, so a hidden record can never
-    surface on a later page. A client must follow `page.next_cursor` until `page.has_more` is false;
-    reading only the first page reads only the first page.
+    **Paginated.** Keyset cursor over `(name, type, value, id)`, default page size 50, hard maximum 200.
+    Filtering by product line happens **before** pagination, so a hidden record can never surface on a
+    later page. A client must follow `page.next_cursor` until `page.has_more` is false; reading only the
+    first page reads only the first page.
 
     **Two different 404s, and a client MUST branch on the `code` rather than the status.** `NOT_FOUND`
     is the ordinary miss — no such domain, or not in your scope. `DNS_NOT_HOSTED` means the domain
@@ -135,7 +135,7 @@ def sync_detailed(
     still a `404`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -178,10 +178,10 @@ def sync(
     entirely from this line (they are platform-managed) — the returned set never contains them (register
     #93).
 
-    **Paginated (issue #466).** Keyset cursor over `(name, type, value, id)`, default page size 50, hard
-    maximum 200. Filtering by product line happens **before** pagination, so a hidden record can never
-    surface on a later page. A client must follow `page.next_cursor` until `page.has_more` is false;
-    reading only the first page reads only the first page.
+    **Paginated.** Keyset cursor over `(name, type, value, id)`, default page size 50, hard maximum 200.
+    Filtering by product line happens **before** pagination, so a hidden record can never surface on a
+    later page. A client must follow `page.next_cursor` until `page.has_more` is false; reading only the
+    first page reads only the first page.
 
     **Two different 404s, and a client MUST branch on the `code` rather than the status.** `NOT_FOUND`
     is the ordinary miss — no such domain, or not in your scope. `DNS_NOT_HOSTED` means the domain
@@ -198,7 +198,7 @@ def sync(
     still a `404`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -236,10 +236,10 @@ async def asyncio_detailed(
     entirely from this line (they are platform-managed) — the returned set never contains them (register
     #93).
 
-    **Paginated (issue #466).** Keyset cursor over `(name, type, value, id)`, default page size 50, hard
-    maximum 200. Filtering by product line happens **before** pagination, so a hidden record can never
-    surface on a later page. A client must follow `page.next_cursor` until `page.has_more` is false;
-    reading only the first page reads only the first page.
+    **Paginated.** Keyset cursor over `(name, type, value, id)`, default page size 50, hard maximum 200.
+    Filtering by product line happens **before** pagination, so a hidden record can never surface on a
+    later page. A client must follow `page.next_cursor` until `page.has_more` is false; reading only the
+    first page reads only the first page.
 
     **Two different 404s, and a client MUST branch on the `code` rather than the status.** `NOT_FOUND`
     is the ordinary miss — no such domain, or not in your scope. `DNS_NOT_HOSTED` means the domain
@@ -256,7 +256,7 @@ async def asyncio_detailed(
     still a `404`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -297,10 +297,10 @@ async def asyncio(
     entirely from this line (they are platform-managed) — the returned set never contains them (register
     #93).
 
-    **Paginated (issue #466).** Keyset cursor over `(name, type, value, id)`, default page size 50, hard
-    maximum 200. Filtering by product line happens **before** pagination, so a hidden record can never
-    surface on a later page. A client must follow `page.next_cursor` until `page.has_more` is false;
-    reading only the first page reads only the first page.
+    **Paginated.** Keyset cursor over `(name, type, value, id)`, default page size 50, hard maximum 200.
+    Filtering by product line happens **before** pagination, so a hidden record can never surface on a
+    later page. A client must follow `page.next_cursor` until `page.has_more` is false; reading only the
+    first page reads only the first page.
 
     **Two different 404s, and a client MUST branch on the `code` rather than the status.** `NOT_FOUND`
     is the ordinary miss — no such domain, or not in your scope. `DNS_NOT_HOSTED` means the domain
@@ -317,7 +317,7 @@ async def asyncio(
     still a `404`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.

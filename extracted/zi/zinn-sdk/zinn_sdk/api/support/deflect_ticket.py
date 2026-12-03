@@ -82,9 +82,9 @@ def sync_detailed(
 ) -> Response[Error | TicketDeflection]:
     """Knowledge-base articles and a live diagnosis, before a ticket is opened.
 
-     The KB + AI in front of the ticket form (#2661). Given what the customer has typed so far, returns
-    matching published KB articles and — when a site is named — findings from live checks against it,
-    including whether its nameservers still point at us.
+     The KB + AI in front of the ticket form. Given what the customer has typed so far, returns matching
+    published KB articles and — when a site is named — findings from live checks against it, including
+    whether its nameservers still point at us.
 
     ⛔ This never refuses to open a ticket and must never be made to. Everything it returns is offered;
     the form's submit button is unaffected. Requires `tickets.reply`.
@@ -122,9 +122,9 @@ def sync(
 ) -> Error | TicketDeflection | None:
     """Knowledge-base articles and a live diagnosis, before a ticket is opened.
 
-     The KB + AI in front of the ticket form (#2661). Given what the customer has typed so far, returns
-    matching published KB articles and — when a site is named — findings from live checks against it,
-    including whether its nameservers still point at us.
+     The KB + AI in front of the ticket form. Given what the customer has typed so far, returns matching
+    published KB articles and — when a site is named — findings from live checks against it, including
+    whether its nameservers still point at us.
 
     ⛔ This never refuses to open a ticket and must never be made to. Everything it returns is offered;
     the form's submit button is unaffected. Requires `tickets.reply`.
@@ -157,9 +157,9 @@ async def asyncio_detailed(
 ) -> Response[Error | TicketDeflection]:
     """Knowledge-base articles and a live diagnosis, before a ticket is opened.
 
-     The KB + AI in front of the ticket form (#2661). Given what the customer has typed so far, returns
-    matching published KB articles and — when a site is named — findings from live checks against it,
-    including whether its nameservers still point at us.
+     The KB + AI in front of the ticket form. Given what the customer has typed so far, returns matching
+    published KB articles and — when a site is named — findings from live checks against it, including
+    whether its nameservers still point at us.
 
     ⛔ This never refuses to open a ticket and must never be made to. Everything it returns is offered;
     the form's submit button is unaffected. Requires `tickets.reply`.
@@ -195,9 +195,9 @@ async def asyncio(
 ) -> Error | TicketDeflection | None:
     """Knowledge-base articles and a live diagnosis, before a ticket is opened.
 
-     The KB + AI in front of the ticket form (#2661). Given what the customer has typed so far, returns
-    matching published KB articles and — when a site is named — findings from live checks against it,
-    including whether its nameservers still point at us.
+     The KB + AI in front of the ticket form. Given what the customer has typed so far, returns matching
+    published KB articles and — when a site is named — findings from live checks against it, including
+    whether its nameservers still point at us.
 
     ⛔ This never refuses to open a ticket and must never be made to. Everything it returns is offered;
     the form's submit button is unaffected. Requires `tickets.reply`.

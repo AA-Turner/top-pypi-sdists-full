@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TEntryPointJobTypeType0(str, Enum):
+class TEntryPointJobTypeType0(StrEnum):
     BATCH = "batch"
     INTERACTIVE = "interactive"
     STREAM = "stream"

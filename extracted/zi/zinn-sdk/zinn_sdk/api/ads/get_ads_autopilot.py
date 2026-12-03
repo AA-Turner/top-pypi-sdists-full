@@ -78,13 +78,13 @@ def sync_detailed(
 ) -> Response[Error | GetAdsAutopilotResponse200]:
     """What the autopilot does on this account.
 
-     Gated on `ads.view` (za-14, docs/1006 §53). Each step the house autopilot runs on a customer's
-    account (add a wasteful search term as a negative, pause a keyword that spent its maturity clicks
-    with no conversion, add a converting search term as a phrase keyword) with the account's mode for
-    it: `auto` (sent, with a 30-day Undo), `approve` (kept as a change for a person to approve) or `off`
-    (never tried). Every write still passes the account's guards (good standing, spend ceilings, hold
-    until a sale, ROAS target). `last_run` is what the latest finished audit did, `null` before the
-    first one. Read from stored rows — never a network call in the request.
+     Gated on `ads.view`. Each step the house autopilot runs on a customer's account (add a wasteful
+    search term as a negative, pause a keyword that spent its maturity clicks with no conversion, add a
+    converting search term as a phrase keyword) with the account's mode for it: `auto` (sent, with a
+    30-day Undo), `approve` (kept as a change for a person to approve) or `off` (never tried). Every
+    write still passes the account's guards (good standing, spend ceilings, hold until a sale, ROAS
+    target). `last_run` is what the latest finished audit did, `null` before the first one. Read from
+    stored rows — never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -115,13 +115,13 @@ def sync(
 ) -> Error | GetAdsAutopilotResponse200 | None:
     """What the autopilot does on this account.
 
-     Gated on `ads.view` (za-14, docs/1006 §53). Each step the house autopilot runs on a customer's
-    account (add a wasteful search term as a negative, pause a keyword that spent its maturity clicks
-    with no conversion, add a converting search term as a phrase keyword) with the account's mode for
-    it: `auto` (sent, with a 30-day Undo), `approve` (kept as a change for a person to approve) or `off`
-    (never tried). Every write still passes the account's guards (good standing, spend ceilings, hold
-    until a sale, ROAS target). `last_run` is what the latest finished audit did, `null` before the
-    first one. Read from stored rows — never a network call in the request.
+     Gated on `ads.view`. Each step the house autopilot runs on a customer's account (add a wasteful
+    search term as a negative, pause a keyword that spent its maturity clicks with no conversion, add a
+    converting search term as a phrase keyword) with the account's mode for it: `auto` (sent, with a
+    30-day Undo), `approve` (kept as a change for a person to approve) or `off` (never tried). Every
+    write still passes the account's guards (good standing, spend ceilings, hold until a sale, ROAS
+    target). `last_run` is what the latest finished audit did, `null` before the first one. Read from
+    stored rows — never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -147,13 +147,13 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsAutopilotResponse200]:
     """What the autopilot does on this account.
 
-     Gated on `ads.view` (za-14, docs/1006 §53). Each step the house autopilot runs on a customer's
-    account (add a wasteful search term as a negative, pause a keyword that spent its maturity clicks
-    with no conversion, add a converting search term as a phrase keyword) with the account's mode for
-    it: `auto` (sent, with a 30-day Undo), `approve` (kept as a change for a person to approve) or `off`
-    (never tried). Every write still passes the account's guards (good standing, spend ceilings, hold
-    until a sale, ROAS target). `last_run` is what the latest finished audit did, `null` before the
-    first one. Read from stored rows — never a network call in the request.
+     Gated on `ads.view`. Each step the house autopilot runs on a customer's account (add a wasteful
+    search term as a negative, pause a keyword that spent its maturity clicks with no conversion, add a
+    converting search term as a phrase keyword) with the account's mode for it: `auto` (sent, with a
+    30-day Undo), `approve` (kept as a change for a person to approve) or `off` (never tried). Every
+    write still passes the account's guards (good standing, spend ceilings, hold until a sale, ROAS
+    target). `last_run` is what the latest finished audit did, `null` before the first one. Read from
+    stored rows — never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -182,13 +182,13 @@ async def asyncio(
 ) -> Error | GetAdsAutopilotResponse200 | None:
     """What the autopilot does on this account.
 
-     Gated on `ads.view` (za-14, docs/1006 §53). Each step the house autopilot runs on a customer's
-    account (add a wasteful search term as a negative, pause a keyword that spent its maturity clicks
-    with no conversion, add a converting search term as a phrase keyword) with the account's mode for
-    it: `auto` (sent, with a 30-day Undo), `approve` (kept as a change for a person to approve) or `off`
-    (never tried). Every write still passes the account's guards (good standing, spend ceilings, hold
-    until a sale, ROAS target). `last_run` is what the latest finished audit did, `null` before the
-    first one. Read from stored rows — never a network call in the request.
+     Gated on `ads.view`. Each step the house autopilot runs on a customer's account (add a wasteful
+    search term as a negative, pause a keyword that spent its maturity clicks with no conversion, add a
+    converting search term as a phrase keyword) with the account's mode for it: `auto` (sent, with a
+    30-day Undo), `approve` (kept as a change for a person to approve) or `off` (never tried). Every
+    write still passes the account's guards (good standing, spend ceilings, hold until a sale, ROAS
+    target). `last_run` is what the latest finished audit did, `null` before the first one. Read from
+    stored rows — never a network call in the request.
 
     Args:
         connection_id (UUID):

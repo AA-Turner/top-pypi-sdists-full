@@ -75,18 +75,17 @@ def sync_detailed(
     """The AI Max for Search guard — expanded searches against keyword-matched ones, their return, and the
     customer's own rules (za-204).
 
-     Gated on `ads.view`. Refreshed by the connection's daily audit (docs/1006 §97) — never a network
-    call in the request. Google reports which door each search came through
-    (`segments.search_term_match_source`): `expanded` sums `AI_MAX_BROAD_MATCH` and
-    `AI_MAX_KEYWORDLESS`, `keyword` is `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is
-    judged by the za-99 negatives path with the customer's own `rules` (`waste_min_clicks`,
-    `waste_min_cost_minor` in minor units of the account currency) and the collision replay;
-    `waste_terms` lists those findings (Apply / Dismiss are the ordinary `POST
-    …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value per unit of cost
-    (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no value is recorded
-    — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic), `learning` (fewer
-    than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`, `ok`, `below` (under
-    `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
+     Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
+    request. Google reports which door each search came through (`segments.search_term_match_source`):
+    `expanded` sums `AI_MAX_BROAD_MATCH` and `AI_MAX_KEYWORDLESS`, `keyword` is
+    `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is judged by the za-99 negatives path with
+    the customer's own `rules` (`waste_min_clicks`, `waste_min_cost_minor` in minor units of the account
+    currency) and the collision replay; `waste_terms` lists those findings (Apply / Dismiss are the
+    ordinary `POST …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value
+    per unit of cost (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no
+    value is recorded — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic),
+    `learning` (fewer than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`,
+    `ok`, `below` (under `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
 
     Args:
         connection_id (UUID):
@@ -118,18 +117,17 @@ def sync(
     """The AI Max for Search guard — expanded searches against keyword-matched ones, their return, and the
     customer's own rules (za-204).
 
-     Gated on `ads.view`. Refreshed by the connection's daily audit (docs/1006 §97) — never a network
-    call in the request. Google reports which door each search came through
-    (`segments.search_term_match_source`): `expanded` sums `AI_MAX_BROAD_MATCH` and
-    `AI_MAX_KEYWORDLESS`, `keyword` is `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is
-    judged by the za-99 negatives path with the customer's own `rules` (`waste_min_clicks`,
-    `waste_min_cost_minor` in minor units of the account currency) and the collision replay;
-    `waste_terms` lists those findings (Apply / Dismiss are the ordinary `POST
-    …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value per unit of cost
-    (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no value is recorded
-    — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic), `learning` (fewer
-    than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`, `ok`, `below` (under
-    `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
+     Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
+    request. Google reports which door each search came through (`segments.search_term_match_source`):
+    `expanded` sums `AI_MAX_BROAD_MATCH` and `AI_MAX_KEYWORDLESS`, `keyword` is
+    `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is judged by the za-99 negatives path with
+    the customer's own `rules` (`waste_min_clicks`, `waste_min_cost_minor` in minor units of the account
+    currency) and the collision replay; `waste_terms` lists those findings (Apply / Dismiss are the
+    ordinary `POST …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value
+    per unit of cost (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no
+    value is recorded — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic),
+    `learning` (fewer than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`,
+    `ok`, `below` (under `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
 
     Args:
         connection_id (UUID):
@@ -156,18 +154,17 @@ async def asyncio_detailed(
     """The AI Max for Search guard — expanded searches against keyword-matched ones, their return, and the
     customer's own rules (za-204).
 
-     Gated on `ads.view`. Refreshed by the connection's daily audit (docs/1006 §97) — never a network
-    call in the request. Google reports which door each search came through
-    (`segments.search_term_match_source`): `expanded` sums `AI_MAX_BROAD_MATCH` and
-    `AI_MAX_KEYWORDLESS`, `keyword` is `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is
-    judged by the za-99 negatives path with the customer's own `rules` (`waste_min_clicks`,
-    `waste_min_cost_minor` in minor units of the account currency) and the collision replay;
-    `waste_terms` lists those findings (Apply / Dismiss are the ordinary `POST
-    …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value per unit of cost
-    (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no value is recorded
-    — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic), `learning` (fewer
-    than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`, `ok`, `below` (under
-    `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
+     Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
+    request. Google reports which door each search came through (`segments.search_term_match_source`):
+    `expanded` sums `AI_MAX_BROAD_MATCH` and `AI_MAX_KEYWORDLESS`, `keyword` is
+    `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is judged by the za-99 negatives path with
+    the customer's own `rules` (`waste_min_clicks`, `waste_min_cost_minor` in minor units of the account
+    currency) and the collision replay; `waste_terms` lists those findings (Apply / Dismiss are the
+    ordinary `POST …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value
+    per unit of cost (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no
+    value is recorded — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic),
+    `learning` (fewer than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`,
+    `ok`, `below` (under `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
 
     Args:
         connection_id (UUID):
@@ -197,18 +194,17 @@ async def asyncio(
     """The AI Max for Search guard — expanded searches against keyword-matched ones, their return, and the
     customer's own rules (za-204).
 
-     Gated on `ads.view`. Refreshed by the connection's daily audit (docs/1006 §97) — never a network
-    call in the request. Google reports which door each search came through
-    (`segments.search_term_match_source`): `expanded` sums `AI_MAX_BROAD_MATCH` and
-    `AI_MAX_KEYWORDLESS`, `keyword` is `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is
-    judged by the za-99 negatives path with the customer's own `rules` (`waste_min_clicks`,
-    `waste_min_cost_minor` in minor units of the account currency) and the collision replay;
-    `waste_terms` lists those findings (Apply / Dismiss are the ordinary `POST
-    …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value per unit of cost
-    (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no value is recorded
-    — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic), `learning` (fewer
-    than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`, `ok`, `below` (under
-    `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
+     Gated on `ads.view`. Refreshed by the connection's daily audit — never a network call in the
+    request. Google reports which door each search came through (`segments.search_term_match_source`):
+    `expanded` sums `AI_MAX_BROAD_MATCH` and `AI_MAX_KEYWORDLESS`, `keyword` is
+    `ADVERTISER_PROVIDED_KEYWORD`. An expanded search's waste is judged by the za-99 negatives path with
+    the customer's own `rules` (`waste_min_clicks`, `waste_min_cost_minor` in minor units of the account
+    currency) and the collision replay; `waste_terms` lists those findings (Apply / Dismiss are the
+    ordinary `POST …/findings/{id}/{action}`). `return_pct` is the expanded searches' conversion value
+    per unit of cost (`basis: value`) — or conversions per unit of cost (`basis: conversions`) when no
+    value is recorded — as a percent of the keyword searches'. `verdict`: `none` (no AI Max traffic),
+    `learning` (fewer than `rules.compare_min_clicks` clicks in either group), `no_keyword_return`,
+    `ok`, `below` (under `rules.min_return_pct`). `skipped`: `notInGoodStanding` or `readRefused`.
 
     Args:
         connection_id (UUID):

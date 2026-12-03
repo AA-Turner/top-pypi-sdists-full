@@ -248,7 +248,7 @@ def _switched_off_inside(prefixes: tuple[str, ...]) -> bool:
         library
         and not filename.startswith("<")
         and os.path.realpath(filename).startswith(prefixes)
-        for filename, library in _never_first_party.items()
+        for filename, library in tuple(_never_first_party.items())
     )
 
 
@@ -686,8 +686,12 @@ def _emit_entry(
         if entry.counts_payload_bytes
         else {}
     )
+    own_key = (
+        details.get("traceFunctionKey") if details.get("ownsTraceFunctionKey") else None
+    )
     session.emit(
         **payload_bytes,
+        own_trace_function_key=own_key,
         experiment_id=experiment_id,
         span_id=entry.span_id,
         parent_span_id=entry.parent_span_id,

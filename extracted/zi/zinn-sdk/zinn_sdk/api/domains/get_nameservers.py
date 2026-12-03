@@ -75,11 +75,11 @@ def sync_detailed(
     """Get a domain's nameservers.
 
      The domain's current delegation (last-known set). Requires `sites.view`, RLS-scoped. Empty when the
-    pair we hold for a domain that is not delegated to us serves no zone any more (D43760,
-    `Delegation.expected_ready: false`): a dead pair is shown nowhere.
+    pair we hold for a domain that is not delegated to us serves no zone any more
+    (`Delegation.expected_ready: false`): a dead pair is shown nowhere.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -109,11 +109,11 @@ def sync(
     """Get a domain's nameservers.
 
      The domain's current delegation (last-known set). Requires `sites.view`, RLS-scoped. Empty when the
-    pair we hold for a domain that is not delegated to us serves no zone any more (D43760,
-    `Delegation.expected_ready: false`): a dead pair is shown nowhere.
+    pair we hold for a domain that is not delegated to us serves no zone any more
+    (`Delegation.expected_ready: false`): a dead pair is shown nowhere.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -138,11 +138,11 @@ async def asyncio_detailed(
     """Get a domain's nameservers.
 
      The domain's current delegation (last-known set). Requires `sites.view`, RLS-scoped. Empty when the
-    pair we hold for a domain that is not delegated to us serves no zone any more (D43760,
-    `Delegation.expected_ready: false`): a dead pair is shown nowhere.
+    pair we hold for a domain that is not delegated to us serves no zone any more
+    (`Delegation.expected_ready: false`): a dead pair is shown nowhere.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -170,11 +170,11 @@ async def asyncio(
     """Get a domain's nameservers.
 
      The domain's current delegation (last-known set). Requires `sites.view`, RLS-scoped. Empty when the
-    pair we hold for a domain that is not delegated to us serves no zone any more (D43760,
-    `Delegation.expected_ready: false`): a dead pair is shown nowhere.
+    pair we hold for a domain that is not delegated to us serves no zone any more
+    (`Delegation.expected_ready: false`): a dead pair is shown nowhere.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -27,8 +27,7 @@ class SiteRepoWrite:
             platform is built on.
         build_command (str | Unset): One line. In `ci` mode the repository's own CI runs it. In `publish` mode it is
             refused (nothing would run it), except on an application site on our fleet (Node, Python or Ruby, Developer
-            Hosting), where every deploy runs it as the site's own user inside the release before the switch (docs/715
-            section 5).
+            Hosting), where every deploy runs it as the site's own user inside the release before the switch (section 5).
         output_dir (str | Unset):
         publish_branch (str | Unset):  Default: 'zinn-build'.
         auto_deploy (bool | Unset):  Default: True.

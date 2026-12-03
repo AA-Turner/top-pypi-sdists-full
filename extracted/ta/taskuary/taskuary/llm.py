@@ -29,33 +29,42 @@ from . import aiusage, redact
 # branches - the tenth is a row here, not a code change. Every one was verified to exist by an
 # unauthenticated POST returning 401/400 (a wrong path returns 404). base_url stays overridable
 # for the same reason ollama's is: a gateway in front of any of them still speaks this surface.
-# The model defaults are a starting point, not a promise - model names churn, the box overrides.
+# No model is named here (the owner, 2026-12-02: "never name models"): he picks one from what his provider lists (NO_MODEL).
+# HIPAA AI's names are the gateway's own aliases, not models (HIPAA_AI_LEVELS).
 HIPAA_AI_URL = ''           # the HIPAA AI gateway's OpenAI-compatible address (https://<gateway>/v1) - blank until it is deployed
 OPENAI_COMPATIBLE = {
-    'groq':       ('https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'),
-    'mistral':    ('https://api.mistral.ai/v1', 'mistral-small-latest'),
-    'together':   ('https://api.together.xyz/v1', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'),
-    'cerebras':   ('https://api.cerebras.ai/v1', 'llama-3.3-70b'),
-    'xai':        ('https://api.x.ai/v1', 'grok-2-latest'),
-    'gemini':     ('https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-3.8-flash'),
-    'cohere':     ('https://api.cohere.ai/compatibility/v1', 'command-r-plus'),
-    'deepseek':   ('https://api.deepseek.com/v1', 'deepseek-chat'),
-    'perplexity': ('https://api.perplexity.ai', 'sonar'),
-    # (the owner, 2026-11-08: "all the ones that say coming soon just add them now") - each base and model read off the vendor's own
+    'groq':       ('https://api.groq.com/openai/v1', ''),
+    'mistral':    ('https://api.mistral.ai/v1', ''),
+    'together':   ('https://api.together.xyz/v1', ''),
+    'cerebras':   ('https://api.cerebras.ai/v1', ''),
+    'xai':        ('https://api.x.ai/v1', ''),
+    'gemini':     ('https://generativelanguage.googleapis.com/v1beta/openai', ''),
+    'cohere':     ('https://api.cohere.ai/compatibility/v1', ''),
+    'deepseek':   ('https://api.deepseek.com/v1', ''),
+    'perplexity': ('https://api.perplexity.ai', ''),
+    # (the owner, 2026-11-08: "all the ones that say coming soon just add them now") - each base read off the vendor's own
     # OpenAI-compatibility page that day, not probed: Fireworks' is /inference/v1 (the /v1 once probed was a 404), Bedrock's
     # is us-east-1's - another region is its base_url - and takes a Bedrock API key as the bearer
-    'fireworks_ai': ('https://api.fireworks.ai/inference/v1', 'accounts/fireworks/models/glm-5p3-flash'),
-    'nvidia_nim': ('https://integrate.api.nvidia.com/v1', 'meta/llama-3.3-70b-instruct'),
-    'sambanova':  ('https://api.sambanova.ai/v1', 'Meta-Llama-3.3-70B-Instruct'),
-    'deepinfra':  ('https://api.deepinfra.com/v1/openai', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'),
-    'novita':     ('https://api.novita.ai/openai', 'meta-llama/llama-3.3-70b-instruct'),
-    'hyperbolic': ('https://api.hyperbolic.ai/inference/v1', 'glm-5.3-flash'),
-    'bedrock':    ('https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1', 'openai.gpt-oss-120b-1:0'),
+    'fireworks_ai': ('https://api.fireworks.ai/inference/v1', ''),
+    'nvidia_nim': ('https://integrate.api.nvidia.com/v1', ''),
+    'sambanova':  ('https://api.sambanova.ai/v1', ''),
+    'deepinfra':  ('https://api.deepinfra.com/v1/openai', ''),
+    'novita':     ('https://api.novita.ai/openai', ''),
+    'hyperbolic': ('https://api.hyperbolic.ai/inference/v1', ''),
+    'bedrock':    ('https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1', ''),
     # HIPAA AI: an organisation's own AI (Vertex behind its gateway), switched on with an ACCESS CODE - the person's own gateway
     # key, so usage is metered per person and one code is revoked alone (the owner, 2026-10-16). The app ships no key; the address
     # is the gateway's, filled in here once it is deployed (HIPAA_AI_URL), and `hipaa-ai` is the alias the gateway maps to its model.
     'hipaa_ai':   (HIPAA_AI_URL, 'hipaa-ai'),
 }
+# HIPAA AI HAS DEFAULTS (the owner, 2026-12-02: "hipaa ai should have a default and not claude"): the gateway is ours and serves its users
+# one alias per level - `hipaa-ai` for quick and normal work, `hipaa-ai-hard` for hard - so a blank pick on its card runs these, never a
+# model name. What he picks wins. HIPAA_AI_WORDS is how every surface says them.
+HIPAA_AI_LEVELS = {'quick': 'hipaa-ai', 'normal': 'hipaa-ai', 'hard': 'hipaa-ai-hard'}
+HIPAA_AI_WORDS = {'hipaa-ai': 'HIPAA AI quick', 'hipaa-ai-hard': 'HIPAA AI hard'}
+def level_default(t: str, level: str = 'normal') -> str:
+    "The model a blank pick on a card of type `t` runs at `level`: HIPAA AI's alias for it, else the provider row's (none)."
+    return HIPAA_AI_LEVELS[level] if t == 'hipaa_ai' else (OPENAI_COMPATIBLE.get(t) or ('', ''))[1]
 
 # THE GATEWAY ADDRESS IS THE CARD'S when the build ships none (HIPAA_AI_URL blank, as this public repo is): it comes with the access
 # code, so the card asks for it - the card that only asked for the code could never connect (the owner, 2026-10-20). Pasted as sent,
@@ -119,6 +128,7 @@ class OutOfRoom(NoAnswer): "The model spent its room thinking and wrote nothing:
 
 def words(model: str) -> str:
     "A model id as a person says it: 'vertex_ai/claude-sonnet-5-5@2026' -> 'Claude Sonnet 5.5', 'gemini-2.5-pro' -> 'Gemini 2.5 Pro'."
+    if (h := HIPAA_AI_WORDS.get(str(model or '').split('@')[0])): return h
     out = []
     for w in re.split(r'[-_ ]+', str(model or '').rsplit('/', 1)[-1].split('@')[0]):
         if not w: continue
@@ -334,18 +344,16 @@ def readable_images(store, message_ids, cap: int = VISION_MAX) -> list:
 # needs room - and on a reasoning model a small budget is spent thinking and the visible
 # answer comes back EMPTY, which is how reports ended up filing raw data with no summary.
 MAX_TOKENS = 400
-# the newest Flash on Google's Agent Platform: 2.5 Flash retires there on 2026-10-20 (the owner, 2026-10-15: "use the latest flash")
-VERTEX_DEFAULT = 'gemini-3.8-flash'
-# What a blank model box runs per AI connection, read by make_llm and said by the AI cards (aidefaults) - ONE table. The cards
-# kept a copy, and it drifted: it said Vertex ran 'google/gemini-3.8-flash' while it ran this (the router, 2026-10-25).
-PROVIDER_DEFAULT = {'anthropic': 'claude-opus-5', 'openai': 'gpt-4o-mini', 'openrouter': 'openrouter/auto', 'meta': 'muse-spark-1.2',
-                    'vertex_ai': VERTEX_DEFAULT}
-# ...and its QUICK work - triage, ranking, memory, summaries - where the box is blank too, as a CLI's quick work runs on its light model
-# (LIGHT_DEFAULT): a blank Anthropic card read every mail on Opus (the readiness review, 2026-11-14). A provider not here thinks less instead.
-PROVIDER_LIGHT = {'anthropic': 'claude-haiku-5-5'}
-def light_of(kind: str, config: dict) -> str:
-    "The model an AI card's quick work runs on: its own quick box, else its provider's light model while its model box is blank, else ''."
-    return str(config.get('light_model') or '').strip() or ('' if str(config.get('model') or '').strip() else PROVIDER_LIGHT.get(kind, ''))
+# A BLANK MODEL BOX ON A PROVIDER THAT NEEDS ONE IS NO MODEL (the owner, 2026-12-02: "never name models .. just ask user to set it based on
+# what they have available"): setup asks him from his provider's own list, and a call on a card with none says so, never a guessed name.
+NO_MODEL = 'no model is chosen on its card - pick one of the models it lists under Connections'
+def named(cfg: dict, t: str = '') -> str:
+    "The model a card's box names - HIPAA AI's gateway alias where its box is blank - else NO_MODEL is raised."
+    if m := str((cfg or {}).get('model') or '').strip() or level_default(t): return m
+    raise RuntimeError(NO_MODEL)
+def needs_model(t: str) -> bool:
+    "Does an AI card of this type need its model named? Not HIPAA AI (its gateway's alias), ChatGPT (its plan's first), Azure (the deployment)."
+    return t in AI_TYPES and not (OPENAI_COMPATIBLE.get(t) or ('', ''))[1] and t not in ('chatgpt', 'azure_openai', 'typesafe')
 # AN ANSWER CUT OFF BY THE LIMIT IS ASKED AGAIN WITH ROOM. A thinking model (Gemini 2.5+, the reasoning GPTs) spends its token budget
 # thinking before it writes, so a 400-token triage came back with no message at all - read as a refused format, then as an error with
 # no reason, and a connected Vertex AI sorted no mail (2026-10-15). Once more with this much room; empty after that says so.
@@ -353,7 +361,7 @@ ROOM = 8000
 # ...and an answer CUT SHORT by its thinking is no answer either: the HIPAA AI gateway's Gemini spent 360 of the Assistant's 380 tokens
 # reasoning and handed back 16 words with finish_reason 'length' - "Tell me what you'd like the routine to do-what", a CALL cut at
 # `{"params` - and the chat showed the stub (the owner, 2026-11-09). A route seen thinking is asked with ROOM from then on.
-# ...and a card whose own search came back empty or refused is not asked again: a HIPAA AI Hydrogen spent ~35 s on each search that
+# ...and a card whose own search came back empty or refused is not asked again: a HIPAA AI card's model spent ~35 s on each search that
 # returned nothing before the results page was read (the owner, 2026-11-20: "it should be a quick tool call")
 _NO_SEARCH = set()
 _THINKS = set()            # (type, endpoint, model) whose answers were seen cut by reasoning tokens
@@ -389,10 +397,10 @@ class _Empty(Exception):
     """A 200 with no answer in it - why, in the provider's own word (finish_reason)."""
 
 
-# The model a CLI runs its light jobs on when nobody named one - triage, drafts, summaries - and the Assistant's, one
-# tier up: on haiku it broke its own contract in the 2026-09-24 chat audit ("I don't have the lookup tools"), sonnet held.
-LIGHT_DEFAULT = {'claude': 'haiku', 'codex': 'effort:low', 'gemini': VERTEX_DEFAULT}       # the newest Flash, as Vertex's
-ASSISTANT_DEFAULT = {'claude': 'sonnet', 'codex': 'effort:medium', 'gemini': VERTEX_DEFAULT}
+# The EFFORT a CLI runs its light jobs at when nobody named a model - triage, drafts, summaries - and the Assistant's, one step up. No
+# model is named: a blank box is the CLI's own default model (the owner, 2026-12-02: "never name models").
+LIGHT_DEFAULT = {'codex': 'effort:low'}
+ASSISTANT_DEFAULT = {'codex': 'effort:medium'}
 # ...and its EFFORT when the pick names none: a turn is a short answer, and sonnet's own default is high - a plain
 # "next" on the phone waited on a model thinking hard about nothing (the owner, 2026-09-25: "change assistant to
 # effort level of low so it goes faster"). Codex's is already in ASSISTANT_DEFAULT as its gear.
@@ -686,8 +694,8 @@ def build_llm(store, pick=None, model=None, trace=None, cancel=None, resume=None
     brain = aiusage.metered(store, rid, brain)       # what each call used - model, tokens, time - on this route row
     # Auto mode: a one-shot job whose answer comes back unreadable or unsure may ask a strong model ONCE (brainroute.step_up)
     if brain and r.escalate:
-        brain = _StepUp(brain, lambda why: brainroute.step_up(store, r, rid, task_id, why, lambda p: _scrub(_build_llm(
-            store, p, None, trace, cancel, None, cli_tools, extra_env, research, fallback_user, 'strong', None, task_id, backups=[]))))
+        brain = _StepUp(brain, lambda why: brainroute.step_up(store, r, rid, task_id, why, lambda p, m: _scrub(_build_llm(
+            store, p, m or None, trace, cancel, None, cli_tools, extra_env, research, fallback_user, 'strong', None, task_id, backups=[]))))
     return _Scrubbed(brain) if brain else brain
 
 
@@ -853,11 +861,20 @@ def _build_llm(store, pick=None, model=None, trace=None, cancel=None, resume=Non
             picks.append(candidate); identities.add(identity)
 
     from . import origin as origin_mod, harness
+    # AN AGENT'S TURN - a task's (`general:`) or the Assistant's chat (`dock:`) - on an AI card runs on that card's harness, its backups' too (a
+    # backup starts no conversation of its own, so it carries none of `keep`): never the card's endpoint directly (the owner, 2026-12-01)
+    agent = str(keep or '').startswith(('general:', 'dock:'))
 
     def one(candidate, first=False):
         # the conversation - its resume id and its live process - belongs to the FIRST brain only; a failover
         # brain starts its own
         chosen_model, chosen_resume, chosen_keep = (model, resume, keep) if first else (None, None, None)
+        # ...AN AI CARD'S AGENT RUNS ON ITS HARNESS OR WAITS FOR IT (harness.ensure): never on the card's endpoint directly
+        if candidate.startswith('cli:') or agent:
+            try: harness.ensure(store, candidate)
+            except harness.NotReady:
+                if first: raise
+                return None
         if candidate.startswith('cli:'):
             try:
                 return _Cooling(store, candidate, make_cli_llm(store, candidate[4:], chosen_model, trace=trace, cancel=cancel,
@@ -872,7 +889,7 @@ def _build_llm(store, pick=None, model=None, trace=None, cancel=None, resume=Non
                 if first: raise
                 return None
         # AN API CARD'S AGENT WORK RUNS ON ITS HARNESS CLI (harness.py): the Codex road, pointed at the card - its gear in the card's own models
-        if str(chosen_keep or '').startswith('general:') and (to := harness.road(store, candidate)) != candidate:
+        if agent and (to := harness.road(store, candidate)) != candidate:
             return _Cooling(store, candidate, make_cli_llm(
                 store, to[4:], harness.spell(store, to, chosen_model) or None, trace=trace, cancel=cancel, resume=chosen_resume, cli_tools=cli_tools,
                 extra_env=extra_env, research=research, gear=gear, keep=chosen_keep, task_id=task_id, hold_sid=hold_sid))
@@ -886,11 +903,14 @@ def _build_llm(store, pick=None, model=None, trace=None, cancel=None, resume=Non
             if c['Type'] in AI_TYPES and ready and selected:
                 full = store.get_connector(c['ConnectorId'], with_secret=True)
                 config = {**json.loads(full.get('ConfigJson') or '{}'), '_cid': full['ConnectorId']}   # a rotated sign-in token is saved back to its card
-                # an API key's strong and light gears are the card's own strong_model / light_model, swapped in for the call (blank:
-                # no such tier) - into the box its requests name, Azure's deployment (firstrun.TIER_BOX)
-                box, tier = ('deployment' if full['Type'] == 'azure_openai' else 'model'), {'strong': 'strong_model', 'light': 'light_model'}.get(gear)
-                if tier and not chosen_model and str(config.get(tier) or '').strip(): config = {**config, box: str(config[tier]).strip()}
-                # ...and the light gear THINKS LITTLE where its box names no effort: a gateway's Flash, thinking as it would, took up to 169 s
+                # an API key's light gear is the card's own light_model, swapped in for the call (blank: no such tier) - into the box its
+                # requests name, Azure's deployment (firstrun.TIER_BOX). One the card no longer lists is not asked for: that work runs on
+                # the card's own model, never a failed call (Settings says it is not available). Hard work's model comes named (brainroute)
+                box, tier = ('deployment' if full['Type'] == 'azure_openai' else 'model'), {'light': 'light_model'}.get(gear)
+                if tier and not chosen_model and (want_m := str(config.get(tier) or '').strip()) and listed(store, full['ConnectorId'], want_m):
+                    config = {**config, box: want_m}
+                elif tier and not chosen_model and want_m: config = {k: v for k, v in config.items() if k != tier}
+                # ...and the light gear THINKS LITTLE where its box names no effort: a gateway's quick model, thinking as it would, took up to 169 s
                 # to sort one mail (the owner, 2026-11-20: "it can't be 169 seconds, that's broken")
                 if gear == 'light' and not chosen_model and str(config.get('light_model') or '').strip() and full['Type'] in EFFORT_TAKERS                         and not split_effort(config[box])[1]: config = {**config, box: f"{config[box]}@low"}
                 if chosen_model: config = {**config, 'model': chosen_model}
@@ -1309,8 +1329,14 @@ def connector_models(store, cid: int) -> dict | None:
     # ...THE CARD'S OWN MODELS LEAD (walk 32: the chooser showed the gateway's claude and deepseek first, and the card's own strong model under
     # "More (5)"): the ones its boxes name - its model, strong and quick tiers, as setup filled them or he chose - then the rest, as listed
     ms = hit[1]['models']
-    own = [m for m in dict.fromkeys(str(conf.get(k) or '').strip() for k in ('model', 'deployment', 'strong_model', 'light_model')) if m in ms]
+    own = [m for m in dict.fromkeys(str(conf.get(k) or '').strip() for k in ('model', 'deployment', 'light_model')) if m in ms]
     return {**hit[1], 'models': [*own, *(m for m in ms if m not in own)]}
+
+
+def listed(store, cid: int, model: str) -> bool:
+    "Does card `cid` still list `model` (its effort aside)? True where no list could be read: a provider with no list is taken at its word."
+    ms = (connector_models(store, cid) or {}).get('models') or []
+    return not ms or split_effort(model)[0] in ms
 
 
 def _list_models(t, cfg: dict, key: str) -> list:
@@ -1490,24 +1516,21 @@ def endpoint(t, cfg: dict, key: str) -> tuple:
     ANSWER for make_llm's own calls and for the CLI harness its agent runs on (harness.py), so the two never reach different hosts."""
     if t == 'openai':
         urls = ['https://api.openai.com/v1/chat/completions']
-        headers, model = {'Authorization': f'Bearer {key}'}, cfg.get('model') or PROVIDER_DEFAULT['openai']
+        headers, model = {'Authorization': f'Bearer {key}'}, named(cfg)
     elif t == 'openrouter':
         # one key, the whole catalog behind the OpenAI schema - open-weights models included.
-        # Model strings are OpenRouter's names ('meta-llama/llama-3.3-70b-instruct', ...);
-        # 'openrouter/auto' lets their router pick, so an empty model box still works.
+        # its model is one of OpenRouter's own names, picked from what it lists
         urls = ['https://openrouter.ai/api/v1/chat/completions']
-        headers, model = {'Authorization': f'Bearer {key}', 'X-Title': 'Taskuary'}, cfg.get('model') or PROVIDER_DEFAULT['openrouter']
+        headers, model = {'Authorization': f'Bearer {key}', 'X-Title': 'Taskuary'}, named(cfg)
     elif t == 'meta':
         # Meta Model API - Muse Spark behind the OpenAI chat-completions schema, so it needs no
         # branch of its own beyond the base url. This is the road to Muse Spark on a machine that
         # cannot run the muse CLI at all (its installer is posix-only), and it is a triage brain
         # only: the CODING side is the CLI. base_url is overridable for the same reason ollama's
         # is - the surface is standard, so a gateway or proxy in front of it still speaks it.
-        # muse-spark-1.2-contributor is ~12x cheaper AND trains Meta's products on what you send;
-        # the default stays on the private tier, and the card says so rather than deciding for you.
         base = (cfg.get('base_url') or 'https://api.meta.ai/v1').rstrip('/')
         urls = [f'{base}/chat/completions']
-        headers, model = {'Authorization': f'Bearer {key}'}, cfg.get('model') or PROVIDER_DEFAULT['meta']
+        headers, model = {'Authorization': f'Bearer {key}'}, named(cfg)
     elif t == 'ollama':
         # a LOCAL server speaking the OpenAI surface. Ollama's port out of the box, but base_url
         # reaches LM Studio (:1234), llama.cpp, vLLM - anything /v1-compatible - so open-source
@@ -1518,10 +1541,10 @@ def endpoint(t, cfg: dict, key: str) -> tuple:
         urls, model = [f'{base}/v1/chat/completions'], cfg['model']
         headers = {'Authorization': f'Bearer {key}'} if key else {}
     elif t in OPENAI_COMPATIBLE:
-        base, default_model = compat_base(t, cfg), OPENAI_COMPATIBLE[t][1]
+        base = compat_base(t, cfg)
         if not base: raise RuntimeError('no gateway address on its card - add the one you were sent with your access code')
         urls = [f'{base}/chat/completions']
-        headers, model = {'Authorization': f'Bearer {key}'}, cfg.get('model') or default_model
+        headers, model = {'Authorization': f'Bearer {key}'}, named(cfg, t)
     elif t == 'vertex_ai':
         # Google's Agent Platform (Vertex AI): the same chat completions, under a project and a location. Its API key rides
         # x-goog-api-key - Bearer there wants an OAuth token - and its models are named by publisher (google/, meta/ ...)
@@ -1529,7 +1552,7 @@ def endpoint(t, cfg: dict, key: str) -> tuple:
         loc = (cfg.get('location') or 'global').strip()
         host = 'aiplatform.googleapis.com' if loc == 'global' else f'{loc}-aiplatform.googleapis.com'
         urls = [f"https://{host}/v1/projects/{cfg['project'].strip()}/locations/{loc}/endpoints/openapi/chat/completions"]
-        model = (cfg.get('model') or VERTEX_DEFAULT).strip()
+        model = named(cfg)
         headers, model = {'x-goog-api-key': key}, model if '/' in model else f'google/{model}'
     elif t == 'azure_openai':
         ep = (cfg.get('endpoint') or '').rstrip('/')
@@ -1554,7 +1577,7 @@ def make_llm(t, cfg: dict, key: str):
     if t == 'anthropic':
         import anthropic
         cli = anthropic.Anthropic(api_key=key)
-        model = cfg.get('model') or PROVIDER_DEFAULT['anthropic']
+        model = named(cfg)
         ek = ('anthropic', '', model)
         def asked(**kw):
             if effort and ek not in _NO_EFFORT:
@@ -1700,7 +1723,7 @@ def make_llm(t, cfg: dict, key: str):
             raise refused(t, last, urls[-1], model)
         # ...and an empty 'stop' is asked once more as it was: Gemini behind the HIPAA AI gateway now and then thinks and writes nothing
         # ...and a model that spends even ROOM thinking is asked once more told to think less, before anyone is asked to change its card: a
-        # HIPAA AI Flash ran out of room on a one-shot job and the owner was told to pick another model (2026-11-20)
+        # HIPAA AI quick model ran out of room on a one-shot job and the owner was told to pick another model (2026-11-20)
         spent, thin = 0, ''
         while True:
             try: return ask()
@@ -1754,7 +1777,7 @@ def make_llm(t, cfg: dict, key: str):
         if g := _google_url(t, cfg, model): return _google_search(g, headers, question)
         if ek in _NO_SEARCH: raise RuntimeError('this card answered no search before')
         body = {'messages': [{'role': 'user', 'content': f'{SEARCH_ASK} {question}'}],
-                # ...with room and told to think little: Hydrogen given 2,000 tokens thought 3,000 and came back empty after 35 s; at low it
+                # ...with room and told to think little: a gateway model given 2,000 tokens thought 3,000 and came back empty after 35 s; at low it
                 # answers with sources in ~5 s (the HIPAA AI gateway, 2026-11-20)
                 'max_tokens': max(max_tokens, ROOM), 'web_search_options': {'search_context_size': 'low'}, **({'model': model} if model else {}),
                 **({'reasoning_effort': 'low'} if t in EFFORT_TAKERS and ek not in _NO_EFFORT else {})}
@@ -1981,7 +2004,7 @@ def test_ai(store, cid: int) -> str:
     if c['Type'] == 'hipaa_ai' and (why := gateway_problem(json.loads(c.get('ConfigJson') or '{}'), c.get('Secret') or '')):
         raise RuntimeError(why)
     # ...and it works once ONE of its models answers (walk 36: a strong model slower than its read timeout failed the whole connect while the
-    # quick one had answered in a second) - each asked once, at once, kept for the tiers it fills next (firstrun.first_answer)
+    # quick one had answered in a second) - each asked once, at once (firstrun.first_answer)
     from . import firstrun
     firstrun.first_answer(c, json.loads(c.get('ConfigJson') or '{}'), (OPENAI_COMPATIBLE.get(c['Type']) or ('', ''))[1])
     return 'The AI answered - it is ready to use.'

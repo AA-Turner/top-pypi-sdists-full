@@ -19,6 +19,7 @@ from typing import Any, Collection, Mapping, Protocol, Sequence  # noqa: UP035
 
 from .atomic_file import write_text_atomically
 from .failure import Failure
+from .json_finite import finite_json
 from .rerun_report import summary_lines
 
 __all__ = [
@@ -128,6 +129,23 @@ def _recording(result: _Result) -> str | None:
     return None if recording is None else str(recording)
 
 
+def _failed_recordings(
+    results: Sequence[_Result], rerun_errors: Mapping[int, str] | None
+) -> dict[int, str]:
+    """The *rerun_errors* (index -> why) to report.
+
+    A rerun error is kept only for a result that names a recording; one for
+    no recording is dropped.  Otherwise the summary would list a failed
+    recording that its count of recordings leaves out (#2819)."""
+    failed: dict[int, str] = {}
+    if rerun_errors is None:
+        return failed
+    for i, why in rerun_errors.items():
+        if 0 <= i < len(results) and _recording(results[i]) is not None:
+            failed[i] = why
+    return failed
+
+
 def _category(result: _Result) -> str | None:
     """Why *result*'s run failed, as ``category`` or ``category: detail``
     (:mod:`autoware_carla_scenario.failure`), if it says."""
@@ -201,7 +219,8 @@ def write_batch_result_json(
     *results*) raised rather than ran, and its entry says so with
     ``"error": true``.  A case in *rerun_errors* (index -> why) has a Rerun
     recording (``rerun_recording``) that failed to convert, and its entry
-    says why in ``rerun_error``.
+    says why in ``rerun_error``; one whose result names no recording has
+    none to say it of, and its entry no ``rerun_error`` (#2819).
 
     With *pending*, each name past *results* (a case the batch has not run,
     or never will: it was cut short) is written too, as SLURM's cases without
@@ -217,7 +236,11 @@ def write_batch_result_json(
 
     The file is what ``json.dumps(entries, indent=2, ensure_ascii=False)``
     gives, laid out as text a member at a time, since an entry's values (a
-    condition's details) are of any type.
+    condition's details) are of any type.  It is strict JSON, as a result's
+    own (:meth:`~autoware_carla_scenario.conditions.ScenarioResult.to_json`):
+    a float that is not finite anywhere in a result is written as ``null``
+    (:func:`~autoware_carla_scenario.json_finite.finite_json`), never as
+    ``NaN`` or ``Infinity``, which strict parsers refuse (#2762).
 
     It is replaced in one rename
     (:func:`~autoware_carla_scenario.atomic_file.write_text_atomically`): a
@@ -225,9 +248,7 @@ def write_batch_result_json(
     reading it meanwhile, finds the cases run so far, whole, never half a
     file (#1566).
     """
-    failed_recordings: dict[int, str] = {}
-    if rerun_errors is not None:
-        failed_recordings = dict(rerun_errors)
+    failed_recordings = _failed_recordings(results, rerun_errors)
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / BATCH_RESULTS
     entries: list[str] = []
@@ -259,12 +280,22 @@ def write_batch_result_json(
                     {"rerun_error": failed_recordings[i]}, indent=2, ensure_ascii=False
                 )
             )
-        data = result.to_dict()
+        # The result's mapping as its own JSON (ScenarioResult.to_json()) is
+        # written: a float that is not finite as null, which strict parsers
+        # (JSON.parse, jq) accept, where NaN and Infinity they refuse (#2762).
+        data = finite_json(result.to_dict())
         members: list[str] = []
         for key in ("scenario", "overrides"):
             if key in own and key in data:
                 members.append(
-                    _member(json.dumps({key: data[key]}, indent=2, ensure_ascii=False))
+                    _member(
+                        json.dumps(
+                            {key: data[key]},
+                            indent=2,
+                            ensure_ascii=False,
+                            allow_nan=False,
+                        )
+                    )
                 )
             elif key in own:
                 members.append(own[key])
@@ -278,7 +309,11 @@ def write_batch_result_json(
                 members.append(own[key])
             else:
                 members.append(
-                    _member(json.dumps({key: value}, indent=2, ensure_ascii=False))
+                    _member(
+                        json.dumps(
+                            {key: value}, indent=2, ensure_ascii=False, allow_nan=False
+                        )
+                    )
                 )
         for key in ("error", "rerun_error"):
             if key in own and key not in data:
@@ -310,16 +345,15 @@ def print_summary(
     (:func:`write_batch_result_json`).
     A case's Rerun recording (``rerun.enabled``) is listed under it, and when
     any case has one, how many were written and each that failed
-    (*rerun_errors*, index -> why).  They do not change whether the batch
-    passed.
+    (*rerun_errors*, index -> why: only those of a result that names its
+    recording, so that the count of those written and the failures listed
+    agree, #2819).  They do not change whether the batch passed.
 
     Raises:
         OSError: The JSON file cannot be written; raised once the rest of
             the summary is printed.
     """
-    failed_recordings: dict[int, str] = {}
-    if rerun_errors is not None:
-        failed_recordings = dict(rerun_errors)
+    failed_recordings = _failed_recordings(results, rerun_errors)
     sep = "=" * 60
     thin = "-" * 60
     print(f"\n{sep}")  # noqa: T201

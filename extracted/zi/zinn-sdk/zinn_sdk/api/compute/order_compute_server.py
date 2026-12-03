@@ -105,9 +105,8 @@ def sync_detailed(
     caller who belongs to more than one organisation, and naming one they cannot create in is `403`. A
     size, zone or disk/bandwidth pair the provider does not offer, or a name already taken, is `422` in
     our wording. Requires `sites.view` **and** `billing.entitlement.manage` — ⛔ **not** `sites.create`,
-    which is what this was until #1682. Ordering a machine charges Zinn®'s reseller balance immediately
-    and bills nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev`
-    role.
+    which is what this was. Ordering a machine charges Zinn®'s reseller balance immediately and bills
+    nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev` role.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -157,9 +156,8 @@ def sync(
     caller who belongs to more than one organisation, and naming one they cannot create in is `403`. A
     size, zone or disk/bandwidth pair the provider does not offer, or a name already taken, is `422` in
     our wording. Requires `sites.view` **and** `billing.entitlement.manage` — ⛔ **not** `sites.create`,
-    which is what this was until #1682. Ordering a machine charges Zinn®'s reseller balance immediately
-    and bills nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev`
-    role.
+    which is what this was. Ordering a machine charges Zinn®'s reseller balance immediately and bills
+    nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev` role.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -204,9 +202,8 @@ async def asyncio_detailed(
     caller who belongs to more than one organisation, and naming one they cannot create in is `403`. A
     size, zone or disk/bandwidth pair the provider does not offer, or a name already taken, is `422` in
     our wording. Requires `sites.view` **and** `billing.entitlement.manage` — ⛔ **not** `sites.create`,
-    which is what this was until #1682. Ordering a machine charges Zinn®'s reseller balance immediately
-    and bills nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev`
-    role.
+    which is what this was. Ordering a machine charges Zinn®'s reseller balance immediately and bills
+    nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev` role.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -254,9 +251,8 @@ async def asyncio(
     caller who belongs to more than one organisation, and naming one they cannot create in is `403`. A
     size, zone or disk/bandwidth pair the provider does not offer, or a name already taken, is `422` in
     our wording. Requires `sites.view` **and** `billing.entitlement.manage` — ⛔ **not** `sites.create`,
-    which is what this was until #1682. Ordering a machine charges Zinn®'s reseller balance immediately
-    and bills nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev`
-    role.
+    which is what this was. Ordering a machine charges Zinn®'s reseller balance immediately and bills
+    nobody, so it is deliberately a STAFF key; `sites.create` is held by the customer `dev` role.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the

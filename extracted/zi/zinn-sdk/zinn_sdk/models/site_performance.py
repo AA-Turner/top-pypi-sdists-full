@@ -19,8 +19,7 @@ T = TypeVar("T", bound="SitePerformance")
 class SitePerformance:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         stack_supported (bool): Whether **we** configure this site's web stack, so the controls below can take effect at
             all.
 

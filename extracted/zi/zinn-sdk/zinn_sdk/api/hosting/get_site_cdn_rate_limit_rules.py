@@ -99,7 +99,7 @@ def sync_detailed(
     cannot express rate-limiting rules or the site is on a shared preview zone. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -139,7 +139,7 @@ def sync(
     cannot express rate-limiting rules or the site is on a shared preview zone. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -174,7 +174,7 @@ async def asyncio_detailed(
     cannot express rate-limiting rules or the site is on a shared preview zone. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -212,7 +212,7 @@ async def asyncio(
     cannot express rate-limiting rules or the site is on a shared preview zone. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

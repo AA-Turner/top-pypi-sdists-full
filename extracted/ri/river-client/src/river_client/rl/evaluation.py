@@ -196,7 +196,7 @@ class Evaluator:
                 capabilities.require_model(
                     model.base_model, "full_weight_checkpoint_sampling_v1"
                 )
-        options = {}
+        options, name = {}, f"rl-eval-{step:08d}"
         if full_weight:
             options = {
                 "immutable": True,
@@ -208,10 +208,13 @@ class Evaluator:
                 policy = await call(read_policy)
                 if policy is not None:
                     options["expected_policy_id"] = policy.id
+                    # Immutable: a step redone after a crash, under another
+                    # policy, must not reuse a name the lost attempt took.
+                    name = f"{name}-{policy.id}"
         if full_weight and callable(getattr(model, "submit_save_weights", None)):
             pending = await call(
                 model.submit_save_weights,
-                f"rl-eval-{step:08d}",
+                name,
                 mode="inference",
                 **options,
             )
@@ -224,9 +227,7 @@ class Evaluator:
                 await on_checkpoint()
             self._start(step, model=model)
             return
-        checkpoint = await call(
-            model.save_weights, f"rl-eval-{step:08d}", mode="inference", **options
-        )
+        checkpoint = await call(model.save_weights, name, mode="inference", **options)
         self._jobs[str(step)] = {
             "checkpoint": asdict(checkpoint),
             "group_size": self.final_group_size if use_final else self.group_size,

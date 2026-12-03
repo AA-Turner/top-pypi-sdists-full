@@ -108,7 +108,7 @@ def sync_detailed(
     completed successfully; anything else is 422. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteRestoreRequest):
@@ -149,7 +149,7 @@ def sync(
     completed successfully; anything else is 422. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteRestoreRequest):
@@ -185,7 +185,7 @@ async def asyncio_detailed(
     completed successfully; anything else is 422. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteRestoreRequest):
@@ -224,7 +224,7 @@ async def asyncio(
     completed successfully; anything else is 422. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteRestoreRequest):

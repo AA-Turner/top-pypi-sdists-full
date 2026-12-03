@@ -31,9 +31,9 @@ class EmailMarketingSender:
         id (UUID):
         kind (EmailMarketingSenderKind):
         provider (str): The catalogue slug; empty for a connection made before the catalogue.
-        managed (EmailMarketingSenderManagedType0 | None): `kind: managed` only (docs/1052 §3.2e): the sending domain at
-            our provider, the DNS records to publish, and its warm-up ramp. `held` = the EU route is waiting for approval;
-            the domain is saved and nothing is sent until it opens. Null for every other kind.
+        managed (EmailMarketingSenderManagedType0 | None): `kind: managed` only: the sending domain at our provider, the
+            DNS records to publish, and its warm-up ramp. `held` = the EU route is waiting for approval; the domain is saved
+            and nothing is sent until it opens. Null for every other kind.
         settings (EmailMarketingSenderSettings): The provider's non-secret settings (`region`, `domain`,
             `message_stream`); never a secret.
         health (EmailMarketingSenderHealth | None): The sending domain's latest DNS + reputation reading; null for pool
@@ -52,9 +52,9 @@ class EmailMarketingSender:
             the check writes; show `status_detail` as given then.
         verified_at (datetime.datetime | None):
         created_at (datetime.datetime):
-        dkim_record (EmailMarketingSenderDkimRecordType0 | None): Pool senders only (kind pool, docs/1052 §10b): the TXT
-            record the From domain publishes so Zinn® sending can DKIM-sign as that domain. The selector is per
-            organisation. Null for your own SMTP, or when the key could not be read.
+        dkim_record (EmailMarketingSenderDkimRecordType0 | None): Pool senders only (kind pool): the TXT record the From
+            domain publishes so Zinn® sending can DKIM-sign as that domain. The selector is per organisation. Null for your
+            own SMTP, or when the key could not be read.
     """
 
     id: UUID

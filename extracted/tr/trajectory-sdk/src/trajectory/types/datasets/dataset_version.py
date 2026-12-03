@@ -19,7 +19,10 @@ class DatasetVersion(BaseModel):
   """Dataset name shared by its versions."""
 
   status: Literal["draft", "finalized"]
-  """`draft` state allows trajectories to be added; `finalized` can be used for training."""
+  """
+    `draft` allows adding trajectories and changing splits; `finalized` can be used for
+    training.
+    """
 
   created_at: datetime
   """Time the draft was created."""
@@ -30,8 +33,8 @@ class DatasetVersion(BaseModel):
   train_count: int
   """Number of train trajectories."""
 
-  heldout_count: int
-  """Number of heldout trajectories."""
+  test_count: int
+  """Number of test trajectories."""
 
   lineage: list[dict[str, Any]]
   """Each finished add or copy: its runs or source dataset, filter and count added."""

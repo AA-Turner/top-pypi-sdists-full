@@ -32,6 +32,44 @@ READ_TYPES = ["DIAGNOSIS", "STRATEGY", "PITFALL", "MISSING_CAPABILITY"]
 CORROBORATIONS_TO_ACTIVATE = 2
 
 
+_NOT_A_WORKLOAD = {"namespace", "unknown", "none", "n/a", "null", "pod", "service", "workload"}
+_POD_SUFFIX = re.compile(r"-[a-z0-9]{8,10}-[a-z0-9]{5}$")
+
+
+def entity_key(anchor: Any) -> Optional[str]:
+    """The entity a lesson is about, as 'namespace/workload', so lessons from any mission line or agent about the
+    same thing meet: anchors name it as a Service ('yantram-core/tool-registry-service'), a workload
+    ('yantram-core/tool-registry'), a pod or a setting ('.../aiops-service#OPENCLAW_GATEWAY_URL'). None when it
+    names no workload (a mailbox rule, or a guessed target such as 'yantram-core/namespace')."""
+    a = str(anchor or "").strip().lower().split("#", 1)[0].strip("/ ")
+    if "/" not in a:
+        return None
+    ns, name = a.split("/", 1)
+    # graph nodes name a kind for some workloads ('yantram-obs/deployment:langfuse-worker')
+    name = _POD_SUFFIX.sub("", name.split("/", 1)[0].split(":", 1)[-1])
+    name = re.sub(r"-(service|svc)$", "", name)
+    if not ns or not name or name in _NOT_A_WORKLOAD or name == ns:
+        return None
+    return f"{ns}/{name}"
+
+
+def entity_candidates(key: Optional[str]) -> Dict[str, Any]:
+    """How an entity key ('namespace/workload') can be named in the dependency graph, to link a lesson to its Entity
+    node (ContextBullet -[:ABOUT]-> Entity); guardianhub.graph.links.entity_params with the 'entity' prefix."""
+    from guardianhub.graph.links import entity_params
+    return entity_params(key, "entity")
+
+
+def _about_cypher() -> str:
+    from guardianhub.graph.links import link_entity_cypher
+    return link_entity_cypher("b", "ABOUT", "entity", carry=False)
+
+
+# The Cypher that links a lesson `b` to the Entity nodes its entity names (parameters from entity_candidates); used
+# when a lesson is written and by the backfill (neo4j-db migrations/002)
+ABOUT_ENTITY_CYPHER = _about_cypher()
+
+
 def _get(obj: Any, key: str, default: Any = None) -> Any:
     return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
 
@@ -83,9 +121,12 @@ def derive_lessons(template_id: str, step_reports: Iterable[Any], session_id: Op
         content = (f"Cause: {_one_line(found['cause'])} (in {location}"
                    f"{', ' + component if component else ''})." + (f" Next step: {nxt}" if nxt else ""))
         anchor = _one_line(found.get("anchor"), 200) or None
+        if anchor and "/" in anchor and entity_key(anchor) is None:
+            anchor = None        # a guessed target ('yantram-core/namespace') is not what the cause is about
         lesson = {
             "bullet_id": lesson_id(template_id, fingerprint, location, component, anchor, lineage),
             "anchor": anchor,
+            "entity": entity_key(anchor),      # what it is about, for recall across mission lines and agents
             "template_id": template_id, "lineage_key": lineage, "fingerprint": fingerprint,
             "type": LESSON_TYPE, "content": content, "fault_location": location, "component": component,
             "cause": _one_line(found["cause"]), "next_step": nxt or None,

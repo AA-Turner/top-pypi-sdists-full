@@ -14,7 +14,7 @@ T = TypeVar("T", bound="ExtraTierChange")
 
 @_attrs_define
 class ExtraTierChange:
-    """Q321 — another tier of an SEO tool the organisation holds (`docs/26` §18).
+    """Q321 — another tier of an SEO tool the organisation holds.
 
     Attributes:
         kind (ExtraTierChangeKind): `upgrade` is bought now (prorated); `downgrade` is chosen for the renewal and

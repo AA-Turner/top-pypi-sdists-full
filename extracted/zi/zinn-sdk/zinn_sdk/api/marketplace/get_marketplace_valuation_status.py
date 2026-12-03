@@ -50,8 +50,8 @@ def sync_detailed(
 ) -> Response[GetMarketplaceValuationStatusResponse200]:
     """Whether the public valuation estimate is switched on.
 
-     s1014 L69 (docs/1068 Q9). Anonymous. What the storeflips calculator asks before it shows itself; the
-    pilot is never disclosed here.
+     Anonymous. What the storeflips calculator asks before it shows itself; the pilot is never disclosed
+    here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -76,8 +76,8 @@ def sync(
 ) -> GetMarketplaceValuationStatusResponse200 | None:
     """Whether the public valuation estimate is switched on.
 
-     s1014 L69 (docs/1068 Q9). Anonymous. What the storeflips calculator asks before it shows itself; the
-    pilot is never disclosed here.
+     Anonymous. What the storeflips calculator asks before it shows itself; the pilot is never disclosed
+    here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -98,8 +98,8 @@ async def asyncio_detailed(
 ) -> Response[GetMarketplaceValuationStatusResponse200]:
     """Whether the public valuation estimate is switched on.
 
-     s1014 L69 (docs/1068 Q9). Anonymous. What the storeflips calculator asks before it shows itself; the
-    pilot is never disclosed here.
+     Anonymous. What the storeflips calculator asks before it shows itself; the pilot is never disclosed
+    here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -122,8 +122,8 @@ async def asyncio(
 ) -> GetMarketplaceValuationStatusResponse200 | None:
     """Whether the public valuation estimate is switched on.
 
-     s1014 L69 (docs/1068 Q9). Anonymous. What the storeflips calculator asks before it shows itself; the
-    pilot is never disclosed here.
+     Anonymous. What the storeflips calculator asks before it shows itself; the pilot is never disclosed
+    here.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

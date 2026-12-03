@@ -12,7 +12,7 @@ import urllib
 import uuid
 import warnings
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from decimal import ROUND_HALF_DOWN, ROUND_HALF_UP, Decimal
 from itertools import chain
 from math import ceil, isclose
@@ -282,7 +282,12 @@ def fastcopy(dataclass_obj: T, **kwargs) -> T:
         >>> ts1 = TimeSpan(start=5, end=10)
         >>> ts2 = fastcopy(ts1, end=12)
     """
-    return type(dataclass_obj)(**{**dataclass_obj.__dict__, **kwargs})
+    init_values = {
+        field.name: getattr(dataclass_obj, field.name)
+        for field in fields(dataclass_obj)
+        if field.init
+    }
+    return type(dataclass_obj)(**{**init_values, **kwargs})
 
 
 def split_manifest_lazy(
@@ -474,12 +479,13 @@ def resumable_download(
 ) -> None:
     # Check if the file exists and get its size
     file_exists = os.path.exists(filename)
+    if file_exists and force_download:
+        logging.info(
+            f"Removing existing file and downloading from scratch because force_download=True: {filename}"
+        )
+        os.unlink(filename)
+        file_exists = False
     if file_exists:
-        if force_download:
-            logging.info(
-                f"Removing existing file and downloading from scratch because force_download=True: {filename}"
-            )
-            os.unlink(filename)
         file_size = os.path.getsize(filename)
 
         if completed_file_size and file_size == completed_file_size:
@@ -585,18 +591,21 @@ def safe_extract(
     numeric_owner: bool = False,
 ) -> None:
     """
-    Extracts a tar file in a safe way, avoiding path traversal attacks.
+    Extracts a tar file while keeping filesystem operations inside ``path``.
+
+    Internal symbolic and hard links are supported. The archive's permissions,
+    timestamps, ownership, and any configured stdlib extraction filter retain
+    their usual behavior. Links escaping ``path`` raise ``ValueError``, including
+    when ``tar.errorlevel`` is zero. Extraction can leave partial output on error.
+    The destination must not be modified concurrently during extraction.
+
     See: https://github.com/lhotse-speech/lhotse/pull/872
     """
+    from lhotse.workarounds import guarded_tar_extraction
 
     path = Path(path)
-
-    for member in tar.getmembers():
-        member_path = path / member.name
-        if not _is_within_directory(path, member_path):
-            raise Exception("Attempted Path Traversal in Tar File")
-
-    tar.extractall(path, members, numeric_owner=numeric_owner)
+    with guarded_tar_extraction(tar=tar, path=path):
+        tar.extractall(path, members, numeric_owner=numeric_owner)
 
 
 def safe_extract_rar(
@@ -1113,8 +1122,22 @@ def is_torchaudio_available() -> bool:
     return is_module_available("torchaudio")
 
 
+@functools.lru_cache(maxsize=1)
 def is_torchcodec_available() -> bool:
-    return is_module_available("torchcodec")
+    """
+    Returns ``True`` when torchcodec 0.10 or later is installed.
+    Older versions are treated as unavailable, so Lhotse falls back to other backends.
+    """
+    if not is_module_available("torchcodec"):
+        return False
+    from importlib.metadata import PackageNotFoundError, version
+
+    from packaging.version import Version
+
+    try:
+        return Version(version("torchcodec")).release >= (0, 10)
+    except PackageNotFoundError:
+        return False
 
 
 def build_rng(seed: Union[int, Literal["trng"]]) -> random.Random:
@@ -1122,6 +1145,43 @@ def build_rng(seed: Union[int, Literal["trng"]]) -> random.Random:
         return secrets.SystemRandom()
     else:
         return random.Random(seed)
+
+
+def save_rng_state(rng: Optional[random.Random]) -> Optional[tuple]:
+    """
+    Serialize a ``random.Random`` instance's state for checkpointing.
+
+    Returns ``None`` if *rng* is ``None`` (not yet initialized).
+    The returned value can be stored in JSON (tuples become lists) or
+    pickle (tuples preserved) and later restored with :func:`load_rng_state`.
+    """
+    if rng is None:
+        return None
+    return rng.getstate()
+
+
+def load_rng_state(
+    state, rng: Optional[random.Random] = None
+) -> Optional[random.Random]:
+    """
+    Restore a ``random.Random`` instance from a saved state.
+
+    Handles both tuple (pickle) and list (JSON) formats transparently.
+    If *rng* is provided, restores state in-place and returns it;
+    otherwise creates a new ``random.Random()`` instance.
+    Returns ``None`` if *state* is ``None``.
+    """
+    if state is None:
+        return None
+    if rng is None:
+        rng = random.Random()
+    # Handle JSON-deserialized format (lists instead of tuples)
+    if isinstance(state, list):
+        state = (state[0], tuple(state[1]), state[2])
+    elif isinstance(state, tuple) and isinstance(state[1], list):
+        state = (state[0], tuple(state[1]), state[2])
+    rng.setstate(state)
+    return rng
 
 
 _LHOTSE_DILL_ENABLED = False

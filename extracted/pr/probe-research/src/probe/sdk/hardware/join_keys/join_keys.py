@@ -47,32 +47,24 @@ def read_local_keys(env: Mapping[str, str] | None = None, procfs_root: Path = PR
     return keys
 
 
-def read_gpu_uuids(env: Mapping[str, str] | None = None, nvml: Any = None) -> list[str]:
-    """The GPU UUIDs this process can see, by the NVML source's CUDA_VISIBLE_DEVICES rules. Empty when NVML
-    is not there or `PROBE_HW=0`. A modern MIG entry (`MIG-<uuid>`) is its own UUID, sent as written."""
+def read_gpu_uuids(env: Mapping[str, str] | None = None, nvml: Any = None, root: Path | str = "/") -> list[str]:
+    """The GPU UUIDs this process can see, by the GPU resource's visibility rules (NVIDIA's CUDA_VISIBLE_DEVICES,
+    AMD's device access + ROCR/HIP masks). Empty with no GPU resource or `PROBE_HW=0`. `nvml`/`root`: test seams."""
     env = os.environ if env is None else env
     from probe.sdk.hardware.wiring import hw_enabled
 
     if not hw_enabled(None, env):
         return []
-    from probe.sdk.hardware.resources.nvidia import NvidiaResource
+    from probe.sdk.hardware.resources.gpu import open_gpu_resource
 
-    spec = env.get("CUDA_VISIBLE_DEVICES")
     try:
-        resource = NvidiaResource.create(nvml=nvml if nvml is not None else _load_nvml(), visible_devices=spec)
+        resource = open_gpu_resource(env=env, nvml=nvml, root=root)
     except Exception:  # noqa: BLE001
         return []
     if resource is None:
         return []
     try:
-        if resource._visible is None:
-            migs = [entry.strip() for entry in str(spec or "").split(",") if entry.strip().startswith("MIG-")]
-            if migs:
-                return migs
-            indices: list[int] = list(range(resource._nvml.nvmlDeviceGetCount()))
-        else:
-            indices = sorted(resource._visible)
-        return [resource.get_device_uuid(index) for index in indices]
+        return resource.get_visible_uuids()
     except Exception:  # noqa: BLE001 -- a glitched device costs the key, never the beat
         return []
     finally:
@@ -211,11 +203,3 @@ def _fetch_node_key() -> str | None:
     from probe.sdk.hardware.join_keys import cloud
 
     return cloud.fetch_node_key()
-
-
-def _load_nvml() -> Any:
-    try:
-        import pynvml  # lazy: absence means no gpu_uuids
-    except ImportError:
-        return None
-    return pynvml

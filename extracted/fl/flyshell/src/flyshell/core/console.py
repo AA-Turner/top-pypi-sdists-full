@@ -1,39 +1,40 @@
 # src/flyshell/core/console.py
 
 from flyshell import constants as c
-from flyshell import data, misc
+from flyshell import data, get_ctx, misc
 from flyshell.core.dispatcher import execute_line
 
 import os
 import random
 import sys
 
-readline = None
-
 
 def check_readline() -> bool:
-    global readline
+    ctx = get_ctx()
     try:
         import readline
 
+        ctx.readline = readline
         return True
     except ImportError:
         try:
             import pyreadline3 as readline
 
+            ctx.readline = readline
             return True
         except ImportError:
-            readline = None
+            ctx.readline = None
             return False
 
 
 def load_history() -> None:
-    if not readline:
+    rl = get_ctx().readline
+    if not rl:
         return
     history_entries = data.get_history(limit=100)
     for entry in history_entries:
         if isinstance(entry, dict) and "command" in entry:
-            readline.add_history(entry["command"])
+            rl.add_history(entry["command"])
 
 
 def get_warnings() -> None:

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import quote, urlsplit
+
+from pydantic import BaseModel, ValidationError
 
 from apify_client._consts import (
     ALREADY_COMPRESSED_MEDIA_TYPE_PREFIXES,
@@ -12,10 +14,13 @@ from apify_client._consts import (
     COMPRESSIBLE_MEDIA_TYPES,
     OVERRIDABLE_DEFAULT_HEADERS,
 )
-from apify_client.errors import InvalidResponseBodyError
+from apify_client._logging import log_context
+from apify_client.errors import InvalidResponseBodyError, ResponseValidationError
 
 if TYPE_CHECKING:
     from apify_client.http_clients import HttpResponse
+
+ModelT = TypeVar('ModelT', bound=BaseModel)
 
 
 def to_safe_id(id: str) -> str:
@@ -76,8 +81,8 @@ def to_path_segment(value: str) -> str:
 def is_compressible_content_type(content_type: str | None) -> bool:
     """Decide whether a request body with the given content type is worth compressing.
 
-    Images, audio, video and archives already carry their own compression. Running them through gzip or brotli
-    burns CPU, holds a second full copy of the body in memory, and usually produces output slightly larger than
+    Images, audio, video and archives already carry their own compression. Running them through gzip, brotli, or
+    zstd burns CPU, holds a second full copy of the body in memory, and usually produces output slightly larger than
     the input. Formats that are raw despite such a media type, for example `image/bmp` or `audio/wav`, are still
     compressed. A body with no content type is assumed to be compressible.
 
@@ -156,6 +161,34 @@ def response_to_list(response: HttpResponse) -> list:
         return [data]
 
     raise ValueError(f'The response is not a list. Got: {type(data).__name__}')
+
+
+def validate_response(model: type[ModelT], data: Any) -> ModelT:
+    """Validate data parsed from an API response against a model.
+
+    The error names the request by the HTTP method and URL that the HTTP client stores in the log context. They belong
+    to the last request sent by the current resource client method, so call this right after the request whose
+    response it validates. A custom HTTP client that overrides `call` does not set them, and the error names no
+    request.
+
+    Args:
+        model: The model the response data should match.
+        data: The parsed response data.
+
+    Returns:
+        The validated model instance.
+
+    Raises:
+        ResponseValidationError: If the data does not match the model.
+    """
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise ResponseValidationError.from_validation_error(
+            exc,
+            method=log_context.method.get(),
+            url=log_context.url.get(),
+        ) from exc
 
 
 def merge_headers(base: dict[str, str] | None, override: dict[str, str] | None) -> dict[str, str]:

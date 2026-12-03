@@ -89,7 +89,7 @@ def sync_detailed(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         token (str):
@@ -134,7 +134,7 @@ def sync(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         token (str):
@@ -174,7 +174,7 @@ async def asyncio_detailed(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         token (str):
@@ -217,7 +217,7 @@ async def asyncio(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         token (str):

@@ -22,15 +22,12 @@ T = TypeVar("T", bound="RefundRequest")
 class RefundRequest:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (RefundRequestStatus): A refund request's lifecycle state (docs/05 §4.13).
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (RefundRequestStatus): A refund request's lifecycle state.
         policy_class (RefundPolicyClass): How the refund policy classified a request (captured at request time).
-        amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         to_wallet (bool): Where the refund went. `true` (every refund): issued as Zinn® credit to the account wallet.
             `false` only when the owner's override sent it back to the original payment method (owner ruling 2026-10-26).
         reason (str):

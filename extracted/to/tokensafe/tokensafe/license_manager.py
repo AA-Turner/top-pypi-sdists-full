@@ -86,11 +86,11 @@ class LicenseManager:
     _QUOTA_TURN_COUNTERS: Dict[str, int] = {}
 
     TIERS = {
-        "guest": {"max_tokens_monthly": 50_000, "team_analytics": False},
-        "free": {"max_tokens_monthly": 500_000, "team_analytics": False},
-        "solo": {"max_tokens_monthly": None, "team_analytics": False},
-        "team": {"max_tokens_monthly": None, "team_analytics": True},
-        "enterprise": {"max_tokens_monthly": None, "team_analytics": True, "self_hosted": True}
+        "guest": {"max_tokens_monthly": 50_000, "team_analytics": False, "review_gatekeeper": False},
+        "free": {"max_tokens_monthly": 500_000, "team_analytics": False, "review_gatekeeper": False},
+        "solo": {"max_tokens_monthly": None, "team_analytics": False, "review_gatekeeper": False},
+        "team": {"max_tokens_monthly": None, "team_analytics": True, "review_gatekeeper": True},
+        "enterprise": {"max_tokens_monthly": None, "team_analytics": True, "self_hosted": True, "review_gatekeeper": True}
     }
 
     @classmethod
@@ -542,6 +542,17 @@ class LicenseManager:
         if expires_at > 0 and now > expires_at:
             expired_days_ago = (now - expires_at) // 86400
             return False, payload, f"License expired {expired_days_ago} day(s) ago"
+
+        # Signed revocation feed (audit §7.10): the issuer publishes sha256
+        # prefixes of revoked keys. A matching hash invalidates an otherwise
+        # well-signed, unexpired key; the check reads only the verified cache.
+        try:
+            from tokensafe.revocation_feed import RevocationFeed
+            RevocationFeed.maybe_refresh_async()
+            if RevocationFeed.is_revoked(license_key):
+                return False, payload, "License has been revoked by the issuer"
+        except Exception:
+            pass
 
         # Cache the successful verification, bounded by both the TTL and the
         # license's own expiry so an expiring key is re-checked in time.

@@ -28,8 +28,8 @@ class ManagedDatabase:
         Attributes:
             id (UUID):
             label (str): The customer's own name for it. Never sent to the infrastructure.
-            engine (ManagedDatabaseEngine): Which engine this database runs (`docs/497`). Modelled as a field from the
-                start, which is why MySQL was additive rather than a migration of every row.
+            engine (ManagedDatabaseEngine): Which engine this database runs. Modelled as a field from the start, which is
+                why MySQL was additive rather than a migration of every row.
             engine_version (str): The engine's **major** — `"18"`, `"8.4"`. The patch level is ours to keep current and is
                 deliberately not customer-selectable: choosing your own patch level means choosing to run an unpatched database.
             size (str): A code from `GET /v1/databases/catalogue`.
@@ -53,7 +53,7 @@ class ManagedDatabase:
             server_ca (ManagedDatabaseServerCa | Unset): Who signed the certificate the server presents. `platform`: the
                 Zinn Digital® managed-database root CA from `GET /v1/databases/{databaseId}/ca-certificate`, naming `host`, so
                 `sslmode=verify-full` (PostgreSQL) verifies the server. `operator`: encrypted with the engine operator's self-
-                signed certificate, which cannot be verified yet; the server is being moved to the platform CA (docs/1355).
+                signed certificate, which cannot be verified yet; the server is being moved to the platform CA.
             last_backup_at (datetime.datetime | None | Unset): When a backup last **completed**. `null` means none has ever
                 run.
             order_line_id (None | Unset | UUID): The paid basket line this database fulfils, or `null` for one that predates

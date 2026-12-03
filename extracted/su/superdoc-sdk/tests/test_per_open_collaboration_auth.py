@@ -204,3 +204,71 @@ async def test_async_client_releases_an_explicit_session_when_open_fails(host_wi
         _open_request('fixture.docx', TOKEN, 'async-retry-session'),
         _open_request('fixture.docx', SECOND_TOKEN, 'async-retry-session'),
     ]
+
+
+def _close_timeout(session_released: bool) -> dict:
+    return {
+        'error': {
+            'code': -32010,
+            'message': 'server did not acknowledge',
+            'data': {
+                'cliCode': 'COLLABORATION_SYNC_TIMEOUT',
+                'details': {'sessionReleased': True} if session_released else {},
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize('session_released', [False, True])
+def test_sync_close_error_uses_host_session_ownership(host_with, session_released: bool) -> None:
+    session_id = 'sync-close'
+    opened = {'data': {'contextId': session_id}}
+    host = host_with(opened, _close_timeout(session_released), opened if session_released else {'data': 'original'})
+    client = SuperDocClient(env={'SUPERDOC_CLI_BIN': host.cli})
+    params = {'doc': 'fixture.docx', 'sessionId': session_id}
+
+    try:
+        document = client.open(params)
+        with pytest.raises(SuperDocError) as failure:
+            document.close()
+        assert failure.value.code == 'COLLABORATION_SYNC_TIMEOUT'
+        if session_released:
+            assert client.open(params) is not document
+            with pytest.raises(SuperDocError) as closed:
+                document.get_text()
+            assert closed.value.code == 'DOCUMENT_CLOSED'
+        else:
+            with pytest.raises(SuperDocError) as duplicate:
+                client.open(params)
+            assert duplicate.value.code == 'SESSION_ALREADY_OPEN'
+            assert document.get_text() == 'original'
+    finally:
+        client.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('session_released', [False, True])
+async def test_async_close_error_uses_host_session_ownership(host_with, session_released: bool) -> None:
+    session_id = 'async-close'
+    opened = {'data': {'contextId': session_id}}
+    host = host_with(opened, _close_timeout(session_released), opened if session_released else {'data': 'original'})
+    client = AsyncSuperDocClient(env={'SUPERDOC_CLI_BIN': host.cli})
+    params = {'doc': 'fixture.docx', 'sessionId': session_id}
+
+    try:
+        document = await client.open(params)
+        with pytest.raises(SuperDocError) as failure:
+            await document.close()
+        assert failure.value.code == 'COLLABORATION_SYNC_TIMEOUT'
+        if session_released:
+            assert await client.open(params) is not document
+            with pytest.raises(SuperDocError) as closed:
+                await document.get_text()
+            assert closed.value.code == 'DOCUMENT_CLOSED'
+        else:
+            with pytest.raises(SuperDocError) as duplicate:
+                await client.open(params)
+            assert duplicate.value.code == 'SESSION_ALREADY_OPEN'
+            assert await document.get_text() == 'original'
+    finally:
+        await client.dispose()

@@ -1,38 +1,57 @@
-use super::evaluator_context::{EvaluatorContext, IdListResolution};
-use crate::event_logging::id_list_accesses::IdListAccessRecorder;
+use super::evaluator_context::{EvaluatorContext, IdListResolution, MissingIdList};
 use crate::hashing::{IdListFingerprintWidth, with_id_list_fingerprint};
+use crate::statsig::remote_id_lists::ObservedList;
 
 impl EvaluatorContext<'_> {
-    /// Returns None when the local list is unavailable.
     pub(super) fn resolve_id_list_membership(
         &mut self,
-        list: &str,
+        name: &str,
         id: &str,
         unit_id_type: Option<&str>,
     ) -> Option<bool> {
-        let local = self
-            .id_list_resolver
-            .lookup(list, id, self.id_list_access_recorder);
-        if id.is_empty() {
-            return local;
-        }
-        if let (Some(remote), Some(id_type)) = (&mut self.remote_id_lists, unit_id_type) {
-            // The remote lookup records comparison metrics. Evaluation uses the local result.
-            let _ = remote.lookup(self.user, list, id_type, id, local);
-        }
-        local
-    }
-}
-
-impl IdListResolution<'_> {
-    fn lookup(&self, name: &str, id: &str, recorder: &dyn IdListAccessRecorder) -> Option<bool> {
-        with_id_list_fingerprint(id, IdListFingerprintWidth::Bits48, |key| match self {
-            Self::MapLookup(lists) => {
-                let list = lists.get(name)?;
-                recorder.record(name);
-                Some(list.ids.contains(key))
+        let list = match self.id_list_resolver {
+            IdListResolution::Callback(_) if self.is_probe => return None,
+            IdListResolution::Callback(callback) => {
+                return Some(with_id_list_fingerprint(
+                    id,
+                    IdListFingerprintWidth::Bits48,
+                    |key| callback(name, key),
+                ));
             }
-            Self::Callback(callback) => Some(callback(name, key)),
-        })
+            IdListResolution::MapLookup(lists) => lists.get(name),
+        };
+        if let Some(list) = list {
+            self.id_list_access_recorder.record(name);
+            return Some(with_id_list_fingerprint(
+                id,
+                IdListFingerprintWidth::Bits48,
+                |key| list.ids.contains(key),
+            ));
+        }
+        self.resolve_unloaded_id_list(name, id, unit_id_type)
+    }
+
+    #[cold]
+    fn resolve_unloaded_id_list(
+        &mut self,
+        name: &str,
+        id: &str,
+        unit_id_type: Option<&str>,
+    ) -> Option<bool> {
+        let session = self.remote_id_lists.as_mut()?;
+        let answer = match session.observed(name) {
+            Some(ObservedList::Local) => return None,
+            Some(ObservedList::Remote(revision)) => {
+                self.id_list_access_recorder.record(name);
+                unit_id_type
+                    .and_then(|kind| session.lookup(self.user, name, kind, id, revision.as_ref()))
+            }
+            // A spec can reference a Remote list before its manifest arrives.
+            None => None,
+        };
+        if self.missing_id_list == MissingIdList::Legacy && answer.is_none() {
+            self.missing_id_list = MissingIdList::Required;
+        }
+        answer
     }
 }

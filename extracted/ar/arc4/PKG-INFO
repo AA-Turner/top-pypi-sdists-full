@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: arc4
-Version: 0.5.0
+Version: 0.6.0
 Summary: A small and insanely fast ARCFOUR (RC4) cipher implementation of Python
 Home-page: https://github.com/manicmaniac/arc4
 Author: Ryosuke Ito
@@ -9,14 +9,14 @@ Keywords: ARCFOUR,cipher,cryptography,RC4
 Classifier: Development Status :: 4 - Beta
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Security :: Cryptography
+Requires-Python: >=3.11
 License-File: LICENSE
 Dynamic: author
 Dynamic: author-email
@@ -25,6 +25,7 @@ Dynamic: description
 Dynamic: home-page
 Dynamic: keywords
 Dynamic: license-file
+Dynamic: requires-python
 Dynamic: summary
 
 arc4

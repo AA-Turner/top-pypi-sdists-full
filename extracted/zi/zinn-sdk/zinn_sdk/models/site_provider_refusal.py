@@ -18,8 +18,8 @@ class SiteProviderRefusal:
         kind (SiteProviderRefusalKind): Why the provider refused, as a catalogue key the client localises
             (`sites.providerRefused.reason.<kind>`).
         code (int | None): The provider's own error number where it has one (Cloudflare 1097, 1061, ...).
-        vendor (str): The refusing vendor - only when it is the one the customer chose for this site (CLAUDE.md §2.57);
-            `""` when the platform chose it, and the client says "the network this site was set up on". Example: cloudflare.
+        vendor (str): The refusing vendor - only when it is the one the customer chose for this site; `""` when the
+            platform chose it, and the client says "the network this site was set up on". Example: cloudflare.
     """
 
     kind: SiteProviderRefusalKind

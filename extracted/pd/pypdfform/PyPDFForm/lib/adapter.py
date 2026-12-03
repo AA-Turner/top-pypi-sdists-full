@@ -14,6 +14,8 @@ from os import PathLike
 from os.path import isfile
 from typing import Any, BinaryIO
 
+from .errors import InvalidInputTypeError
+
 
 def readable(obj: Any) -> bool:
     """
@@ -30,6 +32,45 @@ def readable(obj: Any) -> bool:
               Returns False otherwise.
     """
     return callable(getattr(obj, "read", None))
+
+
+def get_position(source: Any) -> Any:
+    """
+    Gets the position of a readable object.
+
+    Args:
+        source (Any): The object, which a caller can define, so finding its
+            position can raise any error.
+
+    Returns:
+        Any: The position, or None when the object doesn't give one.
+    """
+    try:
+        return source.tell()
+    except Exception:  # noqa: BLE001 # pylint: disable=W0718
+        return None
+
+
+def set_position(source: Any, position: Any) -> bool:
+    """
+    Moves a readable object to a position.
+
+    Args:
+        source (Any): The object, which a caller can define, so moving it can
+            raise any error.
+        position (Any): The position, as `get_position` gives it.
+
+    Returns:
+        bool: Whether the object was moved.
+    """
+    if position is None:
+        return False
+    try:
+        source.seek(position)
+    except Exception:  # noqa: BLE001 # pylint: disable=W0718
+        return False
+
+    return True
 
 
 def fp_or_f_obj_or_stream_to_stream(
@@ -56,7 +97,8 @@ def fp_or_f_obj_or_stream_to_stream(
     Raises:
         OSError: If a file path cannot be opened, such as ``FileNotFoundError``
             for a missing path.
-        TypeError: If the input is not bytes, a file path, or a readable object.
+        InvalidInputError: If the input is not bytes, a file path, or a
+            readable object. It is also a `TypeError`.
     """
     # not cached to handle writing to the same disk file
     if isinstance(fp_or_f_obj_or_stream, bytes):
@@ -71,7 +113,7 @@ def fp_or_f_obj_or_stream_to_stream(
 
     else:
         msg = f"Expected bytes, a file path, or a readable binary stream, got {type(fp_or_f_obj_or_stream).__name__}."
-        raise TypeError(msg)
+        raise InvalidInputTypeError(msg)
     return result
 
 

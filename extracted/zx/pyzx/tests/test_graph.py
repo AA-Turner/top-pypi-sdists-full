@@ -1,4 +1,4 @@
-# PyZX - Python library for quantum circuit rewriting 
+# PyZX - Python library for quantum circuit rewriting
 #        and optimization using the ZX-calculus
 # Copyright (C) 2018 - Aleks Kissinger and John van de Wetering
 
@@ -27,7 +27,7 @@ if __name__ == '__main__':
     sys.path.append('.')
 
 from pyzx.graph import Graph
-from pyzx.utils import EdgeType, VertexType
+from pyzx.utils import EdgeType, VertexType, is_subgraph_graph_like
 from pyzx.generate import identity
 
 import numpy as np
@@ -159,6 +159,99 @@ class TestGraphBasicMethods(unittest.TestCase):
         self.assertTrue(unsafe_hopf(g, v1, v2))
         self.assertEqual(g.num_edges(v1, v2, EdgeType.HADAMARD), 0)
         self.assertEqual(g.num_edges(v1, v2, EdgeType.SIMPLE), 1)
+
+    def test_graphlike_rewrites_reject_simple_edges_in_neighborhood(self):
+        """Regression test for #434. Rewrites which require graph-like
+        neighbourhoods (local complementation, pivoting) reject parallel edges
+        between their neighbours."""
+        from pyzx.graph.multigraph import Multigraph
+        from pyzx.rewrite_rules.lcomp_rule import check_lcomp
+        from pyzx.rewrite_rules.pivot_rule import check_pivot, check_pivot_boundary, check_pivot_gadget
+
+        g = Multigraph()
+        g.set_auto_simplify(False)
+        v1 = g.add_vertex(VertexType.Z, 0, 0)
+        v2 = g.add_vertex(VertexType.Z, 0, 1)
+        v3 = g.add_vertex(VertexType.Z, 1, 0)
+        v4 = g.add_vertex(VertexType.Z, 1, 1)
+        
+        g.add_edge((v1, v2), EdgeType.HADAMARD)
+        
+        g.add_edge((v1, v3), EdgeType.HADAMARD)
+        g.add_edge((v1, v4), EdgeType.HADAMARD)
+        g.add_edge((v2, v3), EdgeType.HADAMARD)
+        g.add_edge((v2, v4), EdgeType.HADAMARD)
+        
+        g.add_edge((v3, v4), EdgeType.SIMPLE)
+
+        self.assertFalse(
+            check_pivot(g, v1, v2),
+            "check_pivot should reject vertices whose neighbourhoods have simple edges."
+        )
+
+        g.set_phase(v2, Fraction(1, 2))
+        self.assertFalse(
+            check_lcomp(g, v2),
+            "check_lcomp should reject vertices whose neighbourhoods have simple edges."
+        )
+        self.assertFalse(
+            check_pivot_gadget(g, v1, v2),
+            "check_pivot_gadget should reject vertices whose neighbourhoods have simple edges."
+        )
+
+        b = g.add_vertex(VertexType.BOUNDARY)
+        g.add_edge((v2, b), EdgeType.SIMPLE)
+        self.assertFalse(
+            check_pivot_boundary(g, v1, v2),
+            "check_pivot_boundary should reject vertices whose neighbourhoods have simple edges."
+        )
+
+    def test_graphlike_rewrites_reject_multigraphs(self):
+        """Regression test for #434. Rewrites which require graph-like
+        neighbourhoods (local complementation, pivoting) reject parallel edges
+        between the neighbours of the matched vertices."""
+        from pyzx.graph.multigraph import Multigraph
+        from pyzx.rewrite_rules.lcomp_rule import check_lcomp
+        from pyzx.rewrite_rules.pivot_rule import check_pivot, check_pivot_boundary, check_pivot_gadget
+
+        g = Multigraph()
+        g.set_auto_simplify(False)
+        v1 = g.add_vertex(VertexType.Z, 0, 0)
+        v2 = g.add_vertex(VertexType.Z, 0, 1)
+        v3 = g.add_vertex(VertexType.Z, 1, 0)
+        v4 = g.add_vertex(VertexType.Z, 1, 1)
+        
+        g.add_edge((v1, v2), EdgeType.HADAMARD)
+        
+        g.add_edge((v1, v3), EdgeType.HADAMARD)
+        g.add_edge((v1, v4), EdgeType.HADAMARD)
+        g.add_edge((v2, v3), EdgeType.HADAMARD)
+        g.add_edge((v2, v4), EdgeType.HADAMARD)
+        
+        g.add_edge((v3, v4), EdgeType.HADAMARD)
+        g.add_edge((v3, v4), EdgeType.HADAMARD)
+
+        self.assertFalse(
+            check_pivot(g, v1, v2),
+            "check_pivot should reject vertices whose neighbourhoods are multigraphs."
+        )
+
+        g.set_phase(v2, Fraction(1, 2))
+        self.assertFalse(
+            check_lcomp(g, v2),
+            "check_lcomp should reject vertices whose neighbourhoods are multigraphs."
+        )
+        self.assertFalse(
+            check_pivot_gadget(g, v1, v2),
+            "check_pivot_gadget should reject vertices whose neighbourhoods are multigraphs."
+        )
+
+        b = g.add_vertex(VertexType.BOUNDARY)
+        g.add_edge((v2, b), EdgeType.SIMPLE)
+        self.assertFalse(
+            check_pivot_boundary(g, v1, v2),
+            "check_pivot_boundary should reject vertices whose neighbourhoods are multigraphs."
+        )
 
     def test_check_pivot_rejects_mixed_parallels(self):
         """``check_pivot`` rejects a vertex pair that has a SIMPLE parallel
@@ -337,6 +430,118 @@ class TestGraphBasicMethods(unittest.TestCase):
         phase = Poly([((3+2j), Term([(var, 1)]))])
         with self.assertRaises(TypeError):
             g.add_vertex(VertexType.Z, phase=phase)
+
+    def test_is_subgraph_graph_like(self):
+        """Verify that the graph-like check for subgraphs works correctly."""
+        from pyzx.graph.multigraph import Multigraph
+        g = Multigraph()
+        g.set_auto_simplify(False)
+
+        vs = []
+        for i in range(6):
+            type = VertexType.X if i == 5 else VertexType.Z
+            vs.append(g.add_vertex(type))
+
+        g.add_edge((vs[0], vs[1]), EdgeType.HADAMARD)
+        g.add_edge((vs[0], vs[2]), EdgeType.HADAMARD)
+        g.add_edge((vs[0], vs[3]), EdgeType.HADAMARD)
+        g.add_edge((vs[0], vs[3]), EdgeType.HADAMARD)
+        g.add_edge((vs[1], vs[2]), EdgeType.SIMPLE)
+        g.add_edge((vs[2], vs[3]), EdgeType.HADAMARD)
+        g.add_edge((vs[4], vs[4]), EdgeType.HADAMARD)
+        print(g)
+
+        failure_conditions: dict[frozenset[int], str] = {
+            frozenset([vs[0], vs[3]]): f"vertices {vs[0]} and {vs[3]} are connected by parallel edges",
+            frozenset([vs[1], vs[2]]): f"vertices {vs[1]} and {vs[2]} are connected by a non-Hadamard edge",
+            frozenset([vs[4]]): f"vertex {vs[4]} contains a self-loop",
+            frozenset([vs[5]]): f"vertex {vs[5]} is not a Z-spider"
+        }
+
+        for i in range(2**6):
+            subgraph = set(vs[j] for j in range(6) if (i & (1 << j)))
+            value = is_subgraph_graph_like(g, subgraph)
+            failure_reasons = ', '.join(
+                reason for (vertices, reason) in failure_conditions.items() if vertices <= subgraph
+            )
+            if failure_reasons:
+                self.assertFalse(value, f"Subgraph {subgraph} should not be considered graph-like: {failure_reasons}.")
+            else:
+                self.assertTrue(value, f"Subgraph {subgraph} should be considered graph-like.")
+
+    def test_is_subgraph_graph_like_matches_pairwise_check(self):
+        """The graph-like check must agree with checking every pair of vertices."""
+        import random
+        from pyzx.graph.multigraph import Multigraph
+
+        def pairwise(g, vs):
+            for v in vs:
+                if g.type(v) != VertexType.Z:
+                    return False
+                for w in vs:
+                    if g.num_edges(v, w, EdgeType.SIMPLE) != 0:
+                        return False
+                    if g.num_edges(v, w, EdgeType.HADAMARD) > (0 if v == w else 1):
+                        return False
+            return True
+
+        rng = random.Random(42)
+        for _ in range(200):
+            g = Multigraph()
+            g.set_auto_simplify(False)
+            vs = [g.add_vertex(VertexType.Z if rng.random() < 0.95 else VertexType.X)
+                  for _ in range(7)]
+            for _ in range(rng.randint(0, 12)):
+                v, w = rng.choice(vs), rng.choice(vs)
+                et = EdgeType.HADAMARD if rng.random() < 0.85 else EdgeType.SIMPLE
+                g.add_edge((v, w), et)
+            subgraph = [v for v in vs if rng.random() < 0.6]
+            self.assertEqual(is_subgraph_graph_like(g, subgraph), pairwise(g, subgraph))
+
+    def test_is_subgraph_graph_like_cost_is_linear_in_edges(self):
+        """The graph-like check should only look at actual edges, not at all pairs
+        of vertices. On a star with k leaves, checking every pair takes ~2*k^2
+        edge queries, which made full_reduce several times slower."""
+        g = Graph()
+        k = 100
+        centre = g.add_vertex(VertexType.Z)
+        leaves = [g.add_vertex(VertexType.Z) for _ in range(k)]
+        for l in leaves:
+            g.add_edge((centre, l), EdgeType.HADAMARD)
+
+        # Count every query about the edges of the graph.
+        calls = 0
+        def counting(method):
+            def wrapper(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                return method(*args, **kwargs)
+            return wrapper
+        for name in ('num_edges', 'connected', 'edge_type', 'edge_st', 'edges',
+                     'incident_edges', 'neighbors'):
+            setattr(g, name, counting(getattr(g, name)))
+
+        self.assertTrue(is_subgraph_graph_like(g, {centre, *leaves}))
+        # A few queries per vertex and per edge, instead of per pair of vertices.
+        self.assertLessEqual(calls, 8 * ((k + 1) + k))
+
+    def test_check_lcomp_skips_graph_like_check_for_non_clifford_phase(self):
+        """check_lcomp should reject a non-Clifford vertex without checking its
+        whole neighbourhood for being graph-like."""
+        from unittest import mock
+        from pyzx.rewrite_rules import lcomp_rule
+
+        g = Graph()
+        v = g.add_vertex(VertexType.Z, phase=Fraction(1, 4))
+        for _ in range(5):
+            g.add_edge((v, g.add_vertex(VertexType.Z)), EdgeType.HADAMARD)
+        with mock.patch.object(lcomp_rule, 'is_subgraph_graph_like',
+                               wraps=lcomp_rule.is_subgraph_graph_like) as check:
+            self.assertFalse(lcomp_rule.check_lcomp(g, v))
+            check.assert_not_called()
+            g.set_phase(v, Fraction(1, 2))
+            self.assertTrue(lcomp_rule.check_lcomp(g, v))
+            check.assert_called_once()
 
     @unittest.skipUnless(np, "numpy needs to be installed for this to run")
     def test_remove_isolated_vertex_preserves_semantics(self):

@@ -68,7 +68,9 @@ class ListPageDetailedJobRunResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.detailed_job_run_response import DetailedJobRunResponse
+        from ..models.detailed_job_run_response import (
+            DetailedJobRunResponse,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         items = []

@@ -83,11 +83,11 @@ def sync_detailed(
 ) -> Response[Error | ListAdsMetaAdsetsResponse200]:
     """A Meta ad account's ad sets with their status, daily budget and 7-day spend (METABUILD).
 
-     Gated on `ads.view`. Read from Meta now (docs/1006 §Meta App Review): every ad set that is not
-    deleted or archived. `daily_budget_micros` is `null` when the ad set has no daily budget of its own
-    (its campaign holds the budget, or a lifetime budget). Needs the connection to have granted
-    `ads_management`. Refusals (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it),
-    `metaReadFailed` (try again), `needsReconnect`.
+     Gated on `ads.view`. Read from Meta now (App Review): every ad set that is not deleted or archived.
+    `daily_budget_micros` is `null` when the ad set has no daily budget of its own (its campaign holds
+    the budget, or a lifetime budget). Needs the connection to have granted `ads_management`. Refusals
+    (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it), `metaReadFailed` (try again),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -118,11 +118,11 @@ def sync(
 ) -> Error | ListAdsMetaAdsetsResponse200 | None:
     """A Meta ad account's ad sets with their status, daily budget and 7-day spend (METABUILD).
 
-     Gated on `ads.view`. Read from Meta now (docs/1006 §Meta App Review): every ad set that is not
-    deleted or archived. `daily_budget_micros` is `null` when the ad set has no daily budget of its own
-    (its campaign holds the budget, or a lifetime budget). Needs the connection to have granted
-    `ads_management`. Refusals (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it),
-    `metaReadFailed` (try again), `needsReconnect`.
+     Gated on `ads.view`. Read from Meta now (App Review): every ad set that is not deleted or archived.
+    `daily_budget_micros` is `null` when the ad set has no daily budget of its own (its campaign holds
+    the budget, or a lifetime budget). Needs the connection to have granted `ads_management`. Refusals
+    (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it), `metaReadFailed` (try again),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -148,11 +148,11 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsMetaAdsetsResponse200]:
     """A Meta ad account's ad sets with their status, daily budget and 7-day spend (METABUILD).
 
-     Gated on `ads.view`. Read from Meta now (docs/1006 §Meta App Review): every ad set that is not
-    deleted or archived. `daily_budget_micros` is `null` when the ad set has no daily budget of its own
-    (its campaign holds the budget, or a lifetime budget). Needs the connection to have granted
-    `ads_management`. Refusals (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it),
-    `metaReadFailed` (try again), `needsReconnect`.
+     Gated on `ads.view`. Read from Meta now (App Review): every ad set that is not deleted or archived.
+    `daily_budget_micros` is `null` when the ad set has no daily budget of its own (its campaign holds
+    the budget, or a lifetime budget). Needs the connection to have granted `ads_management`. Refusals
+    (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it), `metaReadFailed` (try again),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -181,11 +181,11 @@ async def asyncio(
 ) -> Error | ListAdsMetaAdsetsResponse200 | None:
     """A Meta ad account's ad sets with their status, daily budget and 7-day spend (METABUILD).
 
-     Gated on `ads.view`. Read from Meta now (docs/1006 §Meta App Review): every ad set that is not
-    deleted or archived. `daily_budget_micros` is `null` when the ad set has no daily budget of its own
-    (its campaign holds the budget, or a lifetime budget). Needs the connection to have granted
-    `ads_management`. Refusals (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it),
-    `metaReadFailed` (try again), `needsReconnect`.
+     Gated on `ads.view`. Read from Meta now (App Review): every ad set that is not deleted or archived.
+    `daily_budget_micros` is `null` when the ad set has no daily budget of its own (its campaign holds
+    the budget, or a lifetime budget). Needs the connection to have granted `ads_management`. Refusals
+    (`422`): `metaOnly`, `metaNeedsScope` (reconnect and allow it), `metaReadFailed` (try again),
+    `needsReconnect`.
 
     Args:
         connection_id (UUID):

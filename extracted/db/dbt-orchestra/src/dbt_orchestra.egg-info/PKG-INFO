@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dbt-orchestra
-Version: 1.6.0
+Version: 1.6.1
 Summary: Orchestra wrapper for dbt (dbt-core 1.x and dbt v2), including state aware orchestration.
 Author: Orchestra Technologies
 License-Expression: Apache-2.0

@@ -7,7 +7,6 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
 from ..models.job_type import JobType
 from ..types import UNSET, Unset
@@ -17,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.job_run_response import JobRunResponse
     from ..models.job_version_response import JobVersionResponse
     from ..models.recent_job_run_response import RecentJobRunResponse
+    from ..models.retry_policy_response import RetryPolicyResponse
     from ..models.t_job_definition import TJobDefinition
 
 
@@ -39,6 +39,8 @@ class DetailedJobResponse:
         profile (str): The profile the job runs under
         public_url (None | str): The public URL where the job can be accessed without authentication; `null` when the
             job is not published. It does not work while the job is archived.
+        retry_policy (None | RetryPolicyResponse): The job's retry settings, resolved from its `__retry*` tags; `null`
+            when there is no `__retry` tag or the tags are malformed.
         updated_at (datetime.datetime): When it was last changed.
         version (int): Version number, starting at 1 and incremented by each update to the job: a job's current version,
             or a job version's own number.
@@ -87,6 +89,7 @@ class DetailedJobResponse:
     job_url: None | str
     profile: str
     public_url: None | str
+    retry_policy: None | RetryPolicyResponse
     updated_at: datetime.datetime
     version: int
     workspace_id: UUID
@@ -110,8 +113,9 @@ class DetailedJobResponse:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.job_run_response import JobRunResponse
-        from ..models.job_version_response import JobVersionResponse
+        from ..models.job_run_response import JobRunResponse  # noqa: PLC0415
+        from ..models.job_version_response import JobVersionResponse  # noqa: PLC0415
+        from ..models.retry_policy_response import RetryPolicyResponse  # noqa: PLC0415
 
         created_at = self.created_at.isoformat()
 
@@ -140,6 +144,12 @@ class DetailedJobResponse:
 
         public_url: None | str
         public_url = self.public_url
+
+        retry_policy: dict[str, Any] | None
+        if isinstance(self.retry_policy, RetryPolicyResponse):
+            retry_policy = self.retry_policy.to_dict()
+        else:
+            retry_policy = self.retry_policy
 
         updated_at = self.updated_at.isoformat()
 
@@ -288,6 +298,7 @@ class DetailedJobResponse:
                 "job_url": job_url,
                 "profile": profile,
                 "public_url": public_url,
+                "retry_policy": retry_policy,
                 "updated_at": updated_at,
                 "version": version,
                 "workspace_id": workspace_id,
@@ -332,14 +343,19 @@ class DetailedJobResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.downstream_job_run_response import DownstreamJobRunResponse
-        from ..models.job_run_response import JobRunResponse
-        from ..models.job_version_response import JobVersionResponse
-        from ..models.recent_job_run_response import RecentJobRunResponse
-        from ..models.t_job_definition import TJobDefinition
+        from ..models.downstream_job_run_response import (
+            DownstreamJobRunResponse,  # noqa: PLC0415
+        )
+        from ..models.job_run_response import JobRunResponse  # noqa: PLC0415
+        from ..models.job_version_response import JobVersionResponse  # noqa: PLC0415
+        from ..models.recent_job_run_response import (
+            RecentJobRunResponse,  # noqa: PLC0415
+        )
+        from ..models.retry_policy_response import RetryPolicyResponse  # noqa: PLC0415
+        from ..models.t_job_definition import TJobDefinition  # noqa: PLC0415
 
         d = dict(src_dict)
-        created_at = isoparse(d.pop("created_at"))
+        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         created_by = UUID(d.pop("created_by"))
 
@@ -382,7 +398,22 @@ class DetailedJobResponse:
 
         public_url = _parse_public_url(d.pop("public_url"))
 
-        updated_at = isoparse(d.pop("updated_at"))
+        def _parse_retry_policy(data: object) -> None | RetryPolicyResponse:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                retry_policy_type_0 = RetryPolicyResponse.from_dict(data)
+
+                return retry_policy_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | RetryPolicyResponse, data)
+
+        retry_policy = _parse_retry_policy(d.pop("retry_policy"))
+
+        updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
         version = d.pop("version")
 
@@ -487,7 +518,7 @@ class DetailedJobResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                interval_end_type_0 = isoparse(data)
+                interval_end_type_0 = datetime.datetime.fromisoformat(data)
 
                 return interval_end_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -504,7 +535,7 @@ class DetailedJobResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                interval_start_type_0 = isoparse(data)
+                interval_start_type_0 = datetime.datetime.fromisoformat(data)
 
                 return interval_start_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -553,7 +584,7 @@ class DetailedJobResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                next_scheduled_run_at_type_0 = isoparse(data)
+                next_scheduled_run_at_type_0 = datetime.datetime.fromisoformat(data)
 
                 return next_scheduled_run_at_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -645,6 +676,7 @@ class DetailedJobResponse:
             job_url=job_url,
             profile=profile,
             public_url=public_url,
+            retry_policy=retry_policy,
             updated_at=updated_at,
             version=version,
             workspace_id=workspace_id,

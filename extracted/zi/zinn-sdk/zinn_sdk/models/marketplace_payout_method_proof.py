@@ -18,13 +18,12 @@ class MarketplacePayoutMethodProof:
     """
     Attributes:
         proof_kind (MarketplacePayoutProofKind): How ownership of the destination was shown. ⛔ Crypto is the honest
-            exception and is recorded as one: docs/82 §7c states that *no document can prove wallet ownership*, so a signed
-            message or a micro-transaction genuinely proves it, and a self-declared address is accepted as proportionate
-            **given the change control** — with which one was used stored rather than assumed. `not_required` is account
-            credit alone, which never leaves the platform. Since 2026-10-25 (owner: PayPal, bank via Stripe, crypto via
-            NOWPayments only) new destinations use `email_link` (PayPal and crypto — the seller opens a link we sent to that
-            address) or `provider_onboarding` (bank — Stripe's hosted onboarding); the older kinds remain only on historical
-            rows.
+            exception and is recorded as one: states that *no document can prove wallet ownership*, so a signed message or a
+            micro-transaction genuinely proves it, and a self-declared address is accepted as proportionate **given the
+            change control** — with which one was used stored rather than assumed. `not_required` is account credit alone,
+            which never leaves the platform. Since 2026-10-25 (owner: PayPal, bank via Stripe, crypto via NOWPayments only)
+            new destinations use `email_link` (PayPal and crypto — the seller opens a link we sent to that address) or
+            `provider_onboarding` (bank — Stripe's hosted onboarding); the older kinds remain only on historical rows.
         proof_document_id (UUID | Unset): Required when the proof is a document.
         proof_reference (str | Unset): Required for every non-document proof — the signed message, the transaction, or
             the account to check.

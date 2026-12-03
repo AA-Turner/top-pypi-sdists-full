@@ -28,9 +28,13 @@ __all__ = (
     "CollectorStatusType",
     "CollectorTypeType",
     "ContinuumServiceName",
+    "DecisionReasonType",
+    "DeliveredChangeRequestStateType",
     "DeliveryReasonType",
     "DeliveryStatusType",
+    "EnforcementModeType",
     "EnvironmentStatusType",
+    "ExceptionStatusType",
     "ExploitEffectType",
     "ExploitabilityVerdictType",
     "FindingBlockingReasonType",
@@ -42,8 +46,10 @@ __all__ = (
     "FindingTypeType",
     "FindingVerdictType",
     "FlowVerdictValueType",
+    "FocusModeType",
     "GitLabTargetTypeType",
     "GitLabTokenRotationType",
+    "InspectorSeverityType",
     "IntegrationAuthorizationProviderTypeType",
     "IntegrationTypeType",
     "IssueArtifactTypeType",
@@ -59,12 +65,20 @@ __all__ = (
     "ListCodeIssueArtifactsPaginatorName",
     "ListCodeIssuesPaginatorName",
     "ListCodeScansPaginatorName",
+    "ListDecisionEvidencePaginatorName",
     "ListEnvironmentsPaginatorName",
     "ListIntegrationsPaginatorName",
+    "ListPackageDecisionsPaginatorName",
+    "ListSupplyChainPoliciesPaginatorName",
+    "ListSupplyChainPolicyExceptionsPaginatorName",
+    "NotPursuedReasonType",
     "OAuthCodeChallengeMethodType",
+    "OperatorType",
+    "PackageActionType",
     "PaginatorName",
     "PatchCreationPolicyType",
     "PatchFormatType",
+    "PolicyEnforcementModeType",
     "ResourceServiceName",
     "ScanFailureStageType",
     "ScanOriginType",
@@ -78,8 +92,13 @@ __all__ = (
     "SignalDimensionType",
     "SignalStrengthType",
     "SignalTargetValueType",
+    "SignalType",
+    "SupplyChainPolicyTypeType",
     "ValidationConfidenceTierType",
+    "ValidationProofResultChangeType",
     "ValidationTerminalStatusType",
+    "VulnerabilityAnalysisStateType",
+    "VulnerabilitySeverityType",
     "WaiterName",
 )
 
@@ -88,6 +107,8 @@ ArtifactHttpMethodType = Literal["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "P
 CodeScanSucceededWaiterName = Literal["code_scan_succeeded"]
 CollectorStatusType = Literal["ACTIVE", "PENDING_DELETION"]
 CollectorTypeType = Literal["AWS_COLLECTOR"]
+DecisionReasonType = Literal["MALICIOUS_PACKAGE", "NO_DENY_MATCH", "POLICY_RULE_MATCHED"]
+DeliveredChangeRequestStateType = Literal["CLOSED", "MERGED", "OPEN"]
 DeliveryReasonType = Literal[
     "ARTIFACT_READ_FAILED",
     "ARTIFACT_SOURCE_MISMATCH",
@@ -111,8 +132,11 @@ DeliveryReasonType = Literal[
     "EXPORT_RECONCILIATION_READ_FAILED",
     "EXPORT_ROLE_ASSUMPTION_FAILED",
     "GITHUB_ACCESS_DENIED",
+    "GITHUB_ACCESS_LOST",
     "GITHUB_BASE_NOT_FOUND",
     "GITHUB_BRANCH_CONFLICT",
+    "GITHUB_BRANCH_CREATION_REFUSED",
+    "GITHUB_INSTALLATION_NOT_FOUND",
     "GITHUB_NOT_FOUND",
     "GITHUB_RATE_LIMITED",
     "GITHUB_REPOSITORY_CHANGED",
@@ -120,6 +144,17 @@ DeliveryReasonType = Literal[
     "GITHUB_REQUEST_FAILED",
     "GITHUB_REQUEST_REJECTED",
     "GITHUB_RESPONSE_INVALID",
+    "GITLAB_ACCESS_DENIED",
+    "GITLAB_BASE_NOT_FOUND",
+    "GITLAB_BRANCH_CONFLICT",
+    "GITLAB_BRANCH_PROTECTED",
+    "GITLAB_NOT_FOUND",
+    "GITLAB_PROJECT_CHANGED",
+    "GITLAB_PROJECT_NOT_FOUND",
+    "GITLAB_RATE_LIMITED",
+    "GITLAB_REQUEST_FAILED",
+    "GITLAB_REQUEST_REJECTED",
+    "GITLAB_RESPONSE_INVALID",
     "GREEN_ATTEMPT_NOT_SUCCESSFUL",
     "GREEN_COMPLETION_NOT_OBSERVED",
     "INCOMPLETE_SOURCE_REFERENCE",
@@ -128,6 +163,7 @@ DeliveryReasonType = Literal[
     "INVALID_COMPLETED_MANIFEST",
     "INVALID_EXPORT_RECEIPT",
     "INVALID_GITHUB_PROVENANCE",
+    "INVALID_GITLAB_PROVENANCE",
     "INVALID_S3_DESTINATION",
     "INVALID_SERVICE_RECEIPT",
     "INVALID_SOURCE_INVENTORY",
@@ -169,10 +205,13 @@ DeliveryReasonType = Literal[
     "UNKNOWN_SOURCE_PROVIDER",
     "UNSUPPORTED_ENVIRONMENT_SCHEMA",
     "github_destination_not_enabled",
+    "gitlab_destination_not_enabled",
     "patch_creation_policy_disabled",
 ]
 DeliveryStatusType = Literal["ABANDONED", "FAILED", "PENDING", "SKIPPED", "SUCCEEDED"]
+EnforcementModeType = Literal["AUDIT", "ENFORCE", "NONE"]
 EnvironmentStatusType = Literal["ACTIVE"]
+ExceptionStatusType = Literal["ACTIVE", "EXPIRED"]
 ExploitEffectType = Literal["BEHAVIOR_CHANGED", "DATA_LEAKED", "ERROR_REVEALED", "NO_EFFECT"]
 ExploitabilityVerdictType = Literal["EXPLOITABLE", "NOT_EXPLOITABLE", "UNCERTAIN"]
 FindingBlockingReasonType = Literal[
@@ -203,14 +242,16 @@ FindingSeverityAdjustmentType = Literal[
 FindingSeverityIdType = Literal[
     "CRITICAL", "FATAL", "HIGH", "INFORMATIONAL", "LOW", "MEDIUM", "OTHER", "UNKNOWN"
 ]
-FindingStatusType = Literal["CONFIRMED", "DISCARDED", "SUBMITTED", "VALIDATING"]
+FindingStatusType = Literal["CONFIRMED", "DISCARDED", "NOT_PURSUED", "SUBMITTED", "VALIDATING"]
 FindingTypeType = Literal["CONTINUUM_CODE_VULN", "CUSTOMER_CODE_VULN"]
 FindingVerdictType = Literal[
     "BENIGN_TRUE_POSITIVE", "FALSE_POSITIVE", "NEEDS_REVIEW", "TRUE_POSITIVE"
 ]
 FlowVerdictValueType = Literal["CONFIRMED", "DENIED", "INCONCLUSIVE"]
+FocusModeType = Literal["COMPREHENSIVE", "FOCUSED"]
 GitLabTargetTypeType = Literal["GROUP", "PROJECT"]
 GitLabTokenRotationType = Literal["AUTOMATIC", "NONE"]
+InspectorSeverityType = Literal["CRITICAL", "HIGH", "LOW", "MEDIUM", "UNTRIAGED"]
 IntegrationAuthorizationProviderTypeType = Literal["GITHUB"]
 IntegrationTypeType = Literal["GITHUB", "GITLAB", "S3"]
 IssueArtifactTypeType = Literal[
@@ -233,11 +274,19 @@ ListCodeFindingsPaginatorName = Literal["list_code_findings"]
 ListCodeIssueArtifactsPaginatorName = Literal["list_code_issue_artifacts"]
 ListCodeIssuesPaginatorName = Literal["list_code_issues"]
 ListCodeScansPaginatorName = Literal["list_code_scans"]
+ListDecisionEvidencePaginatorName = Literal["list_decision_evidence"]
 ListEnvironmentsPaginatorName = Literal["list_environments"]
 ListIntegrationsPaginatorName = Literal["list_integrations"]
+ListPackageDecisionsPaginatorName = Literal["list_package_decisions"]
+ListSupplyChainPoliciesPaginatorName = Literal["list_supply_chain_policies"]
+ListSupplyChainPolicyExceptionsPaginatorName = Literal["list_supply_chain_policy_exceptions"]
+NotPursuedReasonType = Literal["FOCUS_MODE", "ISSUE_BUDGET"]
 OAuthCodeChallengeMethodType = Literal["S256"]
+OperatorType = Literal["AT_LEAST", "EQUALS", "IN", "MATCHES", "NOT_EQUALS", "PRESENT"]
+PackageActionType = Literal["ALLOW", "DENY"]
 PatchCreationPolicyType = Literal["DISABLED", "ENABLED"]
 PatchFormatType = Literal["GIT_BINARY_DIFF", "GIT_DIFF", "GIT_MAILBOX_PATCH"]
+PolicyEnforcementModeType = Literal["AUDIT", "ENFORCE"]
 ScanFailureStageType = Literal[
     "BUILDING", "SCANNING", "SUBMITTED", "WAITING_FOR_BUILD", "WAITING_FOR_SCAN"
 ]
@@ -269,10 +318,22 @@ SignalDimensionType = Literal[
 ]
 SignalStrengthType = Literal["MODERATE", "NONE", "STRONG", "WEAK"]
 SignalTargetValueType = Literal["HIGH", "LOW", "MEDIUM"]
+SignalType = Literal["INSPECTOR_SEVERITY", "KEV", "MALICIOUS", "PACKAGE_IDENTITY"]
+SupplyChainPolicyTypeType = Literal["CUSTOMER_MANAGED", "SERVICE_MANAGED"]
 ValidationConfidenceTierType = Literal[
     "BUILD_PROVEN", "RUNTIME_PROVEN", "SOURCE_READ", "STATIC_PROVEN"
 ]
+ValidationProofResultChangeType = Literal["CREATED", "DELETED", "MODIFIED", "UNCHANGED"]
 ValidationTerminalStatusType = Literal["COMPLETED", "FAILED", "NO_SOURCE_AVAILABLE", "PARTIAL"]
+VulnerabilityAnalysisStateType = Literal[
+    "EXPLOITABLE",
+    "FALSE_POSITIVE",
+    "IN_TRIAGE",
+    "NOT_AFFECTED",
+    "RESOLVED",
+    "RESOLVED_WITH_PEDIGREE",
+]
+VulnerabilitySeverityType = Literal["CRITICAL", "HIGH", "INFO", "LOW", "MEDIUM", "NONE", "UNKNOWN"]
 ContinuumServiceName = Literal["continuum"]
 ServiceName = Literal[
     "abuse-signal",
@@ -313,6 +374,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -392,6 +454,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
@@ -738,7 +801,11 @@ PaginatorName = Literal[
     "list_code_issue_artifacts",
     "list_code_issues",
     "list_code_scans",
+    "list_decision_evidence",
     "list_environments",
     "list_integrations",
+    "list_package_decisions",
+    "list_supply_chain_policies",
+    "list_supply_chain_policy_exceptions",
 ]
 WaiterName = Literal["code_scan_succeeded"]

@@ -20,10 +20,18 @@ import triton
 import triton.language as tl
 
 from attn_gym._backends.triton.utils import ptr_offset, requires_int64_offsets
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE
+from attn_gym.linear._delta_rule.state_checkpoints import (
+    checkpoint_writes,
+    state_checkpoints_from_op_args,
+    validate_state_checkpoints_metadata,
+)
+from attn_gym.linear._delta_rule.triton.chunk_scheduler import assert_packed_offsets
+from attn_gym.linear._delta_rule.triton.state_checkpoints import store_checkpoint
 
 # Host arithmetic on this value yields ``tl.constexpr`` objects, which Triton treats as
 # compile-time constants even in runtime argument slots; cast such sizes with ``int()``.
-_CHUNK_SIZE = tl.constexpr(64)
+_CHUNK_SIZE = tl.constexpr(DEFAULT_CHUNK_SIZE)
 
 
 def _int64_offset_heuristic(*tensor_names: str):
@@ -32,6 +40,15 @@ def _int64_offset_heuristic(*tensor_names: str):
             *(args[name] for name in tensor_names)
         )
     }
+
+
+@triton.jit
+def _block_offsets(BLOCK: tl.constexpr, USE_INT64_OFFSETS: tl.constexpr):
+    """Return this program's element offsets, widened before the block product can overflow."""
+    block = tl.program_id(0)
+    if USE_INT64_OFFSETS:
+        block = block.to(tl.int64)
+    return block * BLOCK + tl.arange(0, BLOCK)
 
 
 def _packed_rows_are_disjoint(left: torch.Tensor, right: torch.Tensor) -> bool:
@@ -59,8 +76,10 @@ def _packed_rows_are_disjoint(left: torch.Tensor, right: torch.Tensor) -> bool:
         return False
     left_start, left_size, left_stride, left_rows = left_layout
     right_start, right_size, right_stride, right_rows = right_layout
-    if left_rows == right_rows == 1:
-        return left_start + left_size <= right_start or right_start + right_size <= left_start
+    left_end = left_start + (left_rows - 1) * left_stride + left_size
+    right_end = right_start + (right_rows - 1) * right_stride + right_size
+    if left_end <= right_start or right_end <= left_start:
+        return True
     if left_stride <= 0 or left_stride != right_stride:
         return False
     if left_size > left_stride or right_size > right_stride:
@@ -80,16 +99,25 @@ def _token_strides(tensor: torch.Tensor) -> tuple[int, ...]:
 
 def _validate_replay_aliases(
     replay_tensors: tuple[tuple[str, torch.Tensor], ...],
+    state_cache: torch.Tensor | None,
     read_only_tensors: tuple[tuple[str, torch.Tensor | None], ...],
 ) -> None:
-    """Reject storage aliasing that would make replay updates order-dependent."""
+    """Reject storage aliasing that would make replay updates order-dependent: the replay buffers
+    and the state pool are written while the inputs and routes are still being read."""
     for index, (name, tensor) in enumerate(replay_tensors):
         for other_name, other_tensor in replay_tensors[index + 1 :]:
             if _tensors_overlap(tensor, other_tensor):
                 raise ValueError(f"replay_state {name} must not alias replay_state {other_name}")
-        for other_name, other_tensor in read_only_tensors:
+        for other_name, other_tensor in (("state_cache", state_cache), *read_only_tensors):
             if other_tensor is not None and _tensors_overlap(tensor, other_tensor):
                 raise ValueError(f"replay_state {name} must not alias {other_name}")
+    for other_name, other_tensor in read_only_tensors:
+        if (
+            state_cache is not None
+            and other_tensor is not None
+            and _tensors_overlap(state_cache, other_tensor)
+        ):
+            raise ValueError(f"state_cache must not alias {other_name}")
 
 
 @triton.heuristics(
@@ -103,7 +131,9 @@ def _validate_replay_aliases(
         "pack_cu_seqlens",
     )
 )
-@triton.jit(do_not_specialize=["num_sequences", "search_capacity"])
+# debug=True for assert_packed_offsets: this is the first kernel that reads the caller's offsets;
+# warpdrive and the fused kernels only see the derived prefix offsets.
+@triton.jit(debug=True, do_not_specialize=["num_sequences", "search_capacity", "tokens"])
 def _plan_prefill_kernel(
     replay_count,
     state_indices,
@@ -112,9 +142,12 @@ def _plan_prefill_kernel(
     tail_counts,
     prefix_cu_seqlens,
     pack_cu_seqlens,
+    checkpoint_positions,
+    prefix_checkpoint_positions,
     count_stride_s: tl.constexpr,
     num_sequences,
     search_capacity,
+    tokens,
     use_has_initial_state: tl.constexpr,
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
@@ -137,12 +170,21 @@ def _plan_prefill_kernel(
             count,
             0,
         )
-    input_length = tl.load(cu_seqlens + sequence_offset + 1, mask=in_bounds, other=0) - tl.load(
-        cu_seqlens + sequence_offset, mask=in_bounds, other=0
-    )
+    begin = tl.load(cu_seqlens + sequence_offset, mask=in_bounds, other=0)
+    end = tl.load(cu_seqlens + sequence_offset + 1, mask=in_bounds, other=0)
+    assert_packed_offsets(begin, end, sequence, tokens, in_bounds)
+    input_length = end - begin
     logical_length = tl.where(in_bounds & (slot > 0), count + input_length, 0)
     complete_length = logical_length // _CHUNK_SIZE * _CHUNK_SIZE
     tail_count = logical_length - complete_length
+
+    if checkpoint_positions is not None:
+        # Positions count only this call's tokens. The prefix pass sees replayed tokens too,
+        # and can publish only the completed boundary at or before the selected position.
+        position = tl.load(checkpoint_positions + sequence_offset, mask=in_bounds, other=0)
+        valid = (slot > 0) & (position > 0) & (position <= input_length)
+        boundary = (tl.where(valid, position, 0) + count) // _CHUNK_SIZE * _CHUNK_SIZE
+        tl.store(prefix_checkpoint_positions + sequence_offset, boundary, mask=in_bounds)
 
     tl.store(prefix_cu_seqlens, 0)
     tl.store(pack_cu_seqlens, 0)
@@ -200,9 +242,7 @@ def _pack_prefill_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offset = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        offset = offset.to(tl.int64)
+    offset = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     feature_size = num_heads * head_dim
     feature = offset % feature_size
     packed_token = offset // feature_size
@@ -323,9 +363,7 @@ def _scatter_output_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offset = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        offset = offset.to(tl.int64)
+    offset = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     in_bounds = offset < num_elements
     output_token = offset // feature_size
     feature = offset % feature_size
@@ -366,9 +404,7 @@ def _commit_tail_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offset = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        offset = offset.to(tl.int64)
+    offset = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     feature_size = num_heads * head_dim
     sequence_size = _CHUNK_SIZE * feature_size
     in_bounds = offset < num_elements
@@ -413,9 +449,7 @@ def _gather_counts_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    active_index = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        active_index = active_index.to(tl.int64)
+    active_index = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     in_bounds = active_index < num_active
     slot = tl.load(state_indices + active_index, mask=in_bounds, other=0).to(tl.int64)
     count = tl.load(
@@ -454,9 +488,7 @@ def _update_and_gather_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offset = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        offset = offset.to(tl.int64)
+    offset = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     in_bounds = offset < num_elements
     feature = offset % feature_size
     remaining = offset // feature_size
@@ -500,9 +532,7 @@ def _gather_state_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offset = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        offset = offset.to(tl.int64)
+    offset = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     in_bounds = offset < num_elements
     state_offset = offset % state_size
     active_index = offset // state_size
@@ -511,9 +541,9 @@ def _gather_state_kernel(
     if use_has_initial_state:
         active &= tl.load(has_initial_state + active_index, mask=in_bounds, other=0)
     tl.store(
-        active_state + active_index * active_stride_b + state_offset,
+        active_state + ptr_offset((active_index, state_offset), (active_stride_b, 1)),
         tl.load(
-            state_cache + slot * state_stride_s + state_offset,
+            state_cache + ptr_offset((slot, state_offset), (state_stride_s, 1)),
             mask=active,
             other=0.0,
         ),
@@ -539,6 +569,7 @@ def _commit_state_kernel(
     active_counts,
     state_cache,
     replay_count,
+    checkpoints,
     final_stride_b: tl.constexpr,
     state_stride_s: tl.constexpr,
     count_stride_s: tl.constexpr,
@@ -549,9 +580,7 @@ def _commit_state_kernel(
     USE_INT64_OFFSETS: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    offset = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
-    if USE_INT64_OFFSETS:
-        offset = offset.to(tl.int64)
+    offset = _block_offsets(BLOCK, USE_INT64_OFFSETS)
     in_bounds = offset < num_elements
     state_offset = offset % state_size
     active_index = offset // state_size
@@ -562,19 +591,28 @@ def _commit_state_kernel(
     fresh_slot = False
     if use_has_initial_state:
         fresh_slot = ~tl.load(has_initial_state + active_index, mask=in_bounds, other=0)
+    boundary_state = tl.load(
+        final_state + ptr_offset((active_index, state_offset), (final_stride_b, 1)),
+        mask=active & completes_chunk,
+        other=0.0,
+    )
     tl.store(
-        state_cache + slot * state_stride_s + state_offset,
-        tl.where(
-            completes_chunk,
-            tl.load(
-                final_state + active_index * final_stride_b + state_offset,
-                mask=active & completes_chunk,
-                other=0.0,
-            ),
-            0.0,
-        ),
+        state_cache + ptr_offset((slot, state_offset), (state_stride_s, 1)),
+        boundary_state,
         mask=active & (completes_chunk | fresh_slot),
     )
+    if checkpoints is not None:
+        position = tl.load(checkpoints.checkpoint_positions + active_index, mask=active, other=0)
+        publish = active & completes_chunk & (position == 1)
+        # In debug builds, a positive destination requires a reachable boundary. The extra
+        # slot lookup for a skipped write is used only by the assertion.
+        tl.device_assert(
+            tl.load(checkpoints.checkpoint_slots + active_index, mask=active & ~publish, other=0)
+            <= 0,
+            "invalid state checkpoint position",
+        )
+        target = tl.load(checkpoints.checkpoint_slots + active_index, mask=publish, other=0)
+        store_checkpoint(checkpoints, target, state_offset, boundary_state, publish & (target > 0))
     tl.store(
         replay_count + slot * count_stride_s,
         tl.where(count == chunk_size - 1, 0, count + 1),
@@ -608,13 +646,13 @@ def prepare_paged_chunk_replay(
             ("beta", replay_beta),
             ("count", replay_count),
         ),
+        state_cache,
         (
             ("q", q),
             ("k", k),
             ("v", v),
             ("gate", gate),
             ("beta", beta),
-            ("state_cache", state_cache),
             ("state_indices", state_indices),
             ("has_initial_state", has_initial_state),
         ),
@@ -687,8 +725,21 @@ def commit_paged_chunk_replay(
     active_counts: torch.Tensor,
     state_cache: torch.Tensor,
     replay_count: torch.Tensor,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> None:
-    """Commit completed boundaries and advance active replay counts."""
+    """Commit completed boundaries, their optional checkpoints, and active replay counts."""
+    checkpoints = state_checkpoints_from_op_args(
+        checkpoint_states, checkpoint_positions, checkpoint_slots
+    )
+    if checkpoints is not None:
+        validate_state_checkpoints_metadata(
+            checkpoints,
+            num_sequences=final_state.shape[0],
+            state_shape=final_state.shape[1:],
+            device=final_state.device,
+        )
     num_active = final_state.shape[0]
     state_size = final_state.shape[1] * final_state.shape[2] * final_state.shape[3]
     num_elements = num_active * state_size
@@ -700,6 +751,7 @@ def commit_paged_chunk_replay(
         active_counts,
         state_cache,
         replay_count,
+        checkpoint_writes(checkpoints),
         final_stride_b=final_state.stride(0),
         state_stride_s=state_cache.stride(0),
         count_stride_s=replay_count.stride(0),
@@ -727,7 +779,8 @@ def prepare_paged_chunk_prefill(
     state_indices: torch.Tensor,
     has_initial_state: torch.Tensor | None,
     input_cu_seqlens: torch.Tensor,
-) -> tuple[torch.Tensor, ...]:
+    checkpoint_positions: torch.Tensor | None = None,
+) -> tuple[torch.Tensor | None, ...]:
     """Pack complete chunks and tails for graph-safe two-pass replay prefill."""
     _validate_replay_aliases(
         (
@@ -738,19 +791,31 @@ def prepare_paged_chunk_prefill(
             ("beta", replay_beta),
             ("count", replay_count),
         ),
+        state_cache,
         (
             ("q", q),
             ("k", k),
             ("v", v),
             ("gate", gate),
             ("beta", beta),
-            ("state_cache", state_cache),
             ("state_indices", state_indices),
             ("has_initial_state", has_initial_state),
             ("cu_seqlens", input_cu_seqlens),
         ),
     )
     num_sequences = state_indices.shape[0]
+    prefix_checkpoint_positions = None
+    if checkpoint_positions is not None:
+        if (
+            checkpoint_positions.shape != (num_sequences,)
+            or checkpoint_positions.dtype != torch.int32
+            or checkpoint_positions.device != q.device
+            or not checkpoint_positions.is_contiguous()
+        ):
+            raise ValueError(
+                "checkpoint_positions must be contiguous int32 [N] on the input device"
+            )
+        prefix_checkpoint_positions = torch.empty_like(checkpoint_positions)
     chunk_size = int(_CHUNK_SIZE)
     # Keep all work on grid X: CUDA grid Y is limited to 65,535. This aggregate
     # capacity also avoids repeating the total packed-token bound for every request.
@@ -782,9 +847,12 @@ def prepare_paged_chunk_prefill(
         tail_counts,
         prefix_cu_seqlens,
         pack_cu_seqlens,
+        checkpoint_positions,
+        prefix_checkpoint_positions,
         count_stride_s=replay_count.stride(0),
         num_sequences=num_sequences,
         search_capacity=search_capacity,
+        tokens=output_capacity,
         use_has_initial_state=has_initial_state is not None,
         BLOCK=plan_block,
         num_warps=min(8, max(1, plan_block // 32)),
@@ -836,6 +904,7 @@ def prepare_paged_chunk_prefill(
         output_route,
         *tail_caches,
         tail_counts,
+        prefix_checkpoint_positions,
     )
 
 

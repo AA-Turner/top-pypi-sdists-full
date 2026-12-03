@@ -112,10 +112,10 @@ def sync_detailed(
 
     ⛔ A credential that lacks a required scope answers **422**, never 503: a permission gap is the one
     failure a retry can never clear, and telling a customer to "try again shortly" sends them round a
-    loop with no exit (D16780).
+    loop with no exit.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -168,10 +168,10 @@ def sync(
 
     ⛔ A credential that lacks a required scope answers **422**, never 503: a permission gap is the one
     failure a retry can never clear, and telling a customer to "try again shortly" sends them round a
-    loop with no exit (D16780).
+    loop with no exit.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -219,10 +219,10 @@ async def asyncio_detailed(
 
     ⛔ A credential that lacks a required scope answers **422**, never 503: a permission gap is the one
     failure a retry can never clear, and telling a customer to "try again shortly" sends them round a
-    loop with no exit (D16780).
+    loop with no exit.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -273,10 +273,10 @@ async def asyncio(
 
     ⛔ A credential that lacks a required scope answers **422**, never 503: a permission gap is the one
     failure a retry can never clear, and telling a customer to "try again shortly" sends them round a
-    loop with no exit (D16780).
+    loop with no exit.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

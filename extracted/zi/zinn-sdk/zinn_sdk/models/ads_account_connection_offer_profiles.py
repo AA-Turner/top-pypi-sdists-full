@@ -17,11 +17,10 @@ T = TypeVar("T", bound="AdsAccountConnectionOfferProfiles")
 
 @_attrs_define
 class AdsAccountConnectionOfferProfiles:
-    """OFFERFIT (docs/1006.d/features/za-261-offerfit.md): per Google campaign id, what the campaign sells. `auto` is the
-    profile the daily audit read from its ads, keywords and landing pages (null until the first audit); `edit` is the
-    customer's own words, which win when present. Every search and own keyword is judged against the profile in force: a
-    search judged off it is blocked EXACT from its first click, an off-offer keyword, a tighter match type and a PHRASE
-    negative are one-click proposals.
+    """per Google campaign id, what the campaign sells. `auto` is the profile the daily audit read from its ads, keywords
+    and landing pages (null until the first audit); `edit` is the customer's own words, which win when present. Every
+    search and own keyword is judged against the profile in force: a search judged off it is blocked EXACT from its
+    first click, an off-offer keyword, a tighter match type and a PHRASE negative are one-click proposals.
 
     """
 

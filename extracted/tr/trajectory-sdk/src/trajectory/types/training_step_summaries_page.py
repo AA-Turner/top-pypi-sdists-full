@@ -105,8 +105,8 @@ class TrainingStepSummary(BaseModel):
 
   no_signal_groups: int
   """
-    Completed groups whose rewards are all identical. Group-relative algorithms give them
-    zero advantage; other algorithms can train on them.
+    Completed groups with identical rewards, excluding RLCD decision groups. They have zero
+    group-relative advantage; other algorithms can train on them.
     """
 
   all_success_groups: int
@@ -117,18 +117,18 @@ class TrainingStepSummary(BaseModel):
 
   used_groups: int
   """
-    Completed groups with non-identical rewards that the trainer consumed. This count need
-    not equal the number of groups in the optimizer batch.
+    Completed groups the trainer consumed with reward contrast or RLCD decision targets.
+    This count need not equal the number of groups in the optimizer batch.
     """
 
   discarded_groups: int
   """
-    Completed groups with reward contrast the trainer did not and will not consume: stale,
+    Completed groups with training signal the trainer did not and will not consume: stale,
     or unconsumed once the step settled.
     """
 
   pending_groups: int
-  """Completed groups with reward contrast the trainer has not consumed yet but still could."""
+  """Completed groups with training signal the trainer has not consumed yet but still could."""
 
   stale_groups: int
   """Subset of discarded_groups with at least one STALE rollout."""

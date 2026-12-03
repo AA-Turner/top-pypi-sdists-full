@@ -110,8 +110,8 @@ def sync_detailed(
     nothing to move from and the ordinary catalogue applies.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str):  Example: footprint_free.
 
     Raises:
@@ -171,8 +171,8 @@ def sync(
     nothing to move from and the ordinary catalogue applies.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str):  Example: footprint_free.
 
     Raises:
@@ -227,8 +227,8 @@ async def asyncio_detailed(
     nothing to move from and the ordinary catalogue applies.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str):  Example: footprint_free.
 
     Raises:
@@ -286,8 +286,8 @@ async def asyncio(
     nothing to move from and the ordinary catalogue applies.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str):  Example: footprint_free.
 
     Raises:

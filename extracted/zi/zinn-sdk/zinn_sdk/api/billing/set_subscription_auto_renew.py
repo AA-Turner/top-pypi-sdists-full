@@ -117,8 +117,8 @@ def sync_detailed(
     customer they were covered when nothing will charge or serve them.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubscriptionAutoRenewRequest): The renewal switch. `auto_renew` is **required**
             rather than defaulted: a missing field on a control that decides whether somebody is
             charged again must be a 422, never an assumed "on".
@@ -177,8 +177,8 @@ def sync(
     customer they were covered when nothing will charge or serve them.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubscriptionAutoRenewRequest): The renewal switch. `auto_renew` is **required**
             rather than defaulted: a missing field on a control that decides whether somebody is
             charged again must be a 422, never an assumed "on".
@@ -232,8 +232,8 @@ async def asyncio_detailed(
     customer they were covered when nothing will charge or serve them.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubscriptionAutoRenewRequest): The renewal switch. `auto_renew` is **required**
             rather than defaulted: a missing field on a control that decides whether somebody is
             charged again must be a 422, never an assumed "on".
@@ -290,8 +290,8 @@ async def asyncio(
     customer they were covered when nothing will charge or serve them.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubscriptionAutoRenewRequest): The renewal switch. `auto_renew` is **required**
             rather than defaulted: a missing field on a control that decides whether somebody is
             charged again must be a 422, never an assumed "on".

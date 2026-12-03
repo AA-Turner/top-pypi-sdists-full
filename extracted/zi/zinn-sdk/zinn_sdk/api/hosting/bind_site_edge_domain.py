@@ -100,7 +100,7 @@ def sync_detailed(
     is on the returned row instead. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCustomDomainWrite):
 
@@ -139,7 +139,7 @@ def sync(
     is on the returned row instead. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCustomDomainWrite):
 
@@ -173,7 +173,7 @@ async def asyncio_detailed(
     is on the returned row instead. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCustomDomainWrite):
 
@@ -210,7 +210,7 @@ async def asyncio(
     is on the returned row instead. Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCustomDomainWrite):
 

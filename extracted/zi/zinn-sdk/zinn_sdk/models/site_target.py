@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteTarget")
 
 @_attrs_define
 class SiteTarget:
-    """One site, and whether it can receive a post right now (W24-I, `docs/198`).
+    """One site, and whether it can receive a post right now.
 
     ⛔⛔ `suitability` carries five values and the difference between `unsuitable` and `unknown` is load-bearing.
     `unsuitable` is **measured** — every adapter was asked which sites it claims and each declined. `unknown` means **we

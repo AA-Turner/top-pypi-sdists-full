@@ -18,8 +18,7 @@ class PanelLicence:
     """One control-panel licence bought for one machine.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_code (str): The `PanelProduct.code` this licence is for.
         state (PanelLicenceState): ⛔ `suspended` is **not** a synonym for released. The charge has stopped and the
             record has not: the licence returns automatically when the account is back in good standing, with no ticket and

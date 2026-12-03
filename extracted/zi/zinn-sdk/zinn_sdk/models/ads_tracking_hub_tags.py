@@ -12,7 +12,8 @@ T = TypeVar("T", bound="AdsTrackingHubTags")
 @_attrs_define
 class AdsTrackingHubTags:
     """Network -> its browser tag id (google_ads, ga4, microsoft_uet, meta_pixel, tiktok_pixel, linkedin_insight, x_pixel,
-    pinterest_tag, amazon_tag, chatgpt_pixel).
+    pinterest_tag, amazon_tag, chatgpt_pixel; reddit_pixel on the platform organisation's hub only — REDDIT-PIXEL,
+    refused as badNetwork for every other organisation).
 
     """
 

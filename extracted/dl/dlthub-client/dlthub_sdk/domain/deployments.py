@@ -1,4 +1,4 @@
-"""Deployments — the versioned code a workspace runs."""
+"""Deployments: the versioned code that a workspace runs."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, repr=False)
 class Deployment(Entity[M]):
-    """One uploaded version of a workspace's code."""
+    """One uploaded version of the code of a workspace."""
 
     version: int
     """Version number within the workspace, starting at 1 and incremented by each
@@ -75,21 +75,22 @@ class Deployment(Entity[M]):
     def files(self: Deployment[Async]) -> Awaitable[tuple[FileEntry, ...]]: ...
 
     def files(self) -> tuple[FileEntry, ...] | Awaitable[tuple[FileEntry, ...]]:
-        """List the files this deployment holds.
+        """List the files that this deployment holds.
 
-        The manifest is stored with the content rather than with the record,
-        so this is a fresh read every time.
+        The runtime stores the file list with the content, not with the record. So
+        every call reads it again.
 
         Returns:
-            One entry per file, in the platform's order; awaitable in async mode.
+            One entry per file, in the order of the runtime. Async mode returns an
+            awaitable.
 
         Raises:
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The deployment no longer exists.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -154,39 +155,39 @@ class Deployments(Collection[M]):
     def upload(
         self, *, code: bytes | BinaryIO, requirements: bytes | BinaryIO
     ) -> Deployment[Any] | Awaitable[Deployment[Any]]:
-        """Store a new version of the workspace's code.
+        """Store a new version of the code of the workspace.
 
-        The platform derives the hash, the size and the file list by reading
-        the package. To skip an unchanged upload, compare the hash dlt's package
-        builder returned with ``latest().content_hash``.
+        The runtime derives the hash, the size and the file list from the package.
+        An unchanged upload has the same hash as ``latest().content_hash``, so a
+        caller can skip it.
 
         Args:
             code: A deployment package built by dlt's package builder (a
                 gzipped tar that carries dlt's ``manifest.yaml``), as bytes or a
                 binary file object.
-            requirements: The requirements manifest that goes with it, as bytes
-                or a binary file object. Opaque to the SDK.
+            requirements: The requirements that go with it, as bytes or a binary
+                file object. Opaque to the SDK.
 
         Returns:
-            The stored deployment, one version above the last; awaitable in
-            async mode.
+            The stored deployment, one version after the latest. Async mode
+            returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            InvalidResponse: The platform returned an upload address this SDK
-                version cannot use; upgrade dlthub-client.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
-            TransportError: The upload did not complete. A version is written
-                only once the content arrives, but a request that never
-                produced a response cannot say whether it did — read
-                ``latest()`` before retrying.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            InvalidResponse: The runtime returned an upload address that this SDK
+                version cannot use. A newer ``dlthub-client`` can use it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
+            TransportError: The upload did not complete. The runtime writes a
+                version only after the content arrives. Without a response, the
+                SDK cannot tell if it arrived. ``latest()`` shows if the version
+                exists.
         """
         workspace_id = self._ctx.require_workspace()
         return self._ctx.run(
@@ -211,13 +212,13 @@ class Deployments(Collection[M]):
             version: The version to read, counting up from 1.
 
         Returns:
-            The deployment; awaitable in async mode.
+            The deployment. Async mode returns an awaitable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The workspace has no such version.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
 
@@ -242,16 +243,16 @@ class Deployments(Collection[M]):
     def latest(self: Deployments[Async]) -> Awaitable[Deployment[Async]]: ...
 
     def latest(self) -> Deployment[Any] | Awaitable[Deployment[Any]]:
-        """Return the deployment a run would use now.
+        """Return the deployment that a new job run uses.
 
         Returns:
-            The newest version; awaitable in async mode.
+            The newest version. Async mode returns an awaitable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The workspace has none yet.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         return self._ctx.run(
@@ -269,12 +270,12 @@ class Deployments(Collection[M]):
         """Return how many versions the workspace holds.
 
         Returns:
-            The count; awaitable in async mode. Saturates at 10,001.
+            The count, which saturates at 10,001. Async mode returns an awaitable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
         """
         return self._ctx.count(self._listing())
 
@@ -291,20 +292,20 @@ class Deployments(Collection[M]):
     def list(
         self, *, limit: int | None = None, offset: int = 0
     ) -> Iterable[Deployment[Any]] | AsyncIterable[Deployment[Any]]:
-        """Yield the workspace's deployments, paging lazily.
+        """Yield the deployments of the workspace, page by page.
 
         Args:
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of deployments; async-iterable in async mode.
+            An iterable of deployments. Async mode returns an async iterable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
             ValueError: A negative ``limit`` or ``offset``.
         """
         return self._ctx.page(

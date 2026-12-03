@@ -1523,7 +1523,7 @@ def _render_sidecar(
     if dataset_format and governance_artifact_path is None:
         raise ValueError("dataset card requires an exact artifact binding")
     lines.append("type: source")
-    lines.append(f"exomem_id: {memory_refs.new_id()}")
+    lines.append(": ".join(memory_refs.identity_entry(memory_refs.new_id())))
     label = _ARTIFACT_TREE_LABELS.get(tree, "Evidence")
     display_title = f"{label}: {artifact_name}"
     lines.append(f"title: {yaml_scalar(display_title)}")
@@ -1869,6 +1869,25 @@ def extracted_text(content: str) -> str:
     end = _extraction_end(content, start)[0]
     section = _low_confidence_start(content, start, end)
     return content[start : end if section is None else section].strip()
+
+
+def machine_text_span(content: str) -> tuple[int, int]:
+    """The offsets in `content` of the text a model wrote, as a half-open span; `(0, 0)` when none.
+
+    The span runs from `## Extracted text` to the sidecar's machine-owned boundary and keeps the
+    low-confidence section, which is also machine text. The caption and every note behind the
+    boundary stay outside it. When a legacy `## Preserved notes` title follows non-empty text,
+    nothing proves who owns what follows, so the span is the whole content.
+    `content` holds LF line endings, as `parse_frontmatter` of a read page leaves it.
+    """
+    heading = content.find(_EXTRACTED_HEADING)
+    if heading == -1:
+        return 0, 0
+    start = heading + len(_EXTRACTED_HEADING)
+    end, kind = _extraction_end(content, start)
+    if kind == _END_LEGACY_NOTES and content[start:end].strip():
+        return 0, len(content)
+    return start, end
 
 
 def map_extracted_text(content: str, rewrite: Callable[[str], str]) -> str:

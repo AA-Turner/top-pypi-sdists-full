@@ -17,8 +17,8 @@ T = TypeVar("T", bound="CreateAdsSiteGuardResponse201")
 class CreateAdsSiteGuardResponse201:
     """
     Attributes:
-        data (AdsSiteGuard): za-N1 (docs/1006 §91): an uptime monitor guarding an ad account. `state` is `watching`
-            (nothing held) or `holding` (campaigns paused by the guard, listed in `held`).
+        data (AdsSiteGuard): za-N1: an uptime monitor guarding an ad account. `state` is `watching` (nothing held) or
+            `holding` (campaigns paused by the guard, listed in `held`).
     """
 
     data: AdsSiteGuard

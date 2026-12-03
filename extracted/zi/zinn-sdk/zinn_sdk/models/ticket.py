@@ -25,10 +25,8 @@ class Ticket:
     """A support ticket as its owning organization sees it.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         subject (str):
         status (TicketStatus): Where a ticket sits in its lifecycle. `open` = waiting on us; `pending` = waiting on the
             customer; `solved` = we believe it is resolved and a customer reply reopens it; `closed` = terminal until staff
@@ -55,17 +53,16 @@ class Ticket:
         closed_at (datetime.datetime | None | Unset):
         last_message_at (datetime.datetime | None | Unset):
         category (str | Unset): What the ticket is about, as the customer picked it on the form (`zinn_ads` for a report
-            sent from inside Zinn® Ads, docs/1006 §report-an-issue). Empty when none was picked (an e-mail, a staff-opened
-            ticket).
-        kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting an improvement
-            (docs/41, docs/1006). Every ticket that predates the field is a `problem`. `feature_request` (the dashboard's
-            "Request a feature": an integration, a feature, an add-on or a bigger size of something we sell) and
-            `bug_report` (the dashboard's "Report a bug") go to the team with no AI attempt and reach staff as a labelled
-            notice (FEATREQ, owner 2026-11-29).
+            sent from inside Zinn® Ads, §report-an-issue). Empty when none was picked (an e-mail, a staff-opened ticket).
+        kind (TicketKindValue | Unset): Whether the customer is reporting a problem or suggesting an improvement. Every
+            ticket that predates the field is a `problem`. `feature_request` (the dashboard's "Request a feature": an
+            integration, a feature, an add-on or a bigger size of something we sell) and `bug_report` (the dashboard's
+            "Report a bug") go to the team with no AI attempt and reach staff as a labelled notice (FEATREQ, owner
+            2026-11-29).
         context (None | TicketContextType0 | Unset): Where in the product the customer was when they opened the ticket,
-            filled in by the dashboard (Zinn® Ads "Report a problem" / "Suggest an improvement", docs/1006). Free text from
-            the customer's own session, shown to staff as-is; it grants nothing and is never resolved against another
-            tenant's data. Null when the ticket was not opened from a product screen.
+            filled in by the dashboard (Zinn® Ads "Report a problem" / "Suggest an improvement"). Free text from the
+            customer's own session, shown to staff as-is; it grants nothing and is never resolved against another tenant's
+            data. Null when the ticket was not opened from a product screen.
     """
 
     id: UUID

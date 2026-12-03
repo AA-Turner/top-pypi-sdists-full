@@ -7,7 +7,6 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
 from ..types import UNSET, Unset
 
@@ -41,8 +40,8 @@ class WorkspaceResponse:
             when disabled.
         is_playground (bool | Unset): Whether this is the user's auto-created personal playground workspace. A
             playground has a single member and cannot be updated, archived, shared, or given API keys. Default: False.
-        predefined_profiles (WorkspaceResponsePredefinedProfiles | Unset): Built-in profiles by data access:
-            `DATA_WRITE` → `prod` (runs need developer or owner), `DATA_READ` → `access` (viewers may run).
+        predefined_profiles (WorkspaceResponsePredefinedProfiles | Unset): Empty. A job definition declares its data
+            access.
     """
 
     created_at: datetime.datetime
@@ -125,11 +124,11 @@ class WorkspaceResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.workspace_response_predefined_profiles import (
-            WorkspaceResponsePredefinedProfiles,
+            WorkspaceResponsePredefinedProfiles,  # noqa: PLC0415
         )
 
         d = dict(src_dict)
-        created_at = isoparse(d.pop("created_at"))
+        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         dataplane_id = d.pop("dataplane_id")
 
@@ -148,7 +147,7 @@ class WorkspaceResponse:
 
         organization_id = UUID(d.pop("organization_id"))
 
-        updated_at = isoparse(d.pop("updated_at"))
+        updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
         def _parse_archived_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -158,7 +157,7 @@ class WorkspaceResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                archived_at_type_0 = isoparse(data)
+                archived_at_type_0 = datetime.datetime.fromisoformat(data)
 
                 return archived_at_type_0
             except (TypeError, ValueError, AttributeError, KeyError):

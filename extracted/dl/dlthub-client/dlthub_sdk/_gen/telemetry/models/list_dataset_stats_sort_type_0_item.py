@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListDatasetStatsSortType0Item(str, Enum):
+class ListDatasetStatsSortType0Item(StrEnum):
     AVERAGE_DURATION_MS = "average_duration_ms"
     DATASET_NAME = "dataset_name"
     LATEST_PIPELINE_RUN_AT = "latest_pipeline_run_at"

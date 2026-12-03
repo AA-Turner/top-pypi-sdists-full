@@ -24,7 +24,7 @@ T = TypeVar("T", bound="PaymentMethod")
 @_attrs_define
 class PaymentMethod:
     """A stored mandate — the gateway-side consent Zinn® may charge off-session. Only display-safe fields are exposed; the
-    gateway `customer_ref`/`method_token` are engine secrets and are never returned (CLAUDE.md §2.4).
+    gateway `customer_ref`/`method_token` are engine secrets and are never returned.
 
         Attributes:
             id (UUID):

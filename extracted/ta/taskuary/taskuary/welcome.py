@@ -55,12 +55,24 @@ def mail_home(store) -> str:
     return ''
 
 def working(store) -> list:
-    """The tasks a worker has RIGHT NOW - a live session or a headless run - which closing the window stops (terminal.shutdown_sessions)."""
+    """The tasks being worked RIGHT NOW - a turn at work (taskstate.working) or a headless run - which closing the window stops
+    (terminal.shutdown_sessions). A session parked at rest, or held on his card, is no work in flight: "still being worked on" said of it
+    was untrue."""
+    from . import taskstate
+    try: runs = {r.get('TaskId') for r in store.running_runs()}
+    except Exception as e: logger.debug(f'welcome: no runs read - {e}'); runs = set()
+    return [t for t in store.list_tasks(status='in_progress')
+            if DOCK_TAG not in str(t.get('Tags') or '') and (t['TaskId'] in runs or taskstate.working(store, t['TaskId']))]
+
+def live(store) -> list:
+    """The tasks with a LIVE session or a headless run, at work or parked - what Quit stops and what holds the computer awake (awake), as
+    against what is being worked right now (working). Fold B moved working to taskstate and awake with it: a parked agent stopped holding
+    sleep, and an update read a task with one session still working beside a parked one as idle (release-40 CI)."""
     from . import terminal
-    live = {getattr(t, 'task_id', None) for t in list(terminal.SESSIONS.values()) if getattr(t, 'alive', False)}
-    try: live |= {r.get('TaskId') for r in store.running_runs()}
+    on = {getattr(t, 'task_id', None) for t in list(terminal.SESSIONS.values()) if getattr(t, 'alive', False)}
+    try: on |= {r.get('TaskId') for r in store.running_runs()}
     except Exception as e: logger.debug(f'welcome: no runs read - {e}')
-    return [t for t in store.list_tasks(status='in_progress') if t['TaskId'] in live and DOCK_TAG not in str(t.get('Tags') or '')]
+    return [t for t in store.list_tasks(status='in_progress') if t['TaskId'] in on and DOCK_TAG not in str(t.get('Tags') or '')]
 
 def _refs(tasks: list) -> str:
     from .store import task_ref
@@ -307,10 +319,13 @@ def _reading(now: datetime):
     at = _CATCHUP.get('at')
     return None if not at else 'wait' if now - at < timedelta(seconds=CATCHUP_WAIT) else 'late'
 
-def arrive(store, now: datetime = None, actor: str = 'owner', leaving: bool = False) -> dict:
+def arrive(store, now: datetime = None, actor: str = 'owner', leaving: bool = False, keep: bool = False) -> dict:
     """The owner is in front of the desktop chat (it opened, or the window got focus). Once a day - or after GAP_HOURS
     away - the chat opens with the day, as a line with the walk's Next under it; otherwise it only notes they were here.
-    `leaving` (the window lost focus) only notes it. Never while the walk is handed to the phone: that chat is where they are."""
+    `leaving` (the window lost focus) only notes it. Never while the walk is handed to the phone: that chat is where they are.
+    `keep`: the page opened at an address that names a place - that place is where he sat down, so the day's opener is spent unsaid
+    and the table left as it is (a reload on #task=1 after a night away drew "Good morning" over the task he was on, and put it
+    down - the screen walk, 2026-12-02)."""
     from . import concierge, general, remote_assistant
     now = now or datetime.now()
     new_day, back, prev = due(store, now)
@@ -319,6 +334,7 @@ def arrive(store, now: datetime = None, actor: str = 'owner', leaving: bool = Fa
         if leaving: store.set_setting(SEEN_KEY, _stamp(now), 'assistant')
         else: touch(store, now, SEEN_KEY)
         return {'said': ''}
+    if keep: _spend(store, now, prev); return {'said': ''}
     reading = _reading(now)
     tid = general.dock_task(store, actor)[0]['TaskId']
     if reading == 'wait':

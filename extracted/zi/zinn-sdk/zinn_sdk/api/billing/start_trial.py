@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[Error | Trial]:
     """Start a free trial on a plan.
 
-     docs/20. **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial
-    endpoints existed — list templates, edit a template, staff-extend a trial — and no customer-facing
-    one, so all 47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which
-    is the opposite of what the button says.
+     **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial endpoints
+    existed — list templates, edit a template, staff-extend a trial — and no customer-facing one, so all
+    47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
+    opposite of what the button says.
 
     ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
     2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
@@ -124,10 +124,10 @@ def sync(
 ) -> Error | Trial | None:
     """Start a free trial on a plan.
 
-     docs/20. **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial
-    endpoints existed — list templates, edit a template, staff-extend a trial — and no customer-facing
-    one, so all 47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which
-    is the opposite of what the button says.
+     **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial endpoints
+    existed — list templates, edit a template, staff-extend a trial — and no customer-facing one, so all
+    47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
+    opposite of what the button says.
 
     ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
     2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
@@ -165,10 +165,10 @@ async def asyncio_detailed(
 ) -> Response[Error | Trial]:
     """Start a free trial on a plan.
 
-     docs/20. **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial
-    endpoints existed — list templates, edit a template, staff-extend a trial — and no customer-facing
-    one, so all 47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which
-    is the opposite of what the button says.
+     **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial endpoints
+    existed — list templates, edit a template, staff-extend a trial — and no customer-facing one, so all
+    47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
+    opposite of what the button says.
 
     ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
     2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped
@@ -209,10 +209,10 @@ async def asyncio(
 ) -> Error | Trial | None:
     """Start a free trial on a plan.
 
-     docs/20. **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial
-    endpoints existed — list templates, edit a template, staff-extend a trial — and no customer-facing
-    one, so all 47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which
-    is the opposite of what the button says.
+     **The endpoint the "Start trial" buttons had nowhere to point at.** Three admin trial endpoints
+    existed — list templates, edit a template, staff-extend a trial — and no customer-facing one, so all
+    47 CTAs on the public pricing page linked to `?intent=register`: *register first*, which is the
+    opposite of what the button says.
 
     ⛔ `plan_code`, never a product line. Eligibility is a property of the **plan** (owner ruling
     2026-07-29): cloud and VPS live in the same line as plans that do carry a trial, so a line-shaped

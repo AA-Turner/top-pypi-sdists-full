@@ -27,13 +27,11 @@ T = TypeVar("T", bound="PayOrderResponse200")
 class PayOrderResponse200:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         human_ref (str): Human-friendly order reference. Example: ZD-ORD-3F9A1C2B.
-        status (OrderStatus): An order's lifecycle state (docs/31 §4.3).
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        status (OrderStatus): An order's lifecycle state.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         subtotal_minor (int):
         tax_minor (int):
         discount_minor (int):
@@ -53,10 +51,10 @@ class PayOrderResponse200:
             stored on the order. `false` means the balance is never drawn for this order: every payment press charges the
             chosen rail the whole total, so a client must not offer "Pay with balance" for it, nor say the balance covers
             it. Always present on output; orders from before the choice existed read `true`.
-        coverage (None | PaymentCoverage | Unset): What paying this order buys, said BEFORE the customer pays (s1014
-            R40, docs/747 §2a): the subscription period it covers, the periods still owed after it, and whether the services
-            come back. Present only on an UNPAID order that pays for subscription time (a renewal, a prepayment or a pay-
-            everything order); `null` otherwise.
+        coverage (None | PaymentCoverage | Unset): What paying this order buys, said BEFORE the customer pays: the
+            subscription period it covers, the periods still owed after it, and whether the services come back. Present only
+            on an UNPAID order that pays for subscription time (a renewal, a prepayment or a pay-everything order); `null`
+            otherwise.
         payment_failure (None | PaymentFailure | Unset): Present only on an unpaid order (`pending_payment` /
             `payment_failed`) whose latest payment attempt FAILED; `null` otherwise. Says why, so the customer is told
             plainly and offered another card, a retry or another way to pay (row 1108#29).

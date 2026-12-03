@@ -108,7 +108,7 @@ def sync_detailed(
     read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (GetVisibilityMetricHistoryKind):
         since (str | Unset):
@@ -156,7 +156,7 @@ def sync(
     read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (GetVisibilityMetricHistoryKind):
         since (str | Unset):
@@ -199,7 +199,7 @@ async def asyncio_detailed(
     read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (GetVisibilityMetricHistoryKind):
         since (str | Unset):
@@ -245,7 +245,7 @@ async def asyncio(
     read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (GetVisibilityMetricHistoryKind):
         since (str | Unset):

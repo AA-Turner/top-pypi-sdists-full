@@ -20,7 +20,7 @@ import json
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
-from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
+from arthur_client.api_bindings.models.dashboard_type import DashboardType
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,7 +30,7 @@ class DefaultDashboard(BaseModel):
     """ # noqa: E501
     created_at: datetime = Field(description="Time of record creation.")
     updated_at: datetime = Field(description="Time of last record update.")
-    dashboard_type: ModelProblemType = Field(description="Application dashboard type this default applies to. Matches the application's model problem type.")
+    dashboard_type: DashboardType = Field(description="Application dashboard type this default applies to. Matches one of the application's dashboard_types.")
     upsolve_dashboard_id: StrictStr = Field(description="ID of the Upsolve dashboard to open: a global dashboard for an organization default, or the application's editable copy for an application row.")
     model_id: Optional[StrictStr] = None
     source_dashboard_id: Optional[StrictStr] = None

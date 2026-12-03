@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.ai_site_agent_mode import AiSiteAgentMode
+from ..models.ai_site_agent_preference_reason_code import AiSiteAgentPreferenceReasonCode
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="AiSiteAgentPreference")
@@ -28,7 +29,10 @@ class AiSiteAgentPreference:
             afterwards.
         clamped (bool): True when the customer asked for more than the ceiling allows. The screen must say so —
             otherwise their choice looks as though it did not register.
-        reason (str | Unset): Why the ceiling is where it is, in words a customer reads.
+        reason (str | Unset): Why the ceiling is where it is, as English prose. A fallback for API callers; a localized
+            screen renders `reason_code` instead.
+        reason_code (AiSiteAgentPreferenceReasonCode | Unset): The same why as a stable code the client translates into
+            the customer's language. Never English prose.
     """
 
     action: str
@@ -37,6 +41,7 @@ class AiSiteAgentPreference:
     ceiling: AiSiteAgentMode
     clamped: bool
     reason: str | Unset = UNSET
+    reason_code: AiSiteAgentPreferenceReasonCode | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +57,10 @@ class AiSiteAgentPreference:
 
         reason = self.reason
 
+        reason_code: str | Unset = UNSET
+        if not isinstance(self.reason_code, Unset):
+            reason_code = self.reason_code.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -65,6 +74,8 @@ class AiSiteAgentPreference:
         )
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if reason_code is not UNSET:
+            field_dict["reason_code"] = reason_code
 
         return field_dict
 
@@ -83,6 +94,13 @@ class AiSiteAgentPreference:
 
         reason = d.pop("reason", UNSET)
 
+        _reason_code = d.pop("reason_code", UNSET)
+        reason_code: AiSiteAgentPreferenceReasonCode | Unset
+        if isinstance(_reason_code, Unset):
+            reason_code = UNSET
+        else:
+            reason_code = AiSiteAgentPreferenceReasonCode(_reason_code)
+
         ai_site_agent_preference = cls(
             action=action,
             requested=requested,
@@ -90,6 +108,7 @@ class AiSiteAgentPreference:
             ceiling=ceiling,
             clamped=clamped,
             reason=reason,
+            reason_code=reason_code,
         )
 
         ai_site_agent_preference.additional_properties = d

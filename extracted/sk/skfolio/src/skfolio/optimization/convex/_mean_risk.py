@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import warnings
+from functools import partial
 from typing import Any
 
 import cvxpy as cp
@@ -25,19 +26,23 @@ from skfolio.measures import RiskMeasure
 from skfolio.optimization.convex._base import (
     ConvexOptimization,
     ObjectiveFunction,
-    _gmd_reported_risk,
+    _get_n_optimizations,
 )
 from skfolio.prior import BasePrior, EmpiricalPrior, ReturnDistribution
 from skfolio.typing import ArrayLike, FloatArray
-from skfolio.uncertainty_set import BaseCovarianceUncertaintySet, BaseMuUncertaintySet
+from skfolio.uncertainty_set import (
+    BaseCovarianceUncertaintySet,
+    BaseMuUncertaintySet,
+    CompactCovarianceUncertaintySet,
+)
 from skfolio.utils.tools import (
     _call_estimator,
     _filter_supported_params,
-    args_names,
     check_estimator,
 )
 
 _NON_ANNUALIZED_RISK_MEASURES = [rm for rm in RiskMeasure if not rm.is_annualized]
+_SQUARED_RISK_MEASURES = (RiskMeasure.VARIANCE, RiskMeasure.SEMI_VARIANCE)
 _FITTED_ATTR = "weights_"
 
 
@@ -110,6 +115,10 @@ class MeanRisk(ConvexOptimization):
 
     Cost, regularization, uncertainty set, and additional constraints can also be added
     to the optimization problem (see the parameters description).
+
+    Risk limits must be finite, non-negative real numbers. A scalar applies to every
+    optimization. Arrays of risk limits and minimum returns must have one value per
+    optimization.
 
     The expected asset returns, covariance matrix and returns are estimated from the
     :ref:`prior estimator <prior>`.
@@ -498,10 +507,12 @@ class MeanRisk(ConvexOptimization):
         Upper bound constraint on the First Lower Partial Moment.
 
     max_variance : float | array-like of shape (n_optimization), optional
-        Upper bound constraint on the Variance.
+        Upper bound constraint on the Variance. With covariance uncertainty, the limit
+        applies to worst-case variance.
 
     max_standard_deviation : float | array-like of shape (n_optimization), optional
-        Upper bound constraint on the Standard deviation.
+        Upper bound constraint on the Standard deviation. This limit uses the fitted
+        covariance even when a covariance uncertainty set is configured.
 
     max_semi_variance : float | array-like of shape (n_optimization), optional
         Upper bound constraint on the Semi-Variance (Second Lower Partial Moment or
@@ -549,6 +560,7 @@ class MeanRisk(ConvexOptimization):
             * Semi-Variance
             * Semi-Deviation
 
+        It is also used as the target return for Mean Absolute Deviation.
         The default (`None`) is to use the mean.
 
     cvar_beta : float, default=0.95
@@ -683,8 +695,11 @@ class MeanRisk(ConvexOptimization):
     weights_ : ndarray of shape (n_assets,) or (n_optimizations, n_assets)
         Weights of the assets.
 
-    problem_values_ :  dict[str, float] | list[dict[str, float]] of size n_optimizations
-        Expression values retrieved from the CVXPY problem.
+    problem_values_ : dict[str, float] | list[dict[str, float]] of size n_optimizations
+        Expression values reported after solving the CVXPY problem. For scenario-based
+        risk measures, `"risk"` is evaluated on the solved weights; for variance and
+        standard deviation, it reports the solver expression, which can be an upper
+        bound when risk is not minimized.
 
     prior_estimator_ : BasePrior
         Fitted `prior_estimator`.
@@ -840,7 +855,7 @@ class MeanRisk(ConvexOptimization):
         max_edar: skt.Target | None = None,
         max_ulcer_index: skt.Target | None = None,
         max_gini_mean_difference: skt.Target | None = None,
-        min_acceptable_return: skt.Target | None = None,
+        min_acceptable_return: float | None = None,
         cvar_beta: float = 0.95,
         evar_beta: float = 0.95,
         cdar_beta: float = 0.95,
@@ -1052,6 +1067,8 @@ class MeanRisk(ConvexOptimization):
         routed_params = skm.process_routing(self, method, **fit_params)
 
         first_call = not hasattr(self, _FITTED_ATTR)
+        # We validate risk limits and array lengths before updating the prior.
+        risk_limits = self._get_risk_limits()
 
         # `X` is unchanged and only `feature_names_in_` is performed
         _ = skv.validate_data(
@@ -1132,10 +1149,7 @@ class MeanRisk(ConvexOptimization):
         # Expected returns
         expected_return = (
             self._cvx_expected_return(return_distribution=return_distribution, w=w)
-            - self._cvx_transaction_cost(
-                return_distribution=return_distribution, w=w, factor=factor
-            )
-            - self._cvx_management_fee(return_distribution=return_distribution, w=w)
+            - self._cvx_costs_and_fees(w, factor)
             - mu_uncertainty_set
         )
 
@@ -1166,7 +1180,7 @@ class MeanRisk(ConvexOptimization):
 
         # Turnover
         if self.max_turnover is not None:
-            turnover = self._turnover(n_assets=n_assets, w=w, factor=factor)
+            turnover = self._turnover(w, factor)
             constraints += [
                 turnover * self._scale_constraints
                 <= self.max_turnover * factor * self._scale_constraints
@@ -1209,12 +1223,12 @@ class MeanRisk(ConvexOptimization):
         # risk and risk constraints
         risk, risk_constraints, risk_parameters_values, reported_risk = (
             self._build_risk(
+                risk_limits=risk_limits,
                 X=X,
                 y=y,
                 method=method,
                 routed_params=routed_params,
                 return_distribution=return_distribution,
-                n_assets=n_assets,
                 w=w,
                 factor=factor,
             )
@@ -1353,14 +1367,74 @@ class MeanRisk(ConvexOptimization):
         parameter = cp.Parameter(nonneg=False)
         return [expected_return >= parameter * factor], (parameter, targets)
 
+    def _get_risk_limits(self) -> dict[RiskMeasure, FloatArray]:
+        """Return the risk limits set by the user.
+
+        Returns
+        -------
+        limits : dict[RiskMeasure, ndarray]
+            A scalar limit or an array of limits for each requested measure.
+
+        Raises
+        ------
+        ValueError
+            If a risk limit is not a finite, non-negative real number or a nonempty
+            one-dimensional array of such numbers, or if arrays of risk limits and
+            minimum returns have different lengths.
+        """
+        limits = {}
+        for measure in _NON_ANNUALIZED_RISK_MEASURES:
+            name = f"max_{measure.value}"
+            limit = getattr(self, name)
+            if limit is None:
+                continue
+
+            message = f"`{name}` must contain finite, non-negative real values."
+
+            try:
+                values = skv.check_array(
+                    limit,
+                    dtype=float,
+                    ensure_2d=False,
+                    ensure_min_samples=0,
+                    ensure_all_finite=False,
+                )
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(message) from error
+
+            if values.size == 0:
+                raise ValueError(
+                    "Parameter arrays must be nonempty and have the same length. "
+                    f"`{name}` is empty."
+                )
+
+            if values.ndim > 1:
+                raise ValueError(f"`{name}` must be a scalar or a 1D array.")
+
+            # Solver limits must be finite even when sklearn is configured
+            # to assume that input data are finite.
+            if not np.all(np.isfinite(values)) or np.any(values < 0):
+                raise ValueError(message)
+
+            limits[measure] = values
+
+        parameter_values = list(limits.values())
+
+        if self.min_return is not None:
+            parameter_values.append(np.asarray(self.min_return))
+
+        _get_n_optimizations(parameter_values)
+
+        return limits
+
     def _build_risk(
         self,
+        risk_limits: dict[RiskMeasure, FloatArray],
         X: ArrayLike,
         y: ArrayLike | None,
         method: str,
         routed_params: sku.Bunch,
         return_distribution: ReturnDistribution,
-        n_assets: int,
         w: cp.Variable,
         factor: skt.Factor,
     ) -> tuple[
@@ -1376,6 +1450,9 @@ class MeanRisk(ConvexOptimization):
 
         Parameters
         ----------
+        risk_limits : dict[RiskMeasure, ndarray]
+            Limits on the final portfolio. An array gives one limit per optimization.
+
         X : array-like of shape (n_observations, n_features)
             Asset returns passed to the covariance uncertainty estimator.
 
@@ -1391,9 +1468,6 @@ class MeanRisk(ConvexOptimization):
         return_distribution : ReturnDistribution
             Fitted return distribution for the investable assets.
 
-        n_assets : int
-            Number of investable assets represented by `w`.
-
         w : cvxpy Variable of shape (n_assets,)
             Portfolio weights in optimization units, before division by `factor`.
 
@@ -1407,9 +1481,9 @@ class MeanRisk(ConvexOptimization):
             Selected risk expression in optimization units. None if no supported
             risk measure is selected.
         constraints : list[cvxpy Constraint]
-            Constraints for the selected risk and all configured risk limits.
+            Constraints for the selected risk and all requested risk limits.
         parameters_values : list[tuple[cvxpy Parameter, float | ndarray]]
-            Parameters paired with the scalar or array values of each risk limit.
+            Each solver parameter and its scalar or array of values.
         reported_risk : cvxpy Expression or None
             Selected risk in reporting units, normalized by `factor` and adjusted
             for target weights when configured. None if `risk` is None.
@@ -1418,110 +1492,117 @@ class MeanRisk(ConvexOptimization):
         reported_risk = None
         constraints = []
         parameters_values = []
-        for r_m in _NON_ANNUALIZED_RISK_MEASURES:
-            risk_limit = getattr(self, f"max_{r_m.value}")
 
-            if self.risk_measure == r_m or risk_limit is not None:
-                if (
-                    r_m == RiskMeasure.VARIANCE
-                    and self.covariance_uncertainty_set_estimator_ is not None
-                ):
-                    risk_func = self._worst_case_variance_risk
-                else:
-                    risk_func = getattr(self, f"_{r_m.value}_risk")
+        is_ratio = self.objective_function == ObjectiveFunction.MAXIMIZE_RATIO
 
-                args: dict[str, Any] = {}
-                for arg_name in args_names(risk_func):
-                    if arg_name == "return_distribution":
-                        args[arg_name] = return_distribution
-                    elif arg_name == "w":
-                        if self.target_weights is None:
-                            args[arg_name] = w
-                        else:
-                            target_weights = self._clean_input(
-                                self.target_weights,
-                                n_assets=n_assets,
-                                fill_value=0,
-                                name="target_weights",
-                            )
-                            # Scale the target too. Final weights are w / factor.
-                            args[arg_name] = w - target_weights * factor
-                    elif arg_name == "factor":
-                        args[arg_name] = factor
-                    elif arg_name == "covariance_uncertainty_set":
-                        _call_estimator(
-                            self.covariance_uncertainty_set_estimator_,
-                            method,
-                            X,
-                            y,
-                            routed_params=routed_params.covariance_uncertainty_set_estimator,
-                            extra_params=_filter_supported_params(
-                                self.covariance_uncertainty_set_estimator_,
-                                method,
-                                return_distribution=return_distribution,
-                            ),
-                        )
-                        args[arg_name] = (
-                            self.covariance_uncertainty_set_estimator_.uncertainty_set_
-                        )
-                    else:
-                        args[arg_name] = getattr(self, arg_name)
+        for measure in _NON_ANNUALIZED_RISK_MEASURES:
+            risk_limit = risk_limits.get(measure)
 
-                # Lifted worst-case variance is 1-homogeneous in (w, factor), matching
-                # risk <= limit * factor. The ratio objective needs 2-homogeneity in w,
-                # so use factor=1 for the objective only.
-                objective_args: dict[str, Any] = args
-                if (
-                    self.objective_function == ObjectiveFunction.MAXIMIZE_RATIO
-                    and risk_func == self._worst_case_variance_risk
-                ):
-                    objective_args = {**args, "factor": cp.Constant(1)}
+            if self.risk_measure != measure and risk_limit is None:
+                continue
 
-                limit_func = risk_func
-                if risk_limit is not None:
-                    risk_limit = np.asarray(risk_limit, dtype=float)
+            uncertainty_set = None
+            if (
+                measure == RiskMeasure.VARIANCE
+                and self.covariance_uncertainty_set_estimator_ is not None
+            ):
+                _call_estimator(
+                    self.covariance_uncertainty_set_estimator_,
+                    method,
+                    X,
+                    y,
+                    routed_params=routed_params.covariance_uncertainty_set_estimator,
+                    extra_params=_filter_supported_params(
+                        self.covariance_uncertainty_set_estimator_,
+                        method,
+                        return_distribution=return_distribution,
+                    ),
+                )
+                uncertainty_set = (
+                    self.covariance_uncertainty_set_estimator_.uncertainty_set_
+                )
+
+            if uncertainty_set is None:
+                risk_func = getattr(self, f"_{measure.value}_risk")
+            else:
+                risk_func = partial(
+                    self._worst_case_variance_risk,
+                    covariance_uncertainty_set=uncertainty_set,
+                )
+            is_squared_risk = measure in _SQUARED_RISK_MEASURES
+            compact_uncertainty_set = (
+                uncertainty_set
+                if isinstance(uncertainty_set, CompactCovarianceUncertaintySet)
+                else None
+            )
+            is_lifted_ratio = (
+                is_ratio
+                and uncertainty_set is not None
+                and compact_uncertainty_set is None
+            )
+            objective_risk = None
+            if risk_limit is not None:
+                if is_ratio and is_squared_risk and not is_lifted_ratio:
                     # In ratio optimization, variance and semi-variance scale
                     # quadratically with the weights. Expressing their limits through
                     # standard deviation and semi-deviation makes both sides scale
                     # linearly.
-                    if (
-                        self.objective_function == ObjectiveFunction.MAXIMIZE_RATIO
-                        and risk_func in (self._variance_risk, self._semi_variance_risk)
-                    ):
-                        limit_func = (
-                            self._standard_deviation_risk
-                            if risk_func == self._variance_risk
-                            else self._semi_deviation_risk
+                    risk_limit = np.sqrt(risk_limit)
+                    if measure == RiskMeasure.VARIANCE:
+                        limit_risk, risk_constraints = self._standard_deviation_risk(
+                            return_distribution,
+                            w,
+                            factor,
+                            covariance_uncertainty_set=compact_uncertainty_set,
                         )
-                        risk_limit = np.sqrt(risk_limit)
-                    risk_i, constraints_i = limit_func(**args)
-                    constraints += constraints_i
-                    parameter = cp.Parameter(nonneg=True)
-                    constraints += [
-                        risk_i * self._scale_constraints
-                        <= parameter * factor * self._scale_constraints
-                    ]
-                    parameters_values.append((parameter, risk_limit))
-
-                if self.risk_measure == r_m:
-                    if (
-                        risk_limit is not None
-                        and objective_args is args
-                        and limit_func == risk_func
-                    ):
-                        risk = risk_i
+                        if self.risk_measure == measure:
+                            # The cap and objective share the same standard deviation.
+                            objective_risk = cp.square(limit_risk)
                     else:
-                        risk, constraints_i = risk_func(**objective_args)
-                        constraints += constraints_i
-                    if r_m == RiskMeasure.GINI_MEAN_DIFFERENCE:
-                        reported_risk = _gmd_reported_risk(
-                            return_distribution.returns, args["w"] / factor
+                        limit_risk, risk_constraints = self._semi_deviation_risk(
+                            return_distribution, w, factor
                         )
-                    elif r_m in [RiskMeasure.VARIANCE, RiskMeasure.SEMI_VARIANCE]:
-                        reported_risk = risk / factor / factor
-                    else:
-                        reported_risk = risk / factor
+                else:
+                    limit_risk, risk_constraints = risk_func(
+                        return_distribution, w, factor
+                    )
+                    # Lifted worst-case variance is 1-homogeneous in (w, factor),
+                    # matching risk <= limit * factor, so it cannot be reused as
+                    # the 2-homogeneous ratio objective.
+                    if not is_lifted_ratio:
+                        objective_risk = limit_risk
 
+                constraints += risk_constraints
+                parameter = cp.Parameter(nonneg=True)
+                constraints += [
+                    limit_risk * self._scale_constraints
+                    <= parameter * factor * self._scale_constraints
+                ]
+                parameters_values.append((parameter, risk_limit))
+
+            if self.risk_measure == measure:
+                if objective_risk is None:
+                    if is_lifted_ratio:
+                        # The ratio objective needs 2-homogeneity in w, so we use
+                        # lifted_factor=1 while keeping factor for active weights.
+                        objective_risk, risk_constraints = risk_func(
+                            return_distribution,
+                            w,
+                            factor,
+                            lifted_factor=cp.Constant(1),
+                        )
+                    else:
+                        objective_risk, risk_constraints = risk_func(
+                            return_distribution, w, factor
+                        )
+                    constraints += risk_constraints
+                risk = objective_risk
+                reported_risk = self._reported_risk_expression(
+                    risk, return_distribution, w, factor
+                )
+
+        # Drawdown measures share constraint objects. We add each one only once.
+        constraints = list(dict.fromkeys(constraints))
         return risk, constraints, parameters_values, reported_risk
 
     def _build_objective(
@@ -1618,10 +1699,9 @@ class MeanRisk(ConvexOptimization):
 
         return objective, constraints
 
-    def _validate_params(self, method: str) -> None:
+    def _validate_params(self, method: str = "fit") -> None:
         """Validate the input parameters."""
-        if not isinstance(self.risk_measure, RiskMeasure):
-            raise TypeError("risk_measure must be of type `RiskMeasure`")
+        super()._validate_params()
         if not isinstance(self.objective_function, ObjectiveFunction):
             raise TypeError("objective_function must be of type `ObjectiveFunction`")
         if self.covariance_uncertainty_set_estimator is not None:

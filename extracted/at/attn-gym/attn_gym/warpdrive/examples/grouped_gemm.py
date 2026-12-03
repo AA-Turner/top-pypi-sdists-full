@@ -10,9 +10,12 @@ B uses the group coordinate of an ``(N, K, G)`` view. No device-side descriptor 
 is needed. Roles and channels follow ``persistent_gemm.py``.
 
 TMA clips at tensor edges, not group boundaries. Output uses a ragged TMA view of shape
-``(2^30, N, 2^31 - 1)``: the first mode supplies the clipping edge, and the third has stride N
-to select the real row. A tile with ``rows`` valid rows ending at ``end`` starts at
-``(2^30 - rows, n, end)``. Stores past the group's end fall outside the view and are dropped.
+``(EDGE_ROWS, N, 2^31 - 1)``, its base ``EDGE_ROWS`` (one MMA tile) rows before C: the first
+mode supplies the clipping edge, and the third has stride N to select the real row. A tile with
+``rows`` valid rows ending at ``end`` starts at ``(EDGE_ROWS - rows, n, end)``. Stores past the
+group's end fall outside the view and are dropped. The base stays within one tile of C: a base
+``2^30`` rows early faulted on stores whenever another context's exception preempted the kernel
+(see ``attn_gym/linear/_delta_rule/warpdrive/ragged.py``).
 Ragged A loads can read the next group's rows, but only into accumulator rows never stored.
 """
 
@@ -53,6 +56,7 @@ from attn_gym.warpdrive import (
     WorkMap,
     WorkStream,
     role,
+    unchecked,
 )
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.compat import LayoutEnum
@@ -62,15 +66,13 @@ from attn_gym.warpdrive.examples.persistent_gemm import (
     EPI_TILE_NS,
     MAX_C_STAGES,
     TILE_K,
-    _frozen_roles,
 )
 from attn_gym.warpdrive.examples.tma_tiles import tma_partition_tiles
 
-RAGGED_ROWS = 2**30  # the row extent of the ragged output view; TMA clips there
-RAGGED_SELECT = 2**31 - 1  # extent of its row-selecting third mode
+RAGGED_SELECT = 2**31 - 1  # extent of the ragged output view's row-selecting third mode
 INT32_MAX = 2**31 - 1
-LOOKAHEAD = 8  # groups a decode tests at once past its last group
 MAX_TILE_M = 2 * CTA_TILE_M  # a CTA pair's MMA tile
+EDGE_ROWS = MAX_TILE_M  # the ragged output view's row extent; TMA clips there
 
 
 class Window(NamedTuple):
@@ -87,8 +89,8 @@ class Window(NamedTuple):
 def _seek(window: Window, mt: Int32, offsets: cute.Tensor, total_m: Int32, tile_m: int):
     """Find the group owning m-tile ``mt``, reusing ``window`` without loads if it owns it.
 
-    Walk forward from ``window``, or restart at group 0 for a backward index. Each round
-    loads ``LOOKAHEAD`` independent offsets and sums ``ceil(size_g / tile_m)`` tile counts.
+    Walk forward from ``window``, or restart at group 0 for a backward index. Each warp
+    loads 32 group ends in parallel and prefix-sums their ``ceil(size_g / tile_m)`` tile counts.
     Past the last group, return an empty window covering the rest of the index space.
 
     Clamp each group end to ``[previous_end, total_m]``. Invalid offsets give wrong routing,
@@ -101,23 +103,42 @@ def _seek(window: Window, mt: Int32, offsets: cute.Tensor, total_m: Int32, tile_
         g = cutlass.select_(back, Int32(0), window.group + 1)
         tile = cutlass.select_(back, Int32(0), window.tile_hi)
         row = cutlass.select_(back, Int32(0), window.row_hi)
+        lane = cute.arch.lane_idx()
         found = cutlass.Boolean(False)
         while ~found & (g < G):
-            for j in cutlass.range_constexpr(LOOKAHEAD):
-                end = cutlass.min(cutlass.max(offsets[cutlass.min(g + j, G - 1)], row), total_m)
-                next_tile = tile + (end - row + tile_m - 1) // tile_m
-                owns = (g + j < G) & (tile <= mt) & (mt < next_tile)
-                window = Window(
-                    *(
-                        cutlass.select_(owns, new, old)
-                        for new, old in zip(
-                            (g + j, tile, next_tile, row, end), window, strict=True
-                        )
-                    )
-                )
-                found = found | owns
-                tile, row = next_tile, end
-            g = g + LOOKAHEAD
+            end = cutlass.min(cutlass.max(offsets[cutlass.min(g + lane, G - 1)], row), total_m)
+            prev = cute.arch.shuffle_sync_up(end, offset=1, mask_and_clamp=0)
+            start = cutlass.select_(lane == 0, row, prev)
+            if cute.arch.vote_any_sync(end < start):
+                # For malformed offsets the serial walk clips to the running max, not just
+                # the previous lane. On valid offsets the neighboring ends already suffice.
+                for step in cutlass.range_constexpr(5):
+                    other = cute.arch.shuffle_sync_up(end, offset=1 << step, mask_and_clamp=0)
+                    end = cutlass.max(end, other)
+                prev = cute.arch.shuffle_sync_up(end, offset=1, mask_and_clamp=0)
+                start = cutlass.select_(lane == 0, row, prev)
+            count = (end - start + tile_m - 1) // tile_m
+            inclusive = count
+            for step in cutlass.range_constexpr(5):
+                delta = cute.arch.shuffle_sync_up(inclusive, offset=1 << step, mask_and_clamp=0)
+                inclusive += cutlass.select_(lane >= (1 << step), delta, Int32(0))
+            # Tile ends are nondecreasing: the first end > mt owns it, skipping empty groups.
+            hi = tile + inclusive
+            first = Int32(cute.arch.popc(cute.arch.vote_ballot_sync(hi <= mt)))
+            found = first < 32
+            # On a miss, continue from the last lane's row and tile prefix. Duplicate
+            # offsets in the tail contribute zero tiles, so no padding lane can own mt.
+            src = cutlass.min(first, 31)
+            tile = cute.arch.shuffle_sync(hi, src)
+            row = cute.arch.shuffle_sync(end, src)
+            window = Window(
+                g + src,
+                cute.arch.shuffle_sync(hi - count, src),
+                tile,
+                cute.arch.shuffle_sync(start, src),
+                row,
+            )
+            g += 32
         if ~found:
             window = Window(G - 1, tile, Int32(INT32_MAX), row, row)
     return window
@@ -129,14 +150,14 @@ class GroupedTiles(WorkMap):
 
     The space is ``(offsets, total_m, n_tiles)`` with G >= 1. Group m-tiles are numbered
     back to back, with n fastest so consecutive items reuse A rows. The host cannot read
-    ``sum(ceil(size_g / tile_m))``, so it uses the upper bound ``ceil(total_m / tile_m) + G``
-    and drops indices past the last real tile. Keeping padding at the end avoids holes
-    that would unbalance static persistence.
+    ``sum(ceil(size_g / tile_m))``, so it reserves the most tiles possible for ``G`` groups
+    and ``total_m`` rows. Padding comes after the last real tile, avoiding holes that would
+    unbalance static persistence.
 
-    Decode state is the last group's ``Window`` (5 Int32 per decoding warp), including
-    the prefix sum of group tile counts. Increasing indices resume that walk; backward
-    indices restart at group 0. A fresh or restarted decode takes up to
-    ``ceil(G / LOOKAHEAD)`` rounds of offset loads.
+    All lanes of a warp decode the same index together. Their state is the last group's
+    ``Window`` (5 Int32), including the prefix sum of group tile counts. Increasing indices
+    resume the walk; backward indices restart at group 0. A fresh or restarted decode takes
+    up to ``ceil(G / 32)`` rounds of offset loads.
     """
 
     tile_m: int = CTA_TILE_M
@@ -149,7 +170,9 @@ class GroupedTiles(WorkMap):
 
     def count64(self, space):
         offsets, total_m, n_tiles = space
-        m_tiles = (Int64(total_m) + self.tile_m - 1) // self.tile_m + offsets.shape[0]
+        # The first tile in each nonempty group needs one row, each extra tile needs tile_m.
+        active = cutlass.min(Int64(total_m), Int64(offsets.shape[0]))
+        m_tiles = active + (Int64(total_m) - active) // self.tile_m
         return m_tiles * Int64(n_tiles)
 
     def start(self, space):
@@ -189,7 +212,7 @@ class GroupedGemmParams:
     acc_layout: cute.Layout  # all accumulator stages
     epi_tile: cute.Tile
     tma_c: cute.CopyAtom
-    mC_tma: cute.Tensor  # ragged TMA coordinate tensor of the output (RAGGED_ROWS, N, SELECT)
+    mC_tma: cute.Tensor  # ragged TMA coordinate tensor of the output (EDGE_ROWS, N, SELECT)
     mC: cute.Tensor  # the output itself (total_M, N), for the fragment layouts
     sC: cute.Tensor  # epilogue staging buffers
 
@@ -246,7 +269,8 @@ class GroupedGemm(WarpSpecialized):
         b = self.smem_plan.buffer("B", self.dtype, align=1024)
         self.smem_plan.buffer("C", self.dtype, align=128)
         self.ab = Ring(ab_stages, Tma(stage_bytes), Umma, buffer={"A": a, "B": b})
-        self.acc = Ring(acc_stages, Umma, Threads)
+        # The epilogue's loads complete before the MMA role overwrites the stage for the next tile.
+        self.acc = Ring(acc_stages, Umma, Threads, release_fence="tmem_load")
         # The 4 epilogue warps meet before warp 0 stores a staged subtile and before any warp
         # rewrites it.
         self.epi_sync = NamedBarrier(threads=128)
@@ -373,10 +397,10 @@ class GroupedGemm(WarpSpecialized):
             # This CTA's rows of the MMA tile; a pair's peer may hold none of a ragged tile.
             rows = cutlass.max(cutlass.min(rows - CTA_TILE_M * rank, CTA_TILE_M), 0)
             end = row0 + CTA_TILE_M * rank + rows
-            # The ragged view's rows [RAGGED_ROWS - rows, RAGGED_ROWS) alias C's rows
+            # The ragged view's rows [EDGE_ROWS - rows, EDGE_ROWS) alias C's rows
             # [end - rows, end); the MMA-tile partition below adds this CTA's row offset.
             mC_item = cute.domain_offset(
-                (RAGGED_ROWS - rows - CTA_TILE_M * rank, 0), params.mC_tma[None, None, end]
+                (EDGE_ROWS - rows - CTA_TILE_M * rank, 0), params.mC_tma[None, None, end]
             )
             gC_tma = cute.flat_divide(
                 transform_partitioned_tensor_layout(
@@ -493,13 +517,15 @@ class GroupedGemm(WarpSpecialized):
         c_layout = sm100_utils.make_smem_layout_epi(
             self.dtype, self.c_layout, self.epi_tile, self.c_stages
         )
-        # The ragged output view (see the module docstring); its base lies RAGGED_ROWS rows
-        # before C, which a store-only descriptor tolerates.
+        # The ragged output view (see the module docstring); its base lies EDGE_ROWS rows
+        # before C.
         row_stride = c.stride[0]
+        with unchecked("bounds", reason="the ragged view's base is EDGE_ROWS rows before C"):
+            base = cute.domain_offset((-EDGE_ROWS, 0), c).iterator
         c_ragged = cute.make_tensor(
-            cute.domain_offset((-RAGGED_ROWS, 0), c).iterator,
+            base,
             cute.make_layout(
-                (RAGGED_ROWS, c.shape[1], RAGGED_SELECT), stride=(row_stride, 1, row_stride)
+                (EDGE_ROWS, c.shape[1], RAGGED_SELECT), stride=(row_stride, 1, row_stride)
             ),
         )
         tma_c, mC_tma = cpasync.make_tiled_tma_atom(
@@ -595,9 +621,6 @@ def check_grouped_gemm_args(
     return out
 
 
-_OPS: dict = {}
-
-
 def grouped_gemm(
     a: torch.Tensor,
     b: torch.Tensor,
@@ -624,12 +647,8 @@ def grouped_gemm(
     if a.shape[1] == 0:  # no K tiles: the MMA would publish an unwritten accumulator
         covered = torch.arange(out.shape[0], device=out.device) < offsets[-1:]
         return out.masked_fill_(covered[:, None], 0)
-    frozen = {k: _frozen_roles(v) if k == "roles" else v for k, v in config.items()}
-    key = (schedule, cluster, *sorted(frozen.items()))
-    op = _OPS.get(key)
-    if op is None:
-        op = _OPS[key] = GroupedGemm(schedule=schedule, cluster=cluster, **config)
-    fn = compile_grouped_gemm.by_static_key(key, lambda: compile_grouped_gemm(op))
+    op = GroupedGemm.get_or_build(schedule=schedule, cluster=cluster, **config)
+    fn = compile_grouped_gemm(op)
     workspace, sms = op.work.launch_args(a.device)
     fn(a, b, out, offsets, workspace, max_ctas or sms)
     return out

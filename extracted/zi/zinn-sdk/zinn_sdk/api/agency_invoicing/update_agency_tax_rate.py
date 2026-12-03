@@ -108,10 +108,10 @@ def sync_detailed(
     April without rewriting last month. Requires `agency.invoicing.manage`.
 
     Args:
-        rate_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rate_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyTaxRateWrite):
 
     Raises:
@@ -149,10 +149,10 @@ def sync(
     April without rewriting last month. Requires `agency.invoicing.manage`.
 
     Args:
-        rate_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rate_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyTaxRateWrite):
 
     Raises:
@@ -185,10 +185,10 @@ async def asyncio_detailed(
     April without rewriting last month. Requires `agency.invoicing.manage`.
 
     Args:
-        rate_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rate_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyTaxRateWrite):
 
     Raises:
@@ -224,10 +224,10 @@ async def asyncio(
     April without rewriting last month. Requires `agency.invoicing.manage`.
 
     Args:
-        rate_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        rate_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyTaxRateWrite):
 
     Raises:

@@ -67,8 +67,7 @@ def sync_detailed(
 
     Anonymous. A vertical is staff-authored platform configuration with no tenant scope — the same
     fields already returned in every search response's `marketplace` block. Archived verticals are
-    omitted here while their URLs keep resolving (`docs/78` §4.5): hidden from the hub, never a broken
-    link.
+    omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
     source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
@@ -109,8 +108,7 @@ def sync(
 
     Anonymous. A vertical is staff-authored platform configuration with no tenant scope — the same
     fields already returned in every search response's `marketplace` block. Archived verticals are
-    omitted here while their URLs keep resolving (`docs/78` §4.5): hidden from the hub, never a broken
-    link.
+    omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
     source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
@@ -146,8 +144,7 @@ async def asyncio_detailed(
 
     Anonymous. A vertical is staff-authored platform configuration with no tenant scope — the same
     fields already returned in every search response's `marketplace` block. Archived verticals are
-    omitted here while their URLs keep resolving (`docs/78` §4.5): hidden from the hub, never a broken
-    link.
+    omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
     source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed
@@ -186,8 +183,7 @@ async def asyncio(
 
     Anonymous. A vertical is staff-authored platform configuration with no tenant scope — the same
     fields already returned in every search response's `marketplace` block. Archived verticals are
-    omitted here while their URLs keep resolving (`docs/78` §4.5): hidden from the hub, never a broken
-    link.
+    omitted here while their URLs keep resolving: hidden from the hub, never a broken link.
 
     `locale` returns each vertical's name and tagline in that language (per field, falling back to the
     source text), as `/v1/marketplace/overview` does — s1014 L32: the app's browse screen showed

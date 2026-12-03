@@ -107,7 +107,7 @@ def sync_detailed(
     output. Read from the server on request, never cached.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
         limit (int | Unset):  Default: 20.
@@ -148,7 +148,7 @@ def sync(
     output. Read from the server on request, never cached.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
         limit (int | Unset):  Default: 20.
@@ -184,7 +184,7 @@ async def asyncio_detailed(
     output. Read from the server on request, never cached.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
         limit (int | Unset):  Default: 20.
@@ -223,7 +223,7 @@ async def asyncio(
     output. Read from the server on request, never cached.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
         limit (int | Unset):  Default: 20.

@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class PrincipalKind(str, Enum):
+class PrincipalKind(StrEnum):
     HUMAN = "human"
     MANAGED = "managed"
     SERVICE_ACCOUNT = "service_account"

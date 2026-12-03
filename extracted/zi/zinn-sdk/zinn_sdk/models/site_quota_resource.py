@@ -26,10 +26,9 @@ class SiteQuotaResource:
 
                 ⛔ This was an unconstrained `type: string` until 2026-08-20, and the dashboard interpolated it verbatim into
                 four translated strings. On an Arabic RTL screen a signed-in customer read the Arabic for "Add 50,000" followed
-                by the English word `files` — an English word inside a translated sentence (#3379, §2.19). The enum exists so
-                the frontend can pin its label set to the spec: adding a unit here turns
-                `dashboard/src/i18n/computedKeys.test.ts` red, which is the pairing that stops a hand-kept map drifting back
-                into raw output.
+                by the English word `files` — an English word inside a translated sentence. The enum exists so the frontend can
+                pin its label set to the spec: adding a unit here turns `dashboard/src/i18n/computedKeys.test.ts` red, which is
+                the pairing that stops a hand-kept map drifting back into raw output.
             step (int): One purchasable step, in `unit`. A customer buys N of these, never an arbitrary size.
             base (float | None): The site's own allowance, copied from the product line's admin-set default when the site
                 was provisioned. `null` means this site has no limit row yet — it has not been through provisioning since the

@@ -79,6 +79,12 @@ class RunOptions(BaseModel):
     true to discourage reward hacking through timed-out submissions.
     """
 
+  async_evals_mode: Literal["inflight", "snapshot"] | None = None
+  """
+    Validation sampler mode: inflight uses live weights; snapshot pins each validation round
+    to its starting policy. Defaults to snapshot.
+    """
+
   val_enabled: bool | None = None
   """Enable validation during training."""
 
@@ -192,10 +198,26 @@ class RunOptions(BaseModel):
     """
 
   priority_trait: PriorityTrait | None = None
-  """Trait used to prioritize completed training groups."""
+  """
+    Order in which completed groups fill each training batch when more are ready than the
+    batch needs; groups left out wait for a later batch, or are discarded once older than
+    max_staleness. iid (default) applies no ranking: groups fill the batch in the
+    collector's scan order (sorted by group ID), not arrival order. Each trajectory gets a
+    value (reward: its reward; longest_tokens and longest_turns: its token or turn count;
+    least_stale and most_stale: the policy step it started from, newest or oldest first),
+    priority_aggregation combines a group's values, and the highest score trains first. It
+    changes which rollouts train, not how many are sampled: rollouts cost the same, but
+    longer trajectories first add train tokens per step, and waiting groups that go stale
+    are paid for without training.
+    """
 
   priority_aggregation: PriorityAggregation | None = None
-  """Aggregation used to score a group for batch-selection priority."""
+  """
+    How priority_trait's per-trajectory values combine into a group's score: avg, max or min
+    of the values, fractional_variance (their population variance, favouring groups whose
+    rewards differ most), or binary_variance (p * (1 - p) of their mean, the variance of 0/1
+    rewards). Ignored when priority_trait is iid.
+    """
 
   min_trajectories_per_group: int | None = None
   """

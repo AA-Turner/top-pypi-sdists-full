@@ -8,9 +8,16 @@ import pytest
 import torch
 from torch._dynamo.testing import CompileCounterWithBackend
 
-from attn_gym.sparse import Impl
+from attn_gym._backends import arch
+from attn_gym._backends.arch import runs_sm100_kernels
+from attn_gym.sparse import Impl, paged_lightning_indexer
 from attn_gym.sparse.indexer import lightning_indexer, ops
-from attn_gym.testing.indexer import assert_indexer_selection, make_indexer_test_inputs
+from attn_gym.testing.indexer import (
+    assert_indexer_selection,
+    make_indexer_mxfp8_test_inputs,
+    make_indexer_test_inputs,
+    make_paged_indexer_test_inputs,
+)
 
 
 def require_backend(backend: str | None = None) -> str:
@@ -18,10 +25,10 @@ def require_backend(backend: str | None = None) -> str:
     if torch.version.hip or not torch.cuda.is_available():
         pytest.skip("NVIDIA CUDA required")
     capability = torch.cuda.get_device_capability()
-    selected = backend or ("cute" if capability in ((10, 0), (10, 3)) else "triton")
+    selected = backend or ("cute" if runs_sm100_kernels(capability) else "triton")
     if selected == "cute":
-        if capability not in ((10, 0), (10, 3)):
-            pytest.skip("SM100 or SM103 required for CuTe")
+        if not runs_sm100_kernels(capability):
+            pytest.skip("SM100-family GPU required for CuTe")
         pytest.importorskip("cutlass.cute")
     else:
         if capability[0] < 9:
@@ -36,6 +43,7 @@ def require_backend(backend: str | None = None) -> str:
         ((9, 0), "auto", "triton"),
         ((10, 0), "auto", "cute"),
         ((10, 3), "auto", "cute"),
+        ((10, 7), "auto", "cute"),
         ((12, 0), "auto", "triton"),
         ((10, 0), "triton", "triton"),
         ((10, 3), "triton", "triton"),
@@ -63,6 +71,7 @@ def test_backend_dispatch_uses_input_device(
     other = Mock(side_effect=AssertionError("the nonselected backend ran"))
     device_capability = Mock(return_value=capability)
     monkeypatch.setattr(torch.cuda, "get_device_capability", device_capability)
+    monkeypatch.setattr(arch, "cutedsl_targets_rubin", lambda: True)
     monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: deterministic)
     for name in ("cute", "triton"):
         monkeypatch.setitem(
@@ -76,7 +85,7 @@ def test_backend_dispatch_uses_input_device(
         assert exc.value is failure
     else:
         assert ops._indexer_cuda(q, k, weights, 1, True, 1, backend) is launch.return_value
-    metadata = (deterministic, None) if expected == "cute" else (None, None)
+    metadata = (deterministic, None, None, None) if expected == "cute" else (None, None)
     launch.assert_called_once_with(q, k, weights, 1, True, 1, *metadata)
     other.assert_not_called()
     if backend == "auto":
@@ -85,25 +94,45 @@ def test_backend_dispatch_uses_input_device(
         device_capability.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", ["auto", "triton"])
+def test_mxfp8_dispatch_rejects_triton_before_launch(monkeypatch, backend):
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (9, 0))
+    q, k, w, qs, ks = make_indexer_mxfp8_test_inputs(1, 32, 128, torch.bfloat16, device="cpu")
+    with pytest.raises(ValueError, match="Triton does not support MXFP8"):
+        ops._indexer_cuda(q, k, w, 1, False, 1, backend, q_scale=qs, k_scale=ks)
+
+
+def test_private_triton_dispatch_rejects_scales_on_bf16_without_triton(monkeypatch):
+    monkeypatch.setitem(sys.modules, "attn_gym.sparse.indexer.impl.triton", None)
+    q, k, w = make_indexer_test_inputs(1, 32, 128, torch.bfloat16, device="cpu")
+    with pytest.raises(ValueError, match="q_scale and k_scale are only supported for MXFP8"):
+        ops._indexer_cuda(q, k, w, 0, False, 1, "triton", q_scale=torch.ones(1))
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [
         ({"backend": "auto"}, "'backend'. must be 'cute' or 'triton'"),
         ({"backend": None}, "'backend'. must be 'cute' or 'triton'"),
-        ({"other": "triton"}, "unsupported lightning_indexer kernel options: other"),
+        ({"other": "triton"}, "unsupported {op} kernel options: other"),
         (
             {"backend": "triton", "other": "x"},
-            "unsupported lightning_indexer kernel options: other",
+            "unsupported {op} kernel options: other",
         ),
+        ({"autotune": False}, "unsupported {op} kernel options: autotune"),
     ],
 )
-def test_invalid_backend_options(options, message):
+@pytest.mark.parametrize("operation", [lightning_indexer, paged_lightning_indexer])
+@pytest.mark.parametrize("impl", ["fused", "reference"])
+def test_invalid_backend_options(options, message, operation, impl):
     """Reject unknown options before launching a backend."""
-    q, k, weights = torch.zeros(1, 2, 2, 16), torch.zeros(1, 2, 16), torch.zeros(1, 2, 2)
-    with pytest.raises(ValueError, match=message):
-        lightning_indexer(q, k, weights, 1, kernel_options=options)
-    with pytest.raises(ValueError, match=message):
-        lightning_indexer(q, k, weights, 1, impl="reference", kernel_options=options)
+    args = (
+        make_paged_indexer_test_inputs((0,), (0,), device="cpu")
+        if operation is paged_lightning_indexer
+        else (torch.zeros(1, 2, 2, 16), torch.zeros(1, 2, 16), torch.zeros(1, 2, 2))
+    )
+    with pytest.raises(ValueError, match=message.format(op=operation.__name__)):
+        operation(*args, topk=1, impl=impl, kernel_options=options)
 
 
 def test_fused_cpu_rejected():

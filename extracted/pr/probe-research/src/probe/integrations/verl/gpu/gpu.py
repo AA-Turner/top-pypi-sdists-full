@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from collections.abc import Mapping, MutableMapping
 
 from probe.sdk.hardware.requests import GpuRequestGroups
+from probe.sdk.hardware.resources.gpu import read_device_mask
 from probe.sdk.run.samples.points import watch_import
 
 from ..wrapping import guard, guard_async, is_wrapped, make_install, set_wrapped
@@ -60,7 +61,7 @@ def wrap_gpu_client(cls: type) -> bool:
 
 def get_request_devices(server, arguments) -> str | None:
     """Only the TP group the server explicitly routes to; never every DP group's GPU."""
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    visible = read_device_mask(os.environ)  # HIP's mask on AMD, else CUDA's
     config = getattr(server, "config", None)
     parallel = getattr(config, "data_parallel_size", 1)
     if parallel <= 1:

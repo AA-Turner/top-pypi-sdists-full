@@ -12,6 +12,7 @@ from chalk.client.models import (
     BulkOnlineQueryResult,
     FeatureReference,
     FeatureStatisticsResponse,
+    NamespaceFilter,
     OfflineQueryDeadlineOptions,
     OfflineQueryInputUri,
     OnlineQuery,
@@ -714,7 +715,7 @@ class AsyncChalkClient:
         write_to: str | None = None,
         input_checks: Collection[Union[str, DataQualityCheck]] = (),
         output_checks: Collection[Union[str, DataQualityCheck]] = (),
-        namespace_filters: Mapping[str, Mapping[str, datetime | None]] | None = None,
+        namespace_filters: Mapping[str, NamespaceFilter | Mapping[str, datetime | None]] | None = None,
     ) -> Dataset:
         """Compute feature values from the offline store or by running offline/online resolvers.
         See `Dataset` for more information.
@@ -1006,7 +1007,9 @@ class AsyncChalkClient:
         feature_for_lower_upper_bound: FeatureReference | None = None,
     ) -> Dataset:
         """Runs an evaluation on a set of prompts.
-        See https://docs.chalk.ai/docs/prompts#prompt-evaluation for more information.
+
+        .. deprecated::
+            Use Evaluations (`chalkcompute.Evaluation`) instead.
 
         Parameters
         ----------
@@ -1030,7 +1033,6 @@ class AsyncChalkClient:
             The name of the feature to use as the reference output for the evaluation.
         evaluators
             The list of evaluation functions to use for the evaluation.
-            See https://docs.chalk.ai/docs/prompts#prompt-evaluation for more information.
         prompts
             The list of prompts to use for the evaluation.
             Provide explicit `Prompt` objects. Named prompt references are no longer supported.

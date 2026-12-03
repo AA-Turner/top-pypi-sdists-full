@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 
@@ -28,6 +29,10 @@ class SiteWordPressPluginList:
         recommendations (list[ZinnPluginRecommendation]): P5-071: the Zinn® plugin that does the same job as each third-
             party plugin installed (SEO, cache, translation, backup, chat, media offload), one per category. Only plugins
             our download server has a current release of; `[]` when nothing installed has a Zinn® equivalent.
+        restore_point (None | Unset | UUID): P3-066: on the response to a manual update only, the id of the backup taken
+            just before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
+            before the first). `POST /v1/sites/{siteId}/backups/restore` with this id is "Undo this update". `null` where
+            the platform cannot take one. Never set on a plain read.
         installed (ZinnPluginInstalled | Unset): Present only in the answer to `installSiteZinnPlugin`: what was
             installed and from where.
     """
@@ -35,6 +40,7 @@ class SiteWordPressPluginList:
     data: list[SiteWordPressPlugin]
     stack_cache_installed: bool
     recommendations: list[ZinnPluginRecommendation]
+    restore_point: None | Unset | UUID = UNSET
     installed: ZinnPluginInstalled | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +56,14 @@ class SiteWordPressPluginList:
             recommendations_item = recommendations_item_data.to_dict()
             recommendations.append(recommendations_item)
 
+        restore_point: None | str | Unset
+        if isinstance(self.restore_point, Unset):
+            restore_point = UNSET
+        elif isinstance(self.restore_point, UUID):
+            restore_point = str(self.restore_point)
+        else:
+            restore_point = self.restore_point
+
         installed: dict[str, Any] | Unset = UNSET
         if not isinstance(self.installed, Unset):
             installed = self.installed.to_dict()
@@ -63,6 +77,8 @@ class SiteWordPressPluginList:
                 "recommendations": recommendations,
             }
         )
+        if restore_point is not UNSET:
+            field_dict["restore_point"] = restore_point
         if installed is not UNSET:
             field_dict["installed"] = installed
 
@@ -91,6 +107,23 @@ class SiteWordPressPluginList:
 
             recommendations.append(recommendations_item)
 
+        def _parse_restore_point(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                restore_point_type_0 = UUID(data)
+
+                return restore_point_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        restore_point = _parse_restore_point(d.pop("restore_point", UNSET))
+
         _installed = d.pop("installed", UNSET)
         installed: ZinnPluginInstalled | Unset
         if isinstance(_installed, Unset):
@@ -102,6 +135,7 @@ class SiteWordPressPluginList:
             data=data,
             stack_cache_installed=stack_cache_installed,
             recommendations=recommendations,
+            restore_point=restore_point,
             installed=installed,
         )
 

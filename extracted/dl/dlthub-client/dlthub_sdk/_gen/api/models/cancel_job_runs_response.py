@@ -58,8 +58,8 @@ class CancelJobRunsResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.bulk_item_failure import BulkItemFailure
-        from ..models.cancelled_job_run import CancelledJobRun
+        from ..models.bulk_item_failure import BulkItemFailure  # noqa: PLC0415
+        from ..models.cancelled_job_run import CancelledJobRun  # noqa: PLC0415
 
         d = dict(src_dict)
         failed = []

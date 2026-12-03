@@ -17,13 +17,12 @@ target_link_libraries(async_dsss_receiver_core PUBLIC
     gold_core
     snr_core
     ccsds_415_core
-    ber_core
+    detection_core
     carrier_acq_core
     psd_core
     fft_core
     spectral_core
     acc_trace_core
-    detection_core
     correlator_core
     fft2d_core
     dp_tlm_core
@@ -52,8 +51,10 @@ target_link_libraries(async_dsss_receiver_core PUBLIC
     symsync_core
     nco_core
     farrow_core
+    timing_est_core
     pn_core
-    doppler_channel_core)
+    doppler_channel_core
+    correlation_core)
 
 # The C unit test; `ctest` runs it.
 add_executable(test_async_dsss_receiver_core
@@ -65,12 +66,13 @@ target_link_libraries(test_async_dsss_receiver_core
     snr_core
     ccsds_415_core
     ber_core
+    ber_meter_core
+    detection_core
     carrier_acq_core
     psd_core
     fft_core
     spectral_core
     acc_trace_core
-    detection_core
     correlator_core
     fft2d_core
     dp_tlm_core
@@ -99,8 +101,10 @@ target_link_libraries(test_async_dsss_receiver_core
     symsync_core
     nco_core
     farrow_core
+    timing_est_core
     pn_core
     doppler_channel_core
+    correlation_core
     ${JM_MATH_LIBRARY})
 target_include_directories(test_async_dsss_receiver_core
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
@@ -117,12 +121,13 @@ target_link_libraries(bench_async_dsss_receiver_core
     snr_core
     ccsds_415_core
     ber_core
+    ber_meter_core
+    detection_core
     carrier_acq_core
     psd_core
     fft_core
     spectral_core
     acc_trace_core
-    detection_core
     correlator_core
     fft2d_core
     dp_tlm_core
@@ -151,8 +156,10 @@ target_link_libraries(bench_async_dsss_receiver_core
     symsync_core
     nco_core
     farrow_core
+    timing_est_core
     pn_core
     doppler_channel_core
+    correlation_core
     ${JM_MATH_LIBRARY})
 target_include_directories(
   bench_async_dsss_receiver_core PRIVATE ${CMAKE_SOURCE_DIR}/native/inc

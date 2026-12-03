@@ -42,6 +42,7 @@ from .say import said as _said            # a failure written to the chat is sai
 from urllib.parse import urlsplit
 from loguru import logger
 from . import words
+from . import shipped
 
 TTL = 15 * 60                   # a fill link lives this long, and opens once
 AGAIN = 10 * 60                 # a saved sign-in the site asks for again inside this is not tried a second time
@@ -556,20 +557,15 @@ def needs(store, tid: int, sid: str, claimed: str = '', fill=None, watch=..., wh
     if not site:
         # no page to sign in on (or not one a password goes to): the owner reads the agent's words, and no fill is ever offered
         # ...said as what to DO (2026-10-25): "a sign-in page Taskuary can fill" explained the app, and plain-http portals are common
-        # ...and a sign-up is asked as one: "Sign in to ... then say Signed in" stood over a sign-up form on plain http
-        up = signing_up(claimed)
-        do, then, page = ('Sign up on', 'Signed up', 'sign-up') if up else ('Sign in to', DONE, 'sign-in')
-        text = (f"{do} {said or 'the site'} yourself in the browser pane, then say {then} - Taskuary only types passwords into "
+        text = (f"Sign in to {said or 'the site'} yourself in the browser pane, then say {DONE} - Taskuary only types passwords into "
                 "secure (https) pages" if st.get('open') and st.get('url') and not str(st.get('url')).startswith('about:') else
-                f"{do} {said or 'the site'} to continue - the agent has no {page} page open; ask it to open one")
-        ws.record(store, tid, sid, 'input_needed', request_id=ws.request_id_for(text), text=text, choices=[then] if _chat(sid) else None,
+                f"Sign in to {said or 'the site'} to continue - the agent has no sign-in page open; ask it to open one")
+        ws.record(store, tid, sid, 'input_needed', request_id=ws.request_id_for(text), text=text, choices=[DONE] if _chat(sid) else None,
                   source='api')
         return {'site': '', 'auto': False}
-    # A SIGN-UP (the agent's own marker said so - signing_up): Taskuary makes the password, types it and keeps it - nobody is asked
-    # ...A FRESH ID FOR A SIGN-IN ASKED AGAIN (round 3, 2026-11-22: a second hand-over on the same site was recorded under the answered one -
+    # A FRESH ID FOR A SIGN-IN ASKED AGAIN (round 3, 2026-11-22: a second hand-over on the same site was recorded under the answered one -
     # "nothing waits on you" on screen while the agent waited on him, a dead end)
     rid = ws.fresh_id(store, tid, f'{PREFIX}{site}')
-    if signing_up(claimed): return new_account(store, tid, sid, site, rid, fill, watch)
     name = site_name(site, sid)
     what = ' '.join(str(what or '').split()).rstrip('.')
     text = f'{ws.NAMED_STEP} on {name}: {what}' if what else step_words(sid, name, usable(store, site))     # ...named: the page says these words (workerstate)
@@ -757,7 +753,16 @@ def _continue(store, tid, rid, site, actor, code=False, words=None):
     # (pagestep) reads done; a trigger line filed here stood under it as "You pressed Signed in on <site>"
     # THE ASK IS OVER THE MOMENT THE SIGN-IN IS PAST, not when the agent's next turn ends (the recorded walk, 2026-11-11: a chat agent's turn
     # runs inside this call, so all the while it worked the task still read "Sign in to ... to continue" and the page beside it "your turn")
+    # ...AND WHERE A CALL OF ITS AGENT IS HELD AT THE STEP'S CARD, THAT CALL'S ANSWER IS ALL IT HEARS (the hold probe, 2026-12-01: his "I'm done"
+    # steered into the busy session, and Claude dropped the held hand_over call to take the line - "The tool call was interrupted"; elsewhere
+    # the agent was told twice): said with what came of the card (agenttools.wait_for), never steered or prompted beside it - noted before
+    # the ask closes, so the call it lets go has it
+    from . import events, presswait
+    if (held := presswait.holds_task(store, tid)): events.note(store, tid, said)
     ws.record(store, tid, sess.sid, 'answered', request_id=rid, text=DONE, source='owner' if actor == 'owner' else 'api')
+    if held:
+        store.add_comment(tid, actor, 'agent', f'{did} - the agent goes on.')
+        return True
     try:
         # ...once: a turn that ends after this moment - his line's, begun while the sign-in went in - has worked the page signed in
         from .general import GeneralSession
@@ -937,9 +942,7 @@ def _asked(store, tid, rid) -> bool: return (pending(store, tid) or {}).get('req
 # (the agent never sees it), the mail named on the task by its subject. A mail with no single code is his to read, said in one line. The
 # mail stays where triage filed it: put on the task, a site's no-reply mail made his own task a stranger's, held until he trusted the site.
 CODE_RE = re.compile(r'(?<![\w-])\d{4,8}(?![\w-])')
-CODE_SYSTEM = ('A site sent this email while the owner was signing in or signing up there. Which of the numbers listed is the one-time code '
-               '(verification, sign-in or security code) the site asks to be typed? Answer JSON {"code": "<that number exactly as listed>"}, '
-               'or {"code": ""} when none of them is one.')
+CODE_SYSTEM = shipped.prompt('signin-code')
 CODE_WANT = {'type': 'object', 'properties': {'code': {'type': 'string'}}, 'required': ['code']}
 
 
@@ -1074,9 +1077,14 @@ def _through(store, tid, rid, site, seen=True, conn=None):
     kept = keep_typed(store, tid, site, conn)
     if seen: _audit(store, tid, site, 'page', True, saved=kept)
     # ...AND HIS PRESS IS SAID AS A PRESS (round 3, 2026-11-22: "I'm done" on a sign-up page, nothing typed, told the agent "the owner signed in
-    # on the page themselves"): seen on the page, he signed in; only pressed, the agent looks at the page before it goes on
-    if not seen: return _continue(store, tid, rid, site, 'owner', words=(f'You pressed {DONE} on {site}', f"The owner pressed {DONE} on the {site} "
-                                  "page. Look at the page before you go on - nothing says what, if anything, was done on it."))
+    # on the page themselves"): seen on the page, he signed in; only pressed, the agent looks at the page before it goes on - in the words of
+    # every step handed to him (browsergate.pressed_done): the press he made, and the step as it was handed over
+    if not seen:
+        from . import workerstate as ws
+        from .browsergate import pressed_done
+        from .browserview import TURN_DONE
+        step = next((str(r.get('Text') or '') for r in ws.open_requests(ws.events(store, int(tid))) if r['RequestId'] == rid), '')
+        return _continue(store, tid, rid, site, 'owner', words=(f'You pressed {TURN_DONE} on {site}', pressed_done(step, site)))
     return _continue(store, tid, rid, site, 'owner')
 
 
@@ -1189,6 +1197,7 @@ STILL = ("(() => { " + DEEP + " const a = deepActive(), f = a && a.form; return 
          "loose: !!f && [...f.elements].some((e) => e.tagName === 'TEXTAREA') || !!f && !!f.querySelector('[contenteditable=\"\"], [contenteditable=true]') }; })()")
 
 
+EVENTS_KEPT = ('Runtime.bindingCalled', 'Page.fileChooserOpened')       # the events a connection keeps: a binding's call, a file picker opened
 class Cdp:
     """One DevTools connection to a session's Chrome, attached to the tab the agent is on. A refusal is said by WHICH call, never
     with the call's parameters - one of them is the password."""
@@ -1226,7 +1235,7 @@ class Cdp:
             if left <= 0: raise SignInError('the browser did not answer in time')
             try: r = json.loads(self.ws.recv(timeout=left))
             except Exception: raise SignInError('the browser did not answer in time') from None
-            if r.get('method') == 'Runtime.bindingCalled' and len(self.events) < 200: self.events.append(r)   # the page's own events are not kept
+            if r.get('method') in EVENTS_KEPT and len(self.events) < 200: self.events.append(r)   # the page's own events are not kept
             if r.get('id') == i:
                 if 'error' in r: raise SignInError(f'the browser refused {method.split(".")[0]}')
                 return r.get('result') or {}
@@ -1242,7 +1251,7 @@ class Cdp:
         while True:
             try: r = json.loads(self.ws.recv(timeout=0))
             except Exception: break
-            if r.get('method') == 'Runtime.bindingCalled' and len(self.events) < 200: self.events.append(r)
+            if r.get('method') in EVENTS_KEPT and len(self.events) < 200: self.events.append(r)
         out, self.events = self.events, []
         return out
     def type(self, text: str):
@@ -1433,9 +1442,6 @@ def type_in(sid: str, site: str, user: str, pw: str, code=None, extra=None) -> d
 #   kept once the site takes it (settled) - so nothing a site was sent is lost.
 # - HELD (a sign-up he did not ask for, or one that costs) it is one card, tied to the job: the form's boxes are kept with it, and his press fills
 #   the page again in a tab of Taskuary's own when the agent has moved on, then sends it (send_held). Nothing he presses fails on a page gone.
-NEW = 'new:'                    # signin_marker's claim for a sign-up: this, then the site the agent named
-def signing_up(claimed) -> bool: return str(claimed or '').startswith(NEW)
-ENDED_WAIT = 30                 # the marker's answer waits this long for the turn that asked to end
 CODE_INLINE = 60.0              # inside the command: how long a code the site emails is waited for
 _USERS = {}                     # (task, site) -> the user name a box of the site named on a page the agent pressed on (a wizard's first step)
 _PRESSED = {}                   # session -> (task, site, the row it replaced): a press that sent a password, until the site answered it
@@ -1740,13 +1746,15 @@ def _bare(a) -> str:
 
 def _dead_inbox(store, tid, site: str, addr: str) -> str:
     from .ingest import owner_addresses
-    from . import selfclose
+    from . import proposals
     boxes = sorted(owner_addresses(store))
     head = f'Nothing was sent: {addr} is an inbox an agent made that Taskuary does not read, so a code {site} emails there would reach nobody. '
     if boxes: return head + f"The mailboxes Taskuary reads: {', '.join(boxes)} - put one in the form and call `browser` with act signup again."
-    q = selfclose.ask_mark('Which email address should the accounts I make use? Taskuary reads none of your mailboxes yet, so a code a site emails '
-                           'could not come back by itself - connect your mailbox under Connections, or name an address you read.')
-    if q not in [l for _k, l in selfclose._MARKS.get(int(tid), [])]: selfclose.keep_mark(tid, 'ask', q)
+    # ...asked as every question is, on its one card (proposals 'questions', ask_owner's road), once
+    q = ('Which email address should the accounts I make use? Taskuary reads none of your mailboxes yet, so a code a site emails could not come '
+         'back by itself - connect your mailbox under Connections, or name an address you read.')
+    if not any(a['question'] == q for r in proposals.asks_waiting(store, tid) for a in proposals.asks_of(proposals._draft(r))):
+        proposals.queue(store, int(tid), proposals.asks_card('', [{'question': q}])[0], 'agent')
     return head + 'Taskuary reads no mailbox, so the owner is asked once on this task which address to use; go on with what does not hang on it.'
 
 
@@ -1958,21 +1966,6 @@ def _answered(store, tid, sid, site, c, user, kept) -> str:
     _audit(store, tid, site, 'vault', True, 'sent', saved=not kept)
     return (f'Sent{who}; the page now shows {there}, not signed in. Not an account yet: open its sign-in page and hand_over with site '
             f'{site} - an account counts once that sign-in goes in.{coded}{kept}')
-
-
-# ── the marker, for an agent that still ends its turn with [[TASKUARY-SIGNUP]]: the same command, answered once that turn has ended ──
-def new_account(store, tid, sid, site, rid, fill=None, watch=...) -> dict:
-    from . import general, workerstate as ws
-    general.hand(tid)
-    def run():
-        try:
-            end = time.time() + ENDED_WAIT
-            while time.time() < end and getattr(ws._live(tid), 'busy', False): time.sleep(.1)
-            ok, line = signup(store, tid, sid)
-            _continue(store, tid, rid, site, 'taskuary', words=(line.split(':')[0].split(',')[0] if ok else f'The sign-up on {site} did not go through', line))
-        finally: general.hand(tid, -1)
-    threading.Thread(target=run, daemon=True, name=f'signup-{tid}').start()
-    return {'site': site, 'auto': False}
 
 
 def send_held(store, tid, sid, p) -> dict:

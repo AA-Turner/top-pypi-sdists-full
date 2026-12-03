@@ -241,7 +241,8 @@ class Deployments(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> UndeployResponse:
-    """Delete a deployment and its Model Endpoint resources.
+    """Tear down a deployment's Model Endpoint and delete the deployment. It disappears at
+    once, and the sampler weights it saved are deleted permanently 30 days later.
 
     Args:
       extra_headers: Send extra headers

@@ -17,15 +17,15 @@ T = TypeVar("T", bound="ProductLine")
 
 @_attrs_define
 class ProductLine:
-    """A family of plans sharing one surface and entitlement bundle (CLAUDE.md §2.14).
+    """A family of plans sharing one surface and entitlement bundle.
 
     Attributes:
         code (str): Stable machine code for the product line. Example: footprint_free.
         name (str):  Example: Footprint-Free Hosting.
         included_features (list[str]): Display-only marketing bullets (not enforced entitlements).
         default_entitlements (Entitlements): The effective grants for a plan — feature flags (`bool`), quotas (`int`)
-            and tier codes (`string`), keyed by the entitlement catalogue codes (docs/18). A free-form map by design: the
-            key set is the entitlement catalogue, which versions independently of this API.
+            and tier codes (`string`), keyed by the entitlement catalogue codes. A free-form map by design: the key set is
+            the entitlement catalogue, which versions independently of this API.
 
             A quota value of `-1` is the canonical **unlimited** sentinel (no cap) — never the string `"unlimited"`;
             consumers treat any negative quota as unbounded. Trial-eligible plans also carry a derived `trial_days` quota

@@ -370,13 +370,15 @@ def _retry_after(response: httpx.Response) -> float:
 
 class RunRefused(HTTPStatusError):
     """Serve refused a run request. ``error_code`` is the code it sent, such as
-    ``unknown_tag``, and ``remedy`` holds the steps that clear a versioning refusal."""
+    ``unknown_tag``, ``values`` holds the values its message names, and
+    ``remedy`` holds the steps that clear a versioning refusal."""
 
     def __init__(self, message: str, *, request: httpx.Request, response: httpx.Response) -> None:
         super().__init__(message, request=request, response=response)
         body = _http._json_object(response)
         code = body.get("error_code")
         self.error_code: str | None = code if isinstance(code, str) else None
+        self.values: dict[str, Any] = _http.refusal_values(body)
         self.remedy: _http.Remedy | None = _http.Remedy.from_body(body)
 
 

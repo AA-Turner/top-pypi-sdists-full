@@ -89,12 +89,12 @@ def sync_detailed(
 ) -> Response[Error | ListAdsWordPressSitesResponse200]:
     """The organisation's WordPress sites connected with the Zinn® Ads plugin.
 
-     Gated on `ads.view` (docs/1006 §102). Connected sites and pairing codes that have not expired yet.
-    Each site says whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag
-    mode (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent
-    through Zaraz against what the ad networks credited over the latest tracking-check window
-    (`zaraz_health`). Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true
-    (there is no cap on the total).
+     Gated on `ads.view`. Connected sites and pairing codes that have not expired yet. Each site says
+    whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag mode
+    (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent through
+    Zaraz against what the ad networks credited over the latest tracking-check window (`zaraz_health`).
+    Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true (there is no cap
+    on the total).
 
     Args:
         org_id (UUID | Unset):
@@ -131,12 +131,12 @@ def sync(
 ) -> Error | ListAdsWordPressSitesResponse200 | None:
     """The organisation's WordPress sites connected with the Zinn® Ads plugin.
 
-     Gated on `ads.view` (docs/1006 §102). Connected sites and pairing codes that have not expired yet.
-    Each site says whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag
-    mode (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent
-    through Zaraz against what the ad networks credited over the latest tracking-check window
-    (`zaraz_health`). Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true
-    (there is no cap on the total).
+     Gated on `ads.view`. Connected sites and pairing codes that have not expired yet. Each site says
+    whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag mode
+    (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent through
+    Zaraz against what the ad networks credited over the latest tracking-check window (`zaraz_health`).
+    Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true (there is no cap
+    on the total).
 
     Args:
         org_id (UUID | Unset):
@@ -168,12 +168,12 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsWordPressSitesResponse200]:
     """The organisation's WordPress sites connected with the Zinn® Ads plugin.
 
-     Gated on `ads.view` (docs/1006 §102). Connected sites and pairing codes that have not expired yet.
-    Each site says whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag
-    mode (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent
-    through Zaraz against what the ad networks credited over the latest tracking-check window
-    (`zaraz_health`). Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true
-    (there is no cap on the total).
+     Gated on `ads.view`. Connected sites and pairing codes that have not expired yet. Each site says
+    whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag mode
+    (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent through
+    Zaraz against what the ad networks credited over the latest tracking-check window (`zaraz_health`).
+    Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true (there is no cap
+    on the total).
 
     Args:
         org_id (UUID | Unset):
@@ -208,12 +208,12 @@ async def asyncio(
 ) -> Error | ListAdsWordPressSitesResponse200 | None:
     """The organisation's WordPress sites connected with the Zinn® Ads plugin.
 
-     Gated on `ads.view` (docs/1006 §102). Connected sites and pairing codes that have not expired yet.
-    Each site says whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag
-    mode (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent
-    through Zaraz against what the ad networks credited over the latest tracking-check window
-    (`zaraz_health`). Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true
-    (there is no cap on the total).
+     Gated on `ads.view`. Connected sites and pairing codes that have not expired yet. Each site says
+    whether Cloudflare fronts it (`cloudflare_detected`, measured by the plugin), its tag mode
+    (`browser` or `zaraz`), whether to offer Zaraz mode, and in Zaraz mode the purchases sent through
+    Zaraz against what the ad networks credited over the latest tracking-check window (`zaraz_health`).
+    Cursor-paged newest first: follow `page.next_cursor` while `page.has_more` is true (there is no cap
+    on the total).
 
     Args:
         org_id (UUID | Unset):

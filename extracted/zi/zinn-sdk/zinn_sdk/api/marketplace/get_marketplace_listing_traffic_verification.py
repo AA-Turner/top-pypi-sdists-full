@@ -68,9 +68,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceTrafficVerification]:
     """The GA4 verified-traffic connection on your listing.
 
-     Q287 (s1006, owner D41), docs/83 §1f. `not_connected`, `awaiting_property` (Google said yes, pick
-    the property), `active` (figures on the listing) or `needs_reconnect` (Google no longer accepts the
-    grant). Never the token: it lives in Vault.
+     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
+    Vault.
 
     Args:
         listing_id (UUID):
@@ -101,9 +101,9 @@ def sync(
 ) -> Error | MarketplaceTrafficVerification | None:
     """The GA4 verified-traffic connection on your listing.
 
-     Q287 (s1006, owner D41), docs/83 §1f. `not_connected`, `awaiting_property` (Google said yes, pick
-    the property), `active` (figures on the listing) or `needs_reconnect` (Google no longer accepts the
-    grant). Never the token: it lives in Vault.
+     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
+    Vault.
 
     Args:
         listing_id (UUID):
@@ -129,9 +129,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceTrafficVerification]:
     """The GA4 verified-traffic connection on your listing.
 
-     Q287 (s1006, owner D41), docs/83 §1f. `not_connected`, `awaiting_property` (Google said yes, pick
-    the property), `active` (figures on the listing) or `needs_reconnect` (Google no longer accepts the
-    grant). Never the token: it lives in Vault.
+     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
+    Vault.
 
     Args:
         listing_id (UUID):
@@ -160,9 +160,9 @@ async def asyncio(
 ) -> Error | MarketplaceTrafficVerification | None:
     """The GA4 verified-traffic connection on your listing.
 
-     Q287 (s1006, owner D41), docs/83 §1f. `not_connected`, `awaiting_property` (Google said yes, pick
-    the property), `active` (figures on the listing) or `needs_reconnect` (Google no longer accepts the
-    grant). Never the token: it lives in Vault.
+     `not_connected`, `awaiting_property` (Google said yes, pick the property), `active` (figures on the
+    listing) or `needs_reconnect` (Google no longer accepts the grant). Never the token: it lives in
+    Vault.
 
     Args:
         listing_id (UUID):

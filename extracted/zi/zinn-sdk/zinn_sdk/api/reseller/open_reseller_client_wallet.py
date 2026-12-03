@@ -116,8 +116,8 @@ def sync_detailed(
     way to discover who else resells to whom.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerClientWalletOpen): A reseller opening (or adding to) a client's float.
             `currency` decides which float — a EUR float is not a USD one and there is no rate at
             which merging them is safe.
@@ -168,8 +168,8 @@ def sync(
     way to discover who else resells to whom.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerClientWalletOpen): A reseller opening (or adding to) a client's float.
             `currency` decides which float — a EUR float is not a USD one and there is no rate at
             which merging them is safe.
@@ -215,8 +215,8 @@ async def asyncio_detailed(
     way to discover who else resells to whom.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerClientWalletOpen): A reseller opening (or adding to) a client's float.
             `currency` decides which float — a EUR float is not a USD one and there is no rate at
             which merging them is safe.
@@ -265,8 +265,8 @@ async def asyncio(
     way to discover who else resells to whom.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerClientWalletOpen): A reseller opening (or adding to) a client's float.
             `currency` decides which float — a EUR float is not a USD one and there is no rate at
             which merging them is safe.

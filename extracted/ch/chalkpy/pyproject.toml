@@ -83,7 +83,8 @@ dev = [
 
 runtime = [
     # Dependencies needed to execute resolvers
-    "adlfs",
+    # adlfs floor: without it uv backtracks to adlfs 0.3.3 (unbuildable) when msal caps cryptography.
+    "adlfs>=2023.12.0",
     # duckdb ships Python 3.14 wheels only from 1.4.4; building an older one from source there
     # runs a compiler per CPU, which exhausts the CI runners.
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
@@ -139,7 +140,7 @@ sql = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["runtime"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -162,7 +163,7 @@ athena = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -188,7 +189,7 @@ bigquery = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -213,7 +214,7 @@ clickhouse = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -239,7 +240,7 @@ spanner = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -266,7 +267,7 @@ postgresql = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -291,7 +292,7 @@ snowflake = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -315,7 +316,7 @@ sqlite = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -343,7 +344,7 @@ redshift = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["postgresql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -376,7 +377,7 @@ mysql = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -400,7 +401,7 @@ trino = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -429,7 +430,7 @@ databricks = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -454,7 +455,7 @@ dynamodb = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["sql"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",
@@ -497,7 +498,7 @@ all = [
     #     print(f'    "{dep}",')
     # ]]]
     "PyAthena>=3.0.0",
-    "adlfs",
+    "adlfs>=2023.12.0",
     "aiomysql>=0.3.0,<0.4",
     "aiosqlite>=0.19.0,<0.21",
     "boto3",
@@ -554,7 +555,7 @@ polars = [
     # for dep in sorted(set(tomli.loads(pathlib.Path("pyproject.toml").read_text())["project"]["optional-dependencies"]["runtime"])):
     #     print(f'    "{dep}",')
     # ]]]
-    "adlfs",
+    "adlfs>=2023.12.0",
     "duckdb>=0.6,<1.2.0; python_version < '3.14'",
     "duckdb>=1.4.4,<1.6; python_version >= '3.14'",
     "fsspec",

@@ -154,12 +154,18 @@ def write_json(path: Path, data: Any) -> None:
 
     The file is the user's alone (``0600``, as ``mkstemp`` creates it): the
     manifest holds the environment the batch was submitted with.
+
+    Strict JSON only: a float that is not finite raises :class:`ValueError`
+    (nothing is written) rather than be written as ``NaN`` or ``Infinity``,
+    which strict parsers (jq, ``JSON.parse``) refuse.  A caller with such
+    values writes them through
+    :func:`~autoware_carla_scenario.json_finite.finite_json` (#2819).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, indent=2, ensure_ascii=False)
+            json.dump(data, stream, indent=2, ensure_ascii=False, allow_nan=False)
             stream.write("\n")
         os.replace(tmp, path)
     except BaseException:
@@ -435,6 +441,24 @@ class SubmissionRecord:
             return [[int(case) for case in chunk] for chunk in chunks]
         else:
             return list(chunks)
+
+    def task_chunks(self) -> list[list[int]]:
+        """The record's ``chunks`` as the viewer reads them, a list of the
+        cases each task runs: none when they are not a list (missing,
+        ``null``, a number, a string, an object a hand or another version
+        left), and a chunk that is not a list is a task that runs none, so
+        that the tasks keep their numbers.  One bad record must not break
+        the viewer's SLURM status (#2767), where :meth:`chunk_list` raises
+        what iterating them raised.  Each case is the value the chunk holds
+        (an int in a record its submitter wrote), which Python alone hands
+        on."""
+        chunks = json.loads(_value_json(self.members, "chunks"))
+        if not isinstance(chunks, list):
+            return []
+        if TYPE_CHECKING:
+            return [[int(case) for case in chunk] for chunk in chunks]
+        else:
+            return [list(chunk) if isinstance(chunk, list) else [] for chunk in chunks]
 
     def chunk_cases(self) -> list[int]:
         """The cases of the record's ``chunks``, chunk after chunk, as

@@ -15,6 +15,7 @@ reach ``config.sh`` through the environment, never on its command line.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -36,6 +37,13 @@ from agntspace.infra.process_tree import kill_tree, terminate_tree
 log = logging.getLogger(__name__)
 
 META_FILE = ".agntspace-runner.json"
+# The launcher's process id while the supervisor runs the runner, so this
+# computer's own AgntSpace (Agent runs, ``agent_runs/ci_source.py``) can tell
+# a running runner from a stopped one: the supervisor lives in the machine
+# agent's process, not in the server's.
+PID_FILE = ".agntspace-runner.pid"
+# The runner's console output, appended to by every start.
+LOG_FILE = "_agntspace.log"
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _RESTART_DELAYS = (5, 15, 60, 300)  # arch:deterministic — crash back-off for a supervised child process
 
@@ -454,7 +462,7 @@ class RunnerSupervisor:
                              cwd=str(meta.get("wsl_dir") or _wsl_dir(name)))
         else:
             argv = _script(folder, "run")
-        logs = folder / "_agntspace.log"
+        logs = folder / LOG_FILE
         handle = open(logs, "ab")  # noqa: SIM115 — the child owns it for its lifetime
         try:
             self._procs[name] = await asyncio.create_subprocess_exec(
@@ -464,6 +472,14 @@ class RunnerSupervisor:
         finally:
             handle.close()
         self._stopping.discard(name)
+        try:
+            (folder / PID_FILE).write_text(str(self._procs[name].pid), encoding="utf-8")
+        except OSError:
+            log.warning("runner %s: could not record its process id", name, exc_info=True)
+
+    def _forget_pid(self, name: str) -> None:
+        with contextlib.suppress(OSError):
+            (self.base / name / PID_FILE).unlink(missing_ok=True)
 
     async def _signal_wsl(self, meta: dict[str, Any], name: str, signal_name: str) -> None:
         """Signal the runner's process group inside its distribution: ending
@@ -475,6 +491,7 @@ class RunnerSupervisor:
     async def stop(self, name: str) -> None:
         self._stopping.add(name)
         proc = self._procs.pop(name, None)
+        self._forget_pid(name)
         meta = self._meta(name)
         if meta.get("where") == "wsl":
             await self._signal_wsl(meta, name, "TERM")
@@ -516,6 +533,7 @@ class RunnerSupervisor:
                 self._restarts[name] = count + 1
                 self._next_start[name] = now + _RESTART_DELAYS[min(count, len(_RESTART_DELAYS) - 1)]
                 self._procs.pop(name, None)
+                self._forget_pid(name)
                 log.warning("runner %s exited with %s; restarting", name, proc.returncode)
                 continue
             if now < self._next_start.get(name, 0):

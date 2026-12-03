@@ -28,8 +28,7 @@ class SiteBuild:
     can render. `file_count` is always present so a list can still say something true.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             title (str): The builder's own name for the site, so a customer can tell drafts apart.
             brief (str): What the customer asked for, verbatim. Kept so a re-build can start from it.
             status (SiteBuildStatus): Where a build got to. `failed` is a settled state carrying a reason in `error`, never
@@ -44,8 +43,8 @@ class SiteBuild:
 
                 `generating` is the row's first state: `createSiteBuild` and `rebuildSiteBuild` return it at once, with no
                 files, and a durable workflow fills it in — a real multi-page site takes one to three minutes to write, which no
-                request can hold (D20191). Poll `listSiteBuilds` or `getSiteBuild` until it reads `drafted` or `failed`; `error`
-                carries the reason for the latter.
+                request can hold. Poll `listSiteBuilds` or `getSiteBuild` until it reads `drafted` or `failed`; `error` carries
+                the reason for the latter.
             file_count (int):
             created_at (datetime.datetime):
             summary (str | Unset): The builder's one-sentence account of what it made. ⛔ Not translated, and that is not an
@@ -65,7 +64,7 @@ class SiteBuild:
             live_url (str | Unset): Where the published site is serving. Empty until it is published.
             error (str | Unset): Why a `failed` build failed, in the customer's terms. Never an exception or a stack trace.
             failure (None | Unset | VendorFailure): The classified §2.57 failure behind `error` — whose key was refused,
-                which vendor, and the one door to fix it. Null when the failure was not classified (D25029).
+                which vendor, and the one door to fix it. Null when the failure was not classified.
             hold_reason (str | Unset): Why a `held` publish stopped and what the customer can do about it. Blank in every
                 other state.
 

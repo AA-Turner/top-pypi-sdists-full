@@ -18,7 +18,7 @@ T = TypeVar("T", bound="RegistrarAccount")
 class RegistrarAccount:
     """
     Attributes:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         provider (ConnectionProvider): A third-party account a customer can connect. Every value is the customer's OWN
             account at that provider: the account, its capacity and its invoice stay theirs.

@@ -110,9 +110,9 @@ def sync_detailed(
     typo is distinguishable from a permission you lack.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberRoleChange): The new role for a member. Replaces every role they hold in this
             org — see `PATCH /v1/orgs/{orgId}/members/{userId}`.
@@ -160,9 +160,9 @@ def sync(
     typo is distinguishable from a permission you lack.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberRoleChange): The new role for a member. Replaces every role they hold in this
             org — see `PATCH /v1/orgs/{orgId}/members/{userId}`.
@@ -205,9 +205,9 @@ async def asyncio_detailed(
     typo is distinguishable from a permission you lack.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberRoleChange): The new role for a member. Replaces every role they hold in this
             org — see `PATCH /v1/orgs/{orgId}/members/{userId}`.
@@ -253,9 +253,9 @@ async def asyncio(
     typo is distinguishable from a permission you lack.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberRoleChange): The new role for a member. Replaces every role they hold in this
             org — see `PATCH /v1/orgs/{orgId}/members/{userId}`.

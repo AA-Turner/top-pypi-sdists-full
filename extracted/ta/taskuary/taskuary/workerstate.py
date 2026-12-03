@@ -30,6 +30,9 @@ REQUESTS = ('input_needed', 'approval_needed', 'stalled')
 # A job ending wakes the run for a turn of its own: `working` with this text, which is not the owner speaking.
 WAKE = 'woken by background work'
 TERMINAL = ('failed', 'disconnected', 'stopped')
+# ...A STOP IS ONE RECORD ON EVERY ROAD (turnend.cut), and never an answer: whether its run is over is the session's own fact (_live) - a stop
+# ends the run only where no session lives on, and the phone and the channels are never told it as the turn's answer
+def run_over(kind: str, tid) -> bool: return kind in TERMINAL and (kind != 'stopped' or _live(tid) is None)
 # ONE SENTENCE PER SUB-STATE of a blocked agent, from lanes.json (the desktop reads the same entry in
 # funnelPile.js). Seven surfaces each spelled "parked at its prompt" their own way, and none of them
 # could say "stuck on a rate limit" at all, because each composed its sentence from two booleans
@@ -143,12 +146,11 @@ def record(store, tid: int, sid: str, kind: str, request_id: str = None, text: s
                             'ChoicesJson': json.dumps(list(choices)) if choices else None, 'Source': source, 'EventId': event_id})
     try: store._poke('task-changed', task_id=tid)
     except Exception: pass
-    # ...AN ANSWERED QUESTION IS ANSWERED THE MOMENT HIS ANSWER LANDS (walk 35: answered mid-turn, the agent's next card was refused "your question
-    # to the owner stands" - ask_owner's mark stood until the turn's end, and filed there it would have asked again): with no question of its own
-    # left open, the turn holds none
-    if kind == 'answered' and not any(own_question(r) for r in status(store, tid)['requests']):
-        from . import selfclose
-        selfclose.drop_asks(tid)
+    if kind == 'answered' or kind in TERMINAL:   # ...a step on a page closed: its card is settled with it, here, where it closed (pagestep.sync)
+        try:
+            from . import pagestep
+            pagestep.sync(store, tid)
+        except Exception as e: logger.debug(f'task {tid}: the card of its step was not settled - {e}')
     if kind == 'turn_end':                       # ...and a wait whose answer this turn read is over (waiton.settle)
         try:
             from . import waiton
@@ -159,12 +161,16 @@ def record(store, tid: int, sid: str, kind: str, request_id: str = None, text: s
             from . import batch
             batch.turn_ended(store, tid)
         except Exception as e: logger.debug(f'task {tid}: the turn end was not passed on - {e}')
+        try:                                     # ...and what it left of a press handed to it fails on its card, the tabs moved stand again
+            from . import cardqueue
+            cardqueue.turn_over(store, tid, ended=run_over(kind, tid))
+        except Exception as e: logger.debug(f'task {tid}: the end of its turn was not settled on its cards - {e}')
     if kind == 'turn_end' or kind in REQUESTS:    # ...and its answer, or what it waits on, to the chats bound to it (agentchannels.py)
         try:
             from . import agentchannels
             agentchannels.on_event(store, tid, kind, text, source)
         except Exception as e: logger.debug(f'task {tid}: not said on its channel - {e}')
-    if kind in RESTS or kind in TERMINAL:         # ...and to the phone chat his line set it going from (remote_assistant.promise)
+    if kind in RESTS or kind in TERMINAL and kind != 'stopped':         # ...and to the phone chat his line set it going from (remote_assistant.promise)
         try:
             from . import remote_assistant
             remote_assistant.turn_ended(store, tid)
@@ -221,6 +227,11 @@ def in_words(e: dict) -> bool:
     from .agentdesktop import READY
     r = str(e.get('RequestId') or '')
     return e.get('Kind') == 'input_needed' and e.get('Source') != 'screen' and ask_of(r)['ask'] == 'question' and not r.startswith(READY)
+
+
+def words_of(text) -> str:
+    "A question as its words alone - case, spacing and emphasis aside: what makes two asks the same ask."
+    return ' '.join(re.sub(r'[*_`]', '', str(text or '')).split()).casefold()
 
 
 def let_go(store, tid: int, why: str) -> list:
@@ -423,8 +434,7 @@ def ended(store, tid, live_too: bool = False, evs=None) -> str | None:
 
 # QUESTIONS ASKED TOGETHER (the owner, 2026-09-28: a coding agent's three questions showed as one, and the answer was
 # typed into the wrong question). One ask's questions share a stem - q:<group>:<n> - so every surface reads the group
-# and answers it whole. The group is keyed on the questions themselves (hooks._group), so the three hooks that see the
-# same AskUserQuestion (PreToolUse, PermissionRequest, PostToolUse) name the same requests and record() keeps one of each.
+# and answers it whole. The group is keyed on the questions themselves.
 _QID = re.compile(r'^q:([0-9a-f]{10}):(\d+)$')
 
 
@@ -459,7 +469,7 @@ def question_group(store, t) -> list:
     return [_public_request(e) for e in group_requests(evs, g) if e['RequestId'] in ids]
 
 
-# HELD: an ask a PreToolUse hook is holding open while the owner answers outside the terminal (hooks.ask). The hook
+# HELD: an ask a PreToolUse hook is holding open while the owner answers outside the terminal (reasonnet ask_user). The hook
 # waits on the event; answers land in `answers` as they come, and the event is set when every question has one - or
 # when the owner lets the terminal have it (release), when the hook returns nothing and Claude draws its own form.
 HELD = {}
@@ -561,8 +571,7 @@ def _stranger_held(store, tid, rids=()) -> dict:
 
 def answer_group(store, tid: int, answers: dict, actor: str = 'owner') -> dict:
     """ALL the answers to one ask, together (request_id -> words). Held by a hook: handed to it. A general agent: one
-    message naming each question. A pane standing on Claude's form: its keys, as measured (terminal.answer_form).
-    Anything else: each answer on its own road."""
+    message naming each question. Anything else: each answer on its own road."""
     answers = {str(k): ' '.join(str(v or '').split()) for k, v in (answers or {}).items() if str(v or '').strip()}
     if not answers: raise ValueError('say something')
     if (held := _stranger_held(store, tid, list(answers))): return held
@@ -588,8 +597,6 @@ def answer_group(store, tid: int, answers: dict, actor: str = 'owner') -> dict:
         elif getattr(sess, 'cli', '') == 'codex':
             # codex asked in words: its answers are its next turn, through its own queue (typed only if that refuses)
             if not term.queue_codex(sess, said): term.type_into(sess, said, **_as(actor))
-        elif all(r.get('choices') for r in reqs) and all(r.get('source') == 'hook' for r in reqs):
-            term.answer_form(sess, [(r.get('choices') or [], answers[r['request_id']]) for r in reqs])
         else:
             return {'delivered': all(answer(store, tid, r['request_id'], answers[r['request_id']], actor).get('delivered') for r in reqs),
                     'state': 'delivered', 'sid': sess.sid}

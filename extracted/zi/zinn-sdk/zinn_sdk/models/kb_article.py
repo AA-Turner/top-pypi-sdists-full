@@ -20,9 +20,9 @@ class KbArticle:
 
     Attributes:
         slug (str): The article's URL segment **in the requested locale** — the translated slug where one has been
-            published, the English slug otherwise (#2595, §2.19). ⛔ Link to this value rather than to the slug you
-            requested: a caller that arrived on a **retired** slug receives the current one here, which is the signal a
-            canonical tag or a 301 is built from.
+            published, the English slug otherwise. ⛔ Link to this value rather than to the slug you requested: a caller that
+            arrived on a **retired** slug receives the current one here, which is the signal a canonical tag or a 301 is
+            built from.
         category (str): The category slug, or empty when the article is uncategorised.
         title (str):
         summary (str): The meta description, the search snippet and the sentence an AI answer engine is most likely to
@@ -35,8 +35,8 @@ class KbArticle:
         updated_at (datetime.datetime):
         locales (KbArticleLocales): This article's URL segment in every locale that has one, English included (`en`). On
             the detail response only; the list omits it. It is what an article page builds its hreflang alternates from, so
-            a page render does not have to download the whole `/v1/public/kb/slugs` grid (D40432). A locale that is absent
-            has no published segment: use the `en` value.
+            a page render does not have to download the whole `/v1/public/kb/slugs` grid. A locale that is absent has no
+            published segment: use the `en` value.
     """
 
     slug: str

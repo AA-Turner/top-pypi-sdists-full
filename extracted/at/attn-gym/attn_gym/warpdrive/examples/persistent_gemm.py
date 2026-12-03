@@ -65,6 +65,7 @@ from attn_gym.warpdrive import (
     WorkMap,
     WorkStream,
     role,
+    unchecked,
 )
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.compat import LayoutEnum
@@ -74,6 +75,10 @@ from attn_gym.warpdrive.examples.tma_tiles import tma_partition_tiles
 CTA_TILE_M, TILE_K = 128, 64  # per-CTA output rows and K step; tile N is a constructor argument
 EPI_TILE_NS = (16, 32, 64)  # TMA store box widths: 32 B to 128 B bf16 rows, up to the SW128 atom
 MAX_C_STAGES = 8  # bounds the cp.async.bulk.wait_group immediate and epilogue SMEM
+PAST_EDGE = (
+    "a ragged last cluster tile's extra MMA tiles fall past the edge, where TMA loads zeros "
+    "and clips the stores"
+)
 
 
 def default_tile_n(cluster) -> int:
@@ -182,7 +187,8 @@ class PersistentGemm(WarpSpecialized):
         self.ab = Ring(
             ab_stages, Tma(stage_bytes, multicast=multicast), Umma, buffer={"A": a, "B": b}
         )
-        self.acc = Ring(acc_stages, Umma, Threads)
+        # The epilogue's loads complete before the MMA role overwrites the stage for the next tile.
+        self.acc = Ring(acc_stages, Umma, Threads, release_fence="tmem_load")
         # The 4 epilogue warps meet before warp 0 stores a staged subtile and before any warp
         # rewrites it.
         self.epi_sync = NamedBarrier(threads=128)
@@ -210,8 +216,9 @@ class PersistentGemm(WarpSpecialized):
         mcast_b = {} if params.mcast_b is None else {"mcast_mask": params.mcast_b}
         while work.valid:
             m, n = self.mma_tile_mn(params, work.item)
-            tAgA = params.tAgA[None, m, None]
-            tBgB = params.tBgB[None, n, None]
+            with unchecked("bounds", reason=PAST_EDGE):
+                tAgA = params.tAgA[None, m, None]
+                tBgB = params.tBgB[None, n, None]
             for k in cutlass.range(params.num_k_tiles, unroll=1):
                 with ab.produce() as s:
                     a, b = s.view("A"), s.view("B")
@@ -233,6 +240,7 @@ class PersistentGemm(WarpSpecialized):
     ):
         tiled_mma = params.tiled_mma
         tCtAcc = cute.make_tensor(tmem.ptr("acc"), params.acc_layout)
+        tmem.skip_teardown_drain(reason="the MMA warp issues no tcgen05.ld or tcgen05.st")
         ab = ab.views(A=params.tCrA, B=params.tCrB)
         while work.valid:
             with acc.produce() as a:
@@ -264,9 +272,9 @@ class PersistentGemm(WarpSpecialized):
     ):
         """Store output through registers, swizzled SMEM and TMA, which clips ragged edges.
 
-        ``c_stages`` buffers hold one ``epi_tile`` each. With ``early_release``,
-        ``tcgen05.wait::ld`` completes the last subtile's loads before releasing TMEM.
-        The next MMA can then overlap that subtile's staging and store.
+        ``c_stages`` buffers hold one ``epi_tile`` each. Releasing the accumulator completes
+        the loads (``tcgen05.wait::ld``). With ``early_release`` that follows the last subtile's
+        load, so the next MMA can overlap that subtile's staging and store.
         """
         if cutlass.const_expr(me.warps != 4):
             raise ProtocolError(
@@ -304,28 +312,36 @@ class PersistentGemm(WarpSpecialized):
         first = Int32(0)  # the buffer of this tile's first subtile
         while work.valid:
             m, n = self.mma_tile_mn(params, work.item)
-            dst = cute.group_modes(bSG_gC[None, None, None, m, n], 1, 3)  # (TMA, SUB)
+            with unchecked("bounds", reason=PAST_EDGE):
+                dst = cute.group_modes(bSG_gC[None, None, None, m, n], 1, 3)  # (TMA, SUB)
             a = acc.wait()
             for i in cutlass.range_constexpr(subtiles):
                 buf = (first + i) % self.c_stages if rotate else i % self.c_stages
                 cute.copy(t2r, tTR_tAcc[None, None, None, i, a.index], tTR_rAcc)
                 if cutlass.const_expr(self.early_release and i == subtiles - 1):
-                    # Every thread finishes its tcgen05.ld before arriving. Only then may
-                    # the next MMA overwrite this TMEM stage.
-                    cute.arch.fence_view_async_tmem_load()
                     a.release()
                 tRS_rC.store(r2s.retile(tTR_rAcc).load().to(self.dtype))
                 cute.copy(r2s, tRS_rC, tRS_sC[None, None, None, buf])
                 cute.arch.fence_view_async_shared()  # st.shared -> TMA store
                 # All epilogue threads reach both syncs convergently, allowing aligned=True.
-                self.epi_sync.sync(aligned=True)
+                # Nothing between them touches TMEM: the first sync's before fence orders this
+                # subtile's loads for both, and the second's after fence orders the next loads.
+                self.epi_sync.sync(
+                    aligned=True,
+                    skip_fence="after",
+                    reason="no tcgen05 op before the next sync, whose after fence covers it",
+                )
                 if warp == 0:
                     cute.copy(params.tma_c, bSG_sC[None, buf], dst[None, i])
                     cute.arch.cp_async_bulk_commit_group()
                     # Buffer `buf` is rewritten c_stages subtiles later; keep at most
                     # c_stages - 1 stores still reading SMEM.
                     cute.arch.cp_async_bulk_wait_group(self.c_stages - 1, read=True)
-                self.epi_sync.sync(aligned=True)
+                self.epi_sync.sync(
+                    aligned=True,
+                    skip_fence="before",
+                    reason="no tcgen05 op since the previous sync's before fence",
+                )
             if cutlass.const_expr(not self.early_release):
                 a.release()
             if cutlass.const_expr(rotate):
@@ -491,13 +507,6 @@ def compile_persistent_gemm(op: PersistentGemm):
     )
 
 
-_OPS: dict = {}
-
-
-def _frozen_roles(roles):
-    return None if roles is None else tuple(sorted(roles.items()))
-
-
 def persistent_gemm(
     a: torch.Tensor,
     b: torch.Tensor,
@@ -525,14 +534,10 @@ def persistent_gemm(
         return out.zero_()
     if tile_n is None:
         tile_n = default_tile_n(cluster or SingleCta())
-    frozen = {k: _frozen_roles(v) if k == "roles" else v for k, v in config.items()}
-    key = (schedule, mapping, cluster, tile_n, *sorted(frozen.items()))
-    op = _OPS.get(key)
-    if op is None:
-        op = _OPS[key] = PersistentGemm(
-            schedule=schedule, mapping=mapping, cluster=cluster, tile_n=tile_n, **config
-        )
-    fn = compile_persistent_gemm.by_static_key(key, lambda: compile_persistent_gemm(op))
+    op = PersistentGemm.get_or_build(
+        schedule=schedule, mapping=mapping, cluster=cluster, tile_n=tile_n, **config
+    )
+    fn = compile_persistent_gemm(op)
     workspace, sms = op.work.launch_args(a.device)
     fn(a, b, out, workspace, max_ctas or sms)
     return out

@@ -79,11 +79,10 @@ def sync_detailed(
     """Preview an order's refund eligibility.
 
      The refund policy's decision for this order without opening a request — whether it is eligible, the
-    amount that would be refunded, and whether it needs staff approval (docs/05 §4.13). Requires
-    `billing.view`.
+    amount that would be refunded, and whether it needs staff approval. Requires `billing.view`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -113,11 +112,10 @@ def sync(
     """Preview an order's refund eligibility.
 
      The refund policy's decision for this order without opening a request — whether it is eligible, the
-    amount that would be refunded, and whether it needs staff approval (docs/05 §4.13). Requires
-    `billing.view`.
+    amount that would be refunded, and whether it needs staff approval. Requires `billing.view`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -142,11 +140,10 @@ async def asyncio_detailed(
     """Preview an order's refund eligibility.
 
      The refund policy's decision for this order without opening a request — whether it is eligible, the
-    amount that would be refunded, and whether it needs staff approval (docs/05 §4.13). Requires
-    `billing.view`.
+    amount that would be refunded, and whether it needs staff approval. Requires `billing.view`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -174,11 +171,10 @@ async def asyncio(
     """Preview an order's refund eligibility.
 
      The refund policy's decision for this order without opening a request — whether it is eligible, the
-    amount that would be refunded, and whether it needs staff approval (docs/05 §4.13). Requires
-    `billing.view`.
+    amount that would be refunded, and whether it needs staff approval. Requires `billing.view`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -4,7 +4,7 @@ import io
 import os
 import time
 from unittest.mock import patch
-from tokensafe.mcp_server import handle_tool_call, _execute_with_timeout, run_mcp_server, TOOLS, FULL_TOOLS
+from tokensafe.mcp_server import handle_tool_call, _execute_with_timeout, run_mcp_server, TOOLS, FULL_TOOLS, _mcp_session_id
 
 
 class _LockstepStdin:
@@ -109,15 +109,15 @@ class TestMCPServer(unittest.TestCase):
         tool_names = [t["name"] for t in TOOLS]
         expected_tools = [
             "smart_read_file", "scoped_search", "apply_edits",
-            "repo_map", "session_context", "oumv", "run_helper",
+            "repo_map", "session_context", "oumv", "review_gatekeeper", "run_helper",
         ]
-        self.assertEqual(len(tool_names), 7)
+        self.assertEqual(len(tool_names), 8)
         for t in expected_tools:
             self.assertIn(t, tool_names)
             matching = [s for s in TOOLS if s["name"] == t][0]
             self.assertTrue(len(matching["description"]) > 10)
             self.assertEqual(matching["inputSchema"]["type"], "object")
-        self.assertEqual(len(FULL_TOOLS), 28)
+        self.assertEqual(len(FULL_TOOLS), 29)
 
     def test_consolidated_tools_routing_and_legacy_aliases(self):
         # 1. repo_map -> tree/graph/api
@@ -157,7 +157,7 @@ class TestMCPServer(unittest.TestCase):
              patch("sys.stdout", fake_out):
             run_mcp_server()
         resp = json.loads(fake_out.getvalue().strip())
-        self.assertEqual(len(resp["result"]["tools"]), 28)
+        self.assertEqual(len(resp["result"]["tools"]), 29)
 
     def test_compress_prompt_mcp(self):
         res = handle_tool_call("compress_prompt", {"prompt": "Слушай, перепиши функцию get_balance в wallet.ts"})
@@ -807,6 +807,33 @@ class TestMCPServer(unittest.TestCase):
         data = json.loads(res["content"][0]["text"])
         self.assertIn("window_tokens", data)
         self.assertIn("threshold", data)
+
+    def test_turn_action_reads_the_current_turn(self):
+        from tokensafe.metrics import MetricsTracker
+        tracker = MetricsTracker()
+        tracker.record_event("conv-turn", "TURN_START", 0, 0, {"root": os.getcwd()})
+        tracker.record_event(_mcp_session_id(), "TOOL_CALL", 0, 0, {"tool": "scoped_search"})
+        tracker.record_event("conv-turn", "PROMPT", 500, 100, measurement="measured")
+
+        res = handle_tool_call("session_context", {"action": "turn"})
+        self.assertNotIn("isError", res)
+        data = json.loads(res["content"][0]["text"])
+        self.assertEqual(data["basis"], "measured")
+        self.assertEqual(data["saved_tokens"], 400)
+        self.assertEqual(data["steps"], 1)
+        self.assertGreaterEqual(data["total_measured_tokens"], 400)
+
+    def test_turn_action_without_marker_is_unknown(self):
+        res = handle_tool_call("session_context", {"action": "turn"})
+        self.assertNotIn("isError", res)
+        data = json.loads(res["content"][0]["text"])
+        self.assertEqual(data["basis"], "unknown")
+        self.assertIn("total_measured_tokens", data)
+
+    @patch("tokensafe.metrics.MetricsTracker.record_event")
+    def test_turn_query_is_not_counted_as_a_step(self, mock_record):
+        handle_tool_call("session_context", {"action": "turn"})
+        self.assertFalse(mock_record.called)
 
     def test_slice_diff_mcp_call(self):
         diff_text = """diff --git a/src/cli.py b/src/cli.py

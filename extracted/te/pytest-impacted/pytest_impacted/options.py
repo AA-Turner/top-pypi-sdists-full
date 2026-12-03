@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from pytest_impacted.modes import GitMode
+from pytest_impacted.modes import GitMode, InvalidationScope
 
 
 #: What ``--impacted-backend`` may ask for (see :mod:`pytest_impacted.backends`): the fastest parser that can honour the
@@ -140,6 +140,22 @@ OPTIONS: tuple[Option, ...] = (
         default=False,
         cli=Cli(
             "no-dep-files", "no_dep_files", "Disable dependency and test-config file change detection.", default=False
+        ),
+    ),
+    Option(
+        "impacted_invalidation_scope",
+        "--impacted-invalidation-scope",
+        Kind.CHOICE,
+        "Which changed files the dependency-file list and invalidation globs see: 'project', those in the rootdir, "
+        "below it or in a directory above it (not another project's beside it); 'repository' (default), all.",
+        default=InvalidationScope.REPOSITORY.value,
+        choices=tuple(scope.value for scope in InvalidationScope),
+        cli=Cli(
+            "invalidation-scope",
+            "invalidation_scope",
+            "Which changed files the dependency-file list and invalidation globs see: 'project', those in the "
+            "root dir, below it or in a directory above it; 'repository' (default), all.",
+            default=InvalidationScope.REPOSITORY.value,
         ),
     ),
     Option(

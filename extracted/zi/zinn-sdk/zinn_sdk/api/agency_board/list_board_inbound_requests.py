@@ -98,10 +98,10 @@ def sync_detailed(
     log of successes only is a log that is empty exactly when somebody needs it.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -141,10 +141,10 @@ def sync(
     log of successes only is a log that is empty exactly when somebody needs it.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -179,10 +179,10 @@ async def asyncio_detailed(
     log of successes only is a log that is empty exactly when somebody needs it.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 
@@ -220,10 +220,10 @@ async def asyncio(
     log of successes only is a log that is empty exactly when somebody needs it.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        endpoint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
 

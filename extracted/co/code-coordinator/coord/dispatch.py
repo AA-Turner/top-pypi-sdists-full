@@ -2444,13 +2444,6 @@ class CapabilityRouting:
         )
 
 
-#: #4056: the only bracket tags a `type="work"` issue title leads with that
-#: name a BACKEND, as opposed to a bookkeeping tag (`[retry]`, `[fix-1]`,
-#: `[conflict-fix]`, ...) this function must ignore. Mirrors the capability
-#: names `smoke_tests.capability_rules`/`machines[].capabilities` already
-#: use for the same three quadraui backends.
-_KNOWN_BACKEND_CAPABILITIES = frozenset({"windows", "macos", "gtk"})
-
 #: Only the LEADING run of bracket tags counts as backend routing — a title
 #: that happens to mention `[gtk]` later, in free text, must not be read as
 #: a backend pin.
@@ -2468,17 +2461,22 @@ def backend_capability_from_title(issue_title: str) -> str | None:
     `coord.board_doctor_followthrough.normalize_capability`'s own
     `"win"->"windows"` alias table rather than a second copy of it (#2096,
     "one question, one answer"). Returns the first leading tag that
-    normalizes onto a KNOWN backend capability; a bookkeeping tag
+    normalizes onto `coord.board_doctor_followthrough.KNOWN_BACKEND_CAPABILITIES`
+    — the one shared "is this capability a native backend" set, also
+    reused by `coord.config.is_native_visible` (#4285); a bookkeeping tag
     (`[retry]`, `[fix-1]`) normalizes to itself and is simply skipped.
     """
-    from coord.board_doctor_followthrough import normalize_capability  # noqa: PLC0415
+    from coord.board_doctor_followthrough import (  # noqa: PLC0415
+        KNOWN_BACKEND_CAPABILITIES,
+        normalize_capability,
+    )
 
     match = _LEADING_TAGS_RE.match((issue_title or "").lstrip())
     if not match:
         return None
     for raw in re.findall(r"\[([^\]]+)\]", match.group(0)):
         capability = normalize_capability(raw)
-        if capability in _KNOWN_BACKEND_CAPABILITIES:
+        if capability in KNOWN_BACKEND_CAPABILITIES:
             return capability
     return None
 
@@ -2605,6 +2603,44 @@ def route_work_by_capability(
         unmet_capabilities=unmet,
         rerouted=best.name != proposed_machine_name,
     )
+
+
+def route_native_evidence_host(
+    *,
+    capability: str,
+    repo_name: str,
+    worker_machine_name: str,
+    board: "Board",
+    config: Config,
+    now: "datetime | None" = None,
+) -> str | None:
+    """Pick the machine to run a #4286 native-evidence leg on: one that
+    declares *capability* (e.g. ``"macos"`` for the ``mac-native`` driver)
+    and can build *repo_name* — THE SAME ranking
+    :func:`coord.smoke.rank_smoke_machines` already uses to route an
+    ordinary Test-stage fan-out leg to a capable host (#2096, "one
+    question, one answer": whether a machine can run a given capability
+    for this repo must never be answered two different ways). Deferred
+    import for the same circularity reason :func:`route_work_by_capability`
+    already documents above: :mod:`coord.smoke` imports
+    ``AGENT_PORT``/``ASSIGN_POST_TIMEOUT_SECS`` from this module.
+
+    Returns the chosen machine's name, preferring *worker_machine_name*
+    when it is itself capable and idle (a warm checkout is nice to have
+    but not required — unlike an ordinary smoke leg, a native-evidence
+    capture is cheap and rare, so this never refuses an otherwise-capable
+    busy machine). Returns ``None`` when no configured machine declares
+    *capability* at all, or every one that does is paused, cordoned, or in
+    its quiet-hours window right now — the caller's signal to park the row
+    with a "needs native evidence" reason rather than silently skip the
+    check or merge without it (#4284).
+    """
+    from coord.smoke import rank_smoke_machines  # noqa: PLC0415
+
+    ranked = rank_smoke_machines(
+        [capability], repo_name, worker_machine_name, board, config, now=now,
+    )
+    return ranked[0].machine.name if ranked else None
 
 
 @dataclass(frozen=True)

@@ -105,6 +105,37 @@ class _Registrations:
         self.measures = {}
 
 
+def _own_ego_config(config: EgoConfig) -> EgoConfig:
+    """A copy of *config* for one scenario to write its goal, waypoints and
+    snapped spawn into (#2747).
+
+    Built from the fields, not with :func:`copy.copy`, so the static check
+    (docs/typecheck.md) compiles it; the waypoint list is a list of its own.
+    The poses and the spawn location are replaced, never changed in place, so
+    sharing them is safe.  The copy is an :class:`EgoConfig`: a subclass's own
+    state is not kept.
+
+    A field added to :class:`EgoConfig` or :class:`VehicleEntityConfig` is
+    copied here too, as ``_same_vehicle_config`` (entity/vehicle_entity.py)
+    compares it; test_scenario_base's parity test fails until it is.
+    """
+    own = EgoConfig(
+        config.spawn_location,
+        vehicle_type=config.vehicle_type,
+        initial_speed_kmh=config.initial_speed_kmh,
+        spawn_retry_max_count=config.spawn_retry_max_count,
+        spawn_retry_t_step=config.spawn_retry_t_step,
+        spawn_retry_z_step=config.spawn_retry_z_step,
+        goal_pose=config.goal_pose,
+        waypoint_poses=config.waypoint_poses,
+    )
+    own.role_name = config.role_name
+    own.od_pose = config.od_pose
+    own.ground_projection = config.ground_projection
+    own.color = config.color
+    return own
+
+
 class BaseScenario(ABC):
     """Abstract base class for CARLA test scenarios.
 
@@ -190,7 +221,11 @@ class BaseScenario(ABC):
                 where it is going.  A scenario that derives the goal itself may
                 be given a config without one and assign :attr:`goal_pose` in
                 :meth:`setup`; one that ends setup with no goal at all is
-                refused (see :meth:`register_route_to_goal`).
+                refused (see :meth:`register_route_to_goal`).  The scenario
+                keeps a copy as :attr:`ego_config` and writes only to that, so
+                one config may build several scenarios; changing *ego_config*
+                after construction does not reach the scenario.  The copy is
+                an :class:`EgoConfig`: a subclass's own state is not kept.
             spawn_pose: Optional Lanelet2 pose for the ego spawn point.
                 When provided, :meth:`_setup_ego_spawn` can convert it to a
                 CARLA-snapped spawn location.
@@ -225,7 +260,10 @@ class BaseScenario(ABC):
         """
         from .entity.ego import EgoVehicle as _EgoVehicle  # noqa: PLC0415
 
-        self.ego_config = ego_config
+        # A copy: the goal, the waypoints and the snapped spawn this scenario
+        # writes are its own, not those of the next scenario built from the
+        # same config (#2747).
+        self.ego_config = _own_ego_config(ego_config)
         if not TYPE_CHECKING:
             # Codon cannot hold a class as a value (docs/typecheck.md): the
             # check compiles the rest of the constructor, with no `ego_type`.
@@ -505,12 +543,37 @@ class BaseScenario(ABC):
         :class:`EgoConfig` built with one -- wins, and an empty route leaves the
         goal unset, which only an ego that plans its own route is refused for.
 
+        The goal is the start (``s = 0``) of the last lanelet, which is
+        behind the spawn when that lanelet is the spawn's and the route does
+        not come back round to it -- a route of the spawn lanelet alone, or
+        one that ends there: that is refused rather than sending the ego
+        backwards (#2807).  The goal must be ahead of the spawn, as a
+        declarative route's is.
+
         Call it from :meth:`setup` before :meth:`_setup_ego_spawn`, which is
         where the goal is handed to an ego that plans its own route.
+
+        Raises:
+            ValueError: If the route's last lanelet is the spawn's and comes
+                nowhere else in the route.
         """
         if self.goal_pose is not None or not route_lanelet_ids:
             return
-        self.goal_pose = Lanelet2Pose(lanelet_id=route_lanelet_ids[-1], s=0.0)
+        last = route_lanelet_ids[-1]
+        spawn = self._spawn_pose
+        if (
+            spawn is not None
+            and spawn.lanelet_id == last
+            and list(route_lanelet_ids).index(last) == len(route_lanelet_ids) - 1
+        ):
+            msg = (
+                f"{type(self).__name__}'s route {list(route_lanelet_ids)} ends on "
+                f"the spawn lanelet {last}: a goal at its start would be behind "
+                "the spawn. Name the lanelets after the spawn, or set "
+                "'ego.goal_lanelet_id' and 'ego.goal_s' in the scenario config."
+            )
+            raise ValueError(msg)
+        self.goal_pose = Lanelet2Pose(lanelet_id=last, s=0.0)
 
     def derive_waypoints_from_route(self, route_lanelet_ids: Sequence[int]) -> None:
         """Make the route the scenario asserts the route Autoware is asked for.
@@ -529,6 +592,14 @@ class BaseScenario(ABC):
         Autoware reach the configured goal without ever driving it, which is the
         shortcut this exists to prevent.
 
+        A route that lists the spawn lanelet -- natural for "the lanelets the
+        ego must visit" -- is read from the lanelet after it: the spawn
+        lanelet and any before it are not waypoints, a waypoint at their
+        start being behind the spawn (#2807), as a declarative scenario's
+        route is read (:class:`~autoware_carla_scenario.declarative.DeclarativeScenario`).
+        A route that names nothing after the spawn lanelet derives none (and
+        logs so, at debug level).
+
         Waypoints already named elsewhere win, and an empty route leaves them
         empty -- a run with no particular way there is a legitimate run.
 
@@ -539,9 +610,20 @@ class BaseScenario(ABC):
         """
         if self.waypoint_poses or not route_lanelet_ids:
             return
+        ids = list(route_lanelet_ids)
+        spawn = self._spawn_pose
+        if spawn is not None and spawn.lanelet_id in ids:
+            ids = ids[ids.index(spawn.lanelet_id) + 1 :]
+        if not ids:
+            logger.debug(
+                "%s: the route %s ends on the spawn lanelet; no waypoints",
+                type(self).__name__,
+                list(route_lanelet_ids),
+            )
+            return
         goal = self.goal_pose
-        ends_at_the_goal = goal is None or goal.lanelet_id == route_lanelet_ids[-1]
-        via = route_lanelet_ids[:-1] if ends_at_the_goal else route_lanelet_ids
+        ends_at_the_goal = goal is None or goal.lanelet_id == ids[-1]
+        via = ids[:-1] if ends_at_the_goal else ids
         self.waypoint_poses = [
             Lanelet2Pose(lanelet_id=lanelet_id, s=0.0) for lanelet_id in via
         ]

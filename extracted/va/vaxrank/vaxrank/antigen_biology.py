@@ -2,7 +2,9 @@
 
 import hashlib
 
-from Bio.Align import PairwiseAligner
+import numpy as np
+from biotite.sequence import Alphabet, GeneralSequence
+from biotite.sequence.align import SubstitutionMatrix, align_optimal
 
 from .coding_context import antigen_source_label, isovar_candidates
 from .report_display import (
@@ -154,10 +156,21 @@ def resolve_cta_protein_contexts(ranked_variants_with_vaccine_peptides, source_e
 def sequence_difference(tumor, reference, start=0, end=None):
     """Display a sequence alignment; no inference of ancestry or read phase."""
     if tumor and reference:
-        aligner = PairwiseAligner(mode='global', match_score=2, mismatch_score=-1,
-                                 open_gap_score=-3, extend_gap_score=-0.5)
-        alignment = aligner.align(tumor, reference)[0]
-        left, right = alignment[0], alignment[1]
+        # Scale affine scores by 2 (match=+4, mismatch=-2, open=-6, extend=-1)
+        # to preserve exact (+2, -1, -3, -0.5) relative weighting in Biotite's
+        # integer substitution matrix.
+        alphabet = Alphabet(sorted(set(tumor) | set(reference)))
+        scores = np.full((len(alphabet), len(alphabet)), -2, dtype=np.int32)
+        np.fill_diagonal(scores, 4)
+        matrix = SubstitutionMatrix(alphabet, alphabet, scores)
+        alignment = align_optimal(
+            GeneralSequence(alphabet, tumor),
+            GeneralSequence(alphabet, reference),
+            matrix,
+            gap_penalty=(-6, -1),
+            terminal_penalty=True,
+        )[0]
+        left, right = alignment.get_gapped_sequences()
     else:
         width = max(len(tumor), len(reference))
         left, right = tumor.ljust(width, '-'), reference.ljust(width, '-')
@@ -363,12 +376,26 @@ def antigen_biology(antigen, *, source_evidence=None, peptides=(), protein_conte
     if antigen.kind == 'CTA':
         meta = dict(antigen.source_metadata)
         ts_cat = meta.get('oncoref_target_selection_category')
+        ts_cls = meta.get('oncoref_target_selection_classification')
         ts_policy = meta.get('oncoref_target_selection_policy_id')
         if ts_cat:
-            label = ts_cat + (f' ({ts_policy})' if ts_policy else '')
+            base = ts_cls if ts_cls and ts_cls != ts_cat else ts_cat
+            label = base + (f' ({ts_policy})' if ts_policy else '')
             facts.append(('OncoRef target class', label))
         elif ts_policy:
             facts.append(('OncoRef target policy', ts_policy))
+        ts_snapshot = meta.get('oncoref_selection_snapshot_id')
+        if ts_snapshot:
+            facts.append(('OncoRef snapshot', ts_snapshot))
+        legacy_label = meta.get('legacy_cta_label')
+        if legacy_label:
+            facts.append(('Legacy CTA label', legacy_label))
+        for rec in getattr(antigen.tumor_specificity, 'evidence_records', ()) or ():
+            if rec.evidence_kind in ('patient_tumor_expression', 'patient_expression'):
+                val = f'{rec.numeric_value:g} {rec.unit}' if rec.numeric_value is not None else 'missing'
+                thr = f' (threshold >= {rec.threshold:g} {rec.unit})' if rec.threshold is not None else ''
+                facts.append(('Patient tumor expression', f'{val}{thr}'))
+                break
 
     all_epitopes = [e for p in peptides for e in p.epitopes]
     ctx = protein_context or {}

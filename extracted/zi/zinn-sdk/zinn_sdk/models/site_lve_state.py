@@ -19,18 +19,18 @@ T = TypeVar("T", bound="SiteLveState")
 
 @_attrs_define
 class SiteLveState:
-    """The site's CloudLinux LVE resource tier — `docs/204` §7b. ⭐ `ep` is the limit that emits `508 Resource Limit Is
-    Reached`, which is why this is on a customer screen at all: it converts "your server is broken" into "you hit your
-    plan's limit, here is the upgrade".
+    """The site's CloudLinux LVE resource tier. ⭐ `ep` is the limit that emits `508 Resource Limit Is Reached`, which is
+    why this is on a customer screen at all: it converts "your server is broken" into "you hit your plan's limit, here
+    is the upgrade".
 
         Attributes:
-            upgrade (SiteLveStateUpgrade): What the customer can buy for this site (`docs/866` §3). The tier is the PLAN's
-                rung — at least its product line's floor (D39: `growth` on every hosting line, `starter` on footprint-free),
-                higher if the plan's price per site earns it, or an explicit `lve_tier` grant — raised N rungs by a level-N
-                performance boost. `offers` lists every level that would lift THIS site higher than it runs today, and is EMPTY
-                for a static site (served from disk, so no level would make it faster; an order for one is refused
-                `boost_adds_nothing`); buying a higher level retires a lower one's charge. ⛔ No prices here: the panel reads
-                each level's price from `GET /v1/extras` (`extra_code`) in the customer's own currency.
+            upgrade (SiteLveStateUpgrade): What the customer can buy for this site. The tier is the PLAN's rung — at least
+                its product line's floor (D39: `growth` on every hosting line, `starter` on footprint-free), higher if the
+                plan's price per site earns it, or an explicit `lve_tier` grant — raised N rungs by a level-N performance boost.
+                `offers` lists every level that would lift THIS site higher than it runs today, and is EMPTY for a static site
+                (served from disk, so no level would make it faster; an order for one is refused `boost_adds_nothing`); buying a
+                higher level retires a lower one's charge. ⛔ No prices here: the panel reads each level's price from `GET
+                /v1/extras` (`extra_code`) in the customer's own currency.
             tier (SiteLveStateTier):
             tier_label_key (str):
             limits (list[SiteLveStateLimitsItem]):

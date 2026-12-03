@@ -23,14 +23,13 @@ class CartLine:
     exposed.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             kind (LineKind): What a cart/order line buys.
             unit_amount_minor (int):
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             line_total_minor (int): unit − discount + tax (tax is zero until checkout).
-            listed_amount_minor (int | None | Unset): L66 (docs/82 §2-fx) — on a marketplace line CHARGED in EUR/GBP, the
-                listed USD price (minor units) it was converted from at the locked rate; null on every other line.
+            listed_amount_minor (int | None | Unset): on a marketplace line CHARGED in EUR/GBP, the listed USD price (minor
+                units) it was converted from at the locked rate; null on every other line.
             listed_currency (None | str | Unset): The listing currency (`USD`) when `listed_amount_minor` is set, else null.
             prepaid_term_months (int | Unset): SEOUPFRONT: the months `unit_amount_minor` pays for at once; `1` on a line
                 that is not prepaid.

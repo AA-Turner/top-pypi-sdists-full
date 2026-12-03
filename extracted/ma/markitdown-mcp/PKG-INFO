@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: markitdown-mcp
-Version: 0.0.1a8
+Version: 0.0.1a9
 Summary: An MCP server for the "markitdown" library.
 Project-URL: Documentation, https://github.com/microsoft/markitdown#readme
 Project-URL: Issues, https://github.com/microsoft/markitdown/issues
@@ -16,7 +16,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.10
-Requires-Dist: markitdown[all]<0.2.0,>=0.1.9
+Requires-Dist: markitdown[all]<2.0,>=0.1.10
 Requires-Dist: mcp<3.0.0,>=2.1.1
 Description-Content-Type: text/markdown
 
@@ -154,6 +154,8 @@ Finally:
 ## Security Considerations
 
 The server does not support authentication, and runs with the privileges of the user running it. For this reason, when running in SSE or Streamable HTTP mode, the server binds by default to `localhost`. Even still, it is important to recognize that the server can be accessed by any process or users on the same local machine, and that the `convert_to_markdown` tool can be used to read any file that the server's user has access to, or any data from the network. If you require additional security, consider running the server in a sandboxed environment, such as a virtual machine or container, and ensure that the user permissions are properly configured to limit access to sensitive files and network segments. Above all, DO NOT bind the server to other interfaces (non-localhost) unless you understand the security implications of doing so.
+
+Although MarkItDown enforces some resource limits, callers are responsible for configuring process or sandbox limits to protect against resource exhaustion.
 
 ## Trademarks
 

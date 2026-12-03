@@ -24,6 +24,9 @@ from __future__ import annotations
 
 import pytest
 
+from doppler.dsss.tests.validation.async_dsss_pool import (
+    validate as async_dsss_pool_validate,
+)
 from doppler.dsss.tests.validation.async_dsss_receiver import (
     validate as async_dsss_receiver_validate,
 )
@@ -36,17 +39,14 @@ from doppler.dsss.tests.validation.burst_despreader import (
 from doppler.dsss.tests.validation.dsss_burst_receiver import (
     validate as dsss_burst_receiver_validate,
 )
-from doppler.dsss.tests.validation.ppe import (
-    validate as ppe_validate,
-)
 from doppler.tests._validation_common import assert_renders
 
 OBJECTS = {
+    "async_dsss_pool": async_dsss_pool_validate,
     "async_dsss_receiver": async_dsss_receiver_validate,
     "burst_demod": burst_demod_validate,
     "burst_despreader": burst_despreader_validate,
     "dsss_burst_receiver": dsss_burst_receiver_validate,
-    "ppe": ppe_validate,
 }
 
 

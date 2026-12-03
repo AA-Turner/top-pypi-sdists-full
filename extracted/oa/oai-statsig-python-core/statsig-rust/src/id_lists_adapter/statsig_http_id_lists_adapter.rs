@@ -34,8 +34,8 @@ use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use std::collections::HashMap;
 use std::future::Future;
 use std::ops::{ControlFlow, Range};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 use tokio::sync::{
     Notify, OnceCell, OwnedMutexGuard, OwnedRwLockWriteGuard, RwLock as AsyncRwLock, Semaphore,
@@ -112,7 +112,7 @@ pub struct StatsigHttpIdListsAdapter {
     partial_refresh: bool,
     initial_base_cache: Option<Arc<SharedInitialBaseCache>>,
     listener: RwLock<Option<HttpIdListsListener>>,
-    pub(crate) membership_resolver: OnceLock<Weak<RemoteIdListResolver>>,
+    pub(crate) membership_resolver: Option<Arc<RemoteIdListResolver>>,
     refresh_gate: Arc<tokio::sync::Mutex<()>>,
     transport: IdListHttpTransport,
     sync_interval_duration: Duration,
@@ -163,7 +163,7 @@ impl StatsigHttpIdListsAdapter {
             pending_start: options.state_read_429_retry_enabled().then(Mutex::default),
             initial_base_cache: None,
             listener: RwLock::new(None),
-            membership_resolver: OnceLock::new(),
+            membership_resolver: None,
             refresh_gate: Default::default(),
             transport: IdListHttpTransport::new(sdk_key, options, ops_stats.clone()),
             sync_interval_duration,
@@ -349,7 +349,11 @@ impl StatsigHttpIdListsAdapter {
             .transport
             .fetch_id_list_manifests_from_network(background)
             .await;
-        if let Some(resolver) = self.membership_resolver.get().and_then(Weak::upgrade) {
+        if let Some(resolver) = &self.membership_resolver {
+            if let Ok(manifest) = &new_manifest {
+                self.while_running(resolver.prepare_runtime(manifest))
+                    .await?;
+            }
             let _handoff = self.shutdown.handoff.lock();
             self.ensure_running()?;
             // Shared eager workers used to trust revisions for the lifetime of the catalog.
@@ -358,13 +362,16 @@ impl StatsigHttpIdListsAdapter {
                 .then(|| (self.sync_interval_duration * 3).max(Duration::from_secs(180)));
             resolver.observe_manifest_poll(new_manifest.as_ref().ok(), max_age);
         }
-        let new_manifest = new_manifest?;
+        let mut new_manifest = new_manifest?;
         self.transport.add_process_start_marker(
             KeyType::GetIDListSources,
             Some(new_manifest.len()),
             None,
         );
         summary.manifest_success = true;
+        if self.membership_resolver.is_some() {
+            new_manifest.retain(|_, entry| !entry.is_remote());
+        }
         let result = self
             .process_id_lists(
                 new_manifest,

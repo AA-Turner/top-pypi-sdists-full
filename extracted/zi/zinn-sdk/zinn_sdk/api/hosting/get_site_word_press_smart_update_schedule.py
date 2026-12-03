@@ -78,13 +78,12 @@ def sync_detailed(
 ) -> Response[Error | SiteSmartUpdateScheduleResponse]:
     """The site's scheduled smart update window and what the last window did.
 
-     Scheduled smart updates (docs/1135 §8.1): every day or one weekday, at an hour in the customer's
-    time zone, a smart update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed
-    with the others). A site with no schedule reads `enabled: false` with the default window. Requires
-    `sites.view`.
+     Scheduled smart updates: every day or one weekday, at an hour in the customer's time zone, a smart
+    update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed with the others).
+    A site with no schedule reads `enabled: false` with the default window. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -113,13 +112,12 @@ def sync(
 ) -> Error | SiteSmartUpdateScheduleResponse | None:
     """The site's scheduled smart update window and what the last window did.
 
-     Scheduled smart updates (docs/1135 §8.1): every day or one weekday, at an hour in the customer's
-    time zone, a smart update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed
-    with the others). A site with no schedule reads `enabled: false` with the default window. Requires
-    `sites.view`.
+     Scheduled smart updates: every day or one weekday, at an hour in the customer's time zone, a smart
+    update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed with the others).
+    A site with no schedule reads `enabled: false` with the default window. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -143,13 +141,12 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSmartUpdateScheduleResponse]:
     """The site's scheduled smart update window and what the last window did.
 
-     Scheduled smart updates (docs/1135 §8.1): every day or one weekday, at an hour in the customer's
-    time zone, a smart update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed
-    with the others). A site with no schedule reads `enabled: false` with the default window. Requires
-    `sites.view`.
+     Scheduled smart updates: every day or one weekday, at an hour in the customer's time zone, a smart
+    update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed with the others).
+    A site with no schedule reads `enabled: false` with the default window. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -176,13 +173,12 @@ async def asyncio(
 ) -> Error | SiteSmartUpdateScheduleResponse | None:
     """The site's scheduled smart update window and what the last window did.
 
-     Scheduled smart updates (docs/1135 §8.1): every day or one weekday, at an hour in the customer's
-    time zone, a smart update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed
-    with the others). A site with no schedule reads `enabled: false` with the default window. Requires
-    `sites.view`.
+     Scheduled smart updates: every day or one weekday, at an hour in the customer's time zone, a smart
+    update starts on its own (the same run as `startSiteWordPressSmartUpdate`, listed with the others).
+    A site with no schedule reads `enabled: false` with the default window. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

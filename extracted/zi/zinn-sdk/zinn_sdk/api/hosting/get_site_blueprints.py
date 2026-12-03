@@ -109,16 +109,15 @@ def sync_detailed(
     picker built on it cannot drift from the guard. Requires `sites.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        stack_type (StackType | Unset): The application stack a site runs (docs/04 §1).
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        stack_type (StackType | Unset): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139,
-            docs/564): we install them ourselves from each project's own distribution, and the tuning
-            that makes them work — PHP extensions through CloudLinux's selector, a per-account ini,
-            LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A site on
-            one of those stacks whose placement is not our fleet is refused rather than provisioned as
-            an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install
+            them ourselves from each project's own distribution, and the tuning that makes them work —
+            PHP extensions through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a
+            Redis ACL user — has no equivalent on a resold package. A site on one of those stacks
+            whose placement is not our fleet is refused rather than provisioned as an empty account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not
             interchangeable. `one_click` installs from a resold platform's own catalogue and can only
@@ -171,16 +170,15 @@ def sync(
     picker built on it cannot drift from the guard. Requires `sites.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        stack_type (StackType | Unset): The application stack a site runs (docs/04 §1).
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        stack_type (StackType | Unset): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139,
-            docs/564): we install them ourselves from each project's own distribution, and the tuning
-            that makes them work — PHP extensions through CloudLinux's selector, a per-account ini,
-            LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A site on
-            one of those stacks whose placement is not our fleet is refused rather than provisioned as
-            an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install
+            them ourselves from each project's own distribution, and the tuning that makes them work —
+            PHP extensions through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a
+            Redis ACL user — has no equivalent on a resold package. A site on one of those stacks
+            whose placement is not our fleet is refused rather than provisioned as an empty account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not
             interchangeable. `one_click` installs from a resold platform's own catalogue and can only
@@ -228,16 +226,15 @@ async def asyncio_detailed(
     picker built on it cannot drift from the guard. Requires `sites.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        stack_type (StackType | Unset): The application stack a site runs (docs/04 §1).
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        stack_type (StackType | Unset): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139,
-            docs/564): we install them ourselves from each project's own distribution, and the tuning
-            that makes them work — PHP extensions through CloudLinux's selector, a per-account ini,
-            LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A site on
-            one of those stacks whose placement is not our fleet is refused rather than provisioned as
-            an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install
+            them ourselves from each project's own distribution, and the tuning that makes them work —
+            PHP extensions through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a
+            Redis ACL user — has no equivalent on a resold package. A site on one of those stacks
+            whose placement is not our fleet is refused rather than provisioned as an empty account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not
             interchangeable. `one_click` installs from a resold platform's own catalogue and can only
@@ -288,16 +285,15 @@ async def asyncio(
     picker built on it cannot drift from the guard. Requires `sites.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        stack_type (StackType | Unset): The application stack a site runs (docs/04 §1).
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        stack_type (StackType | Unset): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139,
-            docs/564): we install them ourselves from each project's own distribution, and the tuning
-            that makes them work — PHP extensions through CloudLinux's selector, a per-account ini,
-            LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A site on
-            one of those stacks whose placement is not our fleet is refused rather than provisioned as
-            an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install
+            them ourselves from each project's own distribution, and the tuning that makes them work —
+            PHP extensions through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a
+            Redis ACL user — has no equivalent on a resold package. A site on one of those stacks
+            whose placement is not our fleet is refused rather than provisioned as an empty account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not
             interchangeable. `one_click` installs from a resold platform's own catalogue and can only

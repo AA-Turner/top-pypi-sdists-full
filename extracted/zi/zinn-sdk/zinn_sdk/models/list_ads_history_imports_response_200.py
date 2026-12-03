@@ -18,8 +18,8 @@ T = TypeVar("T", bound="ListAdsHistoryImportsResponse200")
 class ListAdsHistoryImportsResponse200:
     """
     Attributes:
-        recommended (AdsHistoryThresholds): History-import thresholds (za-159, docs/1006 §80); the Recommended defaults
-            when returned as `recommended`.
+        recommended (AdsHistoryThresholds): History-import thresholds; the Recommended defaults when returned as
+            `recommended`.
         imports (list[AdsHistoryImport]):
     """
 

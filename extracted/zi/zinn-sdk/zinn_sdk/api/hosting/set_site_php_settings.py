@@ -108,7 +108,7 @@ def sync_detailed(
     that does not exist. Requires `sites.view` + `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpSettingsUpdate): The **complete** desired state. An omitted key is left
             alone; an omitted *member* of a key that IS present is cleared.
@@ -156,7 +156,7 @@ def sync(
     that does not exist. Requires `sites.view` + `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpSettingsUpdate): The **complete** desired state. An omitted key is left
             alone; an omitted *member* of a key that IS present is cleared.
@@ -199,7 +199,7 @@ async def asyncio_detailed(
     that does not exist. Requires `sites.view` + `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpSettingsUpdate): The **complete** desired state. An omitted key is left
             alone; an omitted *member* of a key that IS present is cleared.
@@ -245,7 +245,7 @@ async def asyncio(
     that does not exist. Requires `sites.view` + `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpSettingsUpdate): The **complete** desired state. An omitted key is left
             alone; an omitted *member* of a key that IS present is cleared.

@@ -83,9 +83,9 @@ def sync_detailed(
     put the site address back, or for an intrusion finding move the malware files to quarantine, demote
     the rogue administrators or remove the attacker hooks).
 
-     L06 s1014 (docs/1027 §6). Runs in the background (202); the finding's state changes when it is done.
-    Core files are re-installed at the site's OWN WordPress version, never wp-content. Requires
-    `sites.panel_access`. Audit-logged as `site.integrity.repair_requested`.
+     Runs in the background (202); the finding's state changes when it is done. Core files are re-
+    installed at the site's OWN WordPress version, never wp-content. Requires `sites.panel_access`.
+    Audit-logged as `site.integrity.repair_requested`.
 
     Args:
         site_id (UUID):
@@ -121,9 +121,9 @@ def sync(
     put the site address back, or for an intrusion finding move the malware files to quarantine, demote
     the rogue administrators or remove the attacker hooks).
 
-     L06 s1014 (docs/1027 §6). Runs in the background (202); the finding's state changes when it is done.
-    Core files are re-installed at the site's OWN WordPress version, never wp-content. Requires
-    `sites.panel_access`. Audit-logged as `site.integrity.repair_requested`.
+     Runs in the background (202); the finding's state changes when it is done. Core files are re-
+    installed at the site's OWN WordPress version, never wp-content. Requires `sites.panel_access`.
+    Audit-logged as `site.integrity.repair_requested`.
 
     Args:
         site_id (UUID):
@@ -154,9 +154,9 @@ async def asyncio_detailed(
     put the site address back, or for an intrusion finding move the malware files to quarantine, demote
     the rogue administrators or remove the attacker hooks).
 
-     L06 s1014 (docs/1027 §6). Runs in the background (202); the finding's state changes when it is done.
-    Core files are re-installed at the site's OWN WordPress version, never wp-content. Requires
-    `sites.panel_access`. Audit-logged as `site.integrity.repair_requested`.
+     Runs in the background (202); the finding's state changes when it is done. Core files are re-
+    installed at the site's OWN WordPress version, never wp-content. Requires `sites.panel_access`.
+    Audit-logged as `site.integrity.repair_requested`.
 
     Args:
         site_id (UUID):
@@ -190,9 +190,9 @@ async def asyncio(
     put the site address back, or for an intrusion finding move the malware files to quarantine, demote
     the rogue administrators or remove the attacker hooks).
 
-     L06 s1014 (docs/1027 §6). Runs in the background (202); the finding's state changes when it is done.
-    Core files are re-installed at the site's OWN WordPress version, never wp-content. Requires
-    `sites.panel_access`. Audit-logged as `site.integrity.repair_requested`.
+     Runs in the background (202); the finding's state changes when it is done. Core files are re-
+    installed at the site's OWN WordPress version, never wp-content. Requires `sites.panel_access`.
+    Audit-logged as `site.integrity.repair_requested`.
 
     Args:
         site_id (UUID):

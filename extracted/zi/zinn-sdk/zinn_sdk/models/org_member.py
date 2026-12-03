@@ -19,8 +19,7 @@ class OrgMember:
     for the caller's own permissions, the privilege-inversion guard and last-owner protection.
 
         Attributes:
-            user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            user_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             email (str):
             name (str): Display name; may be empty for an account that never set one.
             roles (list[str]): Every role this person holds in this org, sorted. Example: ['owner'].

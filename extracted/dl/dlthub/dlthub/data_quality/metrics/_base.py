@@ -4,14 +4,37 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Mapping, Sequence
-from typing import Any, get_type_hints
+from typing import Any, ClassVar, Optional, Union
 
-from dlt.common.utils import simple_repr, without_none
+from dlt.common.data_types import TDataType
+from dlt.common.schema.typing import TColumnType
+from dlt.common.utils import digest128, simple_repr, without_none
+from sqlglot import exp as sge
 
+from dlthub.data_quality._engine import AggregateMeasure, Measure, MeasureContext, count_where
 from dlthub.data_quality.typing import TMetricLevel
+
+MAX_DESCRIBED_VALUES = 10
+"""Values of an argument shown in a description"""
+
+
+def format_description(template: str, **arguments: Any) -> str:
+    """Formats `template` with `arguments` on one line, long lists of values are shortened."""
+    shortened = {name: _shorten_values(value) for name, value in arguments.items()}
+    return " ".join(template.format(**shortened).split())
+
+
+def _shorten_values(value: Any) -> Any:
+    if isinstance(value, (list, tuple)) and len(value) > MAX_DESCRIBED_VALUES:
+        shown = ", ".join(repr(item) for item in value[:MAX_DESCRIBED_VALUES])
+        return f"[{shown}, ... {len(value) - MAX_DESCRIBED_VALUES} more]"
+    return value
 
 
 class _BaseMetricDefinition:
+    return_type: ClassVar[Optional[TDataType]] = None
+    """dlt data type of the metric value. `None` means the type of the input column"""
+
     def __init__(self, **kwargs: Any):
         """Initialize the metric with the given arguments"""
         self._arguments = without_none(kwargs)
@@ -26,22 +49,15 @@ class _BaseMetricDefinition:
         return self.__class__.__name__
 
     @property
-    def description(self) -> str:
-        return self.__doc__.format(**self.arguments)
-
-    @abc.abstractmethod
-    def expr(self, *args: Any, **kwargs: Any) -> Any:
-        """SQL, SQLGlot, or Ibis expression underlying the check"""
+    def qualified_name(self) -> str:
+        """Name that identifies the metric together with its arguments ie. `quantile__0.9`"""
+        if not self.arguments:
+            return self.name
+        return "__".join([self.name, *(str(self.arguments[k]) for k in sorted(self.arguments))])
 
     @property
-    def return_type(self) -> type:
-        """Return type of the metric"""
-        return get_type_hints(self.expr)["return"]  # type: ignore[no-any-return]
-
-    # @abc.abstractmethod
-    # @property
-    # def is_variant(self) -> bool:
-    #     """True if the metric return type depends on the input type."""
+    def description(self) -> str:
+        return format_description(self.__doc__, **self.arguments)
 
     @property
     def parameters(self) -> Sequence[str]:
@@ -54,16 +70,18 @@ class _BaseMetricDefinition:
         return self._arguments
 
     def __repr__(self) -> str:
-        return simple_repr(
-            self.name, **{k: v for k, v in self.arguments.items() if k != "true_is_success"}
-        )
+        return simple_repr(self.name, **self.arguments)
+
+    def _identity(self) -> tuple[Any, ...]:
+        return (self.qualified_name, self.level)
 
     def __eq__(self, other: Any) -> bool:
-        return bool(
-            self.name == getattr(other, "name", None)
-            and self.level == getattr(other, "level", None)
-            and self.arguments == getattr(other, "arguments", None)
-        )
+        if not isinstance(other, _BaseMetricDefinition):
+            return False
+        return self._identity() == other._identity()
+
+    def __hash__(self) -> int:
+        return hash(self._identity())
 
 
 class ColumnMetricDefinition(_BaseMetricDefinition):
@@ -79,14 +97,89 @@ class ColumnMetricDefinition(_BaseMetricDefinition):
     def level(self) -> TMetricLevel:
         return "column"
 
+    @property
+    def description(self) -> str:
+        return format_description(self.__doc__, column=self.column, **self.arguments)
+
+    def data_type(self, ctx: MeasureContext) -> TColumnType:
+        """Data type of the metric value computed on `ctx` relation"""
+        if self.return_type is not None:
+            return {"data_type": self.return_type}
+        column_schema = ctx.column_schema(self.column)
+        data_type: TColumnType = {"data_type": column_schema["data_type"]}
+        for hint in ("precision", "scale", "timezone"):
+            if hint in column_schema:
+                data_type[hint] = column_schema[hint]  # type: ignore[literal-required]
+        return data_type
+
+    def expr(self, column: sge.Expression) -> sge.Expression:
+        """Aggregate over `column` that computes the metric"""
+        raise NotImplementedError()
+
+    def measure(self, ctx: MeasureContext) -> Measure:
+        return AggregateMeasure(
+            data_type=self.data_type(ctx), aggregate=self.expr(ctx.column(self.column))
+        )
+
+    def __repr__(self) -> str:
+        return simple_repr(self.name, column=self.column, **self.arguments)
+
+    def _identity(self) -> tuple[Any, ...]:
+        return (*super()._identity(), self.column)
+
 
 class TableMetricDefinition(_BaseMetricDefinition):
     @property
     def level(self) -> TMetricLevel:
         return "table"
 
+    @abc.abstractmethod
+    def measure(self, ctx: MeasureContext) -> Measure:
+        """Measure that computes the metric on `ctx` relation"""
+
+
+class RowCountMetric(_BaseMetricDefinition):
+    """Metric that counts rows for which `build_row_condition` is true. Combined with the level
+    of the metric ie. `class null_count(RowCountMetric, ColumnMetricDefinition)`."""
+
+    return_type: ClassVar[Optional[TDataType]] = "bigint"
+
+    def build_row_condition(self, ctx: MeasureContext) -> sge.Expression:
+        """Condition that is true for counted rows of `ctx` relation, never NULL"""
+        raise NotImplementedError()
+
+    def measure(self, ctx: MeasureContext) -> Measure:
+        return count_where(self.build_row_condition(ctx))
+
 
 class DatasetMetricDefinition(_BaseMetricDefinition):
     @property
     def level(self) -> TMetricLevel:
         return "dataset"
+
+    @abc.abstractmethod
+    def expr(self, dataset: Any) -> Any:
+        """Computes the metric value on `dataset`"""
+
+
+TTableMetricDefinition = Union[ColumnMetricDefinition, TableMetricDefinition]
+"""Metric computed on one table: a column or a table metric"""
+
+
+def metric_id(
+    schema_name: str,
+    table_name: Optional[str],
+    column_name: Optional[str],
+    metric_def: _BaseMetricDefinition,
+) -> str:
+    """Identifies `metric_def` computed on a column, table or dataset of `schema_name` across
+    runs."""
+    return digest128(
+        "|".join((
+            schema_name,
+            table_name or "",
+            column_name or "",
+            metric_def.level,
+            metric_def.qualified_name,
+        ))
+    )

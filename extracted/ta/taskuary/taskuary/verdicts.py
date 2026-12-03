@@ -204,6 +204,10 @@ def content_envelope(row) -> dict:
 
 
 _RUNNING, _RUNNING_LOCK = set(), threading.Lock()   # action reviews whose act is running right now (one server process per home)
+def pressing(rid) -> bool:
+    """Whether review `rid`'s own press is running now (_claim_act): no other road settles it under that press - it is the press's to mark,
+    once it has run (walk 37: the page its click left greyed it mid-press, and the press that went read back "already replaced")."""
+    return rid in _RUNNING
 
 
 # AN ACT A RESTART CUT IS SAID ON ITS CARD (the timeline stress round, 2026-11-18): the claim above lives in the process, so the next start drew
@@ -358,11 +362,10 @@ def _deliver_review(store, rv, final, verb, actor, note=None, cc=None, envelope=
     # ...and BCC and the subject as the card has them (the owner, 2026-11-08: one email card, every field editable, edits go out with Send)
     if bcc is not None: env['bcc'] = list(bcc)
     if subject is not None and ' '.join(str(subject).split()): env['subject'] = ' '.join(str(subject).split())[:200]
-    # a NEW email on a task leaves from the mailbox the task's mail came in on - not the first Outlook card, which sent a
-    # second mailbox's business out under the first one's address. Nothing came in by mail: its profile's own, else send_out's own fallback
-    # as before - and where every mailbox is another profile's the send fails as any send does: kept on its card, with its fix (outbound.new_from)
+    # a NEW email on a task leaves from the one mailbox answer (outbound.from_box) - not the first Outlook card, which sent a second mailbox's
+    # business out under the first one's address; where every mailbox is another profile's the send fails as any send does: kept on its card, with its fix
     if outgoing and not env.get('kind') and str(env.get('channel') or '').lower() == 'email' and not env.get('mailbox'):
-        try: box = outbound.new_from(store, rv.get('TaskId'))
+        try: box = outbound.from_box(store, rv.get('TaskId'))
         except outbound.Fixable as e: box, send_fn = None, _refuses(e)
         if box: env['mailbox'] = box
     # ...A FILE THAT CAME ON THE TASK'S MAIL GOES ONLY WHILE THAT MAIL IS STILL THE TASK'S (agenttools.mail_file): checked at the door it was
@@ -708,7 +711,9 @@ def decide(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bool
         from . import card
         try: card.went(store, rv)
         except Exception as e: logger.warning(f"rv{rv.get('ReviewId')}: it went, and its to-do was not ticked - {e}")
-    if QUIET.get(): return out
+    # ...and a card a call of its agent waits on is that call's answer (presswait.holding): its press wakes nobody - what came of it is the answer
+    from . import presswait
+    if QUIET.get() or presswait.holding(rv.get('ReviewId')): return out
     if went:
         from . import cardqueue, general, proposals
         actor = a[2] if len(a) > 2 else kw.get('actor', 'owner')
@@ -735,11 +740,14 @@ def decide(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bool
     # ran (stale, a blank, already answered), and never a held turn's steps, whose card tells its agent once for all (shellgate.approve_steps)
     elif verb_in in ('approve', 'edit', 'merge_anyway', 'close_pr') and rv.get('TaskId') and (out.get('act_failed') or out.get('delivery') in ('failed', 'unknown')):
         from . import cardqueue, demo, general, shellgate
-        # ...but a tab of a set while another tab still waits is the set's: one card, heard once all of it is settled (cardqueue.tabs_wait)
-        if not demo.enabled() and shellgate._batch.get() is None and not cardqueue.tabs_wait(store, rv):
+        # ...and a tab of a set that failed moves on at once (cardqueue.move_on): the tabs still waiting leave its card, to come back as a new
+        # one once its agent's work on the failure is over
+        if not demo.enabled() and shellgate._batch.get() is None:
+            cardqueue.move_on(store, rv)
             try:
                 if general.failed(store, rv['TaskId'], rv['ReviewId'], a[2] if len(a) > 2 else kw.get('actor', 'owner'),
                                   also=cardqueue.unheard_failures(store, rv['TaskId'])): out['told'] = True
+                else: cardqueue.bring_back(store, rv['TaskId'])
             except Exception as e: logger.warning(f"rv{rv.get('ReviewId')}: the agent was not told it failed - {e}")
     # ...HIS NO NEVER WAKES THE AGENT (the owner, 2026-11-26: a click on a card wakes its agent only where it failed or the agent has something
     # to do next - Dismiss on two posts of three woke it twice, and it wrote under the one still waiting): it is on its card, and its card's
@@ -762,7 +770,7 @@ def _row_ended(store, tid: int, actor: str) -> str:
     # ...and the tabs of a set that failed while another still waited are owed theirs, all in the one wake (cardqueue.tabs_wait)
     # ...and so are its tabs he pressed for the browser meanwhile (proposals.via_browser): the agent posts them now, in the same one wake
     if (bad := cardqueue.unheard_failures(store, tid)):
-        f = next((r for r in bad if general.failed_act(r)), None)
+        f = next((r for r in bad if card.failed(r)), None)
         return general.failed(store, tid, f['ReviewId'], actor, also=bad) if f else general.hands_over(store, tid, bad, actor)
     owed = next((r for r in cardqueue.unheard(store, tid) if card.carries_on(r, store)), None)
     return general.approved(store, tid, '', '', actor, review=owed['ReviewId']) if owed else ''

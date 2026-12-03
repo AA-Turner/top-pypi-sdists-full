@@ -97,10 +97,9 @@ def sync_detailed(
 ) -> Response[Error | PartnerSiteMove]:
     """Move one of your customer's sites onto their money-site hosting, from an archive.
 
-     Starts an asynchronous move of ONE site into the customer's hosting plan (docs/808 §12). Nothing is
-    charged: the move spends a site slot the customer already pays for. The call is validated and
-    answered at once (`202`); the work runs as a durable workflow and is read back with
-    `getPartnerSiteMove`.
+     Starts an asynchronous move of ONE site into the customer's hosting plan. Nothing is charged: the
+    move spends a site slot the customer already pays for. The call is validated and answered at once
+    (`202`); the work runs as a durable workflow and is read back with `getPartnerSiteMove`.
 
     **The archive.** `archive_url` is an `https` link our hosting box downloads directly (never through
     this API): a `.tar.gz` (or `.zip`) holding the document root under `www/` and, for a site with a
@@ -125,12 +124,12 @@ def sync_detailed(
     `app_not_supported_by_plan`, `plan_cannot_import`, `domain_invalid`, `domain_in_use`,
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
-    `not_linked`. There is **no size limit** (D28455): room is made for a large archive, and the move is
-    slower, never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07):
-    the site lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no
-    mail) until the customer upgrades or frees a slot, when it unfreezes by itself within about ten
-    minutes (the quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's
-    sites, sites + 9)`.
+    `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
+    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
+    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
+    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
+    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
+    + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);
@@ -173,10 +172,9 @@ def sync(
 ) -> Error | PartnerSiteMove | None:
     """Move one of your customer's sites onto their money-site hosting, from an archive.
 
-     Starts an asynchronous move of ONE site into the customer's hosting plan (docs/808 §12). Nothing is
-    charged: the move spends a site slot the customer already pays for. The call is validated and
-    answered at once (`202`); the work runs as a durable workflow and is read back with
-    `getPartnerSiteMove`.
+     Starts an asynchronous move of ONE site into the customer's hosting plan. Nothing is charged: the
+    move spends a site slot the customer already pays for. The call is validated and answered at once
+    (`202`); the work runs as a durable workflow and is read back with `getPartnerSiteMove`.
 
     **The archive.** `archive_url` is an `https` link our hosting box downloads directly (never through
     this API): a `.tar.gz` (or `.zip`) holding the document root under `www/` and, for a site with a
@@ -201,12 +199,12 @@ def sync(
     `app_not_supported_by_plan`, `plan_cannot_import`, `domain_invalid`, `domain_in_use`,
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
-    `not_linked`. There is **no size limit** (D28455): room is made for a large archive, and the move is
-    slower, never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07):
-    the site lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no
-    mail) until the customer upgrades or frees a slot, when it unfreezes by itself within about ten
-    minutes (the quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's
-    sites, sites + 9)`.
+    `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
+    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
+    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
+    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
+    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
+    + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);
@@ -244,10 +242,9 @@ async def asyncio_detailed(
 ) -> Response[Error | PartnerSiteMove]:
     """Move one of your customer's sites onto their money-site hosting, from an archive.
 
-     Starts an asynchronous move of ONE site into the customer's hosting plan (docs/808 §12). Nothing is
-    charged: the move spends a site slot the customer already pays for. The call is validated and
-    answered at once (`202`); the work runs as a durable workflow and is read back with
-    `getPartnerSiteMove`.
+     Starts an asynchronous move of ONE site into the customer's hosting plan. Nothing is charged: the
+    move spends a site slot the customer already pays for. The call is validated and answered at once
+    (`202`); the work runs as a durable workflow and is read back with `getPartnerSiteMove`.
 
     **The archive.** `archive_url` is an `https` link our hosting box downloads directly (never through
     this API): a `.tar.gz` (or `.zip`) holding the document root under `www/` and, for a site with a
@@ -272,12 +269,12 @@ async def asyncio_detailed(
     `app_not_supported_by_plan`, `plan_cannot_import`, `domain_invalid`, `domain_in_use`,
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
-    `not_linked`. There is **no size limit** (D28455): room is made for a large archive, and the move is
-    slower, never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07):
-    the site lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no
-    mail) until the customer upgrades or frees a slot, when it unfreezes by itself within about ten
-    minutes (the quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's
-    sites, sites + 9)`.
+    `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
+    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
+    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
+    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
+    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
+    + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);
@@ -318,10 +315,9 @@ async def asyncio(
 ) -> Error | PartnerSiteMove | None:
     """Move one of your customer's sites onto their money-site hosting, from an archive.
 
-     Starts an asynchronous move of ONE site into the customer's hosting plan (docs/808 §12). Nothing is
-    charged: the move spends a site slot the customer already pays for. The call is validated and
-    answered at once (`202`); the work runs as a durable workflow and is read back with
-    `getPartnerSiteMove`.
+     Starts an asynchronous move of ONE site into the customer's hosting plan. Nothing is charged: the
+    move spends a site slot the customer already pays for. The call is validated and answered at once
+    (`202`); the work runs as a durable workflow and is read back with `getPartnerSiteMove`.
 
     **The archive.** `archive_url` is an `https` link our hosting box downloads directly (never through
     this API): a `.tar.gz` (or `.zip`) holding the document root under `www/` and, for a site with a
@@ -346,12 +342,12 @@ async def asyncio(
     `app_not_supported_by_plan`, `plan_cannot_import`, `domain_invalid`, `domain_in_use`,
     `archive_url_invalid`, `archive_checksum_invalid`, `replace_site_not_replaceable`,
     `move_already_running`, `idempotency_key_required`, `moves_not_open`, `no_capacity`, `dns_invalid`,
-    `not_linked`. There is **no size limit** (D28455): room is made for a large archive, and the move is
-    slower, never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07):
-    the site lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no
-    mail) until the customer upgrades or frees a slot, when it unfreezes by itself within about ten
-    minutes (the quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's
-    sites, sites + 9)`.
+    `not_linked`. There is **no size limit**: room is made for a large archive, and the move is slower,
+    never refused. ⚖️ **A full plan does not refuse a move** (row 1107#13, owner 2026-11-07): the site
+    lands past the plan's site limit and is **frozen** (served, but read-only, no cron, no mail) until
+    the customer upgrades or frees a slot, when it unfreezes by itself within about ten minutes (the
+    quota sweep). `no_free_slot` is returned only past the hard cap of `max(10 × the plan's sites, sites
+    + 9)`.
 
     **DNS (contract v2).** `dns` says where the zone is held and who changes it: with `auto_switch:
     true` YOU repoint the record when the move reaches `step: ready_to_switch` (then call go-live);

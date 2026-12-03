@@ -1,4 +1,4 @@
-"""Jobs — the deployed units of work in a workspace."""
+"""Jobs: the deployed units of work in a workspace."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 
 class JobType(StrEnum):
-    """How a job executes."""
+    """How a job runs."""
 
     BATCH = "batch"
     """Runs to completion and exits."""
@@ -54,11 +54,11 @@ class JobType(StrEnum):
     STREAM = "stream"
     """Runs continuously."""
     UNKNOWN = "unknown"
-    """A type this SDK version does not know."""
+    """A type that this SDK version does not know."""
 
 
-#: A manual trigger, in the canonical form dlt's ``manual()`` produces. Every job
-#: accepts it: nothing checks a trigger against the job definition's own list.
+#: A manual trigger, in the canonical form that dlt's ``manual()`` produces. Every job
+#: accepts it, because nothing checks a trigger against the list of the job definition.
 MANUAL_TRIGGER = "manual:"
 
 
@@ -66,42 +66,42 @@ class TriggerStatus(StrEnum):
     """What became of a request to run a job."""
 
     TRIGGERED = "triggered"
-    """A run was created."""
+    """The runtime created a job run."""
     SKIPPED_PAUSED = "skipped_paused"
-    """The job's schedule is suspended."""
+    """The job is paused."""
     SKIPPED_FRESH = "skipped_fresh"
-    """A job its freshness constraints depend on is not fresh yet; ``reasons`` names
-    which.
+    """A job that its freshness constraints depend on is not fresh yet. ``reasons``
+    names which.
     """
     SKIPPED_ALREADY_COVERED = "skipped_already_covered"
-    """A completed run already covers this period."""
+    """A succeeded job run already covers this interval."""
     SKIPPED_OUT_OF_INTERVAL = "skipped_out_of_interval"
-    """Outside the job's configured window."""
+    """The trigger is outside the interval of the job."""
     SKIPPED_UPSTREAM_PENDING = "skipped_upstream_pending"
-    """A job it depends on is triggered in the same request; this job runs once that one
-    completes.
+    """The same request also starts a job that this job depends on. This job runs
+    after that job finishes.
     """
     SKIPPED_CONCURRENCY_LIMIT = "skipped_concurrency_limit"
-    """The job already has as many active runs as its concurrency limit allows."""
+    """The job already has as many active job runs as its concurrency limit allows."""
     SKIPPED_ORG_CONCURRENCY_LIMIT = "skipped_org_concurrency_limit"
-    """The organization is at its run limit."""
+    """The organization is at its limit of active job runs."""
     SKIPPED_MINUTES_LIMIT = "skipped_minutes_limit"
-    """The plan's compute minutes are exhausted."""
+    """The plan has no credits left."""
     SKIPPED_TRIAL_EXPIRED = "skipped_trial_expired"
     """The trial has ended."""
     SKIPPED_WORKSPACE_ARCHIVED = "skipped_workspace_archived"
     """The workspace is archived."""
     UNKNOWN = "unknown"
-    """A status this SDK version does not know."""
+    """A status that this SDK version does not know."""
 
 
 @dataclass(frozen=True)
 class TriggerResult:
-    """The outcome of asking a job to run through :meth:`Jobs.trigger`.
+    """The outcome of a request to run a job through :meth:`Jobs.trigger`.
 
-    Asking does not guarantee a run: the platform skips a trigger it cannot
-    honour and says why, so check :attr:`started` before expecting ``job_run_id``.
-    A dry run creates no run, so ``job_run_id`` is ``None`` there too.
+    A request does not guarantee a job run. The runtime skips a trigger that it
+    cannot accept, and gives the reason. :attr:`started` tells if ``job_run_id`` is
+    set. A dry run creates no job run, so ``job_run_id`` is ``None`` there too.
     """
 
     job_ref: str
@@ -110,7 +110,7 @@ class TriggerResult:
     """The ID of the matched job."""
     # doc: sdk
     status: TriggerStatus
-    """Whether a run started, or why it did not."""
+    """Whether a job run started, or why it did not."""
     reasons: tuple[str, ...]
     """Human-readable reasons for a skip, e.g. which upstream jobs are not fresh; `None`
     when the job was triggered or no reasons were recorded.
@@ -122,16 +122,17 @@ class TriggerResult:
     job_run_number: int | None
     """Number of the run within its job, counting up from 1; numbers repeat across jobs.
     """
+    # doc: sdk
     matched_triggers: tuple[str, ...]
-    """Every trigger that selected this job: its default trigger when named in
-    `job_ids`, plus any selector matches.
+    """Every trigger that selected this job: its default trigger when ``refs`` names
+    it, plus any selector matches.
     """
 
     @property
     def started(self) -> bool:
-        """Whether the platform started a run, or would in a dry run.
+        """Whether the runtime started a job run. In a dry run, whether it starts one.
 
-        A dry run creates no run, so ``job_run_id`` is ``None`` there too.
+        A dry run creates no job run, so ``job_run_id`` is ``None`` there too.
 
         Returns:
             True only for :attr:`TriggerStatus.TRIGGERED`.
@@ -143,8 +144,8 @@ class TriggerResult:
         ctx: _Ctx[Any], payload: TriggerJobsResponse, refs: Sequence[str] | None
     ) -> tuple[TriggerResult, ...]:
         jobs = [*payload.succeeded, *payload.skipped]
-        # A job archived after its ref was resolved; once a run started, reporting it
-        # missing would read as though nothing ran.
+        # A job archived after its ref resolved. Once a job run started, a NotFound
+        # reads as though nothing ran.
         if payload.failed and not payload.succeeded:
             answered = {job.job_ref for job in jobs}
             missing = [ref for ref in refs or () if ref not in answered]
@@ -155,8 +156,8 @@ class TriggerResult:
 
     @staticmethod
     def _from_payload(_ctx: _Ctx[Any], payload: TriggeredJob) -> TriggerResult:
-        # An omitted status means the job was triggered; the generated model's
-        # default says so, but its sentinel would str() into UNKNOWN.
+        # An omitted status means that the job started, as the default of the
+        # generated model says. Its sentinel str()s into UNKNOWN.
         status = payload.status
         reasons = payload.reasons
         return TriggerResult(
@@ -181,30 +182,29 @@ class TriggerResult:
 
 
 class DeployManifest(TypedDict):
-    """The part of a dlt deployment manifest a deploy reads.
+    """The part of a dlt deployment manifest that a deploy reads.
 
-    Read-only and a subset, so dlt's own manifest type satisfies it structurally
-    and the SDK needs no dependency on dlt to say what it accepts.
+    A read-only subset, so the deployment manifest type of dlt matches it.
     """
 
     engine_version: ReadOnly[int]
-    """Manifest engine version the definitions were written for."""
+    """Engine version of the deployment manifest that the definitions come from."""
     jobs: ReadOnly[Sequence[Mapping[str, Any]]]
-    """Job definitions, exactly as the manifest carries them."""
+    """Job definitions, exactly as the deployment manifest carries them."""
 
 
 @dataclass(frozen=True)
 class DeployReport(Generic[M]):
-    """What a manifest deploy did to a workspace's jobs."""
+    """What a deploy of a deployment manifest did to the jobs of a workspace."""
 
     added: tuple[Job[M], ...]
-    """Jobs the manifest introduced."""
+    """Jobs that the deployment manifest introduced."""
     updated: tuple[Job[M], ...]
     """Jobs it changed, at their new version."""
     unchanged: tuple[Job[M], ...]
-    """Jobs it left alone."""
+    """Jobs it did not change."""
     archived: tuple[Job[M], ...]
-    """Jobs it removed, which happens only for a module deploy."""
+    """Jobs it archived, which happens only for a module deploy."""
     warnings: tuple[str, ...]
     """Always empty at present."""
     deployment_module: str | None
@@ -248,6 +248,8 @@ class Job(Entity[M]):
     """Display name for the job."""
     job_type: JobType
     """The type of the job: batch, interactive, or stream."""
+    profile: str
+    """The profile the job runs under."""
     is_paused: bool
     """Whether the job's scheduled runs are paused. The scheduler does not start it,
     including a scheduled run that was waiting for its upstream jobs; manual runs,
@@ -281,9 +283,8 @@ class Job(Entity[M]):
     """When the job is next scheduled to run; `None` if it has no schedule."""
     # doc: sdk
     job_definition: Mapping[str, Any]
-    """The job definition from the manifest, migrated to the platform's current format.
-    Left opaque: it is dlt's own nested structure, and the SDK models none of it — as
-    with the definitions ``Jobs.deploy_manifest`` accepts.
+    """The job definition from the deployment manifest, migrated to the current format
+    of the runtime. The SDK leaves it opaque, because it is a nested structure of dlt.
     """
     created_at: datetime
     """When it was created."""
@@ -298,18 +299,18 @@ class Job(Entity[M]):
     def pause(self: Job[Async]) -> Awaitable[Job[Async]]: ...
 
     def pause(self) -> Job[Any] | Awaitable[Job[Any]]:
-        """Suspend the job's schedule.
+        """Pause the schedule of the job.
 
-        Pausing a paused job changes nothing.
+        The call changes nothing for a paused job.
 
         Returns:
-            A fresh snapshot with ``is_paused`` set; awaitable in async mode.
+            A fresh snapshot with ``is_paused`` set. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
             NotFound: The job no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
@@ -326,16 +327,17 @@ class Job(Entity[M]):
     def resume(self: Job[Async]) -> Awaitable[Job[Async]]: ...
 
     def resume(self) -> Job[Any] | Awaitable[Job[Any]]:
-        """Resume the job's schedule.
+        """Resume the schedule of the job.
 
-        Resuming a job that is not paused changes nothing.
+        The call changes nothing for a job that is not paused.
 
         Returns:
-            A fresh snapshot with ``is_paused`` cleared; awaitable in async mode.
+            A fresh snapshot with ``is_paused`` cleared. Async mode returns an
+            awaitable.
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
             NotFound: The job no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
@@ -352,16 +354,16 @@ class Job(Entity[M]):
     def publish(self: Job[Async]) -> Awaitable[Job[Async]]: ...
 
     def publish(self) -> Job[Any] | Awaitable[Job[Any]]:
-        """Expose the job on a public trigger URL.
+        """Expose the job on a public link.
 
-        Calling it again issues a new URL and invalidates the previous one.
+        A second call issues a new public link and invalidates the previous one.
 
         Returns:
-            A fresh snapshot carrying ``public_url``; awaitable in async mode.
+            A fresh snapshot with ``public_url`` set. Async mode returns an awaitable.
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
             NotFound: The job no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
@@ -378,16 +380,17 @@ class Job(Entity[M]):
     def unpublish(self: Job[Async]) -> Awaitable[Job[Async]]: ...
 
     def unpublish(self) -> Job[Any] | Awaitable[Job[Any]]:
-        """Withdraw the job's public trigger URL.
+        """Withdraw the public link of the job.
 
-        Unpublishing a job that is not published changes nothing.
+        The call changes nothing for a job that is not published.
 
         Returns:
-            A fresh snapshot with ``public_url`` cleared; awaitable in async mode.
+            A fresh snapshot with ``public_url`` cleared. Async mode returns an
+            awaitable.
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
             NotFound: The job no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
@@ -404,17 +407,19 @@ class Job(Entity[M]):
     def archive(self: Job[Async]) -> Awaitable[Job[Async]]: ...
 
     def archive(self) -> Job[Any] | Awaitable[Job[Any]]:
-        """Retire the job so it can no longer run, manually or on schedule.
+        """Retire the job, so that it no longer runs, manually or on schedule.
 
-        Its schedule, default trigger and pause are cleared. List it with
-        ``archived=True``. Archiving an archived job changes nothing.
+        The runtime clears its schedule, default trigger and pause.
+        ``list(archived=True)`` still lists it. The call changes nothing for an
+        archived job.
 
         Returns:
-            A fresh snapshot with ``is_archived`` set; awaitable in async mode.
+            A fresh snapshot with ``is_archived`` set. Async mode returns an
+            awaitable.
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
             NotFound: The job no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
@@ -433,15 +438,16 @@ class Job(Entity[M]):
     def unarchive(self) -> Job[Any] | Awaitable[Job[Any]]:
         """Let an archived job run again.
 
-        Its schedule and default trigger are restored from its definition; a
-        pause is not. Unarchiving a live job changes nothing.
+        The runtime restores its schedule and default trigger from its definition,
+        but not a pause. The call changes nothing for a live job.
 
         Returns:
-            A fresh snapshot with ``is_archived`` cleared; awaitable in async mode.
+            A fresh snapshot with ``is_archived`` cleared. Async mode returns an
+            awaitable.
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
             NotFound: The job no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
@@ -481,36 +487,40 @@ class Job(Entity[M]):
     ) -> JobRun[Any] | Awaitable[JobRun[Any]]:
         """Start a run of this job.
 
-        A run the platform declines to start raises, with its ``code`` naming why
-        and the platform's reasons in ``fields``.
+        When the runtime does not start the job run, the call raises. The ``code``
+        of the error names why, and ``fields`` carries the reasons of the runtime.
 
         Args:
-            trigger: Which trigger to fire, in canonical form. Defaults to
-                ``"manual:"``. Only the form is validated, so a trigger
-                the job definition does not declare is still honoured.
-            profile: Profile to run under. Omit for the job's default.
-            refresh: Start as a refresh: the job's progress goes back to its
-                interval start and the run receives ``refresh=True`` in its run
-                context; what to reload is up to the job's code. Downstream jobs
-                that depend on its freshness are reset too. Ignored when the job's
-                ``refresh_propagation`` is ``"block"``.
-            skip_freshness: Start even when the upstream jobs this job's
-                freshness constraints name are not fresh.
+            trigger: The trigger to fire, in canonical form. Defaults to
+                ``"manual:"``. The runtime checks only the form, so it still
+                accepts a trigger that the job definition does not declare.
+            profile: Deprecated. A job runs under its own profile. The runtime
+                accepts only its name and refuses any other value with
+                ``BadRequest``.
+            refresh: Whether the job run is a refresh. The progress of the job
+                goes back to its interval start. The job run gets
+                ``refresh=True`` in its run context. The job code decides what to
+                reload. The runtime also resets the progress of downstream jobs
+                that depend on its freshness. The runtime ignores this argument
+                when the ``refresh_propagation`` of the job is ``"block"``.
+            skip_freshness: Whether to start when an upstream job that the
+                freshness constraints name is not fresh.
 
         Returns:
-            The run that started; awaitable in async mode.
+            The job run that started. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The platform declined to start a run, e.g. an upstream is
-                not fresh, the job is outside its interval, or a concurrency
-                limit is reached; ``code`` says which. Also raised when the
-                workspace is archived.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such job in this workspace.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid, for example
+                for an archived job. `message`, `code` and `fields` say why.
+            Conflict: The runtime did not start the job run, for example because an
+                upstream job is not fresh, the job is outside its interval, or a
+                concurrency limit is reached. ``code`` says which. An archived
+                workspace also raises it.
+            NotAuthorized: The caller lacks the access that this call needs, or the
+                trial has ended (``trial_expired``), or the plan has no credits
+                left (``compute_minutes_exhausted``). ``code`` says which.
+            NotFound: The job does not exist in this workspace.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         job_id = self.id
@@ -528,7 +538,7 @@ class Job(Entity[M]):
 
     @property
     def runs(self) -> JobRuns[M]:
-        """This job's runs.
+        """The job runs of this job.
 
         Listing, counting and :meth:`JobRuns.latest` default to this job.
 
@@ -546,6 +556,7 @@ class Job(Entity[M]):
                 id=str(payload.id),
                 name=payload.name if isinstance(payload.name, str) else None,
                 job_type=JobType(str(payload.job_type)),
+                profile=payload.profile,
                 is_paused=payload.is_paused
                 if isinstance(payload.is_paused, bool)
                 else False,
@@ -626,44 +637,46 @@ class Jobs(Collection[M]):
     ) -> tuple[TriggerResult, ...] | Awaitable[tuple[TriggerResult, ...]]:
         """Ask several jobs to run, by ref or by selector.
 
-        Unlike :meth:`Job.start_run`, this does not take a trigger of its own.
-        A job named in ``refs`` fires its ``default_trigger`` (or a manual
-        trigger when it has none); a job matched by ``selectors`` fires the
-        trigger it matched, preferring its ``default_trigger`` when that matched
-        too.
+        Unlike :meth:`Job.start_run`, this call does not take a trigger of its own.
+        A job named in ``refs`` fires its ``default_trigger``, or a manual trigger
+        when it has none. A job matched by ``selectors`` fires the trigger that it
+        matched. When its ``default_trigger`` also matched, that trigger wins.
 
         Args:
-            refs: Job refs to trigger. Each resolves to exactly one job.
-            selectors: Trigger patterns to match, ``fnmatch``-style — for
+            refs: Job refs to run. Each resolves to exactly one job.
+            selectors: Trigger patterns to match, ``fnmatch``-style, for
                 example ``"tag:backfill"``, ``"schedule:*"``, ``"manual:jobs.mod.*"``.
-            profile: Profile for every run started. Omit for each job's default.
-            refresh: Start the jobs that do start as a refresh, as for
-                :meth:`Job.start_run`. Downstream jobs that depend on their
-                freshness are reset too. Ignored for a job whose
-                ``refresh_propagation`` is ``"block"``.
-            dry_run: Report what would be triggered without starting anything.
+            profile: Deprecated. Each job runs under its own profile. The runtime
+                accepts only a name that every matched job runs under and refuses
+                any other value with ``BadRequest``.
+            refresh: Whether each started job run is a refresh, as for
+                :meth:`Job.start_run`. The runtime also resets the progress of
+                downstream jobs that depend on their freshness. The runtime
+                ignores this argument for a job whose ``refresh_propagation`` is
+                ``"block"``.
+            dry_run: Whether to only report the plan. A dry run starts no job run.
 
         Returns:
-            One result per matched job; awaitable in async mode. Started jobs
-            come first, then skipped ones, each in the platform's dependency
-            order. A job the platform declined is present too, with its reason
-            — see :class:`TriggerResult`.
+            One result per matched job. Async mode returns an awaitable. Started
+            jobs come first, then skipped ones, each in the dependency order of
+            the runtime. A job that the runtime did not start is also present,
+            with its reason (see :class:`TriggerResult`).
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: A ref names no job in this workspace, or only an archived
                 one.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
             ValueError: Neither ``refs`` nor ``selectors`` was given.
         """
         if not refs and not selectors:
             raise ValueError("pass refs, selectors, or both — one must be non-empty")
         workspace_id = self._ctx.require_workspace()
-        # Snapshot: in async mode the lambda does not run until the coroutine is
-        # awaited, by which time the caller may have mutated what they passed.
+        # Snapshot: in async mode the lambda runs only when the coroutine is awaited,
+        # and the caller can change what it passed before then.
         wanted = None if refs is None else list(refs)
         patterns = None if selectors is None else list(selectors)
         return self._ctx.run(
@@ -709,45 +722,46 @@ class Jobs(Collection[M]):
         description: str | None | Keep = KEEP,
         dry_run: bool = False,
     ) -> DeployReport[Any] | Awaitable[DeployReport[Any]]:
-        """Reconcile the workspace's jobs against a deployment manifest.
+        """Reconcile the jobs of the workspace with a deployment manifest.
 
-        The job definitions are passed through as the manifest carries them.
-        Upload the code with :meth:`Deployments.upload` first — this registers
-        what runs, not what it runs from.
+        The job definitions go to the runtime as the deployment manifest carries
+        them. This call registers the jobs, not their code. The code comes from an
+        earlier :meth:`Deployments.upload`.
 
         Args:
-            manifest: The manifest to deploy, as dlt built it. Its jobs and
-                engine version travel together, so the two cannot be crossed.
-            manifest_hash: Content hash of that manifest, from dlt's
+            manifest: The deployment manifest to deploy, as dlt built it. Its jobs
+                and engine version go together, so the two always match.
+            manifest_hash: Content hash of that deployment manifest, from dlt's
                 ``generate_manifest_hash``.
-            deployment_module: The deployment module this deploy claims. ``None``, the
-                default, is an ad-hoc deploy: jobs are added and updated but
-                never archived. Naming one lets the platform archive the jobs
-                that module owns and the manifest no longer lists.
-            description: Workspace description, applied only when ``deployment_module``
-                is ``"__deployment__"``. Omit, or pass ``None``, to leave it as
-                it is.
-            dry_run: Report the plan without persisting it. Jobs in a dry-run
-                report that are not yet deployed carry a placeholder ``id`` and
-                cannot be acted on.
+            deployment_module: The deployment module that this deploy claims.
+                ``None``, the default, is an ad-hoc deploy: the runtime adds and
+                updates jobs but never archives them. With a module, the runtime
+                archives the jobs that the module owns and that the deployment
+                manifest no longer lists.
+            description: Workspace description, applied only when
+                ``deployment_module`` is ``"__deployment__"``. ``None`` and the
+                default leave it as it is.
+            dry_run: Whether to only report the plan, without saving it. Jobs in a
+                dry-run report that are not yet deployed carry a placeholder
+                ``id`` and cannot be used in other calls.
 
         Returns:
-            What was added, updated, left alone and archived; awaitable in
-            async mode.
+            What the deploy added, updated, did not change and archived. Async
+            mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
-            ValueError: The manifest lists no jobs.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
+            ValueError: The deployment manifest lists no jobs.
         """
         definitions = list(manifest["jobs"])
         if not definitions:
-            raise ValueError("the manifest lists no jobs to deploy")
+            raise ValueError("the deployment manifest lists no jobs to deploy")
         engine_version = manifest["engine_version"]
         workspace_id = self._ctx.require_workspace()
         return self._ctx.run(
@@ -770,20 +784,19 @@ class Jobs(Collection[M]):
     def get(self: Jobs[Async], *, id: str) -> Awaitable[Job[Async]]: ...
 
     def get(self, *, id: str) -> Job[Any] | Awaitable[Job[Any]]:
-        """Return one job by id.
+        """Return one job by ID.
 
         Args:
-            id: The job's uuid. To look a job up by its ref, use
-                :meth:`get_by_ref`.
+            id: The UUID of the job. :meth:`get_by_ref` finds a job by its ref.
 
         Returns:
-            The job; awaitable in async mode.
+            The job. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotFound: No such job in this workspace.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotFound: The job does not exist in this workspace.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         return self._ctx.run(
@@ -801,14 +814,14 @@ class Jobs(Collection[M]):
         """Return one job by its ref, archived or not.
 
         Args:
-            ref: The job ref, e.g. ``jobs.load``.
+            ref: The job ref, for example ``jobs.load``.
 
         Returns:
-            The job; awaitable in async mode.
+            The job. Async mode returns an awaitable.
 
         Raises:
             NotFound: No job in this workspace has that ref.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
 
@@ -831,17 +844,17 @@ class Jobs(Collection[M]):
     def count(self: Jobs[Async], *, archived: bool | Keep = KEEP) -> Awaitable[int]: ...
 
     def count(self, *, archived: bool | Keep = KEEP) -> int | Awaitable[int]:
-        """Return how many jobs the workspace has, without fetching them.
+        """Return how many jobs the workspace has, without reading them.
 
         Args:
             archived: As for :meth:`list`.
 
         Returns:
-            The job count; awaitable in async mode. Saturates at 10,001, so a
-            value equal to that means "at least this many".
+            The job count, which saturates at 10,001. A count of 10,001 means "at
+            least this many". Async mode returns an awaitable.
 
         Raises:
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         return self._ctx.count(self._listing(archived))
 
@@ -870,22 +883,22 @@ class Jobs(Collection[M]):
         limit: int | None = None,
         offset: int = 0,
     ) -> Iterable[Job[Any]] | AsyncIterable[Job[Any]]:
-        """Yield the jobs in the workspace, paging lazily.
+        """Yield the jobs in the workspace, page by page.
 
-        Platform errors are raised when iteration begins, not by this call.
+        Errors from the runtime raise when the iteration starts, not in this call.
 
         Args:
-            archived: Keep only archived jobs, or only live ones. Omit for both,
-                which is what the platform returns when nothing filters.
-            limit: Return at most this many jobs. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many jobs, server-side.
+            archived: ``True`` lists only archived jobs, and ``False`` only live
+                jobs. :data:`KEEP`, the default, lists both.
+            limit: The most jobs to return. ``None`` returns every job up to item
+                10,100, where the runtime stops paging.
+            offset: The number of jobs that the runtime skips first.
 
         Returns:
-            An iterable of jobs; async-iterable in async mode.
+            An iterable of jobs. Async mode returns an async iterable.
 
         Raises:
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
             ValueError: A negative ``limit`` or ``offset``.
         """
         return self._ctx.page(

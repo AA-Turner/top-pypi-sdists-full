@@ -100,7 +100,7 @@ def sync_detailed(
     path and the version id. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
         version (str):
@@ -140,7 +140,7 @@ def sync(
     path and the version id. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
         version (str):
@@ -175,7 +175,7 @@ async def asyncio_detailed(
     path and the version id. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
         version (str):
@@ -213,7 +213,7 @@ async def asyncio(
     path and the version id. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
         version (str):

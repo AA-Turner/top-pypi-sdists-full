@@ -104,7 +104,7 @@ def sync_detailed(
     anything is spent; a scheduled run waits for the 1st of next month.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SeoConnectionUpdate):
 
@@ -147,7 +147,7 @@ def sync(
     anything is spent; a scheduled run waits for the 1st of next month.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SeoConnectionUpdate):
 
@@ -185,7 +185,7 @@ async def asyncio_detailed(
     anything is spent; a scheduled run waits for the 1st of next month.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SeoConnectionUpdate):
 
@@ -226,7 +226,7 @@ async def asyncio(
     anything is spent; a scheduled run waits for the 1st of next month.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SeoConnectionUpdate):
 

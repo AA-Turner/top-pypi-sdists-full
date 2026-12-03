@@ -31,6 +31,10 @@ class ApplicationsApiMock:
         self.mock_list_roles = MagicMock()
         self.mock_list_rules = MagicMock()
         self.mock_list_runtime_status = MagicMock()
+        self.mock_patch_config = MagicMock()
+        self.mock_patch_environment = MagicMock()
+        self.mock_patch_role = MagicMock()
+        self.mock_patch_rule = MagicMock()
         self.mock_replace_application = MagicMock()
         self.mock_replace_config = MagicMock()
         self.mock_replace_environment = MagicMock()
@@ -207,6 +211,30 @@ class ApplicationsApiMock:
         This method mocks the original api ApplicationsApi.list_runtime_status with MagicMock.
         """
         return self.mock_list_runtime_status(self, *args, **kwargs)
+
+    def patch_config(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_config with MagicMock.
+        """
+        return self.mock_patch_config(self, *args, **kwargs)
+
+    def patch_environment(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_environment with MagicMock.
+        """
+        return self.mock_patch_environment(self, *args, **kwargs)
+
+    def patch_role(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_role with MagicMock.
+        """
+        return self.mock_patch_role(self, *args, **kwargs)
+
+    def patch_rule(self, *args, **kwargs):
+        """
+        This method mocks the original api ApplicationsApi.patch_rule with MagicMock.
+        """
+        return self.mock_patch_rule(self, *args, **kwargs)
 
     def replace_application(self, *args, **kwargs):
         """

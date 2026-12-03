@@ -2,8 +2,30 @@
 import argparse
 from typing import Any, Callable, Optional
 
-# Other libraries
-from dlt.common.configuration.plugins import SupportsCliCommand, TCliCommandCompose
+# Current package
+from dlthub_dlt_shim import (
+    HAS_ENVIRONMENTS,
+    SupportsCliCommand,
+    TCliCommandCompose,
+    TProfileOptions,
+)
+
+PROFILE_SCOPE_HELP = "Target the scope of this profile"
+WORKSPACE_SCOPE_HELP = "Target the workspace-wide scope"
+
+ENVIRONMENT_OPTIONS: TProfileOptions = {"takes": "environment"}
+"""A command that works with the remote workspace of an environment. dlt activates that
+environment."""
+NO_PROFILE_OPTIONS: TProfileOptions = {"takes": "none"}
+"""A command that uses no profile."""
+SCOPE_OPTIONS: TProfileOptions = {
+    "takes": "both",
+    "option_help": {
+        "--profile": PROFILE_SCOPE_HELP,
+        "--workspace": WORKSPACE_SCOPE_HELP,
+    },
+}
+"""`--profile` names the variable scope of a profile, `--workspace` the workspace-wide scope."""
 
 
 def _apply_timestamps(args: argparse.Namespace) -> None:
@@ -14,28 +36,31 @@ def _apply_timestamps(args: argparse.Namespace) -> None:
 
 
 def _dispatch(action: Callable[[], Any]) -> None:
-    # Other libraries
-    from dlt._workspace.cli import echo as fmt
-    from dlt._workspace.cli.exceptions import CliCommandInnerException
-
+    """Run `action`. For a command with `--environment`, dlt activates that environment
+    before this call."""
     # Current package
     from dlt_runtime.exceptions import RuntimeNotAuthenticated
+    from dlthub_dlt_shim.workspace import CliCommandInnerException, fmt
     from dlthub_sdk.errors import NotAuthenticated as SdkNotAuthenticated
 
     try:
         action()
     except (RuntimeNotAuthenticated, SdkNotAuthenticated) as e:
-        # Mid-command 401: the credential already logged out → next invocation
-        # re-triggers the device flow via @requires_auth(auto_login=True).
+        # a 401 mid-command logged the credential out: the next command logs in again
+        # through `@requires_auth(auto_login=True)`
         raise CliCommandInnerException(
             cmd="dlthub",
-            msg=str(e) or "Authentication required. Run 'dlthub login'.",
+            msg=str(e) or "Authentication is required. Run `dlthub login`.",
             inner_exc=e,
         ) from e
     except CliCommandInnerException:
         raise
     except Exception as e:
-        raise CliCommandInnerException(cmd="dlthub", msg=str(e), inner_exc=e) from e
+        # an error without a message, for example a bare `StopIteration`, otherwise
+        # ends the command silently
+        raise CliCommandInnerException(
+            cmd="dlthub", msg=str(e) or repr(e), inner_exc=e
+        ) from e
     finally:
         fmt.echo("")
 
@@ -45,19 +70,20 @@ def _add_timestamps_flag(parser: argparse.ArgumentParser) -> None:
         "--timestamps",
         action="store_true",
         help=(
-            "Show exact ISO timestamps and precise durations (e.g. 1.291 s)"
+            "Show exact ISO timestamps and precise durations (for example 1.291 s)"
             " instead of humanized relative times."
         ),
     )
 
 
-def _add_launch_flags(
+def _add_run_flags(
     parser: argparse.ArgumentParser,
     *,
     follow_help: str,
     add_refresh: bool,
 ) -> None:
-    """Shared flags for any command that ends in `_do_launch`: run, serve, pipeline run."""
+    """Add the flags of every command that ends in `_do_run`: run, serve and pipeline
+    run."""
     _add_timestamps_flag(parser)
     parser.add_argument(
         "-f",
@@ -81,7 +107,8 @@ def _add_launch_flags(
         metavar="REF",
         help=(
             "Pick this job from the matched candidate set when the selector"
-            " matches multiple jobs. Errors if REF is not in the matched set."
+            " matches multiple jobs. If REF is not in the matched set, the command"
+            " fails."
         ),
     )
 
@@ -93,7 +120,8 @@ def _add_run_serve_args(
     follow_help: str,
     add_refresh: bool,
 ) -> None:
-    """Args for `dlthub run` / `dlthub serve`: positional + --deployment + shared launch flags."""
+    """Add the arguments of `dlthub run` and `dlthub serve`: the positional argument,
+    `--deployment` and the run flags."""
     parser.add_argument(
         "selector_or_job_ref",
         nargs="?",
@@ -104,27 +132,26 @@ def _add_run_serve_args(
         "--deployment",
         type=str,
         default=None,
-        help="Python file to use as manifest source (instead of __deployment__)",
+        help=(
+            "Python file to generate the deployment manifest from, instead of the"
+            " default deployment module"
+        ),
     )
-    _add_launch_flags(parser, follow_help=follow_help, add_refresh=add_refresh)
-
-
-# ---------------------------------------------------------------------------
-# Top-level commands
-# ---------------------------------------------------------------------------
+    _add_run_flags(parser, follow_help=follow_help, add_refresh=add_refresh)
 
 
 class LoginCommand(SupportsCliCommand):
     command = "login"
     help_string = "Log in to dltHub (identity only)"
     description = (
-        "Log in to dltHub. Authenticates the current user; does not"
-        " connect a workspace. Run `dlthub workspace connect` to bind this"
-        " project to a remote workspace. Opens your browser to authenticate"
-        " by default; use `--device` to force the device-code flow (e.g. on"
-        " a remote session)."
+        "Log in to dltHub. The login authenticates the current user and does not"
+        " connect a workspace. To connect the local workspace to a remote workspace,"
+        " run `dlthub workspace connect`. By default, the login opens your browser."
+        " On a remote session, use `--device` for the device-code flow."
     )
     docs_url: Optional[str] = None
+    # the login belongs to the user, not to a profile
+    profile_options: TProfileOptions = NO_PROFILE_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -134,8 +161,8 @@ class LoginCommand(SupportsCliCommand):
             default=None,
             metavar="DEVICE_CODE",
             help=(
-                "Resume a previously started device flow login. The DEVICE_CODE"
-                " is printed by `dlthub login` when no TTY is attached."
+                "Resume a device flow login that `dlthub login` started. `dlthub login`"
+                " prints the DEVICE_CODE when no terminal is attached."
             ),
         )
         parser.add_argument(
@@ -164,6 +191,7 @@ class LogoutCommand(SupportsCliCommand):
     help_string = "Log out from dltHub"
     description = "Log out from dltHub"
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = NO_PROFILE_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -177,24 +205,30 @@ class LogoutCommand(SupportsCliCommand):
 
 class RunCommand(SupportsCliCommand):
     command = "run"
-    help_string = "Deploy code/config and run a batch job (alias for `dlthub job run`)"
+    help_string = (
+        "Deploy code and configuration, then run a batch job (alias for"
+        " `dlthub job run`)"
+    )
     description = (
-        "Deploy current workspace and run a batch job remotely. Use -f/--follow"
-        " to tail logs until completion. A plain `.py` script may also be passed:"
-        " if it exposes no jobs it is deployed and executed remotely as a regular"
-        " Python script. Alias for `dlthub job run`."
+        "Deploy the current workspace and run a batch job remotely. Use -f/--follow"
+        " to stream the logs until the job run ends. You can also pass a plain `.py`"
+        " file. If the file exposes no jobs, dlt deploys it and runs it remotely as a"
+        " job. Alias for `dlthub job run`."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
         _add_run_serve_args(
             parser,
             selector_help=(
-                "Selector or job ref to pick a job from the manifest, or a .py file"
-                " path to deploy and run as a regular script"
+                "Selector or job ref that picks a job from the deployment manifest, or"
+                " the path of a `.py` file to deploy and run as a job"
             ),
-            follow_help="Follow status changes and stream logs until the run completes",
+            follow_help=(
+                "Follow the status changes and stream the logs until the run ends"
+            ),
             add_refresh=True,
         )
 
@@ -204,7 +238,7 @@ class RunCommand(SupportsCliCommand):
 
         _apply_timestamps(args)
         _dispatch(
-            lambda: cmd.launch(
+            lambda: cmd.run(
                 selector_or_job_ref=args.selector_or_job_ref,
                 deployment=getattr(args, "deployment", None),
                 follow=bool(args.follow),
@@ -217,25 +251,26 @@ class RunCommand(SupportsCliCommand):
 class ServeCommand(SupportsCliCommand):
     command = "serve"
     help_string = (
-        "Deploy and serve an interactive notebook/app (alias for `dlthub job serve`)"
+        "Deploy and serve an interactive data app (alias for `dlthub job serve`)"
     )
     description = (
-        "Deploy current workspace and run a notebook as a read-only web app."
-        " A plain `.py` script (marimo notebook, Streamlit app, FastMCP server, etc.)"
-        " may also be passed and will be deployed and served remotely as a regular"
-        " script. Alias for `dlthub job serve`."
+        "Deploy the current workspace and serve an interactive job as a read-only data"
+        " app. You can also pass a plain `.py` file, for example a marimo notebook, a"
+        " Streamlit app or a FastMCP server. dlt deploys it and serves it remotely as a"
+        " job. Alias for `dlthub job serve`."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
         _add_run_serve_args(
             parser,
             selector_help=(
-                "Selector or job ref to pick an interactive app from the manifest,"
-                " or a .py file path to deploy and serve as a regular script"
+                "Selector or job ref that picks an interactive job from the deployment"
+                " manifest, or the path of a `.py` file to deploy and serve as a job"
             ),
-            follow_help="Stream logs until the app stops",
+            follow_help="Stream the logs until the data app stops",
             add_refresh=False,
         )
 
@@ -255,39 +290,41 @@ class ServeCommand(SupportsCliCommand):
 
 
 class JobRunCommand(RunCommand):
-    """`dlthub job run` — canonical form; `dlthub run` is the alias."""
+    """`dlthub job run`, the canonical form of the `dlthub run` alias."""
 
     parent: Optional[str] = "job"
-    help_string = "Deploy code/config and run a batch job"
+    help_string = "Deploy code and configuration, then run a batch job"
     description = (
-        "Deploy current workspace and run a batch job remotely."
-        " Use -f/--follow to tail logs until completion."
-        " A plain `.py` script may also be passed: if it exposes no jobs it is"
-        " deployed and executed remotely as a regular Python script."
+        "Deploy the current workspace and run a batch job remotely. Use -f/--follow"
+        " to stream the logs until the job run ends. You can also pass a plain `.py`"
+        " file. If the file exposes no jobs, dlt deploys it and runs it remotely as a"
+        " job."
     )
 
 
 class JobServeCommand(ServeCommand):
-    """`dlthub job serve` — canonical form; `dlthub serve` is the alias."""
+    """`dlthub job serve`, the canonical form of the `dlthub serve` alias."""
 
     parent: Optional[str] = "job"
-    help_string = "Deploy and serve an interactive notebook/app"
+    help_string = "Deploy and serve an interactive data app"
     description = (
-        "Deploy current workspace and run a notebook as a read-only web app."
-        " A plain `.py` script (marimo notebook, Streamlit app, FastMCP server, etc.)"
-        " may also be passed and will be deployed and served remotely as a regular"
-        " script."
+        "Deploy the current workspace and serve an interactive job as a read-only data"
+        " app. You can also pass a plain `.py` file, for example a marimo notebook, a"
+        " Streamlit app or a FastMCP server. dlt deploys it and serves it remotely as a"
+        " job."
     )
 
 
 class DeployCommand(SupportsCliCommand):
     command = "deploy"
-    help_string = "Sync code/config and deploy jobs"
+    help_string = "Upload code and configuration, then deploy jobs"
     description = (
-        "Sync workspace files, generate job manifest from __deployment__.py, and"
-        " reconcile jobs with the runtime. Use --dry-run to preview changes."
+        "Upload the workspace files and the configuration. Then generate the deployment"
+        " manifest from the deployment module, and reconcile the jobs with the runtime."
+        " Use --dry-run to preview the changes."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -296,14 +333,15 @@ class DeployCommand(SupportsCliCommand):
 
     @staticmethod
     def _add_args(parser: argparse.ArgumentParser) -> None:
-        # Args-only helper so this command can be mounted inline under
-        # `WorkspaceCommand` (which already declares --timestamps) without
-        # creating a duplicate flag.
+        # no --timestamps: `WorkspaceCommand` declares it when it mounts this command
         parser.add_argument(
             "--deployment",
             type=str,
             default=None,
-            help="Python file to use as manifest source (instead of __deployment__)",
+            help=(
+                "Python file to generate the deployment manifest from, instead of the"
+                " default deployment module"
+            ),
         )
         parser.add_argument(
             "--dry-run",
@@ -315,12 +353,23 @@ class DeployCommand(SupportsCliCommand):
             action="store_true",
             help="Dump the expanded deployment manifest as YAML and exit",
         )
+        parser.add_argument(
+            "--show-requirements",
+            action="store_true",
+            help=(
+                "Dump the requirements, which the deployment uploads with the code, as"
+                " JSON and exit. This option needs no login."
+            ),
+        )
 
     def execute(self, args: argparse.Namespace) -> None:
         # Current package
         import dlt_runtime._runtime_command as cmd
 
         _apply_timestamps(args)
+        if getattr(args, "show_requirements", False):
+            _dispatch(cmd.show_requirements)
+            return
         _dispatch(
             lambda: cmd.deploy_manifest(
                 deployment=getattr(args, "deployment", None),
@@ -337,6 +386,7 @@ class ShowCommand(SupportsCliCommand):
         "Open the workspace overview for the current remote workspace in the browser."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -351,8 +401,12 @@ class ShowCommand(SupportsCliCommand):
 class DashboardCommand(SupportsCliCommand):
     command = "dashboard"
     help_string = "Open the workspace dashboard in the dltHub web app (deploys a default one if missing)"
-    description = "Open the dltHub dashboard for the current remote workspace, deploying a default dashboard if none exists."
+    description = (
+        "Open the workspace dashboard of the current remote workspace, and deploy a"
+        " default dashboard if none exists."
+    )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -364,20 +418,16 @@ class DashboardCommand(SupportsCliCommand):
         _dispatch(cmd.open_dashboard)
 
 
-# ---------------------------------------------------------------------------
-# Workspace command — single class with internal subparsers
-# ---------------------------------------------------------------------------
-
-
 class WorkspaceCommand(SupportsCliCommand):
     command = "workspace"
     compose: TCliCommandCompose = "additive"
     help_string = "Workspace operations: connect, list, info, show, deploy, deployment, configuration"
     description = (
-        "Bind this project to a remote dltHub workspace and manage its"
+        "Connect the local workspace to a remote dltHub workspace, and manage its"
         " deployments and configurations."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -394,10 +444,11 @@ class WorkspaceCommand(SupportsCliCommand):
 
         connect_p = sub.add_parser(
             "connect",
-            help="Connects local to a remote workspace by name or ID",
+            help="Connect the local workspace to a remote workspace by name or ID",
             description=(
-                "Connects local and remote workspaces. Jobs, pipelines and code available "
-                "locally can then be deployed, scheduled and run in remote workspace."
+                "Connect the local workspace to a remote workspace. Then you can"
+                " deploy, schedule and run the local jobs and pipelines in the remote"
+                " workspace."
             ),
         )
         connect_p.add_argument(
@@ -406,8 +457,9 @@ class WorkspaceCommand(SupportsCliCommand):
             nargs="?",
             default=None,
             help=(
-                "Workspace name or ID to connect to. When omitted interactive "
-                "picker will allow to select existing or create a new one."
+                "Name or ID of the remote workspace. An ID connects any workspace that"
+                " you are a member of. A name connects the one workspace with this name"
+                " that you own. Otherwise, dlt creates the workspace or shows a picker."
             ),
         )
         connect_p.add_argument(
@@ -415,7 +467,10 @@ class WorkspaceCommand(SupportsCliCommand):
             dest="create",
             action="store_true",
             default=False,
-            help=(""),
+            help=(
+                "Create a workspace with this name and connect it. If the organization"
+                " already has a workspace with this name, the command fails."
+            ),
         )
         connect_p.add_argument(
             "--org-id",
@@ -423,26 +478,26 @@ class WorkspaceCommand(SupportsCliCommand):
             type=str,
             default=None,
             help=(
-                "Organization UUID to scope the connection to. Required in"
-                " non-interactive mode when you belong to multiple"
-                " organizations and local workspace has no organization pinned."
+                "ID of the organization for the connection. If you belong to several"
+                " organizations and no organization is connected, `--create` and the"
+                " non-interactive mode need this option."
             ),
         )
 
         sub.add_parser(
             "info",
             help=(
-                "Show overview of current dltHub workspace (workspace, job count,"
-                " latest run, latest deployment, latest configuration)"
+                "Show an overview of the current dltHub workspace: the job count, the"
+                " latest job run, the latest deployment and the latest configuration"
             ),
             description=(
-                "Show workspace ID and summary of deployments, configurations and jobs."
+                "Show the workspace ID and a summary of the deployments, configurations"
+                " and jobs."
             ),
         )
 
-        # `show`, `dashboard` and `deploy` are mounted inline via shared
-        # command instances so they behave identically to the top-level
-        # aliases. The op1-walker in `execute` dispatches to them.
+        # `show`, `dashboard` and `deploy` reuse the top-level commands, so they behave
+        # the same. `execute` dispatches to them.
         self._show_cmd = ShowCommand()
         sub.add_parser(
             "show",
@@ -462,44 +517,44 @@ class WorkspaceCommand(SupportsCliCommand):
             help=DeployCommand.help_string,
             description=DeployCommand.description,
         )
-        # Skip --timestamps here; the workspace parent declares it already.
+        # without --timestamps, which the workspace parser declares
         DeployCommand._add_args(deploy_p)
         self._deploy_cmd = DeployCommand()
 
         deployment_p = sub.add_parser(
             "deployment",
-            help="Manipulate deployments in the workspace",
-            description="Manipulate deployments in the workspace",
+            help="Manage deployments in the workspace",
+            description="Manage deployments in the workspace",
         )
         self._deployment_parser = deployment_p
         deployment_p.add_argument(
             "deployment_version_no",
             nargs="?",
             type=int,
-            help="Deployment version number. Only used in the `info` subcommand",
+            help="Version number of the deployment, for the `info` subcommand only",
         )
         dep_sub = deployment_p.add_subparsers(
             title="Available subcommands", dest="op2", required=False
         )
         dep_sub.add_parser(
             "list",
-            help="List all deployments in workspace",
-            description="List all deployments in workspace",
+            help="List all deployments in the workspace",
+            description="List all deployments in the workspace",
         )
         dep_sub.add_parser(
             "info",
-            help="Get detailed information about a deployment",
-            description="Get detailed information about a deployment",
+            help="Show detailed information about a deployment",
+            description="Show detailed information about a deployment",
         )
         dep_sync = dep_sub.add_parser(
             "sync",
-            help="Create new deployment if local workspace content changed",
-            description="Create new deployment if local workspace content changed",
+            help="Create a new deployment if the local workspace files changed",
+            description="Create a new deployment if the local workspace files changed",
         )
         dep_sync.add_argument(
             "--dry-run",
             action="store_true",
-            help="Compare local files to latest deployment without uploading",
+            help="Compare the local files to the latest deployment without an upload",
         )
         dep_sync.add_argument(
             "-v",
@@ -510,15 +565,15 @@ class WorkspaceCommand(SupportsCliCommand):
 
         configuration_p = sub.add_parser(
             "configuration",
-            help="Manipulate configurations in the workspace",
-            description="Manipulate configurations in the workspace",
+            help="Manage configurations in the workspace",
+            description="Manage configurations in the workspace",
         )
         self._configuration_parser = configuration_p
         configuration_p.add_argument(
             "configuration_version_no",
             nargs="?",
             type=int,
-            help="Configuration version number. Only used in the `info` subcommand",
+            help="Version number of the configuration, for the `info` subcommand only",
         )
         cfg_sub = configuration_p.add_subparsers(
             title="Available subcommands", dest="op2", required=False
@@ -530,18 +585,23 @@ class WorkspaceCommand(SupportsCliCommand):
         )
         cfg_sub.add_parser(
             "info",
-            help="Get detailed information about a configuration",
-            description="Get detailed information about a configuration",
+            help="Show detailed information about a configuration",
+            description="Show detailed information about a configuration",
         )
         cfg_sync = cfg_sub.add_parser(
             "sync",
-            help="Create new configuration if local config content changed",
-            description="Create new configuration if local config content changed",
+            help="Create a new configuration if the local settings files changed",
+            description=(
+                "Create a new configuration if the local settings files changed"
+            ),
         )
         cfg_sync.add_argument(
             "--dry-run",
             action="store_true",
-            help="Compare local config to latest configuration without uploading",
+            help=(
+                "Compare the local settings files to the latest configuration without"
+                " an upload"
+            ),
         )
         cfg_sync.add_argument(
             "-v",
@@ -551,11 +611,9 @@ class WorkspaceCommand(SupportsCliCommand):
         )
 
     def execute(self, args: argparse.Namespace) -> None:
-        # Other libraries
-        from dlt._workspace.cli import echo as fmt
-
         # Current package
         import dlt_runtime._runtime_command as cmd
+        from dlthub_dlt_shim.workspace import fmt
 
         _apply_timestamps(args)
         op1 = getattr(args, "op1", None)
@@ -572,7 +630,7 @@ class WorkspaceCommand(SupportsCliCommand):
                     args.workspace, org_id=args.org_id, create=args.create
                 )
             elif op1 == "info":
-                cmd.runtime_info()
+                cmd.runtime_info(int(getattr(args, "verbosity", 0) or 0))
             elif op1 == "show":
                 self._show_cmd.execute(args)
             elif op1 == "dashboard":
@@ -637,28 +695,40 @@ class VariableCommand(SupportsCliCommand):
     compose: TCliCommandCompose = "additive"
     help_string = "Workspace variable operations: list, set, delete"
     description = (
-        "Manage workspace variables — plain or secret values injected into every"
-        " run's environment. Scope them workspace-wide or to a single profile."
+        "Manage workspace variables: plain or secret values that every job run gets as"
+        " environment variables. Scope a variable to the whole workspace or to one"
+        " profile."
     )
     docs_url: Optional[str] = None
+    # --profile names a profile scope and its environment, --environment the remote
+    # workspace and --workspace the workspace scope. A write needs one explicit scope.
+    profile_options: TProfileOptions = {
+        **SCOPE_OPTIONS,
+        "subcommands": {
+            "set": {**SCOPE_OPTIONS, "required": True},
+            "delete": {**SCOPE_OPTIONS, "required": True},
+        },
+    }
 
     @staticmethod
     def _add_scope_args(
         parser: argparse.ArgumentParser, *, required: bool = False
     ) -> None:
-        # A write targets exactly one scope, so absence must not silently mean one.
+        # dlt 1.33 and later gives the scope options, see `profile_options`
+        if HAS_ENVIRONMENTS:
+            return
         scope = parser.add_mutually_exclusive_group(required=required)
         scope.add_argument(
             "--profile",
             type=str,
             default=None,
-            help="Target the scope of this profile",
+            help=PROFILE_SCOPE_HELP,
         )
         scope.add_argument(
             "--workspace",
             dest="workspace_only",
             action="store_true",
-            help="Target the workspace-wide scope",
+            help=WORKSPACE_SCOPE_HELP,
         )
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -672,8 +742,9 @@ class VariableCommand(SupportsCliCommand):
             "list",
             help="List variables in every scope, or in one scope",
             description=(
-                "List workspace variables. Without a scope selector every scope is"
-                " listed, with the profile shown per row. Secret values are masked."
+                "List workspace variables. Without `--profile` or `--workspace`, the"
+                " command lists every scope and shows the profile of each row. Secret"
+                " values are masked."
             ),
         )
         self._add_scope_args(list_p)
@@ -682,9 +753,9 @@ class VariableCommand(SupportsCliCommand):
             "set",
             help="Create or update one variable",
             description=(
-                "Create or update a variable. The value is read from stdin unless"
-                " --value is given, so secrets need not appear in argv or shell"
-                " history."
+                "Create or update a variable. Unless you pass --value, the command"
+                " reads the value from stdin. This keeps secrets out of argv and the"
+                " shell history."
             ),
         )
         set_p.add_argument("name", type=str, help="Variable name")
@@ -724,13 +795,20 @@ class VariableCommand(SupportsCliCommand):
         self._add_scope_args(delete_p, required=True)
 
     def execute(self, args: argparse.Namespace) -> None:
-        # Other libraries
-        from dlt._workspace.cli import echo as fmt
-
         # Current package
         import dlt_runtime._runtime_command as cmd
+        from dlthub_dlt_shim.workspace import fmt
 
         _apply_timestamps(args)
+        # --environment picks the remote workspace, whose scopes `list` shows.
+        # --workspace stores "" in `environment` and selects the workspace scope.
+        profile = getattr(args, "profile", None)
+        if HAS_ENVIRONMENTS:
+            workspace_only = (
+                profile is None and getattr(args, "environment", None) == ""
+            )
+        else:
+            workspace_only = bool(getattr(args, "workspace_only", False))
 
         def action() -> None:
             op1 = getattr(args, "op1", None)
@@ -738,22 +816,14 @@ class VariableCommand(SupportsCliCommand):
                 self.parser.print_help()
                 return
             if op1 == "list":
-                cmd.variable_list(
-                    getattr(args, "profile", None),
-                    bool(getattr(args, "workspace_only", False)),
-                )
+                cmd.variable_list(profile, workspace_only)
             elif op1 == "set":
                 cmd.variable_set(
-                    args.name,
-                    bool(args.secret),
-                    getattr(args, "value", None),
-                    getattr(args, "profile", None),
+                    args.name, bool(args.secret), getattr(args, "value", None), profile
                 )
             elif op1 == "delete":
                 cmd.variable_delete(
-                    args.name,
-                    getattr(args, "profile", None),
-                    bool(getattr(args, "allow_missing", False)),
+                    args.name, profile, bool(getattr(args, "allow_missing", False))
                 )
             else:
                 fmt.echo(f"Unknown variable subcommand: {op1}")
@@ -774,6 +844,7 @@ class JobCommand(SupportsCliCommand):
         " their runs."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -787,7 +858,7 @@ class JobCommand(SupportsCliCommand):
             help=("List jobs (filter with selectors: batch, schedule:*, tag:ops, ...)"),
             description=(
                 "List jobs registered in the workspace. Pass selectors to filter:"
-                " batch, interactive, schedule:*, tag:<name>, manual:*, etc."
+                " batch, interactive, schedule:*, tag:<name>, manual:* and more."
             ),
         )
         list_p.add_argument(
@@ -804,42 +875,45 @@ class JobCommand(SupportsCliCommand):
         info_p = sub.add_parser(
             "info",
             help="Show job info",
-            description="Display detailed information about the job",
+            description="Show detailed information about the job",
         )
         info_p.add_argument(
             "selector_or_job_name",
             nargs="?",
-            help="Job name, script path, or selector identifying the job",
+            help="Job name, job file path or selector of the job",
         )
 
         show_p = sub.add_parser(
             "show",
-            help="Open the job page in the web GUI",
+            help="Open the job page in the dltHub web app",
             description=(
-                "Print the URL of the job page in the dltHub dashboard and"
+                "Print the URL of the job page in the dltHub web app and"
                 " open it in a browser when interactive."
             ),
         )
         show_p.add_argument(
             "selector_or_job_name",
             nargs="?",
-            help="Job name, script path, or selector identifying the job",
+            help="Job name, job file path or selector of the job",
         )
 
         trigger_p = sub.add_parser(
             "trigger",
-            help="Trigger jobs matching selectors (does not sync or deploy)",
+            help=(
+                "Start job runs for the jobs that match the selectors, without an"
+                " upload or a deployment"
+            ),
             description=(
-                "Trigger runs for jobs matching the given selectors. Can select only jobs already deployed. Does not"
-                " sync code or deploy jobs. Examples: 'tag:backfill',"
-                " 'manual:jobs.etl.*', 'schedule:*'"
+                "Start job runs for the jobs that match the given selectors. Only"
+                " deployed jobs match. The command does not upload code or deploy jobs."
+                " Examples: 'tag:backfill', 'manual:jobs.etl.*', 'schedule:*'"
             ),
         )
         trigger_p.add_argument(
             "selectors",
             nargs="+",
             help=(
-                "Trigger selectors (fnmatch patterns), e.g. 'tag:backfill',"
+                "Trigger selectors (fnmatch patterns), for example 'tag:backfill',"
                 " 'manual:jobs.etl.*'"
             ),
         )
@@ -849,40 +923,34 @@ class JobCommand(SupportsCliCommand):
             help="Preview matched jobs without creating runs",
         )
         trigger_p.add_argument(
-            "--profile",
-            type=str,
-            default=None,
-            help="Profile override for all triggered runs",
-        )
-        trigger_p.add_argument(
             "--refresh",
             action="store_true",
             help=(
-                "Force a refresh on every triggered job (jobs skipped by"
-                " freshness are not refreshed)."
+                "Refresh every job that starts. A job that a freshness check skips gets"
+                " no refresh."
             ),
         )
 
         publish_p = sub.add_parser(
             "publish",
-            help="Generate or revoke a public link for an interactive notebook/app",
+            help="Create or delete the public link of an interactive data app",
             description=(
-                "Generate a public link for a notebook/app, or revoke it with --cancel."
+                "Create the public link of a data app, or delete it with --cancel."
             ),
         )
-        publish_p.add_argument("script_path", help="Local path to the notebook/app")
+        publish_p.add_argument("job_path", help="Job file path of the data app")
         publish_p.add_argument(
             "--cancel",
             action="store_true",
-            help="Revoke the public link for the notebook/app",
+            help="Delete the public link of the data app",
         )
 
         unpublish_p = sub.add_parser(
             "unpublish",
-            help="Revoke the public link for an interactive notebook/app",
-            description="Revoke the public link for an interactive notebook/app.",
+            help="Delete the public link of an interactive data app",
+            description="Delete the public link of an interactive data app.",
         )
-        unpublish_p.add_argument("script_path", help="Local path to the notebook/app")
+        unpublish_p.add_argument("job_path", help="Job file path of the data app")
 
         pause_p = sub.add_parser(
             "pause",
@@ -895,7 +963,7 @@ class JobCommand(SupportsCliCommand):
         pause_p.add_argument(
             "selector_or_job_name",
             nargs="+",
-            help="Job names, script paths, job refs, or selectors.",
+            help="Job names, job file paths, job refs, or selectors.",
         )
 
         resume_p = sub.add_parser(
@@ -910,32 +978,35 @@ class JobCommand(SupportsCliCommand):
         resume_p.add_argument(
             "selector_or_job_name",
             nargs="+",
-            help="Job names, script paths, job refs, or selectors.",
+            help="Job names, job file paths, job refs, or selectors.",
         )
 
         logs_p = sub.add_parser(
             "logs",
-            help="Show logs for latest or selected job run",
+            help="Show the logs of the latest or selected job run",
             description=(
-                "Show logs for the latest run of a job or a specific run number."
-                " Use -f/--follow to stream logs in real-time."
+                "Show the logs of the latest run of a job, or of a specific run number."
+                " Use -f/--follow to stream the logs in real time."
             ),
         )
         logs_p.add_argument(
             "selector_or_job_name",
-            help="Run id (UUID), or job name / script path / selector (e.g. batch, schedule:*).",
+            help=(
+                "Run ID, or a job name, job file path or selector (for example batch,"
+                " schedule:*)."
+            ),
         )
         logs_p.add_argument(
             "run_number",
             nargs="?",
             type=int,
-            help="Run number (optional; not allowed with a run id)",
+            help="Run number (optional, not allowed with a run ID)",
         )
         logs_p.add_argument(
             "-f",
             "--follow",
             action="store_true",
-            help="Follow logs in real-time until the run completes",
+            help="Follow the logs in real time until the run ends",
         )
 
         cancel_p = sub.add_parser(
@@ -950,12 +1021,12 @@ class JobCommand(SupportsCliCommand):
         cancel_p.add_argument(
             "selector_or_job_name",
             nargs="+",
-            help="Job name, script path, or selector (e.g. batch, schedule:*).",
+            help="Job name, job file path or selector (for example batch, schedule:*).",
         )
         cancel_p.add_argument(
             "--dry-run",
             action="store_true",
-            help="Show what would be cancelled without actually cancelling",
+            help="Show the job runs to cancel, but do not cancel them",
         )
 
         runs_p = sub.add_parser(
@@ -996,36 +1067,36 @@ class JobCommand(SupportsCliCommand):
         runs_info_p = runs_sub.add_parser(
             "info",
             help="Show job run info",
-            description="Display detailed information about the job run",
+            description="Show detailed information about the job run",
         )
         runs_info_p.add_argument(
             "selector_or_job_name",
-            help="Run id (UUID), or job name / script path / selector",
+            help="Run ID, or a job name, job file path or selector",
         )
         runs_info_p.add_argument(
             "run_number",
             nargs="?",
             type=int,
-            help="Run number (defaults to latest; not allowed with a run id)",
+            help="Run number (default: latest, not allowed with a run ID)",
         )
 
         runs_result_p = runs_sub.add_parser(
             "result",
             help="Show the job result a run declared (from telemetry)",
             description=(
-                "Display the structured job result the run delivered: its type,"
+                "Show the structured job result that the run delivered: its type,"
                 " job, engine version, objects and payload."
             ),
         )
         runs_result_p.add_argument(
             "selector_or_job_name",
-            help="Run id (UUID), or job name / script path / selector",
+            help="Run ID, or a job name, job file path or selector",
         )
         runs_result_p.add_argument(
             "run_number",
             nargs="?",
             type=int,
-            help="Run number (defaults to latest; not allowed with a run id)",
+            help="Run number (default: latest, not allowed with a run ID)",
         )
         runs_result_p.add_argument(
             "--json",
@@ -1040,46 +1111,46 @@ class JobCommand(SupportsCliCommand):
 
         runs_logs_p = runs_sub.add_parser(
             "logs",
-            help="Show logs for the latest or selected job run",
+            help="Show the logs of the latest or selected job run",
             description=(
-                "Show logs for the latest or selected job run. Use -f/--follow"
-                " to stream logs in real-time until completion."
+                "Show the logs of the latest or selected job run. Use -f/--follow"
+                " to stream the logs in real time until the run ends."
             ),
         )
         runs_logs_p.add_argument(
             "selector_or_job_name",
-            help="Run id (UUID), or job name / script path / selector",
+            help="Run ID, or a job name, job file path or selector",
         )
         runs_logs_p.add_argument(
             "run_number",
             nargs="?",
             type=int,
-            help="Run number (defaults to latest; not allowed with a run id)",
+            help="Run number (default: latest, not allowed with a run ID)",
         )
         runs_logs_p.add_argument(
             "-f",
             "--follow",
             action="store_true",
-            help="Follow logs in real-time until the run completes",
+            help="Follow the logs in real time until the run ends",
         )
 
         runs_show_p = runs_sub.add_parser(
             "show",
-            help="Open the job run page in the web GUI",
+            help="Open the job run page in the dltHub web app",
             description=(
-                "Print the URL of the job run page in the dltHub dashboard"
+                "Print the URL of the job run page in the dltHub web app"
                 " and open it in a browser when interactive."
             ),
         )
         runs_show_p.add_argument(
             "selector_or_job_name",
-            help="Run id (UUID), or job name / script path / selector",
+            help="Run ID, or a job name, job file path or selector",
         )
         runs_show_p.add_argument(
             "run_number",
             nargs="?",
             type=int,
-            help="Run number (defaults to latest; not allowed with a run id)",
+            help="Run number (default: latest, not allowed with a run ID)",
         )
 
         runs_cancel_p = runs_sub.add_parser(
@@ -1089,21 +1160,19 @@ class JobCommand(SupportsCliCommand):
         )
         runs_cancel_p.add_argument(
             "selector_or_job_name",
-            help="Run id (UUID), or job name / script path / selector",
+            help="Run ID, or a job name, job file path or selector",
         )
         runs_cancel_p.add_argument(
             "run_number",
             nargs="?",
             type=int,
-            help="Run number (defaults to latest; not allowed with a run id)",
+            help="Run number (default: latest, not allowed with a run ID)",
         )
 
     def execute(self, args: argparse.Namespace) -> None:
-        # Other libraries
-        from dlt._workspace.cli import echo as fmt
-
         # Current package
         import dlt_runtime._runtime_command as cmd
+        from dlthub_dlt_shim.workspace import fmt
 
         _apply_timestamps(args)
         op1 = getattr(args, "op1", None)
@@ -1127,21 +1196,20 @@ class JobCommand(SupportsCliCommand):
                 cmd.trigger(
                     selectors=args.selectors,
                     dry_run=bool(getattr(args, "dry_run", False)),
-                    profile=getattr(args, "profile", None),
                     refresh=bool(getattr(args, "refresh", False)),
                 )
             elif op1 == "publish":
                 if bool(getattr(args, "cancel", False)):
                     fmt.warning(
-                        "'dlthub job publish --cancel' is deprecated. Use"
-                        " 'dlthub job unpublish <script>' instead."
+                        "`dlthub job publish --cancel` is deprecated. Use"
+                        " `dlthub job unpublish <job_path>` instead."
                     )
                 cmd.publish(
-                    args.script_path,
+                    args.job_path,
                     cancel=bool(getattr(args, "cancel", False)),
                 )
             elif op1 == "unpublish":
-                cmd.unpublish(args.script_path)
+                cmd.unpublish(args.job_path)
             elif op1 == "pause":
                 cmd.pause_job(args.selector_or_job_name)
             elif op1 == "resume":
@@ -1195,11 +1263,7 @@ class JobCommand(SupportsCliCommand):
         _dispatch(action)
 
 
-# ---------------------------------------------------------------------------
-# Pipeline extension — registers `dlthub pipeline run` as a sub-subcommand of dlt's pipeline shell.
-# ---------------------------------------------------------------------------
-
-
+# `dlthub pipeline run` and `show` are subcommands of the `pipeline` command of dlt
 class PipelineRunCommand(SupportsCliCommand):
     command = "run"
     parent: Optional[str] = "pipeline"
@@ -1209,6 +1273,7 @@ class PipelineRunCommand(SupportsCliCommand):
         "Run a job decorated with @run.pipeline, using pipeline_name: selector"
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser
@@ -1216,9 +1281,11 @@ class PipelineRunCommand(SupportsCliCommand):
             "pipeline_name",
             help="Name of the pipeline to run",
         )
-        _add_launch_flags(
+        _add_run_flags(
             parser,
-            follow_help="Follow status changes and stream logs until the run completes",
+            follow_help=(
+                "Follow the status changes and stream the logs until the run ends"
+            ),
             add_refresh=True,
         )
 
@@ -1241,13 +1308,14 @@ class PipelineShowCommand(SupportsCliCommand):
     command = "show"
     parent: Optional[str] = "pipeline"
     compose: TCliCommandCompose = "replace"
-    help_string = "Open the pipeline observability view in the dltHub dashboard"
+    help_string = "Open the pipeline observability view in the dltHub web app"
     description = (
         "Show the URL of the pipeline observability view in the dltHub"
-        " dashboard and open it in a browser when interactive. Replaces the"
-        " core dlt local-marimo `pipeline show`."
+        " web app and open it in a browser when interactive. Replaces the"
+        " local marimo `pipeline show` of dlt."
     )
     docs_url: Optional[str] = None
+    profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         self.parser = parser

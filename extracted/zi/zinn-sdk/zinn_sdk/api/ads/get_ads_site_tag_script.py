@@ -46,13 +46,12 @@ def sync_detailed(
 ) -> Response[Any]:
     """The universal Zinn® Ads script for one site (public, cached).
 
-     Public (docs/1006 §84, za-128): sites load it as `https://zinndigital.com/zat/{public_key}.js`,
-    which the public site's edge caches and fills from here. Answered from the cache, never a database
-    read per page view. Sets Google Consent Mode v2 defaults BEFORE any tag loads, then the configured
-    Google, Microsoft and (only after ad consent) Meta tags, and defines `zinnAds.conversion(kind,
-    {value_minor | amount, currency, id})`, `zinnAds.consent({...})` and `zinnAds.clickIds()`. No
-    personal data. An unknown, removed or switched-off key is a `404` whose body is a JavaScript
-    comment.
+     Public: sites load it as `https://zinndigital.com/zat/{public_key}.js`, which the public site's edge
+    caches and fills from here. Answered from the cache, never a database read per page view. Sets
+    Google Consent Mode v2 defaults BEFORE any tag loads, then the configured Google, Microsoft and
+    (only after ad consent) Meta tags, and defines `zinnAds.conversion(kind, {value_minor | amount,
+    currency, id})`, `zinnAds.consent({...})` and `zinnAds.clickIds`. No personal data. An unknown,
+    removed or switched-off key is a `404` whose body is a JavaScript comment.
 
     Args:
         public_key (str):
@@ -83,13 +82,12 @@ async def asyncio_detailed(
 ) -> Response[Any]:
     """The universal Zinn® Ads script for one site (public, cached).
 
-     Public (docs/1006 §84, za-128): sites load it as `https://zinndigital.com/zat/{public_key}.js`,
-    which the public site's edge caches and fills from here. Answered from the cache, never a database
-    read per page view. Sets Google Consent Mode v2 defaults BEFORE any tag loads, then the configured
-    Google, Microsoft and (only after ad consent) Meta tags, and defines `zinnAds.conversion(kind,
-    {value_minor | amount, currency, id})`, `zinnAds.consent({...})` and `zinnAds.clickIds()`. No
-    personal data. An unknown, removed or switched-off key is a `404` whose body is a JavaScript
-    comment.
+     Public: sites load it as `https://zinndigital.com/zat/{public_key}.js`, which the public site's edge
+    caches and fills from here. Answered from the cache, never a database read per page view. Sets
+    Google Consent Mode v2 defaults BEFORE any tag loads, then the configured Google, Microsoft and
+    (only after ad consent) Meta tags, and defines `zinnAds.conversion(kind, {value_minor | amount,
+    currency, id})`, `zinnAds.consent({...})` and `zinnAds.clickIds`. No personal data. An unknown,
+    removed or switched-off key is a `404` whose body is a JavaScript comment.
 
     Args:
         public_key (str):

@@ -108,6 +108,22 @@ WATCHED_ROOT_FILES = frozenset({"README.md", "AGENTS.md", "exuvia.json"})
 # each), kept short and plain: v1, v1.2.0, q3-review, before_refactor.
 TAG_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_])?")
 TAG_MESSAGE_CHARS = 2000
+# A view's console as a browser reports it (Workspace.log_view): the levels
+# kept, how many entries of one frame, how long one may be, and how many
+# frames' logs are kept for a version (the workbench's check out of sight,
+# the Views pane, someone else's page).
+VIEW_LOG_LEVELS = ("debug", "log", "info", "warn", "error")
+VIEW_LOG_MAX = 300
+VIEW_LOG_TEXT_CHARS = 2000
+VIEW_LOG_RENDERS = 4
+# A script replayed in a view by an open workbench (Workspace.run_view_script):
+# how long it waits for a page to take it, how long the page then has, how
+# many steps one may hold, and the frame it runs in.
+VIEW_TASK_CLAIM_S = 6.0
+VIEW_TASK_RUN_S = 70.0
+VIEW_STEPS_MAX = 40
+VIEW_STEP_ACTIONS = ("click", "hover", "fill", "press", "drag", "wait_for", "wait_ms", "eval", "read")
+VIEW_TASK_SIZE = (1024, 720)
 
 # Who is changing the code right now (the agent, an API caller, ...). Code
 # revisions record it; a change nobody claimed came from editing the files.
@@ -124,6 +140,98 @@ def acting_as(origin: str) -> Iterator[None]:
         _ORIGIN.reset(token)
 
 
+def _log_entry(e: dict[str, Any]) -> dict[str, Any]:
+    """One entry of a view's console as ``Workspace.log_view`` keeps it.
+    Raises ValueError when it is not one."""
+    level, phase = e.get("level"), e.get("phase")
+    if level not in VIEW_LOG_LEVELS:
+        raise ValueError(f"unknown level {level!r}: one of {', '.join(VIEW_LOG_LEVELS)}")
+    if phase not in (None, "compile", "runtime"):
+        raise ValueError(f"unknown phase {phase!r}")
+    text = str(e.get("text") or "")
+    if len(text) > VIEW_LOG_TEXT_CHARS:
+        text = text[:VIEW_LOG_TEXT_CHARS] + "…"
+    line, ms = e.get("line"), e.get("ms")
+    return {
+        "level": level,
+        "text": text,
+        "file": str(e["file"])[:512] if e.get("file") else None,
+        "line": int(line) if isinstance(line, (int, float)) and line > 0 else None,
+        "ms": max(0, int(ms)) if isinstance(ms, (int, float)) else None,
+        "phase": phase,
+    }
+
+
+def _place(value: Any, what: str) -> list[Any]:
+    """A point of an element, `[x, y]`: each a number of pixels from its left
+    or top edge, or a share of it (`"25%"`)."""
+    ok = isinstance(value, (list, tuple)) and len(value) == 2 and all(
+        (isinstance(c, (int, float)) and not isinstance(c, bool)) or (isinstance(c, str) and re.fullmatch(r"\s*-?\d+(\.\d+)?\s*(%|px)?\s*", c))
+        for c in value
+    )
+    if not ok:
+        raise ValueError(f'{what} is [x, y] within the element: pixels from its left and top (120), or a share ("25%")')
+    return list(value)
+
+
+def check_view_steps(steps: Any) -> list[dict[str, Any]]:
+    """The steps of a script to replay in a view (``Workspace.run_view_script``;
+    the browser's side is ui/src/views/script.ts), checked: each names one
+    action of ``VIEW_STEP_ACTIONS`` and what goes with it. Raises ValueError
+    saying which step is wrong and how to write it."""
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("`steps` is a list of at least one step")
+    if len(steps) > VIEW_STEPS_MAX:
+        raise ValueError(f"at most {VIEW_STEPS_MAX} steps")
+    out = []
+    for i, step in enumerate(steps, 1):
+        try:
+            if not isinstance(step, dict):
+                raise ValueError("a step is an object")
+            named = [a for a in VIEW_STEP_ACTIONS if a in step]
+            if len(named) != 1:
+                raise ValueError(f"a step names one of {', '.join(VIEW_STEP_ACTIONS)}")
+            action = named[0]
+            also = {"click": ("at",), "hover": ("at",), "fill": ("value",), "press": ("on",), "drag": ("from", "to", "moves"), "wait_for": ("timeout",)}
+            unknown = sorted(set(step) - {action, *also.get(action, ())})
+            if unknown:
+                raise ValueError(f"{action} does not take {', '.join(unknown)}")
+            what = step[action]
+            if action == "wait_ms":
+                if isinstance(what, bool) or not isinstance(what, (int, float)) or not 0 <= what <= 15000:
+                    raise ValueError("wait_ms is a number of milliseconds, at most 15000")
+            elif not isinstance(what, str) or not what.strip():
+                kind = "an expression" if action == "eval" else "a key (Enter, Escape, a)" if action == "press" else "a selector"
+                raise ValueError(f"{action} takes {kind}")
+            clean = {action: what}
+            if "at" in step:
+                clean["at"] = _place(step["at"], "at")
+            if action == "fill":
+                if not isinstance(step.get("value"), str):
+                    raise ValueError("fill takes `value`, the text to type")
+                clean["value"] = step["value"]
+            if "on" in step:
+                if not isinstance(step["on"], str) or not step["on"].strip():
+                    raise ValueError("`on` is a selector")
+                clean["on"] = step["on"]
+            if action == "drag":
+                if "from" not in step or "to" not in step:
+                    raise ValueError("drag takes `from` and `to`, each [x, y] within the element")
+                clean["from"], clean["to"] = _place(step["from"], "from"), _place(step["to"], "to")
+                if "moves" in step:
+                    if isinstance(step["moves"], bool) or not isinstance(step["moves"], int) or not 1 <= step["moves"] <= 60:
+                        raise ValueError("`moves` is a whole number from 1 to 60")
+                    clean["moves"] = step["moves"]
+            if "timeout" in step:
+                if isinstance(step["timeout"], bool) or not isinstance(step["timeout"], (int, float)) or not 0 <= step["timeout"] <= 15000:
+                    raise ValueError("`timeout` is a number of milliseconds, at most 15000")
+                clean["timeout"] = step["timeout"]
+            out.append(clean)
+        except ValueError as e:
+            raise ValueError(f"step {i}: {e}") from None
+    return out
+
+
 def params_key(params: dict[str, Any]) -> str:
     """Stable id for a parameter set; empty when there are no parameters."""
     if not params:
@@ -135,11 +243,12 @@ def params_key(params: dict[str, Any]) -> str:
 class Workspace:
     def __init__(
         self, root: str | Path, origin: str = "load", packages_store: Path | None = None, npm_store: Path | None = None,
-        pool: WarmPool | None = None,
+        pool: WarmPool | None = None, author: tuple[str | None, str | None] = (None, None),
     ):
         """``origin`` labels code found changed since the last recorded
         revision when the project loads (a template applied, an import, edits
-        made while nothing was watching). ``packages_store`` is where a
+        made while nothing was watching), and ``author`` (name, user id) who
+        made it, when someone did (a fork: Hub.fork). ``packages_store`` is where a
         server shared by many projects (a hub) keeps their package installs
         (see packages.py), and ``npm_store`` the modules its views' npm
         packages are made of (npm.py); without them the project keeps its own.
@@ -166,7 +275,7 @@ class Workspace:
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()
         self.graph: Graph = self.project.load()
-        self.record_code(origin)
+        self.record_code(origin, author=author[0], author_user=author[1])
         self._node_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
         self._inflight: dict[tuple[str, str], str] = {}  # (node, params_key) -> run_id
@@ -181,6 +290,11 @@ class Workspace:
         # code as it is now, and the next page to open the view says it again.
         self._view_reports: dict[str, dict[str, Any]] = {}
         self._last_view_report = 0.0
+        # What each view wrote to a browser's console (log_view): by view name,
+        # the version it is about and, per frame that rendered it, its entries.
+        self._view_logs: dict[str, dict[str, Any]] = {}
+        # Scripts waiting for an open workbench to replay them (run_view_script), by id.
+        self._view_tasks: dict[str, dict[str, Any]] = {}
         self._tasks: list[asyncio.Task[Any]] = []  # cancelled by stop()
         self._cancelled: set[str] = set()  # runs asked to stop: never retried
         # Runs waiting to retry: run_id -> (loop, event that cuts the wait short).
@@ -942,13 +1056,16 @@ class Workspace:
         if sig:  # the npm packages a view may import are part of what it runs
             out["hash"] = hashlib.sha256(f"{out['hash']}\0{sig}".encode()).hexdigest()[: len(out["hash"]) or 16]
         rep = self._view_reports.get(view.name)
-        out["browser"] = {k: rep[k] for k in ("phase", "error", "file", "at")} if rep and rep["hash"] == out["hash"] else None
+        seen = ("phase", "error", "file", "line", "at")
+        out["browser"] = {k: rep.get(k) for k in seen} if rep and rep["hash"] == out["hash"] else None
         return out
 
-    def report_view(self, name: str, digest: str, phase: str, error: str | None = None, file: str | None = None) -> None:
+    def report_view(
+        self, name: str, digest: str, phase: str, error: str | None = None, file: str | None = None, line: int | None = None
+    ) -> None:
         """What a browser saw rendering version ``digest`` of a view (its
         ``hash`` in ``views``): ``rendered``, or a ``compile`` or ``runtime``
-        error with its message and file. A view's code runs only in a
+        error with its message, file and line. A view's code runs only in a
         browser, so this is how the server (and the agent, through
         ``browser`` in ``views``) learns that it crashed. An error stands
         until the view changes: a later ``rendered`` of the same version
@@ -964,8 +1081,167 @@ class Workspace:
         if phase == "rendered" and was and was["hash"] == digest and was["phase"] != "rendered":
             return
         self._view_reports[name] = {
-            "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "at": now,
+            "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "line": line, "at": now,
         }
+
+    def log_view(self, name: str, digest: str, render: str, entries: list[dict[str, Any]]) -> None:
+        """What version ``digest`` of a view wrote to the console of the
+        frame ``render`` (an id the page makes up for each frame it loads),
+        and the errors it threw there, in order: each entry is ``{level,
+        text, file, line, ms, phase}``, ``level`` one of ``VIEW_LOG_LEVELS``,
+        ``ms`` since the frame loaded, ``phase`` (``compile`` or ``runtime``)
+        on an error that was thrown rather than logged. Like ``report_view``,
+        this is how the server learns what only a browser sees. An entry the
+        same as the one before it is counted, not kept twice; a frame's log
+        holds ``VIEW_LOG_MAX`` entries and says how many came after.
+        Raises KeyError when there is no such view, ValueError on a bad entry."""
+        if name not in self.graph.views:
+            raise KeyError(name)
+        clean = [_log_entry(e) for e in entries]
+        now = time.time()
+        self._last_view_report = now
+        log = self._view_logs.get(name)
+        if log is None or log["hash"] != digest:
+            log = self._view_logs[name] = {"hash": digest, "renders": {}}
+        renders = log["renders"]
+        one = renders.setdefault(render, {"entries": [], "more": 0, "started": now, "at": now})
+        one["at"] = now
+        for e in clean:
+            last = one["entries"][-1] if one["entries"] else None
+            if last and all(last[k] == e[k] for k in ("level", "text", "file", "line", "phase")):
+                last["count"] += 1
+            elif len(one["entries"]) >= VIEW_LOG_MAX:
+                one["more"] += 1
+            else:
+                one["entries"].append({**e, "count": 1})
+        while len(renders) > VIEW_LOG_RENDERS:  # the frames heard from longest ago go
+            del renders[min(renders, key=lambda r: renders[r]["at"])]
+
+    def view_log(self, name: str) -> dict[str, Any]:
+        """The console of a view's current version: ``browser`` (what a
+        browser saw rendering it, as in ``views``; null when none has) and
+        the ``entries`` of the frame heard from last (``log_view``), with
+        ``more`` (entries past ``VIEW_LOG_MAX``, not kept), ``at`` (when it
+        last wrote) and ``renders`` (how many frames reported a console for
+        this version). A frame that wrote nothing reports nothing, so no
+        entries for a version that rendered means a silent console.
+        Raises KeyError when there is no such view."""
+        info = self.view_info(name)
+        log = self._view_logs.get(name)
+        renders = log["renders"] if log and log["hash"] == info["hash"] else {}
+        last = max(renders.values(), key=lambda r: r["at"]) if renders else None
+        return {
+            "name": name,
+            "hash": info["hash"],
+            "state": info["state"],
+            "browser": info["browser"],
+            "entries": [dict(e) for e in last["entries"]] if last else [],
+            "more": last["more"] if last else 0,
+            "at": last["at"] if last else None,
+            "renders": len(renders),
+        }
+
+    async def run_view_script(
+        self, name: str, steps: list[dict[str, Any]], width: int | None = None, height: int | None = None, dark: bool | None = None
+    ) -> dict[str, Any]:
+        """Replay ``steps`` (``check_view_steps``) in the view's current
+        version, in a frame of ``width`` by ``height`` pixels that an open
+        workbench loads out of sight, and return what happened: ``{view,
+        hash, width, height, dark, steps, requests, console}``, ``steps``
+        holding ``{ok, ms, said, value, error}`` for each step that ran (the
+        first to fail is the last), ``requests`` what the view asked the
+        page for from when the steps began, ``console`` what the frame
+        wrote to its console and threw, from its load. ``error`` instead of
+        ``steps`` says why nothing was replayed: the view did not render,
+        or no page took the script (``claimed`` false: no workbench is open
+        on this project for someone who can edit it).
+
+        A view's code runs only in a browser, so the server asks one: every
+        open workbench hears of the script (a ``view_task`` event), the
+        first to claim it runs it and posts the result. The steps happen in
+        the view's sandboxed frame, as events the browser does not take for
+        a person's, so they can set off none of the view's actions.
+        Raises KeyError (no such view) or ValueError (bad steps or size, or
+        a view that can't be rendered)."""
+        steps = check_view_steps(steps)
+        info = self.view_info(name)
+        if info["state"] == "error":
+            raise ValueError(f"view {name} can't be rendered: {info['reason']}")
+        size = []
+        for given, default, word in ((width, VIEW_TASK_SIZE[0], "width"), (height, VIEW_TASK_SIZE[1], "height")):
+            if given is None:
+                given = default
+            if isinstance(given, bool) or not isinstance(given, int) or not 200 <= given <= 2400:
+                raise ValueError(f"`{word}` is a number of pixels from 200 to 2400")
+            size.append(given)
+        task_id = uuid.uuid4().hex[:12]
+        task: dict[str, Any] = {
+            "id": task_id, "view": name, "hash": info["hash"], "steps": steps, "width": size[0], "height": size[1],
+            "dark": dark if isinstance(dark, bool) else None, "claimed": None, "result": None,
+        }
+        self._view_tasks[task_id] = task
+        base = {"view": name, "hash": info["hash"], "width": size[0], "height": size[1]}
+        try:
+            self.bus.publish({"type": "view_task", "id": task_id, "view": name})
+            started = time.monotonic()
+            while task["result"] is None:
+                waited = time.monotonic() - started
+                if task["claimed"] is None and waited >= VIEW_TASK_CLAIM_S:
+                    return {**base, "claimed": False, "error": "no open workbench took the script"}
+                if waited >= VIEW_TASK_CLAIM_S + VIEW_TASK_RUN_S:
+                    return {**base, "claimed": True, "error": "the page that took the script did not answer"}
+                await asyncio.sleep(0.05)
+            return {**base, "claimed": True, **task["result"]}
+        finally:
+            self._view_tasks.pop(task_id, None)
+
+    def claim_view_task(self, name: str, task_id: str) -> dict[str, Any]:
+        """Take a script to replay (``run_view_script``): the page that calls
+        first gets ``{id, view, steps, width, height, dark}``. Raises
+        KeyError when it is not waiting any more, ValueError when another
+        page has it."""
+        task = self._view_tasks.get(task_id)
+        if task is None or task["view"] != name:
+            raise KeyError(task_id)
+        if task["claimed"] is not None:
+            raise ValueError("another page is running this script")
+        task["claimed"] = time.time()
+        return {k: task[k] for k in ("id", "view", "steps", "width", "height", "dark")}
+
+    def finish_view_task(self, name: str, task_id: str, result: dict[str, Any]) -> None:
+        """What the page that claimed a script made of it: ``{error}`` or
+        ``{steps, requests}``, with ``console`` (entries as ``log_view``
+        takes them) and ``dark``. Raises KeyError when nobody waits for it
+        any more, ValueError on a result that is not one."""
+        task = self._view_tasks.get(task_id)
+        if task is None or task["view"] != name or task["claimed"] is None:
+            raise KeyError(task_id)
+        clean: dict[str, Any] = {"dark": bool(result.get("dark")), "console": [_log_entry(e) for e in (result.get("console") or [])[:VIEW_LOG_MAX]]}
+        if result.get("error"):
+            clean["error"] = str(result["error"])[:VIEW_LOG_TEXT_CHARS]
+        else:
+            done = result.get("steps")
+            if not isinstance(done, list) or len(done) > len(task["steps"]):
+                raise ValueError("`steps` holds a result for each step that ran")
+            clean["steps"] = [
+                {
+                    "ok": bool(s.get("ok")),
+                    "ms": max(0, int(s["ms"])) if isinstance(s.get("ms"), (int, float)) else None,
+                    **{k: str(s[k])[:6000] for k in ("said", "value", "error") if s.get(k) is not None},
+                }
+                for s in done
+            ]
+            clean["requests"] = [
+                {
+                    "method": str(r.get("method"))[:40],
+                    "what": str(r.get("what") or "")[:400],
+                    "ms": max(0, int(r["ms"])) if isinstance(r.get("ms"), (int, float)) else None,
+                    **({"error": str(r["error"])[:400]} if r.get("error") else {}),
+                }
+                for r in (result.get("requests") or [])[:200]
+                if isinstance(r, dict)
+            ]
+        task["result"] = clean
 
     def views_watched(self, within: float = 1800) -> bool:
         """Whether a browser has reported rendering a view lately: a workbench

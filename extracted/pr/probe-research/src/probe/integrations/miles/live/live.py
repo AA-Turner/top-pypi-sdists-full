@@ -203,14 +203,16 @@ class LiveRollouts:
         return rollout
 
     def _send_start(self, writer: Any, rollout: Rollout, sample: Any, args: Any) -> None:
-        """The start: task, host, try; a train try also its group, step and the weights its engines serve; the
-        engine its requests go to (Miles' router, `single_turn.py:21`)."""
+        """The start: task, host, try and split (Miles' own `evaluation` flag, as its finished samples'); a train try
+        also its group, step and the weights its engines serve; the engine its requests go to (Miles' router,
+        `single_turn.py:21`)."""
         metadata = getattr(sample, "metadata", None)
         row = dict(metadata) if isinstance(metadata, Mapping) else {}
         if rollout.is_agent:  # a copy: the agent keeps the trial's own task key only when the row has none
             row.update(get_agent_task_fields(sample, row, args))
         task = build_task(sample, row)
         fields: dict[str, Any] = {"host": HOST, "try_number": rollout.try_number,
+                                  "split": "eval" if rollout.is_eval else "train",
                                   "extras": {"miles": _drop_none({"sample_index": rollout.index,
                                                                   "group_index": rollout.group})}}  # fmt: skip
         if task.get("scenario"):

@@ -34,12 +34,10 @@ T = TypeVar("T", bound="Site")
 class Site:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        product_line (str): Product line code this site belongs to (CLAUDE.md §2.14). Example: footprint_free.
-        source (SiteSource): Where a site's initial content came from (docs/04 §2).
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        product_line (str): Product line code this site belongs to. Example: footprint_free.
+        source (SiteSource): Where a site's initial content came from.
 
             `blueprint` is a fresh site off one of our published stack recipes. `site_blueprint` is a copy of one of the
             **customer's own** built sites, restored from a template they captured (`GET /v1/site-blueprints`) — a different
@@ -47,13 +45,13 @@ class Site:
             are accepted on rows that already carry them but are only offered for creation where the import feature is
             enabled.
         primary_domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
-        stack_type (StackType): The application stack a site runs (docs/04 §1).
+        stack_type (StackType): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139, docs/564): we install
-            them ourselves from each project's own distribution, and the tuning that makes them work — PHP extensions
-            through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a
-            resold package. A site on one of those stacks whose placement is not our fleet is refused rather than
-            provisioned as an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install them ourselves from
+            each project's own distribution, and the tuning that makes them work — PHP extensions through CloudLinux's
+            selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A
+            site on one of those stacks whose placement is not our fleet is refused rather than provisioned as an empty
+            account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not interchangeable. `one_click`
             installs from a resold platform's own catalogue and can only be built on a resold deploy target; `php_app`
@@ -61,20 +59,20 @@ class Site:
             built there. The applications each offers are read from different endpoints — `/v1/hosting/applications` for the
             first, `/v1/hosting/fleet-applications` for the second.
         runtime (Runtime): The runtime the web server serves the site with. `node`, `python` and `ruby` are long-lived
-            application processes the web server itself runs (docs/715); `dotnet` is one the platform supervises and the web
-            server proxies to (docs/681 §6b).
-        status (SiteStatus): A site's lifecycle state (docs/04 §3). A newly created site is `pending` until the
-            provisioning workflow picks it up; `deleted` is terminal.
+            application processes the web server itself runs; `dotnet` is one the platform supervises and the web server
+            proxies to.
+        status (SiteStatus): A site's lifecycle state. A newly created site is `pending` until the provisioning workflow
+            picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558) — states a site is put
-            into because of a signal about it, rather than points in its own lifecycle. A `restricted` site **is still
-            serving**: it has lost outbound mail, cron and every state-changing HTTP method (so writes, logins and checkout
-            are refused), which is the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed compromise, and
-            reached immediately for confirmed phishing.
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is put into because of a
+            signal about it, rather than points in its own lifecycle. A `restricted` site **is still serving**: it has lost
+            outbound mail, cron and every state-changing HTTP method (so writes, logins and checkout are refused), which is
+            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is offline **and**
+            execution-disabled, with its files held as evidence — used for a confirmed compromise, and reached immediately
+            for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12 §6 reverses quarantine
-            after "cleanup **and review**", and the next clean scan completes the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses quarantine after
+            "cleanup **and review**", and the next clean scan completes the promotion.
         server (SiteServer): Which server the site runs on (D43). `kind` decides how to label it: `fleet` — our shared
             server, labelled from `region` + `number` ("Helsinki server 1"); `own` — the customer's own server, `name` is
             the label they gave it; `panel` — the customer's connected control panel, `name` is its label (or host); `edge`
@@ -92,9 +90,9 @@ class Site:
         plan_name (None | str | Unset): Display name of the plan behind this site's subscription; null when the site has
             no subscription (a real state — a trial, an internal site, or a site provisioned before its order — not an
             error). Example: PBN 25.
-        domain_pointing (None | SiteDomainPointingType0 | Unset): **Whether this site's domain actually reaches us**
-            (`docs/823`) — the compact form, for the row. `null` means we have never measured it, which a client renders as
-            no badge rather than a healthy one: a tick we have not earned is the defect this field exists to remove.
+        domain_pointing (None | SiteDomainPointingType0 | Unset): **Whether this site's domain actually reaches us** —
+            the compact form, for the row. `null` means we have never measured it, which a client renders as no badge rather
+            than a healthy one: a tick we have not earned is the defect this field exists to remove.
 
             The full answer, with the exact records or nameservers to set and what we observed, is `GET
             /v1/sites/{siteId}/domain-pointing`. It is not inlined here because a 50-row page must not carry a nameserver
@@ -152,8 +150,9 @@ class Site:
             chosen `cdn_vendor` / `dns_vendor`. Codes only, never the provider's text.
         provisioning_started_at (datetime.datetime | None | Unset): When the site last ENTERED `provisioning` - the
             start of the current build attempt, so a retried site's elapsed time and "taking longer than expected" count
-            from the retry, not from `created_at`. `null` on a site that has not entered provisioning since this field was
-            added; clients fall back to `created_at`.
+            from the retry, not from `created_at`. A site's FIRST build that begins within 10 minutes of its create starts
+            at `created_at`, so the clock a new site shows never moves backwards. `null` on a site that has not entered
+            provisioning since this field was added; clients fall back to `created_at`.
         enforcement_error (SiteEnforcementError | Unset): Why the enforcement rung this site is on (suspended,
             restricted, quarantined, or a resume from one) was **not confirmed by its box**. `""` when the last rung change
             was confirmed. A stop the box did not confirm is still recorded as stopped, because enforcement fails safe

@@ -63,7 +63,7 @@ class SwitchAdsBidStrategyResponse202Data:
             `auto_action: site_sync` is an ad text edit writing a hosted page's new price (`url`, `old_price_minor`,
             `new_price_minor`, `currency`, integer minor units); `auto_action: site_sync_pause` pauses the ads of a page
             whose offer ended (`url`).
-        ladder (AdsBidLadderRow): One campaign on the bid-strategy ladder (za-183, docs/1006 §39).
+        ladder (AdsBidLadderRow): One campaign on the bid-strategy ladder.
     """
 
     change: AdsChange

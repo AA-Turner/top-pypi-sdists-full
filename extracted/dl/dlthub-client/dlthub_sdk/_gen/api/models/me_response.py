@@ -45,7 +45,7 @@ class MeResponse:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.workspace_response import WorkspaceResponse
+        from ..models.workspace_response import WorkspaceResponse  # noqa: PLC0415
 
         email = self.email
 
@@ -103,10 +103,10 @@ class MeResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.organization_membership_response import (
-            OrganizationMembershipResponse,
+            OrganizationMembershipResponse,  # noqa: PLC0415
         )
-        from ..models.organization_response import OrganizationResponse
-        from ..models.workspace_response import WorkspaceResponse
+        from ..models.organization_response import OrganizationResponse  # noqa: PLC0415
+        from ..models.workspace_response import WorkspaceResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         email = d.pop("email")

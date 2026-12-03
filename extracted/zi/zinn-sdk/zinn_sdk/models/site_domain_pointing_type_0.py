@@ -14,9 +14,9 @@ T = TypeVar("T", bound="SiteDomainPointingType0")
 
 @_attrs_define
 class SiteDomainPointingType0:
-    """**Whether this site's domain actually reaches us** (`docs/823`) — the compact form, for the row. `null` means we
-    have never measured it, which a client renders as no badge rather than a healthy one: a tick we have not earned is
-    the defect this field exists to remove.
+    """**Whether this site's domain actually reaches us** — the compact form, for the row. `null` means we have never
+    measured it, which a client renders as no badge rather than a healthy one: a tick we have not earned is the defect
+    this field exists to remove.
 
     The full answer, with the exact records or nameservers to set and what we observed, is `GET
     /v1/sites/{siteId}/domain-pointing`. It is not inlined here because a 50-row page must not carry a nameserver list.

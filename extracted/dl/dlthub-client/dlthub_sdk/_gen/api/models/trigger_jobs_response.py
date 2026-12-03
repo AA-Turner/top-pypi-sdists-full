@@ -58,8 +58,8 @@ class TriggerJobsResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.bulk_item_failure import BulkItemFailure
-        from ..models.triggered_job import TriggeredJob
+        from ..models.bulk_item_failure import BulkItemFailure  # noqa: PLC0415
+        from ..models.triggered_job import TriggeredJob  # noqa: PLC0415
 
         d = dict(src_dict)
         failed = []

@@ -23,13 +23,12 @@ class ComputeAddOnAssignment:
 
         Attributes:
             code (str):
-            panel_login_step (str): PLESK-SSO self-serve (`docs/1112` §6): `""` idle, `enabling` while a customer-consented
-                enable run holds their one-time access, otherwise the reason token the last run stopped on (`panel_unreachable`,
+            panel_login_step (str): PLESK-SSO self-serve: `""` idle, `enabling` while a customer-consented enable run holds
+                their one-time access, otherwise the reason token the last run stopped on (`panel_unreachable`,
                 `panel_key_refused`, `egress_not_pinned`, …). A token the client translates, never a sentence.
-            panel_connection_id (None | UUID): PLESK-SSO (`docs/1112`): the panel connection behind **Open Plesk** on this
-                machine. `null` until the platform's Plesk key is enrolled and the panel has proved it can mint a one-time
-                login. The click calls `POST /v1/panels/connections/{id}/login-link` — single-use, audited. ⛔ An id, never a URL
-                or a credential.
+            panel_connection_id (None | UUID): the panel connection behind **Open Plesk** on this machine. `null` until the
+                platform's Plesk key is enrolled and the panel has proved it can mint a one-time login. The click calls `POST
+                /v1/panels/connections/{id}/login-link` — single-use, audited. ⛔ An id, never a URL or a credential.
             kind (ComputeAddOnAssignmentKind):
             applies_at (ComputeAddOnAssignmentAppliesAt): ⭐ Sent so the screen can say what *happened* rather than inferring
                 it from `state`: an add-on that restarted the machine and one that did not are different promises, and the
@@ -69,7 +68,7 @@ class ComputeAddOnAssignment:
 
                 ⛔⛤ **It is NOT empty on every other state, and a client that assumes so will hide the one thing a customer needs
                 to act on.** On an **`active`** row it may carry a machine-readable NOTE about something that is not as good as
-                it should be while the add-on still works — today `licence_key_unavailable` or `licence_key_refused` (#4645: the
+                it should be while the add-on still works — today `licence_key_unavailable` or `licence_key_refused` (: the
                 panel is installed and running on its own trial key because the licence we bought could not be applied). That is
                 deliberately not a failure: the customer is being served, so it renders as a warning beside a working add-on
                 rather than as an error. Render an unrecognised value as nothing rather than as raw text.

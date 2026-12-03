@@ -22,40 +22,40 @@ class SiteMetrics:
     """Point-in-time per-site usage for the Overview panel. Collected asynchronously off the request path (see
     `getSiteMetrics`); when no sample exists yet `available` is `false` and the counters are `null`.
 
-    **Which producer fills which field** (`docs/50` contract C2 — this is the published shape; no other lane invents
-    one). `available` gates the *usage* counters only, and `performance` carries its own flag, because the two come from
+    **Which producer fills which field** (contract C2 — this is the published shape, no other lane invents one).
+    `available` gates the *usage* counters only, and `performance` carries its own flag, because the two come from
     different producers and one can be live while the other is not:
 
     * `bandwidth_mb`, `visits`, `bandwidth_series`, `collected_at` — the **traffic
-      collector** (#626, W7A). Live: a daily roll-up reads per-site byte/request/
-      visitor counters that the worker box aggregates from its own access logs and
-      Alloy pushes to Prometheus, and writes them to `SiteTrafficSample`. `available`
-      gates these. They report `null` until a box is actually reporting, and a sample
-      whose on-box exporter has gone stale is discarded rather than repeated — a dead
-      box must not keep serving its last good day for ever.
-    * `disk_used_mb` — the **hourly resource collector** (`SiteResourceSample`, #2089 /
-      #1674), read back here as a stored row and never as a call to the box. Reported
-      only while that reading is FRESH; a stale one reports `null`, because this
-      envelope carries no per-field measurement time for disk and an old figure would
-      present itself as current. The live, authoritative answer — which costs an SSH
-      round trip — is `getSiteQuota`, which is why it is a separate route (§2.16).
+     collector**. Live: a daily roll-up reads per-site byte/request/
+     visitor counters that the worker box aggregates from its own access logs and
+     Alloy pushes to Prometheus, and writes them to `SiteTrafficSample`. `available`
+     gates these. They report `null` until a box is actually reporting, and a sample
+     whose on-box exporter has gone stale is discarded rather than repeated — a dead
+     box must not keep serving its last good day for ever.
+    * `disk_used_mb` — the **hourly resource collector** (`SiteResourceSample`, /), read back here as a stored row and
+    never as a call to the box. Reported
+     only while that reading is FRESH; a stale one reports `null`, because this
+     envelope carries no per-field measurement time for disk and an old figure would
+     present itself as current. The live, authoritative answer — which costs an SSH
+     round trip — is `getSiteQuota`, which is why it is a separate route (§2.16).
     * `disk_limit_mb` — the ceiling the box actually ENFORCES, from the stored fleet
-      snapshot. ⛔ Not the plan allowance: what a customer BOUGHT (`disk_allowance_gb`
-      on `getSiteQuota`) and what is enforced are different quantities and they drift,
-      so neither is ever substituted for the other. `null` when no ceiling is stored.
+     snapshot. ⛔ Not the plan allowance: what a customer BOUGHT (`disk_allowance_gb`
+     on `getSiteQuota`) and what is enforced are different quantities and they drift,
+     so neither is ever substituted for the other. `null` when no ceiling is stored.
     * `php_version` — the site's own column, written by `setSitePhpVersion`. * `ssl_status`, `ssl_expires_at` — the
     managed CDN zone where one fronts the site,
-      otherwise the site's own certificate as the SSL surface last measured it. Never a
-      live TLS probe on this path.
-    * `error_rate` — the **error-rate collector** (#626, W7A), with its own flag.
-      Hourly counts of HTTP 4xx/5xx and PHP fatals/notices per site, read out of Loki,
-      where LiteSpeed's logs already arrive.
+     otherwise the site's own certificate as the SSL surface last measured it. Never a
+     live TLS probe on this path.
+    * `error_rate` — the **error-rate collector**, with its own flag.
+     Hourly counts of HTTP 4xx/5xx and PHP fatals/notices per site, read out of Loki,
+     where LiteSpeed's logs already arrive.
 
 
     ⛔ This list said `disk_used_mb`, `disk_limit_mb`, `php_version` and `ssl_*` were produced by a collector that was
     *"not yet running"*, and described a `performance` block that no longer exists in this schema. Three of those four
     had since been wired and the fourth was retired — so the published contract was describing an endpoint we had
-    stopped shipping. Corrected with the disk fix (W39-I, D19870).
+    stopped shipping. Corrected with the disk fix.
 
     Consumers must render an unavailable block as "not yet available" and must **not** substitute zeros — a site showing
     0 MB of disk and 0 throttling looks healthy and is indistinguishable from one that has never been measured.
@@ -74,7 +74,7 @@ class SiteMetrics:
             bandwidth_series (list[int]): Recent daily bandwidth samples (MB), oldest first — for the usage chart. Empty
                 when unavailable.
             collected_at (datetime.datetime | None): When this sample was collected; null when unavailable.
-            error_rate (SiteErrorRate): HTTP and PHP errors for one site over the newest closed collection window (#626).
+            error_rate (SiteErrorRate): HTTP and PHP errors for one site over the newest closed collection window.
 
                 What `features/uptime-monitoring` sells: *"HTTP and PHP errors captured per site, so a fatal from a bad plugin
                 update or a broken deploy surfaces as an error rate rather than as a customer complaint days later."*

@@ -17,6 +17,7 @@ class AddCheckResultWhiteListRequest(DaraModel):
         effect_type: str = None,
         instance_ids: List[str] = None,
         remark: str = None,
+        resource_directory_account_id: int = None,
         rule_type: str = None,
     ):
         # The IDs of the check items.
@@ -36,6 +37,7 @@ class AddCheckResultWhiteListRequest(DaraModel):
         self.instance_ids = instance_ids
         # The remark. The maximum length is 65,535 bytes.
         self.remark = remark
+        self.resource_directory_account_id = resource_directory_account_id
         # The rule type. Default value: **WHITE**. Valid values:
         # - **WHITE**: Adds the check items to the whitelist.
         self.rule_type = rule_type
@@ -72,6 +74,9 @@ class AddCheckResultWhiteListRequest(DaraModel):
         if self.remark is not None:
             result['Remark'] = self.remark
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.rule_type is not None:
             result['RuleType'] = self.rule_type
 
@@ -102,6 +107,9 @@ class AddCheckResultWhiteListRequest(DaraModel):
 
         if m.get('Remark') is not None:
             self.remark = m.get('Remark')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('RuleType') is not None:
             self.rule_type = m.get('RuleType')

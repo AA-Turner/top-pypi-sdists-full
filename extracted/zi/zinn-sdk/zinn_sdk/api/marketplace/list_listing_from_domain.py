@@ -77,11 +77,11 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Sell a domain held with Zinn® — a draft listing, filled in from the domain.
 
-     docs/57 §3.1, docs/714 §3. Creates (or returns the open) draft `domain` listing. When it sells, the
-    domain, its DNS zone and any mail on it move into the buyer's account with no transfer code; the
-    seller's registrant record is NOT carried, and the buyer cannot confirm receipt until they have
-    entered their own. While the listing is in review, live or paused the domain's transfer code,
-    transfer lock, auto-renew and removal are held.
+     Creates (or returns the open) draft `domain` listing. When it sells, the domain, its DNS zone and
+    any mail on it move into the buyer's account with no transfer code; the seller's registrant record
+    is NOT carried, and the buyer cannot confirm receipt until they have entered their own. While the
+    listing is in review, live or paused the domain's transfer code, transfer lock, auto-renew and
+    removal are held.
 
     Needs `domains.dns.manage` AND an approved Zinner® account. Refused for a domain that is not active,
     is the address of a site (sell the site), or expires within 30 days without auto-renew.
@@ -115,11 +115,11 @@ def sync(
 ) -> Error | MarketplaceListing | None:
     """Sell a domain held with Zinn® — a draft listing, filled in from the domain.
 
-     docs/57 §3.1, docs/714 §3. Creates (or returns the open) draft `domain` listing. When it sells, the
-    domain, its DNS zone and any mail on it move into the buyer's account with no transfer code; the
-    seller's registrant record is NOT carried, and the buyer cannot confirm receipt until they have
-    entered their own. While the listing is in review, live or paused the domain's transfer code,
-    transfer lock, auto-renew and removal are held.
+     Creates (or returns the open) draft `domain` listing. When it sells, the domain, its DNS zone and
+    any mail on it move into the buyer's account with no transfer code; the seller's registrant record
+    is NOT carried, and the buyer cannot confirm receipt until they have entered their own. While the
+    listing is in review, live or paused the domain's transfer code, transfer lock, auto-renew and
+    removal are held.
 
     Needs `domains.dns.manage` AND an approved Zinner® account. Refused for a domain that is not active,
     is the address of a site (sell the site), or expires within 30 days without auto-renew.
@@ -148,11 +148,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Sell a domain held with Zinn® — a draft listing, filled in from the domain.
 
-     docs/57 §3.1, docs/714 §3. Creates (or returns the open) draft `domain` listing. When it sells, the
-    domain, its DNS zone and any mail on it move into the buyer's account with no transfer code; the
-    seller's registrant record is NOT carried, and the buyer cannot confirm receipt until they have
-    entered their own. While the listing is in review, live or paused the domain's transfer code,
-    transfer lock, auto-renew and removal are held.
+     Creates (or returns the open) draft `domain` listing. When it sells, the domain, its DNS zone and
+    any mail on it move into the buyer's account with no transfer code; the seller's registrant record
+    is NOT carried, and the buyer cannot confirm receipt until they have entered their own. While the
+    listing is in review, live or paused the domain's transfer code, transfer lock, auto-renew and
+    removal are held.
 
     Needs `domains.dns.manage` AND an approved Zinner® account. Refused for a domain that is not active,
     is the address of a site (sell the site), or expires within 30 days without auto-renew.
@@ -184,11 +184,11 @@ async def asyncio(
 ) -> Error | MarketplaceListing | None:
     """Sell a domain held with Zinn® — a draft listing, filled in from the domain.
 
-     docs/57 §3.1, docs/714 §3. Creates (or returns the open) draft `domain` listing. When it sells, the
-    domain, its DNS zone and any mail on it move into the buyer's account with no transfer code; the
-    seller's registrant record is NOT carried, and the buyer cannot confirm receipt until they have
-    entered their own. While the listing is in review, live or paused the domain's transfer code,
-    transfer lock, auto-renew and removal are held.
+     Creates (or returns the open) draft `domain` listing. When it sells, the domain, its DNS zone and
+    any mail on it move into the buyer's account with no transfer code; the seller's registrant record
+    is NOT carried, and the buyer cannot confirm receipt until they have entered their own. While the
+    listing is in review, live or paused the domain's transfer code, transfer lock, auto-renew and
+    removal are held.
 
     Needs `domains.dns.manage` AND an approved Zinner® account. Refused for a domain that is not active,
     is the address of a site (sell the site), or expires within 30 days without auto-renew.

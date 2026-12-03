@@ -74,20 +74,20 @@ def sync_detailed(
 ) -> Response[Error | SiteStorage]:
     """Read a site's storage, its extra storage packs and what it can buy.
 
-     Extra storage for one website (s1014 STORAGE, docs/157 §S): the site's disk and file usage against
-    its ceiling (`base` from its plan, `packs` added by extra storage), the packs it holds (each
-    removable only while the site fits without it), and the three packs on sale — 10 GB, 50 GB and 100
-    GB a month, each adding 10,000 files per GB — priced in the caller's currency, with today's prorated
-    first charge (`first_charge_minor`, to the plan's renewal day `renews_on`). `can_buy` is the
-    purchase door's own answer; when the site's server cannot back the pack and another server in its
-    pool can, `refusal_code` is `box_full` and `move_available` is true (see `moveSiteForStorage`).
-    `plan_suggestion` names a plan upgrade that gives the same space for the pack's price or less, when
-    one exists. `lapse` is set while a pack that ended is still in use (the site keeps its space for a
-    grace period, then only new growth stops). Buy a pack through `purchaseExtra` (`POST
-    /v1/extras/extra_storage_10gb/purchase` with `site_id`). Requires `sites.view`.
+     Extra storage for one website: the site's disk and file usage against its ceiling (`base` from its
+    plan, `packs` added by extra storage), the packs it holds (each removable only while the site fits
+    without it), and the three packs on sale — 10 GB, 50 GB and 100 GB a month, each adding 10,000 files
+    per GB — priced in the caller's currency, with today's prorated first charge (`first_charge_minor`,
+    to the plan's renewal day `renews_on`). `can_buy` is the purchase door's own answer; when the site's
+    server cannot back the pack and another server in its pool can, `refusal_code` is `box_full` and
+    `move_available` is true (see `moveSiteForStorage`). `plan_suggestion` names a plan upgrade that
+    gives the same space for the pack's price or less, when one exists. `lapse` is set while a pack that
+    ended is still in use (the site keeps its space for a grace period, then only new growth stops). Buy
+    a pack through `purchaseExtra` (`POST /v1/extras/extra_storage_10gb/purchase` with `site_id`).
+    Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -116,20 +116,20 @@ def sync(
 ) -> Error | SiteStorage | None:
     """Read a site's storage, its extra storage packs and what it can buy.
 
-     Extra storage for one website (s1014 STORAGE, docs/157 §S): the site's disk and file usage against
-    its ceiling (`base` from its plan, `packs` added by extra storage), the packs it holds (each
-    removable only while the site fits without it), and the three packs on sale — 10 GB, 50 GB and 100
-    GB a month, each adding 10,000 files per GB — priced in the caller's currency, with today's prorated
-    first charge (`first_charge_minor`, to the plan's renewal day `renews_on`). `can_buy` is the
-    purchase door's own answer; when the site's server cannot back the pack and another server in its
-    pool can, `refusal_code` is `box_full` and `move_available` is true (see `moveSiteForStorage`).
-    `plan_suggestion` names a plan upgrade that gives the same space for the pack's price or less, when
-    one exists. `lapse` is set while a pack that ended is still in use (the site keeps its space for a
-    grace period, then only new growth stops). Buy a pack through `purchaseExtra` (`POST
-    /v1/extras/extra_storage_10gb/purchase` with `site_id`). Requires `sites.view`.
+     Extra storage for one website: the site's disk and file usage against its ceiling (`base` from its
+    plan, `packs` added by extra storage), the packs it holds (each removable only while the site fits
+    without it), and the three packs on sale — 10 GB, 50 GB and 100 GB a month, each adding 10,000 files
+    per GB — priced in the caller's currency, with today's prorated first charge (`first_charge_minor`,
+    to the plan's renewal day `renews_on`). `can_buy` is the purchase door's own answer; when the site's
+    server cannot back the pack and another server in its pool can, `refusal_code` is `box_full` and
+    `move_available` is true (see `moveSiteForStorage`). `plan_suggestion` names a plan upgrade that
+    gives the same space for the pack's price or less, when one exists. `lapse` is set while a pack that
+    ended is still in use (the site keeps its space for a grace period, then only new growth stops). Buy
+    a pack through `purchaseExtra` (`POST /v1/extras/extra_storage_10gb/purchase` with `site_id`).
+    Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -153,20 +153,20 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteStorage]:
     """Read a site's storage, its extra storage packs and what it can buy.
 
-     Extra storage for one website (s1014 STORAGE, docs/157 §S): the site's disk and file usage against
-    its ceiling (`base` from its plan, `packs` added by extra storage), the packs it holds (each
-    removable only while the site fits without it), and the three packs on sale — 10 GB, 50 GB and 100
-    GB a month, each adding 10,000 files per GB — priced in the caller's currency, with today's prorated
-    first charge (`first_charge_minor`, to the plan's renewal day `renews_on`). `can_buy` is the
-    purchase door's own answer; when the site's server cannot back the pack and another server in its
-    pool can, `refusal_code` is `box_full` and `move_available` is true (see `moveSiteForStorage`).
-    `plan_suggestion` names a plan upgrade that gives the same space for the pack's price or less, when
-    one exists. `lapse` is set while a pack that ended is still in use (the site keeps its space for a
-    grace period, then only new growth stops). Buy a pack through `purchaseExtra` (`POST
-    /v1/extras/extra_storage_10gb/purchase` with `site_id`). Requires `sites.view`.
+     Extra storage for one website: the site's disk and file usage against its ceiling (`base` from its
+    plan, `packs` added by extra storage), the packs it holds (each removable only while the site fits
+    without it), and the three packs on sale — 10 GB, 50 GB and 100 GB a month, each adding 10,000 files
+    per GB — priced in the caller's currency, with today's prorated first charge (`first_charge_minor`,
+    to the plan's renewal day `renews_on`). `can_buy` is the purchase door's own answer; when the site's
+    server cannot back the pack and another server in its pool can, `refusal_code` is `box_full` and
+    `move_available` is true (see `moveSiteForStorage`). `plan_suggestion` names a plan upgrade that
+    gives the same space for the pack's price or less, when one exists. `lapse` is set while a pack that
+    ended is still in use (the site keeps its space for a grace period, then only new growth stops). Buy
+    a pack through `purchaseExtra` (`POST /v1/extras/extra_storage_10gb/purchase` with `site_id`).
+    Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -193,20 +193,20 @@ async def asyncio(
 ) -> Error | SiteStorage | None:
     """Read a site's storage, its extra storage packs and what it can buy.
 
-     Extra storage for one website (s1014 STORAGE, docs/157 §S): the site's disk and file usage against
-    its ceiling (`base` from its plan, `packs` added by extra storage), the packs it holds (each
-    removable only while the site fits without it), and the three packs on sale — 10 GB, 50 GB and 100
-    GB a month, each adding 10,000 files per GB — priced in the caller's currency, with today's prorated
-    first charge (`first_charge_minor`, to the plan's renewal day `renews_on`). `can_buy` is the
-    purchase door's own answer; when the site's server cannot back the pack and another server in its
-    pool can, `refusal_code` is `box_full` and `move_available` is true (see `moveSiteForStorage`).
-    `plan_suggestion` names a plan upgrade that gives the same space for the pack's price or less, when
-    one exists. `lapse` is set while a pack that ended is still in use (the site keeps its space for a
-    grace period, then only new growth stops). Buy a pack through `purchaseExtra` (`POST
-    /v1/extras/extra_storage_10gb/purchase` with `site_id`). Requires `sites.view`.
+     Extra storage for one website: the site's disk and file usage against its ceiling (`base` from its
+    plan, `packs` added by extra storage), the packs it holds (each removable only while the site fits
+    without it), and the three packs on sale — 10 GB, 50 GB and 100 GB a month, each adding 10,000 files
+    per GB — priced in the caller's currency, with today's prorated first charge (`first_charge_minor`,
+    to the plan's renewal day `renews_on`). `can_buy` is the purchase door's own answer; when the site's
+    server cannot back the pack and another server in its pool can, `refusal_code` is `box_full` and
+    `move_available` is true (see `moveSiteForStorage`). `plan_suggestion` names a plan upgrade that
+    gives the same space for the pack's price or less, when one exists. `lapse` is set while a pack that
+    ended is still in use (the site keeps its space for a grace period, then only new growth stops). Buy
+    a pack through `purchaseExtra` (`POST /v1/extras/extra_storage_10gb/purchase` with `site_id`).
+    Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -74,17 +74,17 @@ def sync_detailed(
 ) -> Response[Error | SiteForms]:
     """Get whether a site's own forms are on, and what its form needs.
 
-     docs/1185. A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on
-    the site's own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the
-    PUBLIC Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched
-    on; the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses
-    a form may send to (active, receiving mailboxes on the site's own domain in the site's own
+     A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on the site's
+    own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the PUBLIC
+    Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched on;
+    the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses a
+    form may send to (active, receiving mailboxes on the site's own domain in the site's own
     organisation). `available` is `false` when there are none.
 
     `404` for a site that is not the caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -113,17 +113,17 @@ def sync(
 ) -> Error | SiteForms | None:
     """Get whether a site's own forms are on, and what its form needs.
 
-     docs/1185. A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on
-    the site's own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the
-    PUBLIC Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched
-    on; the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses
-    a form may send to (active, receiving mailboxes on the site's own domain in the site's own
+     A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on the site's
+    own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the PUBLIC
+    Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched on;
+    the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses a
+    form may send to (active, receiving mailboxes on the site's own domain in the site's own
     organisation). `available` is `false` when there are none.
 
     `404` for a site that is not the caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -147,17 +147,17 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteForms]:
     """Get whether a site's own forms are on, and what its form needs.
 
-     docs/1185. A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on
-    the site's own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the
-    PUBLIC Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched
-    on; the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses
-    a form may send to (active, receiving mailboxes on the site's own domain in the site's own
+     A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on the site's
+    own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the PUBLIC
+    Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched on;
+    the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses a
+    form may send to (active, receiving mailboxes on the site's own domain in the site's own
     organisation). `available` is `false` when there are none.
 
     `404` for a site that is not the caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -184,17 +184,17 @@ async def asyncio(
 ) -> Error | SiteForms | None:
     """Get whether a site's own forms are on, and what its form needs.
 
-     docs/1185. A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on
-    the site's own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the
-    PUBLIC Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched
-    on; the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses
-    a form may send to (active, receiving mailboxes on the site's own domain in the site's own
+     A static site's own `<form>` posts to `submitSiteForm` and is e-mailed to a mailbox on the site's
+    own domain. `enabled` says whether the engine accepts that site's forms; `sitekey` is the PUBLIC
+    Cloudflare Turnstile sitekey the page's widget carries (empty until forms were first switched on;
+    the secret is never returned); `endpoint` is the form's `action`; `mailboxes` are the addresses a
+    form may send to (active, receiving mailboxes on the site's own domain in the site's own
     organisation). `available` is `false` when there are none.
 
     `404` for a site that is not the caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

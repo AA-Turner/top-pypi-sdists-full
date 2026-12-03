@@ -90,8 +90,8 @@ def sync_detailed(
     own; with none the campaign would use Zinn® sending, which is refused while that pool warms up.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingCampaignWrite):
 
     Raises:
@@ -127,8 +127,8 @@ def sync(
     own; with none the campaign would use Zinn® sending, which is refused while that pool warms up.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingCampaignWrite):
 
     Raises:
@@ -159,8 +159,8 @@ async def asyncio_detailed(
     own; with none the campaign would use Zinn® sending, which is refused while that pool warms up.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingCampaignWrite):
 
     Raises:
@@ -194,8 +194,8 @@ async def asyncio(
     own; with none the campaign would use Zinn® sending, which is refused while that pool warms up.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingCampaignWrite):
 
     Raises:

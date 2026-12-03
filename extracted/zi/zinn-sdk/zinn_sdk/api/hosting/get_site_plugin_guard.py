@@ -73,12 +73,11 @@ def sync_detailed(
 ) -> Response[Error | SitePluginGuard]:
     """What the plugin guard found on, or refused for, one site.
 
-     L06 s1014 (docs/1027). The plugin guard refuses a blocked plugin or a phishing kit at every install
-    and upload door, and a fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists
-    every open finding and everything resolved in the last 90 days, newest first: `state` is `reported`
-    (found, left in place), `quarantined` (moved to the account's protected quarantine folder, nothing
-    deleted), `refused` (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a
-    site that is not yours.
+     The plugin guard refuses a blocked plugin or a phishing kit at every install and upload door, and a
+    fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists every open finding and
+    everything resolved in the last 90 days, newest first: `state` is `reported` (found, left in place),
+    `quarantined` (moved to the account's protected quarantine folder, nothing deleted), `refused`
+    (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a site that is not yours.
 
     Args:
         site_id (UUID):
@@ -109,12 +108,11 @@ def sync(
 ) -> Error | SitePluginGuard | None:
     """What the plugin guard found on, or refused for, one site.
 
-     L06 s1014 (docs/1027). The plugin guard refuses a blocked plugin or a phishing kit at every install
-    and upload door, and a fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists
-    every open finding and everything resolved in the last 90 days, newest first: `state` is `reported`
-    (found, left in place), `quarantined` (moved to the account's protected quarantine folder, nothing
-    deleted), `refused` (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a
-    site that is not yours.
+     The plugin guard refuses a blocked plugin or a phishing kit at every install and upload door, and a
+    fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists every open finding and
+    everything resolved in the last 90 days, newest first: `state` is `reported` (found, left in place),
+    `quarantined` (moved to the account's protected quarantine folder, nothing deleted), `refused`
+    (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a site that is not yours.
 
     Args:
         site_id (UUID):
@@ -140,12 +138,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SitePluginGuard]:
     """What the plugin guard found on, or refused for, one site.
 
-     L06 s1014 (docs/1027). The plugin guard refuses a blocked plugin or a phishing kit at every install
-    and upload door, and a fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists
-    every open finding and everything resolved in the last 90 days, newest first: `state` is `reported`
-    (found, left in place), `quarantined` (moved to the account's protected quarantine folder, nothing
-    deleted), `refused` (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a
-    site that is not yours.
+     The plugin guard refuses a blocked plugin or a phishing kit at every install and upload door, and a
+    fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists every open finding and
+    everything resolved in the last 90 days, newest first: `state` is `reported` (found, left in place),
+    `quarantined` (moved to the account's protected quarantine folder, nothing deleted), `refused`
+    (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a site that is not yours.
 
     Args:
         site_id (UUID):
@@ -174,12 +171,11 @@ async def asyncio(
 ) -> Error | SitePluginGuard | None:
     """What the plugin guard found on, or refused for, one site.
 
-     L06 s1014 (docs/1027). The plugin guard refuses a blocked plugin or a phishing kit at every install
-    and upload door, and a fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists
-    every open finding and everything resolved in the last 90 days, newest first: `state` is `reported`
-    (found, left in place), `quarantined` (moved to the account's protected quarantine folder, nothing
-    deleted), `refused` (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a
-    site that is not yours.
+     The plugin guard refuses a blocked plugin or a phishing kit at every install and upload door, and a
+    fleet scan finds what arrived another way (wp-admin, SFTP, a restore). Lists every open finding and
+    everything resolved in the last 90 days, newest first: `state` is `reported` (found, left in place),
+    `quarantined` (moved to the account's protected quarantine folder, nothing deleted), `refused`
+    (stopped at a door), `restored`, or `gone`. Requires `sites.view`; 404 for a site that is not yours.
 
     Args:
         site_id (UUID):

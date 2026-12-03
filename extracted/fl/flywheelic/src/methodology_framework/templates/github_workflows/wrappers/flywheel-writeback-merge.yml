@@ -24,11 +24,11 @@ jobs:
     needs: version-guard
     permissions:
       contents: read
-    uses: invoice-cloud/Flywheel/.github/workflows/writeback-merge.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/writeback-merge.yml@v1.3.4
     with:
       default_branch: ${{ inputs.default_branch }}
       app-id: ${{ inputs.app-id }}
       install_from_local: false
-      flywheel_version: "1.3.3"
+      flywheel_version: "1.3.4"
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.FLYWHEEL_LOOP_APP_PRIVATE_KEY }}

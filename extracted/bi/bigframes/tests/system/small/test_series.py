@@ -417,7 +417,7 @@ def test_series_items(data, index):
         bf_series.items(), pd_series.items()
     ):
         # TODO(jialuo): Remove the if conditions after b/373699458 is addressed.
-        if not pd.isna(bf_index) or not pd.isna(pd_index):
+        if not pd.isna(bf_index) or not pd.isna(pd_index):  # type: ignore[no-matching-overload]
             assert bf_index == pd_index
         if not pd.isna(bf_value) or not pd.isna(pd_value):
             assert bf_value == pd_value
@@ -3259,6 +3259,23 @@ def test_where_with_default(scalars_df_index, scalars_pandas_df_index):
     )
     pd_result = scalars_pandas_df_index["int64_col"].where(
         scalars_pandas_df_index["bool_col"]
+    )
+
+    bigframes.testing.utils.assert_series_equal(
+        bf_result,
+        pd_result,
+    )
+
+
+def test_where_with_string_for_bytes(scalars_df_index, scalars_pandas_df_index):
+    bf_result = (
+        scalars_df_index["bytes_col"]
+        .where(scalars_df_index["bool_col"], "é")
+        .to_pandas()
+    )
+    # A str for a BYTES column stands for its UTF-8 bytes.
+    pd_result = scalars_pandas_df_index["bytes_col"].where(
+        scalars_pandas_df_index["bool_col"], "é".encode("utf-8")
     )
 
     bigframes.testing.utils.assert_series_equal(

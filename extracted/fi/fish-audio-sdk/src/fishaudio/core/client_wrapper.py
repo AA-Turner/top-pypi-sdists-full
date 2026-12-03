@@ -4,7 +4,6 @@ import os
 import platform
 import re
 import sys
-from json import JSONDecodeError
 from typing import Any, Optional, Union
 
 import httpx
@@ -20,35 +19,75 @@ from fishaudio.exceptions import (
 )
 
 from .request_options import RequestOptions
+from .websocket_options import WebSocketOptions
 
 
-def _api_error(status: int, message: str, body: Optional[str] = None) -> APIError:
+def _api_error(
+    status: int,
+    message: str,
+    body: Optional[str] = None,
+    headers: Optional[httpx.Headers] = None,
+) -> APIError:
     """Build the exception that matches an HTTP error status."""
+    error_class = APIError
     if status == 401:
-        return AuthenticationError(status, message, body)
-    if status == 403:
-        return PermissionError(status, message, body)
-    if status == 404:
-        return NotFoundError(status, message, body)
-    if status == 429:
-        return RateLimitError(status, message, body)
-    if status >= 500:
-        return ServerError(status, message, body)
-    return APIError(status, message, body)
+        error_class = AuthenticationError
+    elif status == 403:
+        error_class = PermissionError
+    elif status == 404:
+        error_class = NotFoundError
+    elif status == 429:
+        error_class = RateLimitError
+    elif status >= 500:
+        error_class = ServerError
+    return error_class(status, message, body, headers)
+
+
+def _read_error_body(response: httpx.Response) -> tuple[Any, str]:
+    """The parsed JSON and the text of an error response's body.
+
+    The text is decoded with the response's charset; if that raises an
+    exception, the body is decoded as UTF-8 with replacement characters, or is
+    empty if it was never read. The JSON is None if parsing raises an exception.
+    BaseExceptions such as KeyboardInterrupt and cancellation propagate.
+    """
+    try:
+        text = response.text
+    except Exception:  # noqa: BLE001 - an unreadable body becomes an empty text
+        try:
+            text = response.content.decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - an unreadable body becomes an empty text
+            text = ""
+    try:
+        data = response.json()
+    except Exception:  # noqa: BLE001 - a body that is not JSON becomes None
+        data = None
+    return data, text
 
 
 def _raise_for_status(response: httpx.Response) -> None:
-    """Raise appropriate exception based on status code."""
+    """Raise the APIError subclass for the response's status, whatever the body contains.
+
+    Errors while the body is being received, such as a transport error or a body
+    that fails to decompress, happen before this is called and propagate.
+
+    If the body is a JSON object with a truthy ``message`` field, that is the
+    message; otherwise its truthy ``detail`` field. In every other case the
+    message is the body text, or the status phrase when the text is empty.
+    """
     status = response.status_code
+    data, text = _read_error_body(response)
 
-    # Try to extract error message from response
-    try:
-        error_data = response.json()
-        message = error_data.get("message") or error_data.get("detail") or response.text
-    except JSONDecodeError:
-        message = response.text or httpx.codes.get_reason_phrase(status)
+    message = None
+    if isinstance(data, dict):
+        message = data.get("message") or data.get("detail")
 
-    raise _api_error(status, message, response.text)
+    raise _api_error(
+        status,
+        message or text or httpx.codes.get_reason_phrase(status),
+        text,
+        response.headers,
+    )
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
@@ -161,7 +200,8 @@ class BaseClientWrapper:
         name whatever its case, so the two are never sent side by side. The
         exception is ``User-Agent``: one in ``additional_headers`` (any
         casing), or else one set on a user-supplied httpx client, is appended
-        to the SDK's own.
+        to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
+        once: given in two spellings, the last one given is used.
         """
         headers: dict[str, str] = {"Authorization": f"Bearer {self.api_key}"}
         # Read from the client on every call, so a User-Agent changed on a
@@ -170,10 +210,16 @@ class BaseClientWrapper:
         caller = _caller_user_agent(getattr(self, "_client", None))
         extra = {}
         for name, value in (additional_headers or {}).items():
-            if name.lower() == "user-agent":
+            lowered = name.lower()
+            if lowered == "user-agent":
                 caller = value
-            else:
-                extra[name] = value
+                continue
+            if lowered == "authorization":
+                # Sent once: with two spellings, the last one given wins,
+                # as for User-Agent.
+                for given in [k for k in extra if k.lower() == lowered]:
+                    del extra[given]
+            extra[name] = value
         replaced = {name.lower() for name in extra}
         headers = {k: v for k, v in headers.items() if k.lower() not in replaced}
         headers.update(extra)
@@ -207,6 +253,29 @@ class BaseClientWrapper:
             if isinstance(params, dict):
                 params.update(request_options.additional_query_params)
                 kwargs["params"] = params
+
+
+def _handshake_headers(
+    client_wrapper: BaseClientWrapper,
+    model: str,
+    ws_options: Optional[WebSocketOptions],
+) -> httpx.Headers:
+    """Build the headers of a WebSocket handshake, as for an HTTP call.
+
+    ``ws_options.additional_headers`` go through ``get_headers()``: an
+    ``Authorization`` there replaces the API key and a ``User-Agent`` is
+    appended to the SDK's own, in any casing. ``model`` is the method's
+    argument, whatever the additional headers say.
+    """
+    additional = {
+        name: value
+        for name, value in (
+            (ws_options.additional_headers if ws_options else None) or {}
+        ).items()
+        if name.lower() != "model"
+    }
+    additional["model"] = model
+    return httpx.Headers(client_wrapper.get_headers(additional))
 
 
 class ClientWrapper(BaseClientWrapper):

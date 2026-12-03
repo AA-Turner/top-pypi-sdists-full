@@ -16,10 +16,9 @@ T = TypeVar("T", bound="User")
 class User:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         email (str):  Example: neil@example.com.
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         name (str | Unset):  Example: Neil Lock.
         locale_is_confirmed (bool | Unset): Whether this language was CHOSEN or merely defaulted. `false` means nobody
             has ever picked one for this person, so English is a guess rather than a preference. The admin console shows it
@@ -27,13 +26,12 @@ class User:
             decide whether the server's value should override the browser's.
 
             `AdminPerson` inherits this field — it is `allOf` this schema.
-        currency (str | Unset): The ISO-4217 code this person browses in, or `""` when they have never chosen one
-            (#460).
+        currency (str | Unset): The ISO-4217 code this person browses in, or `""` when they have never chosen one.
 
-            Blank is a real value and clients MUST handle it. It means "fall through to the geo/locale inference" (docs/29
-            §3.1), which is what every signed-in visitor gets until they touch the switcher. Reporting the base currency
-            here instead would be indistinguishable from a deliberate USD, would make the inference unreachable, and would
-            pin every new customer to dollars for ever. Example: GBP.
+            Blank is a real value and clients MUST handle it. It means "fall through to the geo/locale inference", which is
+            what every signed-in visitor gets until they touch the switcher. Reporting the base currency here instead would
+            be indistinguishable from a deliberate USD, would make the inference unreachable, and would pin every new
+            customer to dollars for ever. Example: GBP.
         currency_is_confirmed (bool | Unset): Whether that currency was CHOSEN or merely inferred — the same distinction
             `locale_is_confirmed` draws, and needed for the same reason. The geo/locale chain re-runs on every request, so
             without this a client cannot tell a deliberate USD (picked by someone sitting in Berlin) from an inferred one,

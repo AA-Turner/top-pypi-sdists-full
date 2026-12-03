@@ -1,40 +1,84 @@
-"""Atomic local trainer state paired with River training checkpoints."""
+"""Atomic local trainer state paired with River training checkpoints.
+
+Storage version 8: blobs plus an index of references (design:
+``python/river-client/docs/design-rl-state-store.md``). Whether something is
+written is a fact the object carries (``blobs``): a save writes only arrays,
+span metadata and messages without a reference, then the heads and the
+manifest, through ``store.Store``. It never compares and never reads back.
+A run directory of storage version 4 or 5 is read by
+``_legacy_checkpoint`` and migrated to version 8 by its first save, behind
+an opt-in.
+"""
 
 from __future__ import annotations
 
-import codecs
 import contextlib
+import copy
+import dataclasses
 import hashlib
 import json
 import math
-import os
-import re
-import shutil
+import operator
 import threading
 import time
-import uuid
 import warnings
+import os
 import weakref
-from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass
-from itertools import chain, count
 from pathlib import Path
 
 import numpy as np
 
-from river_client.images import ImageStore, map_images
+from river_client.images import ImageHandle, ImageStore, image_handles, map_images
 
+from . import _legacy_checkpoint as _legacy
+from . import store as v8
 from .batch import TrainingBatch
+from .blobs import (
+    BlobRef,
+    File,
+    Files,
+    ReleasedMessage,
+    UnloadedMessage,
+    decode_message,
+    decode_span,
+    encode_message,
+    encode_span,
+    message_ref,
+    meta_ref,
+    unwritten_arrays,
+)
 from .config import _integer
 from .trajectory import (
-    _RESTORED,
-    _RESTORED_KEY,
-    _RESTORED_LOCK,
+    _LAZY,
+    _LOADED,
+    _IMAGE_HANDLES_KEY,
+    _LAZY_KEY,
+    _LAZY_LOCK,
     _SPAN_ARRAYS,
     _Spilled,
     decode_state,
     encode_state,
+    layout_summary,
+    unloaded,
+    written_message,
 )
+
+
+# The rollout group whose trajectories a capture is taking: their blobs and
+# heads go to the group's own files.
+_capture_key = ContextVar("_capture_key", default=None)
+
+
+@contextlib.contextmanager
+def _capturing_group(key):
+    """Capture trajectories inside as rollout group ``key``'s."""
+    token = _capture_key.set(key)
+    try:
+        yield
+    finally:
+        _capture_key.reset(token)
 
 
 def identity_state(value):
@@ -157,856 +201,506 @@ class Checkpointing:
             )
 
 
-class StateStore:
-    """Trainer state in ``run_dir``: a small manifest plus append-only segments.
-
-    ``trainer.json`` holds control state and is replaced atomically on every
-    save. Trajectory content and journal updates are records in
-    ``trainer-segment-*.bin`` files, each written by one save and never
-    modified. A trajectory's spans and messages only grow between saves, so a
-    save writes the turns added since the last commit, not the whole history.
-    Records in segments that fall below half live bytes are copied forward
-    into the new segment, and unreferenced segments are deleted after commit.
-
-    Once a save commits, span arrays it wrote (logprobs, top-K candidates,
-    sampling log masses, and token ids that no turn resends: those of runs
-    before a rewrite, or of completed trajectories) are dropped from memory
-    and read back from their segment when accessed. Unfinished
-    trajectories that are not saved for recovery get records of their arrays
-    only. Segments stay on disk while spans still reference them.
-    ``spill_arrays=False`` turns this off.
-    """
-
-    def __init__(self, config: Checkpointing, *, spill_arrays=None):
-        self.directory = Path(config.run_dir)
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self.path = self.directory / "trainer.json"
-        self.images = ImageStore(self.directory / "images")
-        self._lock = None
-        # Committed content, by object identity, that later saves extend.
-        self._cursors = {}
-        self._records = {}
-        self._spill_cursors = {}
-        # Committed trajectory cursors by span list, which journal batches share.
-        self._span_cursors = {}
-        self._segments = {}
-        self._version = None
-        # Cumulative save costs, plus the last save's; reported in progress.
-        self.stats = {"saves": 0, "seconds": 0.0, "new_bytes": 0, "copied_bytes": 0}
-        self._spill = _spill_files(self.directory)
-        if spill_arrays is None:
-            spill_arrays = config.spill_arrays is not False
-        self._spill_arrays = spill_arrays
-
-    def __enter__(self):
-        import fcntl
-
-        self._lock = (self.directory / ".lock").open("a+")
-        try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self._lock.close()
-            raise RuntimeError(
-                "another trainer owns this checkpoint directory"
-            ) from None
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self._lock.close()
-        # Spans still spilled after training reopen segments on access.
-        self._spill.close()
-
-    def capture(self):
-        """Start capturing state for one save.
-
-        Call on the thread that mutates trajectories, after the previous save
-        has finished. Only content added since the last commit is copied.
-        """
-        return _Capture(self)
-
-    def load(self, *, lazy_records=False, restore=False):
-        """Return the committed state, or None when there is none.
-
-        With ``lazy_records``, journal records stay on disk as references;
-        ``read`` returns each one's content when it is needed. With
-        ``restore``, saved trajectories come back for resuming: span arrays
-        stay in their records, and each state carries the bookkeeping that
-        lets this store's next save reuse those records. Without it, states
-        are plain and fully read.
-        """
-        if not self.path.exists():
-            return None
-        state = _read_json(self.path)
-        storage = state.pop("__river_arrays__", None)
-        if not isinstance(storage, dict) or storage.get("version") not in _READABLE:
-            raise ValueError(
-                "checkpoint requires binary array storage version 2, 3, 4 or 5"
-            )
-        self._version = storage["version"]
-        if self._version < _MIGRATE_BELOW:
-            # Fail before the trainer loads weights or saves anything.
-            _require_migration(self.directory, self._version)
-        if storage["version"] == 2:
-            return self._load_v2(state, storage)
-        _check_segments(self.directory, storage["segments"])
-        readers = _Readers(self.directory)
-        try:
-
-            def read(name, offset, length):
-                if (
-                    name not in storage["segments"]
-                    or type(offset) is not int
-                    or type(length) is not int
-                    or offset < 0
-                    or length < 0
-                    or offset + length > storage["segments"][name]["bytes"]
-                ):
-                    raise ValueError("invalid checkpoint record bounds")
-                return readers.read(name, offset, length)
-
-            name, offset, length = storage["arrays"]
-            state = _unpack_arrays(decode_state(state), read(name, offset, length))
-            # Later saves may reference these records without rewriting them.
-            self._segments = storage["segments"]
-            restorer = _Restorer(self, read) if restore else None
-            return _expand(state, read, {}, lazy_records, restorer)
-        finally:
-            readers.close()
-
-    def _load_v2(self, state, storage):
-        name = storage["file"]
-        if not re.fullmatch(r"trainer-arrays-[0-9a-f]{32}\.bin", name):
-            raise ValueError("invalid checkpoint array filename")
-        with (self.directory / name).open("rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
-            if size != storage["bytes"]:
-                raise ValueError(
-                    "checkpoint array file does not match its manifest; was it "
-                    "truncated or replaced?"
-                )
-            # Read through a bounded window rather than holding the file.
-            return _unpack_v2(decode_state(state), _ArrayWindow(stream.fileno(), size))
-
-    def read(self, value):
-        """Return a lazily loaded or released journal update's content.
-
-        An update journaled by reference returns its recipes and the states of
-        the trajectories they build from, without messages.
-        """
-        if not isinstance(value, (_CommittedRecord, _CommittedUpdate)):
-            return value
-        readers = _Readers(self.directory)
-        try:
-
-            def read(name, offset, length):
-                if (
-                    name not in self._segments
-                    or type(offset) is not int
-                    or type(length) is not int
-                    or offset < 0
-                    or length < 0
-                    or offset + length > self._segments[name]["bytes"]
-                ):
-                    raise ValueError("invalid checkpoint record bounds")
-                return readers.read(name, offset, length)
-
-            if isinstance(value, _CommittedRecord):
-                return _read_record(value.ref, read, {})
-            cache = {}
-            return {
-                "optimizer": value.optimizer,
-                **_read_record(value.recipes.ref, read, cache),
-                "trajectories": [
-                    _trajectory_state(t.fields, t.records, read, cache, messages=False)
-                    for t in value.trajectories
-                ],
-            }
-        finally:
-            readers.close()
-
-    def release(self, value):
-        """Return a reference for a committed journal update, else ``value``.
-
-        The store keeps no copy of a released value; ``read`` reloads it.
-        Releasing an update journaled by reference also drops its batches,
-        and with them the trajectory spans they hold.
-        """
-        entry = self._records.get(id(value))
-        if entry is None or entry[0] is not value:
-            return value
-        del self._records[id(value)]
-        if isinstance(entry[1], _CommittedUpdate):
-            return entry[1]
-        return _CommittedRecord(entry[1])
-
-    def save(self, state, *, images=None, spills=()):
-        """Commit ``state``; ``spills`` come from ``capture().spill``."""
-        if "__river_arrays__" in state:
-            raise ValueError("checkpoint state contains reserved storage metadata")
-        committed = self._committed_version()
-        if committed is not None and committed < _MIGRATE_BELOW:
-            _require_migration(self.directory, committed)
-            self._preserve_version(committed)
-        started = time.monotonic()
-        writer = _SegmentWriter(self, images)
-        try:
-            state = writer.resolve(state)
-            writer.spill(spills)
-            new_bytes = writer.written
-            compact_started = time.monotonic()
-            writer.compact(new_bytes)
-            compact_seconds = time.monotonic() - compact_started
-            writer.roll()
-            arrays = _Relative(writer.stream)
-            state = decode_state(_pack_arrays(state, arrays))
-            manifest_arrays = [writer.name, arrays.start, arrays.tell()]
-            # New records and the manifest's arrays are all live.
-            new_bytes += arrays.tell()
-            live_bytes = writer.live_bytes + writer.spill_written + arrays.tell()
-            retained = self.images.copy_images(state, images)
-            retained.update(writer.images())
-            sync_started = time.monotonic()
-            # The segments must be durable before the manifest names them;
-            # the atomic manifest replace below is the commit point.
-            writer.close()
-            segments = writer.segments()
-            self._sync_directory()
-            state = encode_state(state)
-            state["__river_arrays__"] = {
-                "version": STORAGE_VERSION,
-                "segments": segments,
-                "arrays": manifest_arrays,
-            }
-            temporary = self.path.with_suffix(".tmp")
-            with temporary.open("w") as output:
-                output.write(
-                    json.dumps(
-                        state,
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                        allow_nan=False,
-                    )
-                )
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary, self.path)
-        except BaseException:
-            writer.discard()
-            raise
-        self._sync_directory()
-        finished = time.monotonic()
-        # Readers of spilled arrays resolve records under this lock.
-        with self._spill.lock:
-            self._cursors, self._records, self._spill_cursors = writer.commit()
-            self._span_cursors = {
-                id(cursor.spans): cursor for cursor in self._cursors.values()
-            }
-            self._segments, self._version = segments, STORAGE_VERSION
-            # Only a durably committed manifest may release unreferenced files.
-            files = self._spill.files
-            for segment in [s for s in files if s not in segments]:
-                files.pop(segment).close()
-            live = {_segment_file(segment) for segment in segments}
-            for stale in self.directory.iterdir():
-                if (
-                    re.fullmatch(
-                        r"trainer-(segment|arrays)-[0-9a-f]{32}\.bin", stale.name
-                    )
-                    and stale.name not in live
-                ):
-                    stale.unlink()
-        self.images.prune(retained)
-        last = {
-            "seconds": finished - started,
-            "compact_seconds": compact_seconds,
-            "sync_seconds": finished - sync_started,
-            "new_bytes": new_bytes,
-            "copied_bytes": writer.copied,
-            "segments_written": len(writer.files),
-            "live_bytes": live_bytes,
-            "disk_bytes": sum(meta["bytes"] for meta in segments.values()),
-            "segments": len(segments),
-        }
-        totals = self.stats
-        totals["saves"] += 1
-        for key in ("seconds", "new_bytes", "copied_bytes"):
-            totals[key] += last[key]
-        totals["last"] = last
-
-    def _committed_version(self):
-        if self._version is None and self.path.exists():
-            storage = _read_json(self.path).get("__river_arrays__")
-            self._version = (
-                storage.get("version") if isinstance(storage, dict) else None
-            )
-            if self._version in _READABLE and self._version >= 3:
-                # Spans from an earlier store on this directory may still
-                # read these segments.
-                if not all(
-                    re.fullmatch(r"[0-9a-f]{32}", name) for name in storage["segments"]
-                ):
-                    raise ValueError("invalid checkpoint segment name")
-                self._segments = storage["segments"]
-        return self._version
-
-    def _preserve_version(self, version):
-        """Keep a resumable copy of an older version's state before replacing it.
-
-        Files are hard-linked where possible: later versions never modify an
-        existing file, they only delete ones they no longer need. Every attempt
-        rebuilds the copy from the committed state, so a backup left by an
-        interrupted migration is never trusted.
-        """
-        name = backup_directory(version)
-        backup = self.directory / name
-        staging = self.directory / f".{name}.tmp"
-        shutil.rmtree(staging, ignore_errors=True)
-        (staging / "images").mkdir(parents=True)
-        sources = [
-            self.path,
-            *(
-                self.directory.glob("trainer-arrays-*.bin")
-                if version == 2
-                else (self.directory / _segment_file(name) for name in self._segments)
-            ),
-            *(
-                self.images.directory.iterdir()
-                if self.images.directory.exists()
-                else ()
-            ),
-        ]
-        for source in sources:
-            if not source.is_file():
-                continue
-            target = staging / source.relative_to(self.directory)
-            try:
-                os.link(source, target)
-            except OSError:
-                shutil.copy2(source, target)
-                with target.open("rb") as copied:
-                    os.fsync(copied.fileno())
-        for directory in (staging / "images", staging):
-            descriptor = os.open(directory, os.O_RDONLY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-        stale = self.directory / f".{name}.stale"
-        shutil.rmtree(stale, ignore_errors=True)
-        if backup.exists():
-            os.replace(backup, stale)
-        os.replace(staging, backup)
-        self._sync_directory()
-        shutil.rmtree(stale, ignore_errors=True)
-
-    def _sync_directory(self):
-        descriptor = os.open(self.directory, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+STORAGE_VERSION = v8.STORAGE_VERSION
+MIGRATE_ENV = _legacy.MIGRATE_ENV
+# The start of every storage version 8 manifest (``rust/src/records/v8``):
+# telling version 8 apart reads no more of it.
+_V8_MANIFEST = b'{"__river_arrays__":{"version":8,'
 
 
-# One read transfers at most about 2 GiB on Linux; records can be larger.
-_READ_CHUNK = 1 << 30
-
-
-class _Readers:
-    """Segment files opened for reading, at most ``_OPEN_SEGMENTS`` at once.
-
-    One trajectory's records may span many segments; reads stay within a
-    process's descriptor limit however many there are.
-    """
-
-    def __init__(self, directory):
-        self.directory, self.files = directory, OrderedDict()
-
-    def read(self, name, offset, length):
-        return b"".join(self.chunks(name, offset, length))
-
-    def chunks(self, name, offset, length):
-        stream = self.files.pop(name, None)
-        if stream is None:
-            stream = (self.directory / _segment_file(name)).open("rb")
-        self.files[name] = stream
-        while len(self.files) > _OPEN_SEGMENTS:
-            self.files.popitem(last=False)[1].close()
-        return _read_chunks(stream.fileno(), length, offset)
-
-    def close(self):
-        while self.files:
-            self.files.popitem()[1].close()
-
-
-def _check_segments(directory, segments):
-    """Fail early when a segment is missing, renamed, or not its committed size.
-
-    There are no content checksums: the save protocol (fsync the segments,
-    then atomically replace the manifest) is what keeps a crash consistent,
-    and storage integrity is the filesystem's job. Sizes catch truncated or
-    half-copied run directories without reading them.
-    """
-    for name, meta in segments.items():
-        if not re.fullmatch(r"[0-9a-f]{32}", name):
-            raise ValueError("invalid checkpoint segment name")
-        try:
-            size = (directory / _segment_file(name)).stat().st_size
-        except FileNotFoundError:
-            raise ValueError(
-                f"checkpoint segment {_segment_file(name)} is missing"
-            ) from None
-        if size != meta["bytes"]:
-            raise ValueError(
-                f"checkpoint segment {_segment_file(name)} is {size} bytes, not "
-                f"the committed {meta['bytes']}; was the run directory truncated "
-                "or copied while a trainer wrote it?"
-            )
-
-
-def _read_chunks(descriptor, length, offset):
-    """Yield exactly ``length`` bytes from ``offset``, failing on early EOF."""
-    while length:
-        data = os.pread(descriptor, min(length, _READ_CHUNK), offset)
-        if not data:
-            raise ValueError("checkpoint segment ended before its record")
-        yield data
-        offset += len(data)
-        length -= len(data)
-
-
-# Version 4 journals updates by reference to trajectory records.
-# Version 5 drops whole-segment checksums (and bounds segment size).
-STORAGE_VERSION = 5
-_READABLE = (2, 3, 4, 5)
-# Rewriting these needs the opt-in; version 4 run directories resume freely.
-_MIGRATE_BELOW = 4
-MIGRATE_ENV = "RIVER_RL_MIGRATE_CHECKPOINT"
-# The clients that last wrote each older storage version.
-_WRITTEN_BY = {2: "0.17 or older", 3: "0.18.0 to 0.19.0", 4: "0.20.0 to 0.21.1"}
-
-
-def backup_directory(version):
-    return f"checkpoint-v{version}-backup"
-
-
-def _require_migration(directory, version):
-    """Refuse a one-way rewrite of an older storage version unless opted in."""
-    if os.environ.get(MIGRATE_ENV) == "1":
-        return
-    raise RuntimeError(
-        f"{directory} holds a version {version} RL checkpoint written by "
-        f"river-client {_WRITTEN_BY[version]}. Resuming it with this client "
-        f"overwrites the run's checkpoint in storage version {STORAGE_VERSION} "
-        "on the next save; older clients cannot resume it afterwards. Back up the "
-        f"directory first (for example, cp -a {directory} {directory}.bak), then "
-        f"set {MIGRATE_ENV}=1 to resume and migrate. The migration also keeps "
-        f"the version {version} state in {directory / backup_directory(version)}."
-    )
+def _legacy_manifest(path: Path):
+    """The manifest of an earlier storage version this client migrates, or
+    None for a version 8 manifest or none at all; refuses any other."""
+    try:
+        with path.open("rb") as stream:
+            if stream.read(len(_V8_MANIFEST)) == _V8_MANIFEST:
+                return None
+    except FileNotFoundError:
+        return None
+    manifest = _legacy.read_manifest(path)
+    storage = manifest.get("__river_arrays__")
+    version = storage.get("version") if isinstance(storage, dict) else None
+    if version == STORAGE_VERSION:
+        return None
+    if version not in _legacy.VERSIONS:
+        raise RuntimeError(
+            f"{path.parent} holds a storage version {version} RL checkpoint. "
+            f"This client resumes storage version {STORAGE_VERSION}, and "
+            "migrates versions "
+            + " and ".join(str(v) for v in _legacy.VERSIONS)
+            + " (river-client 0.20.0 to 0.23.0): resume an older run with the "
+            "client that wrote it, or start a new run in another directory."
+        )
+    return manifest
 
 
 _TRAJECTORY = "__river_trajectory__"
-_RECORD = "__river_record__"
-# A journaled update: recipes record plus the trajectories its datums build from.
+_ROLLOUT = "__river_rollout__"
+_SPAN_REFS = "__river_span_refs__"
+# The files a journaled trajectory's span arrays are in: roots of the commit.
+_SPAN_FILES = "__river_span_files__"
+_BLOB = "__river_blob__"
+_ARRAY = "__river_array_ref__"
 _UPDATE = "__river_update__"
-_JOURNAL_TRAJECTORY = "__river_journal_trajectory__"
-_RESERVED = (_TRAJECTORY, _RECORD, _UPDATE, _JOURNAL_TRAJECTORY)
-# Relocate a segment's live records once less than this fraction is live.
-_COMPACT_BELOW = 0.5
-# The least compaction may copy in one save, whatever it wrote new.
-_COMPACT_MIN_BYTES = 256 << 20
-# New segments start once the current one reaches this size.
-_SEGMENT_BYTES = 4 << 30
-# Merge the smallest segments into the new one beyond this many; bounds the
-# files a load opens when long-lived records keep old segments mostly live.
-_MAX_SEGMENTS = 256
-_SERIAL = count()
-# Smaller arrays stay in memory: a reference would save little.
-_SPILL_BYTES = 1024
-# Read spilled arrays of one record together across gaps up to this size.
-_COALESCE_GAP = 64 << 10
-_OPEN_SEGMENTS = 64
+_SUMMARY = "__river_summary__"
+# The images a journaled trajectory's spans name (sha256 hex).
+_SPAN_IMAGES = "__river_span_images__"
+_RESERVED = (
+    _IMAGE_HANDLES_KEY,
+    _TRAJECTORY,
+    _ROLLOUT,
+    _SPAN_REFS,
+    _SPAN_FILES,
+    _SPAN_IMAGES,
+    _BLOB,
+    _ARRAY,
+    _UPDATE,
+)
 
 
-def _segment_file(name):
-    return f"trainer-segment-{name}.bin"
+def _span_images(spans):
+    """The image handles the chunks of ``spans`` name, by digest."""
+    found = {}
+    for span in spans:
+        for chunk in span.__dict__.get("_chunks", ()):
+            data = chunk.get("data") if chunk.get("type") == "image" else None
+            if isinstance(data, ImageHandle):
+                found[data.sha256] = data
+    return found
 
 
-@dataclass(frozen=True)
-class _Cursor:
-    """A trajectory's committed content, identified by its live containers."""
+def _state_handles(value):
+    """The image handles ``value`` names, as objects or encoded
+    (``{"__river_image_handle__": fields}``, as ``encode_state`` writes them)."""
+    if isinstance(value, ImageHandle):
+        yield value
+    elif isinstance(value, dict):
+        encoded = value.get("__river_image_handle__")
+        if len(value) == 1 and isinstance(encoded, dict):
+            yield ImageHandle(**encoded)
+            return
+        for item in value.values():
+            yield from _state_handles(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _state_handles(item)
 
-    trajectory: object
-    spans: list
-    span_count: int
-    messages: list
-    message_count: int
-    records: tuple
-    run: int
-    # Spans whose token ids are in ``records`` but still in memory, because
-    # the next turn resends them: (span, holder, token locations).
-    unspilled: tuple = ()
+
+def _handles_entry(handles):
+    """A journaled trajectory's image handles, encoded (none: no entry)."""
+    if not handles:
+        return {}
+    return {_IMAGE_HANDLES_KEY: encode_state(sorted(handles.values(), key=_sha))}
+
+
+def _sha(handle):
+    return handle.sha256
+
+
+def _message_images(messages):
+    """The image handles ``messages`` name, by digest. A released or
+    unloaded message's are read from its stored blob (not kept in memory)."""
+    messages = list(messages)
+    kinds = (ReleasedMessage, UnloadedMessage)
+    held = [m for m in messages if isinstance(m, kinds)]
+    found = {
+        handle.sha256: handle
+        for handle in image_handles([m for m in messages if not isinstance(m, kinds)])
+    }
+    by_files = {}
+    for message in held:
+        by_files.setdefault(message.ref.file.files, []).append(message.ref)
+    for files, refs in by_files.items():
+        for blob in files.read_blobs(refs):
+            for handle in image_handles(decode_state(json.loads(blob))):
+                found[handle.sha256] = handle
+    return found
+
+
+def _digest(data):
+    return hashlib.blake2b(data, digest_size=16).digest()
+
+
+def _json(value):
+    return json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode()
+
+
+class _Loader:
+    """A restored trajectory not yet loaded: its committed references.
+
+    Implements the loader protocol ``Trajectory`` uses (``trajectory._LAZY``):
+    ``guard``, ``lock``, ``holders``, ``tail``, ``summary``, ``load``.
+    """
+
+    def __init__(
+        self, files, spans, messages, summary, files_rows=None, fields=None, images=()
+    ):
+        # Its references pin their files while it lives (``Files.track``).
+        self.files = files
+        # The images the committed head names (sha256 hex).
+        self.images = tuple(images)
+        # Handles that replace its spans' images by digest when they load
+        # (``remap_images``).
+        self.image_remap = {}
+        # The digest of the committed head's fields, so an unchanged unloaded
+        # trajectory keeps its head.
+        self.fields = None if fields is None else _digest(fields)
+        # Store references (file index, offset, length) of the committed
+        # span metadata and messages, as restored.
+        self.span_rows, self.message_rows = spans, messages
+        self.file_rows = files_rows
+        # Store references of its spans' arrays, while no commit here has
+        # made them durable (a worker's rollout delivered unloaded): a
+        # commit names them, wherever they are. None when not needed.
+        self.array_rows = None
+        self.summary = summary
+        self.guard = threading.Lock()
+        self.lock = threading.Lock()
+        self.tail = None
+        # Changes whenever what is committed changes (``_commit_lazy``).
+        self.holders = object()
+        # Over a journaled trajectory's spans (``StateStore.read``).
+        self.journal = False
+        files.track(self)
+
+    def __reduce__(self):
+        # Another process gets references, which its channel adopts; its
+        # loader reads them there. What snapshots added since the head goes
+        # along as objects.
+        with self.guard:
+            tail = None if self.tail is None else list(self.tail)
+            summary = dict(self.summary)
+        return (
+            _loader_from_refs,
+            (
+                self.span_refs(),
+                self.message_refs(),
+                summary,
+                tail,
+                self.array_files(),
+                self.images,
+                tuple(self.image_remap.values()),
+                self.array_refs(),
+            ),
+        )
+
+    def remap_images(self, handles):
+        """Its spans use ``handles`` for their images of the same digests
+        when they load: a resume re-uploaded them to its own session."""
+        self.image_remap = {handle.sha256: handle for handle in handles}
+
+    def image_handles(self):
+        """The image handles its committed spans and messages name, by
+        digest (read from them; empty without images)."""
+        if not self.images:
+            return {}
+        spans = [
+            decode_span(blob, self.files)
+            for blob in self.files.read_blobs(self.span_refs())
+        ]
+        messages = [
+            decode_state(json.loads(blob))
+            for blob in self.files.read_blobs(self.message_refs())
+        ]
+        return {**_span_images(spans), **_message_images(messages)}
+
+    def array_files(self):
+        """The ``File`` of each file its spans' arrays are in, so another
+        process it is sent to adopts them too."""
+        if self.file_rows is None:
+            spans = [
+                decode_span(blob, self.files)
+                for blob in self.files.read_blobs(self.span_refs())
+            ]
+            names = {
+                value.holder.name
+                for span in spans
+                for value in _span_values(span)
+                if isinstance(value, _Spilled) and isinstance(value.holder, File)
+            }
+            self.file_rows = np.asarray(
+                sorted(self.files.indexes(sorted(names))), dtype=np.int64
+            )
+        return [self.files.file(name) for name in self.files.names(self.file_rows)]
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def _identity(self):
+        return (
+            [ref.row() for ref in self.span_refs()],
+            [ref.row() for ref in self.message_refs()],
+            self.tail,
+        )
+
+    def __eq__(self, other):
+        # Loaders over the same committed references are the same content.
+        if not isinstance(other, _Loader):
+            return NotImplemented
+        return self._identity() == other._identity()
+
+    __hash__ = object.__hash__
+
+    def span_refs(self):
+        return self.files.blob_refs(self.span_rows)
+
+    def array_refs(self):
+        rows = self.array_rows
+        return [] if rows is None else self.files.blob_refs(rows)
+
+    def message_refs(self):
+        return self.files.blob_refs(self.message_rows)
+
+    def load(self, holders=None, *, released=False):
+        """Its spans and messages; ``released`` leaves the messages on disk,
+        as ``ReleasedMessage`` references read when used."""
+        span_refs, message_refs = self.span_refs(), self.message_refs()
+        span_blobs = self.files.read_blobs(span_refs)
+        # A released message is read later without this loader: with images
+        # to remap, they are read now.
+        if released and not self.image_remap:
+            messages = [ReleasedMessage(ref) for ref in message_refs]
+        else:
+            messages = [
+                decode_message(blob, ref, self.image_remap)
+                for blob, ref in zip(
+                    self.files.read_blobs(message_refs), message_refs, strict=True
+                )
+            ]
+        return {
+            "spans": [
+                decode_span(blob, self.files, ref, self.image_remap)
+                for blob, ref in zip(span_blobs, span_refs, strict=True)
+            ],
+            "messages": messages,
+        }
+
+
+def _span_values(span):
+    values = span.__dict__
+    yield from (values.get(name) for name in _SPAN_ARRAYS)
+    yield from (c["tokens"] for c in values["_chunks"] if c["type"] == "text")
+
+
+def _loader_from_refs(
+    span_refs,
+    message_refs,
+    summary,
+    tail,
+    array_files=(),
+    images=(),
+    remap=(),
+    arrays=(),
+):
+    """A loader unpickled in another process, over references its channel
+    adopted into its own directory (``array_files``: the files its spans'
+    arrays are in, adopted too; ``arrays``: their extents, not yet durable
+    there)."""
+    refs = [*span_refs, *message_refs]
+    files = refs[0].file.files if refs else Files.current
+    if files is None or not isinstance(files, Files):
+        raise RuntimeError("a restored rollout was sent to a process with no directory")
+    loader = _Loader(
+        files,
+        files.refs(ref.row() for ref in span_refs),
+        files.refs(ref.row() for ref in message_refs),
+        summary,
+        np.asarray(
+            sorted(files.indexes([f.name for f in array_files])), dtype=np.int64
+        ),
+    )
+    loader.images = tuple(images)
+    loader.remap_images(remap)
+    loader.tail = tail
+    if arrays:
+        loader.array_rows = files.refs(ref.row() for ref in arrays)
+    return loader
+
+
+def _array_rows(spans):
+    """The spilled arrays ``spans`` name, as ``(name, offset, length)``
+    rows."""
+    return [
+        (array.holder.name, array.offset, array.nbytes)
+        for span in spans
+        for array in _span_values(span)
+        if isinstance(array, _Spilled) and isinstance(array.holder, File)
+    ]
 
 
 class _TrajectoryCapture:
-    """A trajectory's content that is new since its committed cursor."""
+    """A trajectory's content at the capture, for the save's thread."""
 
-    def __init__(self, trajectory, base, delta, written=(), unspilled=()):
-        self.trajectory = trajectory
-        self.spans, self.span_count = trajectory._spans, len(trajectory._spans)
-        self.messages = trajectory.messages
-        self.message_count = len(self.messages)
-        self.run, self.done = trajectory.run, bool(trajectory.done)
-        self.base, self.delta = base, delta
-        # Token ids that ``base`` holds and memory still keeps.
-        self.unspilled = unspilled
-        # Spans in ``delta``; the commit spills their arrays.
-        self.written = written
-        self.records = None
-        self.packed = None
-        self.serial = next(_SERIAL)
+    __slots__ = (
+        "trajectory",
+        "key",
+        "spans",
+        "messages",
+        "loader",
+        "tail",
+        "tail_messages",
+        "summary",
+        "fields",
+        "state",
+    )
 
-    def current(self):
+    def __init__(self, trajectory, key):
+        self.trajectory, self.key = trajectory, key
+        self.take()
+
+    def take(self):
+        """Take the trajectory's content now. A save that names it again
+        later (an unfinished member, then the same rollout finished in the
+        outbox) takes it again: every reference to it saves the latest."""
         trajectory = self.trajectory
-        return (
-            trajectory._spans is self.spans
-            and len(self.spans) == self.span_count
-            and trajectory.messages is self.messages
-            and len(self.messages) == self.message_count
-            # Completion lets the commit spill current-run token ids.
-            and bool(trajectory.done) == self.done
-        )
-
-
-class _SpillCapture:
-    """Arrays of an unsaved trajectory, written so memory can drop them."""
-
-    def __init__(self, trajectory, spans):
-        self.trajectory, self.spans = trajectory, trajectory._spans
-        self.span_count, self.run = len(self.spans), trajectory.run
-        self.written = spans
-        self.payload = [_spill_state(span, span.run < self.run) for span in spans]
-        self.ref = self.packed = None
-
-
-class _SpillFiles:
-    """Records that spilled arrays of one run directory read from.
-
-    Shared by every store this process opens on the directory, so a reopened
-    store keeps, and compacts, records that earlier trajectories still read.
-    """
-
-    def __init__(self, directory):
-        self.directory = directory
-        self.holders = weakref.WeakSet()
-        # Readers resolve holders, and commits repoint them, under this lock.
-        self.lock = threading.RLock()
-        self.files = OrderedDict()
-
-    def close(self):
-        with self.lock:
-            while self.files:
-                self.files.popitem()[1].close()
-
-    def read(self, holder, values):
-        """Read spilled arrays of one record, coalescing nearby ones."""
-        ranges = []
-        for value in sorted(values, key=lambda v: v.offset):
-            end = value.offset + value.nbytes
-            if ranges and value.offset - ranges[-1][1] <= _COALESCE_GAP:
-                ranges[-1][1] = max(ranges[-1][1], end)
-            else:
-                ranges.append([value.offset, end])
-        with self.lock:
-            name, offset = holder.ref[0], holder.ref[1]
-            path = self.directory / _segment_file(name)
-            try:
-                stream = self.files.pop(name, None) or path.open("rb")
-                self.files[name] = stream
-                while len(self.files) > _OPEN_SEGMENTS:
-                    self.files.popitem(last=False)[1].close()
-                payloads = [
-                    (
-                        start,
-                        b"".join(
-                            _read_chunks(stream.fileno(), end - start, offset + start)
-                        ),
-                    )
-                    for start, end in ranges
-                ]
-            except (OSError, ValueError) as error:
-                raise RuntimeError(
-                    f"cannot read spilled trajectory data from {path}; keep the "
-                    "run or spill directory available while trajectories are in use"
-                ) from error
-        arrays = []
-        for value in values:
-            start, payload = next(
-                (start, payload)
-                for start, payload in reversed(payloads)
-                if start <= value.offset
-            )
-            array = (
-                np.frombuffer(
-                    payload,
-                    dtype=value.dtype,
-                    count=math.prod(value.shape),
-                    offset=value.offset - start,
-                )
-                .reshape(value.shape)
-                .copy()
-            )
-            array.flags.writeable = False
-            arrays.append(array)
-        return arrays
-
-
-_SPILL_FILES = weakref.WeakValueDictionary()
-_SPILL_FILES_LOCK = threading.Lock()
-
-
-def _spill_files(directory):
-    with _SPILL_FILES_LOCK:
-        key = os.path.realpath(directory)
-        files = _SPILL_FILES.get(key)
-        if files is None:
-            files = _SPILL_FILES[key] = _SpillFiles(Path(key))
-        return files
-
-
-class _Holder:
-    """A segment record that spilled arrays read from.
-
-    Compaction moves records; the commit updates ``ref`` under the files'
-    lock, which readers also hold while they resolve it.
-    """
-
-    __slots__ = ("files", "ref", "__weakref__")
-
-    def __init__(self, files, ref):
-        self.files, self.ref = files, ref
-
-    def read(self, values):
-        return self.files.read(self, values)
-
-
-class _CommittedRecord:
-    """A journal record already in a segment; ``StateStore.read`` loads it."""
-
-    __slots__ = ("ref",)
-
-    def __init__(self, ref):
-        self.ref = ref
-
-
-class _RecordCapture:
-    """An immutable value written once and referenced by later saves.
-
-    ``value`` is None for a record that is part of a larger capture.
-    """
-
-    def __init__(self, value, payload, ref):
-        self.value, self.payload, self.ref = value, payload, ref
-        self.records = None
-
-
-class _CommittedTrajectory:
-    """A journaled trajectory's committed records; ``StateStore.read`` loads it."""
-
-    __slots__ = ("fields", "records")
-
-    def __init__(self, fields, records):
-        self.fields, self.records = fields, records
-
-
-class _CommittedUpdate:
-    """An update journaled by reference; ``StateStore.read`` loads it.
-
-    ``recipes`` holds each datum's run, advantage, normalization and
-    corrections; ``trajectories`` the span records they build from.
-    """
-
-    __slots__ = ("optimizer", "recipes", "trajectories")
-
-    def __init__(self, optimizer, recipes, trajectories):
-        self.optimizer, self.recipes = optimizer, recipes
-        self.trajectories = trajectories
-
-
-class _JournalTrajectoryCapture:
-    """A trained trajectory's spans: committed records plus any new spans."""
-
-    def __init__(
-        self, fields, base, delta=None, written=(), unspilled=(), committed=None
-    ):
-        self.fields, self.base, self.delta = fields, base, delta
-        self.written, self.unspilled, self.committed = written, unspilled, committed
-        self.records = self.packed = None
-
-
-class _UpdateCapture:
-    def __init__(self, value, optimizer, recipes, trajectories):
-        self.value, self.optimizer = value, optimizer
-        self.recipes, self.trajectories = recipes, trajectories
-
-
-class _Capture:
-    def __init__(self, store):
-        self._store = store
-        self._trajectories = {}
-        self.spills = []
-        self._restored_spans = None
-
-    def _restored(self):
-        """This store's restored, not yet saved trajectories, by span list."""
-        if self._restored_spans is None:
-            self._restored_spans = {
-                id(entry[1]): entry
-                for entry in _restored_entries()
-                if entry[0].owned_by(self._store)
-            }
-        return self._restored_spans
-
-    def trajectory(self, trajectory):
-        """Return trajectory fields plus a reference to its spans and messages.
-
-        Spans are append-only. Messages already saved are treated as
-        immutable unless the list is replaced, as ``Trajectory.rewrite`` does.
-        """
-        capture = self._trajectories.get(id(trajectory))
-        if capture is None or not capture.current():
-            # A trajectory can advance between captures within one save, for
-            # example while an environment snapshot is awaited.
-            capture = self._store_capture(trajectory)
-            self._trajectories[id(trajectory)] = capture
-        fields = encode_state(
+        # Its fields, detached: sampling may change a mutable one (pending
+        # tokens, say) before the save encodes them.
+        self.fields = copy.deepcopy(
             {
                 key: value
                 for key, value in vars(trajectory).items()
                 if key not in ("_spans", "messages")
             }
         )
-        return {**fields, _TRAJECTORY: capture}
-
-    def _store_capture(self, trajectory):
-        cursor = self._store._cursors.get(id(trajectory))
-        spans, messages = trajectory._spans, trajectory.messages
-        with _RESTORED_LOCK:
-            restored = _RESTORED.get(trajectory)
-        if (
-            (cursor is None or cursor.trajectory is not trajectory)
-            and restored is not None
-            and restored[0].owned_by(self._store)
-        ):
-            # Restored from this run directory but not yet saved: its loaded
-            # records hold the history.
-            records, span_list, message_list = restored
-            if span_list is spans and len(spans) >= records.span_count:
-                cursor = _Cursor(
-                    trajectory,
-                    spans,
-                    records.span_count,
-                    message_list,
-                    records.message_count,
-                    records.records(),
-                    trajectory.run,
-                    records.unspilled_spans(spans),
+        self.loader = loader = unloaded(trajectory)
+        self.tail = None
+        # The tail's message list itself: a rewrite reported since replaces
+        # it, and the commit leaves the replacement whole.
+        self.tail_messages = None
+        if loader is not None:
+            with loader.guard:
+                tail = loader.tail
+                self.tail = (
+                    None
+                    if tail is None
+                    else (tail[0], list(tail[1]), tail[2], list(tail[3]))
                 )
-        if (
-            cursor is None
-            or cursor.trajectory is not trajectory
-            or cursor.spans is not spans
-            or len(spans) < cursor.span_count
-        ):
-            # A replaced span list (for example re-stamped policy steps)
-            # rewrites the trajectory from scratch.
-            base, span_start, message_start, unspilled = (), 0, 0, ()
+                self.tail_messages = None if tail is None else tail[3]
+                summary = dict(loader.summary)
+            self.spans = self.messages = None
+            if self.tail is not None:
+                summary["spans"] = self.tail[0] + len(self.tail[1])
+                summary.pop("layout", None)
+                if any(span.kind == "generated" for span in self.tail[1]):
+                    summary["generated"] = True
+            self.summary = summary
         else:
-            base, span_start = cursor.records, cursor.span_count
-            message_start = (
-                cursor.message_count
-                if cursor.messages is messages and len(messages) >= cursor.message_count
-                else 0
-            )
-            unspilled = cursor.unspilled
-        if (
-            base
-            and span_start == len(spans)
-            and message_start == cursor.message_count == len(messages)
-        ):
-            return _TrajectoryCapture(trajectory, base, None, unspilled=unspilled)
-        written = spans[span_start:]
-        return _TrajectoryCapture(
-            trajectory,
-            base,
-            {
-                # Spilled arrays are copied by the save, not read here.
-                "spans": [span._state(read=False) for span in written],
-                "messages_start": message_start,
-                "messages": encode_state(messages[message_start:]),
-            },
-            written,
-            unspilled,
-        )
+            self.spans = list(trajectory._spans)
+            self.messages = list(trajectory.messages)
+            self.summary = {
+                "spans": len(self.spans),
+                "generated": any(span.kind == "generated" for span in self.spans),
+                "done": bool(trajectory.done),
+                "layout": layout_summary(self.spans),
+            }
+        self.summary["done"] = bool(trajectory.done)
+
+
+class _JournalCapture:
+    """A journal update, written once and referenced by later saves."""
+
+    __slots__ = ("update", "committed", "payload", "sources")
+
+    def __init__(self, update, committed=None, payload=None, sources=()):
+        self.update, self.committed = update, committed
+        self.payload, self.sources = payload, sources
+
+
+class _CommittedUpdate:
+    """A journal update in the checkpoint: its encoded marker and the
+    references it names (``StateStore.release``, ``StateStore.read``)."""
+
+    __slots__ = ("marker", "rows")
+
+    def __init__(self, marker, rows):
+        self.marker, self.rows = marker, rows
+
+    def __eq__(self, other):
+        if not isinstance(other, _CommittedUpdate):
+            return NotImplemented
+        return self.marker == other.marker
+
+    __hash__ = None
+
+
+class _Capture:
+    """State captured for one save (``StateStore.capture``). Runs on the
+    thread that mutates trajectories; the save encodes it off that thread."""
+
+    def __init__(self, store):
+        self.store = store
+        store._apply_promotions()
+        self.trajectories = {}
+        self.spills = []
+
+    def trajectory(self, trajectory):
+        """The trajectory's fields, standing for it in the saved state; its
+        spans and messages are referenced through its head."""
+        capture = self.trajectories.get(trajectory.id)
+        if capture is None or capture.trajectory is not trajectory:
+            capture = _TrajectoryCapture(trajectory, _capture_key.get())
+            self.trajectories[trajectory.id] = capture
+        else:
+            capture.take()
+        # The state callers get, and may adjust (the engine does): the save
+        # encodes the latest one taken for the trajectory.
+        capture.state = {**capture.fields, _TRAJECTORY: capture}
+        return capture.state
 
     def spill(self, trajectory):
-        """Write a trajectory's in-memory span arrays without saving it.
-
-        For unfinished trajectories that restore would regenerate: the arrays
-        still leave memory once the save commits.
-        """
-        if not self._store._spill_arrays:
-            return
-        cursor = self._store._spill_cursors.get(id(trajectory))
-        spans, run = trajectory._spans, trajectory.run
-        start = (
-            cursor.span_count
-            if cursor is not None
-            and cursor.trajectory is trajectory
-            and cursor.spans is spans
-            and cursor.run == run
-            and len(spans) >= cursor.span_count
-            else 0
-        )
-        self.spills.append(
-            _SpillCapture(
-                trajectory,
-                [span for span in spans[start:] if _unspilled(span, span.run < run)],
-            )
-        )
+        """An unfinished trajectory not saved for recovery. Its arrays already
+        have references (written on arrival); the save releases the token
+        ids of its earlier runs."""
+        self.spills.append(trajectory)
 
     def update(self, update):
-        """Reference a journal update, writing it only on its first save.
+        """A journal update: written on its first save, referenced after.
 
         An update whose chunks are ``TrainingBatch`` objects is journaled by
-        reference: the trajectories its datums build from, which earlier saves
-        usually wrote already, plus a small record of each datum's recipe.
-        Other updates are written as datums.
+        reference: its trajectories' span metadata references plus a recipe
+        per datum, as ``StateStore.read`` returns it to the trainer
+        (``AsyncTrainer._restore_update``). Others are written as they are.
         """
         if isinstance(update, _CommittedUpdate):
-            return self._committed_update(update)
-        committed = self._store._records.get(id(update))
+            return _JournalCapture(update, committed=update)
+        committed = self.store._journal.get(id(update))
         if committed is not None and committed[0] is update:
-            if isinstance(committed[1], _CommittedUpdate):
-                return self._committed_update(committed[1])
-            return _RecordCapture(update, None, committed[1])
+            return _JournalCapture(update, committed=committed[1])
         if not isinstance(update, dict):
-            return self.record(update)
-        chunks = update.get("chunks")
-        kind = "chunks"
+            return _JournalCapture(update, payload=update)
+        chunks, kind = update.get("chunks"), "chunks"
         if chunks is None:
-            chunks, kind = [update["data"]], "data"
+            chunks, kind = [update.get("data")], "data"
         if not all(isinstance(chunk, TrainingBatch) for chunk in chunks):
-            return self.record(update)
+            return _JournalCapture(update, payload=update)
         sources, builds, trajectories, recipes, proximal = {}, {}, [], [], []
         for chunk in chunks:
             custom = {item.custom is not None for item in chunk._items}
             if len(custom) > 1:
-                return self.record(update)
+                return _JournalCapture(update, payload=update)
             items = []
             for item in chunk._items:
-                if id(item.source) not in sources:
-                    sources[id(item.source)] = len(trajectories)
-                    trajectories.append(self._journal_trajectory(item.source))
+                source = item.source
+                if id(source) not in sources:
+                    sources[id(source)] = len(trajectories)
+                    trajectories.append(
+                        (
+                            {
+                                key: value
+                                for key, value in dict(vars(source)).items()
+                                # A replay builds datums from spans: a source
+                                # that is the trajectory itself (restored, not
+                                # loaded when batched) may hold messages since,
+                                # as references or content, and none are kept.
+                                if key not in ("_spans", "_source_id", "messages")
+                            },
+                            # Not loaded: its committed references, read
+                            # off the event loop by the save.
+                            unloaded(source) or list(source._spans),
+                        )
+                    )
                 build = item.build
                 if id(build) not in builds:
                     builds[id(build)] = (
@@ -1027,7 +721,7 @@ class _Capture:
                     proximal.append(array)
                 items.append(
                     {
-                        "trajectory": sources[id(item.source)],
+                        "trajectory": sources[id(source)],
                         "run": item.run,
                         "advantage": float(item.advantage),
                         "denominator": float(item.denominator),
@@ -1047,1054 +741,1513 @@ class _Capture:
             recipes.append({"custom": True in custom, "items": items})
         payload = {
             "kind": kind,
+            "optimizer": update["optimizer"],
             "chunks": recipes,
             "builds": [build for _, build in builds.values()],
             "proximal": proximal,
         }
-        return _UpdateCapture(
-            update,
-            update["optimizer"],
-            _RecordCapture(None, payload, None),
-            trajectories,
-        )
-
-    def _committed_update(self, update):
-        return _UpdateCapture(
-            update,
-            update.optimizer,
-            _RecordCapture(update.recipes, None, update.recipes.ref),
-            [
-                _JournalTrajectoryCapture(t.fields, t.records, committed=t)
-                for t in update.trajectories
-            ],
-        )
-
-    def _journal_trajectory(self, source):
-        """Reference a batch's trajectory, writing only spans no save holds yet.
-
-        A batch shares its trajectory's span list, so the trajectory's last
-        committed records usually cover every span. Spans are append-only and
-        restamping replaces the list, so a different list is written whole.
-        """
-        spans = source._spans
-        cursor = self._store._span_cursors.get(id(spans))
-        restored = self._restored().get(id(spans))
-        if (
-            cursor is not None
-            and cursor.spans is spans
-            and len(spans) >= cursor.span_count
-        ):
-            base, start = cursor.records, cursor.span_count
-            message_start, unspilled = cursor.message_count, cursor.unspilled
-        elif (
-            restored is not None
-            and restored[1] is spans
-            and len(spans) >= restored[0].span_count
-        ):
-            # Restored and trained before any save: its loaded records.
-            base, start = restored[0].records(), restored[0].span_count
-            message_start = restored[0].message_count
-            unspilled = restored[0].unspilled_spans(spans)
-        else:
-            base, start, message_start, unspilled = (), 0, 0, ()
-        fields = encode_state(
-            {key: value for key, value in vars(source).items() if key != "_spans"}
-        )
-        written = spans[start:]
-        if base and not written:
-            return _JournalTrajectoryCapture(fields, base, unspilled=unspilled)
-        return _JournalTrajectoryCapture(
-            fields,
-            base,
-            {
-                "spans": [span._state(read=False) for span in written],
-                # Messages are not replayed; keep those already saved.
-                "messages_start": message_start,
-                "messages": [],
-            },
-            written,
-            unspilled,
-        )
+        return _JournalCapture(update, payload=payload, sources=trajectories)
 
     def record(self, value):
-        """Reference ``value``, writing a copy of it only on its first save."""
-        if isinstance(value, _CommittedRecord):
-            return _RecordCapture(value, None, value.ref)
-        committed = self._store._records.get(id(value))
-        if committed is not None and committed[0] is value:
-            return _RecordCapture(value, None, committed[1])
-        # encode_state rebuilds every container; arrays and scalars are not
-        # mutated once a journal update is committed.
-        return _RecordCapture(value, encode_state(value), None)
+        return self.update(value)
 
 
-class _Relative:
-    """A write stream whose positions start at its creation offset."""
+@dataclass
+class _HeadRows:
+    """A loaded trajectory's committed head: the span and message objects it
+    names, with their rows, files and images, so the next save writes rows
+    for what the trajectory added since, not all of it again."""
 
-    def __init__(self, stream):
-        self.stream, self.start = stream, stream.tell()
+    trajectory: weakref.ref
+    spans: list
+    messages: list
+    span_rows: np.ndarray
+    message_rows: np.ndarray
+    files: np.ndarray
+    images: tuple
+    fields: str
 
-    def tell(self):
-        return self.stream.tell() - self.start
+    def extends(self, trajectory, spans, messages):
+        """Whether ``spans`` and ``messages`` begin with the committed ones,
+        the same objects (a replaced span or message names new content), each
+        message now immutable (written and promoted: a plain dict written but
+        not yet promoted could still change in place)."""
+        return (
+            self.trajectory() is trajectory
+            and len(spans) >= len(self.spans)
+            and len(messages) >= len(self.messages)
+            and all(map(operator.is_, spans, self.spans))
+            and all(map(operator.is_, messages, self.messages))
+            and all(message_ref(m) is not None for m in self.messages)
+        )
 
-    def write(self, data):
-        return self.stream.write(data)
+    def names_all(self, trajectory):
+        """Whether the committed head names all ``trajectory`` holds now."""
+        state = trajectory.__dict__
+        spans, messages = state.get("_spans"), state.get("messages")
+        return (
+            spans is not None
+            and messages is not None
+            and len(spans) == len(self.spans)
+            and len(messages) == len(self.messages)
+            and self.extends(trajectory, spans, messages)
+        )
 
 
-class _SegmentWriter:
-    """Writes one save's records into new segments of bounded size."""
+class _Save:
+    """One save's encoding, on the save's thread."""
 
-    def __init__(self, store, images):
-        self.store, self.source = store, images
-        self.captures = {}
-        self.containers = []
-        self.digests = set()
-        # (name, path, stream, size once closed) per segment this save writes.
-        self.files = []
-        self.written = self.copied = self.live_bytes = self.spill_written = 0
-        self.held, self.moved = [], {}
-        self._open()
+    def __init__(self, store):
+        self.store, self.files = store, store.files
+        self.heads, self.keep = [], set()
+        self.state_rows = []
+        # Objects this save wrote, promoted to references once it commits:
+        # (span, metadata (name, offset, length), {path: (name, offset)}),
+        # (trajectory, index, message, (name, offset, length)).
+        self.span_promotions, self.message_promotions = [], []
+        # The journal's sources' spans, with whether each source is done.
+        self.journal_spans = []
+        self.journal = []
+        self.stats = {
+            "spans_written": 0,
+            "messages_written": 0,
+            "arrays_written": 0,
+            "array_bytes_written": 0,
+            "heads": 0,
+        }
+        self._written_spans = {}
+        # Rollout id -> trajectory of each head this save names.
+        self._headed = {}
+        # id(array) -> file name of arrays this save wrote.
+        self._array_files = {}
+        # Unloaded trajectories whose head this save extends: their loaders
+        # take the new head once it commits.
+        self.lazy = []
+        # Loaded trajectories whose head this save writes: what it names,
+        # kept once it commits so the next save extends it (_HeadRows).
+        self.loaded = []
+        # Image handles of content this save names, to copy into the
+        # checkpoint's image store, and the images the run state names
+        # outside heads (journal entries, handles in the state itself).
+        self.image_handles = {}
+        self.state_images = set()
+        # Image stores of other checkpoints whose rollouts this save brings
+        # in, by directory: sources of their images.
+        self.image_sources = {}
 
-    def _open(self):
-        name = uuid.uuid4().hex
-        path = self.store.directory / _segment_file(name)
-        self.files.append([name, path, path.open("x+b"), None])
-        self.name, self.stream = name, self.files[-1][2]
-
-    def roll(self):
-        """Start a new segment once the current one reaches its size cap.
-
-        Bounded segments let compaction reclaim space in small pieces rather
-        than copying one huge file forward.
-        """
-        if self.stream.tell() >= _SEGMENT_BYTES:
-            self._finish(self.files[-1])
-            self._open()
-
-    def _finish(self, entry):
-        stream = entry[2]
-        stream.flush()
-        os.fsync(stream.fileno())
-        entry[3] = stream.tell()
-        stream.close()
-
-    def close(self):
-        """Make every new segment durable; call before writing the manifest."""
-        self._finish(self.files[-1])
-
-    def discard(self):
-        for _name, path, stream, _size in self.files:
-            # Closing may retry a failed flush (say, ENOSPC) and raise again;
-            # the partial file must go regardless.
-            with contextlib.suppress(OSError):
-                stream.close()
-            path.unlink(missing_ok=True)
+    def writer(self, key):
+        return self.store._store.writer(key)
 
     def resolve(self, value):
         if isinstance(value, dict) and isinstance(
             value.get(_TRAJECTORY), _TrajectoryCapture
         ):
             capture = value[_TRAJECTORY]
-            if capture.records is None:
-                records = list(capture.base)
-                if capture.delta is not None:
-                    ref, packed = self.write(capture.delta)
-                    records.append(ref)
-                    capture.packed = packed["spans"]
-                capture.records = records
-                self.captures[id(capture)] = capture
-                self.containers.append(records)
-            fields = {k: v for k, v in value.items() if k != _TRAJECTORY}
-            return {**self.resolve(fields), _TRAJECTORY: capture.records}
-        if isinstance(value, _RecordCapture):
-            if value.records is None:
-                ref = (
-                    value.ref if value.payload is None else self.write(value.payload)[0]
-                )
-                value.records = [ref]
-                self.captures[id(value)] = value
-                self.containers.append(value.records)
-            return {_RECORD: value.records}
-        if isinstance(value, _JournalTrajectoryCapture):
-            if value.records is None:
-                records = list(value.base)
-                if value.delta is not None:
-                    ref, packed = self.write(value.delta)
-                    records.append(ref)
-                    value.packed = packed["spans"]
-                value.records = records
-                self.captures[id(value)] = value
-                self.containers.append(records)
-            return {**value.fields, _JOURNAL_TRAJECTORY: value.records}
-        if isinstance(value, _UpdateCapture):
-            self.captures[id(value)] = value
-            return {
-                _UPDATE: 1,
-                "optimizer": value.optimizer,
-                "recipes": self.resolve(value.recipes),
-                "trajectories": [self.resolve(t) for t in value.trajectories],
-            }
+            self._head(
+                capture, {k: v for k, v in capture.state.items() if k != _TRAJECTORY}
+            )
+            return {_ROLLOUT: capture.trajectory.id}
+        if isinstance(value, _JournalCapture):
+            return self._journal(value)
+        if isinstance(value, dict) and isinstance(value.get(_LAZY_KEY), _Loader):
+            # A restored state saved back as it was loaded: its references.
+            return self._restored(value)
         if isinstance(value, dict):
             if any(key in value for key in _RESERVED):
                 raise ValueError("checkpoint state contains reserved record metadata")
-            # A loaded trajectory state's restore bookkeeping is not state.
-            return {
-                key: self.resolve(item)
-                for key, item in value.items()
-                if key != _RESTORED_KEY
-            }
+            return {key: self.resolve(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
             return [self.resolve(item) for item in value]
-        return value
+        if isinstance(value, np.ndarray):
+            return self._array(value, None)
+        return encode_state(value)
 
-    def spill(self, captures):
-        self.spills = captures
-        before = self.written
-        for capture in captures:
-            if capture.written:
-                capture.ref, packed = self.write({"spans": capture.payload})
-                capture.packed = packed["spans"]
-        self.spill_written = self.written - before
-
-    def write(self, payload):
-        """Append one record, its arrays then its JSON; return it and its layout."""
-        self.roll()
-        offset = self.stream.tell()
-        arrays = _Relative(self.stream)
-        packed = _pack_arrays(payload, arrays, _read_all_spilled(payload))
-        text = json.dumps(
-            packed, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode()
-        array_bytes = arrays.tell()
-        self.stream.write(text)
-        self.written += array_bytes + len(text)
-        digests = sorted(
-            self.store.images.copy_images(decode_state(packed), self.source)
-        )
-        return (self.name, offset, array_bytes, len(text), *digests), packed
-
-    def compact(self, budget):
-        """Copy live records out of old segments that are mostly dead.
-
-        A save copies at most about as many bytes as it wrote new (and at least
-        ``_COMPACT_MIN_BYTES``), so compaction at most doubles what a save
-        writes. Segments that free the most space per byte copied go first;
-        the rest wait, and often empty out on their own as trajectories train.
-        Records that spilled arrays read from are live too; the commit points
-        their holders at the copies.
-        """
-        self.held = list(self.store._spill.holders)
-        moved = self.moved
-        new = {entry[0] for entry in self.files}
-        live = {}
-        for ref in {
-            *(ref for records in self.containers for ref in records),
-            *(holder.ref for holder in self.held),
-        }:
-            live[ref[0]] = live.get(ref[0], 0) + ref[2] + ref[3]
-        self.live_bytes = sum(live.values())
-        sizes = {
-            name: self.store._segments[name]["bytes"]
-            for name in live
-            if name not in new
+    def _restored(self, state):
+        loader = state[_LAZY_KEY]
+        fields = {
+            k: v for k, v in state.items() if k not in (_LAZY_KEY, _IMAGE_HANDLES_KEY)
         }
-        budget = max(budget, _COMPACT_MIN_BYTES)
-        sparse, copying = set(), 0
-        for name in sorted(
-            (n for n, size in sizes.items() if live[n] < size * _COMPACT_BELOW),
-            key=lambda n: live[n] / sizes[n],
-        ):
-            if copying + live[name] <= budget:
-                sparse.add(name)
-                copying += live[name]
-        # Past _MAX_SEGMENTS, merge the smallest segments, within the same
-        # budget and only when that leaves fewer files: fully live segments
-        # too large to combine are never copied just to be counted again.
-        remaining = sorted(
-            (name for name in sizes if name not in sparse), key=lambda n: live[n]
-        )
-        if len(remaining) > _MAX_SEGMENTS:
-            group, merged = [], 0
-            for name in remaining:
-                if copying + merged + live[name] > budget:
-                    break
-                group.append(name)
-                merged += live[name]
-            if len(group) > 1 and merged <= _SEGMENT_BYTES * (len(group) - 1):
-                sparse.update(group)
-                copying += merged
-        if not sparse:
-            return
-        sources = _Readers(self.store.directory)
-        try:
-
-            def move(ref):
-                if ref not in moved:
-                    name, offset, array_bytes, text_bytes, *digests = ref
-                    self.roll()
-                    moved[ref] = (
-                        self.name,
-                        self.stream.tell(),
-                        array_bytes,
-                        text_bytes,
-                        *digests,
-                    )
-                    for chunk in sources.chunks(name, offset, array_bytes + text_bytes):
-                        self.stream.write(chunk)
-                    self.copied += array_bytes + text_bytes
-                return moved[ref]
-
-            for records in self.containers:
-                for index, ref in enumerate(records):
-                    if ref[0] in sparse:
-                        records[index] = move(ref)
-            for holder in self.held:
-                if holder.ref[0] in sparse:
-                    move(holder.ref)
-        finally:
-            sources.close()
-
-    def images(self):
-        """Image digests of every live record, held ones included.
-
-        A restored trajectory left out of a snapshot keeps its records
-        through their holders; their images must survive with them so a later
-        save can reuse those records.
-        """
-        return {
-            digest
-            for records in (
-                *self.containers,
-                [self.moved.get(holder.ref, holder.ref) for holder in self.held],
-            )
-            for ref in records
-            for digest in ref[4:]
-        }
-
-    def segments(self):
-        new = {name: {"bytes": size} for name, _path, _stream, size in self.files}
-        used = {
-            *(ref[0] for records in self.containers for ref in records),
-            *(self.moved.get(holder.ref, holder.ref)[0] for holder in self.held),
-        } - set(new)
-        return {
-            **{
-                segment: {"bytes": self.store._segments[segment]["bytes"]}
-                for segment in sorted(used)
-            },
-            **new,
-        }
-
-    def commit(self):
-        """Advance cursors and spill written arrays; call under the I/O lock."""
-        for holder in self.held:
-            holder.ref = self.moved.get(holder.ref, holder.ref)
-        spilling = self.store._spill_arrays
-        cursors, records, serials, newest = {}, {}, {}, {}
-        for capture in self.captures.values():
-            if isinstance(capture, _RecordCapture):
-                if isinstance(capture.value, _CommittedRecord):
-                    # Compaction may have moved the record.
-                    capture.value.ref = capture.records[0]
-                elif capture.value is not None:
-                    records[id(capture.value)] = (capture.value, capture.records[0])
-            elif isinstance(capture, _JournalTrajectoryCapture):
-                if capture.committed is not None:
-                    capture.committed.records = tuple(capture.records)
-                elif spilling:
-                    # Trained trajectories are complete: no turn resends ids.
-                    for span, holder, locations in capture.unspilled:
-                        _spill_tokens(span, locations, holder)
-                    if capture.packed is not None:
-                        holder = self._holder(capture.records[-1])
-                        for span, packed in zip(
-                            capture.written, capture.packed, strict=True
-                        ):
-                            _spill(span, packed, holder)
-                            _spill_tokens(span, _token_locations(packed), holder)
-            elif isinstance(capture, _UpdateCapture):
-                if not isinstance(capture.value, _CommittedUpdate):
-                    records[id(capture.value)] = (
-                        capture.value,
-                        _CommittedUpdate(
-                            capture.optimizer,
-                            _CommittedRecord(capture.recipes.records[0]),
-                            [
-                                _CommittedTrajectory(t.fields, tuple(t.records))
-                                for t in capture.trajectories
-                            ],
-                        ),
-                    )
-            elif (
-                id(capture.trajectory) not in serials
-                or serials[id(capture.trajectory)] < capture.serial
-            ):
-                # The newest capture of a trajectory becomes its cursor.
-                serials[id(capture.trajectory)] = capture.serial
-                newest[id(capture.trajectory)] = capture
-        for key, capture in newest.items():
-            unspilled = list(capture.unspilled) if spilling else []
-            if spilling and capture.packed is not None:
-                # A content record is the last one of its trajectory's records.
-                holder = self._holder(capture.records[-1])
-                for span, packed in zip(capture.written, capture.packed, strict=True):
-                    _spill(span, packed, holder)
-                    unspilled.append((span, holder, _token_locations(packed)))
-            # Token ids leave memory once no turn resends them: in runs before
-            # a rewrite, or when the trajectory is complete.
-            keep = []
-            for span, holder, locations in unspilled:
-                if span.run < capture.run or capture.done:
-                    _spill_tokens(span, locations, holder)
-                elif any(
-                    isinstance(tokens := span._chunks[index]["tokens"], np.ndarray)
-                    and _spillable(tokens)
-                    for index, _ in locations
-                ):
-                    keep.append((span, holder, locations))
-            # A committed cursor replaces the trajectory's restored records.
-            with _RESTORED_LOCK:
-                _RESTORED.pop(capture.trajectory, None)
-            cursors[key] = _Cursor(
-                capture.trajectory,
-                capture.spans,
-                capture.span_count,
-                capture.messages,
-                capture.message_count,
-                tuple(capture.records),
-                capture.run,
-                tuple(keep),
-            )
-        spill_cursors = {}
-        for capture in self.spills if spilling else ():
-            if capture.packed is not None:
-                holder = self._holder(capture.ref)
-                for span, packed in zip(capture.written, capture.packed, strict=True):
-                    _spill(span, packed, holder)
-                    if span.run < capture.run:
-                        _spill_tokens(span, _token_locations(packed), holder)
-        for capture in self.spills:
-            spill_cursors[id(capture.trajectory)] = _Cursor(
-                capture.trajectory,
-                capture.spans,
-                capture.span_count,
+        if loader.tail is not None:
+            raise ValueError("a restored state with additions cannot be saved back")
+        # Loaded from another directory: its files become this one's.
+        self._adopt(self._loader_files(loader))
+        span_rows = [ref.row() for ref in loader.span_refs()]
+        files = self._committed_files(loader)
+        if loader.journal:
+            names = self.files.names(files)
+            self.state_rows.extend(span_rows)
+            self.state_rows.extend((name, 0, 0) for name in names)
+            self.state_images.update(loader.images)
+            handles = {**loader.image_handles(), **loader.image_remap}
+            self.image_handles.update(handles)
+            return {
+                **encode_state(fields),
+                _SPAN_REFS: [list(row) for row in span_rows],
+                _SPAN_FILES: names,
+                _SPAN_IMAGES: sorted(loader.images),
+                **_handles_entry(handles),
+            }
+        rollout = fields.get("id")
+        if rollout in self._headed:
+            return {_ROLLOUT: rollout}
+        self._headed[rollout] = state
+        encoded = encode_state(fields)
+        encoded[_SUMMARY] = loader.summary
+        span_rows, message_rows = self._loader_rows(loader)
+        self.heads.append(
+            v8.Head(
+                rollout,
                 None,
-                0,
-                (),
-                capture.run,
+                _json(encoded),
+                span_rows,
+                message_rows,
+                files,
+                loader.images,
             )
-        return cursors, records, spill_cursors
-
-    def _holder(self, ref):
-        holder = _Holder(self.store._spill, ref)
-        self.store._spill.holders.add(holder)
-        return holder
-
-
-def _spillable(value):
-    return isinstance(value, (np.ndarray, _Spilled)) and value.nbytes >= _SPILL_BYTES
-
-
-def _unspilled(span, tokens):
-    """Whether ``span`` holds arrays in memory that a spill would write."""
-    values = span.__dict__
-    return any(
-        isinstance(value, np.ndarray) and _spillable(value)
-        for value in (
-            *(values[name] for name in _SPAN_ARRAYS),
-            *(
-                c["tokens"]
-                for c in (span._chunks if tokens else ())
-                if c["type"] == "text"
-            ),
         )
-    )
+        return {_ROLLOUT: rollout}
+
+    def _array(self, value, key):
+        """A state array: written once, referenced (journal datums, packed
+        state arrays)."""
+        value = np.ascontiguousarray(value)
+        if value.dtype.kind not in "biuf":
+            raise ValueError(f"cannot store a {value.dtype} array in a checkpoint")
+        (row,) = self.writer(key).write_arrays([value]).tolist()
+        self.stats["array_bytes_written"] += value.nbytes
+        (name,) = self.files.names([row[0]])
+        self.state_rows.append((name, row[1], row[2]))
+        return {
+            _ARRAY: [name, row[1], row[2]],
+            "dtype": value.dtype.str,
+            "shape": list(value.shape),
+        }
+
+    def _span_rows(self, spans, key):
+        """Metadata references of ``spans``, writing those without one."""
+        missing = [
+            span
+            for span in spans
+            if meta_ref(span) is None and id(span) not in self._written_spans
+        ]
+        if missing:
+            self._write_spans(missing, key)
+        rows = []
+        for span in spans:
+            ref = meta_ref(span)
+            rows.append(
+                ref.row() if ref is not None else self._written_spans[id(span)][1]
+            )
+        return rows
+
+    def _write_spans(self, spans, key):
+        writer = self.writer(key)
+        # Arrays without a reference: a sampler in this process produced them
+        # (with rollout workers, workers write every array on arrival).
+        pending = [
+            (span, path, value)
+            for span in spans
+            for path, value in unwritten_arrays(span)
+        ]
+        written = {}
+        locations = {}
+        if pending:
+            rows = writer.write_arrays([value for _, _, value in pending]).tolist()
+            names = self.files.names([row[0] for row in rows])
+            for (span, path, value), row, name in zip(
+                pending, rows, names, strict=True
+            ):
+                written[id(value)] = (name, row[1])
+                self._array_files[id(value)] = name
+                locations.setdefault(id(span), {})[path] = (name, row[1])
+                self.stats["arrays_written"] += 1
+                self.stats["array_bytes_written"] += value.nbytes
+        blobs = [encode_span(span, written) for span in spans]
+        rows = writer.write_blobs(blobs).tolist()
+        names = self.files.names([row[0] for row in rows])
+        for span, row, name in zip(spans, rows, names, strict=True):
+            meta = (name, row[1], row[2])
+            self._written_spans[id(span)] = (span, meta)
+            self.span_promotions.append((span, meta, locations.get(id(span), {})))
+        self.stats["spans_written"] += len(spans)
+
+    def _message_rows(self, trajectory, messages, key, start=0):
+        """Message references; ``trajectory`` (None for an unloaded one's
+        additions) gets its written messages promoted after the commit
+        (``messages`` are its own from index ``start``)."""
+        missing = [
+            (index, message)
+            for index, message in enumerate(messages)
+            if message_ref(message) is None
+        ]
+        written = {}
+        if missing:
+            blobs = [encode_message(message) for _, message in missing]
+            rows = self.writer(key).write_blobs(blobs).tolist()
+            names = self.files.names([row[0] for row in rows])
+            for (index, message), row, name in zip(missing, rows, names, strict=True):
+                ref = (name, row[1], row[2])
+                written[index] = ref
+                if trajectory is not None:
+                    self.message_promotions.append(
+                        (trajectory, start + index, message, ref)
+                    )
+            self.stats["messages_written"] += len(missing)
+        return [
+            message.ref.row() if index not in written else written[index]
+            for index, message in enumerate(messages)
+        ]
+
+    def _head(self, capture, fields):
+        trajectory, key = capture.trajectory, capture.key
+        if trajectory.id in self._headed:
+            # Named again (a pending group and the engine's state share it):
+            # one head.
+            if self._headed[trajectory.id] is not trajectory:
+                raise ValueError(
+                    f"two different trajectories with id {trajectory.id} in one save"
+                )
+            return
+        self._headed[trajectory.id] = trajectory
+        self._adopt_foreign(capture)
+        encoded = encode_state(fields)
+        encoded[_SUMMARY] = capture.summary
+        fields_bytes = _json(encoded)
+        loader = capture.loader
+        if loader is not None and capture.tail is None:
+            if (
+                _digest(fields_bytes) == loader.fields
+                and loader.files is self.files
+                and trajectory.id in self.store._committed_ids
+            ):
+                # Unloaded and unchanged: its committed head stays.
+                self.keep.add(trajectory.id)
+                return
+            span_rows, message_rows = self._loader_rows(loader)
+            files = self._committed_files(loader)
+            arrays = self._loader_arrays(loader)
+            # A committed head's images stay (the store keeps them); an
+            # unloaded rollout never committed here names its own.
+            images = sorted(loader.images)
+            self.image_handles.update(loader.image_remap)
+        elif loader is not None:
+            span_start, tail_spans, message_start, tail_messages = capture.tail
+            # Its committed rows, by this store's file indexes.
+            prefix_spans, prefix_messages = self._loader_rows(loader)
+            if span_start > len(prefix_spans) or message_start > len(prefix_messages):
+                raise RuntimeError("a restored rollout's additions skip content")
+            span_rows = np.concatenate(
+                [
+                    prefix_spans[:span_start],
+                    self.files.refs(self._span_rows(tail_spans, key)),
+                ]
+            )
+            message_rows = np.concatenate(
+                [
+                    prefix_messages[:message_start],
+                    self.files.refs(self._message_rows(None, tail_messages, key)),
+                ]
+            )
+            files = np.union1d(
+                self._committed_files(loader), self._span_files(tail_spans)
+            )
+            arrays = np.concatenate(
+                [self._loader_arrays(loader), self._arrays(tail_spans)]
+            )
+            images = sorted(
+                set(loader.images) | set(self._images(tail_spans, tail_messages))
+            )
+            self.image_handles.update(loader.image_remap)
+            self.lazy.append(
+                (capture, span_rows, message_rows, files, fields_bytes, images)
+            )
+        else:
+            spans, messages = capture.spans, capture.messages
+            committed = self.store._loaded_heads.get(trajectory.id)
+            if committed is not None and committed.extends(trajectory, spans, messages):
+                if (
+                    len(spans) == len(committed.spans)
+                    and len(messages) == len(committed.messages)
+                    and _digest(fields_bytes) == committed.fields
+                ):
+                    # Loaded and unchanged: its committed head stays.
+                    self.keep.add(trajectory.id)
+                    return
+                # Only what it added since its committed head: the rest has
+                # rows, files and images already.
+                tail_spans = spans[len(committed.spans) :]
+                tail_messages = messages[len(committed.messages) :]
+                span_rows = np.concatenate(
+                    [
+                        committed.span_rows,
+                        self.files.refs(self._span_rows(tail_spans, key)),
+                    ]
+                )
+                message_rows = np.concatenate(
+                    [
+                        committed.message_rows,
+                        self.files.refs(
+                            self._message_rows(
+                                trajectory,
+                                tail_messages,
+                                key,
+                                start=len(committed.messages),
+                            )
+                        ),
+                    ]
+                )
+                files = np.union1d(committed.files, self._span_files(tail_spans))
+                arrays = self._arrays(tail_spans)
+                images = sorted(
+                    set(committed.images) | set(self._images(tail_spans, tail_messages))
+                )
+            else:
+                span_rows = self.files.refs(self._span_rows(spans, key))
+                message_rows = self.files.refs(
+                    self._message_rows(trajectory, messages, key)
+                )
+                files = self._span_files(spans)
+                arrays = self._arrays(spans)
+                images = self._images(spans, messages)
+            self.loaded.append(
+                _HeadRows(
+                    weakref.ref(trajectory),
+                    spans,
+                    messages,
+                    span_rows,
+                    message_rows,
+                    files,
+                    tuple(images),
+                    _digest(fields_bytes),
+                )
+            )
+        self.heads.append(
+            v8.Head(
+                trajectory.id,
+                key,
+                fields_bytes,
+                span_rows,
+                message_rows,
+                files,
+                images,
+                arrays,
+            )
+        )
+
+    def _images(self, spans, messages):
+        """The images ``spans`` and ``messages`` name (sha256 hex, sorted);
+        their handles are copied into the checkpoint's image store."""
+        found = {**_span_images(spans), **_message_images(messages)}
+        self.image_handles.update(found)
+        return sorted(found)
+
+    def _span_files(self, spans):
+        """File indexes of the arrays ``spans`` name, written now or before."""
+        names = set()
+        for span in spans:
+            values = span.__dict__
+            arrays = [values.get(name) for name in _SPAN_ARRAYS]
+            arrays += [c["tokens"] for c in values["_chunks"] if c["type"] == "text"]
+            for array in arrays:
+                if isinstance(array, _Spilled) and isinstance(array.holder, File):
+                    names.add(array.holder.name)
+                elif isinstance(array, np.ndarray) and id(array) in self._array_files:
+                    names.add(self._array_files[id(array)])
+        return np.asarray(sorted(self.files.indexes(sorted(names))), dtype=np.int64)
+
+    def _arrays(self, spans):
+        """References of the spilled arrays ``spans`` name
+        (``store.Head.arrays``): the commit makes them durable with it, in
+        whatever file they are (a worker's arrays may be in a file their
+        metadata is not)."""
+        return self.files.refs(_array_rows(spans))
+
+    def _loader_arrays(self, loader):
+        """The array extents a rollout's loader holds (a worker's rollout
+        delivered unloaded, not yet committed here), in this store."""
+        return self.files.refs(ref.row() for ref in loader.array_refs())
+
+    def _foreign(self, files):
+        """Whether ``files`` is a view of another directory."""
+        return files is not self.files and os.path.realpath(
+            files.directory
+        ) != os.path.realpath(self.files.directory)
+
+    def _adopt_foreign(self, capture):
+        """Bring in the files of another directory a captured trajectory's
+        references name (restored there, saved here)."""
+        files = []
+        loader = capture.loader
+        spans, messages = capture.spans or (), capture.messages or ()
+        if loader is not None:
+            files.extend(self._loader_files(loader))
+            if capture.tail is not None:
+                spans, messages = capture.tail[1], capture.tail[3]
+        for span in spans:
+            ref = meta_ref(span)
+            files.append(None if ref is None else ref.file)
+            for value in _span_values(span):
+                if isinstance(value, _Spilled) and isinstance(value.holder, File):
+                    files.append(value.holder)
+        for message in messages:
+            ref = message_ref(message)
+            files.append(None if ref is None else ref.file)
+        self._adopt(files)
+
+    def _loader_files(self, loader):
+        """The files a restored rollout's loader names when it is a view of
+        another directory, whose image handles it takes; none otherwise."""
+        if not self._foreign(loader.files):
+            return []
+        if loader.images:
+            self.image_handles.update(loader.image_handles())
+        return [
+            *(ref.file for ref in loader.span_refs()),
+            *(ref.file for ref in loader.message_refs()),
+            *loader.array_files(),
+        ]
+
+    def _adopt(self, files):
+        """Adopt the files of other directories among ``files`` under their
+        own names, with each directory's image store as a source of the
+        images they name."""
+        found = {}
+        for file in files:
+            if file is not None and self._foreign(file.files):
+                found[(os.fspath(file.files.directory), file.name)] = file.files
+        for directory, name in found:
+            path = Path(directory) / v8.segment_file(name)
+            # Another store's writes may not be durable: synced here, the
+            # whole file is (a head may name its arrays only by file).
+            with open(path, "rb") as file:
+                os.fsync(file.fileno())
+                size = os.fstat(file.fileno()).st_size
+            self.store._store.adopt(path, size)
+            self.image_sources.setdefault(
+                directory, ImageStore(Path(directory) / "images")
+            )
+
+    def _loader_rows(self, loader):
+        """A loader's span and message references in this store (another
+        store object's loader, over the same directory, names files by
+        their own indexes)."""
+        if loader.files is self.files:
+            return loader.span_rows, loader.message_rows
+        return (
+            self.files.refs(ref.row() for ref in loader.span_refs()),
+            self.files.refs(ref.row() for ref in loader.message_refs()),
+        )
+
+    def _committed_files(self, loader):
+        """The files a restored rollout's committed head reaches."""
+        if loader.file_rows is not None and loader.files is not self.files:
+            return np.asarray(
+                self.files.indexes(loader.files.names(loader.file_rows)),
+                dtype=np.int64,
+            )
+        if loader.file_rows is not None:
+            return np.asarray(loader.file_rows, dtype=np.int64)
+        # Restored without file sets: read its span metadata once.
+        spans = [
+            decode_span(blob, self.files)
+            for blob in self.files.read_blobs(loader.span_refs())
+        ]
+        loader.file_rows = self._span_files(spans)
+        return loader.file_rows
+
+    def _journal(self, capture):
+        if capture.committed is not None:
+            self.state_rows.extend(capture.committed.rows)
+            self.state_images.update(capture.committed.marker.get("images", ()))
+            return capture.committed.marker
+        rows_before = len(self.state_rows)
+        images = {handle.sha256: handle for handle in _state_handles(capture.payload)}
+        body = self.resolve(capture.payload)
+        if capture.sources:
+            trajectories = []
+            for fields, spans in capture.sources:
+                if isinstance(spans, _Loader):
+                    loader = spans
+                    with loader.guard:
+                        tail = None if loader.tail is None else list(loader.tail[1])
+                        start = None if loader.tail is None else loader.tail[0]
+                    rows = [ref.row() for ref in loader.span_refs()]
+                    # Its arrays' extents, while not yet committed here.
+                    self.state_rows.extend(ref.row() for ref in loader.array_refs())
+                    if tail is not None:
+                        rows = rows[:start] + self._span_rows(tail, None)
+                        files = np.union1d(
+                            self._committed_files(loader), self._span_files(tail)
+                        )
+                        self.state_rows.extend(_array_rows(tail))
+                    else:
+                        files = self._committed_files(loader)
+                    found = {
+                        **loader.image_handles(),
+                        **loader.image_remap,
+                        **_span_images(tail or ()),
+                    }
+                    named = set(loader.images) | set(found)
+                    images.update(found)
+                else:
+                    rows = self._span_rows(spans, None)
+                    files = self._span_files(spans)
+                    self.state_rows.extend(_array_rows(spans))
+                    self.journal_spans.append((spans, bool(fields.get("done"))))
+                    found = _span_images(spans)
+                    named = set(found)
+                    images.update(found)
+                self.state_rows.extend(rows)
+                # The journal may be the only root of the files these spans'
+                # arrays are in: an empty reference to each keeps it.
+                names = self.files.names(files)
+                self.state_rows.extend((name, 0, 0) for name in names)
+                trajectories.append(
+                    {
+                        **encode_state(fields),
+                        _SPAN_REFS: [list(row) for row in rows],
+                        _SPAN_FILES: names,
+                        _SPAN_IMAGES: sorted(named),
+                        **_handles_entry(found),
+                    }
+                )
+            body["trajectories"] = trajectories
+        (row,) = self.writer(None).write_blobs([_json(body)]).tolist()
+        (name,) = self.files.names([row[0]])
+        ref = (name, row[1], row[2])
+        self.state_rows.append(ref)
+        marker = {_UPDATE: 1, _BLOB: list(ref)}
+        digests = set(images)
+        for trajectory in body.get("trajectories", ()):
+            digests.update(trajectory.get(_SPAN_IMAGES, ()))
+        if digests:
+            marker["images"] = sorted(digests)
+        self.state_images.update(digests)
+        self.image_handles.update(
+            {d: h for d, h in images.items() if isinstance(h, ImageHandle)}
+        )
+        self.journal.append(
+            (capture.update, _CommittedUpdate(marker, self.state_rows[rows_before:]))
+        )
+        return marker
 
 
-def _spill_state(span, tokens):
-    """The in-memory arrays of ``span`` that a spill record holds."""
+class StateStore:
+    """Trainer state in ``run_dir``, storage version 8."""
 
-    def keep(value):
-        return value if isinstance(value, np.ndarray) and _spillable(value) else None
+    def __init__(self, config: Checkpointing, *, spill_arrays=None):
+        self.directory = Path(config.run_dir)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.images = ImageStore(self.directory / "images")
+        # The manifest (the run state, with the storage entry).
+        self.path = self.directory / "trainer.json"
+        self.stats = {"saves": 0, "seconds": 0.0, "new_bytes": 0, "adopted_bytes": 0}
+        if spill_arrays is None:
+            spill_arrays = config.spill_arrays is not False
+        self._spill_arrays = spill_arrays
+        self._lock = None
+        # Opening has no side effects until something writes or commits.
+        self._store = v8.Store.open(self.directory)
+        self.files = Files(self._store)
+        # id(update) -> (update, _CommittedUpdate) of committed journal updates.
+        self._journal = {}
+        self._promotions = []
+        self._promotions_lock = threading.Lock()
+        # Digest of each committed head's fields, by rollout id.
+        self._committed_fields = {}
+        # Rollout ids of the committed heads: an unchanged unloaded rollout
+        # keeps its head only while it is one.
+        self._committed_ids = set()
+        # Loaded trajectories' committed heads, by rollout id (_HeadRows).
+        self._loaded_heads = {}
+        self._flusher = None
+        self._flushing = threading.Event()
+        # The storage entry of an earlier version's manifest this store
+        # migrates on its first save (``_legacy_checkpoint``); None once
+        # checked and there is none.
+        self._migrating = None
+        self._checked_version = False
 
+    # Seconds between write-backs of what workers appended to adopted files.
+    FLUSH_INTERVAL = 30.0
+
+    def _flush_adopted(self):
+        """Write back workers' new bytes between saves (``Store.flush_adopted``),
+        so a save's sync finds them already written. Only a performance aid:
+        a failure here leaves the next commit's own sync to do the work."""
+        while not self._flushing.wait(self.FLUSH_INTERVAL):
+            try:
+                files, written = self._store.flush_adopted()
+            except Exception as error:
+                # Never fatal, and never silent: the commit still syncs.
+                self.stats["flush_error"] = repr(error)
+                continue
+            self.stats["flushed_bytes"] = self.stats.get("flushed_bytes", 0) + written
+            self.stats["flushed_files"] = self.stats.get("flushed_files", 0) + files
+
+    def __enter__(self):
+        import fcntl
+
+        self._lock = (self.directory / ".lock").open("a+")
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self._lock.close()
+            raise RuntimeError(
+                "another trainer owns this checkpoint directory"
+            ) from None
+        # References unpickled outside a rollout worker channel resolve here.
+        Files.current = self.files
+        self._flushing.clear()
+        self._flusher = threading.Thread(
+            target=self._flush_adopted, name="river-checkpoint-flush", daemon=True
+        )
+        self._flusher.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if Files.current is self.files:
+            Files.current = None
+        if self._flusher is not None:
+            self._flushing.set()
+            self._flusher.join()
+            self._flusher = None
+        self._store.close()
+        self._lock.close()
+
+    def capture(self):
+        return _Capture(self)
+
+    def _live_images(self):
+        """Images live rollouts name outside the commit: those of unloaded
+        ones (their loaders) and of loaded ones whose head a store of this
+        directory committed before, in this process. A rollout a snapshot
+        left out may be saved again."""
+        return self.files.live_images()
+
+    def _check_version(self):
+        """Find an earlier storage version's manifest (once) and refuse to
+        migrate it without the opt-in."""
+        if not self._checked_version:
+            legacy = _legacy_manifest(self.path)
+            self._migrating = None if legacy is None else legacy["__river_arrays__"]
+            self._checked_version = True
+            if legacy is not None:
+                _legacy.require_migration(
+                    self.directory, self._migrating["version"], STORAGE_VERSION
+                )
+                return legacy
+        elif self._migrating is not None:
+            _legacy.require_migration(
+                self.directory, self._migrating["version"], STORAGE_VERSION
+            )
+        return None
+
+    def save(self, state, *, images=None, spills=()):
+        """Commit ``state``: write what has no reference, then the heads and
+        the manifest."""
+        self._check_version()
+        if self._migrating is not None:
+            # Before the first commit replaces the older version's manifest.
+            _legacy.preserve(
+                self.directory, self.path, self._migrating, self.images.directory
+            )
+        started = time.monotonic()
+        # Seconds of each step of the save, to tell a slow encode from a slow
+        # commit (``commit_phases`` splits the commit itself).
+        phases = {}
+        mark = started
+
+        def step(name):
+            nonlocal mark
+            now = time.monotonic()
+            phases[name] = phases.get(name, 0.0) + now - mark
+            mark = now
+
+        encoder = _Save(self)
+        encoded = encoder.resolve(state)
+        # Images: those the state names itself and those of content this save
+        # writes are copied (verified when present) into the checkpoint's
+        # image store before the commit names them; after it, the store keeps
+        # only the images a committed head or the state names.
+        in_state = {handle.sha256: handle for handle in _state_handles(state)}
+        handles = {**encoder.image_handles, **in_state}
+        if handles:
+            _copy_images(
+                self.images,
+                list(handles.values()),
+                [images, *encoder.image_sources.values()],
+            )
+        state_bytes = _json(encoded)
+        state_refs = self.files.refs(encoder.state_rows)
+        step("encode")
+
+        def pins():
+            step("commit")
+            names = self.files.pins()
+            step("pins")
+            return names
+
+        committed = self._store.commit(
+            encoder.heads,
+            sorted(encoder.keep),
+            state_bytes,
+            state_refs,
+            # Called once the commit has taken its starting point, so a file
+            # adopted meanwhile is spared by its collection.
+            pins,
+            state_images=sorted(encoder.state_images | set(in_state)),
+        )
+        step("commit")
+        # Migrated: the manifest is version 8 now.
+        self._migrating = None
+        self.images.prune(self._store.live_images() | self._live_images())
+        step("images")
+        # Before the promotions, which update their messages.
+        with self._promotions_lock:
+            loaded = {
+                rollout: rows
+                for rollout, rows in self._loaded_heads.items()
+                if rollout in encoder._headed
+                and not isinstance(encoder._headed[rollout], dict)
+                and unloaded(encoder._headed[rollout]) is None
+            }
+            loaded.update({rows.trajectory().id: rows for rows in encoder.loaded})
+            self._loaded_heads = loaded
+        self._promote(encoder)
+        self._release_tokens(encoder, spills)
+        self._commit_lazy(encoder)
+        for head in encoder.heads:
+            self._committed_fields[head.rollout_id] = _digest(head.fields)
+            named = encoder._headed.get(head.rollout_id)
+            if head.images and named is not None and not isinstance(named, dict):
+                self.files.root_images(named, head.images)
+        self._committed_ids = {head.rollout_id for head in encoder.heads} | set(
+            encoder.keep
+        )
+        for update, entry in encoder.journal:
+            self._journal[id(update)] = (update, entry)
+        step("promote")
+        last = {
+            "seconds": time.monotonic() - started,
+            # Bytes the trainer wrote, and the workers' content it made
+            # durable (adopted, never copied).
+            "new_bytes": committed.written_bytes,
+            "adopted_bytes": committed.adopted_bytes,
+            "index_bytes": committed.index_bytes,
+            # The heads and the index: what a save writes besides content.
+            "head_bytes": committed.index_bytes,
+            "heads_written": committed.heads_written,
+            "heads_unchanged": committed.heads_unchanged,
+            # Heads kept without being named again (unchanged since committed).
+            "heads_kept": len(encoder.keep),
+            "files_deleted": len(committed.deleted),
+            # Seconds to the end of each commit phase (heads, synced, index,
+            # manifest, replaced, collected).
+            "commit_phases": {k: round(v, 3) for k, v in committed.phases.items()},
+            # Seconds of the save's steps: encode (heads, state, images
+            # copied), commit (less pins), pins, images (pruned), promote.
+            "save_phases": {k: round(v, 3) for k, v in phases.items()},
+            **encoder.stats,
+        }
+        self.stats["saves"] += 1
+        self.stats["seconds"] += last["seconds"]
+        self.stats["new_bytes"] += last["new_bytes"]
+        self.stats["adopted_bytes"] += last["adopted_bytes"]
+        self.stats["last"] = last
+
+    def _promote(self, encoder):
+        """References onto the objects this save wrote, now committed. With
+        spilling off, their arrays stay in memory as well."""
+        files = self.files
+        keep = not self._spill_arrays
+        for span, meta, locations in encoder.span_promotions:
+            values = span.__dict__
+            for path, (name, offset) in locations.items():
+                if isinstance(path, str):
+                    array = values[path]
+                    values[path] = _Spilled(
+                        files.file(name),
+                        offset,
+                        array.shape,
+                        array.dtype,
+                        array if keep else None,
+                    )
+                else:
+                    chunk = values["_chunks"][path]
+                    tokens = np.asarray(chunk["tokens"])
+                    tokens.flags.writeable = False
+                    # Token ids stay in memory too: the next turn resends them.
+                    chunk["tokens"] = _Spilled(
+                        files.file(name), offset, tokens.shape, tokens.dtype, tokens
+                    )
+            values["_meta_ref"] = BlobRef(files.file(meta[0]), meta[1], meta[2])
+        with self._promotions_lock:
+            self._promotions.extend(
+                (
+                    trajectory,
+                    index,
+                    message,
+                    BlobRef(files.file(ref[0]), ref[1], ref[2]),
+                )
+                for trajectory, index, message, ref in encoder.message_promotions
+            )
+
+    def _release_tokens(self, encoder, spills):
+        """With spilling on, written token ids stay in memory only for an
+        unfinished rollout's current run, which the next turn resends: a
+        finished rollout's, and those of runs a rewrite replaced, leave it.
+        For the rollouts this save named (its heads, the journal's sources)
+        and those it was given to spill."""
+        if not self._spill_arrays:
+            return
+        named = [
+            trajectory
+            for trajectory in (*encoder._headed.values(), *spills)
+            if not isinstance(trajectory, dict) and unloaded(trajectory) is None
+        ]
+        for spans, done in (
+            *((list(t._spans), t.done) for t in named),
+            *encoder.journal_spans,
+        ):
+            current = None if done or not spans else spans[-1].run
+            for span in spans:
+                if current is not None and span.run >= current:
+                    continue
+                for chunk in span._chunks:
+                    tokens = chunk.get("tokens")
+                    if isinstance(tokens, _Spilled):
+                        tokens.cached = None
+
+    def _commit_lazy(self, encoder):
+        """Unloaded trajectories whose additions this save committed: their
+        loaders now hold the new head, and the additions leave the tail."""
+        for capture, span_rows, message_rows, files, fields, images in encoder.lazy:
+            loader = capture.loader
+            span_start, spans, message_start, messages = capture.tail
+            with loader.guard:
+                tail = loader.tail
+                if tail is None:
+                    continue
+
+                # Its new head's rows name this store's files (it reads
+                # through this store now), and its images include the
+                # additions'.
+                def update(loader=loader, rows=(span_rows, message_rows, files)):
+                    loader.span_rows, loader.message_rows, loader.file_rows = rows
+                    # Committed: its arrays are durable here.
+                    loader.array_rows = None
+
+                self.files.move_loader(loader, update)
+                loader.fields = _digest(fields)
+                loader.images = tuple(images)
+                tail[0] = span_start + len(spans)
+                del tail[1][: len(spans)]
+                if tail[3] is capture.tail_messages:
+                    added = message_start + len(messages) - tail[2]
+                    tail[2] += added
+                    del tail[3][:added]
+                if not tail[1] and not tail[3]:
+                    loader.tail = None
+                loader.summary = dict(capture.summary)
+                loader.holders = object()
+
+    def _apply_promotions(self):
+        """Written messages become ``WrittenMessage``s, on the thread that
+        owns the trajectories (``capture``)."""
+        with self._promotions_lock:
+            promotions, self._promotions = self._promotions, []
+        for trajectory, index, message, ref in promotions:
+            messages = trajectory.__dict__.get("messages")
+            if (
+                messages is not None
+                and index is not None
+                and index < len(messages)
+                and messages[index] is message
+            ):
+                messages[index] = written = written_message(message, ref)
+                # Its committed head names the same message.
+                committed = self._loaded_heads.get(trajectory.id)
+                if (
+                    committed is not None
+                    and index < len(committed.messages)
+                    and committed.messages[index] is message
+                ):
+                    committed.messages[index] = written
+
+    def load(self, *, lazy_records=False, restore=False):
+        """The committed state, or None: trajectories come back unloaded,
+        journal updates as references (``read``).
+
+        A run directory of storage version 4 or 5 comes back fully read, as
+        plain state, and its first save migrates it (``_legacy_checkpoint``).
+        """
+        self._checked_version = False
+        legacy = self._check_version()
+        if legacy is not None:
+            return _legacy.load(self.directory, legacy)
+        restored = self._store.restore()
+        if restored is None:
+            return None
+        files = self.files
+        heads = {}
+        for index, rollout in enumerate(restored.rollout_ids):
+            heads[rollout] = index
+        self._committed_ids = set(heads)
+
+        def trajectory(rollout):
+            index = heads[rollout]
+            fields = json.loads(restored.fields[index])
+            summary = fields.pop(_SUMMARY, {})
+            span_rows = restored.spans[
+                restored.span_starts[index] : restored.span_starts[index + 1]
+            ]
+            message_rows = restored.messages[
+                restored.message_starts[index] : restored.message_starts[index + 1]
+            ]
+            file_rows = None
+            if getattr(restored, "file_starts", None) is not None:
+                file_rows = restored.files[
+                    restored.file_starts[index] : restored.file_starts[index + 1]
+                ]
+            loader = _Loader(
+                files,
+                span_rows,
+                message_rows,
+                summary,
+                file_rows,
+                restored.fields[index],
+                restored.images[
+                    restored.image_starts[index] : restored.image_starts[index + 1]
+                ],
+            )
+            self._committed_fields[rollout] = loader.fields
+            state = {**fields, "version": fields.get("version", 1), _LAZY_KEY: loader}
+            if not self._spill_arrays:
+                # Nothing stays on disk to read later: it comes back whole.
+                return _read_whole(state, files)
+            if loader.images:
+                # Its content's image handles, for a resume to re-upload and
+                # remap (``Trajectory.from_state_dict`` gives the remapped
+                # ones to the loader, which uses them as it loads).
+                state[_IMAGE_HANDLES_KEY] = list(loader.image_handles().values())
+            return state
+
+        def expand(value):
+            if isinstance(value, dict):
+                if _ROLLOUT in value and len(value) == 1:
+                    return trajectory(value[_ROLLOUT])
+                if value.get(_UPDATE) == 1 and _BLOB in value:
+                    committed = _CommittedUpdate(value, self._update_rows(value))
+                    # Without ``lazy_records``, its content, as written.
+                    return committed if lazy_records else self.read(committed)
+                if _ARRAY in value:
+                    return self._read_array(value)
+                if _SPAN_REFS in value:
+                    # A journaled trajectory saved inline (a loaded state
+                    # saved back).
+                    return self._journal_trajectory(value)
+                return {key: expand(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [expand(item) for item in value]
+            return value
+
+        return decode_state(expand(json.loads(restored.state)))
+
+    def _update_rows(self, marker):
+        """Every reference a committed journal update names: its body, and
+        what the body names (span metadata, the files of span arrays, state
+        arrays). A later save names them all again."""
+        name, offset, length = marker[_BLOB]
+        (blob,) = self.files.read_blobs(
+            [BlobRef(self.files.file(name), offset, length)]
+        )
+        rows = [(name, offset, length)]
+
+        def walk(item):
+            if isinstance(item, dict):
+                if _ARRAY in item:
+                    rows.append(tuple(item[_ARRAY]))
+                rows.extend(tuple(row) for row in item.get(_SPAN_REFS, ()))
+                rows.extend((file, 0, 0) for file in item.get(_SPAN_FILES, ()))
+                for value in item.values():
+                    walk(value)
+            elif isinstance(item, list):
+                for value in item:
+                    walk(value)
+
+        walk(json.loads(blob))
+        return rows
+
+    def _read_array(self, entry):
+        name, offset, length = entry[_ARRAY]
+        dtype, shape = np.dtype(entry["dtype"]), tuple(entry["shape"])
+        (array,) = self._store.read_arrays(
+            self.files.refs([(name, offset, length)]), [dtype], [shape]
+        )
+        return array
+
+    def read(self, value):
+        """A journal update's content, from its reference: its arrays read,
+        its trajectories unloaded (their spans load when a datum builds)."""
+        if not isinstance(value, _CommittedUpdate):
+            return value
+        name, offset, length = value.marker[_BLOB]
+        (blob,) = self.files.read_blobs(
+            [BlobRef(self.files.file(name), offset, length)]
+        )
+        body = json.loads(blob)
+
+        def expand(item):
+            if isinstance(item, dict):
+                if _ARRAY in item:
+                    return self._read_array(item)
+                if _SPAN_REFS in item:
+                    return self._journal_trajectory(item)
+                return {k: expand(v) for k, v in item.items()}
+            if isinstance(item, list):
+                return [expand(x) for x in item]
+            return item
+
+        return decode_state(expand(body))
+
+    def _journal_trajectory(self, item):
+        """A journaled trajectory's state, unloaded, over its span references."""
+        files = self.files
+        rows = files.refs(tuple(row) for row in item[_SPAN_REFS])
+        fields = {
+            k: v
+            for k, v in item.items()
+            if k not in (_SPAN_REFS, _SPAN_FILES, _SPAN_IMAGES, _IMAGE_HANDLES_KEY)
+        }
+        loader = _Loader(
+            files,
+            rows,
+            v8.refs(),
+            {"spans": len(rows), "generated": True, "done": True},
+            np.asarray(
+                sorted(files.indexes(item.get(_SPAN_FILES, []))), dtype=np.int64
+            ),
+            images=item.get(_SPAN_IMAGES, ()),
+        )
+        loader.journal = True
+        state = {**fields, "version": fields.get("version", 1), _LAZY_KEY: loader}
+        if loader.images:
+            # Its spans' image handles, for a resume to re-upload and remap
+            # with the rest of the update (``Trajectory.from_state_dict``
+            # gives the remapped ones to the loader).
+            handles = {
+                handle.sha256: handle
+                for handle in _state_handles(item.get(_IMAGE_HANDLES_KEY, ()))
+            }
+            if not set(loader.images) <= set(handles):
+                handles = {**loader.image_handles(), **handles}
+            state[_IMAGE_HANDLES_KEY] = list(handles.values())
+        return state
+
+    def release(self, value):
+        """A committed journal update's reference, else ``value``."""
+        entry = self._journal.pop(id(value), None)
+        if entry is None or entry[0] is not value:
+            return value
+        return entry[1]
+
+    def unload(self, trajectory, *, finished=True):
+        """Drop a trajectory's spans and messages from memory when every one
+        has a reference; they load again on first use. A finished one's head
+        is committed as it is; ``finished=False`` also takes one still
+        running (another process's copy, which it extends unloaded)."""
+        if (finished and not trajectory.done) or unloaded(trajectory) is not None:
+            return False
+        self._apply_promotions()
+        committed = self._loaded_heads.get(trajectory.id)
+        # Whether its committed head names all it holds: a running copy may
+        # have grown since the save captured it.
+        current = committed is not None and committed.names_all(trajectory)
+        loader = unload_written(trajectory, self.files, finished=finished)
+        if loader is None:
+            return False
+        # Its loader names its head from now on.
+        self._loaded_heads.pop(trajectory.id, None)
+        # A save keeps its committed head unless the fields change, when that
+        # head names all it holds.
+        loader.fields = (
+            self._committed_fields.get(trajectory.id) if finished or current else None
+        )
+        return True
+
+
+def _copy_images(store, handles, sources):
+    """Copy each of ``handles``' images into ``store`` from the first of
+    ``sources`` holding it (the caller's, then other checkpoints')."""
+    sources = [source for source in sources if source is not None]
+    for handle in {handle.sha256: handle for handle in handles}.values():
+        error = None
+        for source in sources:
+            try:
+                store.copy_images([handle], source)
+                break
+            except (OSError, ValueError) as failed:
+                error = failed
+        else:
+            if error is not None:
+                raise error
+            store.copy_images([handle], None)
+
+
+def _read_whole(state, files):
+    """A restored trajectory's state with its spans and messages read, as
+    plain values, instead of its loader."""
+    loader = state[_LAZY_KEY]
+    fields = {k: v for k, v in state.items() if k != _LAZY_KEY}
+    spans = [decode_span(blob, files) for blob in files.read_blobs(loader.span_refs())]
     return {
-        **{name: keep(span.__dict__[name]) for name in _SPAN_ARRAYS},
-        "chunks": [
-            {"tokens": keep(c["tokens"]) if tokens and c["type"] == "text" else None}
-            for c in span._chunks
+        **fields,
+        "spans": [span.state_dict() for span in spans],
+        "messages": [
+            json.loads(blob) for blob in files.read_blobs(loader.message_refs())
         ],
     }
 
 
-def _stored(marker):
-    if isinstance(marker, dict) and set(marker) == {"__river_ndarray_storage__"}:
-        return marker["__river_ndarray_storage__"]
-    return None
-
-
-def _spill(span, packed, holder):
-    """Point ``span``'s logprob-like arrays at their copies in a record."""
-    values = span.__dict__
-    for name in _SPAN_ARRAYS:
-        location = _stored(packed.get(name))
-        if location is not None and _spillable(values[name]):
-            values[name] = _Spilled(holder, *location)
-
-
-def _token_locations(packed):
-    """Record locations of a packed span's token ids, by chunk index.
-
-    Pending cursors keep these rather than the packed chunks, which may hold
-    encoded image bytes.
-    """
-    return tuple(
-        (index, location)
-        for index, chunk in enumerate(packed["chunks"])
-        if (location := _stored(chunk.get("tokens"))) is not None
+def unload_written(trajectory, files, *, finished=True):
+    """Drop a finished trajectory's spans and messages from memory when every
+    one is written (has a reference): it keeps only references and loads on
+    first use. Returns its loader, or None when something is unwritten.
+    ``finished=False`` takes a running one too. Call on the thread that owns
+    the trajectory."""
+    state = trajectory.__dict__
+    spans, messages = state.get("_spans"), state.get("messages")
+    if spans is None or messages is None or (finished and not trajectory.done):
+        return None
+    span_refs = [meta_ref(span) for span in spans]
+    message_refs = [message_ref(message) for message in messages]
+    if None in span_refs or None in message_refs:
+        return None
+    names = {
+        value.holder.name
+        for span in spans
+        for value in _span_values(span)
+        if isinstance(value, _Spilled) and isinstance(value.holder, File)
+    }
+    loader = _Loader(
+        files,
+        files.refs(ref.row() for ref in span_refs),
+        files.refs(ref.row() for ref in message_refs),
+        {
+            "spans": len(spans),
+            "generated": any(span.kind == "generated" for span in spans),
+            "done": bool(trajectory.done),
+            "layout": layout_summary(spans),
+        },
+        np.asarray(sorted(files.indexes(sorted(names))), dtype=np.int64),
     )
+    # Its arrays' extents: a worker's rollout reaches the trainer unloaded,
+    # and the trainer's first commit of it makes them durable.
+    loader.array_rows = files.refs(_array_rows(spans))
+    # Its images, by digest: a save that names it before any head of it is
+    # committed (a worker's rollout the trainer first saves unloaded) copies
+    # them into the checkpoint and keeps them.
+    handles = {**_span_images(spans), **_message_images(messages)}
+    loader.images = tuple(sorted(handles))
+    loader.image_remap = handles
+    with loader.guard:
+        with _LAZY_LOCK:
+            # What it loaded from, if it was restored: released with it.
+            _LOADED.pop(trajectory, None)
+            _LAZY[trajectory] = loader
+        state.pop("_spans", None)
+        state.pop("messages", None)
+    return loader
 
 
-def _spill_tokens(span, locations, holder):
-    """Point ``span``'s token ids at their copies in a record.
+def _set_array(span, path, value):
+    """Point ``span``'s array at ``path`` (a name, or a text chunk's index)
+    at ``value``: the same content, now with a reference."""
+    if isinstance(path, str):
+        span.__dict__[path] = value
+    else:
+        chunks = list(span._chunks)
+        chunks[path] = {**chunks[path], "tokens": value}
+        span.__dict__["_chunks"] = tuple(chunks)
 
-    Token ids already spilled to an older record move to the new copy too, so
-    the older record need not stay live.
+
+class Arrivals:
+    """Writes each span (its arrays and metadata) and each message as it
+    arrives, into the files of its rollout group's key, and puts the
+    references on the objects at once: nothing written here is written
+    again, by this process or any other it is sent to.
+
+    Token ids keep their arrays in memory as well (``_Spilled.cached``): the
+    next turn resends them. ``drop`` releases them once a rollout is done.
     """
-    for index, location in locations:
-        chunk = span._chunks[index]
-        if chunk["type"] == "text" and _spillable(chunk["tokens"]):
-            chunk["tokens"] = _Spilled(holder, *location)
 
+    def __init__(self, files):
+        self.files, self.store = files, files.store
+        self.lock = threading.Lock()
+        self.keys = set()
 
-def _expand(value, read, cache, lazy_records=False, restore=None):
-    """Replace record references with their content.
+    def write_new(self, spans, key=None, messages=None):
+        """Write the spans without a reference at the end of ``spans`` (the
+        sampled span and the prompt or framing before it) and the messages
+        without one."""
+        start = len(spans)
+        while start > 0 and meta_ref(spans[start - 1]) is None:
+            start -= 1
+        self.write_spans(spans[start:], key)
+        if messages is not None:
+            self.write_messages(messages, key)
 
-    With ``restore``, saved trajectories come back with their arrays left in
-    their records (see ``_Restorer``).
-    """
-    if isinstance(value, dict):
-        if _TRAJECTORY in value:
-            fields = {k: v for k, v in value.items() if k != _TRAJECTORY}
-            if restore is not None:
-                return restore(fields, value[_TRAJECTORY])
-            return _trajectory_state(fields, value[_TRAJECTORY], read, cache)
-        if _UPDATE in value:
-            trajectories = [
-                _CommittedTrajectory(
-                    {k: v for k, v in t.items() if k != _JOURNAL_TRAJECTORY},
-                    tuple(tuple(ref) for ref in t[_JOURNAL_TRAJECTORY]),
-                )
-                for t in value["trajectories"]
+    def write_spans(self, spans, key=None):
+        spans = [span for span in spans if meta_ref(span) is None]
+        if not spans:
+            return
+        files = self.files
+        with self.lock:
+            writer = self.store.writer(key)
+            self.keys.add(key)
+            pending = [
+                (span, path, value)
+                for span in spans
+                for path, value in unwritten_arrays(span)
             ]
-            recipes = _CommittedRecord(tuple(value["recipes"][_RECORD][0]))
-            update = _CommittedUpdate(value["optimizer"], recipes, trajectories)
-            if lazy_records:
-                return update
-            return {
-                "optimizer": update.optimizer,
-                **_read_record(recipes.ref, read, cache),
-                "trajectories": [
-                    _trajectory_state(t.fields, t.records, read, cache, messages=False)
-                    for t in trajectories
-                ],
-            }
-        if _RECORD in value:
-            if lazy_records:
-                # Writers use references as keys; JSON returns them as lists.
-                return _CommittedRecord(tuple(value[_RECORD][0]))
-            return _read_record(value[_RECORD][0], read, cache)
-        return {
-            key: _expand(item, read, cache, lazy_records, restore)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_expand(item, read, cache, lazy_records, restore) for item in value]
-    return value
+            written = {}
+            arrays = {}
+            if pending:
+                rows = writer.write_arrays([value for _, _, value in pending]).tolist()
+                names = files.names([row[0] for row in rows])
+                for (_, path, value), row, name in zip(
+                    pending, rows, names, strict=True
+                ):
+                    written[id(value)] = (name, row[1])
+                    # The File first, under the lock: it pins the file before
+                    # any collection can see it unreferenced.
+                    arrays[id(value)] = (files.file(name), row[1])
+            rows = writer.write_blobs([encode_span(s, written) for s in spans]).tolist()
+            names = files.names([row[0] for row in rows])
+            metas = [
+                BlobRef(files.file(name), row[1], row[2])
+                for row, name in zip(rows, names, strict=True)
+            ]
+        for span, path, value in pending:
+            file, offset = arrays[id(value)]
+            cached = None
+            if not isinstance(path, str):
+                # Token ids stay in memory for the next turn, read-only.
+                cached = np.asarray(value)
+                cached.flags.writeable = False
+            _set_array(
+                span, path, _Spilled(file, offset, value.shape, value.dtype, cached)
+            )
+        for span, meta in zip(spans, metas, strict=True):
+            span.__dict__["_meta_ref"] = meta
 
+    def write_messages(self, messages, key=None):
+        """Write the messages without a reference and replace each with its
+        ``WrittenMessage``. Call on the thread that owns ``messages``."""
+        missing = [
+            (index, message)
+            for index, message in enumerate(messages)
+            if message_ref(message) is None
+        ]
+        if not missing:
+            return
+        with self.lock:
+            rows = (
+                self.store.writer(key)
+                .write_blobs([encode_message(m) for _, m in missing])
+                .tolist()
+            )
+            names = self.files.names([row[0] for row in rows])
+            refs = [
+                BlobRef(self.files.file(name), row[1], row[2])
+                for row, name in zip(rows, names, strict=True)
+            ]
+            self.keys.add(key)
+        for (index, message), ref in zip(missing, refs, strict=True):
+            if messages[index] is message:
+                messages[index] = written_message(message, ref)
 
-class _Restored:
-    """The records a restored trajectory's state came from.
+    def unload(self, trajectory, key=None):
+        """A finished rollout keeps only references: its remaining messages
+        are written, and its spans and messages leave memory."""
+        if unloaded(trajectory) is not None or not trajectory.done:
+            return False
+        self.write_spans(list(trajectory._spans), key)
+        self.write_messages(trajectory.messages, key)
+        return unload_written(trajectory, self.files) is not None
 
-    Holders keep the records live, and compaction repoints them, for as long
-    as the trajectory exists; the trajectory's next save adopts them instead
-    of writing its restored history again.
-    """
-
-    __slots__ = ("holders", "span_count", "message_count", "unspilled")
-
-    def __init__(self, holders, span_count, message_count, unspilled=()):
-        self.holders, self.span_count = holders, span_count
-        self.message_count = message_count
-        # Token ids read into memory because the next turn resends them:
-        # (span index, holder, token locations), released once they are not.
-        self.unspilled = unspilled
-
-    def __deepcopy__(self, memo):
-        # Bookkeeping of shared records, not state: copies share it.
-        return self
-
-    def owned_by(self, store):
-        return bool(self.holders) and self.holders[0].files is store._spill
-
-    def unspilled_spans(self, spans):
-        return tuple(
-            (spans[index], holder, locations)
-            for index, holder, locations in self.unspilled
-        )
-
-    def records(self):
-        return tuple(holder.ref for holder in self.holders)
-
-
-_STORED_DTYPES = {"<i8", "<i4", "|u1", "<f8", "<f4", "|b1"}
-
-
-class _Restorer:
-    """Rebuild saved trajectory states from their records' text alone.
-
-    Span arrays stay in their records as ``_Spilled`` references, as after a
-    save, except small ones and the current run's token ids of an unfinished
-    trajectory, which every turn resends. With spilling off, every array is
-    read. Resume then reads the run directory's text, not its arrays, and the
-    first save writes only what changed since.
-    """
-
-    def __init__(self, store, read):
-        self.store, self.read = store, read
-        self.holders = {}
-
-    def holder(self, ref):
-        ref = tuple(ref)
-        holder = self.holders.get(ref)
-        if holder is None:
-            holder = self.holders[ref] = _Holder(self.store._spill, ref)
-            self.store._spill.holders.add(holder)
-        return holder
-
-    def __call__(self, fields, records):
-        spans, history, holders, wanted = [], [], [], {}
-        for ref in records:
-            name, offset, array_bytes, text_bytes = ref[:4]
-            text = self.read(name, offset + array_bytes, text_bytes)
-            content = decode_state(json.loads(text))
-            holder = self.holder(ref)
-            holders.append(holder)
-            spans.extend((holder, array_bytes, span) for span in content["spans"])
-            # Other packed values (long numeric lists in messages, say) are
-            # read as before; markers are relative to their own record.
-            for container, key, list_packed, location in _packed_places(
-                content["messages"]
-            ):
-                value = _spilled_location(holder, location, array_bytes)
-                wanted.setdefault(holder, []).append(
-                    (container, key, value, list_packed)
-                )
-            history = [*history[: content["messages_start"]], *content["messages"]]
-        done = bool(fields.get("done"))
-        run = max((span["run"] for _, _, span in spans), default=0)
-        spill = self.store._spill_arrays
-        unspilled = []
-        for index, (holder, limit, span) in enumerate(spans):
-            resent = []
-            for container, key, list_packed, location in _packed_places(span):
-                value = _spilled_location(holder, location, limit)
-                tokens = key == "tokens" and container is not span
-                lazy = (
-                    spill
-                    and not list_packed
-                    and (key in _SPAN_ARRAYS or tokens)
-                    and value.nbytes >= _SPILL_BYTES
-                )
-                if lazy and tokens and span["run"] == run and not done:
-                    # Every turn resends the current run: keep it in memory
-                    # and let a later save release it.
-                    position = next(
-                        i
-                        for i, chunk in enumerate(span["chunks"])
-                        if chunk is container
-                    )
-                    resent.append((position, location))
-                    lazy = False
-                if lazy:
-                    container[key] = value
-                else:
-                    wanted.setdefault(holder, []).append(
-                        (container, key, value, list_packed)
-                    )
-            if resent:
-                unspilled.append((index, holder, tuple(resent)))
-        for holder, items in wanted.items():
-            arrays = holder.read([value for _, _, value, _ in items])
-            for (container, key, _, list_packed), array in zip(
-                items, arrays, strict=True
-            ):
-                container[key] = array.tolist() if list_packed else array
-        return {
-            "version": 1,
-            **fields,
-            "spans": [span for _, _, span in spans],
-            "messages": history,
-            _RESTORED_KEY: _Restored(
-                tuple(holders), len(spans), len(history), tuple(unspilled)
-            ),
-        }
-
-
-def _packed_places(value):
-    """Yield (container, key, list-packed, location) for each packed value."""
-    items = (
-        value.items()
-        if isinstance(value, dict)
-        else enumerate(value)
-        if isinstance(value, list)
-        else ()
-    )
-    for key, item in list(items):
-        if isinstance(item, dict) and len(item) == 1:
-            marker = next(iter(item))
-            if marker in ("__river_array__", "__river_ndarray_storage__"):
-                yield value, key, marker == "__river_array__", item[marker]
+    def drop(self, trajectories):
+        """Release in-memory copies of written token ids: the trajectories
+        are done, so no turn resends them."""
+        for trajectory in trajectories:
+            if unloaded(trajectory) is not None:
                 continue
-        if isinstance(item, (dict, list)):
-            yield from _packed_places(item)
+            for span in list(trajectory._spans):
+                for chunk in span._chunks:
+                    tokens = chunk.get("tokens")
+                    if isinstance(tokens, _Spilled):
+                        tokens.cached = None
+
+    def close_key(self, key):
+        with self.lock:
+            if key in self.keys:
+                self.keys.discard(key)
+                self.store.close_key(key)
+
+    def retain(self, groups):
+        """Close the files of keys no group in ``groups`` writes to."""
+        for key in [k for k in self.keys if k not in groups]:
+            self.close_key(key)
 
 
-def _restored_entries():
-    with _RESTORED_LOCK:
-        return list(_RESTORED.values())
+class _UnlinkedFile:
+    """Another process's file that could not be adopted here (no directory
+    is bound): arrays referencing it are read at once, while the sender's
+    pin keeps it in place."""
+
+    __slots__ = ("path",)
+
+    def __init__(self, path):
+        self.path = path
 
 
-def _spilled_location(holder, location, limit):
-    offset, shape, dtype = location
-    dimensions = shape if isinstance(shape, list) else [shape]
-    if (
-        len(dimensions) not in {1, 2}
-        or any(type(size) is not int or size < 0 for size in dimensions)
-        or dtype not in _STORED_DTYPES
-        or type(offset) is not int
-        or offset < 0
-        or offset + math.prod(dimensions) * np.dtype(dtype).itemsize > limit
-    ):
-        raise ValueError("invalid checkpoint array bounds or dtype")
-    return _Spilled(holder, offset, dimensions, dtype)
+def reduce_file(file, lent):
+    """Pickle a ``File`` for another process: its directory and name. The
+    sender keeps the ``File`` (``lent``), so its file stays until the
+    receiver has adopted it."""
+    lent.append(file)
+    return (_adopt_file, (str(file.files.directory), file.name))
 
 
-def _trajectory_state(fields, records, read, cache, *, messages=True):
-    """A ``Trajectory.state_dict`` from its fields and records, in order."""
-    spans, history = [], []
-    for ref in records:
-        content = _read_record(ref, read, cache)
-        spans.extend(content["spans"])
-        if messages:
-            history = [*history[: content["messages_start"]], *content["messages"]]
-    return {"version": 1, **fields, "spans": spans, "messages": history}
+def _adopt_file(directory, name):
+    """Unpickle a ``File`` with no receiving directory."""
+    return _UnlinkedFile(str(Path(directory) / v8.segment_file(name)))
 
 
-def _read_record(ref, read, cache):
-    key = tuple(ref[:4])
-    if key not in cache:
-        name, offset, array_bytes, text_bytes = key
-        payload = read(name, offset, array_bytes + text_bytes)
-        cache[key] = _unpack_arrays(
-            decode_state(json.loads(payload[array_bytes:])), payload[:array_bytes]
-        )
-    return cache[key]
+def reduce_spilled(value):
+    return (_adopt_spilled, (value.holder, value.offset, value.shape, value.dtype.str))
 
 
-def _read_all_spilled(value):
-    """Read every spilled array in ``value``, one coalesced read per record."""
-    wanted = {}
+def _adopt_spilled(holder, offset, shape, dtype):
+    if not isinstance(holder, _UnlinkedFile):
+        return _Spilled(holder, offset, shape, dtype)
+    import os
 
-    def collect(item):
-        if isinstance(item, _Spilled):
-            wanted.setdefault(item.holder, []).append(item)
-        elif isinstance(item, dict):
-            for child in item.values():
-                collect(child)
-        elif isinstance(item, (list, tuple)):
-            for child in item:
-                collect(child)
-
-    collect(value)
-    arrays = {}
-    for holder, values in wanted.items():
-        arrays.update(zip(map(id, values), holder.read(values), strict=True))
-    return arrays
-
-
-def _pack_arrays(value, stream, spilled=None):
-    if isinstance(value, TrainingBatch):
-        # Journal batches are built and written one datum at a time, so a
-        # save never holds an update's datums at once.
-        return [_pack_arrays(encode_state(datum), stream) for datum in value]
-    if isinstance(value, _Spilled):
-        # A rewritten span copies its spilled bytes into the new segment.
-        value = spilled[id(value)] if spilled else value.read()
-    if isinstance(value, np.ndarray):
-        # Preserve array dtype and representation through recovery.
-        if value.ndim not in (1, 2) or value.dtype.str not in {
-            "<i8",
-            "<i4",
-            "|u1",
-            "<f8",
-            "<f4",
-            "|b1",
-        }:
-            raise ValueError("unsupported checkpoint array shape or dtype")
-        array = np.ascontiguousarray(value)
-        offset = stream.tell()
-        if array.size:
-            stream.write(memoryview(array).cast("B"))
-        return {
-            "__river_ndarray_storage__": [offset, list(array.shape), array.dtype.str]
-        }
-    if isinstance(value, dict):
-        if "__river_array__" in value or "__river_ndarray_storage__" in value:
-            raise ValueError("checkpoint state contains reserved array metadata")
-        return {key: _pack_arrays(item, stream, spilled) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        shape = len(value)
-        count, items = len(value), value
-        if (
-            value
-            and isinstance(value[0], (list, tuple))
-            and value[0]
-            and all(
-                isinstance(row, (list, tuple)) and len(row) == len(value[0])
-                for row in value
-            )
-        ):
-            shape = [len(value), len(value[0])]
-            count = math.prod(shape)
-            items = chain.from_iterable(value)
-        if count >= 64:
-            kind = type(value[0][0] if isinstance(shape, list) else value[0])
-            dtype = {int: "<i8", float: "<f8", bool: "|b1"}.get(kind)
-            if dtype and all(type(item) is kind for item in items):
-                try:
-                    array = np.asarray(value, dtype=dtype)
-                except OverflowError:
-                    # Python integers outside int64 remain lossless JSON numbers.
-                    return list(value)
-                if kind is int:
-                    lower, upper = array.min(), array.max()
-                    if lower >= 0 and upper <= 255:
-                        dtype = "|u1"
-                    elif lower >= -(2**31) and upper < 2**31:
-                        dtype = "<i4"
-                    array = array.astype(dtype, copy=False)
-                if kind is float and not np.isfinite(array).all():
-                    raise ValueError("checkpoint arrays must contain finite values")
-                offset = stream.tell()
-                stream.write(array.tobytes())
-                return {"__river_array__": [offset, shape, dtype]}
-        return [_pack_arrays(item, stream, spilled) for item in value]
-    return value
-
-
-# Bytes a version 2 load reads at once; arrays are stored in load order.
-_ARRAY_WINDOW = 16 << 20
-
-
-class _ArrayWindow:
-    """A file read with pread through one bounded window, as a payload.
-
-    Read errors raise exceptions, unlike faults in a memory map. Arrays
-    viewed from the window must be copied before the next ``view``.
-    """
-
-    def __init__(self, descriptor, size):
-        self.descriptor, self.size = descriptor, size
-        self.start, self.data = 0, b""
-
-    def __len__(self):
-        return self.size
-
-    def view(self, offset, dtype, count):
-        length = count * np.dtype(dtype).itemsize
-        if not (
-            self.start <= offset and offset + length <= self.start + len(self.data)
-        ):
-            self.data = b""  # release the old window before reading the next
-            self.start = offset
-            self.data = b"".join(
-                _read_chunks(
-                    self.descriptor,
-                    min(max(length, _ARRAY_WINDOW), self.size - offset),
-                    offset,
-                )
-            )
-        return np.frombuffer(
-            self.data, dtype=dtype, count=count, offset=offset - self.start
-        )
-
-
-def _unpack_arrays(value, payload, arrays=None):
-    """Restore packed arrays; ``arrays`` converts list-packed ones instead of tolist."""
-    if isinstance(value, dict):
-        if set(value) in ({"__river_array__"}, {"__river_ndarray_storage__"}):
-            marker = next(iter(value))
-            offset, shape, dtype = value[marker]
-            dimensions = shape if isinstance(shape, list) else [shape]
-            if len(dimensions) not in {1, 2} or any(
-                type(size) is not int or size < 0 for size in dimensions
-            ):
-                raise ValueError("invalid checkpoint array shape")
-            count = math.prod(dimensions)
-            if (
-                dtype not in {"<i8", "<i4", "|u1", "<f8", "<f4", "|b1"}
-                or type(offset) is not int
-                or offset < 0
-                or offset + count * np.dtype(dtype).itemsize > len(payload)
-            ):
-                raise ValueError("invalid checkpoint array bounds or dtype")
-            array = (
-                payload.view(offset, dtype, count)
-                if isinstance(payload, _ArrayWindow)
-                else np.frombuffer(payload, dtype=dtype, count=count, offset=offset)
-            ).reshape(dimensions)
-            # Every branch copies: a leaf must not pin the payload or window.
-            if marker == "__river_ndarray_storage__":
-                array = array.copy()
-                array.flags.writeable = False
-                return array
-            return array.tolist() if arrays is None else arrays(array)
-        return {
-            key: _unpack_arrays(item, payload, arrays) for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_unpack_arrays(item, payload, arrays) for item in value]
-    return value
-
-
-def _owned(view):
-    # Span normalizes dtypes and keeps read-only arrays of its own dtype.
-    array = view.copy()
+    dtype = np.dtype(dtype)
+    count = int(np.prod(shape)) if shape else 1
+    descriptor = os.open(holder.path, os.O_RDONLY)
+    try:
+        data = os.pread(descriptor, count * dtype.itemsize, offset)
+    finally:
+        os.close(descriptor)
+    array = np.frombuffer(data, dtype=dtype, count=count).reshape(shape)
     array.flags.writeable = False
     return array
 
 
-def _wire(view):
-    # Version 2 journals held Python lists, which the client sent as int64
-    # and float32 arrays; keep those wire dtypes.
-    return view.astype(np.float32 if view.dtype.kind == "f" else np.int64)
+class Adopter:
+    """Adopts the files another process sends references to into ``files``'
+    directory, under their own names, once each (``_Unpickler``)."""
+
+    def __init__(self, files):
+        self.files = files
+        self.adopted = set()
+        self.lock = threading.Lock()
+
+    def __call__(self, directory, name):
+        files = self.files
+        path = Path(directory) / v8.segment_file(name)
+        with self.lock:
+            if name not in self.adopted and path.parent != files.directory:
+                # Only a link hands the file over: received references stay
+                # readable after the sender acknowledges and removes its
+                # directory. A copy would be filled only as bytes are read,
+                # possibly after that, so a file that cannot be linked here
+                # (another file system, or a bind mount) is refused while the
+                # message is received, before it is acknowledged.
+                try:
+                    files.store.adopt_linked(path)
+                except ValueError as error:
+                    raise RuntimeError(
+                        f"cannot receive rollout worker file {path}: {error}. "
+                        "Keep the workers' directory on the same file system "
+                        f"(and mount) as {files.directory}"
+                    ) from error
+                self.adopted.add(name)
+            return files.file(name)
 
 
-def _unpack_v2(state, payload):
-    """Restore version 2 state without listing token and logprob arrays.
+class ScratchStore:
+    """A process's own storage version 8 directory under ``root``: a rollout
+    worker's arrivals, or a trainer's scratch spill. Removed when closed;
+    orphans of exited processes are removed on the next open."""
 
-    Version 2 stored trajectory spans and journal datums as Python lists in
-    memory. They return as arrays; other packed lists, which may belong to
-    user rows or environment state, return as lists.
-    """
+    def __init__(self, root, *, durable=False):
+        import atexit
+        import fcntl
+        import os
+        import uuid
 
-    def trajectory(value):
-        if not isinstance(value, dict):
-            return _unpack_arrays(value, payload)
-        return {
-            key: _unpack_arrays(item, payload, _owned if key == "spans" else None)
-            for key, item in value.items()
-        }
+        from .spill import _remove_orphans
 
-    def result(value):
-        if not isinstance(value, dict) or not isinstance(
-            value.get("trajectories"), list
-        ):
-            return _unpack_arrays(value, payload)
-        return {
-            key: [trajectory(t) for t in item]
-            if key == "trajectories"
-            else _unpack_arrays(item, payload)
-            for key, item in value.items()
-        }
+        root = Path(root)
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / ".river-spill.lock").open("a+") as root_lock:
+            fcntl.flock(root_lock, fcntl.LOCK_EX)
+            _remove_orphans(root)
+            self.directory = root / f"river-spill-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+            self.directory.mkdir()
+            self._lock = (self.directory / ".lock").open("a+")
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.files = Files(v8.Store.open(self.directory, durable=durable))
+        self.arrivals = Arrivals(self.files)
+        self._owner = os.getpid()
+        self._closed = False
+        atexit.register(self.close)
 
-    def group(value):
-        if not isinstance(value, dict) or not isinstance(value.get("members"), list):
-            return _unpack_arrays(value, payload)
-        return {
-            key: [
-                {
-                    k: trajectory(v) if k == "traj" else _unpack_arrays(v, payload)
-                    for k, v in member.items()
-                }
-                if isinstance(member, dict)
-                else _unpack_arrays(member, payload)
-                for member in item
-            ]
-            if key == "members"
-            else _unpack_arrays(item, payload)
-            for key, item in value.items()
-        }
+    def spill(self, trajectories):
+        """Write what finished trajectories still hold only in memory and
+        drop their token ids from memory: no turn resends them."""
+        for trajectory in trajectories:
+            if unloaded(trajectory) is None:
+                self.arrivals.write_spans(list(trajectory._spans))
+        self.arrivals.drop(trajectories)
+        self.collect()
 
-    def update(value):
-        if not isinstance(value, dict):
-            return _unpack_arrays(value, payload)
-        return {
-            key: _unpack_arrays(
-                item, payload, _wire if key in ("data", "chunks") else None
-            )
-            for key, item in value.items()
-        }
+    def collect(self):
+        """Delete files nothing in this process references any more."""
+        if not self._closed:
+            # Called after the collection takes its tick: a file adopted
+            # meanwhile, on any thread, is spared.
+            self.files.store.collect(self.files.pins)
 
-    def engine(value):
-        if not isinstance(value, dict):
-            return _unpack_arrays(value, payload)
-        return {
-            key: [group(g) for g in item]
-            if key == "groups" and isinstance(item, list)
-            else [result(r) for r in item]
-            if key == "outbox" and isinstance(item, list)
-            else _unpack_arrays(item, payload)
-            for key, item in value.items()
-        }
+    def close(self):
+        import os
+        import shutil
 
-    if not isinstance(state, dict):
-        return _unpack_arrays(state, payload)
-    restore = {
-        "journal": lambda item: [update(u) for u in item],
-        "pending": lambda item: [result(r) for r in item],
-        "engine": engine,
-    }
-    return {
-        key: restore[key](item)
-        if key in restore and isinstance(item, (list, dict))
-        else _unpack_arrays(item, payload)
-        for key, item in state.items()
-    }
+        if self._closed or os.getpid() != self._owner:
+            return
+        self._closed = True
+        with contextlib.suppress(Exception):
+            self.files.store.close()
+        shutil.rmtree(self.directory, ignore_errors=True)
+        self._lock.close()
 
 
-_NON_ASCII = re.compile(r"[^\x00-\x7f]+")
-# Read a manifest in pieces this large.
-_JSON_CHUNK = 16 << 20
+@dataclasses.dataclass
+class ArrivalTarget:
+    """Where a trainer's rollouts write as they arrive: ``files`` (the run
+    directory, or a scratch spill); rollout workers write under
+    ``worker_root``, each in a directory of its own, and the trainer adopts
+    what they send."""
 
+    files: Files
+    durable: bool
+    worker_root: Path | None = None
+    _arrivals: Arrivals | None = None
 
-def _read_json(path):
-    """Parse a JSON file without one document-wide string of its widest character.
-
-    A str stores every character at the width of its widest one, so a single
-    emoji makes a decoded multi-GiB manifest four bytes per character.
-    Escaping non-ASCII characters, which JSON allows only inside strings,
-    keeps the document one byte per character; json still builds each string
-    value at its own width.
-    """
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    parts = []
-
-    def ascii_text(text):
-        if text.isascii():
-            return text
-        return _NON_ASCII.sub(
-            lambda match: json.encoder.encode_basestring_ascii(match.group())[1:-1],
-            text,
-        )
-
-    with path.open("rb") as stream:
-        remaining = os.fstat(stream.fileno()).st_size
-        # read(n) allocates n bytes up front; never ask for more than remains.
-        while remaining and (chunk := stream.read(min(_JSON_CHUNK, remaining))):
-            remaining -= len(chunk)
-            parts.append(ascii_text(decoder.decode(chunk)))
-    parts.append(ascii_text(decoder.decode(b"", final=True)))
-    text = "".join(parts)
-    del parts
-    return json.loads(text)
+    def writer(self):
+        if self._arrivals is None:
+            self._arrivals = Arrivals(self.files)
+        return self._arrivals

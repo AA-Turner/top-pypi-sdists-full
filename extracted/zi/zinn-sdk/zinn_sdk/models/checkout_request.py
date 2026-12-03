@@ -22,6 +22,10 @@ T = TypeVar("T", bound="CheckoutRequest")
 class CheckoutRequest:
     """
     Attributes:
+        prompt_source (str | Unset): P1-126. The in-app offer that led here, as `offer:<offer key>@<placement>` (written
+            by the dashboard when a customer clicks an offer). Optional; blank means none. Kept on the order it produces,
+            once: a retried request that returns the same order never re-attributes it. Any other shape is a `422`. Example:
+            offer:agency@offer_panel.
         registrant (None | Registrant | Unset): The owner of any domain this basket registers or transfers. Optional
             when the organization already has a complete default registrant (`getDefaultRegistrant`); when sent, it
             **becomes** that default, in the same transaction as the placement. Without either, a basket holding a
@@ -99,11 +103,12 @@ class CheckoutRequest:
             the customer never saw. The refusal happens **before the order row is created**, so nothing is placed, nothing
             is charged and there is nothing to reconcile: the client reloads the basket and shows the new figure.
             The refusal is `422` with `details[0].field = expected_total_minor` and `details[0].code = TOTAL_CHANGED` (key
-            `refusal.commerce.totalChanged`). A hosting/SEO coupon in the basket that stopped applying (docs/1311: a cap
-            reached, an expiry, a deactivation) is refused whether or not this field is sent — `details[0].field =
-            promo_code` — so the order is never placed at the full price silently. Example: 5999.
+            `refusal.commerce.totalChanged`). A hosting/SEO coupon in the basket that stopped applying (: a cap reached, an
+            expiry, a deactivation) is refused whether or not this field is sent — `details[0].field = promo_code` — so the
+            order is never placed at the full price silently. Example: 5999.
     """
 
+    prompt_source: str | Unset = UNSET
     registrant: None | Registrant | Unset = UNSET
     registry_data: CheckoutRequestRegistryData | Unset = UNSET
     billing_country: None | str | Unset = UNSET
@@ -120,6 +125,8 @@ class CheckoutRequest:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.registrant import Registrant  # noqa: PLC0415
+
+        prompt_source = self.prompt_source
 
         registrant: dict[str, Any] | None | Unset
         if isinstance(self.registrant, Unset):
@@ -182,6 +189,8 @@ class CheckoutRequest:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if prompt_source is not UNSET:
+            field_dict["prompt_source"] = prompt_source
         if registrant is not UNSET:
             field_dict["registrant"] = registrant
         if registry_data is not UNSET:
@@ -216,6 +225,7 @@ class CheckoutRequest:
         from ..models.registrant import Registrant  # noqa: PLC0415
 
         d = dict(src_dict)
+        prompt_source = d.pop("prompt_source", UNSET)
 
         def _parse_registrant(data: object) -> None | Registrant | Unset:
             if data is None:
@@ -318,6 +328,7 @@ class CheckoutRequest:
         expected_total_minor = _parse_expected_total_minor(d.pop("expected_total_minor", UNSET))
 
         checkout_request = cls(
+            prompt_source=prompt_source,
             registrant=registrant,
             registry_data=registry_data,
             billing_country=billing_country,

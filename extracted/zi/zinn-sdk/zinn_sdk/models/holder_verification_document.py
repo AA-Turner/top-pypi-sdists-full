@@ -18,8 +18,7 @@ T = TypeVar("T", bound="HolderVerificationDocument")
 class HolderVerificationDocument:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (HolderDocumentKind): `identity` — ID card or passport; `proof_of_address` — a recent utility bill, bank
             statement or registration certificate; `company_register_extract` — an extract from the company register.
         filename (str):

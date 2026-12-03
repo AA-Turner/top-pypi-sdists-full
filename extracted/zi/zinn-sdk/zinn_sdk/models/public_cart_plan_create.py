@@ -32,9 +32,9 @@ class PublicCartPlanCreate:
             order completes with no payment step (owner ruling 2026-08-09 — a trial takes no card and starts immediately).
             Default: False.
         trial_campaign (str | Unset): The campaign a trial is started from (owner, 2026-10-21 — the "Move from Zeabur"
-            page's 30-day trial, docs/1006). Sent only by that campaign's landing page. A campaign-only trial template is
-            invisible to every public surface and is granted only when this names it and it is offered on the plan; any
-            other value is ignored (the plan's public trial, if any, still applies). Meaningless without `trial`.
+            page's 30-day trial). Sent only by that campaign's landing page. A campaign-only trial template is invisible to
+            every public surface and is granted only when this names it and it is offered on the plan; any other value is
+            ignored (the plan's public trial, if any, still applies). Meaningless without `trial`.
         trial_app (PublicCartPlanCreateTrialApp | Unset): The application a trial is started for (owner, 2026-11-02 — an
             application card's "Start a free trial" starts the matching hosting trial with that application). One of the
             app-trial picker's values (`APP_TRIAL_CHOICES`); honoured only on a `trial` line whose plan is that

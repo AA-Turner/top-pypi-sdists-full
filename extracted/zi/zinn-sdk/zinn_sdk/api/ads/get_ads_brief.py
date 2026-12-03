@@ -91,8 +91,8 @@ def sync_detailed(
     the monthly budget, the optional target and the test share, and per network its current and proposed
     monthly ceiling and `why` (`bestReturn`, `offTarget`, `testShare`, `held`, `unreadable`,
     `otherCurrency`, `noReturn`), plus the versions saved in the last 30 days. The split is the cross-
-    network budget's proposal (docs/1006 §113, §67), measured daily by a Temporal workflow and applied
-    with `applyAdsCrossBudget`.
+    network budget's proposal, measured daily by a Temporal workflow and applied with
+    `applyAdsCrossBudget`.
 
     Args:
         org_id (UUID | Unset):
@@ -127,8 +127,8 @@ def sync(
     the monthly budget, the optional target and the test share, and per network its current and proposed
     monthly ceiling and `why` (`bestReturn`, `offTarget`, `testShare`, `held`, `unreadable`,
     `otherCurrency`, `noReturn`), plus the versions saved in the last 30 days. The split is the cross-
-    network budget's proposal (docs/1006 §113, §67), measured daily by a Temporal workflow and applied
-    with `applyAdsCrossBudget`.
+    network budget's proposal, measured daily by a Temporal workflow and applied with
+    `applyAdsCrossBudget`.
 
     Args:
         org_id (UUID | Unset):
@@ -158,8 +158,8 @@ async def asyncio_detailed(
     the monthly budget, the optional target and the test share, and per network its current and proposed
     monthly ceiling and `why` (`bestReturn`, `offTarget`, `testShare`, `held`, `unreadable`,
     `otherCurrency`, `noReturn`), plus the versions saved in the last 30 days. The split is the cross-
-    network budget's proposal (docs/1006 §113, §67), measured daily by a Temporal workflow and applied
-    with `applyAdsCrossBudget`.
+    network budget's proposal, measured daily by a Temporal workflow and applied with
+    `applyAdsCrossBudget`.
 
     Args:
         org_id (UUID | Unset):
@@ -192,8 +192,8 @@ async def asyncio(
     the monthly budget, the optional target and the test share, and per network its current and proposed
     monthly ceiling and `why` (`bestReturn`, `offTarget`, `testShare`, `held`, `unreadable`,
     `otherCurrency`, `noReturn`), plus the versions saved in the last 30 days. The split is the cross-
-    network budget's proposal (docs/1006 §113, §67), measured daily by a Temporal workflow and applied
-    with `applyAdsCrossBudget`.
+    network budget's proposal, measured daily by a Temporal workflow and applied with
+    `applyAdsCrossBudget`.
 
     Args:
         org_id (UUID | Unset):

@@ -117,7 +117,7 @@ def sync_detailed(
     that line exists to prevent. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwapRequest): Where to move this site's CDN.
 
@@ -175,7 +175,7 @@ def sync(
     that line exists to prevent. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwapRequest): Where to move this site's CDN.
 
@@ -228,7 +228,7 @@ async def asyncio_detailed(
     that line exists to prevent. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwapRequest): Where to move this site's CDN.
 
@@ -284,7 +284,7 @@ async def asyncio(
     that line exists to prevent. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwapRequest): Where to move this site's CDN.
 

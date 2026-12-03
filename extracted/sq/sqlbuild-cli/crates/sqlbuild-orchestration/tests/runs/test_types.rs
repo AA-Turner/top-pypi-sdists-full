@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::credentials::models::BuiltinRole;
-use crate::runs::models::{NodeOutcome, RerunRequest, RunOrigin, RunOutcome, RunStatus};
+use crate::runs::models::{
+    GroupRootFailure, NodeOutcome, RerunRequest, RunOrigin, RunOutcome, RunStatus,
+};
 
 pub(crate) use crate::store::tests::fault_types::TransactionFault;
 use crate::store::tests::store_test_types::Backend;
@@ -332,6 +334,23 @@ impl crate::runs::types::PreparedPublication for ExactKeyPublication {
                     plan.settings.insert("vars".into(), vars);
                     continue;
                 }
+                "--from" => {
+                    let origin = tokens.next().ok_or("--from needs a target")?;
+                    plan.settings
+                        .insert("from_target".into(), serde_json::json!(origin));
+                    continue;
+                }
+                "--retention-days" | "--direct-state-history-versions" => {
+                    let count: i64 = tokens
+                        .next()
+                        .and_then(|text| text.parse().ok())
+                        .ok_or("a janitor count needs a whole number")?;
+                    plan.settings.insert(
+                        token.trim_start_matches("--").replace('-', "_"),
+                        serde_json::json!(count),
+                    );
+                    continue;
+                }
                 "--warehouse" => {
                     let name = tokens.next().ok_or("--warehouse needs a name")?;
                     plan.settings
@@ -514,6 +533,10 @@ pub(crate) struct RetryChainTestCase {
 pub(crate) struct RunLogRetentionTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
+    /// Missing counts of the Recall delivery reports the target sends before pruning; any report keeps runs by age alone.
+    pub(crate) delivery_reports: &'static [u64],
+    /// Where in the fixture this case's expectations are, as a JSON pointer.
+    pub(crate) expectations: &'static str,
     pub(crate) expected_artifacts: i64,
     pub(crate) expected_runs: i64,
 }
@@ -701,6 +724,25 @@ pub(crate) struct NodeResultsTestCase {
     pub(crate) expected_not_run: i64,
 }
 
+/// A clone or janitor run reporting what it did to each object, and the node list it reads back.
+pub(crate) struct NodeActionsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) command: crate::runs::models::RunCommand,
+    /// The nodes the run froze; a janitor freezes none.
+    pub(crate) selection: &'static [&'static str],
+    /// Each reported node with its outcome and action.
+    pub(crate) reports: &'static [(
+        &'static str,
+        crate::runs::models::NodeOutcome,
+        crate::runs::models::NodeAction,
+    )],
+    /// Each listed node's key, status and action, in key order.
+    pub(crate) expected_nodes: &'static [(&'static str, &'static str, Option<&'static str>)],
+    /// The error of a report the run refuses, for a node outside a build's selection.
+    pub(crate) expected_refusal: Option<&'static str>,
+}
+
 /// What a run's node list tells each of its failed nodes about a missing secret.
 pub(crate) struct MissingSecretNodesTestCase {
     pub(crate) description: &'static str,
@@ -712,7 +754,17 @@ pub(crate) struct LaunchEventTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
     pub(crate) container_id: Option<&'static str>,
+    /// The build warehouse the run's version publishes; none for an adapter without session warehouses.
+    pub(crate) build_warehouse: Option<&'static str>,
     pub(crate) expected_message: &'static str,
+}
+
+/// A janitor run rerun as a whole, and the nodes its rerun claims.
+pub(crate) struct JanitorRerunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Every node the rerun claims, in key order.
+    pub(crate) expected_write_set: &'static [&'static str],
 }
 
 pub(crate) struct CancelledRerunTestCase {
@@ -920,6 +972,8 @@ pub(crate) struct FailedMemberCancelTestCase {
     pub(crate) expected_group: RunStatus,
     /// Replaying the cancel once a person retried the member: whether it applied again.
     pub(crate) expected_replay: Result<bool, &'static str>,
+    /// The group run's root failures: the failed attempt's nodes, though its retries were cancelled.
+    pub(crate) expected_root_failures: Vec<GroupRootFailure>,
 }
 
 /// A person's cancel of a member's later attempt after the member failed and its retry recovered.
@@ -998,4 +1052,43 @@ pub(crate) struct ResumeDenialTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
     pub(crate) expected_refusal: &'static str,
+}
+
+pub(crate) struct GroupRootFailureTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each member job, its node and the jobs it waits for; a downstream member skips when one of those fails.
+    pub(crate) jobs: &'static [(&'static str, &'static str, &'static [&'static str])],
+    pub(crate) failing: &'static [&'static str],
+    /// The member runs that start: the rest are skipped without running.
+    pub(crate) claims: usize,
+    /// Job, node, blocked jobs and blocked nodes of each root failure, in the order the event lists them.
+    pub(crate) expected_root_failures: Vec<(
+        &'static str,
+        &'static str,
+        Vec<&'static str>,
+        Vec<&'static str>,
+    )>,
+    /// The group run's `run_failed` events: one for a group run that ends failed.
+    pub(crate) expected_alerts: usize,
+}
+
+/// A request: its kind, its job, its own `warehouse` setting, and the build warehouse its version publishes.
+pub(crate) type WarehouseRequest = (
+    crate::runs::models::RunKind,
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// Requests, each read with the connection its own version published, and the warehouses a run lists for them.
+pub(crate) struct RunWarehousesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) requests: &'static [WarehouseRequest],
+    /// Each warehouse listed: its job, its name and what set it.
+    pub(crate) expected_warehouses: &'static [(
+        Option<&'static str>,
+        &'static str,
+        crate::snapshots::models::WarehouseOrigin,
+    )],
 }

@@ -38,7 +38,7 @@ from ..parts import coerce_parts
 from ..runner import Runner
 from ..runtime.checkpoint import CheckpointWriter
 from ..runtime.loop import pending_tool_calls
-from ..runtime.resume import normalize_replayed_entries, reachable_agents
+from ..runtime.resume import normalize_replayed_entries
 from ..session import STATE_META_KEY, TIMING_META_KEY
 from ..steering import Injected, InjectedContent, Mailbox
 from ..transcript import (
@@ -354,8 +354,6 @@ class RunController:
         # *before* the workspace binding copied the agent (``name_of`` looks
         # up by identity, and a copy would fall back to ``agent.name``).
         self.agent_name = agent_name
-        # The agent whose turn is running: the entry agent until a handoff.
-        self.active_agent: Agent[Any] = agent
         self.source = source
         # False for a turn whose caller can't answer an approval (a blocking
         # /api/chat): the run doesn't park, Runner.run's order decides.
@@ -587,18 +585,13 @@ class RunController:
         )
 
     def grant_context(self) -> str:
-        """Where this run's approvals are given: the *active* agent (a handoff
-        target after a handoff) and its workspace root. The entry agent is
-        named by its registry key — a task's by its chat's, whose approvals
-        it shares; a handoff target by its own name, so a grant given to it
-        applies only while it is the one acting."""
-        active = self.active_agent
-        if active is not self.agent:
-            return agent_grant_context(self.deps.name_of(active), active)
+        """Where this run's approvals are given: the agent and its workspace
+        root. The agent is named by its registry key — a task's by its
+        chat's, whose approvals it shares."""
         owner, owner_agent = self.grant_owner
         if owner == self.session_id or owner_agent is None:
             owner_agent = self.agent_name  # its own approvals
-        return agent_grant_context(owner_agent, active)
+        return agent_grant_context(owner_agent, self.agent)
 
     async def _granted(self, ev: events.ApprovalRequired) -> bool:
         """Whether remembered approvals cover every one of ``ev.scopes``."""
@@ -862,11 +855,8 @@ class RunController:
         if isinstance(ev, events.TurnStarted):
             self._admitted = True
             self.turns = ev.turn
-            self.active_agent = ev.agent
             self.in_flight_buffer = []
             self.current_turn_entries = []
-        elif isinstance(ev, events.HandoffOccurred):
-            self.active_agent = ev.to_agent
         if isinstance(
             ev,
             (
@@ -880,7 +870,6 @@ class RunController:
                 events.ToolCallCompleted,
                 # (an ApprovalRequired goes out as an ApprovalAsked frame)
                 events.UserMessageInjected,
-                events.HandoffOccurred,
                 events.ContextCompacted,
                 events.ToolCallFailed,
                 events.RunCompleted,
@@ -1725,6 +1714,9 @@ class RunSupervisor:
             binding = self.deps.chat_binding(agent, meta)
             handed = agent
             agent = self.deps.effective_agent(agent, binding)
+            # Named and put on in one step, with no await between: Settings
+            # may change the default while what follows awaits.
+            chat_model = self.deps.run_model(meta.model if meta else None)
             agent = self.deps.on_chat_model(agent, meta.model if meta else None)
             # Every run of one web session shares that session's workspace session
             # (lazily opened here), so background processes survive across runs —
@@ -1783,7 +1775,7 @@ class RunSupervisor:
                 chat_created_at=meta.created_at if meta else None,
             )
             ctrl.binding, ctrl.source_agent = binding, handed
-            ctrl.chat_model = self.deps.run_model(meta.model if meta else None)
+            ctrl.chat_model = chat_model
             ctrl.grant_owner = grants
             ctrl.is_task = bool(meta and meta.parent_id)
             ctrl.history_runs = history
@@ -1854,6 +1846,9 @@ class RunSupervisor:
             binding = self.deps.chat_binding(agent, meta)
             handed = agent
             agent = self.deps.effective_agent(agent, binding)
+            # Named and put on in one step, with no await between: Settings
+            # may change the default while what follows awaits.
+            chat_model = self.deps.run_model(meta.model if meta else None)
             agent = self.deps.on_chat_model(agent, meta.model if meta else None)
             # Same chat-scoped workspace binding as start(): the resumed leg's
             # background processes are gone (they never survive a restart), but
@@ -1910,7 +1905,7 @@ class RunSupervisor:
             ctrl.fresh_allowance = fresh_allowance
             ctrl.is_task = bool(meta and meta.parent_id)
             ctrl.binding, ctrl.source_agent = binding, handed
-            ctrl.chat_model = self.deps.run_model(meta.model if meta else None)
+            ctrl.chat_model = chat_model
             ctrl.grant_owner = grants
             ctrl.record_id = record_id
             ctrl.usage = _spent_before(
@@ -1919,10 +1914,6 @@ class RunSupervisor:
             ctrl.history_runs = history
             ctrl.completed_mirror = list(seed)
             ctrl._admitted = True  # a snapshot holds only input that passed
-            # The agent that was acting, a handoff target perhaps: what an
-            # answer given before the task replays its turn (a grant written
-            # for a suspended card) must be judged against.
-            ctrl.active_agent = reachable_agents(agent).get(snapshot.agent_name, agent)
             ctrl._answers = dict(answers or {})
             for item in inbox or ():
                 ctrl.mailbox.push(item.content, origin=item.origin, token=item.token)
@@ -1942,8 +1933,7 @@ class RunSupervisor:
 
         False, with nothing changed, when no run is live or its workspace
         can't change in place (a ``build`` hook that varies more than the
-        policy per mode): the mode then lands on the next run. Handoff
-        targets open sessions of their own and keep the run's first mode.
+        policy per mode): the mode then lands on the next run.
         """
         # Under the start lock: a run starting meanwhile has read the mode
         # before this write, or reads it after — never binds half-way.

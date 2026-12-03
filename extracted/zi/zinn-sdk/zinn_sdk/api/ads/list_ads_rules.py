@@ -81,7 +81,7 @@ def sync_detailed(
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
     percentage and cooldown bounds) so a builder offers only what the engine accepts. Read from our own
-    rows — never a network call (docs/1006 §46).
+    rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -115,7 +115,7 @@ def sync(
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
     percentage and cooldown bounds) so a builder offers only what the engine accepts. Read from our own
-    rows — never a network call (docs/1006 §46).
+    rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -144,7 +144,7 @@ async def asyncio_detailed(
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
     percentage and cooldown bounds) so a builder offers only what the engine accepts. Read from our own
-    rows — never a network call (docs/1006 §46).
+    rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -176,7 +176,7 @@ async def asyncio(
      Gated on `ads.view`. Every rule of the connection (newest first) with its last run, and the closed
     sets a rule is built from (`catalogue`: metrics with their unit, windows, comparators, actions, the
     percentage and cooldown bounds) so a builder offers only what the engine accepts. Read from our own
-    rows — never a network call (docs/1006 §46).
+    rows — never a network call.
 
     Args:
         connection_id (UUID):

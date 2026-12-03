@@ -55,9 +55,9 @@ def sync_detailed(
      The figure we stand behind, the credit owed at each tier, the exclusions and the claim window —
     **rendered from `engine/engine/sla/policy.py` and never retyped**. ⛔ Clients must interpolate these
     values into their own copy rather than writing "99.9%" into a locale catalogue: a figure translated
-    into 58 languages cannot be grepped for and cannot be changed (`CLAUDE.md` §2.45).
-    `min_coverage_percent` is the share of a month we must have measured before a reading adjudicates;
-    below it the month is `unadjudicable` and the customer's claimed tier stands.
+    into 58 languages cannot be grepped for and cannot be changed. `min_coverage_percent` is the share
+    of a month we must have measured before a reading adjudicates; below it the month is `unadjudicable`
+    and the customer's claimed tier stands.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -85,9 +85,9 @@ def sync(
      The figure we stand behind, the credit owed at each tier, the exclusions and the claim window —
     **rendered from `engine/engine/sla/policy.py` and never retyped**. ⛔ Clients must interpolate these
     values into their own copy rather than writing "99.9%" into a locale catalogue: a figure translated
-    into 58 languages cannot be grepped for and cannot be changed (`CLAUDE.md` §2.45).
-    `min_coverage_percent` is the share of a month we must have measured before a reading adjudicates;
-    below it the month is `unadjudicable` and the customer's claimed tier stands.
+    into 58 languages cannot be grepped for and cannot be changed. `min_coverage_percent` is the share
+    of a month we must have measured before a reading adjudicates; below it the month is `unadjudicable`
+    and the customer's claimed tier stands.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,9 +111,9 @@ async def asyncio_detailed(
      The figure we stand behind, the credit owed at each tier, the exclusions and the claim window —
     **rendered from `engine/engine/sla/policy.py` and never retyped**. ⛔ Clients must interpolate these
     values into their own copy rather than writing "99.9%" into a locale catalogue: a figure translated
-    into 58 languages cannot be grepped for and cannot be changed (`CLAUDE.md` §2.45).
-    `min_coverage_percent` is the share of a month we must have measured before a reading adjudicates;
-    below it the month is `unadjudicable` and the customer's claimed tier stands.
+    into 58 languages cannot be grepped for and cannot be changed. `min_coverage_percent` is the share
+    of a month we must have measured before a reading adjudicates; below it the month is `unadjudicable`
+    and the customer's claimed tier stands.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -139,9 +139,9 @@ async def asyncio(
      The figure we stand behind, the credit owed at each tier, the exclusions and the claim window —
     **rendered from `engine/engine/sla/policy.py` and never retyped**. ⛔ Clients must interpolate these
     values into their own copy rather than writing "99.9%" into a locale catalogue: a figure translated
-    into 58 languages cannot be grepped for and cannot be changed (`CLAUDE.md` §2.45).
-    `min_coverage_percent` is the share of a month we must have measured before a reading adjudicates;
-    below it the month is `unadjudicable` and the customer's claimed tier stands.
+    into 58 languages cannot be grepped for and cannot be changed. `min_coverage_percent` is the share
+    of a month we must have measured before a reading adjudicates; below it the month is `unadjudicable`
+    and the customer's claimed tier stands.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

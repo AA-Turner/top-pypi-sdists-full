@@ -110,15 +110,15 @@ def sync_detailed(
     """List the organization's subscriptions.
 
      The subscriptions in scope — each pins the exact plan version it was sold and carries the
-    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live catalog,
-    docs/05 §1). Cursor-paginated, RLS-scoped; requires `billing.view`.
+    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live
+    catalog). Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (SubscriptionStatus | Unset): A subscription's lifecycle state (docs/05 §1).
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SubscriptionStatus | Unset): A subscription's lifecycle state.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -156,15 +156,15 @@ def sync(
     """List the organization's subscriptions.
 
      The subscriptions in scope — each pins the exact plan version it was sold and carries the
-    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live catalog,
-    docs/05 §1). Cursor-paginated, RLS-scoped; requires `billing.view`.
+    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live
+    catalog). Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (SubscriptionStatus | Unset): A subscription's lifecycle state (docs/05 §1).
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SubscriptionStatus | Unset): A subscription's lifecycle state.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -197,15 +197,15 @@ async def asyncio_detailed(
     """List the organization's subscriptions.
 
      The subscriptions in scope — each pins the exact plan version it was sold and carries the
-    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live catalog,
-    docs/05 §1). Cursor-paginated, RLS-scoped; requires `billing.view`.
+    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live
+    catalog). Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (SubscriptionStatus | Unset): A subscription's lifecycle state (docs/05 §1).
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SubscriptionStatus | Unset): A subscription's lifecycle state.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -241,15 +241,15 @@ async def asyncio(
     """List the organization's subscriptions.
 
      The subscriptions in scope — each pins the exact plan version it was sold and carries the
-    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live catalog,
-    docs/05 §1). Cursor-paginated, RLS-scoped; requires `billing.view`.
+    **captured** price + entitlements (a purchase-time snapshot, never re-derived from the live
+    catalog). Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (SubscriptionStatus | Unset): A subscription's lifecycle state (docs/05 §1).
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SubscriptionStatus | Unset): A subscription's lifecycle state.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:

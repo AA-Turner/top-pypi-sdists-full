@@ -31,6 +31,7 @@ the Done button is still there.
 """
 import json, re, threading, time
 from loguru import logger
+from . import shipped
 
 SETTING = 'agent_self_close'      # '1' (default) on, '0' off. A legacy 'ask' reads as on (see mode)
 # A task the owner opened to WORK IN, rather than to have worked FOR them. Set by claim() the
@@ -93,7 +94,7 @@ def blocked(store, tid: int, term=None) -> str:
         # is a whole answer, and a short one is still an answer - a W-9 reply drafted in 188 characters was refused its own
         # [[TASKUARY-DONE]], silently, while a longer answer to the same kind of job closed (walk 2026-10-21)
         if getattr(term, 'started_ts', 0) and getattr(term, 'n', 0) < MIN_CHARS: return 'the session has barely printed anything'
-        # A QUESTION THE RUN ITSELF RAISED and nobody has answered: one a hook holds (hooks.ask), or one the agent asked
+        # A QUESTION THE RUN ITSELF RAISED and nobody has answered: one a hook holds (reasonnet ask_user), or one the agent asked
         # through its CLI's question tool or a [[TASKUARY-ASK]] marker (both recorded as requests by hooks/general). Not
         # the words on its screen - a line ending in "?" read as a question and refused an agent's own --done (2026-10-11:
         # "everything should be ai").
@@ -296,21 +297,19 @@ def card_said(out: dict, files=()) -> str:
 # ...THE ONE WAY AN AGENT ASKS HIS YES (the owner, 2026-11-23: "Ask them to approve by using action cards. That's it." - 26 orders to stop, end
 # the turn or never ask had piled up, one per bug, and an agent he had told twice to post stopped on "Awaiting final approval"): the card is
 # the ask, and the job goes on - every gate's refusal ends with this, and nothing else tells an agent to stop
-CARD_TAIL = ('It is an action card on this task now, the owner\'s to press: when they press it Taskuary runs it and tells you what happened. '
-             'The rest of the job is not held by it.')
+CARD_TAIL = 'It is an action card on this task now, the owner\'s to press: when they press it Taskuary runs it and tells you what happened.'
 # THE ONE SENTENCE AN AGENT IS TOLD (the owner, 2026-11-23: "code should never tell an agent what to do ... don't bother users unless we need
 # them for approval to send email, login to something") - and the second beside it ("for everyone, in the agents' instructions"): what reads
 # faster as a picture is shown as one, compact, in the flow of the chat. Everything else an agent gets is context and tools.
 # ...AND THEY ARE HIS FILE (the owner, 2026-11-23): AGENTS.md under About you -> Docs, shipped as templates/agents.md, read by every agent on
 # every AI at its next turn (guidance). Kept short by the Docs meter (doclimits, AGENTS_CHARS) so it never grows back into a rulebook. Only
 # security stays in code, outside his text: the fence (terminal.FENCE_LINE), SECRET_LINE below, and the gates.
-from pathlib import Path as _Path
 AGENTS_DOC, AGENTS_CHARS = 'agents', 1300      # ...room for the accuracy and the ask-and-stop sentences (the owner, 2026-11-30), still a few
 def flat(t: str) -> str:
     "The text as a session receives it, docMeter.flatten line for line: headings unmarked, blank lines dropped, one space between everything"
     ls = [re.sub(r'^[ #*-]+|[ #*-]+$', '', l).strip() if re.match(r'\s*#', l) else l.strip() for l in str(t or '').splitlines() if l.strip()]
     return ' '.join(' '.join(ls).split())
-ONE_SENTENCE = flat((_Path(__file__).parent / 'templates' / f'{AGENTS_DOC}.md').read_text(encoding='utf-8'))      # the shipped text
+ONE_SENTENCE = flat(shipped.text(AGENTS_DOC))      # the shipped text
 def guidance(store) -> str:
     "What every agent is told about how to work: AGENTS.md as the owner keeps it, cut at AGENTS_CHARS - the shipped text when it is empty, never none"
     return flat(store.doc(AGENTS_DOC) or '')[:AGENTS_CHARS].strip() or ONE_SENTENCE
@@ -345,7 +344,7 @@ SUMMARY_OPEN, SUMMARY_CLOSE = '[[TASKUARY-SUMMARY]]', '[[/TASKUARY-SUMMARY]]'
 SUMMARY_LINE = (f'ENDING EVERY TURN: {SUMMARY_OPEN}{{"name": "<the task in three to six words>", "about": "<two or three sentences: which '
                 f'conversation, who asked, for whom>", "did": "<the result itself first (the path, link, figure or name), then what you did; any '
                 f'part unmet or unchecked>", "on_you": ["<an owner-only step no card or question carries, with why>"], "nothing_left": <the goal '
-                f'is met and checked>, "answer_is_result": <your words above are what was asked>, "retry": <another try may work>}}{SUMMARY_CLOSE} - valid JSON, "you" to the owner. When his newest message corrects you: '
+                f'is met once the cards you raised are pressed as shown>, "answer_is_result": <your words above are what was asked>, "retry": <another try may work>}}{SUMMARY_CLOSE} - valid JSON, "you" to the owner. When his newest message corrects you: '
                 f'"corrections": [{{"kind": "redraft" (his words for the draft) or "ask" (the task was misread), "review": <the draft\'s id or '
                 f'null>, "said": "<the correction, in his words>"}}], never shown.')
 _SUMMARY_RE = re.compile(r'\[\[\s*TASKUARY[-_ ]?SUMMARY\s*\]\](.*?)\[\[\s*/\s*TASKUARY[-_ ]?SUMMARY\s*\]\]', re.I | re.S)
@@ -377,12 +376,16 @@ def summary_marker(text: str, letters=()) -> tuple:
     # ...cut on a sentence, never mid-word: a step cut at 200 characters read "then ask me again and." under the answer (2026-11-16)
     from .store import ON_YOU_MAX, by_sentence
     flat = lambda x, n: by_sentence(without_letters(' '.join(str(x or '').split()), letters), n)
-    out = {'about': flat(j.get('about'), 600), 'did': flat(j.get('did'), 600), 'nothing_left': j.get('nothing_left') is True}
+    out = {'about': flat(j.get('about'), 600), 'did': flat(j.get('did'), 600)}
+    # ...whether the job is met only as it said it: a summary silent on it is unknown, never "unmet" - that wakes its agent at his press (card.unmet)
+    if isinstance(j.get('nothing_left'), bool): out['nothing_left'] = j['nothing_left']
     if (name := ' '.join(str(j.get('name') or '').split())[:80]): out['name'] = name
     # ...and the agent's own say on whether its prose is the deliverable (GeneralWorkspace: agentSummary.answerShown) - kept only when it said
     if isinstance(j.get('answer_is_result'), bool): out['answer_is_result'] = j['answer_is_result']
     # ...and that what stopped it is worth another go: the page draws Try again under the turn (GeneralWorkspace), his press the go-ahead
     if j.get('retry') is True: out['retry'] = True
+    # ...and that it ended under a card that waits (agenttools end_turn): kept, never drawn (chatlog.read)
+    if j.get('held') is True: out['held'] = True
     if isinstance(j.get('on_you'), list): out['on_you'] = list(dict.fromkeys(x for x in (flat(o, ON_YOU_MAX) for o in j['on_you'] if isinstance(o, str)) if x))[:6]
     if cs := [{'kind': c['kind'], 'review': c['review'] if isinstance(c.get('review'), int) else None, 'said': ' '.join(c['said'].split())[:1000]}
               for c in j.get('corrections') or [] if isinstance(c, dict) and c.get('kind') in ('redraft', 'ask') and isinstance(c.get('said'), str) and c['said'].strip()]:
@@ -558,42 +561,17 @@ ASK_LINE = (f'ASKING THE OWNER: {ASK_MARKER} on its own line at the end of the r
             f'for; his answer comes to you. A card\'s Send, Post or Approve is already its own question.')
 
 
+# ONE ROAD FOR A QUESTION (the owner, 2026-12-01: "remove all second way of doing things"): a session with Taskuary's tools asks through
+# ask_owner (and Claude's AskUserQuestion), never in words. Only a session with none of them is told the marker and has it read off its turn
+def asks_in_words(cli: str, mode: str) -> bool: return cli == 'codex' and mode != 'full'
+
+
 def without_ask(text: str) -> str:
     """The marker taken out of anything the owner READS. It was stripped from the filed reply and
     nowhere else, so a CLI that put its question in a progress line printed Taskuary's own plumbing
     into the middle of the agent's thinking - `[[TASKUARY-ASK]] Have you signed in? | Signed in |
     Login failed`, verbatim, on screen (2026-09-15). The question itself is shown as a question."""
-    return _TURN_RE.sub('', _SIGNIN_RE.sub('', _ASK_RE.sub('', str(text or '')))).rstrip()
-
-
-# ── ...and a sign-in it needs (signin.py) ────────────────────────────────────────────────────
-# The browser agent's "sign me in here". Its domain is only the agent's WORD, shown to the owner - what gets signed in is the page
-# the browser is on (signin.needs), so a marker a mail talked the agent into writing can name anything and fill nothing.
-# ...and its "sign me UP here" (signin.new_account): the same marker with UP, its claim then signin.NEW before the site
-_SIGNIN_RE = re.compile(r'\[\[\s*TASKUARY[-_ ]?SIGN[-_ ]?(IN|UP)\s*(?::\s*([^\]]*))?\]\][^\n]*', re.I)
-
-
-def signin_marker(text: str) -> tuple:
-    """(cleaned reply, the domain the agent named - '' when it named none) - or (text, None) when it asked for no sign-in."""
-    t = str(text or '')
-    m = _SIGNIN_RE.search(t)
-    if not m: return text, None
-    site = ' '.join((m.group(2) or '').split())[:200]
-    return _SIGNIN_RE.sub('', t).rstrip(), (f'new:{site}' if m.group(1).lower() == 'up' else site)
-
-
-# ── ...and a step only the owner can do on the page (browserview.TURN_PREFIX) ────────────────────────────────────────────────
-# A CAPTCHA, a sign-in the agent cannot finish, a card number: the agent stops and HANDS THE PAGE OVER, and the owner does it in the
-# browser view and hands it back. The owner's words in the marker are shown on the view; the page is the browser's, never the marker's.
-_TURN_RE = re.compile(r'\[\[\s*TASKUARY[-_ ]?YOUR[-_ ]?TURN\s*(?::\s*([^\]]*))?\]\][^\n]*', re.I)
-
-
-def turn_marker(text: str) -> tuple:
-    """(cleaned reply, what the owner is to do on the page - '' when it named nothing) - or (text, None) when it handed nothing over."""
-    t = str(text or '')
-    m = _TURN_RE.search(t)
-    if not m: return text, None
-    return _TURN_RE.sub('', t).rstrip(), ' '.join((m.group(1) or '').split())[:300]
+    return _ASK_RE.sub('', str(text or '')).rstrip()
 
 
 # the done line as a progress line carries it: its sentence is filed as the task's comment (or is the answer), never progress
@@ -664,14 +642,14 @@ def ask_markers(text: str) -> tuple:
 
 def carried(earlier: str, last: str) -> str:
     """What the turn wrote FOR THE APP before its last message, which that message does not carry: a question (its paragraph and its marker),
-    a reply or draft block, a tick, attach, show, withdraw, done, sign-in or hand-over line - and its summary where the last message has none.
+    a reply or draft block, a tick, attach, show, withdraw or done line - and its summary where the last message has none.
     The answer is the last message (acp.prompt); read off it alone, a question asked before one more tool call was never recorded, and the
     turn read "agent done" over it (the agent audit, 2026-11-22). One reader of markers (general._file) then reads them all."""
     e, out = str(earlier or ''), []
     held = lambda x: x.strip() and x.strip() not in str(last or '')
     for rx in (_REPLY_RE, _DRAFT_RE): out += [m.group(0) for m in rx.finditer(e) if held(m.group(0))]
     if not _SUMMARY_RE.search(str(last or '')): out += [m.group(0) for m in _SUMMARY_RE.finditer(e)][-1:]
-    for rx in (_ATTACH_RE, _SHOW_RE, _TICK_RE, _WITHDRAW_RE, _DONE_LINE, _SIGNIN_RE, _TURN_RE):
+    for rx in (_ATTACH_RE, _SHOW_RE, _TICK_RE, _WITHDRAW_RE, _DONE_LINE):
         out += [m.group(0).strip() for m in rx.finditer(e) if held(m.group(0))]
     # ...a question: the marker's own line, and the paragraph above it where the marker stands bare (ASK_LINE: asked in its own words)
     bare = without_summary(e)
@@ -694,29 +672,13 @@ def asked_inline(text: str) -> tuple:
     return '\n\n'.join(x for x in (reply, said) if x), asks
 
 
-def ask_marker(text: str) -> tuple:
-    """(cleaned reply, question, choices) - or (text, None, []) when the reply asks nothing structurally."""
-    m = _ASK_RE.search(text or '')
-    if not m: return text, None, []
-    parts = [' '.join(p.split()) for p in m.group(1).split('|')]
-    return text[:m.start()].rstrip(), (parts[0] or None), [p for p in parts[1:] if p]
-
-
-# WHAT A TOOL CALL SAYS FOR THE TURN'S END (the owner, 2026-11-23: "everything else the agent can do is a tool"): a turn's summary and its one
-# question were protocols taught in prose; called as tools (agenttools end_turn, ask_owner) each is kept here as the marker the one reader of a
-# turn's end (general._file) already reads, and handed over with the answer. A second end_turn replaces the first
+# WHAT end_turn SAYS FOR THE TURN'S END (the owner, 2026-11-23: "everything else the agent can do is a tool"): kept here as the summary marker the
+# one reader of a turn's end (general._file) already reads, and handed over with the answer. A second end_turn replaces the first
 _MARKS: dict = {}
-def keep_mark(tid, kind: str, line: str) -> None:
-    got = _MARKS.setdefault(int(tid), [])
-    if kind == 'summary': got[:] = [x for x in got if x[0] != 'summary']
-    got.append((kind, line))
-def asks_now(tid) -> bool: return any(k == 'ask' for k, _l in _MARKS.get(int(tid), ()))
-def drop_asks(tid) -> None: _MARKS[int(tid)] = [x for x in _MARKS.get(int(tid), []) if x[0] != 'ask']
+def keep_mark(tid, kind: str, line: str) -> None: _MARKS[int(tid)] = [x for x in _MARKS.get(int(tid), []) if x[0] != kind] + [(kind, line)]
 def take_marks(tid) -> str:
     "The marks this task's tool calls left since the last take, as lines to end the answer with - '' with none."
     return '\n\n'.join(l for _k, l in _MARKS.pop(int(tid), []))
 def summary_mark(a: dict) -> str:
     import json
     return f'{SUMMARY_OPEN}{json.dumps(a, ensure_ascii=False)}{SUMMARY_CLOSE}'
-def ask_mark(question: str, choices=()) -> str:
-    return f"{ASK_MARKER} {' '.join(str(question).split())}" + ''.join(f' | {c}' for c in choices or () if str(c).strip())

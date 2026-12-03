@@ -116,6 +116,10 @@ class IDTypes(Enum):
     datasets = "dataset"
     resource_quotas = "rsq"
     resource_alerts = "rsa"
+    # Alerting V1
+    alert_configurations = "alrt"
+    fired_alerts = "fa"
+    alert_deliveries = "dlv"
     aggregated_instance_usage = "aiu"
     readonly_collaborators = "rc"
     machine_pools = "mp"

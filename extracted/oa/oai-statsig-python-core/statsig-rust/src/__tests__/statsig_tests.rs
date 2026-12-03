@@ -321,6 +321,12 @@ async fn setup_lazy_config_test_with_option(
     let mut second_config = specs["dynamic_configs"]["lazy-config"].clone();
     second_config["rules"][0]["conditions"] = json!(["second-id-list"]);
     specs["dynamic_configs"]["second-config"] = second_config;
+    let mut first_match = specs["dynamic_configs"]["lazy-config"].clone();
+    let mut public_rule = first_match["rules"][0].clone();
+    public_rule["id"] = json!("public");
+    public_rule["conditions"] = json!(["lazy-public"]);
+    first_match["rules"] = json!([public_rule, first_match["rules"][0]]);
+    specs["dynamic_configs"]["public-first"] = first_match;
     specs["dynamic_configs"]["lazy-experiment"] = json!({
         "type": "dynamic_config",
         "salt": "lazy-experiment",
@@ -425,6 +431,16 @@ async fn direct_gate_experiment_and_layer_apis_lazy_load_id_lists() {
 }
 
 #[tokio::test]
+async fn lazy_prefetch_timeout_does_not_make_an_earlier_match_partial() {
+    let (statsig, provider) = setup_lazy_config_test(Duration::from_millis(200)).await;
+    let result = statsig.get_dynamic_config(&StatsigUser::with_user_id("user"), "public-first");
+    assert_eq!(result.rule_id, "public");
+    assert!(!result.details.reason.contains("PartialEvaluation"));
+    assert_eq!(provider.downloads.load(Ordering::SeqCst), 1);
+    statsig.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn lazy_load_timeout_partially_evaluates_logs_reason_and_reports_ops_stats() {
     assert_lazy_timeout_recovers(StatsigOptions::default()).await;
 }
@@ -454,14 +470,14 @@ async fn assert_lazy_timeout_recovers(options: StatsigOptions) {
 
     release.add_permits(1);
     assert!(started.elapsed() < Duration::from_millis(150));
-    assert_eq!(timed_out.get_opt::<bool>("loaded"), None);
+    assert_eq!(timed_out.get_opt::<bool>("loaded"), Some(false));
+    assert_eq!(timed_out.rule_id, "default");
     assert!(
         timed_out
             .details
             .reason
             .ends_with(":PartialEvaluation:IdListLoadTimeout")
     );
-    assert!(timed_out.details.reason.contains(":Unsupported"));
     let metric = loop {
         match ops_stats.try_recv() {
             Ok(crate::observability::ops_stats::OpsStatsEvent::Observability(event))
@@ -513,24 +529,55 @@ async fn assert_lazy_timeout_recovers(options: StatsigOptions) {
 }
 
 #[tokio::test]
-async fn unavailable_id_list_is_unsupported_and_stops_later_rules() {
+async fn missing_id_list_default_distinguishes_loaded_empty_from_missing() {
+    use crate::id_lists_adapter::{IdListMetadata, IdListUpdate, IdListsUpdateListener};
+
+    let (statsig, _, _) = setup_lazy_config_test_with_option(
+        Duration::ZERO,
+        false,
+        Some(false),
+        StatsigOptions::default(),
+    )
+    .await;
+    statsig
+        .spec_store
+        .did_receive_id_list_updates(HashMap::from([(
+            "lazy-members".into(),
+            IdListUpdate {
+                raw_changeset: Some(String::new()),
+                new_metadata: IdListMetadata {
+                    name: "lazy-members".into(),
+                    file_id: Some("new-empty-file".into()),
+                    creation_time: 2,
+                    size: 0,
+                    url: LAZY_CONFIG_ID_LIST_FILE_URL.into(),
+                },
+            },
+        )]));
+    let config = statsig.get_dynamic_config(
+        &StatsigUser::with_user_id("lazy-member"),
+        "lazy-exclusion-config",
+    );
+    assert_eq!(config.rule_id, "id-list");
+    assert_eq!(config.details.reason, "Network:Recognized");
+}
+
+#[tokio::test]
+async fn unavailable_id_list_returns_the_config_default_without_trying_later_rules() {
     let (statsig, _) = setup_lazy_config_test(Duration::from_millis(200)).await;
     let user = StatsigUser::with_user_id("not-a-member");
 
     for name in ["lazy-inclusion-config", "lazy-exclusion-config"] {
         let config = statsig.get_dynamic_config(&user, name);
-        assert_ne!(
-            config.get_opt::<String>("selected").as_deref(),
-            Some("later"),
-            "{name} must not select the later public rule"
+        assert_eq!(
+            json!(config.value),
+            json!({"selected": "default"}),
+            "{name}"
         );
-        assert_ne!(config.rule_id, "later");
-        assert!(config.details.reason.contains(":Unsupported"));
-        assert!(
-            config
-                .details
-                .reason
-                .ends_with(":PartialEvaluation:IdListLoadTimeout")
+        assert_eq!(config.rule_id, "default");
+        assert_eq!(
+            config.details.reason,
+            "Network:Recognized:PartialEvaluation:IdListLoadTimeout"
         );
     }
 }
@@ -543,8 +590,7 @@ async fn unavailable_id_list_propagates_through_pass_and_fail_gate() {
     for name in ["lazy-pass-gate-wrapper", "lazy-fail-gate-wrapper"] {
         let gate = statsig.get_feature_gate(&user, name);
         assert!(!gate.value, "{name} must preserve the unresolved result");
-        assert_ne!(gate.rule_id, "later", "{name} must not select a later rule");
-        assert!(gate.details.reason.contains(":Unsupported"));
+        assert_eq!(gate.rule_id, "default", "{name} must use its own default");
         assert!(
             gate.details
                 .reason

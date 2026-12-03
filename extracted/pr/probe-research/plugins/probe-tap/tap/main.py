@@ -81,6 +81,7 @@ from tap.hosted import (
     WAITING_LOCAL,
     WAITING_OFF_HERE,
     WAITING_OTHER_CHAT,
+    WAITING_REWRITTEN,
     WAITING_SERVER,
 )
 from tap.outbox import HaltError
@@ -92,14 +93,19 @@ from tap.transcripts.journal import (
     ProtocolRestarted,
     RebaseCooling,
     ReconciliationRequired,
+    RESTART_GAP_OPEN,
+    RESTART_WRONG_FILE,
+    RestartRefused,
     SessionDeleted,
     SourceMissing,
     SourceRewritten,
+    RESTART_WHOLE_TEXT,
     Wire,
+    get_restart_text,
     recoverable,
 )
 from tap.storage import FileOffset, Storage
-from tap.transcripts import pinned
+from tap.transcripts import off_times, pinned
 from tap.transcripts.transcripts import read_new, validate_json
 
 log = logging.getLogger("probe-research-tap")
@@ -272,10 +278,16 @@ def _quiet_for(path: Path) -> float:
 
 def _resolve_codex_transcript(transcript_dir: Path, session_id: str) -> Path | None:
     """Find Codex's date-partitioned rollout for one session id."""
-    if not transcript_dir.is_dir():
-        return None
-    matches = sorted(transcript_dir.rglob(f"*{session_id}.jsonl"))
+    matches = _find_codex_transcripts(transcript_dir, session_id)
     return matches[0] if matches else None
+
+
+def _find_codex_transcripts(transcript_dir: Path, session_id: str) -> list[Path]:
+    """Every rollout for one session id, in name order (the Probe service tries each when the
+    first no longer holds what was sent: `capture_gate.find_matching_sources`)."""
+    if not transcript_dir.is_dir():
+        return []
+    return sorted(transcript_dir.rglob(f"*{session_id}.jsonl"))
 
 
 def _wait_for_codex_transcript(
@@ -530,35 +542,112 @@ def _settle_deleted(
 
 #: What a rewritten session's journal row says, once logged: a restarted
 #: daemon finds it and stays quiet.
-REWRITTEN_ERROR = "transcript rewritten in place; capture stopped, nothing re-uploaded"
+REWRITTEN_ERROR = "transcript rewritten in place; capture stopped here until it is sent again whole"
 
 
-def _note_rewritten(journal: Journal | None, session_id: str, noted: set[str]) -> None:
+def _note_rewritten(
+    journal: Journal | None, session_id: str, noted: set[str], c: cfg.WatchConfig | None = None,
+    restart: str | None = None,
+) -> None:
     """A transcript rewritten under its cursor (`SourceRewritten`): one line.
 
-    The journal already refuses the session on every pass, so nothing is ever
-    re-uploaded; what was missing was a reason anyone could read. Before this
+    The journal refuses the session on every pass until its own recorder sends it
+    again whole (`_restart_own_chat`, or the Probe service's settle) or says why
+    not (`restart`, for this loop's chat); another chat's line says only that. Before this
     the refusal was logged as "retained for retry" on every tick, forever,
-    naming neither the file nor the rewrite.
+    naming neither the file nor the rewrite. The loop's own chat (`c`'s) also
+    tells the Probe service (WAITING_REWRITTEN, with the journal's facts) and the
+    loop keeps running, so the chat keeps its registration and `probe ask`
+    (12-02: it went silent). The one place the loop decides a rewritten chat stops.
     """
+    if c is not None and session_id == c.session_id:
+        facts = _get_rewrite_facts(journal, session_id, c.transcript_path)
+        if facts is not None and restart:
+            facts["restart"] = restart  # why it was not sent again (`_restart_own_chat`)
+        _publish_waiting(c, WAITING_REWRITTEN, facts=facts)
     if session_id in noted or journal is None:
         return
     noted.add(session_id)
+    is_own = c is not None and session_id == c.session_id
+    # This loop's own chat says why it was not sent again: its own note, so another loop's never hides it.
+    said = f"{REWRITTEN_ERROR}; not sent again: {restart}" if is_own and restart else REWRITTEN_ERROR
     try:
         state = journal.get(session_id) or {}
-        if state.get("error") == REWRITTEN_ERROR:
+        if state.get("error") == said:
             return  # an earlier process said it
-        journal.update(session_id, error=REWRITTEN_ERROR)
+        journal.update(session_id, error=said)
     except (sqlite3.Error, OSError):
         # Called from an `except` clause: a second error would end the daemon.
         # The journal still refuses the session; only the note waits.
         state = {}
+    if is_own:
+        log.warning(
+            "session %s: its transcript %s was rewritten in place (bytes already uploaded changed); "
+            "capture of this session stopped%s",
+            session_id,
+            state.get("path"),
+            f", not sent again: {restart}" if restart else "",
+        )
+        return
+    # Not this loop's chat: its own recorder (its loop, or the Probe service) sends it again or says why not.
     log.warning(
-        "session %s: its transcript %s was rewritten in place (bytes already uploaded "
-        "changed); capture of this session stopped and nothing will be re-uploaded",
+        "session %s: its transcript %s was rewritten in place (bytes already uploaded changed); "
+        "this loop does not send it, its own recorder sends it again whole or says why not",
         session_id,
         state.get("path"),
     )
+
+
+def _restart_own_chat(
+    journal: Journal | None, c: cfg.WatchConfig, wire: Wire, session_id: str, exc: SourceRewritten
+) -> str | None:
+    """The loop's own chat's file changed under what was sent: send it whole again as a new stream
+    (`Journal.restart_stream`, 12-02 plan T5). None when it was; else why not (a `RESTART_*`, "" for a
+    chat not this loop's), and the chat is parked (`_note_rewritten`). Never raises (called from an `except`)."""
+    if isinstance(exc, RestartRefused):
+        return exc.reason  # the server would not take it: never tried again in this pass
+    if journal is None or session_id != c.session_id:
+        return ""
+    try:
+        saved = (journal.get(session_id) or {}).get("path")
+        if saved and Path(saved) != c.transcript_path:
+            # Its stream was sent from another file (R8 moved it there; this loop's is the resolver's first
+            # rollout by name): the Probe service sends that one again, never this loop.
+            return RESTART_WRONG_FILE
+        gate = capture_gate.verdict(session_id)
+        if gate.blocked:
+            return RESTART_GAP_OPEN
+        validate_identity(c.transcript_path, wire.source, session_id)  # it is still this chat's
+        state = journal.get(session_id) or {}
+        journal.restart_stream(
+            session_id, c.transcript_path, wire.receipts(session_id), gaps=gate.gaps, cwd=str(c.cwd),
+            should_finalize=bool(state.get("finalize_requested")), should_send_images=cfg.pasted_images_on(),
+        )
+    except RestartRefused as refused:
+        return refused.reason
+    except Exception as error:  # noqa: BLE001 -- parked as before; tried again by the next process
+        log.warning("session %s: its rewritten transcript could not be sent again: %s", session_id, _safe_detail(error))
+        return type(error).__name__
+    log.warning("session %s: its transcript changed after Probe read it; %s", session_id,
+                _get_restart_text(journal, session_id))
+    return None
+
+
+def _get_restart_text(journal: Journal, session_id: str) -> str:
+    """How the restart sent it again (`journal.get_restart_text`); the plain line when it cannot be read.
+    Never raises: the restart is already sent."""
+    try:
+        return get_restart_text(journal.get(session_id) or {})
+    except Exception:  # noqa: BLE001 -- only the log line is at stake
+        return RESTART_WHOLE_TEXT
+
+
+def _get_rewrite_facts(journal: Journal | None, session_id: str, path: Path) -> dict | None:
+    """`Journal.get_rewrite_facts`, or None when they cannot be read. Never raises (called from an `except`)."""
+    try:
+        return journal.get_rewrite_facts(session_id, path) if journal is not None else None
+    except Exception:  # noqa: BLE001 -- only the service's note is at stake
+        return None
 
 
 def _defer_conflict(journal: Journal, session_id: str, exc: ReconciliationRequired) -> None:
@@ -600,6 +689,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
     holds the session's claim.
     """
     wire = Wire(cfg.api_base_url(), c.token, cfg.capture_source())
+    # From here this machine times its off stretches: a rewritten chat is vouched for from then (T5).
+    off_times.save_off_times_start()
     # A refusal the server's message registry wrote reaches the session's agent (R12). Set, not
     # passed: the constructor's shape stays the one every caller and stand-in knows.
     wire.on_refusal = forward_refusal
@@ -637,6 +728,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
     identity_ok = False
     # It proved it is another session's: the claim waits for the check again.
     mismatched = False
+    # A restart staged on the stopping pass: one more pass sends it (and finalizes) before the loop ends.
+    is_restart_staged = False
     try:
         while True:
             _beat(c)
@@ -894,8 +987,10 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
                             recorder.settled(int((journal.get(c.session_id) or {}).get("source_byte_end") or 0))
                     except SessionDeleted as exc:
                         _settle_deleted(journal, exc, deleted)
-                    except SourceRewritten:
-                        _note_rewritten(journal, state["session_id"], rewritten)
+                    except SourceRewritten as exc:
+                        refused = _restart_own_chat(journal, c, wire, state["session_id"], exc)
+                        if refused is not None:
+                            _note_rewritten(journal, state["session_id"], rewritten, c, refused)
                     except SourceMissing:
                         pass  # said once (journal/missing_source.py)
                     except (DeliveryPending, ReconciliationRequired, OSError, sqlite3.Error) as exc:
@@ -955,8 +1050,13 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
                     _publish_waiting(c, WAITING_OFF_HERE)
             except SessionDeleted as exc:
                 _settle_deleted(journal, exc, deleted, c.transcript_path)
-            except SourceRewritten:
-                _note_rewritten(journal, c.session_id, rewritten)
+            except SourceRewritten as exc:
+                refused = _restart_own_chat(journal, c, wire, c.session_id, exc)
+                if refused is not None:
+                    _note_rewritten(journal, c.session_id, rewritten, c, refused)
+                elif stopping and not is_restart_staged:
+                    is_restart_staged = True
+                    continue
             except (DeliveryPending, ReconciliationRequired, OSError, sqlite3.Error) as exc:
                 log.warning("capture pending; source and queue retained: %s", exc)
                 if not isinstance(exc, IdentityMismatch) and not _holds_claim(journal, c.session_id):
@@ -1103,14 +1203,19 @@ def _safe_detail(exc: BaseException) -> str:
     return said if isinstance(said, str) and said and said != str(exc) else type(exc).__name__
 
 
-def _publish_waiting(c: cfg.WatchConfig, text: str | None, other: str | None = None) -> None:
-    """Hosted: tell the Probe service why this loop holds no claim (None: it holds one, or
-    ends); its row's `last` says it. Never raises."""
+def _publish_waiting(
+    c: cfg.WatchConfig, text: str | None, other: str | None = None, facts: dict | None = None
+) -> None:
+    """Hosted: tell the Probe service why this loop holds no claim, or (WAITING_REWRITTEN, with
+    `facts`) sends nothing (None: it holds one, or ends); its row's `last` says it. Never raises."""
     waiting = getattr(c, "waiting", None)
     if waiting is None:
         return
+    reason = None if text is None else {"text": text, "other": other}
+    if reason is not None and facts is not None:
+        reason["facts"] = facts
     try:
-        waiting(None if text is None else {"text": text, "other": other})
+        waiting(reason)
     except Exception:  # noqa: BLE001 -- only the service's status line is at stake
         log.debug("could not publish why the recorder waits", exc_info=True)
 

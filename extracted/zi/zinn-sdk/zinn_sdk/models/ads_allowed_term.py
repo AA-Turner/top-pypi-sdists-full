@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsAllowedTerm")
 
 @_attrs_define
 class AdsAllowedTerm:
-    """One competitor name allowed in ONE ad group's ad text (za-237, docs/1006 §53).
+    """One competitor name allowed in ONE ad group's ad text.
 
     Attributes:
         id (UUID):

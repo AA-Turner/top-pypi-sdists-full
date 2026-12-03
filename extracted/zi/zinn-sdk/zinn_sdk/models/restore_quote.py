@@ -19,8 +19,7 @@ class RestoreQuote:
     that cannot be honoured is worse than none.
 
         Attributes:
-            domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             fqdn (str):
             restorable (bool):
             reason (None | str): Why not, when `restorable` is false. `NOT_IN_REDEMPTION` — the domain has not lapsed that

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytrilogy
-Version: 0.3.553
+Version: 0.3.556
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
@@ -31,8 +31,8 @@ Requires-Dist: playwright ; extra == 'report'
 Requires-Dist: fastapi ; extra == 'serve'
 Requires-Dist: uvicorn ; extra == 'serve'
 Requires-Dist: snowflake-sqlalchemy ; extra == 'snowflake'
-Requires-Dist: haybarn>=1.5.6rc1,<1.5.7 ; extra == 'vgi'
-Requires-Dist: vgi-python>=0.47,<0.48 ; python_full_version >= '3.13' and extra == 'vgi'
+Requires-Dist: haybarn>=2.0.1rc3,<2.0.2 ; extra == 'vgi'
+Requires-Dist: vgi-python>=0.55.2,<0.56 ; python_full_version >= '3.13' and extra == 'vgi'
 Provides-Extra: ai
 Provides-Extra: analysis
 Provides-Extra: bigquery

@@ -13,12 +13,12 @@ T = TypeVar("T", bound="PublicComputeTierPrice")
 
 @_attrs_define
 class PublicComputeTierPrice:
-    """One cadence a machine size is sold at. Integer minor units + an ISO currency code (CLAUDE.md §2.8).
+    """One cadence a machine size is sold at. Integer minor units + an ISO currency code.
 
     Attributes:
         interval (PublicComputeTierPriceInterval):
         amount_minor (int):
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
     """
 
     interval: PublicComputeTierPriceInterval

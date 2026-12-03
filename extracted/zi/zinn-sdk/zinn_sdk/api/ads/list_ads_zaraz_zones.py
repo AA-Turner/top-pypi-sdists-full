@@ -87,11 +87,11 @@ def sync_detailed(
 ) -> Response[Error | ListAdsZarazZonesResponse200]:
     """The Cloudflare zones a pasted Zaraz token can reach (the zone picker).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read
-    + Zaraz Edit) is used for this one call and NOT stored; it is never echoed back. Every page of zones
-    is read. A refusal carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or
-    Cloudflare's answer was not understood; names no vendor).
+     Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read + Zaraz Edit) is used
+    for this one call and NOT stored; it is never echoed back. Every page of zones is read. A refusal
+    carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`, `rateLimited`,
+    `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or Cloudflare's answer was
+    not understood; names no vendor).
 
     Args:
         body (ListAdsZarazZonesBody):
@@ -122,11 +122,11 @@ def sync(
 ) -> Error | ListAdsZarazZonesResponse200 | None:
     """The Cloudflare zones a pasted Zaraz token can reach (the zone picker).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read
-    + Zaraz Edit) is used for this one call and NOT stored; it is never echoed back. Every page of zones
-    is read. A refusal carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or
-    Cloudflare's answer was not understood; names no vendor).
+     Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read + Zaraz Edit) is used
+    for this one call and NOT stored; it is never echoed back. Every page of zones is read. A refusal
+    carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`, `rateLimited`,
+    `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or Cloudflare's answer was
+    not understood; names no vendor).
 
     Args:
         body (ListAdsZarazZonesBody):
@@ -152,11 +152,11 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsZarazZonesResponse200]:
     """The Cloudflare zones a pasted Zaraz token can reach (the zone picker).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read
-    + Zaraz Edit) is used for this one call and NOT stored; it is never echoed back. Every page of zones
-    is read. A refusal carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or
-    Cloudflare's answer was not understood; names no vendor).
+     Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read + Zaraz Edit) is used
+    for this one call and NOT stored; it is never echoed back. Every page of zones is read. A refusal
+    carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`, `rateLimited`,
+    `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or Cloudflare's answer was
+    not understood; names no vendor).
 
     Args:
         body (ListAdsZarazZonesBody):
@@ -185,11 +185,11 @@ async def asyncio(
 ) -> Error | ListAdsZarazZonesResponse200 | None:
     """The Cloudflare zones a pasted Zaraz token can reach (the zone picker).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read
-    + Zaraz Edit) is used for this one call and NOT stored; it is never echoed back. Every page of zones
-    is read. A refusal carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`,
-    `rateLimited`, `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or
-    Cloudflare's answer was not understood; names no vendor).
+     Gated on `ads.manage`. The customer's scoped Cloudflare API token (Zone Read + Zaraz Edit) is used
+    for this one call and NOT stored; it is never echoed back. Every page of zones is read. A refusal
+    carries `refusal.adsconnect.zaraz.<code>`: `tokenShape`, `tokenRejected`, `rateLimited`,
+    `unavailable` (Cloudflare answered 5xx), `unexpected` (our side failed or Cloudflare's answer was
+    not understood; names no vendor).
 
     Args:
         body (ListAdsZarazZonesBody):

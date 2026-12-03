@@ -26,13 +26,35 @@ pub(crate) struct NestedGateSamplingMetadata {
 
 pub struct NestedGateMemoEntry {
     pub(crate) bool_value: bool,
-    pub(crate) rule_id: Option<InternedString>,
-    pub(crate) secondary_exposures: Vec<SecondaryExposure>,
+    pub(crate) outcome: NestedGateOutcome,
     pub(crate) sampling_metadata: Option<NestedGateSamplingMetadata>,
     pub(crate) has_seen_analytical_gates: Option<bool>,
 }
 
+pub(crate) enum NestedGateOutcome {
+    RequiresIdList,
+    Evaluated {
+        rule_id: Option<InternedString>,
+        secondary_exposures: Vec<SecondaryExposure>,
+    },
+}
+
 type NestedGateMemo = AHashMap<InternedString, NestedGateMemoEntry>;
+
+// Only allocated for user-supplied adapters. Recovery reuses what was observed on
+// the real evaluation path instead of calling application code a second time.
+type OverrideObservations = AHashMap<
+    (super::evaluator::SpecType, InternedString),
+    std::collections::VecDeque<Option<Arc<EvaluatorResult>>>,
+>;
+
+#[derive(Clone, Default)]
+pub(super) struct RecordedInputs<'a> {
+    pub overrides: Option<Box<OverrideObservations>>,
+    pub cmab_draws: Vec<(&'a str, f64)>,
+    pub country_lookup_failed: bool,
+    pub ua_parser_failed: bool,
+}
 
 pub(crate) struct NestedExperimentExposure {
     pub(crate) experiment_name: InternedString,
@@ -40,9 +62,22 @@ pub(crate) struct NestedExperimentExposure {
     pub(crate) result: EvaluatorResult,
 }
 
+#[derive(Clone, Copy)]
 pub enum IdListResolution<'a> {
     MapLookup(&'a HashMap<String, IdList>),
     Callback(&'a dyn Fn(&str, &str) -> bool),
+}
+
+/// Kept outside the per-rule result so a nested gate or config mapping cannot
+/// erase the fact that the requested evaluation depended on an unavailable list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MissingIdList {
+    Legacy,
+    /// Run the normal path. Only a missing list warrants a second, silent evaluation.
+    Track,
+    Observed,
+    UseSpecDefault,
+    Required,
 }
 
 pub struct EvaluatorContext<'a> {
@@ -67,6 +102,12 @@ pub struct EvaluatorContext<'a> {
     /// Distinguishes a body that failed lazy materialization from an empty list.
     pub(crate) unresolved_missing_id_lists: bool,
     pub(crate) remote_id_lists: Option<RemoteIdListSession<'a>>,
+    pub(crate) missing_id_list: MissingIdList,
+    // A mapping or nested experiment can reset its result before recovery runs.
+    pub(super) parser_failure: Option<&'static str>,
+    pub(super) is_probe: bool,
+    pub(super) evaluation_time: Option<i64>,
+    pub(super) recorded: RecordedInputs<'a>,
     pub gcir_hashes: Vec<u64>,
 }
 
@@ -106,12 +147,64 @@ impl<'a> EvaluatorContext<'a> {
             nested_experiment_exposures: Vec::new(),
             unresolved_missing_id_lists: false,
             remote_id_lists: None,
+            missing_id_list: MissingIdList::Legacy,
+            parser_failure: None,
+            is_probe: false,
+            evaluation_time: None,
+            recorded: RecordedInputs::default(),
             gcir_hashes: Vec::new(),
         }
     }
 
+    /// Shares the pinned inputs but discards exposures, list accesses, and memo writes.
+    pub(super) fn for_probe(&self, recorded: RecordedInputs<'a>) -> Self {
+        Self {
+            nested_count: self.nested_count,
+            unavailable_values: self.unavailable_values,
+            retained_conditions: self.retained_conditions,
+            unresolved_missing_id_lists: self.unresolved_missing_id_lists,
+            reuse_default_only_layer_values: self.reuse_default_only_layer_values,
+            manual_layer_exposure_only: self.manual_layer_exposure_only,
+            missing_id_list: MissingIdList::UseSpecDefault,
+            is_probe: true,
+            evaluation_time: self.evaluation_time,
+            recorded,
+            ..Self::new(
+                self.user,
+                self.specs_data,
+                self.id_list_resolver,
+                self.hashing,
+                self.app_id,
+                self.override_adapter,
+                self.should_user_third_party_parser,
+                false,
+            )
+        }
+    }
+
+    /// Recovery may reach another Remote list. Reuse this evaluation's answers and deadline.
+    pub(super) fn run_probe<T>(&mut self, probe: &mut Self, run: impl FnOnce(&mut Self) -> T) -> T {
+        probe.remote_id_lists = self.remote_id_lists.take();
+        let result = run(probe);
+        self.remote_id_lists = probe.remote_id_lists.take();
+        result
+    }
+
+    pub(super) fn time_millis(&mut self) -> i64 {
+        if self.missing_id_list == MissingIdList::Legacy {
+            return chrono::Utc::now().timestamp_millis();
+        }
+        *self
+            .evaluation_time
+            .get_or_insert_with(|| chrono::Utc::now().timestamp_millis())
+    }
+
     pub fn reset_result(&mut self) {
-        self.nested_count = 0;
+        self.reset_result_at_depth(0);
+    }
+
+    pub(super) fn reset_result_at_depth(&mut self, depth: u16) {
+        self.nested_count = depth;
         self.result.clear_for_reuse();
         self.sampling_metadata_revision = self.sampling_metadata_revision.wrapping_add(1);
     }

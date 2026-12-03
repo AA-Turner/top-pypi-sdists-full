@@ -26,7 +26,8 @@ The definitions are the ones ``docs/logical_scenarios.md`` states:
 * the **members** of a junction are the paths through it that are reachable
   from the ego's way through the routing graph's ``conflicting`` relation,
   within :data:`JUNCTION_RADIUS_M`; a member is named by the first junction
-  lanelet of its path (where it enters), and its **approach** is that
+  lanelet of its path (where it enters), its **turn** is that of the whole
+  path through the junction, and its **approach** is that
   lanelet's heading where it enters, against the ego's (see
   :func:`approach_of`);
 * a **crosswalk** (a lanelet of subtype ``crosswalk``) is on the junction's
@@ -88,7 +89,12 @@ __all__ = [
     "approach_of",
     "junction_turn",
     "paths_from_left",
+    "polylines_cross",
 ]
+
+#: The most lanelets a path through a junction is walked over: the lanelet
+#: before it, its junction lanelets, the one after (:meth:`MapFeatures.path_lanelets`).
+MAX_PATH_LANELETS = 8
 
 #: A stop line further than this (m) beyond a lanelet's end is not on it.
 _ON_STOP_LINE_M = 0.1
@@ -163,8 +169,9 @@ class JunctionMember:
         lanelet: The path's first junction lanelet: where it enters.
         approach: ``same``, ``left``, ``right`` or ``opposite``
             (:func:`approach_of`), by that lanelet's heading.
-        turn: The path's turn: ``straight``, or the one non-straight
-            ``turn_direction`` of its lanelets (``mixed`` for both ways).
+        turn: The turn of the whole path through the junction:
+            ``straight``, or the one non-straight ``turn_direction`` of its
+            lanelets (``mixed`` for both ways).
         conflicts: Whether any lanelet of the path conflicts with the ego's
             way through.
     """
@@ -219,6 +226,42 @@ def _segment_intersection(
     if -1e-9 <= a <= 1.0 + 1e-9 and -1e-9 <= b <= 1.0 + 1e-9:
         return a, b
     return None
+
+
+def polylines_cross(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> bool:
+    """Whether the polylines *a* and *b* (map frame) cross or touch."""
+    for i in range(len(a) - 1):
+        ax0 = min(a[i][0], a[i + 1][0])
+        ax1 = max(a[i][0], a[i + 1][0])
+        ay0 = min(a[i][1], a[i + 1][1])
+        ay1 = max(a[i][1], a[i + 1][1])
+        for j in range(len(b) - 1):
+            if (
+                max(b[j][0], b[j + 1][0]) < ax0 - 1e-9
+                or min(b[j][0], b[j + 1][0]) > ax1 + 1e-9
+                or max(b[j][1], b[j + 1][1]) < ay0 - 1e-9
+                or min(b[j][1], b[j + 1][1]) > ay1 + 1e-9
+            ):
+                continue
+            if _segment_intersection(a[i], a[i + 1], b[j], b[j + 1]) is not None:
+                return True
+    return False
+
+
+def _joined_centreline(lanelets: Sequence[ConstLanelet]) -> list[tuple[float, float]]:
+    """The centrelines of consecutive *lanelets* joined into one polyline
+    (map frame), a point shared by two lanelets kept once."""
+    points: list[tuple[float, float]] = []
+    for lanelet in lanelets:
+        for point in _centreline(lanelet):
+            if (
+                points
+                and math.hypot(point[0] - points[-1][0], point[1] - points[-1][1])
+                < 1e-9
+            ):
+                continue
+            points.append(point)
+    return points
 
 
 def _project_on_segment(
@@ -385,13 +428,13 @@ class MapFeatures:
             self.graph.previous(lanelet), _start_heading(lanelet), ahead=False
         )
 
-    def path_reach(self, entry: ConstLanelet) -> tuple[float, float, float]:
-        """``(before, through, after)`` of the path entering a junction on
-        *entry* (its first junction lanelet), in metres: the road before it,
-        back to the junction before or a dead end; its junction lanelets from
-        *entry* on; the road after them, on to the next junction or a dead
-        end.  Each walked the straightest way, as a crossing pose's
-        ``distance`` is, and no further than :data:`PATH_REACH_MAX_M`.
+    def path_reach(self, entry: ConstLanelet) -> tuple[float, float]:
+        """``(before, after)`` of the path entering a junction on *entry* (its
+        first junction lanelet), in metres: the road before it, back to the
+        junction before or a dead end; the road after its junction lanelets
+        from *entry* on, on to the next junction or a dead end.  Each walked
+        the straightest way, as a crossing pose's ``distance`` is, and no
+        further than :data:`PATH_REACH_MAX_M`.
         """
         seen = {int(entry.id)}
         before = 0.0
@@ -406,7 +449,6 @@ class MapFeatures:
             seen.add(int(previous.id))
             before += self.length(previous)
             current = previous
-        through = self.length(entry)
         current = entry
         for _hop in range(_MAX_JUNCTION_HOPS):
             on = self.straightest_following(current)
@@ -416,7 +458,6 @@ class MapFeatures:
             if not self.is_junction(following) or int(following.id) in seen:
                 break
             seen.add(int(following.id))
-            through += self.length(following)
             current = following
         after = 0.0
         while after < PATH_REACH_MAX_M:
@@ -429,13 +470,44 @@ class MapFeatures:
             seen.add(int(road.id))
             after += self.length(road)
             current = road
-        return before, through, after
+        return before, after
 
     def straightest_following(self, lanelet: ConstLanelet) -> Optional[ConstLanelet]:
         """The successor that turns least out of it, or ``None``."""
         return _straightest(
             self.graph.following(lanelet), _end_heading(lanelet), ahead=True
         )
+
+    def path_lanelets(self, first: ConstLanelet) -> tuple[list[ConstLanelet], int]:
+        """The lanelets of the path through a junction entered by *first*
+        (its first junction lanelet): the lanelet before it (when there is
+        one), its junction lanelets, the one after them -- each the
+        straightest; and how many come before *first* (0 or 1)."""
+        lanelets: list[ConstLanelet] = []
+        before = 0
+        previous = self.straightest_previous(first)
+        if previous is not None:
+            entering: ConstLanelet = previous
+            lanelets.append(entering)
+            before = 1
+        lanelets.append(first)
+        current = first
+        for _hop in range(MAX_PATH_LANELETS):
+            following = self.straightest_following(current)
+            if following is None:
+                break
+            nxt: ConstLanelet = following
+            lanelets.append(nxt)
+            if not self.is_junction(nxt):
+                break
+            current = nxt
+        return lanelets, before
+
+    def path_centreline(self, first: ConstLanelet) -> list[tuple[float, float]]:
+        """The centreline (map frame) of the path through a junction entered
+        by *first* (:meth:`path_lanelets`), joined into one polyline."""
+        lanelets, _before = self.path_lanelets(first)
+        return _joined_centreline(lanelets)
 
     def _walk(
         self, own: LaneSpan, limit: float, forward: bool, skip: dict[int, LaneSpan]
@@ -889,6 +961,27 @@ class MapFeatures:
                 return True
         return False
 
+    def stop_line_by(
+        self, lanelet: ConstLanelet, end_s: float, traffic_light: bool
+    ) -> bool:
+        """Whether a stop line *lanelet* owns -- a traffic light's, with
+        *traffic_light* -- is no further along it than *end_s* (m).
+
+        A stop line before *lanelet*'s start is; one past its end is only
+        when *end_s* is its end (within 0.1 m).  A route that ends *end_s*
+        along *lanelet* reaches such a line (#2807).
+        """
+        from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
+
+        for element in lanelet.regulatoryElements:
+            if traffic_light and not MapFeatures.is_traffic_light(element):
+                continue
+            if not regulatory_element_stop_lines(element, set()):
+                continue
+            if self._stop_line_s(lanelet, element) <= end_s + _ON_STOP_LINE_M:
+                return True
+        return False
+
     def _stop_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
         """Where on *lanelet* *element*'s stop line is (m along it), or -1.
 
@@ -896,6 +989,13 @@ class MapFeatures:
         lanelets after a stop line often carry the same light.  An element
         without a stop line stops at the lanelet's end.
         """
+        s = self._stop_line_s(lanelet, element)
+        return s if math.isfinite(s) else -1.0
+
+    def _stop_line_s(self, lanelet: ConstLanelet, element: RegulatoryElement) -> float:
+        """Where on *lanelet* *element*'s stop line is (m along it): minus
+        infinity when it lies before *lanelet*, infinity past it, and the
+        lanelet's end for an element without a stop line."""
         from ..utils.stop_line import regulatory_element_stop_lines  # noqa: PLC0415
 
         length = self.length(lanelet)
@@ -917,10 +1017,10 @@ class MapFeatures:
             heading = _start_heading(lanelet) if at_start else _end_heading(lanelet)
             ex, ey = centreline[0] if at_start else centreline[-1]
             beyond = (mx - ex) * math.cos(heading) + (my - ey) * math.sin(heading)
-            if (at_start and beyond < -_ON_STOP_LINE_M) or (
-                not at_start and beyond > _ON_STOP_LINE_M
-            ):
-                return -1.0
+            if at_start and beyond < -_ON_STOP_LINE_M:
+                return -math.inf
+            if not at_start and beyond > _ON_STOP_LINE_M:
+                return math.inf
         return s
 
     def traffic_light_stops(self, lanelet: ConstLanelet) -> list[tuple[float, int]]:
@@ -998,11 +1098,12 @@ class MapFeatures:
                 members[oid] = other
                 frontier.append(other)
         # A member part-way along another path through the junction is
-        # classified, and placed, by where that path enters: its first
-        # junction lanelet.
+        # placed by where that path enters (its first junction lanelet), and
+        # classified by the whole path: the part of a turn split in two
+        # lanelets before the turning one is not a path of its own (#2724).
         paths: dict[tuple[int, str], JunctionMember] = {}
         for oid in sorted(members):
-            path = self._path_into(members[oid])
+            path = self._path_through(members[oid])
             first = path[0]
             if int(first.id) in own:
                 continue  # a branch off the ego's own way
@@ -1030,6 +1131,22 @@ class MapFeatures:
                 break
             enters: ConstLanelet = entering
             path.insert(0, enters)
+        return path
+
+    def _path_through(self, lanelet: ConstLanelet) -> list[ConstLanelet]:
+        """The path through its junction *lanelet* is on: :meth:`_path_into`
+        it, then on through the straightest junction successors (at most
+        :data:`_MAX_JUNCTION_HOPS`), to where it leaves the junction."""
+        path = self._path_into(lanelet)
+        for _hop in range(_MAX_JUNCTION_HOPS):
+            after = [p for p in self.following(path[-1]) if self.is_junction(p)]
+            if not after:
+                break
+            leaving = _straightest(after, _end_heading(path[-1]), ahead=True)
+            if leaving is None or any(int(leaving.id) == int(p.id) for p in path):
+                break
+            leaves: ConstLanelet = leaving
+            path.append(leaves)
         return path
 
     # -- crosswalks ----------------------------------------------------------

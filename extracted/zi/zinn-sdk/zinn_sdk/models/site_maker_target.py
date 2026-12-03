@@ -18,8 +18,7 @@ T = TypeVar("T", bound="SiteMakerTarget")
 class SiteMakerTarget:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         hostname (str):
         publishable (bool): Whether this transport can accept a generated site at all.
         occupancy (SiteMakerOccupancy): What is on a destination right now. ⛔ `unknown` is **not** `empty`: an empty

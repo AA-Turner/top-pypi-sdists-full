@@ -12,10 +12,10 @@ T = TypeVar("T", bound="AdsAutopilotAccountHoldType0")
 
 @_attrs_define
 class AdsAutopilotAccountHoldType0:
-    """za-80 (docs/1006 §53): whether Google has paused the whole account (advertiser verification, suspension, billing),
-    read every hour. While `held`, no automatic change judged on traffic is sent or queued; the hour it lifts the
-    autopilot resumes and every running push test's end date moves on by the days it was paused (`tests_extended`). Null
-    before the account was first checked. Read from rows only.
+    """whether Google has paused the whole account (advertiser verification, suspension, billing), read every hour. While
+    `held`, no automatic change judged on traffic is sent or queued; the hour it lifts the autopilot resumes and every
+    running push test's end date moves on by the days it was paused (`tests_extended`). Null before the account was
+    first checked. Read from rows only.
 
         Attributes:
             held (bool):

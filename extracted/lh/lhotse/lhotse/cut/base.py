@@ -220,6 +220,20 @@ class Cut:
         """
         return type(self)(**{**self.__dict__, **replace_attrs})
 
+    def copy_with(self, **kwargs) -> "Cut":
+        """
+        Return a copy of this cut with the selected fields overwritten.
+
+        Alias for :meth:`copy`, provided for API consistency with other Lhotse
+        manifests (e.g. :class:`~lhotse.supervision.SupervisionSegment` or
+        :class:`~lhotse.audio.Recording`) that also expose ``copy_with``.
+
+        Example::
+
+            >>> cut2 = cut.copy_with(start=5.0)
+        """
+        return self.copy(**kwargs)
+
     @property
     def has_overlapping_supervisions(self) -> bool:
         if len(self.supervisions) < 2:
@@ -508,7 +522,7 @@ class Cut:
             trimmed = self.truncate(
                 offset=new_start,
                 duration=new_duration,
-                keep_excessive_supervisions=keep_overlapping,
+                keep_excessive_supervisions=True,
                 _supervisions_index=supervisions_index,
             )
 
@@ -724,12 +738,15 @@ class Cut:
                 duration = add_durations(
                     cur_end, -offset, sampling_rate=self.sampling_rate
                 )
+                group_ids = {s.id for s in supervision_group}
                 new_cuts.append(
                     self.truncate(
                         offset=offset,
                         duration=duration,
-                        keep_excessive_supervisions=False,
-                    ).with_id(f"{self.id}-{max_pause}-{group_idx}")
+                        keep_excessive_supervisions=True,
+                    )
+                    .filter_supervisions(lambda s: s.id in group_ids)
+                    .with_id(f"{self.id}-{max_pause}-{group_idx}")
                 )
                 group_idx += 1
                 supervision_group = [sup]
@@ -739,12 +756,15 @@ class Cut:
         if len(supervision_group) > 0:
             offset = supervision_group[0].start
             duration = add_durations(cur_end, -offset, sampling_rate=self.sampling_rate)
+            group_ids = {s.id for s in supervision_group}
             new_cuts.append(
                 self.truncate(
                     offset=offset,
                     duration=duration,
-                    keep_excessive_supervisions=False,
-                ).with_id(f"{self.id}-{max_pause}-{group_idx}")
+                    keep_excessive_supervisions=True,
+                )
+                .filter_supervisions(lambda s: s.id in group_ids)
+                .with_id(f"{self.id}-{max_pause}-{group_idx}")
             )
         # The total number of supervisions should be the same.
         assert sum(len(c.supervisions) for c in new_cuts) == len(self.supervisions), (
@@ -813,6 +833,8 @@ class Cut:
             "source_cut_start": self.start,
         }
         for i in range(n_windows):
+            if not self._has_samples_from(hop * i):
+                break
             sub = self.truncate(
                 offset=hop * i,
                 duration=best_duration,
@@ -867,6 +889,8 @@ class Cut:
         supervisions_index = self.index_supervisions(index_mixed_tracks=True)
 
         for i in range(n_windows):
+            if not self._has_samples_from(hop * i):
+                break
             new_cuts.append(
                 self.truncate(
                     offset=hop * i,
@@ -876,6 +900,16 @@ class Cut:
                 ).with_id(f"{self.id}-{i}")
             )
         return CutSet.from_cuts(new_cuts)
+
+    def _has_samples_from(self, offset: Seconds) -> bool:
+        """
+        Whether at least one sample of this cut lies at or after ``offset``.
+        A cut whose duration is less than one sample over a whole number of hops
+        has none left for the window that would start at the last hop.
+        """
+        return (
+            add_durations(self.duration, -offset, sampling_rate=self.sampling_rate) > 0
+        )
 
     def index_supervisions(
         self, index_mixed_tracks: bool = False, keep_ids: Optional[Set[str]] = None

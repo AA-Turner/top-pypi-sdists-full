@@ -98,16 +98,16 @@ def sync_detailed(
 ) -> Response[ConnectComputeServerManagedCareResponse202 | Error]:
     """Connect a Zinn® Managed machine so we can patch and watch it.
 
-     SERVERCARE-r2 (docs/1321). Borrows one-time root access, installs the care report agent (a systemd
-    timer that posts `POST /v1/compute/care/report` with a per-machine token) and enables unattended
-    security updates. Runs as a Temporal workflow; answers `202` with the connection as it stands.
-    Audit-logged `compute.managed_care.connect` with NO body (the body is a root credential). Requires
-    `sites.view` and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the
-    machine is self-managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an
-    unpaid account, `503` when the workflow service is unreachable.
+     Borrows one-time root access, installs the care report agent (a systemd timer that posts `POST
+    /v1/compute/care/report` with a per-machine token) and enables unattended security updates. Runs as
+    a Temporal workflow; answers `202` with the connection as it stands. Audit-logged
+    `compute.managed_care.connect` with NO body (the body is a root credential). Requires `sites.view`
+    and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the machine is self-
+    managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an unpaid account,
+    `503` when the workflow service is unreachable.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectComputeServerManagedCareBody):
 
@@ -139,16 +139,16 @@ def sync(
 ) -> ConnectComputeServerManagedCareResponse202 | Error | None:
     """Connect a Zinn® Managed machine so we can patch and watch it.
 
-     SERVERCARE-r2 (docs/1321). Borrows one-time root access, installs the care report agent (a systemd
-    timer that posts `POST /v1/compute/care/report` with a per-machine token) and enables unattended
-    security updates. Runs as a Temporal workflow; answers `202` with the connection as it stands.
-    Audit-logged `compute.managed_care.connect` with NO body (the body is a root credential). Requires
-    `sites.view` and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the
-    machine is self-managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an
-    unpaid account, `503` when the workflow service is unreachable.
+     Borrows one-time root access, installs the care report agent (a systemd timer that posts `POST
+    /v1/compute/care/report` with a per-machine token) and enables unattended security updates. Runs as
+    a Temporal workflow; answers `202` with the connection as it stands. Audit-logged
+    `compute.managed_care.connect` with NO body (the body is a root credential). Requires `sites.view`
+    and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the machine is self-
+    managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an unpaid account,
+    `503` when the workflow service is unreachable.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectComputeServerManagedCareBody):
 
@@ -175,16 +175,16 @@ async def asyncio_detailed(
 ) -> Response[ConnectComputeServerManagedCareResponse202 | Error]:
     """Connect a Zinn® Managed machine so we can patch and watch it.
 
-     SERVERCARE-r2 (docs/1321). Borrows one-time root access, installs the care report agent (a systemd
-    timer that posts `POST /v1/compute/care/report` with a per-machine token) and enables unattended
-    security updates. Runs as a Temporal workflow; answers `202` with the connection as it stands.
-    Audit-logged `compute.managed_care.connect` with NO body (the body is a root credential). Requires
-    `sites.view` and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the
-    machine is self-managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an
-    unpaid account, `503` when the workflow service is unreachable.
+     Borrows one-time root access, installs the care report agent (a systemd timer that posts `POST
+    /v1/compute/care/report` with a per-machine token) and enables unattended security updates. Runs as
+    a Temporal workflow; answers `202` with the connection as it stands. Audit-logged
+    `compute.managed_care.connect` with NO body (the body is a root credential). Requires `sites.view`
+    and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the machine is self-
+    managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an unpaid account,
+    `503` when the workflow service is unreachable.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectComputeServerManagedCareBody):
 
@@ -214,16 +214,16 @@ async def asyncio(
 ) -> ConnectComputeServerManagedCareResponse202 | Error | None:
     """Connect a Zinn® Managed machine so we can patch and watch it.
 
-     SERVERCARE-r2 (docs/1321). Borrows one-time root access, installs the care report agent (a systemd
-    timer that posts `POST /v1/compute/care/report` with a per-machine token) and enables unattended
-    security updates. Runs as a Temporal workflow; answers `202` with the connection as it stands.
-    Audit-logged `compute.managed_care.connect` with NO body (the body is a root credential). Requires
-    `sites.view` and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the
-    machine is self-managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an
-    unpaid account, `503` when the workflow service is unreachable.
+     Borrows one-time root access, installs the care report agent (a systemd timer that posts `POST
+    /v1/compute/care/report` with a per-machine token) and enables unattended security updates. Runs as
+    a Temporal workflow; answers `202` with the connection as it stands. Audit-logged
+    `compute.managed_care.connect` with NO body (the body is a root credential). Requires `sites.view`
+    and `billing.payment.manage`. `422 refusal.compute.careNotOnThisServer` when the machine is self-
+    managed, `422 refusal.compute.carePausedSettleAccount` when care is paused for an unpaid account,
+    `503` when the workflow service is unreachable.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectComputeServerManagedCareBody):
 

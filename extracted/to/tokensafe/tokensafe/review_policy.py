@@ -1,0 +1,583 @@
+"""Policy, entitlement gating, and shadow ROI ledger for TokenSafe Review Gatekeeper.
+
+Team / Enterprise tier only:
+  - Uses Ed25519-signed license tiers via ``LicenseManager.get_active_license()``.
+  - Optional signed license payload flag ``review_gatekeeper`` overrides tier default.
+  - Operator env ``TOKENSAFE_REVIEW_DISABLED=1`` disables the gate fail-closed.
+
+Default mode is ``dry_run`` (shadow mode) with ``auto_merge_tier0: false`` so teams
+observe Tier 0/1/2 classifications and time saved before turning on ``enforce``.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from tokensafe.atomic_io import write_atomic
+
+TEAM_TIERS = frozenset({"team", "enterprise"})
+VALID_MODES = frozenset({"dry_run", "enforce"})
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+DEFAULT_CRITICAL_PATHS: Tuple[str, ...] = (
+    "auth",
+    "billing",
+    "payment",
+    "stripe",
+    "checkout",
+    "migration",
+    "migrations",
+    "schema",
+    "security",
+    "permission",
+    "rbac",
+    "acl",
+    ".github/workflows",
+    ".tokensafe/review.json",
+    "secret",
+)
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "mode": "dry_run",
+    "auto_merge_tier0": False,
+    "base_branch": "main",
+    "max_pre_review_loops": 2,
+    "critical_paths": list(DEFAULT_CRITICAL_PATHS),
+    "god_node_top_n": 10,
+    "tier0_max_score": 20,
+    "tier1_max_score": 55,
+    "test_command": "",
+    "test_timeout_seconds": 120,
+    "check_ci": True,
+    "rollout": {
+        "stage": "report",
+        "probation_clean_tier0": 10,
+        "approval_requires_codeowner": True,
+        "freeze": False,
+        "freeze_reason": "",
+        "legacy_full_migrated": False,
+    },
+    "outcomes": {
+        "window_days": 7,
+        "hotfix_window_days": 14,
+        "incident_labels": ["incident", "sev1", "sev2", "security"],
+        "revert_patterns": ["^revert\\b", "this reverts commit"],
+    },
+    "roi": {"min_sample": 30, "baseline": "tier_1_2"},
+    "audit": {
+        "enabled": True,
+        "cloud": True,
+        "retention_days": 400,
+        "sink": {
+            "url": "",
+            "token_env": "TOKENSAFE_AUDIT_TOKEN",
+            "format": "jsonl",
+            "batch": 50,
+        },
+    },
+    "routing": {
+        "enabled": False,
+        "max_reviewers": 2,
+        "load_balance": True,
+        "exclude_bots": True,
+    },
+    "rules": {
+        "packs": ["migrations", "dependencies", "openapi", "network", "license"],
+        "overrides": {},
+    },
+    "fix": {"enabled": False, "allow_tier2": False},
+    "platforms": {
+        "github": {"enabled": True},
+        "gitlab": {"enabled": False, "base_url": "", "token_env": "GITLAB_TOKEN"},
+    },
+    "semantic_critic": {
+        "enabled": False,
+        "max_bundle_tokens": 4000,
+        "provider": "cloud",
+    },
+}
+
+_EST_MINUTES_BY_TIER = {
+    "tier_0": 15,
+    "tier_1": 8,
+    "tier_2": 0,
+}
+
+
+def _env_disabled() -> bool:
+    raw = (os.environ.get("TOKENSAFE_REVIEW_DISABLED") or "").strip().lower()
+    return raw in _TRUTHY
+
+
+def _normalize_mode(value: Any, default: str = "dry_run") -> str:
+    norm = str(value or "").strip().lower().replace("-", "_")
+    if norm in VALID_MODES:
+        return norm
+    return default
+
+
+def _coerce_int(value: Any, default: int, minimum: int = 0) -> int:
+    """Tolerate malformed repo config: a bad value falls back, never raises."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = int(default)
+    return max(minimum, parsed)
+
+
+def _env_allow_downgrade() -> bool:
+    raw = (os.environ.get("TOKENSAFE_REVIEW_MODE_ALLOW_DOWNGRADE") or "").strip().lower()
+    return raw in _TRUTHY
+
+
+def check_access() -> Dict[str, Any]:
+    """Check whether the active license entitles the Review Gatekeeper feature."""
+    if _env_disabled():
+        return {
+            "allowed": False,
+            "tier": "disabled",
+            "reason": "Review Gatekeeper is disabled by TOKENSAFE_REVIEW_DISABLED.",
+        }
+
+    from tokensafe.license_manager import LicenseManager
+
+    try:
+        tier, payload = LicenseManager.get_active_license()
+    except Exception:
+        tier, payload = "guest", {}
+
+    norm_tier = str(tier or "guest").strip().lower() or "guest"
+    payload = payload if isinstance(payload, dict) else {}
+
+    if "review_gatekeeper" in payload:
+        allowed = bool(payload.get("review_gatekeeper"))
+    else:
+        allowed = norm_tier in TEAM_TIERS
+
+    if not allowed:
+        return {
+            "allowed": False,
+            "tier": norm_tier,
+            "is_trial": bool(payload.get("is_trial", False)),
+            "reason": (
+                f"Review Gatekeeper & Risk Router requires a TokenSafe Team or Enterprise license "
+                f"(active tier: '{norm_tier}'). Start a 7-day Team trial or upgrade via 'tokensafe activate <key>'."
+            ),
+        }
+
+    return {
+        "allowed": True,
+        "tier": norm_tier,
+        "is_trial": bool(payload.get("is_trial", False)),
+        "reason": "ok",
+    }
+
+
+def config_path(workspace: str) -> str:
+    return os.path.join(os.path.abspath(workspace or "."), ".tokensafe", "review.json")
+
+
+def state_path(workspace: str) -> str:
+    return os.path.join(os.path.abspath(workspace or "."), ".tokensafe", "review_state.json")
+
+
+def history_path(workspace: str) -> str:
+    return os.path.join(os.path.abspath(workspace or "."), ".tokensafe", "review_history.jsonl")
+
+
+def _deep_merge_config(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    merged = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k].update(v)
+        elif v is not None:
+            merged[k] = v
+    return merged
+
+
+def _normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Coerce an arbitrary config dict into the effective, safe shape."""
+    from tokensafe.review_contracts import STAGES, canonical_policy_hash
+
+    cfg = _deep_merge_config(DEFAULT_CONFIG, cfg)
+    repo_mode = _normalize_mode(cfg.get("mode"), "dry_run")
+    env_mode = (os.environ.get("TOKENSAFE_REVIEW_MODE") or "").strip().lower().replace("-", "_")
+    if env_mode in VALID_MODES:
+        # The environment may tighten (dry_run -> enforce) but must not silently
+        # downgrade a repo that declared enforce; operators need the explicit
+        # TOKENSAFE_REVIEW_MODE_ALLOW_DOWNGRADE escape hatch.
+        if repo_mode == "enforce" and env_mode == "dry_run" and not _env_allow_downgrade():
+            cfg["mode"] = repo_mode
+        else:
+            cfg["mode"] = env_mode
+    else:
+        cfg["mode"] = repo_mode
+
+    cfg["auto_merge_tier0"] = bool(cfg.get("auto_merge_tier0", False))
+    cfg["max_pre_review_loops"] = _coerce_int(cfg.get("max_pre_review_loops", 2), 2, 1)
+    cfg["god_node_top_n"] = _coerce_int(cfg.get("god_node_top_n", 10), 10, 1)
+    cfg["tier0_max_score"] = _coerce_int(cfg.get("tier0_max_score", 20), 20, 0)
+    cfg["tier1_max_score"] = max(
+        cfg["tier0_max_score"] + 1,
+        _coerce_int(cfg.get("tier1_max_score", 55), 55, 1),
+    )
+    cfg["test_command"] = str(cfg.get("test_command") or "").strip()
+    cfg["test_timeout_seconds"] = _coerce_int(cfg.get("test_timeout_seconds", 120), 120, 10)
+    cfg["check_ci"] = bool(cfg.get("check_ci", True))
+
+    rollout = cfg.get("rollout") if isinstance(cfg.get("rollout"), dict) else {}
+    stage = str(rollout.get("stage") or "report").strip().lower()
+    if stage not in STAGES:
+        stage = "report"
+    legacy_full = bool(cfg.get("auto_merge_tier0")) and stage == "report"
+    if legacy_full:
+        # 5.0/5.1 teams that already enabled auto-merge keep the previous
+        # behaviour; the flag is surfaced so the UI can ask for a re-confirmation.
+        stage = "full"
+    env_freeze = (os.environ.get("TOKENSAFE_REVIEW_FREEZE") or "").strip().lower()
+    cfg["rollout"] = {
+        "stage": stage,
+        "probation_clean_tier0": _coerce_int(rollout.get("probation_clean_tier0", 10), 10, 0),
+        "approval_requires_codeowner": bool(rollout.get("approval_requires_codeowner", True)),
+        "freeze": bool(rollout.get("freeze", False)) or env_freeze in _TRUTHY,
+        "freeze_reason": str(rollout.get("freeze_reason") or "").strip(),
+        "legacy_full_migrated": bool(rollout.get("legacy_full_migrated", False)) or legacy_full,
+    }
+
+    outcomes = cfg.get("outcomes") if isinstance(cfg.get("outcomes"), dict) else {}
+    labels = outcomes.get("incident_labels")
+    patterns = outcomes.get("revert_patterns")
+    cfg["outcomes"] = {
+        "window_days": _coerce_int(outcomes.get("window_days", 7), 7, 1),
+        "hotfix_window_days": _coerce_int(outcomes.get("hotfix_window_days", 14), 14, 1),
+        "incident_labels": [str(x).strip().lower() for x in labels if str(x).strip()]
+        if isinstance(labels, list)
+        else list(DEFAULT_CONFIG["outcomes"]["incident_labels"]),
+        "revert_patterns": [str(x) for x in patterns if str(x).strip()]
+        if isinstance(patterns, list)
+        else list(DEFAULT_CONFIG["outcomes"]["revert_patterns"]),
+    }
+
+    roi = cfg.get("roi") if isinstance(cfg.get("roi"), dict) else {}
+    baseline = str(roi.get("baseline") or "tier_1_2").strip().lower()
+    cfg["roi"] = {
+        "min_sample": _coerce_int(roi.get("min_sample", 30), 30, 1),
+        "baseline": baseline if baseline in ("tier_1_2", "pre_enforce") else "tier_1_2",
+    }
+
+    audit = cfg.get("audit") if isinstance(cfg.get("audit"), dict) else {}
+    sink = audit.get("sink") if isinstance(audit.get("sink"), dict) else {}
+    fmt = str(sink.get("format") or "jsonl").strip().lower()
+    cfg["audit"] = {
+        "enabled": bool(audit.get("enabled", True)),
+        "cloud": bool(audit.get("cloud", True)),
+        "retention_days": _coerce_int(audit.get("retention_days", 400), 400, 1),
+        "sink": {
+            "url": str(sink.get("url") or "").strip(),
+            "token_env": str(sink.get("token_env") or "TOKENSAFE_AUDIT_TOKEN").strip(),
+            "format": fmt if fmt in ("jsonl", "cef") else "jsonl",
+            "batch": _coerce_int(sink.get("batch", 50), 50, 1),
+        },
+    }
+
+    routing = cfg.get("routing") if isinstance(cfg.get("routing"), dict) else {}
+    cfg["routing"] = {
+        "enabled": bool(routing.get("enabled", False)),
+        "max_reviewers": _coerce_int(routing.get("max_reviewers", 2), 2, 1),
+        "load_balance": bool(routing.get("load_balance", True)),
+        "exclude_bots": bool(routing.get("exclude_bots", True)),
+    }
+
+    rules = cfg.get("rules") if isinstance(cfg.get("rules"), dict) else {}
+    packs = rules.get("packs")
+    overrides = rules.get("overrides")
+    cfg["rules"] = {
+        "packs": [str(x).strip() for x in packs if str(x).strip()]
+        if isinstance(packs, list)
+        else list(DEFAULT_CONFIG["rules"]["packs"]),
+        "overrides": dict(overrides) if isinstance(overrides, dict) else {},
+    }
+
+    fix = cfg.get("fix") if isinstance(cfg.get("fix"), dict) else {}
+    cfg["fix"] = {
+        "enabled": bool(fix.get("enabled", False)),
+        "allow_tier2": bool(fix.get("allow_tier2", False)),
+    }
+
+    platforms = cfg.get("platforms") if isinstance(cfg.get("platforms"), dict) else {}
+    github = platforms.get("github") if isinstance(platforms.get("github"), dict) else {}
+    gitlab = platforms.get("gitlab") if isinstance(platforms.get("gitlab"), dict) else {}
+    cfg["platforms"] = {
+        "github": {"enabled": bool(github.get("enabled", True))},
+        "gitlab": {
+            "enabled": bool(gitlab.get("enabled", False)),
+            "base_url": str(gitlab.get("base_url") or "").strip().rstrip("/"),
+            "token_env": str(gitlab.get("token_env") or "GITLAB_TOKEN").strip(),
+        },
+    }
+
+    critic = cfg.get("semantic_critic")
+    if not isinstance(critic, dict):
+        critic = copy.deepcopy(DEFAULT_CONFIG["semantic_critic"])
+    critic["enabled"] = bool(critic.get("enabled", False))
+    critic["max_bundle_tokens"] = _coerce_int(critic.get("max_bundle_tokens", 4000), 4000, 500)
+    critic["provider"] = str(critic.get("provider") or "cloud").strip().lower() or "cloud"
+    cfg["semantic_critic"] = critic
+    cfg["policy_hash"] = canonical_policy_hash(cfg)
+    return cfg
+
+
+def load_config_from_dict(raw: Any, *, source: str = "override") -> Dict[str, Any]:
+    """Build an effective config from an already-parsed policy dict.
+
+    The GitHub App uses this with `.tokensafe/review.json` read from the BASE
+    ref: a pull request must never be able to choose its own gate policy.
+    """
+    base = copy.deepcopy(DEFAULT_CONFIG)
+    if isinstance(raw, dict):
+        base = _deep_merge_config(base, raw)
+    else:
+        base.setdefault("policy_source", source)
+    cfg = _normalize_config(base)
+    cfg["policy_source"] = source
+    return cfg
+
+
+def load_config(workspace: str, *, config_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Load effective repo review config merged over safe defaults.
+
+    `config_override` bypasses the on-disk file entirely (base-ref policy for
+    the GitHub App).
+    """
+    if config_override is not None:
+        return load_config_from_dict(config_override, source="override")
+
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    path = config_path(workspace)
+    source = "defaults"
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict):
+                cfg = _deep_merge_config(cfg, raw)
+                source = "repo"
+        except (OSError, json.JSONDecodeError):
+            source = "defaults"
+
+    effective = _normalize_config(cfg)
+    effective["policy_source"] = source
+    return effective
+
+
+def save_config(workspace: str, cfg: Dict[str, Any]) -> str:
+    """Persist repo review config atomically to .tokensafe/review.json."""
+    path = config_path(workspace)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    normalized = _deep_merge_config(DEFAULT_CONFIG, cfg)
+    normalized["mode"] = _normalize_mode(normalized.get("mode"), "dry_run")
+    write_atomic(path, json.dumps(normalized, indent=2, ensure_ascii=False) + "\n")
+    return path
+
+
+def ensure_repo_config(workspace: str, mode: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+    """Create .tokensafe/review.json if absent (or update mode if given)."""
+    cfg = load_config(workspace)
+    if mode is not None:
+        cfg["mode"] = _normalize_mode(mode, cfg["mode"])
+    path = save_config(workspace, cfg)
+    return path, cfg
+
+
+def set_mode(workspace: str, mode: str, auto_merge_tier0: Optional[bool] = None) -> Dict[str, Any]:
+    """Switch repo mode between 'dry_run' and 'enforce'."""
+    norm = _normalize_mode(mode, "")
+    if norm not in VALID_MODES:
+        raise ValueError(f"Invalid review mode '{mode}'. Expected 'dry_run' or 'enforce'.")
+    cfg = load_config(workspace)
+    cfg["mode"] = norm
+    if auto_merge_tier0 is not None:
+        cfg["auto_merge_tier0"] = bool(auto_merge_tier0)
+    save_config(workspace, cfg)
+    return cfg
+
+
+def set_stage(workspace: str, stage: str) -> Dict[str, Any]:
+    """Set the rollout stage: report | approval | full (explicit operator action)."""
+    from tokensafe.review_contracts import STAGES
+
+    norm = str(stage or "").strip().lower()
+    if norm not in STAGES:
+        raise ValueError(f"Invalid rollout stage '{stage}'. Expected one of {', '.join(STAGES)}.")
+    cfg = load_config(workspace)
+    rollout = dict(cfg.get("rollout") or {})
+    rollout["stage"] = norm
+    rollout["legacy_full_migrated"] = False
+    cfg["rollout"] = rollout
+    if norm != "full":
+        # An explicit demotion must stay demoted: the 5.0/5.1 legacy flag would
+        # otherwise be re-migrated to `full` on the very next load.
+        cfg["auto_merge_tier0"] = False
+    save_config(workspace, cfg)
+    return load_config(workspace)
+
+
+def set_freeze(workspace: str, frozen: bool, reason: str = "") -> Dict[str, Any]:
+    """Freeze/unfreeze auto-merge for a repo; checks and briefs keep running."""
+    cfg = load_config(workspace)
+    rollout = dict(cfg.get("rollout") or {})
+    rollout["freeze"] = bool(frozen)
+    rollout["freeze_reason"] = str(reason or "").strip() if frozen else ""
+    cfg["rollout"] = rollout
+    save_config(workspace, cfg)
+    return load_config(workspace)
+
+
+def load_loop_state(workspace: str) -> Dict[str, Any]:
+    path = state_path(workspace)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_loop_state(workspace: str, state: Dict[str, Any]) -> None:
+    path = state_path(workspace)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_atomic(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+
+
+def record_review_run(
+    workspace: str,
+    *,
+    tier: str,
+    score: int,
+    mode: str,
+    diff_hash: str,
+    gate_passed: bool,
+    source: str = "cli",
+    orig_diff_tokens: int = 0,
+    bundle_tokens: int = 0,
+    pr_number: Optional[int] = None,
+    hotspots_count: int = 0,
+    loop_count: int = 0,
+) -> Dict[str, Any]:
+    """Append a review telemetry entry locally and into MetricsTracker."""
+    est_min = _EST_MINUTES_BY_TIER.get(tier, 0) if gate_passed else 0
+    entry = {
+        "ts": time.time(),
+        "tier": tier,
+        "score": int(score),
+        "mode": mode,
+        "diff_hash": diff_hash,
+        "gate_passed": bool(gate_passed),
+        "source": source,
+        "pr_number": pr_number,
+        "hotspots_count": int(hotspots_count),
+        "loop_count": int(loop_count),
+        "estimated_minutes_saved": est_min,
+        "orig_diff_tokens": int(orig_diff_tokens),
+        "bundle_tokens": int(bundle_tokens),
+    }
+
+    hist = history_path(workspace)
+    try:
+        os.makedirs(os.path.dirname(hist), exist_ok=True)
+        with open(hist, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+    try:
+        from tokensafe.metrics import MetricsTracker
+
+        tracker = MetricsTracker()
+        measurement = "measured" if orig_diff_tokens > 0 and bundle_tokens > 0 else "estimated"
+        orig = max(0, int(orig_diff_tokens))
+        opt = max(0, int(bundle_tokens)) if bundle_tokens > 0 else orig
+
+        def _emit(event_type: str, details: Dict[str, Any]) -> None:
+            tracker.record_event(
+                session_id=f"review_{os.path.basename(os.path.abspath(workspace or '.'))}",
+                event_type=event_type,
+                original_tokens=orig,
+                optimized_tokens=opt,
+                details=details,
+                measurement=measurement,
+            )
+
+        _emit("REVIEW_GATE_RUN", entry)
+        if tier == "tier_0" and gate_passed:
+            _emit(
+                "REVIEW_TIER_0_ELIGIBLE",
+                {**entry, "estimated_minutes_saved": _EST_MINUTES_BY_TIER.get("tier_0", 15)},
+            )
+        if str(source).startswith("hook_"):
+            _emit("REVIEW_AGENT_LOOPBACK", {**entry, "agent": str(source)[5:]})
+    except Exception:
+        pass
+
+    return entry
+
+
+def summarize_roi(workspace: str, limit: int = 50) -> Dict[str, Any]:
+    """Summarize recent review runs and dry-run / enforce ROI for CLI & Panel UI."""
+    hist = history_path(workspace)
+    entries: List[Dict[str, Any]] = []
+    if os.path.isfile(hist):
+        try:
+            with open(hist, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                        if isinstance(obj, dict):
+                            entries.append(obj)
+                    except json.JSONDecodeError:
+                        continue
+        except OSError:
+            pass
+
+    recent = entries[-max(1, int(limit)):]
+    counts = {"tier_0": 0, "tier_1": 0, "tier_2": 0}
+    total_minutes = 0
+    dry_run_count = 0
+    enforce_count = 0
+    gate_passed_count = 0
+
+    for item in recent:
+        t = str(item.get("tier") or "tier_2")
+        if t in counts:
+            counts[t] += 1
+        total_minutes += int(item.get("estimated_minutes_saved") or 0)
+        if item.get("mode") == "dry_run":
+            dry_run_count += 1
+        elif item.get("mode") == "enforce":
+            enforce_count += 1
+        if item.get("gate_passed"):
+            gate_passed_count += 1
+
+    total = len(recent)
+    fast_eligible = counts["tier_0"] + counts["tier_1"]
+    return {
+        "total_runs": total,
+        "tiers": counts,
+        "tier0_pct": round((counts["tier_0"] / total) * 100, 1) if total else 0.0,
+        "fast_track_pct": round((fast_eligible / total) * 100, 1) if total else 0.0,
+        "estimated_minutes_saved": total_minutes,
+        "estimated_hours_saved": round(total_minutes / 60.0, 2),
+        "dry_run_runs": dry_run_count,
+        "enforce_runs": enforce_count,
+        "gate_pass_rate_pct": round((gate_passed_count / total) * 100, 1) if total else 0.0,
+        "latest": recent[-1] if recent else None,
+    }

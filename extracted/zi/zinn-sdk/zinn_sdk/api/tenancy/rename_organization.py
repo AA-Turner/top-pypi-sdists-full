@@ -97,12 +97,12 @@ def sync_detailed(
     /v1/orgs/{orgId}/billing-currency` (`changeOrganizationBillingCurrency`), because re-denominating
     converts the wallet and re-prices live subscriptions rather than writing one column. This
     description read "a currency change would leave stored prices and issued invoices denominated in
-    something the org no longer claims (#501)" until 2026-08-31, which was true of a patch and was read
-    as *"it cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404
-    rather than 403, the same as the GET, so this is never an existence oracle.
+    something the org no longer claims" until 2026-08-31, which was true of a patch and was read as *"it
+    cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404 rather
+    than 403, the same as the GET, so this is never an existence oracle.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (OrganizationRename):
 
@@ -140,12 +140,12 @@ def sync(
     /v1/orgs/{orgId}/billing-currency` (`changeOrganizationBillingCurrency`), because re-denominating
     converts the wallet and re-prices live subscriptions rather than writing one column. This
     description read "a currency change would leave stored prices and issued invoices denominated in
-    something the org no longer claims (#501)" until 2026-08-31, which was true of a patch and was read
-    as *"it cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404
-    rather than 403, the same as the GET, so this is never an existence oracle.
+    something the org no longer claims" until 2026-08-31, which was true of a patch and was read as *"it
+    cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404 rather
+    than 403, the same as the GET, so this is never an existence oracle.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (OrganizationRename):
 
@@ -178,12 +178,12 @@ async def asyncio_detailed(
     /v1/orgs/{orgId}/billing-currency` (`changeOrganizationBillingCurrency`), because re-denominating
     converts the wallet and re-prices live subscriptions rather than writing one column. This
     description read "a currency change would leave stored prices and issued invoices denominated in
-    something the org no longer claims (#501)" until 2026-08-31, which was true of a patch and was read
-    as *"it cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404
-    rather than 403, the same as the GET, so this is never an existence oracle.
+    something the org no longer claims" until 2026-08-31, which was true of a patch and was read as *"it
+    cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404 rather
+    than 403, the same as the GET, so this is never an existence oracle.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (OrganizationRename):
 
@@ -219,12 +219,12 @@ async def asyncio(
     /v1/orgs/{orgId}/billing-currency` (`changeOrganizationBillingCurrency`), because re-denominating
     converts the wallet and re-prices live subscriptions rather than writing one column. This
     description read "a currency change would leave stored prices and issued invoices denominated in
-    something the org no longer claims (#501)" until 2026-08-31, which was true of a patch and was read
-    as *"it cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404
-    rather than 403, the same as the GET, so this is never an existence oracle.
+    something the org no longer claims" until 2026-08-31, which was true of a patch and was read as *"it
+    cannot be done"*. Requires `org.update` **on that org**; an org you cannot reach answers 404 rather
+    than 403, the same as the GET, so this is never an existence oracle.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (OrganizationRename):
 

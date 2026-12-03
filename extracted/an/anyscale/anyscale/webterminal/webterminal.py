@@ -62,11 +62,8 @@ class AnyscaleTermManager(NamedTermManager):  # type: ignore
         self.terminal_state[name] = TermState()
         term.ptyproc.write(BASH_CMD)
 
-        # Overwrite the read buffer's maxlen to TERMINAL_READ_BUFFER_MAXLEN, so terminal history can be longer.
-        # terminado==0.12.1 set read_buffer maxlen to 10, but in newer version, it's set to 1000.
-        # We should consider to upgrade terminado in the future and remove the overwriting.
-        # The source that control the maxlen is here:
-        # https://github.com/jupyter/terminado/blob/f586aca16a70bbb0d36bc5475345022d2b9ca587/terminado/management.py#LL48C14-L48C25
+        # The CLI runs against whatever terminado the cluster image installs, and
+        # terminado before 0.13.2 keeps only 10 to 20 chunks of history.
         term.read_buffer = deque(maxlen=TERMINAL_READ_BUFFER_MAXLEN)
 
         return name, term
@@ -80,18 +77,22 @@ class AnyscaleTermManager(NamedTermManager):  # type: ignore
         """
         Called by the event loop when there is pty data ready to read.
 
-        This is a vendored version from terminado
-        https://github.com/jupyter/terminado/blob/master/terminado/management.py#L200
+        Adapted from terminado
+        https://github.com/jupyter/terminado/blob/v0.18.1/terminado/management.py
+        without its _poll guard against spurious wakeups or its pre_pty_read_hook call.
         """
         ptywclients = self.ptys_by_fd[fd]
         try:
             text = ptywclients.ptyproc.read(65536)
-            client_list = ptywclients.clients
 
             ###############################
             # START ANYSCALE SPECIFIC CODE
             ###############################
-            term_state = self.terminal_state[ptywclients.term_name]
+            term_state = self.terminal_state.get(ptywclients.term_name)
+            if term_state is None:
+                # A finished exec terminal is cleaned up while its shell keeps running;
+                # whatever the shell or its background jobs print after that is dropped.
+                return
             output_to_user, commands = extract_commands(
                 text, term_state.curr_cmd, ptywclients.term_name
             )
@@ -108,9 +109,8 @@ class AnyscaleTermManager(NamedTermManager):  # type: ignore
                     last_command.exec_command = True
                     if last_command.finished:
                         # If the terminal is a single command terminal and the command is finished
-                        # we can clean up the terminal.
-                        loop = tornado.ioloop.IOLoop.current()
-                        loop.spawn_callback(self.terminate, ptywclients.term_name, True)
+                        # we can clean up the terminal. The shell is left running, so jobs the
+                        # command started in the background keep running too.
                         self.clean_up_terminal(ptywclients.term_name)
             # Mark the command as either WT or SDK
             log_commands(commands)
@@ -120,10 +120,6 @@ class AnyscaleTermManager(NamedTermManager):  # type: ignore
             # END ANYSCALE SPECIFIC CODE
             ###############################
 
-            if not client_list:
-                # No one to consume our output: buffer it.
-                ptywclients.preopen_buffer.append(output_to_user)
-                return
             for client in ptywclients.clients:
                 client.on_pty_read(output_to_user)
         except EOFError:
@@ -155,11 +151,14 @@ class AnyscaleTermSocket(TermSocket):  # type: ignore
         # call the parent method that handles creation of the terminal
         super().open(url_component)
 
-        preopen_buffer = self.terminal.read_buffer.copy()
-
-        # send the full buffer to the client
-        while len(preopen_buffer) > 0:
-            self.on_pty_read(preopen_buffer.popleft())
+        # terminado 0.13.0 and later replay read_buffer in TermSocket.open. Earlier
+        # releases replay only preopen_buffer, which pty_read never fills, so the
+        # history is sent here. The CLI runs against whatever terminado the cluster
+        # image installs, so either kind can serve this socket.
+        if hasattr(self.terminal, "preopen_buffer"):
+            history = "".join(self.terminal.read_buffer)
+            if history:
+                self.on_pty_read(history)
 
 
 class TerminalPageHandler(tornado.web.RequestHandler):

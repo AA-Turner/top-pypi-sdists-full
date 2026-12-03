@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any
 from ..settings import settings as config_module
+from ..settings.hosted import is_same_service
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from ..session_marker import SIGN_IN_HINT
 from ..delivery.outbox.drain.credentials import (
@@ -109,7 +110,7 @@ class CredentialsMixin:
             except Exception:  # noqa: BLE001
                 return False
             base = (stored.get(config_module.BASE_URL_KEY) or config_module.DEFAULT_BASE_URL).rstrip("/")
-            return base == here
+            return is_same_service(base, here)
         # Another process of the job, after the re-login: this machine
         # recorded the token as its stored login for this server
         # (`journal.record_account`'s ``login_of``) AND as the account the
@@ -132,7 +133,7 @@ class CredentialsMixin:
             return False
         if same_server:
             base = (stored.get(config_module.BASE_URL_KEY) or config_module.DEFAULT_BASE_URL).rstrip("/")
-            if base != (self.settings.base_url or "").rstrip("/"):
+            if not is_same_service(base, self.settings.base_url):
                 return False
         return (not token or token == stored.get("token")) and (
             not ingest or ingest == stored.get("ingest_token")
@@ -269,7 +270,7 @@ class CredentialsMixin:
             # URL, and an op pinned to another context must resolve its own
             # stored token (red team: base_url alone re-opened wrong-principal
             # replay through the flush path).
-            if (not base or base == self.settings.base_url) and (name is None or name == mine):
+            if (not base or is_same_service(base, self.settings.base_url)) and (name is None or name == mine):
                 return self
             return None  # journal.drain builds one from the pinned context
 
@@ -336,7 +337,7 @@ class CredentialsMixin:
     def _reread_credential(self) -> tuple[str | None, str | None]:
         """(token, None), or (None, why) -- from the token's own source only."""
         if self._credential_source == "env":
-            token = os.environ.get(config_module.TOKEN_ENV) or None
+            token = config_module.read_env_token(os.environ)
             if token is None or token == self.settings.token:
                 return None, (
                     "its token comes from PROBE_TOKEN, which cannot change while the "
@@ -351,7 +352,7 @@ class CredentialsMixin:
             except Exception as exc:  # noqa: BLE001 -- an unreadable config is "nothing new"
                 return None, f"the stored login could not be read ({_failure_kind(exc)})"
             base = (stored.get(config_module.BASE_URL_KEY) or config_module.DEFAULT_BASE_URL).rstrip("/")
-            if base != self.settings.base_url.rstrip("/"):
+            if not is_same_service(base, self.settings.base_url):
                 return None, f"the stored login is for {base}, not {self.settings.base_url}"
             token = stored.get("token") or None
             if token is None or token == self.settings.token:
@@ -484,7 +485,7 @@ class CredentialsMixin:
                 continue
             base = context.get("base_url")
             name = context.get("name")
-            if (not base or base == self.settings.base_url) and (name is None or name == mine):
+            if (not base or is_same_service(base, self.settings.base_url)) and (name is None or name == mine):
                 return True
         return False
 

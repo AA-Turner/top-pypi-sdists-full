@@ -20,7 +20,9 @@ import json
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.dashboard_type import DashboardType
 from arthur_client.api_bindings.models.data_plane import DataPlane
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.dataset_reference import DatasetReference
 from arthur_client.api_bindings.models.model_metric_spec import ModelMetricSpec
 from arthur_client.api_bindings.models.model_metrics_schedule import ModelMetricsSchedule
@@ -43,14 +45,16 @@ class Model(BaseModel):
     last_updated_by_user: Optional[User] = None
     metric_config: ModelMetricSpec = Field(description="Metric configuration of the model.")
     schedule: Optional[ModelMetricsSchedule] = None
-    model_problem_types: List[ModelProblemType] = Field(description="Unique model problem types of associated datasets.")
-    datasets: List[DatasetReference] = Field(description="Datasets for the model.")
+    model_problem_types: List[ModelProblemType] = Field(description="Deprecated: use dataset_kinds and dashboard_types. Unique model problem types of associated datasets.")
+    dataset_kinds: List[DatasetKind] = Field(description="Unique kinds of the model's datasets.")
+    dashboard_types: List[DashboardType] = Field(description="Dashboard types the model's datasets offer.")
+    datasets: List[DatasetReference] = Field(description="Datasets for the model, oldest first.")
     data_plane_id: StrictStr = Field(description="ID of the data plane backing this model.")
     data_plane: DataPlane = Field(description="Data plane backing this model.")
     agent_id: Optional[StrictStr] = None
     project_name: StrictStr = Field(description="Name of the parent project.")
     last_inference_or_trace_at: Optional[datetime] = None
-    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "project_id", "name", "description", "onboarding_identifier", "last_updated_by_user", "metric_config", "schedule", "model_problem_types", "datasets", "data_plane_id", "data_plane", "agent_id", "project_name", "last_inference_or_trace_at"]
+    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "project_id", "name", "description", "onboarding_identifier", "last_updated_by_user", "metric_config", "schedule", "model_problem_types", "dataset_kinds", "dashboard_types", "datasets", "data_plane_id", "data_plane", "agent_id", "project_name", "last_inference_or_trace_at"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -163,6 +167,8 @@ class Model(BaseModel):
             "metric_config": ModelMetricSpec.from_dict(obj["metric_config"]) if obj.get("metric_config") is not None else None,
             "schedule": ModelMetricsSchedule.from_dict(obj["schedule"]) if obj.get("schedule") is not None else None,
             "model_problem_types": obj.get("model_problem_types"),
+            "dataset_kinds": obj.get("dataset_kinds"),
+            "dashboard_types": obj.get("dashboard_types"),
             "datasets": [DatasetReference.from_dict(_item) for _item in obj["datasets"]] if obj.get("datasets") is not None else None,
             "data_plane_id": obj.get("data_plane_id"),
             "data_plane": DataPlane.from_dict(obj["data_plane"]) if obj.get("data_plane") is not None else None,

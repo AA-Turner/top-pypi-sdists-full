@@ -81,8 +81,8 @@ def sync_detailed(
      Gated on `ads.view`. The watch's settings (each threshold beside its Recommended value and bounds),
     the last daily check, and every competitor seen bidding on the brand keywords, newest first (`new` =
     not yet marked seen). Read from our own rows — never a network call; the reading runs in the
-    connection's daily audit on Temporal (docs/1006 §80). A read never writes: an account never edited
-    answers with the Recommended values.
+    connection's daily audit on Temporal. A read never writes: an account never edited answers with the
+    Recommended values.
 
     Args:
         connection_id (UUID):
@@ -116,8 +116,8 @@ def sync(
      Gated on `ads.view`. The watch's settings (each threshold beside its Recommended value and bounds),
     the last daily check, and every competitor seen bidding on the brand keywords, newest first (`new` =
     not yet marked seen). Read from our own rows — never a network call; the reading runs in the
-    connection's daily audit on Temporal (docs/1006 §80). A read never writes: an account never edited
-    answers with the Recommended values.
+    connection's daily audit on Temporal. A read never writes: an account never edited answers with the
+    Recommended values.
 
     Args:
         connection_id (UUID):
@@ -146,8 +146,8 @@ async def asyncio_detailed(
      Gated on `ads.view`. The watch's settings (each threshold beside its Recommended value and bounds),
     the last daily check, and every competitor seen bidding on the brand keywords, newest first (`new` =
     not yet marked seen). Read from our own rows — never a network call; the reading runs in the
-    connection's daily audit on Temporal (docs/1006 §80). A read never writes: an account never edited
-    answers with the Recommended values.
+    connection's daily audit on Temporal. A read never writes: an account never edited answers with the
+    Recommended values.
 
     Args:
         connection_id (UUID):
@@ -179,8 +179,8 @@ async def asyncio(
      Gated on `ads.view`. The watch's settings (each threshold beside its Recommended value and bounds),
     the last daily check, and every competitor seen bidding on the brand keywords, newest first (`new` =
     not yet marked seen). Read from our own rows — never a network call; the reading runs in the
-    connection's daily audit on Temporal (docs/1006 §80). A read never writes: an account never edited
-    answers with the Recommended values.
+    connection's daily audit on Temporal. A read never writes: an account never edited answers with the
+    Recommended values.
 
     Args:
         connection_id (UUID):

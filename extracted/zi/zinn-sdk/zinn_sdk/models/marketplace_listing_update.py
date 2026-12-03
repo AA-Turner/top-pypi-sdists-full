@@ -49,8 +49,8 @@ class MarketplaceListingUpdate:
             ⛔ A pause removes the listing from the storefront projection in the same transaction. A pause that leaves it
             searchable is not a pause — it keeps taking enquiries the vendor has been told it will not take.
 
-            ⛔ `archived` is one-way. docs/78 §4.5 archives rather than deletes so the public URL keeps resolving and the
-            orders behind it stay explicable; a resurrect path would let one slug come to mean a different thing.
+            ⛔ `archived` is one-way. archives rather than deletes so the public URL keeps resolving and the orders behind it
+            stay explicable; a resurrect path would let one slug come to mean a different thing.
     """
 
     description: str | Unset = UNSET

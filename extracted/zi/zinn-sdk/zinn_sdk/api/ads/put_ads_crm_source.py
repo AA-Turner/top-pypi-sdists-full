@@ -101,8 +101,8 @@ def sync_detailed(
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
     customer's own Salesforce connected app) is proven with one read, then kept in Vault only; omit it
     to change only the mapping. Each `stage_map` action and the `call_action` must be one of THIS
-    account's conversion actions. A vendor refusal answers 422 with `failure` (CLAUDE.md §2.57) and
-    nothing is stored. A pulled source starts a sync.
+    account's conversion actions. A vendor refusal answers 422 with `failure` and nothing is stored. A
+    pulled source starts a sync.
 
     Args:
         connection_id (UUID):
@@ -143,8 +143,8 @@ def sync(
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
     customer's own Salesforce connected app) is proven with one read, then kept in Vault only; omit it
     to change only the mapping. Each `stage_map` action and the `call_action` must be one of THIS
-    account's conversion actions. A vendor refusal answers 422 with `failure` (CLAUDE.md §2.57) and
-    nothing is stored. A pulled source starts a sync.
+    account's conversion actions. A vendor refusal answers 422 with `failure` and nothing is stored. A
+    pulled source starts a sync.
 
     Args:
         connection_id (UUID):
@@ -180,8 +180,8 @@ async def asyncio_detailed(
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
     customer's own Salesforce connected app) is proven with one read, then kept in Vault only; omit it
     to change only the mapping. Each `stage_map` action and the `call_action` must be one of THIS
-    account's conversion actions. A vendor refusal answers 422 with `failure` (CLAUDE.md §2.57) and
-    nothing is stored. A pulled source starts a sync.
+    account's conversion actions. A vendor refusal answers 422 with `failure` and nothing is stored. A
+    pulled source starts a sync.
 
     Args:
         connection_id (UUID):
@@ -220,8 +220,8 @@ async def asyncio(
     metadata). A credential (`token` for HubSpot / Pipedrive, `client_id` + `client_secret` of the
     customer's own Salesforce connected app) is proven with one read, then kept in Vault only; omit it
     to change only the mapping. Each `stage_map` action and the `call_action` must be one of THIS
-    account's conversion actions. A vendor refusal answers 422 with `failure` (CLAUDE.md §2.57) and
-    nothing is stored. A pulled source starts a sync.
+    account's conversion actions. A vendor refusal answers 422 with `failure` and nothing is stored. A
+    pulled source starts a sync.
 
     Args:
         connection_id (UUID):

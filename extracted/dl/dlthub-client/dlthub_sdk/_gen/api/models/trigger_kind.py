@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TriggerKind(str, Enum):
+class TriggerKind(StrEnum):
     EVERY = "every"
     HTTP = "http"
     JOB_FAIL = "job.fail"

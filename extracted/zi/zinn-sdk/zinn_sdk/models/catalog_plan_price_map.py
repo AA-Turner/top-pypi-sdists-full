@@ -16,7 +16,7 @@ T = TypeVar("T", bound="CatalogPlanPriceMap")
 @_attrs_define
 class CatalogPlanPriceMap:
     """Present only with `?price_format=map`: the same prices as `prices` would carry, keyed `interval -> ISO currency ->
-    amount_minor` (integer minor units, CLAUDE.md §2.8). Lossless: one (interval, currency) pair is one entry.
+    amount_minor` (integer minor units). Lossless: one (interval, currency) pair is one entry.
 
         Example:
             {'monthly': {'USD': 3000, 'EUR': 2799}, 'annual': {'USD': 30000, 'EUR': 27990}}

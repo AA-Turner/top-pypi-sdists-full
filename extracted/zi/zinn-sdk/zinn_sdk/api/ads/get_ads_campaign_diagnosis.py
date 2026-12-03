@@ -79,20 +79,20 @@ def sync_detailed(
     """Every campaign's "not showing — why" and budget pacing (za-76).
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
-    customer connection alike — refreshed by the connection's daily job (docs/1006 §78), never a network
-    call in the request. `reasons` are most decisive first: `held` (the whole ad account is on hold),
-    `policy` (ads disapproved, limited by policy or under review), `not_eligible` (nothing in it can
-    serve), `new` (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions
-    lost to the budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is
-    learning — the network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no
-    impression share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`,
-    `not_showing`, `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against
-    `budget_micros` (`today_pct`), the month's spend so far (`month_micros`) and its projection
-    (`projection_micros` = month so far + the campaign's own 7-day daily rate × `days_left`) against
-    what the daily budget plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under`
-    (below 50%, from the 3rd of the month), `on_track`, `shared` (a shared budget: no per-campaign
-    verdict) or `no_budget`. `why` is the plain English sentence the daily e-mail carries; the dashboard
-    words each reason in the reader's language. An account with no reading yet answers `state: none`.
+    customer connection alike — refreshed by the connection's daily job, never a network call in the
+    request. `reasons` are most decisive first: `held` (the whole ad account is on hold), `policy` (ads
+    disapproved, limited by policy or under review), `not_eligible` (nothing in it can serve), `new`
+    (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions lost to the
+    budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is learning — the
+    network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no impression
+    share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`, `not_showing`,
+    `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against `budget_micros`
+    (`today_pct`), the month's spend so far (`month_micros`) and its projection (`projection_micros` =
+    month so far + the campaign's own 7-day daily rate × `days_left`) against what the daily budget
+    plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under` (below 50%, from the 3rd
+    of the month), `on_track`, `shared` (a shared budget: no per-campaign verdict) or `no_budget`. `why`
+    is the plain English sentence the daily e-mail carries; the dashboard words each reason in the
+    reader's language. An account with no reading yet answers `state: none`.
 
     Args:
         connection_id (UUID):
@@ -124,20 +124,20 @@ def sync(
     """Every campaign's "not showing — why" and budget pacing (za-76).
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
-    customer connection alike — refreshed by the connection's daily job (docs/1006 §78), never a network
-    call in the request. `reasons` are most decisive first: `held` (the whole ad account is on hold),
-    `policy` (ads disapproved, limited by policy or under review), `not_eligible` (nothing in it can
-    serve), `new` (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions
-    lost to the budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is
-    learning — the network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no
-    impression share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`,
-    `not_showing`, `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against
-    `budget_micros` (`today_pct`), the month's spend so far (`month_micros`) and its projection
-    (`projection_micros` = month so far + the campaign's own 7-day daily rate × `days_left`) against
-    what the daily budget plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under`
-    (below 50%, from the 3rd of the month), `on_track`, `shared` (a shared budget: no per-campaign
-    verdict) or `no_budget`. `why` is the plain English sentence the daily e-mail carries; the dashboard
-    words each reason in the reader's language. An account with no reading yet answers `state: none`.
+    customer connection alike — refreshed by the connection's daily job, never a network call in the
+    request. `reasons` are most decisive first: `held` (the whole ad account is on hold), `policy` (ads
+    disapproved, limited by policy or under review), `not_eligible` (nothing in it can serve), `new`
+    (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions lost to the
+    budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is learning — the
+    network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no impression
+    share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`, `not_showing`,
+    `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against `budget_micros`
+    (`today_pct`), the month's spend so far (`month_micros`) and its projection (`projection_micros` =
+    month so far + the campaign's own 7-day daily rate × `days_left`) against what the daily budget
+    plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under` (below 50%, from the 3rd
+    of the month), `on_track`, `shared` (a shared budget: no per-campaign verdict) or `no_budget`. `why`
+    is the plain English sentence the daily e-mail carries; the dashboard words each reason in the
+    reader's language. An account with no reading yet answers `state: none`.
 
     Args:
         connection_id (UUID):
@@ -164,20 +164,20 @@ async def asyncio_detailed(
     """Every campaign's "not showing — why" and budget pacing (za-76).
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
-    customer connection alike — refreshed by the connection's daily job (docs/1006 §78), never a network
-    call in the request. `reasons` are most decisive first: `held` (the whole ad account is on hold),
-    `policy` (ads disapproved, limited by policy or under review), `not_eligible` (nothing in it can
-    serve), `new` (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions
-    lost to the budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is
-    learning — the network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no
-    impression share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`,
-    `not_showing`, `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against
-    `budget_micros` (`today_pct`), the month's spend so far (`month_micros`) and its projection
-    (`projection_micros` = month so far + the campaign's own 7-day daily rate × `days_left`) against
-    what the daily budget plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under`
-    (below 50%, from the 3rd of the month), `on_track`, `shared` (a shared budget: no per-campaign
-    verdict) or `no_budget`. `why` is the plain English sentence the daily e-mail carries; the dashboard
-    words each reason in the reader's language. An account with no reading yet answers `state: none`.
+    customer connection alike — refreshed by the connection's daily job, never a network call in the
+    request. `reasons` are most decisive first: `held` (the whole ad account is on hold), `policy` (ads
+    disapproved, limited by policy or under review), `not_eligible` (nothing in it can serve), `new`
+    (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions lost to the
+    budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is learning — the
+    network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no impression
+    share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`, `not_showing`,
+    `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against `budget_micros`
+    (`today_pct`), the month's spend so far (`month_micros`) and its projection (`projection_micros` =
+    month so far + the campaign's own 7-day daily rate × `days_left`) against what the daily budget
+    plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under` (below 50%, from the 3rd
+    of the month), `on_track`, `shared` (a shared budget: no per-campaign verdict) or `no_budget`. `why`
+    is the plain English sentence the daily e-mail carries; the dashboard words each reason in the
+    reader's language. An account with no reading yet answers `state: none`.
 
     Args:
         connection_id (UUID):
@@ -207,20 +207,20 @@ async def asyncio(
     """Every campaign's "not showing — why" and budget pacing (za-76).
 
      Gated on `ads.view`. One row per enabled campaign of the connection — the house account and every
-    customer connection alike — refreshed by the connection's daily job (docs/1006 §78), never a network
-    call in the request. `reasons` are most decisive first: `held` (the whole ad account is on hold),
-    `policy` (ads disapproved, limited by policy or under review), `not_eligible` (nothing in it can
-    serve), `new` (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions
-    lost to the budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is
-    learning — the network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no
-    impression share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`,
-    `not_showing`, `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against
-    `budget_micros` (`today_pct`), the month's spend so far (`month_micros`) and its projection
-    (`projection_micros` = month so far + the campaign's own 7-day daily rate × `days_left`) against
-    what the daily budget plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under`
-    (below 50%, from the 3rd of the month), `on_track`, `shared` (a shared budget: no per-campaign
-    verdict) or `no_budget`. `why` is the plain English sentence the daily e-mail carries; the dashboard
-    words each reason in the reader's language. An account with no reading yet answers `state: none`.
+    customer connection alike — refreshed by the connection's daily job, never a network call in the
+    request. `reasons` are most decisive first: `held` (the whole ad account is on hold), `policy` (ads
+    disapproved, limited by policy or under review), `not_eligible` (nothing in it can serve), `new`
+    (live under 3 days, too early to judge), `budget` / `rank` (the share of impressions lost to the
+    budget or to ad rank, at least 20%, bigger first), `learning` (the bid strategy is learning — the
+    network's status, or our bid-ladder freeze until `frozen_until`), `no_auctions` (no impression
+    share: nobody searched), `low_volume` (eligible, few searches). `state` is `held`, `not_showing`,
+    `limited`, `new` or `showing`, worst first. Pacing: `today_micros` against `budget_micros`
+    (`today_pct`), the month's spend so far (`month_micros`) and its projection (`projection_micros` =
+    month so far + the campaign's own 7-day daily rate × `days_left`) against what the daily budget
+    plans for the month (`plan_micros`); `pace` is `over` (above 105%), `under` (below 50%, from the 3rd
+    of the month), `on_track`, `shared` (a shared budget: no per-campaign verdict) or `no_budget`. `why`
+    is the plain English sentence the daily e-mail carries; the dashboard words each reason in the
+    reader's language. An account with no reading yet answers `state: none`.
 
     Args:
         connection_id (UUID):

@@ -323,14 +323,14 @@ burst (point_t *pt, const uint8_t *code, double es, uint32_t seed, double secs,
       MPSK_RX_AGC_BW_RATIO);
   dp_async_dsss_receiver_state_t *rx = whole ? make_rx (code, cn0) : NULL;
 
-  /* A block is one code period, which closes at most two epochs (two
-     when the boundary sits on the block's edge), SEGMENTS dumps each; one
-     slot more, so a call that filled it would have dropped dumps
-     (dp_dll_steps() drops past max_out silently, #3282; #3281). */
-  size_t         pcap = 2 * SEGMENTS + 1;
-  float complex *prt  = dp_xmalloc (pcap * sizeof *prt);
-  size_t         qcap = (size_t)((double)N / TE * SEGMENTS * rate) + 64;
-  float complex *q    = dp_xcalloc (qcap, sizeof *q);
+  /* One close (SEGMENTS partials) of slack above the bound, so a call that
+     emitted more than the bound shows as got > pbound instead of stopping
+     at it. */
+  const size_t   pbound = dp_dll_steps_max_out (dll, TE);
+  size_t         pcap   = pbound + SEGMENTS;
+  float complex *prt    = dp_xmalloc (pcap * sizeof *prt);
+  size_t         qcap   = (size_t)((double)N / TE * SEGMENTS * rate) + 64;
+  float complex *q      = dp_xcalloc (qcap, sizeof *q);
   size_t         nq = 0, np = 0, k1d = 0, k0 = 0;
   float complex *sig   = dp_xmalloc (TE * sizeof *sig);
   float complex *nz    = dp_xmalloc (TE * sizeof *nz);
@@ -380,7 +380,7 @@ burst (point_t *pt, const uint8_t *code, double es, uint32_t seed, double secs,
         }
       /* S1d: the shipped Dll's partials, the j-th spanning S1's j-th. */
       size_t got = dp_dll_steps (dll, w, TE, prt, pcap);
-      DP_CHECK_MSG (got < pcap, "no block's call filled the Dll's capacity");
+      DP_CHECK_MSG (got <= pbound, "no block's call exceeded the Dll's bound");
       for (size_t j = 0; j < got; j++, np++)
         {
           double len = (double)TE / SEGMENTS;
@@ -424,9 +424,9 @@ burst (point_t *pt, const uint8_t *code, double es, uint32_t seed, double secs,
     int    ok     = 0;
     size_t settle = dp_ber_settle (mr->l.timing.bn, mr->l.bn_carrier, NULL,
                                    all, n3, &ok);
-    size_t at = dp_ber_marker_place (bits, n_bits, 2, settle + DP_BER_LAG_SPAN,
-                                     DP_BER_SYNC_SYMS, DP_BER_LAG_SPAN,
-                                     DP_BER_SYNC_PFA, 1);
+    size_t at     = dp_ber_marker_place (
+        bits, n_bits, y3, n3, 2, settle + DP_BER_LAG_SPAN, DP_BER_SYNC_SYMS,
+        DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
     dp_ber_marker_t mk
         = { NULL, DP_BER_SYNC_SYMS, at == SIZE_MAX ? n_bits : at, 0, 0 };
     dp_ber_sync_t sy = dp_ber_sync (y3, n3, bits, n_bits, &mk, 2,
@@ -452,7 +452,7 @@ burst (point_t *pt, const uint8_t *code, double es, uint32_t seed, double secs,
                                      NULL, lk4, n4, &ok);
       size_t base   = symbol_at (first4 == SIZE_MAX ? 0 : first4 * TE);
       size_t at     = dp_ber_marker_place (
-          bits + base, n_bits - base, 2, settle + DP_BER_LAG_SPAN,
+          bits + base, n_bits - base, y4, n4, 2, settle + DP_BER_LAG_SPAN,
           DP_BER_SYNC_SYMS, DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
       dp_ber_marker_t mk = { NULL, DP_BER_SYNC_SYMS,
                              at == SIZE_MAX ? n_bits - base : at, 0, 0 };
@@ -587,6 +587,15 @@ main (int argc, char **argv)
                     "the Dll's despread error is circular");
       DP_CHECK_MSG (l2 - l1d <= RC_EXCESS_DB,
                     "the RateConverter costs nothing at oracle timing");
+      /* The two gates below need GATE_MIN_ERRORS at S0 to mean anything,
+         and skip without them. --check is the run CI makes, and it was sized
+         to clear the floor (about 370), so there a short count is a failure,
+         never a skip: a change that scores fewer symbols would otherwise
+         leave both gates unrun and the check green. */
+      if (check)
+        DP_CHECK_MSG (pt->s0.err >= GATE_MIN_ERRORS,
+                      "--check scores enough errors at S0 to run the cut's "
+                      "and the loops' gates");
       if (pt->s0.err >= GATE_MIN_ERRORS)
         {
           DP_CHECK_MSG (l1 - l0 <= CUT_MAX_DB,

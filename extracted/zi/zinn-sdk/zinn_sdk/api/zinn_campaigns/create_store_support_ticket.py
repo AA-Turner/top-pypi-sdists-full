@@ -75,7 +75,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: StoreSupportTicketInput,
 ) -> Response[Error | PluginSupportTicketCreated]:
-    """Zinn® Order Updates files a support ticket with its store token (docs/1297 §16).
+    """Zinn® Order Updates files a support ticket with its store token.
 
      Store token only (`Authorization: Bearer zou_…`). Files the ticket in the plugin-support desk tagged
     `product=zinn-order-updates`, exactly like `createPluginSupportTicket`; the reply address is `email`
@@ -111,7 +111,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: StoreSupportTicketInput,
 ) -> Error | PluginSupportTicketCreated | None:
-    """Zinn® Order Updates files a support ticket with its store token (docs/1297 §16).
+    """Zinn® Order Updates files a support ticket with its store token.
 
      Store token only (`Authorization: Bearer zou_…`). Files the ticket in the plugin-support desk tagged
     `product=zinn-order-updates`, exactly like `createPluginSupportTicket`; the reply address is `email`
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: StoreSupportTicketInput,
 ) -> Response[Error | PluginSupportTicketCreated]:
-    """Zinn® Order Updates files a support ticket with its store token (docs/1297 §16).
+    """Zinn® Order Updates files a support ticket with its store token.
 
      Store token only (`Authorization: Bearer zou_…`). Files the ticket in the plugin-support desk tagged
     `product=zinn-order-updates`, exactly like `createPluginSupportTicket`; the reply address is `email`
@@ -176,7 +176,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: StoreSupportTicketInput,
 ) -> Error | PluginSupportTicketCreated | None:
-    """Zinn® Order Updates files a support ticket with its store token (docs/1297 §16).
+    """Zinn® Order Updates files a support ticket with its store token.
 
      Store token only (`Authorization: Bearer zou_…`). Files the ticket in the plugin-support desk tagged
     `product=zinn-order-updates`, exactly like `createPluginSupportTicket`; the reply address is `email`

@@ -103,7 +103,7 @@ def sync_detailed(
     or is not in good standing. One search runs per target at a time.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (LookupVisibilityReviewProfilesBody | Unset):
 
@@ -144,7 +144,7 @@ def sync(
     or is not in good standing. One search runs per target at a time.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (LookupVisibilityReviewProfilesBody | Unset):
 
@@ -180,7 +180,7 @@ async def asyncio_detailed(
     or is not in good standing. One search runs per target at a time.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (LookupVisibilityReviewProfilesBody | Unset):
 
@@ -219,7 +219,7 @@ async def asyncio(
     or is not in good standing. One search runs per target at a time.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (LookupVisibilityReviewProfilesBody | Unset):
 

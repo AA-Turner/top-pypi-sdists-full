@@ -10,6 +10,7 @@ from typing import Any
 
 from ....foundation.os_backend import os_backend as oscompat
 from ...recording_rules import recording_rules as _ignore
+from ...settings.hosted import is_same_service
 from ..logs import stream as _logstream
 from ..logs.logs import _spawn_recovery, read_stats
 #: A recovery claim older than this belongs to a recoverer that died.
@@ -94,7 +95,7 @@ def _recovery_client(record: dict) -> tuple[Any, Any]:
         else:
             settings = resolve(context=context.get("name") or None)
         recorded = (context.get("base_url") or "").rstrip("/")
-        if recorded and settings.base_url != recorded:
+        if recorded and not is_same_service(settings.base_url, recorded):
             raise RuntimeError("the run's context now points elsewhere")
         from ...delivery.journal.journal import Journal
 

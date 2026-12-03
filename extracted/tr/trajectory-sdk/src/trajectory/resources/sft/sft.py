@@ -77,8 +77,7 @@ class Sft(APIResource):
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> CreateTrainingRunResponse:
     """Create and launch a supervised fine-tuning run on a finalized dataset version: it trains
-    on the version's train trajectories and reports held-out loss on its heldout
-    trajectories.
+    on the version's train trajectories and reports held-out loss on its test trajectories.
 
     Args:
       base_model_slug: Registered base model to fine-tune.

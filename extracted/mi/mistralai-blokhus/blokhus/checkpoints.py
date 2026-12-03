@@ -1,62 +1,96 @@
-import uuid
 from collections.abc import Mapping, Sequence
 
-import aiohttp
+import pydantic_core
 from blokhus_common.secrets import DockerRegistrySecret
+from pydantic import TypeAdapter
 
-from . import _transport, models
-from ._generated import checkpoints_api as api
-from ._wire import metadata_filter
+from . import _core, models
 
-# The server answers once the state changes, within this many seconds.
-_EXPORT_WAIT_S = 20.0
+_CHECKPOINTS: TypeAdapter[list[models.CheckpointStatus]] = TypeAdapter(
+    list[models.CheckpointStatus]
+)
+_TAGS: TypeAdapter[list[models.CheckpointTag]] = TypeAdapter(list[models.CheckpointTag])
 
 
 async def list_checkpoints(
     *,
     metadata: Mapping[str, str | Sequence[str]] | None = None,
-    client: aiohttp.ClientSession | None = None,
+    project: str | None = None,
     config: models.ClientConfig | None = None,
 ) -> list[models.CheckpointStatus]:
-    """List checkpoints whose source sandbox matches every metadata key.
+    """List checkpoints whose source sandbox matches every metadata key, and is in
+    `project` when set. `project` is available after the control-plane switch."""
+    options = {
+        "metadata": {
+            key: _core.values(value) for key, value in (metadata or {}).items()
+        },
+        "project": project,
+    }
+    payload = await _core.client(config).list_checkpoints(
+        pydantic_core.to_json(options), _core.headers()
+    )
+    return _CHECKPOINTS.validate_json(payload)
 
-    Older servers ignore the filter and return every checkpoint with empty
-    metadata, so check each result's metadata before deleting it.
-    """
-    config = config if config is not None else models.ClientConfig()
-    async with _transport.borrowed(client, config) as session:
-        payload = await _transport.call(
-            session,
-            api.list_checkpoints(metadata=metadata_filter(metadata)),
-            config=config,
-            timeout=_transport.timeout(
-                config.request_timeout_s, connect=config.connect_timeout_s
-            ),
-        )
-    return models.CheckpointListResponse.model_validate_json(payload).checkpoints
+
+async def get_checkpoint(
+    checkpoint_id: str, *, config: models.ClientConfig | None = None
+) -> models.CheckpointStatus:
+    """A retained checkpoint, as listed; one being deleted, or missing, is not found."""
+    payload = await _core.client(config).get_checkpoint(checkpoint_id, _core.headers())
+    return models.CheckpointStatus.model_validate_json(payload)
 
 
 async def delete_checkpoint(
-    checkpoint_id: str,
-    *,
-    client: aiohttp.ClientSession | None = None,
-    config: models.ClientConfig | None = None,
+    checkpoint_id: str, *, config: models.ClientConfig | None = None
 ) -> None:
     """Delete a checkpoint: it can no longer be listed, forked or restored.
 
     Its storage is kept while a checkpoint captured after it still exists. A
-    checkpoint a paused sandbox uses is refused with a conflict.
+    checkpoint a paused sandbox uses, or a checkpoint tag points to, is refused
+    with a conflict.
     """
-    config = config if config is not None else models.ClientConfig()
-    async with _transport.borrowed(client, config) as session:
-        await _transport.call(
-            session,
-            api.delete_checkpoint(checkpoint_id=checkpoint_id),
-            config=config,
-            timeout=_transport.timeout(
-                config.request_timeout_s, connect=config.connect_timeout_s
-            ),
-        )
+    await _core.client(config).delete_checkpoint(checkpoint_id, _core.headers())
+
+
+async def set_checkpoint_tag(
+    name: str,
+    checkpoint_id: str,
+    *,
+    expected_checkpoint_id: str | None = None,
+    ttl_seconds: int | None = None,
+    config: models.ClientConfig | None = None,
+) -> models.CheckpointTag:
+    """Point your tag at your checkpoint, if set only from `expected_checkpoint_id`."""
+    body = models.SetCheckpointTagRequest(
+        checkpoint_id=checkpoint_id,
+        expected_checkpoint_id=expected_checkpoint_id,
+        **({} if ttl_seconds is None else {"ttl_seconds": ttl_seconds}),
+    )
+    payload = await _core.client(config).set_checkpoint_tag(
+        name, body.model_dump_json(exclude_defaults=True).encode(), _core.headers()
+    )
+    return models.CheckpointTag.model_validate_json(payload)
+
+
+async def get_checkpoint_tag(
+    name: str, *, config: models.ClientConfig | None = None
+) -> models.CheckpointTag:
+    payload = await _core.client(config).get_checkpoint_tag(name, _core.headers())
+    return models.CheckpointTag.model_validate_json(payload)
+
+
+async def list_checkpoint_tags(
+    *, prefix: str = "", config: models.ClientConfig | None = None
+) -> list[models.CheckpointTag]:
+    """Your tags whose name starts with `prefix`, by name."""
+    payload = await _core.client(config).list_checkpoint_tags(prefix, _core.headers())
+    return _TAGS.validate_json(payload)
+
+
+async def delete_checkpoint_tag(
+    name: str, *, config: models.ClientConfig | None = None
+) -> None:
+    await _core.client(config).delete_checkpoint_tag(name, _core.headers())
 
 
 async def export_checkpoint(
@@ -67,7 +101,6 @@ async def export_checkpoint(
     secret: DockerRegistrySecret | None = None,
     wait: bool = True,
     idempotency_key: str | None = None,
-    client: aiohttp.ClientSession | None = None,
     config: models.ClientConfig | None = None,
 ) -> models.CheckpointExport:
     """Push a checkpoint's disk to `image` (`host/repo:tag`) as an OCI image.
@@ -76,60 +109,23 @@ async def export_checkpoint(
     of the files it wrote. `secret` must be able to push to `image`. With `wait`,
     returns once the export succeeded or failed; check `state`.
     """
-    config = config if config is not None else models.ClientConfig()
     body = models.CheckpointExportRequest(
         format=models.CheckpointExportFormat(format), image=image, secret=secret
     )
-    async with _transport.borrowed(client, config) as session:
-        payload = await _transport.call(
-            session,
-            api.export_checkpoint(
-                checkpoint_id=snapshot_id,
-                idempotency_key=idempotency_key or uuid.uuid4().hex,
-                checkpoint_export_request=body.model_dump(mode="json"),
-            ),
-            config=config,
-            timeout=_transport.timeout(
-                config.request_timeout_s, connect=config.connect_timeout_s
-            ),
-        )
-        export = models.CheckpointExport.model_validate_json(payload)
-        while wait and export.state in {
-            models.CheckpointExportState.PENDING,
-            models.CheckpointExportState.RUNNING,
-        }:
-            payload = await _transport.call(
-                session,
-                api.get_checkpoint_export(
-                    checkpoint_id=snapshot_id,
-                    export_id=export.export_id,
-                    wait=_EXPORT_WAIT_S,
-                ),
-                config=config,
-                timeout=_transport.timeout(
-                    config.request_timeout_s + _EXPORT_WAIT_S,
-                    connect=config.connect_timeout_s,
-                ),
-            )
-            export = models.CheckpointExport.model_validate_json(payload)
-    return export
+    payload = await _core.client(config).export_checkpoint(
+        snapshot_id,
+        body.model_dump_json().encode(),
+        idempotency_key,
+        wait,
+        _core.headers(),
+    )
+    return models.CheckpointExport.model_validate_json(payload)
 
 
 async def get_checkpoint_export(
-    snapshot_id: str,
-    export_id: str,
-    *,
-    client: aiohttp.ClientSession | None = None,
-    config: models.ClientConfig | None = None,
+    snapshot_id: str, export_id: str, *, config: models.ClientConfig | None = None
 ) -> models.CheckpointExport:
-    config = config if config is not None else models.ClientConfig()
-    async with _transport.borrowed(client, config) as session:
-        payload = await _transport.call(
-            session,
-            api.get_checkpoint_export(checkpoint_id=snapshot_id, export_id=export_id),
-            config=config,
-            timeout=_transport.timeout(
-                config.request_timeout_s, connect=config.connect_timeout_s
-            ),
-        )
+    payload = await _core.client(config).get_checkpoint_export(
+        snapshot_id, export_id, _core.headers()
+    )
     return models.CheckpointExport.model_validate_json(payload)

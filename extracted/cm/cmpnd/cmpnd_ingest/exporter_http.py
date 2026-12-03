@@ -335,9 +335,10 @@ def _is_retryable_export_error(exc: BaseException) -> bool:
 
     An httpx transport/timeout error (connect/read/pool timeout, connection
     refused/reset) is transient too — there is no answer to read, and the send
-    is safe to repeat because serve dedups on ingest (traces by
-    (org_id, trace_id, start_time), spans by the spans_dedup index), so a
-    re-POST of a request that actually landed can't double-insert. Non-httpx
+    is safe to repeat: serve appends every fact it receives, and its summary
+    fold drops an exact replay by the fact's id and digest, while a span claims
+    its id once, so a re-POST of a request that actually landed counts once.
+    Non-httpx
     exceptions are not retried (a bug in our own build path shouldn't loop)."""
     if isinstance(exc, httpx.HTTPStatusError):
         if exc.response.status_code == _SHED_STATUS:

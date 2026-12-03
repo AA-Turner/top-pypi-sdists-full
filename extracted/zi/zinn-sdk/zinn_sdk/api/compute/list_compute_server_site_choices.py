@@ -76,11 +76,11 @@ def sync_detailed(
 ) -> Response[ComputeServerSiteChoices | Error]:
     """Your servers that can host websites, with how many sites each one holds.
 
-     The deploy screen's "Your servers" group (cloud panel L1, docs/1146 §3.3): every server of the
-    organisation (or, with `org_id`, of one organisation in the caller's scope) that the platform
-    manages as a website host, its site count, and `can_deploy` (false while the server is not running).
-    No live capacity reading here: the server's `listComputeServerSites` answers whether one more site
-    fits. Requires `sites.view`.
+     The deploy screen's "Your servers" group (cloud panel L1): every server of the organisation (or,
+    with `org_id`, of one organisation in the caller's scope) that the platform manages as a website
+    host, its site count, and `can_deploy` (false while the server is not running). No live capacity
+    reading here: the server's `listComputeServerSites` answers whether one more site fits. Requires
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -111,11 +111,11 @@ def sync(
 ) -> ComputeServerSiteChoices | Error | None:
     """Your servers that can host websites, with how many sites each one holds.
 
-     The deploy screen's "Your servers" group (cloud panel L1, docs/1146 §3.3): every server of the
-    organisation (or, with `org_id`, of one organisation in the caller's scope) that the platform
-    manages as a website host, its site count, and `can_deploy` (false while the server is not running).
-    No live capacity reading here: the server's `listComputeServerSites` answers whether one more site
-    fits. Requires `sites.view`.
+     The deploy screen's "Your servers" group (cloud panel L1): every server of the organisation (or,
+    with `org_id`, of one organisation in the caller's scope) that the platform manages as a website
+    host, its site count, and `can_deploy` (false while the server is not running). No live capacity
+    reading here: the server's `listComputeServerSites` answers whether one more site fits. Requires
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -141,11 +141,11 @@ async def asyncio_detailed(
 ) -> Response[ComputeServerSiteChoices | Error]:
     """Your servers that can host websites, with how many sites each one holds.
 
-     The deploy screen's "Your servers" group (cloud panel L1, docs/1146 §3.3): every server of the
-    organisation (or, with `org_id`, of one organisation in the caller's scope) that the platform
-    manages as a website host, its site count, and `can_deploy` (false while the server is not running).
-    No live capacity reading here: the server's `listComputeServerSites` answers whether one more site
-    fits. Requires `sites.view`.
+     The deploy screen's "Your servers" group (cloud panel L1): every server of the organisation (or,
+    with `org_id`, of one organisation in the caller's scope) that the platform manages as a website
+    host, its site count, and `can_deploy` (false while the server is not running). No live capacity
+    reading here: the server's `listComputeServerSites` answers whether one more site fits. Requires
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -174,11 +174,11 @@ async def asyncio(
 ) -> ComputeServerSiteChoices | Error | None:
     """Your servers that can host websites, with how many sites each one holds.
 
-     The deploy screen's "Your servers" group (cloud panel L1, docs/1146 §3.3): every server of the
-    organisation (or, with `org_id`, of one organisation in the caller's scope) that the platform
-    manages as a website host, its site count, and `can_deploy` (false while the server is not running).
-    No live capacity reading here: the server's `listComputeServerSites` answers whether one more site
-    fits. Requires `sites.view`.
+     The deploy screen's "Your servers" group (cloud panel L1): every server of the organisation (or,
+    with `org_id`, of one organisation in the caller's scope) that the platform manages as a website
+    host, its site count, and `can_deploy` (false while the server is not running). No live capacity
+    reading here: the server's `listComputeServerSites` answers whether one more site fits. Requires
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):

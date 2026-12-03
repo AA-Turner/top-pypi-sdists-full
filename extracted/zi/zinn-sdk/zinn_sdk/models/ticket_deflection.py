@@ -34,8 +34,8 @@ class TicketDeflection:
             different problem must never be argued out of asking for help, and one who submits anyway has told us the
             incident copy did not answer them.
         status_url (str): The public status page in the reader's language, for the "follow this to resolution" link. ⛔ A
-            separate origin with no shared fate with the platform (docs/121 §1), so it cannot read our locale — the language
-            travels in the URL.
+            separate origin with no shared fate with the platform, so it cannot read our locale — the language travels in
+            the URL.
         deflection_id (UUID | Unset): Present when `ask_ai` was sent. Pass it to `POST /v1/tickets` as `deflection_id`
             when the customer still sends the ticket, or to `POST /v1/tickets/deflect/{deflectionId}/solved` when the answer
             solved it.

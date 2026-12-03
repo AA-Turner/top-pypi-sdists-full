@@ -19,15 +19,13 @@ class CurrentApiKey:
     belongs to. The secret and its hash are **never** returned.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             name (str):  Example: CI deploy key.
             prefix (str): The key's public lookup id (the middle segment of the token). Example: EXAMPLEPREFIX00.
             scopes (list[str]): The RBAC permission keys this key may exercise. Example: ['sites.view', 'sites.create'].
-            sandbox (bool): A sandbox (test-mode) key suppresses billing + provisioning (docs/09 §2). Example: False.
+            sandbox (bool): A sandbox (test-mode) key suppresses billing + provisioning. Example: False.
             created_at (datetime.datetime):
-            org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             last_used_at (datetime.datetime | None | Unset): When the key last authenticated a request; null if never used.
             revoked_at (datetime.datetime | None | Unset): Always null on a listed/fetched key — revoked keys are not
                 returned.

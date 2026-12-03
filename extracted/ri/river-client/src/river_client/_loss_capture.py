@@ -20,6 +20,13 @@ from .losses import (
 
 import numpy as np
 import torch
+
+from .types import (
+    _MAX_ROUTING_CHUNK_LIST_BYTES,
+    _MAX_ROUTING_CHUNKS,
+    _MAX_ROUTING_HANDLE_BYTES,
+    _routing_chunk_list_bytes,
+)
 from torch.utils import _pytree
 from torch._subclasses.fake_tensor import FakeTensorMode
 
@@ -143,9 +150,17 @@ def _encode_custom_datum(index, datum, names, schemas):
         handle = datum["expert_routing_handle"]
         if isinstance(handle, str):
             handle = handle.encode("utf-8")
-        if not isinstance(handle, bytes) or not 0 < len(handle) <= 4096:
+        # A list of routing chunks may be as long as its count limit allows.
+        limit = (
+            _MAX_ROUTING_CHUNK_LIST_BYTES
+            if _routing_chunk_list_bytes(handle)
+            else _MAX_ROUTING_HANDLE_BYTES
+        )
+        if not isinstance(handle, bytes) or not 0 < len(handle) <= limit:
             raise ValueError(
-                "expert_routing_handle must be a nonempty string or bytes, at most 4096 bytes"
+                "expert_routing_handle must be a nonempty string or bytes, at "
+                f"most {_MAX_ROUTING_HANDLE_BYTES} bytes, or a list of at most "
+                f"{_MAX_ROUTING_CHUNKS} routing chunks"
             )
         handle.decode("utf-8")
         encoded["expert_routing_handle"] = np.frombuffer(handle, dtype=np.uint8).copy()

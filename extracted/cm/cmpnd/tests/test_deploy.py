@@ -949,3 +949,21 @@ class TestDeployedLMSettings:
         assert str(deployed) == "dep-123"
         assert deployed.lm_settings is None
         assert any("lm_settings" in r.message for r in caplog.records)
+
+
+class TestDeployFromCandidate:
+    """``deploy_program(from_candidate=)`` names one candidate, and a malformed one sends nothing."""
+
+    def test_the_client_passes_the_candidate_through(self):
+        program = cmpnd.Program("qa", module=dspy.Predict("question -> answer"), lm=dspy.LM("openai/gpt-5-mini"))
+        client = cmpnd.Client(api_key="ct_test_key", endpoint="http://localhost:3000")
+        with mock.patch.object(deployment, "deploy_program", autospec=True) as deploy:
+            client.deploy_program(program, from_candidate="op_KPuid0d4UHWR/ca_5OYLW5LuRlGa")
+        assert deploy.call_args.kwargs["from_candidate"] == "op_KPuid0d4UHWR/ca_5OYLW5LuRlGa"
+
+    def test_a_bare_run_is_refused_before_anything_is_sent(self):
+        program = cmpnd.Program("qa", module=dspy.Predict("question -> answer"), lm=dspy.LM("openai/gpt-5-mini"))
+        script = _Script()
+        with _platform(script), pytest.raises(ValueError, match="names no candidate"):
+            deployment.deploy_program(program, cmpnd.configuration.require_config(), from_candidate="op_KPuid0d4UHWR")
+        assert script.requests == []

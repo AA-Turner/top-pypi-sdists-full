@@ -41,7 +41,9 @@ class UpdatedVariablesResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.variable_change_result import VariableChangeResult
+        from ..models.variable_change_result import (
+            VariableChangeResult,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         results = []

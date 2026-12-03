@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteSmartUpdateSchedule")
 
 @_attrs_define
 class SiteSmartUpdateSchedule:
-    """A site's scheduled smart update (docs/1135 §8.1).
+    """A site's scheduled smart update.
 
     Attributes:
         enabled (bool):

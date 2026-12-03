@@ -93,9 +93,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceMessageList]:
     """The pre-sales conversation about one listing.
 
-     docs/133 D26. The highest-risk surface on the platform, because nothing is paid and there is
-    therefore nothing to lose by taking the conversation elsewhere. The contact policy leans hardest
-    here.
+     The highest-risk surface on the platform, because nothing is paid and there is therefore nothing to
+    lose by taking the conversation elsewhere. The contact policy leans hardest here.
 
     Keyed on the listing and the enquirer, not on the seller: a buyer asking about two of a seller's
     listings is having two conversations, and merging them produces a thread where neither party can
@@ -142,9 +141,8 @@ def sync(
 ) -> Error | MarketplaceMessageList | None:
     """The pre-sales conversation about one listing.
 
-     docs/133 D26. The highest-risk surface on the platform, because nothing is paid and there is
-    therefore nothing to lose by taking the conversation elsewhere. The contact policy leans hardest
-    here.
+     The highest-risk surface on the platform, because nothing is paid and there is therefore nothing to
+    lose by taking the conversation elsewhere. The contact policy leans hardest here.
 
     Keyed on the listing and the enquirer, not on the seller: a buyer asking about two of a seller's
     listings is having two conversations, and merging them produces a thread where neither party can
@@ -186,9 +184,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceMessageList]:
     """The pre-sales conversation about one listing.
 
-     docs/133 D26. The highest-risk surface on the platform, because nothing is paid and there is
-    therefore nothing to lose by taking the conversation elsewhere. The contact policy leans hardest
-    here.
+     The highest-risk surface on the platform, because nothing is paid and there is therefore nothing to
+    lose by taking the conversation elsewhere. The contact policy leans hardest here.
 
     Keyed on the listing and the enquirer, not on the seller: a buyer asking about two of a seller's
     listings is having two conversations, and merging them produces a thread where neither party can
@@ -233,9 +230,8 @@ async def asyncio(
 ) -> Error | MarketplaceMessageList | None:
     """The pre-sales conversation about one listing.
 
-     docs/133 D26. The highest-risk surface on the platform, because nothing is paid and there is
-    therefore nothing to lose by taking the conversation elsewhere. The contact policy leans hardest
-    here.
+     The highest-risk surface on the platform, because nothing is paid and there is therefore nothing to
+    lose by taking the conversation elsewhere. The contact policy leans hardest here.
 
     Keyed on the listing and the enquirer, not on the seller: a buyer asking about two of a seller's
     listings is having two conversations, and merging them produces a thread where neither party can

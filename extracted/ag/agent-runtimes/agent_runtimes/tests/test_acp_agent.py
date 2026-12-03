@@ -939,15 +939,19 @@ class TestCommandsByTheRules:
             ("deny", "Change a file: any other command"),
         ]
 
-    def test_a_command_not_yet_said_is_asked_not_refused(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_command_not_yet_said_is_asked_not_refused(self, tmp_path: Path) -> None:
         from agent_shield.policy import Action
 
         # OpenCode's bash, pending: titled *bash*, its working directory, no
         # command. Refusing it refused `ls` before it was said.
         decision = decide(
-            Action(kind="execute", title="bash", path=".", inside=True, **{"class": "execute"}),
+            Action(
+                kind="execute",
+                title="bash",
+                path=".",
+                inside=True,
+                **{"class": "execute"},
+            ),
             Context(workspace=str(tmp_path)),
             policies_of(code_explainer_rules()),
         )
@@ -1413,13 +1417,15 @@ class TestSkillsLentInTheHarnessFormat:
         assert lent.protects(page) and lent.protects(tmp_path / "CLAUDE.md")
         assert not lent.protects(tmp_path / "notes.md")
         # Written again: the read-only file is replaced, not refused.
-        write_lent_files(tmp_path, reading_skills(), an_app(system_prompt_append="Terse."))
+        write_lent_files(
+            tmp_path, reading_skills(), an_app(system_prompt_append="Terse.")
+        )
         assert "Terse." in (tmp_path / "CLAUDE.md").read_text()
 
     def test_a_skill_with_secrets_says_datalayer_holds_them(self) -> None:
         from agent_runtimes.specs.skills import get_skill_spec
 
-        # crawl asks no key since agentspecs 0.1.22; github needs its token.
+        # crawl asks no key; github needs its token.
         github = get_skill_spec("github")
         assert github is not None
         text = skill_markdown(github, reading_skills())
@@ -1436,7 +1442,7 @@ class TestSkillsLentInTheHarnessFormat:
             HarnessRefused, match="no skill named 'nope' in the catalogue"
         ):
             skill_specs_of(an_app(skills=["nope"]), reading_skills())
-        # Every skill of the catalogue is enabled (7 November 2026), so the
+        # Every skill of the catalogue is enabled, so the
         # disabled one is put there for the test.
         from agent_runtimes.specs import skills as skills_catalogue
         from agent_runtimes.types.types import SkillSpec
@@ -1571,8 +1577,13 @@ class TestResolvingACatalogueHarness:
             "--experimental-acp",
         ]
 
-    def test_a_declared_secret_missing_is_a_sentence(self) -> None:
+    def test_a_declared_secret_missing_is_a_sentence(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
         from agent_runtimes.specs.harnesses import get_harness
+
+        # No adapter installed in this Shield home: nothing adds a PATH of its own.
+        monkeypatch.setenv("AGENT_SHIELD_HOME", str(tmp_path))
 
         claude = get_harness("claude-code")
         assert claude is not None
@@ -1987,7 +1998,9 @@ class TestResolvingACatalogueHarness:
         # Nothing of pi's own reaches outside the boundary.
         assert given["PI_OFFLINE"] == "1" and given["PI_TELEMETRY"] == "0"
 
-        monkeypatch.setitem(models._AGENTSPEC_INSTANCES, "pi-app", {"agentspec_uid": "app-1"})
+        monkeypatch.setitem(
+            models._AGENTSPEC_INSTANCES, "pi-app", {"agentspec_uid": "app-1"}
+        )
         agent = ACPAgent(
             agent_id="pi-app",
             harness=pi,
@@ -2098,8 +2111,7 @@ class TestResolvingACatalogueHarness:
             "X-Datalayer-Agentspec-Uid": "app-1",
             "Authorization": "Bearer t",
         }
-        # Every step asks, so the Shield decides it (r1, 30 October 2026: an
-        # edit OpenCode was allowed by its own defaults went through).
+        # Every step asks, so the Shield decides it.
         assert config["permission"] == harness_inference.opencode_permission()
         # Off Datalayer, the person's own key, as the spec says, and the same
         # asking: OpenCode never acts before the Shield has answered.
@@ -2236,11 +2248,9 @@ class TestResolvingACatalogueHarness:
     async def test_a_routed_harness_waits_for_the_token_the_companion_is_giving_the_runtime(
         self, monkeypatch, tmp_path: Path
     ) -> None:
-        """An always-on deployment's first keep on a fresh runtime (r1, 28 October
-        2026, an OpenCode agent) started its harness as the companion
-        was still giving the runtime its token: refused "This runtime has no
-        ai-inference token yet", and fine on the next try. The start waits,
-        bounded, for the token instead."""
+        """An always-on deployment's first keep on a fresh runtime starts its
+        harness as the companion is still giving the runtime its token: the
+        start waits, bounded, for the token."""
         from agent_runtimes.models import offered
 
         given: dict = {"token": None, "expires_at": None}
@@ -2504,8 +2514,7 @@ class TestPapThroughTheShield:
         self, workspace: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A harness the keeper relaunched starts under the owner's minted key
-        (fifteen minutes): bound at creation, every decision after its life
-        answered 401 (r1). The authorizer now asks IAM with the
+        (fifteen minutes). The authorizer asks IAM with the
         deployment's principal token the runtime holds *now*, renewed by the
         keeper, and the subject is the deployment served."""
         import time
@@ -2548,11 +2557,7 @@ class TestPapThroughTheShield:
         self, workspace: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An always-on agent loads its agent before the keeper hands the
-        deployment's principal token. On r1 (21 October 2026, image 0.0.59)
-        the subject stayed the creator's account, bound at creation, while
-        the credential moved on to the principal token, and IAM answered
-        every decision *403: a principal asks what it may do itself*. The
-        subject is read when it is needed, like the credential: the
+        deployment's principal token. The subject is read when it is needed, like the credential: the
         creator's account until the deployment's token is held, the
         deployment from then on — and in the session the Shield opens."""
         from agent_runtimes.agents import principal

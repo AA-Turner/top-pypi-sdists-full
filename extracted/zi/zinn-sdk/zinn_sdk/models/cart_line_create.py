@@ -32,7 +32,7 @@ class CartLineCreate:
             willing to *sell*. `hosting_addon` is the difference: it is a valid `LineKind` and
             `POST /v1/carts/{cartId}/lines` answers **422** for it, because nothing provisions
             one. Adding a kind here without also giving it a fulfilment route fails the engine's
-            `test_line_kind_fulfilment_routes` guard (#624).
+            `test_line_kind_fulfilment_routes` guard.
 
             `extra` joined this list on 2026-09-09 and it **reverses a recorded decision**: an
             addon used to be bought only from its own screen, deliberately, so that there was one
@@ -44,9 +44,9 @@ class CartLineCreate:
             matching `tld`); a bare label is refused with `422`.
         tld (str | Unset): Required for a domain line.
         period_years (int | Unset): Required for a register/transfer/renew line.
-        held_line_id (None | Unset | UUID): LOCALPRES1114 (docs/1343). Only on a `local_presence_addon` line bought on
-            its own: the HELD order line (same org, same `domain_name`) the registry refused for a non-local owner. Paying
-            the add-on releases that line and retries it at once.
+        held_line_id (None | Unset | UUID): Only on a `local_presence_addon` line bought on its own: the HELD order line
+            (same org, same `domain_name`) the registry refused for a non-local owner. Paying the add-on releases that line
+            and retries it at once.
         privacy (bool | Unset):  Default: True.
         auto_renew (bool | Unset):  Default: True.
         availability_token (str | Unset): The signed token from `searchDomains` for this exact name. Optional: an
@@ -71,11 +71,11 @@ class CartLineCreate:
             Which addons a cart may buy is validated against **its own plan line**, not against anything the client says:
             eligibility is a fact about the basket (`Extra.product_lines`), so a PBN-only service cannot be bought on a
             mainstream basket by asking nicely.
-        aged_domain_id (None | Unset | UUID): Required for an `aged_domain` line (s1014 DOMAINS, docs/1107 §5) — an aged
-            domain on sale (`listAgedDomains`). Priced at the catalogue's supplier list price, no markup; a USD price is
-            charged in EUR/GBP at the marketplace's signed locked rate. A domain no longer for sale, above the self-serve
-            ceiling ("handled personally") or a paused shop is a `422`. Placement additionally needs a FRESH live check
-            (`checkAgedDomain`) — see `checkoutCart`'s 409 codes.
+        aged_domain_id (None | Unset | UUID): Required for an `aged_domain` line — an aged domain on sale
+            (`listAgedDomains`). Priced at the catalogue's supplier list price, no markup; a USD price is charged in EUR/GBP
+            at the marketplace's signed locked rate. A domain no longer for sale, above the self-serve ceiling ("handled
+            personally") or a paused shop is a `422`. Placement additionally needs a FRESH live check (`checkAgedDomain`) —
+            see `checkoutCart`'s 409 codes.
         aged_destination (CartLineCreateAgedDestination | Unset): Where the bought aged domain goes, asked in the
             checkout so staff never have to ask: `registrar` (pushed to your own account there — `registrar` and `account`
             required) or `zinn` (registered with us in your name).
@@ -89,8 +89,8 @@ class CartLineCreate:
             `hosting_plan` line on the monthly interval, and only a term the package offers: anything else is a `422`
             (`refusal.cart.prepaidTermNotOffered`). The term is fixed at purchase.
         region (str | Unset): The data centre this hosting is bought for — carried onto the resulting subscription and
-            used as the default region for sites created against it (docs/370). Blank or omitted means no preference, and
-            the customer chooses per site as before.
+            used as the default region for sites created against it. Blank or omitted means no preference, and the customer
+            chooses per site as before.
 
             Only meaningful on a `hosting_plan` line; sent on any other kind it is ignored rather than stored, because a
             region nothing will ever read is worse carried than dropped.
@@ -110,7 +110,7 @@ class CartLineCreate:
             422 at add-to-cart — while the customer can still fix it, and before any money moves. That ordering is the point
             of the schema: the same refusals used to be reachable only from inside fulfilment, i.e. after the card had been
             captured.
-        database (DatabaseLineConfig | Unset): The managed database a `managed_database` cart line buys (`docs/497` §8).
+        database (DatabaseLineConfig | Unset): The managed database a `managed_database` cart line buys.
 
             The values are **not trusted from here**: the engine re-resolves the whole purchase through the same validator
             fulfilment will use, so a size that is not on sale, a version we do not run, an engine/size mismatch, a name the

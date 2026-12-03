@@ -633,7 +633,7 @@ SBMLTransforms::evaluateASTNode(const ASTNode * node, const IdValueMap& values, 
             const InitialAssignment *ia = 
                                 m->getInitialAssignment(node->getName());
             const Reaction *rn = m->getReaction(node->getName()); 
-            if (r != NULL)
+            if (r != NULL && r->isAssignment())
             {
               result = evaluateASTNode(r->getMath(), values, m);
             }
@@ -895,8 +895,20 @@ SBMLTransforms::evaluateASTNode(const ASTNode * node, const IdValueMap& values, 
     break;
 
   case AST_FUNCTION_LOG:
-    result = log10(evaluateASTNode(node->getChild(1), values, m));
+  {
+    double arg = evaluateASTNode(
+      node->getChild(node->getNumChildren() - 1), values, m);
+    if (node->getNumChildren() < 2)
+    {
+      result = log10(arg);
+    }
+    else
+    {
+      double base = evaluateASTNode(node->getChild(0), values, m);
+      result = (base == 10.0) ? log10(arg) : log(arg) / log(base);
+    }
     break;
+  }
 
   case AST_FUNCTION_PIECEWISE:    
     {

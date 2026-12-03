@@ -18,8 +18,8 @@ class SyncAdsSiteGuardResponse202Data:
     """
     Attributes:
         started (bool):
-        guard (AdsSiteGuard): za-N1 (docs/1006 §91): an uptime monitor guarding an ad account. `state` is `watching`
-            (nothing held) or `holding` (campaigns paused by the guard, listed in `held`).
+        guard (AdsSiteGuard): za-N1: an uptime monitor guarding an ad account. `state` is `watching` (nothing held) or
+            `holding` (campaigns paused by the guard, listed in `held`).
     """
 
     started: bool

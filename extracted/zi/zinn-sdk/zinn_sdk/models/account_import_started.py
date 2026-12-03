@@ -23,8 +23,7 @@ class AccountImportStarted:
         valid (int):
         quota (list[AccountImportCheckQuotaItem]): Per product line - the plan's remaining room and whether it is
             enough.
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (str):
     """
 

@@ -6,13 +6,15 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils.translation import gettext_lazy as _
+from django.utils.html import mark_safe
 
 from allianceauth import hooks
 from allianceauth.menu.hooks import MenuItemHook
-from allianceauth.services.hooks import ServicesHook
+from allianceauth.services.hooks import ServicesHook, UrlHook
 
 from .tasks import OpenfireTasks
-from .urls import urlpatterns
+from .manager import OpenfireManager
+from . import urls
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -25,10 +27,10 @@ class OpenfireService(ServicesHook):
     def __init__(self) -> None:
         ServicesHook.__init__(self)
         self.name = 'openfire'
-        self.urlpatterns = urlpatterns
         self.service_url = settings.JABBER_URL
         self.access_perm = 'openfire.access_openfire'
         self.name_format = '{character_name}'
+        self.service_ctrl_template = 'services/openfire/openfire_service_ctrl.html'
 
     @property
     def title(self) -> str:
@@ -72,50 +74,15 @@ class OpenfireService(ServicesHook):
             'service_name': self.title,
             'urls': urls,
             'service_url': self.service_url,
-            'username': request.user.openfire.username if OpenfireTasks.has_account(request.user) else ''
+            'username': OpenfireManager.add_address_to_username(request.user.openfire.username) if OpenfireTasks.has_account(request.user) else ''
         }, request=request)
+
+
+@hooks.register('url_hook')
+def register_urls() -> UrlHook:
+    return UrlHook(urls, namespace='openfire', base_url=r'^openfire/', excluded_views=['allianceauth.services.modules.openfire.views.webhook'])
 
 
 @hooks.register('services_hook')
 def register_service() -> OpenfireService:
     return OpenfireService()
-
-
-class JabberBroadcast(MenuItemHook):
-    def __init__(self) -> None:
-        MenuItemHook.__init__(
-            self,
-            _('Jabber Broadcast'),
-            'fa-solid fa-bullhorn',
-            'openfire:broadcast'
-        )
-
-    def render(self, request: "HttpRequest") -> str:
-        if request.user.has_perm('auth.jabber_broadcast') or request.user.has_perm('auth.jabber_broadcast_all'):
-            return MenuItemHook.render(self, request)
-        return ''
-
-
-class FleetBroadcastFormatter(MenuItemHook):
-    def __init__(self) -> None:
-        MenuItemHook.__init__(
-            self,
-            _('Fleet Broadcast Formatter'),
-            'fa-solid fa-space-shuttle',
-            'services:fleet_format_tool'
-        )
-
-    def render(self, request: "HttpRequest") -> str:
-        if request.user.has_perm('auth.jabber_broadcast') or request.user.has_perm('auth.jabber_broadcast_all'):
-            return MenuItemHook.render(self, request)
-        return ''
-
-
-@hooks.register('menu_item_hook')
-def register_formatter() -> FleetBroadcastFormatter:
-    return FleetBroadcastFormatter()
-
-
-@hooks.register('menu_item_hook')
-def register_menu() -> JabberBroadcast:
-    return JabberBroadcast()

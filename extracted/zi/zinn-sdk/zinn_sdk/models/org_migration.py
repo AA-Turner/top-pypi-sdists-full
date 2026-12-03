@@ -26,10 +26,8 @@ T = TypeVar("T", bound="OrgMigration")
 class OrgMigration:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         source (MigrationSource): The kind of hosting the site is being pulled from. ⛔ `plesk` is offered so the refusal
             can be specific and actionable, **not** because it is supported: `pleskbackup` is reachable only through Plesk's
             admin-only CLI passthrough, so a customer-level login yields a complete inventory and no bytes at all. Sending
@@ -107,6 +105,8 @@ class OrgMigration:
             had one.
         rolled_back_at (datetime.datetime | None | Unset): When the customer put the site back. Set once — restoring the
             pre-migration archive over a site that is already the pre-migration archive can only lose work done since.
+        resync_of (None | Unset | UUID): P4-052: the finished move this one repeats ("Copy the latest changes from your
+            old host"); `null` for an ordinary move.
         rollback (MigrationRollback | Unset): Whether this migration can be put back, and — when it cannot — why not. ⛔⛔
             `reason` travels with `available`, always. Six different facts render as the same absent button otherwise, and a
             customer looking at a migration that replaced their shop is owed the specific one.
@@ -149,6 +149,7 @@ class OrgMigration:
     safety_backup_state: SiteMigrationSafetyBackupState | Unset = UNSET
     safety_backup_id: str | Unset = UNSET
     rolled_back_at: datetime.datetime | None | Unset = UNSET
+    resync_of: None | Unset | UUID = UNSET
     rollback: MigrationRollback | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
@@ -257,6 +258,14 @@ class OrgMigration:
         else:
             rolled_back_at = self.rolled_back_at
 
+        resync_of: None | str | Unset
+        if isinstance(self.resync_of, Unset):
+            resync_of = UNSET
+        elif isinstance(self.resync_of, UUID):
+            resync_of = str(self.resync_of)
+        else:
+            resync_of = self.resync_of
+
         rollback: dict[str, Any] | Unset = UNSET
         if not isinstance(self.rollback, Unset):
             rollback = self.rollback.to_dict()
@@ -339,6 +348,8 @@ class OrgMigration:
             field_dict["safety_backup_id"] = safety_backup_id
         if rolled_back_at is not UNSET:
             field_dict["rolled_back_at"] = rolled_back_at
+        if resync_of is not UNSET:
+            field_dict["resync_of"] = resync_of
         if rollback is not UNSET:
             field_dict["rollback"] = rollback
         if started_at is not UNSET:
@@ -503,6 +514,23 @@ class OrgMigration:
 
         rolled_back_at = _parse_rolled_back_at(d.pop("rolled_back_at", UNSET))
 
+        def _parse_resync_of(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                resync_of_type_0 = UUID(data)
+
+                return resync_of_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        resync_of = _parse_resync_of(d.pop("resync_of", UNSET))
+
         _rollback = d.pop("rollback", UNSET)
         rollback: MigrationRollback | Unset
         if isinstance(_rollback, Unset):
@@ -595,6 +623,7 @@ class OrgMigration:
             safety_backup_state=safety_backup_state,
             safety_backup_id=safety_backup_id,
             rolled_back_at=rolled_back_at,
+            resync_of=resync_of,
             rollback=rollback,
             started_at=started_at,
             finished_at=finished_at,

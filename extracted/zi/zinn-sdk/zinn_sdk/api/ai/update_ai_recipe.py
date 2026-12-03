@@ -94,7 +94,7 @@ def sync_detailed(
     Requires `links.edit`.
 
     Args:
-        recipe_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        recipe_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AiRecipeWrite):
 
@@ -131,7 +131,7 @@ def sync(
     Requires `links.edit`.
 
     Args:
-        recipe_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        recipe_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AiRecipeWrite):
 
@@ -163,7 +163,7 @@ async def asyncio_detailed(
     Requires `links.edit`.
 
     Args:
-        recipe_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        recipe_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AiRecipeWrite):
 
@@ -198,7 +198,7 @@ async def asyncio(
     Requires `links.edit`.
 
     Args:
-        recipe_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        recipe_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AiRecipeWrite):
 

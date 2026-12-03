@@ -12,6 +12,7 @@ from ..samples import FinishReason
 class EpisodeState(StrEnum):
     """How a rollout (or its episode) stands: live `queued`, `running`, `scoring`; ended the other five."""
 
+    UNKNOWN = "unknown"  # An archive can have no recorded execution status.
     QUEUED = "queued"
     RUNNING = "running"
     SCORING = "scoring"
@@ -25,6 +26,7 @@ class EpisodeState(StrEnum):
 class EpisodeStatus(StrEnum):
     """The four the Episodes tab draws (a dot and a word); the exact state and reason stay in Details."""
 
+    UNKNOWN = "unknown"  # An archive can have no recorded execution status.
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -32,6 +34,7 @@ class EpisodeStatus(StrEnum):
 
 
 STATUS_OF_STATE = {
+    EpisodeState.UNKNOWN: EpisodeStatus.UNKNOWN,
     EpisodeState.QUEUED: EpisodeStatus.QUEUED,
     EpisodeState.RUNNING: EpisodeStatus.RUNNING,
     EpisodeState.SCORING: EpisodeStatus.RUNNING,
@@ -43,7 +46,7 @@ STATUS_OF_STATE = {
 }
 #: An episode's state from its rollouts': a running one first, then queued, then scoring, then the worst ending.
 _EPISODE_ORDER = (EpisodeState.RUNNING, EpisodeState.QUEUED, EpisodeState.SCORING, EpisodeState.CANCELLED,
-                  EpisodeState.TIMED_OUT, EpisodeState.ERROR, EpisodeState.CUT_OFF, EpisodeState.COMPLETED)  # fmt: skip
+                  EpisodeState.TIMED_OUT, EpisodeState.ERROR, EpisodeState.CUT_OFF, EpisodeState.COMPLETED, EpisodeState.UNKNOWN)  # fmt: skip
 _LIVE_PHASES = {AttemptPhase.QUEUED: EpisodeState.QUEUED, AttemptPhase.SCORING: EpisodeState.SCORING}
 _ENDED_OUTCOMES = {AttemptOutcome.CANCELED: EpisodeState.CANCELLED, AttemptOutcome.ABORTED: EpisodeState.CANCELLED,
                    AttemptOutcome.ERROR: EpisodeState.ERROR}  # fmt: skip

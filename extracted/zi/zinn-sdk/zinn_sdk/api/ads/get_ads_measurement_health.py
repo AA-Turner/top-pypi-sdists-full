@@ -79,15 +79,14 @@ def sync_detailed(
     """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
-    connection (docs/1006 §ADSOPT), never a network call in the request: Google's optimisation score in
-    basis points (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each
-    enabled campaign's score, the conversion goals that count nothing because their category has no
-    enabled primary action (`goals.missing`: a campaign with nothing left to bid for, a person must
-    choose one; `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done
-    by the autopilot, with Undo on the findings list), the offline-conversion uploads Google reports
-    failing in the last two days (`uploads`, with Google's error code), and each Performance Max
-    campaign's asset-automation switches (`automation`, read only). `checked_at` is null before the
-    first audit.
+    connection, never a network call in the request: Google's optimisation score in basis points
+    (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each enabled campaign's
+    score, the conversion goals that count nothing because their category has no enabled primary action
+    (`goals.missing`: a campaign with nothing left to bid for, a person must choose one;
+    `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done by the
+    autopilot, with Undo on the findings list), the offline-conversion uploads Google reports failing in
+    the last two days (`uploads`, with Google's error code), and each Performance Max campaign's asset-
+    automation switches (`automation`, read only). `checked_at` is null before the first audit.
 
     Args:
         connection_id (UUID):
@@ -119,15 +118,14 @@ def sync(
     """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
-    connection (docs/1006 §ADSOPT), never a network call in the request: Google's optimisation score in
-    basis points (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each
-    enabled campaign's score, the conversion goals that count nothing because their category has no
-    enabled primary action (`goals.missing`: a campaign with nothing left to bid for, a person must
-    choose one; `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done
-    by the autopilot, with Undo on the findings list), the offline-conversion uploads Google reports
-    failing in the last two days (`uploads`, with Google's error code), and each Performance Max
-    campaign's asset-automation switches (`automation`, read only). `checked_at` is null before the
-    first audit.
+    connection, never a network call in the request: Google's optimisation score in basis points
+    (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each enabled campaign's
+    score, the conversion goals that count nothing because their category has no enabled primary action
+    (`goals.missing`: a campaign with nothing left to bid for, a person must choose one;
+    `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done by the
+    autopilot, with Undo on the findings list), the offline-conversion uploads Google reports failing in
+    the last two days (`uploads`, with Google's error code), and each Performance Max campaign's asset-
+    automation switches (`automation`, read only). `checked_at` is null before the first audit.
 
     Args:
         connection_id (UUID):
@@ -154,15 +152,14 @@ async def asyncio_detailed(
     """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
-    connection (docs/1006 §ADSOPT), never a network call in the request: Google's optimisation score in
-    basis points (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each
-    enabled campaign's score, the conversion goals that count nothing because their category has no
-    enabled primary action (`goals.missing`: a campaign with nothing left to bid for, a person must
-    choose one; `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done
-    by the autopilot, with Undo on the findings list), the offline-conversion uploads Google reports
-    failing in the last two days (`uploads`, with Google's error code), and each Performance Max
-    campaign's asset-automation switches (`automation`, read only). `checked_at` is null before the
-    first audit.
+    connection, never a network call in the request: Google's optimisation score in basis points
+    (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each enabled campaign's
+    score, the conversion goals that count nothing because their category has no enabled primary action
+    (`goals.missing`: a campaign with nothing left to bid for, a person must choose one;
+    `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done by the
+    autopilot, with Undo on the findings list), the offline-conversion uploads Google reports failing in
+    the last two days (`uploads`, with Google's error code), and each Performance Max campaign's asset-
+    automation switches (`automation`, read only). `checked_at` is null before the first audit.
 
     Args:
         connection_id (UUID):
@@ -192,15 +189,14 @@ async def asyncio(
     """Optimisation score, conversion goals, offline uploads and PMax automation (za-253).
 
      Gated on `ads.view`. What the daily audit's measurement-health step stored for the caller's own
-    connection (docs/1006 §ADSOPT), never a network call in the request: Google's optimisation score in
-    basis points (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each
-    enabled campaign's score, the conversion goals that count nothing because their category has no
-    enabled primary action (`goals.missing`: a campaign with nothing left to bid for, a person must
-    choose one; `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done
-    by the autopilot, with Undo on the findings list), the offline-conversion uploads Google reports
-    failing in the last two days (`uploads`, with Google's error code), and each Performance Max
-    campaign's asset-automation switches (`automation`, read only). `checked_at` is null before the
-    first audit.
+    connection, never a network call in the request: Google's optimisation score in basis points
+    (`score_bp`, 9307 = 93.07%) with one point per day (`trend`, last 30 days), each enabled campaign's
+    score, the conversion goals that count nothing because their category has no enabled primary action
+    (`goals.missing`: a campaign with nothing left to bid for, a person must choose one;
+    `goals.suggested`: one click to take a goal out of bidding; `goals.switched_off`: done by the
+    autopilot, with Undo on the findings list), the offline-conversion uploads Google reports failing in
+    the last two days (`uploads`, with Google's error code), and each Performance Max campaign's asset-
+    automation switches (`automation`, read only). `checked_at` is null before the first audit.
 
     Args:
         connection_id (UUID):

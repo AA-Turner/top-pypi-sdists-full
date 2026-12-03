@@ -1,4 +1,5 @@
 use crate::evaluation::dynamic_returnable::DynamicReturnable;
+use crate::evaluation::evaluator::SpecType;
 use crate::evaluation::evaluator_result::EvaluatorResult;
 use crate::interned_string::InternedString;
 use crate::specs_response::param_store_types::{Parameter, StaticValueParameter};
@@ -55,6 +56,29 @@ impl StatsigLocalOverrideAdapter {
         Self::default()
     }
 
+    pub(crate) fn has_override_for_user(
+        &self,
+        user: &StatsigUser,
+        name: &str,
+        kind: &SpecType,
+    ) -> bool {
+        fn has<T>(overrides: &NamedOverrides<T>, name: &str, user: &StatsigUser) -> bool {
+            overrides
+                .get(name)
+                .and_then(|by_id| lookup_override(user, by_id))
+                .is_some()
+        }
+
+        let store = read_lock_or_return!(TAG, self.store, true);
+        match kind {
+            SpecType::Gate => has(&store.gate, name, user),
+            SpecType::DynamicConfig => has(&store.config, name, user),
+            SpecType::Experiment => has(&store.experiment, name, user),
+            SpecType::Layer => has(&store.layer, name, user),
+            SpecType::ParameterStore => has(&store.parameter_store, name, user),
+        }
+    }
+
     fn remove_override<T>(
         &self,
         key: &str,
@@ -80,6 +104,10 @@ impl StatsigLocalOverrideAdapter {
 }
 
 impl OverrideAdapter for StatsigLocalOverrideAdapter {
+    fn as_local_override_adapter(&self) -> Option<&Self> {
+        Some(self)
+    }
+
     fn has_any_overrides_for_gate(&self, gate_name: &str) -> bool {
         if !self.has_any_overrides.load(Ordering::Relaxed) {
             return false;
@@ -368,101 +396,25 @@ fn find_override_for_user<T, F>(
 where
     F: Fn(&T, &mut EvaluatorResult),
 {
-    if check_user_id_override(user, overrides, &apply_override, result) {
-        return true;
-    }
-
-    if check_custom_ids_override(user, overrides, &apply_override, result) {
-        return true;
-    }
-
-    check_default_override(overrides, apply_override, result)
-}
-
-fn mark_result_as_override(result: &mut EvaluatorResult) {
+    let Some(value) = lookup_override(user, overrides) else {
+        return false;
+    };
+    apply_override(value, result);
     result.override_reason = Some(LOCAL_OVERRIDE_REASON);
     result.rule_id = Some(OVERRIDE_RULE_ID.clone());
-}
-
-fn check_default_override<T, F>(
-    overrides: &HashMap<String, T>,
-    apply_override: F,
-    result: &mut EvaluatorResult,
-) -> bool
-where
-    F: Fn(&T, &mut EvaluatorResult),
-{
-    if let Some(override_value) = overrides.get(NO_ID_OVERRIDE) {
-        log_d!(TAG, "default override found");
-        apply_override(override_value, result);
-        mark_result_as_override(result);
-        return true;
-    }
-    false
-}
-
-fn check_user_id_override<T, F>(
-    user: &StatsigUser,
-    overrides: &HashMap<String, T>,
-    apply_override: F,
-    result: &mut EvaluatorResult,
-) -> bool
-where
-    F: Fn(&T, &mut EvaluatorResult),
-{
-    let user_id = match &user.data.user_id {
-        Some(id) => id,
-        None => return false,
-    };
-
-    let id_string = match user_id.string_value.as_ref() {
-        Some(s) => s.value.as_str(),
-        None => return false,
-    };
-
-    let override_value = match overrides.get(id_string) {
-        Some(v) => v,
-        None => return false,
-    };
-
-    log_d!(TAG, "override found for user ID {}", id_string);
-    apply_override(override_value, result);
-    mark_result_as_override(result);
     true
 }
 
-fn check_custom_ids_override<T, F>(
-    user: &StatsigUser,
-    overrides: &HashMap<String, T>,
-    apply_override: F,
-    result: &mut EvaluatorResult,
-) -> bool
-where
-    F: Fn(&T, &mut EvaluatorResult),
-{
-    let custom_ids = match &user.data.custom_ids {
-        Some(ids) => ids,
-        None => return false,
-    };
-
-    for custom_id_value in custom_ids.values() {
-        let id_string = match custom_id_value.string_value.as_ref() {
-            Some(s) => s.value.as_str(),
-            None => continue,
-        };
-
-        let override_value = match overrides.get(id_string) {
-            Some(v) => v,
-            None => continue,
-        };
-
-        log_d!(TAG, "override found for custom ID {}", id_string);
-        apply_override(override_value, result);
-        mark_result_as_override(result);
-        return true;
+fn lookup_override<'a, T>(user: &StatsigUser, overrides: &'a HashMap<String, T>) -> Option<&'a T> {
+    let custom_ids = user.data.custom_ids.iter().flat_map(|ids| ids.values());
+    let ids = user.data.user_id.iter().chain(custom_ids);
+    for id in ids.filter_map(|id| id.string_value.as_ref()) {
+        if let Some(value) = overrides.get(id.value.as_str()) {
+            log_d!(TAG, "override found for ID {}", id.value.as_str());
+            return Some(value);
+        }
     }
-
-    false
+    overrides.get(NO_ID_OVERRIDE)
 }
 
 fn get_experiment_with_group_name(

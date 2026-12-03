@@ -18,8 +18,8 @@ T = TypeVar("T", bound="EmailMarketingSenderHealth")
 
 @_attrs_define
 class EmailMarketingSenderHealth:
-    """One DNS + reputation check of a sending domain (SPF, DKIM, DMARC, MX, PTR, BIMI, MTA-STS, TLS-RPT, DNS blocklists;
-    docs/1052 §3.2c). `blind` means we could not ask and is never read as healthy.
+    """One DNS + reputation check of a sending domain (SPF, DKIM, DMARC, MX, PTR, BIMI, MTA-STS, TLS-RPT, DNS blocklists).
+    `blind` means we could not ask and is never read as healthy.
 
         Attributes:
             domain (str):

@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListPipelineStatsSortType0Item(str, Enum):
+class ListPipelineStatsSortType0Item(StrEnum):
     AVERAGE_DURATION_MS = "average_duration_ms"
     LATEST_PIPELINE_RUN_AT = "latest_pipeline_run_at"
     PIPELINE_NAME = "pipeline_name"

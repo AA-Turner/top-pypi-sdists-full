@@ -82,10 +82,10 @@ def sync_detailed(
 ) -> Response[Error | ReportManagedCareResponse200]:
     """A cared machine's own patch report (machine-to-engine).
 
-     SERVERCARE-r2 (docs/1321). Called by the care agent's timer on the customer's machine, never by a
-    person. The `Authorization: Bearer <token>` header carries the per-machine token minted at connect
-    (stored as a digest only); there is no session. `401` for an unknown token, `410 CARE_ENDED` once
-    care is removed (the agent uninstalls itself). Throttled `care-report` 60/min.
+     Called by the care agent's timer on the customer's machine, never by a person. The `Authorization:
+    Bearer <token>` header carries the per-machine token minted at connect (stored as a digest only);
+    there is no session. `401` for an unknown token, `410 CARE_ENDED` once care is removed (the agent
+    uninstalls itself). Throttled `care-report` 60/min.
 
     Args:
         body (ReportManagedCareBody):
@@ -116,10 +116,10 @@ def sync(
 ) -> Error | ReportManagedCareResponse200 | None:
     """A cared machine's own patch report (machine-to-engine).
 
-     SERVERCARE-r2 (docs/1321). Called by the care agent's timer on the customer's machine, never by a
-    person. The `Authorization: Bearer <token>` header carries the per-machine token minted at connect
-    (stored as a digest only); there is no session. `401` for an unknown token, `410 CARE_ENDED` once
-    care is removed (the agent uninstalls itself). Throttled `care-report` 60/min.
+     Called by the care agent's timer on the customer's machine, never by a person. The `Authorization:
+    Bearer <token>` header carries the per-machine token minted at connect (stored as a digest only);
+    there is no session. `401` for an unknown token, `410 CARE_ENDED` once care is removed (the agent
+    uninstalls itself). Throttled `care-report` 60/min.
 
     Args:
         body (ReportManagedCareBody):
@@ -145,10 +145,10 @@ async def asyncio_detailed(
 ) -> Response[Error | ReportManagedCareResponse200]:
     """A cared machine's own patch report (machine-to-engine).
 
-     SERVERCARE-r2 (docs/1321). Called by the care agent's timer on the customer's machine, never by a
-    person. The `Authorization: Bearer <token>` header carries the per-machine token minted at connect
-    (stored as a digest only); there is no session. `401` for an unknown token, `410 CARE_ENDED` once
-    care is removed (the agent uninstalls itself). Throttled `care-report` 60/min.
+     Called by the care agent's timer on the customer's machine, never by a person. The `Authorization:
+    Bearer <token>` header carries the per-machine token minted at connect (stored as a digest only);
+    there is no session. `401` for an unknown token, `410 CARE_ENDED` once care is removed (the agent
+    uninstalls itself). Throttled `care-report` 60/min.
 
     Args:
         body (ReportManagedCareBody):
@@ -177,10 +177,10 @@ async def asyncio(
 ) -> Error | ReportManagedCareResponse200 | None:
     """A cared machine's own patch report (machine-to-engine).
 
-     SERVERCARE-r2 (docs/1321). Called by the care agent's timer on the customer's machine, never by a
-    person. The `Authorization: Bearer <token>` header carries the per-machine token minted at connect
-    (stored as a digest only); there is no session. `401` for an unknown token, `410 CARE_ENDED` once
-    care is removed (the agent uninstalls itself). Throttled `care-report` 60/min.
+     Called by the care agent's timer on the customer's machine, never by a person. The `Authorization:
+    Bearer <token>` header carries the per-machine token minted at connect (stored as a digest only);
+    there is no session. `401` for an unknown token, `410 CARE_ENDED` once care is removed (the agent
+    uninstalls itself). Throttled `care-report` 60/min.
 
     Args:
         body (ReportManagedCareBody):

@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | GetMarketplaceListingNdaResponse200]:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     s1014 L69 (docs/1068 §6). `nda` is null when the listing asks for no NDA. The text is shown whole in
-    `locale` or, until every paragraph is translated, whole in English (never mixed) — `nda.locale` is
-    the language actually shown. `shown_sha256` is what you send back to sign.
+     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+    paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
+    shown. `shown_sha256` is what you send back to sign.
 
     Args:
         listing_id (UUID):
@@ -114,9 +114,9 @@ def sync(
 ) -> Error | GetMarketplaceListingNdaResponse200 | None:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     s1014 L69 (docs/1068 §6). `nda` is null when the listing asks for no NDA. The text is shown whole in
-    `locale` or, until every paragraph is translated, whole in English (never mixed) — `nda.locale` is
-    the language actually shown. `shown_sha256` is what you send back to sign.
+     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+    paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
+    shown. `shown_sha256` is what you send back to sign.
 
     Args:
         listing_id (UUID):
@@ -145,9 +145,9 @@ async def asyncio_detailed(
 ) -> Response[Error | GetMarketplaceListingNdaResponse200]:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     s1014 L69 (docs/1068 §6). `nda` is null when the listing asks for no NDA. The text is shown whole in
-    `locale` or, until every paragraph is translated, whole in English (never mixed) — `nda.locale` is
-    the language actually shown. `shown_sha256` is what you send back to sign.
+     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+    paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
+    shown. `shown_sha256` is what you send back to sign.
 
     Args:
         listing_id (UUID):
@@ -179,9 +179,9 @@ async def asyncio(
 ) -> Error | GetMarketplaceListingNdaResponse200 | None:
     """A live listing's NDA in your language, and whether your organisation has signed.
 
-     s1014 L69 (docs/1068 §6). `nda` is null when the listing asks for no NDA. The text is shown whole in
-    `locale` or, until every paragraph is translated, whole in English (never mixed) — `nda.locale` is
-    the language actually shown. `shown_sha256` is what you send back to sign.
+     `nda` is null when the listing asks for no NDA. The text is shown whole in `locale` or, until every
+    paragraph is translated, whole in English (never mixed) — `nda.locale` is the language actually
+    shown. `shown_sha256` is what you send back to sign.
 
     Args:
         listing_id (UUID):

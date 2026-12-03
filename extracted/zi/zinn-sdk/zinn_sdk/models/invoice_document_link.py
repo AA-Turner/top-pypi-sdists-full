@@ -14,7 +14,7 @@ T = TypeVar("T", bound="InvoiceDocumentLink")
 
 @_attrs_define
 class InvoiceDocumentLink:
-    """A short-lived signed URL to a rendered invoice document (#708).
+    """A short-lived signed URL to a rendered invoice document.
 
     Attributes:
         url (str): Minted per request and **never persisted** — it expires in minutes, so storing it in a list payload

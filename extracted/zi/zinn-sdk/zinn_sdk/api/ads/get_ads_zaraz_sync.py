@@ -91,9 +91,9 @@ def sync_detailed(
 ) -> Response[Error | GetAdsZarazSyncResponse200]:
     """The zone's sync state - drift against the agreed version and the hub, and the versions.
 
-     za-133 (docs/1006 §110). Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`,
-    `edited_in_cloudflare`, `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a
-    refresh). Versions from the last `undo_days` days can be restored.
+     Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`, `edited_in_cloudflare`,
+    `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a refresh). Versions from the
+    last `undo_days` days can be restored.
 
     Args:
         connection_id (UUID):
@@ -127,9 +127,9 @@ def sync(
 ) -> Error | GetAdsZarazSyncResponse200 | None:
     """The zone's sync state - drift against the agreed version and the hub, and the versions.
 
-     za-133 (docs/1006 §110). Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`,
-    `edited_in_cloudflare`, `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a
-    refresh). Versions from the last `undo_days` days can be restored.
+     Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`, `edited_in_cloudflare`,
+    `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a refresh). Versions from the
+    last `undo_days` days can be restored.
 
     Args:
         connection_id (UUID):
@@ -158,9 +158,9 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsZarazSyncResponse200]:
     """The zone's sync state - drift against the agreed version and the hub, and the versions.
 
-     za-133 (docs/1006 §110). Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`,
-    `edited_in_cloudflare`, `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a
-    refresh). Versions from the last `undo_days` days can be restored.
+     Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`, `edited_in_cloudflare`,
+    `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a refresh). Versions from the
+    last `undo_days` days can be restored.
 
     Args:
         connection_id (UUID):
@@ -192,9 +192,9 @@ async def asyncio(
 ) -> Error | GetAdsZarazSyncResponse200 | None:
     """The zone's sync state - drift against the agreed version and the hub, and the versions.
 
-     za-133 (docs/1006 §110). Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`,
-    `edited_in_cloudflare`, `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a
-    refresh). Versions from the last `undo_days` days can be restored.
+     Gated on `ads.view`. `drift.state` is `not_installed`, `in_sync`, `edited_in_cloudflare`,
+    `hub_ahead` or `both`, as of `drift_checked_at` (the daily sweep, or a refresh). Versions from the
+    last `undo_days` days can be restored.
 
     Args:
         connection_id (UUID):

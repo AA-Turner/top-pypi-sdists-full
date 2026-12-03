@@ -1,6 +1,6 @@
 [package]
 name = "jsonschema"
-version = "0.64.0"
+version = "0.64.1"
 description = "JSON schema validaton library"
 keywords = ["jsonschema", "validation"]
 categories = ["web-programming"]
@@ -30,7 +30,7 @@ tls-aws-lc-rs = ["rustls/aws-lc-rs"]
 # Use ring instead of aws-lc-rs for TLS.
 tls-ring = ["rustls/ring"]
 # Support for arbitrarily large integers and exact decimal values when parsing JSON from strings.
-arbitrary-precision = ["serde_json/arbitrary_precision", "dep:num-bigint", "jsonschema-macros?/arbitrary-precision", "jsonschema-value/arbitrary-precision"]
+arbitrary-precision = ["serde_json/arbitrary_precision", "dep:fraction", "jsonschema-macros?/arbitrary-precision", "jsonschema-value/arbitrary-precision"]
 # The `#[jsonschema::validator]` compile-time validator macro.
 # `float-roundtrip` keeps the macro's schema parsing bit-identical to the runtime's.
 macros = ["dep:jsonschema-macros", "jsonschema-macros/float-roundtrip", "jsonschema-value/macros"]
@@ -63,26 +63,27 @@ reqwest = { version = "0.13", features = ["json"], default-features = false, opt
 
 [dependencies]
 ahash.workspace = true
-jsonschema-macros = { version = "0.64.0", path = "../jsonschema-macros", optional = true }
-jsonschema-regex = { version = "0.64.0", path = "../jsonschema-regex" }
-jsonschema-value = { version = "0.64.0", path = "../jsonschema-value" }
+jsonschema-macros = { version = "0.64.1", path = "../jsonschema-macros", optional = true }
+jsonschema-regex = { version = "0.64.1", path = "../jsonschema-regex" }
+jsonschema-value = { version = "0.64.1", path = "../jsonschema-value" }
 async-trait = { version = "0.1.86", optional = true }
 bytecount = { version = "0.6", features = ["runtime-dispatch-simd"] }
 data-encoding = "2.9"
 email_address = "0.2.9"
 fancy-regex = "0.20.2"
-fraction = { version = "0.17", default-features = false, features = [
+fraction = { version = "0.17", default-features = false, optional = true, features = [
   "with-bigint",
 ] }
 idna = { version = "1.0.2", optional = true }
 itoa = "1"
-num-bigint = { version = "0.4", optional = true }
+num-bigint = "0.4"
+num-integer = "0.1"
 num-cmp = "0.1"
 num-traits = "0.2.19"
 percent-encoding = "2.3"
 magnus = { version = "0.9", optional = true, features = ["rb-sys"] }
 pyo3 = { version = "0.30", optional = true }
-referencing = { version = "0.64.0", path = "../jsonschema-referencing" }
+referencing = { version = "0.64.1", path = "../jsonschema-referencing" }
 regex = "1.13.2"
 serde.workspace = true
 # `float_roundtrip`: canonical JSON serialization round-trips floats through re-parses downstream.

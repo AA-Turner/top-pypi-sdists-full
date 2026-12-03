@@ -15,7 +15,7 @@ T = TypeVar("T", bound="StoreConnection")
 
 @_attrs_define
 class StoreConnection:
-    """A store running Zinn® Order Updates, connected to an org (docs/1297 §4.4). Never the token.
+    """A store running Zinn® Order Updates, connected to an org. Never the token.
 
     Attributes:
         id (UUID):
@@ -24,8 +24,7 @@ class StoreConnection:
         site_host (str):
         site_url (str):
         integrations (list[str]):
-        languages (list[str]): The languages the store sells in, default first (docs/1297 §12.2): the template languages
-            on offer.
+        languages (list[str]): The languages the store sells in, default first: the template languages on offer.
         plugin_version (str):
         wp_version (str):
         token_hint (str): The token's last four characters.

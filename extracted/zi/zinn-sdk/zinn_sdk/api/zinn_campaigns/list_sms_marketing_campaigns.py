@@ -99,8 +99,8 @@ def sync_detailed(
      Gated on `email_marketing.view`. `channel` narrows the page to one channel.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         channel (ListSmsMarketingCampaignsChannel | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
@@ -140,8 +140,8 @@ def sync(
      Gated on `email_marketing.view`. `channel` narrows the page to one channel.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         channel (ListSmsMarketingCampaignsChannel | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
@@ -176,8 +176,8 @@ async def asyncio_detailed(
      Gated on `email_marketing.view`. `channel` narrows the page to one channel.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         channel (ListSmsMarketingCampaignsChannel | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
@@ -215,8 +215,8 @@ async def asyncio(
      Gated on `email_marketing.view`. `channel` narrows the page to one channel.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         channel (ListSmsMarketingCampaignsChannel | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.

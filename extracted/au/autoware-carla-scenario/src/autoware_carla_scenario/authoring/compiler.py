@@ -22,6 +22,7 @@ existed in the framework.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -44,6 +45,7 @@ from ..trajectory.authoring import (
     parse_route_vertices,
     parse_vertices,
 )
+from .parameters import document_expression_sites, has_expression, resolve_document
 from .validator import Issue, validate_document
 
 __all__ = [
@@ -120,6 +122,8 @@ def _coerce_one(spec: FieldSpec, value: Any) -> Any:
         return parse_route_vertices(value)
     if spec.kind == "record_list":
         return [coerce_params(spec.item_fields, row) for row in value]
+    if spec.kind == "record":
+        return coerce_params(spec.item_fields, dict(value))
     if spec.kind in _SIGNAL_NAME_KINDS:
         # Matched exactly at runtime, and compared stripped by the validator
         # and by the signal models' own names, so a stray space must not
@@ -190,6 +194,14 @@ class CompiledScenario:
         fail_conditions: Compiled FAIL assertions.
         warnings: The validator's warnings about the document (advisory; an
             error would have stopped compilation).
+        disabled_entities: The ids of the entities this case leaves out
+            (``enabled`` false): not spawned, their actions not built.  Each
+            keeps its role in :attr:`roles`, so the other entities' roles are
+            the same in every case, and a condition naming it watches a role
+            no actor has.
+        disabled_actions: The ids of the actions this case leaves out: those
+            ``enabled`` false and those of a disabled entity.  None is in
+            :attr:`actions`.
     """
 
     document: ScenarioDocument
@@ -198,6 +210,8 @@ class CompiledScenario:
     pass_conditions: "tuple[CompiledCondition, ...]" = ()
     fail_conditions: "tuple[CompiledCondition, ...]" = ()
     warnings: "tuple[Issue, ...]" = field(default=())
+    disabled_entities: "tuple[str, ...]" = ()
+    disabled_actions: "tuple[str, ...]" = ()
 
     # -- entity helpers -------------------------------------------------
 
@@ -210,8 +224,13 @@ class CompiledScenario:
 
     @property
     def npcs(self) -> list[Entity]:
-        """Every non-ego entity, in document order."""
-        return [e for e in self.document.entities if e.kind != "ego"]
+        """Every non-ego entity this case spawns, in document order: a
+        disabled one (:attr:`disabled_entities`) left out."""
+        return [
+            e
+            for e in self.document.entities
+            if e.kind != "ego" and e.id not in self.disabled_entities
+        ]
 
     def role_of(self, entity_id: str) -> str:
         """Return the CARLA ``role_name`` assigned to *entity_id*."""
@@ -288,27 +307,70 @@ def _compile_action(node: ActionNode, roles: dict[str, str]) -> CompiledAction:
     )
 
 
-def compile_document(document: ScenarioDocument) -> CompiledScenario:
+def compile_document(
+    document: ScenarioDocument,
+    *,
+    params: Optional[Mapping[str, Any]] = None,
+) -> CompiledScenario:
     """Validate and compile *document*.
+
+    A document with parameters, a sweep or expressions (``${...}``) is
+    validated as written -- at every point of its grid --, then compiled as
+    the concrete scenario it is with *params* (``scenario.params``: name ->
+    value, ``None`` leaving the default; what a case of its sweep sets)
+    (:func:`~.parameters.resolve_document`): every expression is replaced by
+    its number before any builder sees it.  The compiled scenario's
+    :attr:`CompiledScenario.document` is that concrete one.
+
+    An action or a non-ego entity whose ``enabled`` is false for the case is
+    left out: the action is not compiled (nor is any action of a disabled
+    entity), and the entity is not among :attr:`CompiledScenario.npcs`.
+    Both stay in the document, and are listed in
+    :attr:`CompiledScenario.disabled_actions` and
+    :attr:`CompiledScenario.disabled_entities`.
 
     Args:
         document: The scenario IR to compile.
+        params: Parameter name -> value, in place of its default.
 
     Returns:
         A :class:`CompiledScenario` whose nodes are guaranteed well-formed.
 
     Raises:
         CompilationError: If validation reported any error.
+        ValueError: If *params* names no parameter or holds no finite number
+            (:func:`~.parameters.parameter_values`).
     """
     report = validate_document(document)
     if not report.ok:
         raise CompilationError(report.errors)
+    if document.parameters or document.sweep is not None or params:
+        document = resolve_document(document, params)
+        # Validated at the defaults and at each grid point; an override's
+        # value may still make another scenario, which is checked as one.
+        concrete = validate_document(document)
+        if not concrete.ok:
+            raise CompilationError(concrete.errors)
+    elif any(has_expression(value) for _, value in document_expression_sites(document)):
+        document = resolve_document(document)
 
     roles = _assign_roles(document)
+    disabled_entities = tuple(
+        e.id for e in document.entities if e.kind != "ego" and e.enabled is False
+    )
+    disabled_actions = tuple(
+        a.id
+        for a in document.actions
+        if a.enabled is False or a.actor in disabled_entities
+    )
     return CompiledScenario(
         document=document,
         roles=roles,
-        actions=tuple(_compile_action(a, roles) for a in document.actions),
+        actions=tuple(
+            _compile_action(a, roles)
+            for a in document.actions
+            if a.id not in disabled_actions
+        ),
         pass_conditions=tuple(
             _compile_condition(c, roles) for c in document.assertions.pass_conditions
         ),
@@ -316,6 +378,8 @@ def compile_document(document: ScenarioDocument) -> CompiledScenario:
             _compile_condition(c, roles) for c in document.assertions.fail_conditions
         ),
         warnings=report.warnings,
+        disabled_entities=disabled_entities,
+        disabled_actions=disabled_actions,
     )
 
 

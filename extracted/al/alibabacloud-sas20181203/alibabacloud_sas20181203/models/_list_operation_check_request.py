@@ -14,14 +14,15 @@ class ListOperationCheckRequest(DaraModel):
         end_time: int = None,
         lang: str = None,
         operation_task_instances: List[main_models.ListOperationCheckRequestOperationTaskInstances] = None,
+        resource_directory_account_id: int = None,
         start_time: int = None,
         type: str = None,
     ):
         # The ID of the check item.
-        # > Call the [ListCheckResult](~~ListCheckResult~~) operation to retrieve this parameter.
+        # > Call the [ListCheckResult](~~ListCheckResult~~) operation to obtain this parameter.
         # This parameter is required. If this parameter is not provided, the operation returns the CspmParamIllegal (invalid parameter) error.
         self.check_id = check_id
-        # The timestamp of the end time of the queried task. Unit: milliseconds.
+        # The timestamp of the end time of the queried task, in milliseconds.
         self.end_time = end_time
         # The language of the request and response. Default value: zh. Valid values:
         # - **zh**: Chinese
@@ -29,11 +30,12 @@ class ListOperationCheckRequest(DaraModel):
         self.lang = lang
         # The information about the instances to be operated.
         # 
-        # > The information about each instance must include Vendor, RegionId, and InstanceId. You must provide at least one instance. If no instance is provided or the value is empty, the operation returns the CspmParamIllegal (invalid parameter) error.
+        # > Each instance information must include Vendor, RegionId, and InstanceId. You must provide at least one instance. If no instance is provided or the value is empty, the operation returns the CspmParamIllegal (invalid parameter) error.
         # 
         # This parameter is required.
         self.operation_task_instances = operation_task_instances
-        # The timestamp of the start time of the queried task. Unit: milliseconds.
+        self.resource_directory_account_id = resource_directory_account_id
+        # The timestamp of the start time of the queried task, in milliseconds.
         self.start_time = start_time
         # The type of the task. Valid values:
         # - **REPAIR**: repair task
@@ -69,6 +71,9 @@ class ListOperationCheckRequest(DaraModel):
             for k1 in self.operation_task_instances:
                 result['OperationTaskInstances'].append(k1.to_map() if k1 else None)
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.start_time is not None:
             result['StartTime'] = self.start_time
 
@@ -94,6 +99,9 @@ class ListOperationCheckRequest(DaraModel):
                 temp_model = main_models.ListOperationCheckRequestOperationTaskInstances()
                 self.operation_task_instances.append(temp_model.from_map(k1))
 
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
+
         if m.get('StartTime') is not None:
             self.start_time = m.get('StartTime')
 
@@ -113,7 +121,7 @@ class ListOperationCheckRequestOperationTaskInstances(DaraModel):
         self.instance_id = instance_id
         # The region ID.
         self.region_id = region_id
-        # The vendor of the asset. Valid values:
+        # The asset vendor. Valid values:
         # 
         # - **ALIYUN**: Alibaba Cloud
         self.vendor = vendor

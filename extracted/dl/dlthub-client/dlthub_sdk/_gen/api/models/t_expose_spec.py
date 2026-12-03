@@ -97,7 +97,7 @@ class TExposeSpec:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.t_job_object_input import TJobObjectInput
+        from ..models.t_job_object_input import TJobObjectInput  # noqa: PLC0415
 
         d = dict(src_dict)
 

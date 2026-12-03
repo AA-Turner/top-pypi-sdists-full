@@ -22,7 +22,7 @@ class MailServiceCreate:
     """
     Attributes:
         fqdn (str): The domain to set email up on.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         domain_id (None | Unset | UUID):
         provider (MailProvider | Unset): Which provider serves a domain's mail. `custom` is **the reseller's own

@@ -10,7 +10,7 @@ T = TypeVar("T", bound="MoodleRelease")
 
 @_attrs_define
 class MoodleRelease:
-    """One Moodle release (s1014, docs/1160).
+    """One Moodle release.
 
     Attributes:
         version (str): Moodle's internal version, e.g. 2025100604.00.

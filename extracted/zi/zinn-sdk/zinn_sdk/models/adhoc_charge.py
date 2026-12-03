@@ -67,8 +67,7 @@ class AdhocCharge:
             canceled_by (str | Unset):
             cancel_reason (str | Unset):
             invoice_lead_days (int | Unset): How many days BEFORE each due date the invoice is issued (0 = on the due date).
-                An advance invoice is payable at once and is charged and chased only from the due date (s1014 MOVEBUILD,
-                docs/1104 §6).
+                An advance invoice is payable at once and is charged and chased only from the due date.
             tax_service_type (AdhocChargeTaxServiceType | Unset): Staff-only. The VAT classification; blank = the platform's
                 answer for an ad-hoc item. `electronically_supplied` rates it as hosting at the customer's destination.
             subject_kind (str | Unset): Staff-only. What the charge bills — blank, `compute_service` (it IS the price of one

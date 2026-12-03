@@ -78,12 +78,11 @@ def sync_detailed(
 ) -> Response[Error | ListAdsFindingsResponse200]:
     """What the daily audit found on the account, with its figures (FINDALL1, za-211).
 
-     Gated on `ads.view`. Every detector of the audit (docs/1006 §38) writes what it finds here — never a
-    count alone: open suggestions first (most recently seen first), then the automatic changes of the
-    last 30 days. `why` is the reason the screen says in words (an empty `why` → the `kind`'s own
-    words); `figures` are the finding's numbers (estimates say so in `estimate`), never an internal
-    resource name. Read from the rows the audit stored — never a network call in the request. At most
-    200.
+     Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
+    open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
+    `why` is the reason the screen says in words (an empty `why` → the `kind`'s own words); `figures`
+    are the finding's numbers (estimates say so in `estimate`), never an internal resource name. Read
+    from the rows the audit stored — never a network call in the request. At most 200.
 
     Args:
         connection_id (UUID):
@@ -114,12 +113,11 @@ def sync(
 ) -> Error | ListAdsFindingsResponse200 | None:
     """What the daily audit found on the account, with its figures (FINDALL1, za-211).
 
-     Gated on `ads.view`. Every detector of the audit (docs/1006 §38) writes what it finds here — never a
-    count alone: open suggestions first (most recently seen first), then the automatic changes of the
-    last 30 days. `why` is the reason the screen says in words (an empty `why` → the `kind`'s own
-    words); `figures` are the finding's numbers (estimates say so in `estimate`), never an internal
-    resource name. Read from the rows the audit stored — never a network call in the request. At most
-    200.
+     Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
+    open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
+    `why` is the reason the screen says in words (an empty `why` → the `kind`'s own words); `figures`
+    are the finding's numbers (estimates say so in `estimate`), never an internal resource name. Read
+    from the rows the audit stored — never a network call in the request. At most 200.
 
     Args:
         connection_id (UUID):
@@ -145,12 +143,11 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsFindingsResponse200]:
     """What the daily audit found on the account, with its figures (FINDALL1, za-211).
 
-     Gated on `ads.view`. Every detector of the audit (docs/1006 §38) writes what it finds here — never a
-    count alone: open suggestions first (most recently seen first), then the automatic changes of the
-    last 30 days. `why` is the reason the screen says in words (an empty `why` → the `kind`'s own
-    words); `figures` are the finding's numbers (estimates say so in `estimate`), never an internal
-    resource name. Read from the rows the audit stored — never a network call in the request. At most
-    200.
+     Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
+    open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
+    `why` is the reason the screen says in words (an empty `why` → the `kind`'s own words); `figures`
+    are the finding's numbers (estimates say so in `estimate`), never an internal resource name. Read
+    from the rows the audit stored — never a network call in the request. At most 200.
 
     Args:
         connection_id (UUID):
@@ -179,12 +176,11 @@ async def asyncio(
 ) -> Error | ListAdsFindingsResponse200 | None:
     """What the daily audit found on the account, with its figures (FINDALL1, za-211).
 
-     Gated on `ads.view`. Every detector of the audit (docs/1006 §38) writes what it finds here — never a
-    count alone: open suggestions first (most recently seen first), then the automatic changes of the
-    last 30 days. `why` is the reason the screen says in words (an empty `why` → the `kind`'s own
-    words); `figures` are the finding's numbers (estimates say so in `estimate`), never an internal
-    resource name. Read from the rows the audit stored — never a network call in the request. At most
-    200.
+     Gated on `ads.view`. Every detector of the audit writes what it finds here — never a count alone:
+    open suggestions first (most recently seen first), then the automatic changes of the last 30 days.
+    `why` is the reason the screen says in words (an empty `why` → the `kind`'s own words); `figures`
+    are the finding's numbers (estimates say so in `estimate`), never an internal resource name. Read
+    from the rows the audit stored — never a network call in the request. At most 200.
 
     Args:
         connection_id (UUID):

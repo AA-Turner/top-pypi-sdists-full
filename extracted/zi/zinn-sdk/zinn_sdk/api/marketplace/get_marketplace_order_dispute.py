@@ -68,10 +68,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceOrderDispute]:
     """The dispute on an order, and whether the buyer may raise one.
 
-     W43-74 (D25235). Either party reads it — the seller must see the buyer's reason to answer it in the
-    order chat. `can_raise` uses the same rule the POST enforces: an order is disputable once delivered,
-    while a revision is requested, once its delivery date has passed, or when an asset-transfer handover
-    item is flagged. Staff identities are never included.
+     Either party reads it — the seller must see the buyer's reason to answer it in the order chat.
+    `can_raise` uses the same rule the POST enforces: an order is disputable once delivered, while a
+    revision is requested, once its delivery date has passed, or when an asset-transfer handover item is
+    flagged. Staff identities are never included.
 
     Args:
         sale_id (UUID):
@@ -102,10 +102,10 @@ def sync(
 ) -> Error | MarketplaceOrderDispute | None:
     """The dispute on an order, and whether the buyer may raise one.
 
-     W43-74 (D25235). Either party reads it — the seller must see the buyer's reason to answer it in the
-    order chat. `can_raise` uses the same rule the POST enforces: an order is disputable once delivered,
-    while a revision is requested, once its delivery date has passed, or when an asset-transfer handover
-    item is flagged. Staff identities are never included.
+     Either party reads it — the seller must see the buyer's reason to answer it in the order chat.
+    `can_raise` uses the same rule the POST enforces: an order is disputable once delivered, while a
+    revision is requested, once its delivery date has passed, or when an asset-transfer handover item is
+    flagged. Staff identities are never included.
 
     Args:
         sale_id (UUID):
@@ -131,10 +131,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceOrderDispute]:
     """The dispute on an order, and whether the buyer may raise one.
 
-     W43-74 (D25235). Either party reads it — the seller must see the buyer's reason to answer it in the
-    order chat. `can_raise` uses the same rule the POST enforces: an order is disputable once delivered,
-    while a revision is requested, once its delivery date has passed, or when an asset-transfer handover
-    item is flagged. Staff identities are never included.
+     Either party reads it — the seller must see the buyer's reason to answer it in the order chat.
+    `can_raise` uses the same rule the POST enforces: an order is disputable once delivered, while a
+    revision is requested, once its delivery date has passed, or when an asset-transfer handover item is
+    flagged. Staff identities are never included.
 
     Args:
         sale_id (UUID):
@@ -163,10 +163,10 @@ async def asyncio(
 ) -> Error | MarketplaceOrderDispute | None:
     """The dispute on an order, and whether the buyer may raise one.
 
-     W43-74 (D25235). Either party reads it — the seller must see the buyer's reason to answer it in the
-    order chat. `can_raise` uses the same rule the POST enforces: an order is disputable once delivered,
-    while a revision is requested, once its delivery date has passed, or when an asset-transfer handover
-    item is flagged. Staff identities are never included.
+     Either party reads it — the seller must see the buyer's reason to answer it in the order chat.
+    `can_raise` uses the same rule the POST enforces: an order is disputable once delivered, while a
+    revision is requested, once its delivery date has passed, or when an asset-transfer handover item is
+    flagged. Staff identities are never included.
 
     Args:
         sale_id (UUID):

@@ -561,6 +561,9 @@ class Sandbox:
         self._client: Optional[SandboxClient] = client
         self._hint = hint
         self._closed = False
+        #: What leaving an ``env.connect`` block did to it: "closed", "suspended",
+        #: "suspend_failed" (left running) or "detached"; None until then.
+        self.left: Optional[str] = None
         # The SandboxEnvironment that started it, for fork(); and whether its
         # disk is a scratch one, which can't be committed.
         self._env = env

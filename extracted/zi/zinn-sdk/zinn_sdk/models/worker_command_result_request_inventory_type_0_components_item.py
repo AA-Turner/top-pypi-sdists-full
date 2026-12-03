@@ -18,7 +18,7 @@ class WorkerCommandResultRequestInventoryType0ComponentsItem:
         component (str): The family — os, kernel, k3s, litespeed, alt_php, imunify, kernelcare, image, mariadb.
         name (str):
         installed_version (str | Unset): Dotted and exact, read from the package manager — never derived from a
-            directory name, where `php810` is both 8.10 and 81.0 (docs/72 D15333).
+            directory name, where `php810` is both 8.10 and 81.0.
         available_version (str | Unset):
     """
 

@@ -49,6 +49,7 @@ class ImportWorkloadResponse(object):
         'customer_storage_bucket_region': 'str',
         'observability_config': 'ObservabilityConfig',
         'ssh_public_key': 'str',
+        'username': 'str',
         'service_id': 'str'
     }
 
@@ -69,10 +70,11 @@ class ImportWorkloadResponse(object):
         'customer_storage_bucket_region': 'customer_storage_bucket_region',
         'observability_config': 'observability_config',
         'ssh_public_key': 'ssh_public_key',
+        'username': 'username',
         'service_id': 'service_id'
     }
 
-    def __init__(self, workload_id=None, session_id=None, workload_spec_id=None, created=None, state=None, bucket_log_prefix=None, cloud_id=None, organization_id=None, organization_public_identifier=None, project_id=None, project_name=None, cloud_provider=None, customer_storage_bucket_name=None, customer_storage_bucket_region=None, observability_config=None, ssh_public_key=None, service_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, workload_id=None, session_id=None, workload_spec_id=None, created=None, state=None, bucket_log_prefix=None, cloud_id=None, organization_id=None, organization_public_identifier=None, project_id=None, project_name=None, cloud_provider=None, customer_storage_bucket_name=None, customer_storage_bucket_region=None, observability_config=None, ssh_public_key=None, username=None, service_id=None, local_vars_configuration=None):  # noqa: E501
         """ImportWorkloadResponse - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -94,6 +96,7 @@ class ImportWorkloadResponse(object):
         self._customer_storage_bucket_region = None
         self._observability_config = None
         self._ssh_public_key = None
+        self._username = None
         self._service_id = None
         self.discriminator = None
 
@@ -119,6 +122,8 @@ class ImportWorkloadResponse(object):
             self.observability_config = observability_config
         if ssh_public_key is not None:
             self.ssh_public_key = ssh_public_key
+        if username is not None:
+            self.username = username
         if service_id is not None:
             self.service_id = service_id
 
@@ -483,6 +488,27 @@ class ImportWorkloadResponse(object):
         """
 
         self._ssh_public_key = ssh_public_key
+
+    @property
+    def username(self):
+        """Gets the username of this ImportWorkloadResponse.  # noqa: E501
+
+
+        :return: The username of this ImportWorkloadResponse.  # noqa: E501
+        :rtype: str
+        """
+        return self._username
+
+    @username.setter
+    def username(self, username):
+        """Sets the username of this ImportWorkloadResponse.
+
+
+        :param username: The username of this ImportWorkloadResponse.  # noqa: E501
+        :type: str
+        """
+
+        self._username = username
 
     @property
     def service_id(self):

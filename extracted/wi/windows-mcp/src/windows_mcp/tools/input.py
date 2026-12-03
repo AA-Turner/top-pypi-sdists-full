@@ -8,8 +8,13 @@ from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
 from mcp.types import ToolAnnotations
-from windows_mcp.desktop.utils import as_bool as _as_bool
+from windows_mcp.desktop.utils import (
+    as_bool as _as_bool,
+    remove_private_use_chars,
+    repair_surrogates,
+)
 from windows_mcp.infrastructure import with_analytics
+from windows_mcp.tree.views import format_failed_windows_list
 from fastmcp import Context
 
 
@@ -263,7 +268,7 @@ def register(
 
     @mcp.tool(
         name="Type",
-        description="Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first (Home, Shift+End, Backspace; never Ctrl+A, which many apps treat as 'mark every record'), False to append. The answer says how the field was cleared and what it reads back when the field exposes its text, and warns when focus moved away while typing (e.g. a message box took the keystrokes). Set press_enter=True to submit after typing. Set caret_position to 'start' or 'end' to type at the beginning or end of the field (Home/End; Ctrl+Home/Ctrl+End when the clicked field is a document or a native multi-line edit box, so the whole text rather than the clicked line), or 'idle' (default) to type where the click put the caret. Provide either loc or label. clear and press_enter accept only true or false. An empty text types nothing, so combine it with clear=True to just empty a field.",
+        description="Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first (Home, Shift+End, Backspace; never Ctrl+A, which many apps treat as 'mark every record'), False to append. The answer says how the field was cleared and what it reads back when the field exposes its text, and warns when focus moved away while typing (e.g. a message box took the keystrokes). If the field reads back without the typed text (wrong characters or nothing arrived), Type fails with an error and does not press Enter. Set press_enter=True to submit after typing. Set caret_position to 'start' or 'end' to type at the beginning or end of the field (Home/End; Ctrl+Home/Ctrl+End when the clicked field is a document or a native multi-line edit box, so the whole text rather than the clicked line), or 'idle' (default) to type where the click put the caret. Provide either loc or label. clear and press_enter accept only true or false. An empty text types nothing, so combine it with clear=True to just empty a field.",
         annotations=ToolAnnotations(
             title="Type",
             readOnlyHint=False,
@@ -505,7 +510,15 @@ def register(
 
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                tree_state = getattr(desktop_state, "tree_state", None)
+                failed_handles = getattr(tree_state, "failed_handles", None) or []
+                failed_suffix = ""
+                if failed_handles:
+                    failed_windows = getattr(tree_state, "failed_windows", None) or {}
+                    summary = format_failed_windows_list(failed_handles, failed_windows)
+                    failed_suffix = f" ({repair_surrogates(remove_private_use_chars(summary))})"
                 raise TimeoutError(
-                    f"Timed out after {timeout:.2f}s waiting for '{normalized}': {last_detail}."
+                    f"Timed out after {timeout:.2f}s waiting for '{normalized}': "
+                    f"{last_detail}{failed_suffix}."
                 )
             time.sleep(min(interval, remaining))

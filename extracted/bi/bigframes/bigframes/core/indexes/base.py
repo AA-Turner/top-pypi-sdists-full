@@ -94,7 +94,7 @@ class Index:
         else:
             if isinstance(dtype, str) and dtype.lower() == "json":
                 dtype = bigframes.dtypes.JSON_DTYPE
-            pd_index = pandas.Index(data=data, dtype=dtype, name=name)
+            pd_index = pandas.Index(data=data, dtype=dtype, name=name)  # type: ignore[no-matching-overload]
             pd_df = pandas.DataFrame(index=pd_index)
             block = df.DataFrame(pd_df, session=session)._block
 
@@ -765,8 +765,10 @@ class Index:
 
     __array__ = to_numpy
 
-    def to_list(self, *, allow_large_results: Optional[bool] = None) -> list:
+    def to_list(self, *, allow_large_results: bool | None = None) -> list:
         return self.to_pandas(allow_large_results=allow_large_results).to_list()
+
+    tolist = to_list
 
     def __len__(self):
         return self.shape[0]

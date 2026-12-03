@@ -82,7 +82,7 @@ def sync_detailed(
     """List the organization's MCP connections.
 
      Lists the non-revoked MCP connections the caller can manage. Only metadata is returned — never the
-    token or its hash (CLAUDE.md §2.4). Requires `mcp.manage`.
+    token or its hash. Requires `mcp.manage`.
 
     Args:
         cursor (str | Unset):
@@ -117,7 +117,7 @@ def sync(
     """List the organization's MCP connections.
 
      Lists the non-revoked MCP connections the caller can manage. Only metadata is returned — never the
-    token or its hash (CLAUDE.md §2.4). Requires `mcp.manage`.
+    token or its hash. Requires `mcp.manage`.
 
     Args:
         cursor (str | Unset):
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     """List the organization's MCP connections.
 
      Lists the non-revoked MCP connections the caller can manage. Only metadata is returned — never the
-    token or its hash (CLAUDE.md §2.4). Requires `mcp.manage`.
+    token or its hash. Requires `mcp.manage`.
 
     Args:
         cursor (str | Unset):
@@ -180,7 +180,7 @@ async def asyncio(
     """List the organization's MCP connections.
 
      Lists the non-revoked MCP connections the caller can manage. Only metadata is returned — never the
-    token or its hash (CLAUDE.md §2.4). Requires `mcp.manage`.
+    token or its hash. Requires `mcp.manage`.
 
     Args:
         cursor (str | Unset):

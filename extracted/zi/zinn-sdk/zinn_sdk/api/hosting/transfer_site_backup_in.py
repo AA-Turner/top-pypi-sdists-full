@@ -116,7 +116,7 @@ def sync_detailed(
     stays a working fallback until the customer is happy with the copy.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTransferInRequest):
@@ -165,7 +165,7 @@ def sync(
     stays a working fallback until the customer is happy with the copy.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTransferInRequest):
@@ -209,7 +209,7 @@ async def asyncio_detailed(
     stays a working fallback until the customer is happy with the copy.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTransferInRequest):
@@ -256,7 +256,7 @@ async def asyncio(
     stays a working fallback until the customer is happy with the copy.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTransferInRequest):

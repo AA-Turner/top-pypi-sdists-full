@@ -42,6 +42,7 @@ class TestPatchDataset(unittest.TestCase):
                             key = '', 
                             value = '', )
                         ], ),
+                ml_task_type = 'regression',
                 model_problem_type = 'regression'
             )
         else:

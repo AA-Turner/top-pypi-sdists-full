@@ -414,6 +414,7 @@ class SandboxEnvironment(Environment):
         create: bool = True,
         volume: SessionVolume = None,
         volumes: SessionMounts = None,
+        snapshot: Optional[SandboxSnapshot] = None,
         ready_timeout: Union[int, timedelta] = 120,
         on_exit: OnExit = "detach",
         keep: Union[int, timedelta] = timedelta(minutes=10),
@@ -470,6 +471,18 @@ class SandboxEnvironment(Environment):
         sandbox carries on with what it wrote. ``sb.volumes`` lists them on
         every connect, as the sandbox's node says.
 
+        ``snapshot`` (a committed :class:`SandboxSnapshot`, from
+        :meth:`Sandbox.snapshot` or :meth:`Sandbox.suspend`, instead of
+        ``volume``) has a sandbox this call creates restored from it: its
+        memory and processes run on from that instant, on a copy of its disk,
+        with the volumes the snapshot took. It is how a running sandbox is
+        forked into a named, resumable one. A restore needs the snapshot's cpu
+        and memory (``snapshot.vcpus``, ``snapshot.mem_mib``) on this
+        environment, and a node like the one it was taken on. A sandbox of
+        that name that exists already is connected to as it is (check
+        ``sb.connected == "created"``); ``snapshot`` goes with neither
+        ``volumes`` nor ``create=False``.
+
         Leaving the block does ``on_exit`` to it: ``"detach"`` (the default)
         leaves it running, for the next connect; ``"suspend"`` pauses it for
         ``keep`` (seconds or a ``timedelta``, at most an hour; 0 ends it once
@@ -512,6 +525,23 @@ class SandboxEnvironment(Environment):
             raise SandboxUsageError(
                 f"sandbox {name}: volumes= is what a new sandbox mounts, and create=False creates none"
             )
+        if snapshot is not None:
+            if not create:
+                raise SandboxUsageError(
+                    f"sandbox {name}: snapshot= is what a new sandbox is restored from, and create=False creates none"
+                )
+            if volume is not None:
+                raise SandboxUsageError(f"sandbox {name}: takes volume= or snapshot=, not both")
+            if volumes is not None:
+                raise SandboxUsageError(
+                    f"sandbox {name}: a sandbox restored from a snapshot mounts the volumes the snapshot took, "
+                    f"and takes no volumes="
+                )
+            if not isinstance(snapshot, SandboxSnapshot):
+                raise SandboxUsageError(
+                    f"snapshot= takes a committed SandboxSnapshot (from sb.snapshot() or sb.suspend()), "
+                    f"not a {type(snapshot).__name__}"
+                )
         mounts = mounts_of(volumes)
         if create and isinstance(self.publish_on_exit, str) and self.publish_on_exit != name:
             logger.info(
@@ -523,8 +553,10 @@ class SandboxEnvironment(Environment):
         # Only a connect that may create one says what a new sandbox's disk is.
         disk = None
         if create:
+            # Never resumed in place, as a session's snapshot may be: that
+            # would be the sandbox it was taken of, not a new one.
             disk = keep_fields(
-                disk_fields(volume),
+                snapshot_fields(snapshot) if snapshot is not None else disk_fields(volume),
                 session=name,
                 publish=True,
                 snapshot_interval=self._snapshot_interval(),
@@ -569,21 +601,26 @@ class SandboxEnvironment(Environment):
         """What leaving an ``env.connect`` block does: ``on_exit``, unless the
         block already closed, suspended or cancelled the sandbox itself."""
         if sb._closed:
+            sb.left = sb.left or "closed"
             return
         if on_exit == "close":
             # Until its run has ended, its disk kept: a connect after the
             # block then starts its next run, rather than finding this one
             # still ending.
             await sb.close(wait=True)
+            sb.left = "closed"
         elif on_exit == "suspend":
             try:
                 await sb.suspend(keep=keep_s)
+                sb.left = "suspended"
             except Exception as e:
                 # Not lost for a failed suspend: it runs on, for the next connect.
                 logger.warning("sandbox %s could not be suspended (%s); leaving it running", sb.name, e)
                 await sb.detach()
+                sb.left = "suspend_failed"
         else:
             await sb.detach()
+            sb.left = "detached"
 
     def _suspended_session(
         self, ready: _session.Ready, generation: int, mounts: Optional[Dict[str, MountMode]] = None

@@ -18,7 +18,7 @@ T = TypeVar("T", bound="SubscriptionDebt")
 class SubscriptionDebt:
     """
     Attributes:
-        amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         owed_from (datetime.datetime):
         owed_until (datetime.datetime):
     """

@@ -108,7 +108,7 @@ def sync_detailed(
             backlink summary (zs-653, billed in `domain_report`) · `visibility` share of search
             visibility over a phrase set (zs-654, `rank_check` per phrase) · `trends` Google Trends
             interest, seasonality and related searches (zs-709, `trends_check` per request).
-        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 
@@ -156,7 +156,7 @@ def sync(
             backlink summary (zs-653, billed in `domain_report`) · `visibility` share of search
             visibility over a phrase set (zs-654, `rank_check` per phrase) · `trends` Google Trends
             interest, seasonality and related searches (zs-709, `trends_check` per request).
-        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 
@@ -199,7 +199,7 @@ async def asyncio_detailed(
             backlink summary (zs-653, billed in `domain_report`) · `visibility` share of search
             visibility over a phrase set (zs-654, `rank_check` per phrase) · `trends` Google Trends
             interest, seasonality and related searches (zs-709, `trends_check` per request).
-        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 
@@ -245,7 +245,7 @@ async def asyncio(
             backlink summary (zs-653, billed in `domain_report`) · `visibility` share of search
             visibility over a phrase set (zs-654, `rank_check` per phrase) · `trends` Google Trends
             interest, seasonality and related searches (zs-709, `trends_check` per request).
-        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        watch (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 

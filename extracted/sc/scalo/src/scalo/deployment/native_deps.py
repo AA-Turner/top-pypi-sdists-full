@@ -29,6 +29,7 @@ from .registry import DEFAULT_DISTRO_CODENAME
 class BaseDistro(StrEnum):
     """A distro release scalo resolves runtime package names for (scalo-rs ``BaseDistro``)."""
 
+    RESOLUTE = "resolute"
     TRIXIE = "trixie"
     BOOKWORM = "bookworm"
     NOBLE = "noble"
@@ -45,6 +46,7 @@ def _known_distro(codename: str) -> BaseDistro | None:
 
 
 _LIBGIT2_PACKAGES: dict[BaseDistro, str] = {
+    BaseDistro.RESOLUTE: "libgit2-1.9",
     BaseDistro.TRIXIE: "libgit2-1.9",
     BaseDistro.BOOKWORM: "libgit2-1.5",
     BaseDistro.NOBLE: "libgit2-1.7",
@@ -57,9 +59,9 @@ def libgit2_runtime_package(codename: str) -> str:
     """Runtime libgit2 package name for a Debian/Ubuntu suite.
 
     The library version is part of the package name and there is no virtual
-    provider, so each release has its own: trixie ``libgit2-1.9``, bookworm
-    ``libgit2-1.5``, noble ``libgit2-1.7``, jammy ``libgit2-1.1`` and focal
-    ``libgit2-28``. This is the same table as scalo-rs's ``libgit2_package``.
+    provider, so each release has its own: resolute and trixie ``libgit2-1.9``,
+    bookworm ``libgit2-1.5``, noble ``libgit2-1.7``, jammy ``libgit2-1.1`` and
+    focal ``libgit2-28``. This is the same table as scalo-rs's ``libgit2_package``.
 
     Args:
         codename: Release codename, one of the ``BaseDistro`` values.
@@ -113,6 +115,15 @@ class AptRepoContract(BaseModel):
 
     packages: list[str] = Field(default_factory=list)
     """APT packages to install from this specific repo."""
+
+    install_env: dict[str, str] = Field(default_factory=dict, exclude_if=lambda env: not env)
+    """Environment set for the ``apt-get install`` of this repo's packages only.
+
+    A prefix on that one command, never an image ``ENV``, so the value does not
+    reach the running container: ``{"ACCEPT_EULA": "Y"}`` for a package whose
+    preinst waits for a licence. Values are single-quoted in the Dockerfile, and
+    an empty map is left out of the contract JSON, as scalo-rs leaves it out.
+    """
 
 
 class NativeDepsContract(BaseModel):

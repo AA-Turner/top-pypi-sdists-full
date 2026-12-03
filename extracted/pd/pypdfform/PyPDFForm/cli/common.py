@@ -8,15 +8,28 @@ into the objects expected by `PdfWrapper` methods.
 """
 
 import json
+import re
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, Iterator, NoReturn
 
 import typer
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
+from jsonschema.exceptions import best_match
+from jsonschema.validators import extend, validator_for
 
-from .. import PdfWrapper
+from .. import (
+    InvalidInputError,
+    InvalidOperationError,
+    OutputError,
+    PdfWrapper,
+    UnsupportedFeatureError,
+)
 from ..lib.middleware.base import Widget
+from ..lib.middleware.rules import is_finite_number
+from ..lib.utils import get_page_count
+from .schemas.create import group_schema
 
 INPUT_PDF = Annotated[
     Path,
@@ -87,7 +100,7 @@ def data_file_option(help_text: str):
 
 def cli_bad_parameter(
     message: str,
-    param_hint: str,
+    param_hint: str | None,
     cause: BaseException | None = None,
 ) -> NoReturn:
     """
@@ -95,7 +108,8 @@ def cli_bad_parameter(
 
     Args:
         message (str): Error message to display to the CLI user.
-        param_hint (str): CLI parameter associated with the error.
+        param_hint (str | None): CLI parameter associated with the error, or
+            None when no parameter is.
         cause (BaseException, optional): Original exception that caused the CLI
             error. Defaults to None.
 
@@ -106,6 +120,114 @@ def cli_bad_parameter(
         raise typer.BadParameter(message, param_hint=param_hint)
 
     raise typer.BadParameter(message, param_hint=param_hint) from cause
+
+
+# the characters str.splitlines() breaks lines at, written as escapes such
+# as "\n", so that a field name with one keeps a CLI message on one line
+LINE_BREAK_ESCAPES = str.maketrans(
+    {
+        each: each.encode("unicode_escape").decode("ascii")
+        for each in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+    }
+)
+
+
+def _one_line(exc: Exception) -> str:
+    """
+    Gets the message of an error with its line breaks written as escapes.
+
+    Args:
+        exc (Exception): The error.
+
+    Returns:
+        str: The message, as `LINE_BREAK_ESCAPES` writes it.
+    """
+    return str(exc).translate(LINE_BREAK_ESCAPES)
+
+
+@contextmanager
+def library_errors(
+    input_hint: str | None = None, operation_hint: str | None = None
+) -> Iterator[None]:
+    """
+    Reports the errors PyPDFForm raises on purpose as concise CLI errors.
+
+    Invalid input and invalid operations can be fixed by changing the
+    command, so they are reported as parameter errors, which exit with status
+    2. A PDF with content PyPDFForm can't process, or output that can't be
+    written, is reported as one line starting with `Error:`, which exits with
+    status 1. Line breaks in a message, such as in a field name, are written
+    as escapes like `\\n`, so each message is one line. Each keeps the library
+    error as its cause. Other errors, such as programming errors, are not
+    caught, so their traceback is shown.
+
+    Args:
+        input_hint (str, optional): CLI parameter that supplied the input,
+            such as `--file`. Defaults to None.
+        operation_hint (str, optional): CLI parameter that requested the
+            operation, such as `--use-full-widget-name`. Defaults to
+            `input_hint`.
+
+    Yields:
+        None: Control returns to the block.
+
+    Raises:
+        typer.BadParameter: Raised for an `InvalidInputError` or
+            `InvalidOperationError`.
+        typer.Exit: Raised with exit code 1 for an `UnsupportedFeatureError`
+            or `OutputError`.
+    """
+    try:
+        yield
+    except InvalidInputError as exc:
+        cli_bad_parameter(_one_line(exc), param_hint=input_hint, cause=exc)
+    except InvalidOperationError as exc:
+        cli_bad_parameter(
+            _one_line(exc), param_hint=operation_hint or input_hint, cause=exc
+        )
+    except (UnsupportedFeatureError, OutputError) as exc:
+        typer.echo(f"Error: {_one_line(exc)}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+def _is_integer(checker: Any, instance: Any) -> bool:  # pylint: disable=W0613
+    """
+    The JSON Schema `integer` type of the CLI: a finite number without a fractional part.
+
+    Args:
+        checker (Any): The type checker.
+        instance (Any): The value.
+
+    Returns:
+        bool: True for such a number, such as `1` or `1.0`.
+    """
+    return is_finite_number(instance) and float(instance).is_integer()
+
+
+def _is_number(checker: Any, instance: Any) -> bool:  # pylint: disable=W0613
+    """
+    The JSON Schema `number` type of the CLI: a number that every rule accepts.
+
+    Args:
+        checker (Any): The type checker.
+        instance (Any): The value.
+
+    Returns:
+        bool: True for a number that `is_finite_number` accepts, so not
+            `.inf`, `.nan`, or an integer too large for a float, which YAML
+            can give and JSON Schema's own `number` type accepts.
+    """
+    return is_finite_number(instance)
+
+
+_DEFAULT_VALIDATOR = validator_for({})
+CLI_VALIDATOR = extend(
+    _DEFAULT_VALIDATOR,
+    type_checker=_DEFAULT_VALIDATOR.TYPE_CHECKER.redefine_many(
+        {"integer": _is_integer, "number": _is_number}
+    ),
+)
+"""The JSON Schema validator of the CLI's input, whose numbers are finite."""
 
 
 def _validation_error_path(exc: ValidationError) -> str:
@@ -137,6 +259,76 @@ def _input_file_kind(data: Path) -> str:
     return "JSON"
 
 
+def _subschemas(schema: dict, key: str) -> Iterator[dict]:
+    """
+    Gives the schemas that apply to a property of an object.
+
+    As in JSON Schema validation, these are the schema of the property, the
+    schema of each pattern the key matches, and otherwise the schema for
+    additional properties.
+
+    Args:
+        schema (dict): The schema of the object.
+        key (str): The name of the property.
+
+    Yields:
+        dict: Each schema that applies to the property's value.
+    """
+    matched = False
+    if key in schema.get("properties", {}):
+        matched = True
+        yield schema["properties"][key]
+    for pattern, each in schema.get("patternProperties", {}).items():
+        if re.search(pattern, key):
+            matched = True
+            yield each
+    additional = schema.get("additionalProperties")
+    if not matched and isinstance(additional, dict):
+        yield additional
+
+
+def _integers_as_int(data: Any, schema: Any, validator: type) -> Any:
+    """
+    Gives validated data with each number its schema types as an integer as an int.
+
+    JSON Schema accepts a number without a fractional part, such as `1.0`, as
+    an integer, and YAML and JSON read it as a float, but PyPDFForm accepts
+    only an `int` where it needs an integer, such as for `alignment`. The data
+    is walked along its schema: object properties, array items, and the first
+    branch of `anyOf` that the value matches.
+
+    Args:
+        data (Any): Data that passed validation against the schema.
+        schema (Any): The schema of the data.
+        validator (type): The JSON Schema validator class for the schema.
+
+    Returns:
+        Any: The data, with such numbers as integers.
+    """
+    if not isinstance(schema, dict):
+        return data
+    for branch in schema.get("anyOf", ()):
+        if validator(branch).is_valid(data):
+            data = _integers_as_int(data, branch, validator)
+            break
+    types = schema.get("type")
+    types = types if isinstance(types, list) else [types]
+    # a nullable integer has the types integer and null
+    if isinstance(data, float) and "integer" in types and "number" not in types:
+        return int(data)
+    if isinstance(data, dict):
+        result = {}
+        for key, value in data.items():
+            for each in _subschemas(schema, key):
+                value = _integers_as_int(value, each, validator)
+            result[key] = value
+        return result
+    if isinstance(data, list):
+        return [_integers_as_int(each, schema.get("items"), validator) for each in data]
+
+    return data
+
+
 def _validate_input_data(
     input_data: Any,
     schema: dict,
@@ -145,6 +337,11 @@ def _validate_input_data(
 ) -> Any:
     """
     Validates parsed CLI input against a JSON schema.
+
+    The input is validated by `CLI_VALIDATOR`, whose numbers are finite, so
+    YAML's `.inf` and `.nan` are rejected as numbers. A number that the
+    schema accepts as an integer, such as `1.0`, is given as an `int`, as
+    `_integers_as_int` describes.
 
     Args:
         input_data (Any): Parsed input data to validate.
@@ -159,7 +356,11 @@ def _validate_input_data(
         typer.BadParameter: Raised when validation fails.
     """
     try:
-        validate(instance=input_data, schema=schema)
+        CLI_VALIDATOR.check_schema(schema)
+        # the error jsonschema.validate raises
+        error = best_match(CLI_VALIDATOR(schema).iter_errors(input_data))
+        if error is not None:
+            raise error
     except ValidationError as exc:
         error_path = _validation_error_path(exc)
         location = f" at {error_path}" if error_path else ""
@@ -169,7 +370,7 @@ def _validate_input_data(
             cause=exc,
         )
 
-    return input_data
+    return _integers_as_int(input_data, schema, CLI_VALIDATOR)
 
 
 def load_data_file(data: Path, schema: dict, param_hint: str) -> Any:
@@ -192,7 +393,7 @@ def load_data_file(data: Path, schema: dict, param_hint: str) -> Any:
     try:
         with open(data, "r", encoding="utf-8") as f:
             input_data = yaml.safe_load(f) if input_kind == "YAML" else json.load(f)
-    except (OSError, json.JSONDecodeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         cli_bad_parameter(
             f"Invalid {input_kind} file: {exc}",
             param_hint=param_hint,
@@ -281,13 +482,14 @@ def get_widget(wrapper: PdfWrapper, field: str, param_hint: str) -> Widget:
         Widget: The matching widget.
 
     Raises:
-        typer.BadParameter: Raised when the widget name is not present.
+        typer.BadParameter: Raised when the widget name is not present. Line
+            breaks in the name are written as escapes, as in `library_errors`.
     """
     try:
         return wrapper.widgets[field]
     except KeyError as exc:
         cli_bad_parameter(
-            f"Form field '{field}' does not exist.",
+            f"Form field '{field}' does not exist.".translate(LINE_BREAK_ESCAPES),
             param_hint=param_hint,
             cause=exc,
         )
@@ -303,6 +505,8 @@ def handle_font_registration(
     registers each unique font path on the supplied `PdfWrapper` once, assigns
     it a generated internal font name, and mutates `params["font"]` to that
     registered name so downstream field or element constructors can use it.
+    A `font` of null is left as it is, for the library, which takes it as
+    the default font.
 
     Args:
         obj (PdfWrapper): The wrapper for the PDF currently being modified.
@@ -312,7 +516,7 @@ def handle_font_registration(
             generated `PdfWrapper` font names for the current command
             invocation.
     """
-    if "font" in params:
+    if params.get("font") is not None:
         font_path = str(Path(params["font"]).resolve())
         if font_path not in registered_font:
             font_name = f"new_font_{len(registered_font)}"
@@ -325,14 +529,12 @@ def create_elements_from_file(
     pdf: Path,
     data: Path | None,
     element_map: dict,
-    schema: dict,
     method_name: str,
     ctx: typer.Context,
     file_param_hint: str,
     options_param_hint: str,
     output: Path | None = None,
     element_type: str | None = None,
-    input_errors: tuple[type[Exception], ...] = (),
 ) -> None:
     """
     Creates PDF elements from a data file or command-line options.
@@ -340,18 +542,20 @@ def create_elements_from_file(
     A data file groups element definitions by type, such as `text`, `image`, or
     `highlight`. Without a data file, one element of `element_type` is created
     from the additional command-line options stored in ``ctx.args``. The data
-    file takes precedence when both input forms are supplied. Each definition
-    is constructed after optional font registration and passed to `method_name`
-    on `PdfWrapper`. Errors of the `input_errors` types raised by that method
-    are reported against the input form that was used, without writing output.
+    file takes precedence when both input forms are supplied. The input is
+    validated against the schema that `group_schema` makes from the element
+    classes' rules for the PDF, which is opened first, so a page must be a page
+    of the PDF. Each definition is constructed after optional font registration
+    and passed to `method_name` on `PdfWrapper`. Errors PyPDFForm raises on
+    purpose are reported as `library_errors` describes, invalid input against
+    the input form that was used, without writing output.
 
     Args:
         pdf (Path): The path to the input PDF file.
         data (Path, optional): The path to the input file containing grouped
             element definitions. Defaults to None.
-        element_map (dict): Mapping from input group names to element classes
-            or callables used to construct each object.
-        schema (dict): JSON schema used to validate file or command-line input.
+        element_map (dict): Mapping from input group names to the element
+            classes, such as `FIELD_TYPES`.
         method_name (str): Name of the `PdfWrapper` method that accepts the
             constructed elements, such as `bulk_create_fields`, `draw`, or
             `annotate`.
@@ -364,19 +568,22 @@ def create_elements_from_file(
             omitted, the input PDF is overwritten. Defaults to None.
         element_type (str, optional): Element type selected for command-line
             input. Defaults to None.
-        input_errors (tuple[type[Exception], ...], optional): Exception types
-            raised by `method_name` for invalid element definitions. Defaults to
-            an empty tuple.
     """
+    if data is None and element_type not in element_map:
+        choices = ", ".join(element_map)
+        cli_bad_parameter(
+            f"Choose one of: {choices}.",
+            param_hint="--type",
+        )
+
+    param_hint = file_param_hint if data is not None else options_param_hint
+    with library_errors(param_hint):
+        obj = PdfWrapper(str(pdf), **ctx.obj)
+        page_count = get_page_count(obj.read())
+    schema = group_schema(element_map, page_count)
     if data is not None:
         input_data = load_data_file(data, schema, file_param_hint)
     else:
-        if element_type not in element_map:
-            choices = ", ".join(element_map)
-            cli_bad_parameter(
-                f"Choose one of: {choices}.",
-                param_hint="--type",
-            )
         input_data = {
             element_type: [
                 load_data_options(
@@ -387,21 +594,12 @@ def create_elements_from_file(
             ]
         }
 
-    obj = PdfWrapper(str(pdf), **ctx.obj)
-    ungrouped_input = []
-    registered_font = {}
-    for k, v in input_data.items():
-        for each in v:
-            handle_font_registration(obj, each, registered_font)
-            ungrouped_input.append(element_map[k](**each))
+    with library_errors(param_hint):
+        ungrouped_input = []
+        registered_font = {}
+        for k, v in input_data.items():
+            for each in v:
+                handle_font_registration(obj, each, registered_font)
+                ungrouped_input.append(element_map[k](**each))
 
-    try:
-        result = getattr(obj, method_name)(ungrouped_input)
-    except input_errors as exc:
-        cli_bad_parameter(
-            str(exc),
-            param_hint=file_param_hint if data is not None else options_param_hint,
-            cause=exc,
-        )
-
-    result.write(output or pdf)
+        getattr(obj, method_name)(ungrouped_input).write(output or pdf)

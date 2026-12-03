@@ -1,4 +1,4 @@
-"""Behavior of the Fern 6.17.0 SDK, without live API calls."""
+"""Behavior of the generated Fern SDK, without live API calls."""
 
 import ast
 from pathlib import Path
@@ -15,6 +15,8 @@ from harbor_client.base_client import (
 )
 from harbor_client.net.transport.api_error import ApiError
 from harbor_client.net.transport.pagination import SyncPager, AsyncPager
+from harbor_client.validation import API_VERSION
+from test_contract import EMPTY_JOBS
 from harbor_client.types import (
     HostedAgentConfig,
     SecretsPreflightRequestConfig,
@@ -27,7 +29,6 @@ from harbor_client.types import (
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT
-VERSION = "2026-09-10.preview"
 
 
 def test_every_documented_resource_can_be_loaded_without_a_network_request():
@@ -46,8 +47,8 @@ def test_every_documented_resource_can_be_loaded_without_a_network_request():
         )
     ) as http:
         clients = [
-            HarborAPIClient(harbor_api_version=VERSION, httpx_client=http),
-            AsyncHarborAPIClient(harbor_api_version=VERSION, httpx_client=http),
+            HarborAPIClient(harbor_api_version=API_VERSION, httpx_client=http),
+            AsyncHarborAPIClient(harbor_api_version=API_VERSION, httpx_client=http),
         ]
         for group in groups:
             name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", group).lower()
@@ -94,19 +95,14 @@ def test_sync_read_preserves_cursor_and_reuses_caller_session():
     def handler(request):
         requests.append(request)
         assert request.url.path == "/functions/v1/api/v1/jobs"
-        assert request.headers["Harbor-API-Version"] == VERSION
+        assert request.headers["Harbor-API-Version"] == API_VERSION
         return httpx.Response(
             200,
-            json={
-                "items": [],
-                "total": 0,
-                "next_cursor": "next/+=token",
-                "prev_cursor": None,
-            },
+            json={**EMPTY_JOBS, "next_cursor": "next/+=token"},
         )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
-        client = HarborAPIClient(harbor_api_version=VERSION, httpx_client=http)
+        client = HarborAPIClient(harbor_api_version=API_VERSION, httpx_client=http)
         for cursor in ["opaque/+=token", "next/+=token"]:
             pager = client.jobs.list(
                 cursor=cursor,
@@ -139,7 +135,7 @@ def test_typed_write_resolves_protected_credentials_per_request():
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         client = HarborAPIClient(
-            harbor_api_version=VERSION, token=lambda: token[0], httpx_client=http
+            harbor_api_version=API_VERSION, token=lambda: token[0], httpx_client=http
         )
         assert client.api_keys.revoke(key_id="key") is True
         token[0] = "refreshed"
@@ -157,13 +153,13 @@ async def test_async_resource_wrapper_and_borrowed_pool():
         requests.append(request)
         return httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
 
     # Fern's async resource methods dispatch sync transport work to worker
     # threads. A borrowed sync HTTPX pool works with both generated clients.
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
-        client = AsyncHarborAPIClient(harbor_api_version=VERSION, httpx_client=http)
+        client = AsyncHarborAPIClient(harbor_api_version=API_VERSION, httpx_client=http)
         for _ in range(2):
             pager = client.jobs.list()
             assert isinstance(pager, AsyncPager)
@@ -175,15 +171,15 @@ async def test_async_resource_wrapper_and_borrowed_pool():
 @pytest.mark.parametrize(
     "payload",
     [
-        {"items": [], "next_cursor": None, "prev_cursor": None},
-        {"items": [], "total": "invalid", "next_cursor": None, "prev_cursor": None},
+        {key: value for key, value in EMPTY_JOBS.items() if key != "total"},
+        {**EMPTY_JOBS, "total": "invalid"},
     ],
 )
 def test_invalid_success_response_is_rejected(payload):
     with httpx.Client(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
     ) as http:
-        client = HarborAPIClient(harbor_api_version=VERSION, httpx_client=http)
+        client = HarborAPIClient(harbor_api_version=API_VERSION, httpx_client=http)
         with pytest.raises(ValidationError):
             list(client.jobs.list())
 
@@ -201,7 +197,7 @@ def test_only_reads_should_retry(write, expected):
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         client = HarborAPIClient(
-            harbor_api_version=VERSION,
+            harbor_api_version=API_VERSION,
             token="test",
             httpx_client=http,
             retry={"attempts": 2, "delay_ms": 0, "jitter_ms": 0},
@@ -223,7 +219,7 @@ def test_post_retries_can_be_disabled_per_request():
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         client = HarborAPIClient(
-            harbor_api_version=VERSION, token="test", httpx_client=http
+            harbor_api_version=API_VERSION, token="test", httpx_client=http
         )
         with pytest.raises(ApiError):
             client.api_keys.revoke(key_id="key", request_options={"max_retries": 0})
@@ -291,12 +287,12 @@ def test_token_should_reach_identity_dependent_public_reads():
         requests.append(request)
         return httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         client = HarborAPIClient(
-            harbor_api_version=VERSION, token="test", httpx_client=http
+            harbor_api_version=API_VERSION, token="test", httpx_client=http
         )
         list(client.jobs.list())
     assert requests[0].headers.get("authorization") == "Bearer test"

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: google-cloud-spark-connect
-Version: 2.3.1
+Version: 2.4.0
 Summary: Managed Spark client library for Spark Connect
 Home-page: https://github.com/GoogleCloudDataproc/managed-spark-connect-python
 Author: Google LLC
@@ -27,6 +27,7 @@ Requires-Dist: pyspark[connect]~=4.0.0; extra == "spark"
 Provides-Extra: interactive
 Requires-Dist: google-colabsqlviz>=0.4.0; extra == "interactive"
 Requires-Dist: ipython>=7.34.0; extra == "interactive"
+Requires-Dist: managed-spark-cell-monitoring[connect]<2.0,>=1.1.0; extra == "interactive"
 Requires-Dist: sqlparse>=0.5.0; extra == "interactive"
 Requires-Dist: traitlets>=5.1; extra == "interactive"
 Dynamic: author
@@ -52,7 +53,7 @@ requiring additional steps.
 
 For notebooks and interactive development, install with the `client` and
 `interactive` extras to get the lightweight `pyspark-client` package along with
-the interactive extras (`explore_dataframe()`, `%dpip`, `%%sparksql`):
+the interactive extras (`explore_dataframe()`, `%dpip`, `%%sparksql`, and `%cellmonitor`):
 
 ```sh
 pip install 'google-cloud-spark-connect[client,interactive]'
@@ -229,7 +230,7 @@ These environment variables change how the client behaves.
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `MANAGED_SPARK_CONNECT_REPLAY_ON_POSITION_LOST` | `1` | When a read query (`collect`, `toPandas`, `count`, ...) fails with `INVALID_CURSOR.POSITION_NOT_AVAILABLE` because the server no longer buffers the result the client has to resume from, re-run it once under a new operation id and log a `WARNING`. Commands (writes, DDL) are never re-run, and neither are queries whose plan contains a UDF, UDTF, `mapInPandas`, `mapInArrow` or `applyInPandas`, or that come from `foreach` or `foreachPartition`, since re-running them re-runs any side effects of that code. UDFs only called by name (registered with `spark.udf.register` and called from SQL) aren't detected. Set to `0` to disable, e.g. for queries that are expensive or not deterministic, or that call side-effecting UDFs by name. Read when the session is created. |
-| `MANAGED_SPARK_CONNECT_WS_SILENCE_LIMIT_S` | `300` | Cut the proxy WebSocket connection if a query's result stream (a reattachable `ExecutePlan` or `ReattachExecute`) has been waiting this many seconds for its next response and nothing at all was received, so a wedged stream fails and pyspark reattaches instead of hanging. By default the server ends these streams every 2 minutes even when it has nothing to send, so that much silence means the connection is broken. Other RPCs, such as a long `AnalyzePlan`, and result streams that nobody is reading from don't count. The check runs on each 60 s WebSocket receive poll, so the cut happens between this limit and the limit plus 60 s. Set to `0` to disable. |
+| `MANAGED_SPARK_CONNECT_WS_SILENCE_LIMIT_S` | `150` | Cut the proxy WebSocket connection if a query's result stream (a reattachable `ExecutePlan` or `ReattachExecute`) has been waiting this many seconds for its next response and nothing at all was received, so a wedged stream behind an open WebSocket fails and pyspark reattaches instead of hanging or hitting `INVALID_HANDLE.OPERATION_ABANDONED`. By default the server sends progress updates while tasks run and ends these streams every 2 minutes (`spark.connect.execute.reattachable.senderMaxStreamDuration`) even when it has nothing to send; keep custom values above `senderMaxStreamDuration` so idle streams are not cut prematurely. Other RPCs, such as a long `AnalyzePlan`, and result streams that nobody is reading from don't count. The check runs on each 60 s WebSocket receive poll, so the cut happens between this limit and the limit plus 60 s (150–210 s by default, before Spark's 5-minute default `detachedTimeout`). Set to `0` to disable. |
 | `MANAGED_SPARK_CONNECT_LIVENESS_TTL_SECONDS` | unset | Before an RPC, the client checks that the Dataproc session is still alive. Once a check finds it `ACTIVE`, that answer is reused for this many seconds: unset or negative reuses it until an RPC fails, `0` checks before every RPC. A failed RPC always triggers a fresh check. The session only counts as gone when Dataproc reports it not found or in a terminal state; when the check itself fails (for example during a control-plane outage), the RPC proceeds. An RPC on a gone session raises `SessionNotActiveError` (a `RuntimeError`, from `google.cloud.managed_spark_connect.exceptions`) saying what Dataproc reported, e.g. `FAILED` and why. |
 | `MANAGED_SPARK_CONNECT_SESSION_START_RETRIES` | `1` | `getOrCreate()` makes a new session's first RPC itself, and if that fails and Dataproc reports the session gone (failed or terminated before it could be used), creates another session in its place, this many times, logging a `WARNING`. Only for generated session IDs: a session created with `sessionId()` raises `SessionNotActiveError` instead. `0` disables retrying. |
 | `GRPC_VERBOSITY` | `ERROR` | gRPC's own variable. If it is unset when this package is imported, and gRPC hasn't been imported yet, the package sets it to `ERROR` for the whole process to silence gRPC's informational fork messages. Set it yourself to override. |
@@ -284,7 +285,8 @@ result conversions — as timed *spans*. It is off by default; opt in via
 
 Without instrumentation the session still hooks a few pyspark client methods
 on its own client (operation ids and links, progress bars, the
-`INVALID_CURSOR.POSITION_NOT_AVAILABLE` replay; see
+`INVALID_CURSOR.POSITION_NOT_AVAILABLE` replay, and
+`INVALID_HANDLE.OPERATION_ABANDONED` error guidance; see
 [Configuration](#configuration-environment-variables)) and coalesces the
 `ReleaseExecute` RPCs of its result streams.
 
@@ -307,6 +309,11 @@ up a few interactive conveniences:
   [google-colabsqlviz](https://pypi.org/project/google-colabsqlviz/) is injected
   into your notebook globals.
 - The [`%dpip` and `%%sparksql`](#bundled-magics) magics are loaded.
+- `%cellmonitor` from
+  [managed-spark-cell-monitoring](https://pypi.org/project/managed-spark-cell-monitoring/)
+  is loaded automatically. On supported Spark Connect runtimes it renders an
+  inline cell monitoring widget and suppresses the legacy per-operation links
+  and `tqdm` progress bars, falling back automatically on unsupported runtimes.
 
 ```python
 import google.cloud.managed_spark_connect  # extras load here
@@ -319,6 +326,8 @@ to provide. On import, a single line lists the extras that were loaded.
 The extras won't override anything you've already set up, for example if `explore_dataframe` is already present, or `%%sparksql` was loaded from somewhere else, it is left alone.
 
 #### Opting out
+
+To opt out of cell monitoring while keeping the other interactive extras, run `%cellmonitor off` (or set `MANAGED_SPARK_CELL_MONITORING_ENABLED=0` before starting the kernel). To disable all auto-loaded interactive extras:
 
 Set the environment variable before starting the kernel:
 
@@ -344,7 +353,7 @@ An explicit IPython setting takes precedence over the environment variable.
 ### Bundled Magics
 
 These are loaded with the interactive extras, or explicitly with
-`%load_ext google.cloud.managed_spark_magics`.
+`%load_ext google.cloud.managed_spark_magics` (and `%load_ext managed_spark_cell_monitoring.spark_connect` for `%cellmonitor`).
 
 #### `%dpip`
 

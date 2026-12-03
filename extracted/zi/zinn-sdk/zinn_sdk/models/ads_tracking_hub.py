@@ -21,19 +21,20 @@ T = TypeVar("T", bound="AdsTrackingHub")
 
 @_attrs_define
 class AdsTrackingHub:
-    """One organisation's tracking hub (docs/1006 §104, za-126).
+    """One organisation's tracking hub.
 
     Attributes:
         org_id (UUID):
         tags (AdsTrackingHubTags): Network -> its browser tag id (google_ads, ga4, microsoft_uet, meta_pixel,
-            tiktok_pixel, linkedin_insight, x_pixel, pinterest_tag, amazon_tag, chatgpt_pixel).
+            tiktok_pixel, linkedin_insight, x_pixel, pinterest_tag, amazon_tag, chatgpt_pixel; reddit_pixel on the platform
+            organisation's hub only — REDDIT-PIXEL, refused as badNetwork for every other organisation).
         conversions (AdsTrackingHubConversions): Network -> outcome kind -> conversion id (a Google Ads label, a Meta
             custom conversion, a TikTok event …).
         server_keys (list[AdsTrackingHubServerKeysItem]):
         server_routes (AdsTrackingHubServerRoutes): Network -> how its server-side conversions travel.
-        server_sends (AdsTrackingHubServerSends): Key kind -> what that key really sent (docs/1006 §122), computed from
-            the per-outcome delivery receipts. Only outcomes whose source reported ad_user_data consent GRANTED are sent,
-            with the hashed e-mail only.
+        server_sends (AdsTrackingHubServerSends): Key kind -> what that key really sent, computed from the per-outcome
+            delivery receipts. Only outcomes whose source reported ad_user_data consent GRANTED are sent, with the hashed
+            e-mail only.
         networks (list[str]):
         kinds (list[str]):
         version (int): 0 when no hub has been saved yet.

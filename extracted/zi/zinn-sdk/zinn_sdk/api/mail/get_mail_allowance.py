@@ -94,9 +94,9 @@ def sync_detailed(
     screen.
 
     Resolution walks **up** the `parent_org` chain, so a reseller's client organization inherits the
-    reseller's plan (CLAUDE.md §2.3). `source` names where the answer came from. `mailbox_limit` is the
-    **smaller of the plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan;
-    `-1` means both are uncapped. Requires `mail.view`.
+    reseller's plan. `source` names where the answer came from. `mailbox_limit` is the **smaller of the
+    plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
+    are uncapped. Requires `mail.view`.
 
     ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
     owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
@@ -106,8 +106,8 @@ def sync_detailed(
     `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
 
     Raises:
@@ -144,9 +144,9 @@ def sync(
     screen.
 
     Resolution walks **up** the `parent_org` chain, so a reseller's client organization inherits the
-    reseller's plan (CLAUDE.md §2.3). `source` names where the answer came from. `mailbox_limit` is the
-    **smaller of the plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan;
-    `-1` means both are uncapped. Requires `mail.view`.
+    reseller's plan. `source` names where the answer came from. `mailbox_limit` is the **smaller of the
+    plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
+    are uncapped. Requires `mail.view`.
 
     ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
     owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
@@ -156,8 +156,8 @@ def sync(
     `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
 
     Raises:
@@ -189,9 +189,9 @@ async def asyncio_detailed(
     screen.
 
     Resolution walks **up** the `parent_org` chain, so a reseller's client organization inherits the
-    reseller's plan (CLAUDE.md §2.3). `source` names where the answer came from. `mailbox_limit` is the
-    **smaller of the plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan;
-    `-1` means both are uncapped. Requires `mail.view`.
+    reseller's plan. `source` names where the answer came from. `mailbox_limit` is the **smaller of the
+    plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
+    are uncapped. Requires `mail.view`.
 
     ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
     owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
@@ -201,8 +201,8 @@ async def asyncio_detailed(
     `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
 
     Raises:
@@ -237,9 +237,9 @@ async def asyncio(
     screen.
 
     Resolution walks **up** the `parent_org` chain, so a reseller's client organization inherits the
-    reseller's plan (CLAUDE.md §2.3). `source` names where the answer came from. `mailbox_limit` is the
-    **smaller of the plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan;
-    `-1` means both are uncapped. Requires `mail.view`.
+    reseller's plan. `source` names where the answer came from. `mailbox_limit` is the **smaller of the
+    plan's `mailboxes` grant and the platform abuse ceiling**, so it does vary by plan; `-1` means both
+    are uncapped. Requires `mail.view`.
 
     ⭐ **Pass `fqdn` whenever the question is about one domain, which is nearly always.** Since the
     owner's ruling of 2026-08-16 a domain registered with us — or transferred in — grants free mailboxes
@@ -249,8 +249,8 @@ async def asyncio(
     `included: false` followed by a successful mailbox creation — a screen disagreeing with its own API.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
 
     Raises:

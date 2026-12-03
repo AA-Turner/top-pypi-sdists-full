@@ -15,6 +15,7 @@ class ListOperationProcessRequest(DaraModel):
         instance_id: str = None,
         page_size: int = None,
         realtime: bool = None,
+        resource_directory_account_id: int = None,
         service_name: str = None,
         start_time: int = None,
         status_codes: List[int] = None,
@@ -22,21 +23,20 @@ class ListOperationProcessRequest(DaraModel):
         task_sources: List[str] = None,
         task_types: List[str] = None,
     ):
-        # The real-time check item ID. This parameter takes effect only when Realtime is set to true. It is used to precisely filter specified check items. The value must be greater than 0. If this parameter is not specified, check items are not filtered.
+        # The ID of the check item filtered in real-time mode. This parameter takes effect only when Realtime is set to true.
         self.check_id = check_id
-        # The page number of the current page returned during paging in a paged query.
+        # The page number of the current page returned for a paged query during paging.
         self.current_page = current_page
         # The end time of the query based on the task completion time. Unit: milliseconds.
         self.end_time = end_time
-        # The instance ID of the real-time check asset. This parameter takes effect only when Realtime is set to true. An exact match is performed on the original instance ID of the asset. Fuzzy match is not supported. The value can be up to 255 characters in length. If this parameter is not specified, instances are not filtered.
+        # The Asset instance ID filtered in real-time mode. This parameter takes effect only when Realtime is set to true.
         self.instance_id = instance_id
-        # The number of entries per page.
+        # The page size.
         self.page_size = page_size
-        # Specifies whether to query real-time check records. Valid values:
-        # - true: queries independent real-time task records. Each record corresponds to one asset and one check item triggered at a time.
-        # - false or not specified: queries original periodic or manual tasks. The following real-time specific filter parameters take effect only when this parameter is set to true.
+        # Specifies whether to query real-time check tasks. A value of true indicates that real-time tasks are queried. A value of false or an empty value indicates that the original task query is used.
         self.realtime = realtime
-        # The original identity of the cloud service that triggers the real-time check. This parameter takes effect only when Realtime is set to true. An exact match is performed on the service name in the ActionTrail event, such as Ecs. The value can be up to 128 characters in length. If this parameter is not specified, cloud services are not filtered.
+        self.resource_directory_account_id = resource_directory_account_id
+        # The identifier of the cloud service that triggers the filter in real-time mode. This parameter takes effect only when Realtime is set to true.
         self.service_name = service_name
         # The start time of the query based on the task creation time. Unit: milliseconds.
         self.start_time = start_time
@@ -47,11 +47,11 @@ class ListOperationProcessRequest(DaraModel):
         # The list of task sources.
         self.task_sources = task_sources
         # The task types. Valid values:
-        # - CHECK_ALL: full check
-        # - CHECK_POLICY: check executed based on the check items of the configured policy
-        # - CHECK_SCHEDULE: scheduled check
-        # - CHECK_ITEM: check executed based on specified check items
-        # - CHECK_INSTANCE: check executed based on specified check items and instances
+        # - CHECK_ALL: Full check.
+        # - CHECK_POLICY: Checks executed based on the check items in the configured policy.
+        # - CHECK_SCHEDULE: Scheduled checks.
+        # - CHECK_ITEM: Checks based on specified check items.
+        # - CHECK_INSTANCE: Checks based on specified check items and instances.
         self.task_types = task_types
 
     def validate(self):
@@ -79,6 +79,9 @@ class ListOperationProcessRequest(DaraModel):
 
         if self.realtime is not None:
             result['Realtime'] = self.realtime
+
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
 
         if self.service_name is not None:
             result['ServiceName'] = self.service_name
@@ -119,6 +122,9 @@ class ListOperationProcessRequest(DaraModel):
 
         if m.get('Realtime') is not None:
             self.realtime = m.get('Realtime')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('ServiceName') is not None:
             self.service_name = m.get('ServiceName')

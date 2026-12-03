@@ -31,7 +31,7 @@ Attributes:
     __license__: The license under which the package is released.
 """
 
-__version__ = "5.7.0"
+__version__ = "5.8.0"
 __author__ = "Martin Graham"
 __license__ = "MIT"
 
@@ -147,7 +147,7 @@ _RATIONALIZE_NAMES = frozenset(
 )
 # The subpackages that ``import datagrunt`` bound as its attributes when it imported these APIs eagerly: each is
 # still an attribute, imported at its first access.
-_SUBPACKAGES = frozenset({"core", "csv_api", "excel_api", "mcp", "parquet_api"})
+_SUBPACKAGES = frozenset({"agent", "core", "csv_api", "excel_api", "mcp", "parquet_api"})
 
 if TYPE_CHECKING:
     from datagrunt.csv_api import CSVReader, CSVWriter

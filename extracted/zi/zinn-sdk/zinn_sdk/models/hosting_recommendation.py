@@ -29,8 +29,7 @@ class HostingRecommendation:
         currency (str):
         interval (HostingRecommendationInterval):
         per_month_minor (int): The cheapest term's price per month, in `currency`'s minor units. Plans are ranked by
-            this (never by `amount_minor`, which is a whole year on an annual term) and a page shows it beside the plan
-            (D32720).
+            this (never by `amount_minor`, which is a whole year on an annual term) and a page shows it beside the plan.
         reasons (list[HostingReason]):
         caveats (list[HostingReason]): What the answers ruled out about this plan. Served **even on the top result**: a
             finder that only ever says yes is an advert, and the owner asked for the reasoning to be shown.

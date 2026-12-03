@@ -7,11 +7,12 @@ except the ones in PLANNED, which fail loudly so a misconfig is visible on the t
 of silently absent. Building a planned type = one ~15-line function + its REGISTRY entry, and
 taking it out of PLANNED - PRs welcome.
 """
-import contextlib, contextvars, hashlib, io, json, os, re, sqlite3, threading, time
+import contextlib, contextvars, functools, hashlib, io, json, os, re, sqlite3, threading, time
 from datetime import datetime, timedelta
 from loguru import logger
 from . import aiusage, apireads, spawn
 from .timewords import ago_m, plural, span
+from . import shipped
 
 PLANNED = [
            # systems of record. Intacct is BUILT (see run_intacct); the rest are named because
@@ -277,21 +278,12 @@ def agent_failed(out: str) -> tuple:
     return (m.group(1).strip() or 'the agent said the run failed'), '\n'.join(lines[:-1]).strip()
 
 
-AGENT_SYSTEM = ('You are running a SCHEDULED REPORT for a busy operator. Do exactly what the instruction '
-                'says - use your tools, read what you need to read - and then answer with the report itself: '
-                'plain text or markdown, concrete (numbers, names, dates, deltas), no preamble and no '
-                'questions back. If something the instruction asks about cannot be found, say so in the report. '
-                # THE RESULT LEADS (the owner, 2026-09-25: "don't care what happened ... main report should be the result"):
-                # a trending report opened with a table of the fetches and searches it made, and the list itself came second
-                'The result comes FIRST - what the instruction asked for, whole. How you got it (the fetches, searches and '
-                'cross-checks) goes LAST, under one short "How I got this" heading, or not at all.'
-                # THE AGENT SAYS WHEN IT FAILED (the owner, 2026-10-11: "everything should be ai"): a phrase list used to
-                # decide that an answer mentioning "rate limit" or "unable to fetch" was the story of a failed run, and a
-                # real short report about a vendor's rate limits filed as FAILED. The agent knows whether it reached its source.
-                ' If you could NOT do what the instruction asks - a tool or source was refused, unavailable or rate-limited, '
-                'so the report would be about the failure instead of the subject - end with one last line, exactly: '
-                f'{FAILED_MARK} <one sentence: what stopped you>. A report that did its job never writes that line, '
-                'even when its subject is outages, limits or errors.')
+# THE RESULT LEADS (the owner, 2026-09-25: "don't care what happened ... main report should be the result"):
+# a trending report opened with a table of the fetches and searches it made, and the list itself came second
+# THE AGENT SAYS WHEN IT FAILED (the owner, 2026-10-11: "everything should be ai"): a phrase list used to
+# decide that an answer mentioning "rate limit" or "unable to fetch" was the story of a failed run, and a
+# real short report about a vendor's rate limits filed as FAILED. The agent knows whether it reached its source.
+AGENT_SYSTEM = shipped.prompt('reports-agent', failed_mark=FAILED_MARK)
 
 
 def _outline(body: str) -> str:
@@ -919,6 +911,7 @@ def _calendar(cfg):
     return run_calendar(cfg)
 
 
+TRACKERS, TRACKER_VERBS = ('jira', 'monday', 'linear'), ('item', 'comment', 'move', 'assign', 'close')     # trackers.NAMES, VERBS
 def _lazy_tracker(t):
     def run(cfg):
         from .trackers import run as tracker
@@ -1095,9 +1088,9 @@ REGISTRY = {'sqlite': run_sqlite, 'mssql': run_mssql, 'database': run_database,
             'handbook_vote': _lazy('handbook', 'run_handbook_vote'),
             'hub_search': _lazy('hub', 'run_hub_search'), 'hub_write': _lazy('hub', 'run_hub_write'),
             'hub_vote': _lazy('hub', 'run_hub_vote'), 'hub_comment': _lazy('hub', 'run_hub_comment'),
-            # write-back to the trackers (trackers.py): comment, move, assign, close - each reaches people, so an agent's waits for a press
-            **{t: _lazy_tracker(t) for t in ('jira_comment', 'jira_move', 'jira_assign', 'jira_close', 'monday_comment', 'monday_move',
-                                             'monday_assign', 'monday_close', 'linear_comment', 'linear_move', 'linear_assign', 'linear_close')},
+            # the trackers (trackers.py): an item read, and the write-back - comment, move, assign, close - each reaching people, so an agent's
+            # waits for a press
+            **{f'{t}_{v}': _lazy_tracker(f'{t}_{v}') for t in TRACKERS for v in TRACKER_VERBS},
             # files in and files out (files.py): the network share and the SFTP server. The first
             # connectors here that can PUT a file somewhere - reads reuse run_local_file's parsers,
             # writes are proposal-gated below scope 'write' like a bill.
@@ -1130,47 +1123,30 @@ def executor_for(type_name):
         )
     return executor
 
-# Which connector CARD owns each executor type: the s3/cloudwatch types run on the aws
-# card's keys, the blob/logs types on the azure card's app - roles and creds resolve there.
-CARD_OF = {'postgresql': 'postgresql', 'mysql': 'mysql', 'clickhouse': 'clickhouse', 'snowflake': 'snowflake', 'bigquery': 'bigquery',
-           'cockroachdb': 'cockroachdb', 'oracle': 'oracle', 'duckdb': 'duckdb', 'dynamodb': 'dynamodb', 'mongodb': 'mongodb', 'redis': 'redis', 'neo4j': 'neo4j', 'obsidian_read': 'obsidian',
-           **{f'{t}_read': t for t in apireads.types()}, 
-           'treg_tools': 'treg', 'treg_search': 'treg', 'treg_call': 'treg',
-           'linkedin_me': 'linkedin', 'linkedin_post': 'linkedin', 'github_issue': 'github', 'github_issues': 'github', 'github_close': 'github',
-           'bluesky_me': 'bluesky', 'bluesky_timeline': 'bluesky', 'bluesky_post': 'bluesky',
-           'mastodon_me': 'mastodon', 'mastodon_timeline': 'mastodon', 'mastodon_post': 'mastodon', 'reddit_post': 'reddit', 'x_post': 'x',
-           's3_object': 'aws', 'cloudwatch_logs': 'aws', 'azure_blob': 'azure', 'azure_logs': 'azure', 'calendar': 'outlook',
-           'entra_users': 'azure', 'entra_groups': 'azure', 'entra_signins': 'azure', 'entra_licenses': 'azure',
-           'intacct_fields': 'intacct', 'intacct_create': 'intacct', 'intacct_update': 'intacct',
-           'sharepoint_list': 'sharepoint', 'sharepoint_file': 'sharepoint', 'sharepoint_save': 'sharepoint', 'onedrive_save': 'outlook',
-           'smb_read': 'smb_file', 'smb_write': 'smb_file', 'smb_move': 'smb_file',
-           'sftp_list': 'sftp', 'sftp_get': 'sftp', 'sftp_put': 'sftp', 'sftp_move': 'sftp',
-           'quickbooks_vendors': 'quickbooks', 'quickbooks_accounts': 'quickbooks', 'quickbooks_bill': 'quickbooks', 'quickbooks_expense': 'quickbooks',
+# WHICH CONNECTOR CARD OWNS EACH EXECUTOR TYPE - roles and creds resolve there. One rule: the card its name is (`postgresql`), else the card
+# its name begins with (`robinhood_read` on robinhood, `jira_item` on jira: robinhood's three were named for no card, and its agent's read
+# looked for a card of type robinhood_read). Only the ones named apart from their card are listed: the s3/cloudwatch types run on the aws
+# card's keys, the blob/logs and Entra types on the azure card's app.
+CARD_OF = {'s3_object': 'aws', 'cloudwatch_logs': 'aws', **{t: 'azure' for t in ('entra_users', 'entra_groups', 'entra_signins', 'entra_licenses')},
+           'calendar': 'outlook', 'onedrive_save': 'outlook', **{t: 'smb_file' for t in ('smb_read', 'smb_write', 'smb_move')},
            'zoho_monthly_invoices': 'zoho_invoice',
            **{t: 'amazon_sp' for t in ('amazon_report', 'amazon_sales_traffic', 'amazon_orders', 'amazon_inventory', 'amazon_settlement', 'amazon_marketplaces', 'amazon_business_transactions', 'amazon_invoice_pdf')},
-           **{t: 'stripe' for t in STRIPE_TYPES},
-           'teller_accounts': 'teller', 'teller_transactions': 'teller', 'teller_balances': 'teller', 'teller_spend': 'teller',
-           'simplefin_accounts': 'simplefin', 'simplefin_transactions': 'simplefin',
-           'simplefin_balances': 'simplefin', 'simplefin_spend': 'simplefin',
-           'coingecko_prices': 'coingecko', 'fx_rates': 'frankfurter',
-           'alchemy_prices': 'alchemy', 'alchemy_wallet': 'alchemy',
-           'yahoo_quotes': 'yahoo', 'yahoo_history': 'yahoo',
-           'edgar_filings': 'sec_edgar', 'edgar_facts': 'sec_edgar',
-           'td_quotes': 'twelvedata', 'td_indicator': 'twelvedata', 'av_quotes': 'alphavantage',
-           'fred_series': 'fred',
-           'finnhub_quotes': 'finnhub', 'finnhub_news': 'finnhub', 'finnhub_earnings': 'finnhub', 'finnhub_insiders': 'finnhub',
-           'polygon_bars': 'polygon', 'polygon_snapshot': 'polygon',
-           'tiingo_history': 'tiingo', 'tiingo_news': 'tiingo', 'marketstack_eod': 'marketstack', 'eodhd_eod': 'eodhd',
-           'fmp_fundamentals': 'fmp', 'fmp_ratios': 'fmp',
-           'alpaca_quotes': 'alpaca', 'alpaca_bars': 'alpaca',
-           'markets_screen': 'screen',
-           'kb_search': 'knowledge', 'kb_reindex': 'knowledge',
-           'kling_video': 'kling', 'runway_video': 'runway_image',     # Runway's video spends the same key as its pictures
-           'handbook_search': 'handbook', 'handbook_write': 'handbook', 'handbook_vote': 'handbook',
-           'hub_search': 'handbook', 'hub_write': 'handbook', 'hub_vote': 'handbook', 'hub_comment': 'handbook',
-           **{f'{t}_{v}': t for t in ('jira', 'monday', 'linear') for v in ('comment', 'move', 'assign', 'close')}}
+           'fx_rates': 'frankfurter', 'edgar_filings': 'sec_edgar', 'edgar_facts': 'sec_edgar', 'td_quotes': 'twelvedata', 'td_indicator': 'twelvedata',
+           'av_quotes': 'alphavantage', 'markets_screen': 'screen', 'kb_search': 'knowledge', 'kb_reindex': 'knowledge',
+           'runway_video': 'runway_image',     # Runway's video spends the same key as its pictures
+           **{t: 'handbook' for t in ('hub_search', 'hub_write', 'hub_vote', 'hub_comment')}}
 
-def card_of(t): return CARD_OF.get(t, t)
+@functools.cache
+def _card_types() -> frozenset:
+    from .store import DEFAULT_ROLES
+    from .connectorcatalog import cards
+    return frozenset(DEFAULT_ROLES) | {c['type'] for c in cards()}
+
+@functools.cache
+def card_of(t):
+    if not t or t in CARD_OF: return CARD_OF.get(t, t)
+    if t in (types := _card_types()): return t
+    return max((t[:i] for i, ch in enumerate(t) if ch == '_' and t[:i] in types), key=len, default=t)
 
 
 def _connector(store, typ, connector_id=None, with_secret=False):
@@ -1445,12 +1421,14 @@ CONNECTION_OF = {'mssql': mssql_connection, 'winrm': winrm_connection, 'database
                  **{t: smb_connection for t in ('smb_read', 'smb_write', 'smb_move')},
                  **{t: sftp_connection for t in ('sftp_list', 'sftp_get', 'sftp_put', 'sftp_move')},
                  'markets_screen': _screen_connection,
-                 **{f'{t}_{v}': _tracker_connection(t) for t in ('jira', 'monday', 'linear') for v in ('comment', 'move', 'assign', 'close')}}
+                 **{f'{t}_{v}': _tracker_connection(t) for t in TRACKERS for v in TRACKER_VERBS}}
 
 
 # Report types whose data IS the store - they reach no further than the local database, so they
 # can neither be slow nor unreachable. Everything else dials out: a SQL box, an API, a share.
 # run_due_reports runs these FIRST for that reason, so keep the two uses of this list together.
+# What any call reads with no card: Taskuary's own certified figures (semantic.py), facts every agent is told to fetch with run_system
+OWN_RECORDS = ('metric', 'metric_check')
 STORE_BACKED = ('onedrive_save', 'taskuary', 'taskuary_data', 'dashboard', 'digest', 'evening_inbox', 'automate', 'assistant', 'agent', 'calendar', 'kb_search', 'kb_reindex',
                 'metric', 'metric_check', 'handbook_search', 'handbook_write', 'handbook_vote',
                 'hub_search', 'hub_write', 'hub_vote', 'hub_comment', 'image_generate',
@@ -1482,20 +1460,11 @@ def resolve_cfg(store, cfg: dict) -> dict:
     return cfg
 
 
-AI_SYSTEM = ('You summarize scheduled report data for a busy operator. Follow the operator '
-             'instruction exactly. Be concise and concrete: numbers, names, deltas. Plain text only. '
-             'The data may be a CAPPED slice of a larger result (the headline says so, and the rows '
-             'may be cut mid-way) - never describe a capped or truncated slice as complete, and say '
-             'plainly when something the instruction asks about is not present in the rows you got.')
+AI_SYSTEM = shipped.prompt('reports-summary')
 
 # The rows come back as a spreadsheet, and as a chart only when the answer asks for one (artifacts.chart_asked): the model that
 # just read every row knows whether a picture answers the instruction, and which column is the measure.
-CHART_SYSTEM = ('\n\nA bar chart of the rows is drawn for the reader only if ONE column is a '
-                'measure worth plotting and you end your answer with a single line:\n'
-                'CHART: <value column> | <label column> | <short chart title>\n'
-                'Use the exact column names from the data. Omit the line entirely when the rows are '
-                'not worth plotting (no measure, one row, or every value the same) - a chart of '
-                'nothing is worse than no chart.')
+CHART_SYSTEM = shipped.prompt('reports-chart')
 
 
 def source_label(sub: dict, i: int) -> str:
@@ -2595,15 +2564,9 @@ def read_result(head: str, body: str, failed: bool = False, found: int = None) -
 
 
 # The one rule that keeps a judge honest, said ONCE for both roads (chat judge and decision model).
-EVIDENCE_RULE = ('Judge only what the run actually came back with. If it does not say a thing, that '
-                 'thing did not happen.')
+EVIDENCE_RULE = shipped.prompt('reports-evidence')
 
-JUDGE_SYSTEM = (
-    'A scheduled report has just run. Decide where its result goes.\n\n'
-    'Answer EVERY question below, one per line, in exactly this form:\n'
-    'NAME: yes|no\n\n'
-    + EVIDENCE_RULE +
-    ' Write nothing else - no reason, no preamble, no summary, no closing line.\n\nThe questions:\n')
+JUDGE_SYSTEM = shipped.prompt('reports-judge', evidence_rule=EVIDENCE_RULE)
 
 
 def judge_prompt(cfg: dict) -> str:
@@ -2742,8 +2705,8 @@ def send_alert(store, src: dict, cfg: dict, why: str, head: str, body: str) -> d
     mid = store.add_message({
         'ExternalId': f'alert:{src["SourceId"]}:{stamp}', 'ConversationId': f'report:{src["SourceId"]}',
         'Channel': ch, 'SourceName': title, 'Subject': subj, 'FromName': 'Taskuary', 'SentAt': stamp,
-        'BodyText': text, 'Direction': 'out', 'Status': 'sent'})
-    sent = outbound.send_out(store, ch, to, subj, text)
+        'BodyText': text, 'Direction': 'out', 'Status': 'draft'})
+    sent = _sent_out(store, mid, ch, to, subj, text, 'the alert')
     store.add_route(mid, None, 'send', None, f'alert - {why}; sent to {", ".join(to) or "nobody"} on {ch}', [], 'report')
     store.audit('message', mid, 'alert_sent', 'report', 'agent', {'to': to, 'channel': ch, 'why': why})
     return {'message_id': mid, 'why': why, 'sent': sent}
@@ -2780,6 +2743,12 @@ def expire_previous_runs(store, src: dict, cfg: dict, mid: int) -> list:
             else: retired.append(r['MessageId'])
     if retired: logger.info(f"reports: {cfg.get('title') or src['Address']} superseded {len(retired)} earlier run(s)")
     return retired
+def superseded(store, mids) -> set:
+    """The runs among `mids` a newer run of their report retired (expire_previous_runs, settled by the report itself): off the rail, and
+    what search finds is the run that stands (the whole-app walk, 2026-12-02: a dashboard's old numbers in search, its new ones on the rail)."""
+    keys = [f'report:{m}' for m in mids]
+    if not keys: return set()
+    return {int(r['Key'][7:]) for r in store._rows(f"SELECT Key FROM funnel_state WHERE By='report' AND Status='done' AND Key IN ({','.join('?' * len(keys))})", keys)}
 
 
 def _deliver(store, src: dict, cfg: dict, title: str, subject: str, body: str, mid=None) -> str | None:
@@ -2875,15 +2844,20 @@ def deliver_report(store, src: dict, cfg: dict, subject: str, body: str) -> dict
                         f'outbound report waiting for you - approve on the task and it goes to {who}', [], 'report')
         store.audit('message', mid, 'outbound_drafted', 'report', 'agent', {'to': to, 'channel': d.get('channel')})
         return {'gate': 'review', 'message_id': mid, 'to': to}
-    from . import outbound
-    sent = outbound.send_out(store, d.get('channel') or 'email', to, subj, body)
-    if not isinstance(sent, dict) or not sent.get('channel'):
-        raise outbound.UncertainDelivery('the provider returned no delivery receipt for the report')
-    store.set_message_status(mid, 'sent')
+    sent = _sent_out(store, mid, d.get('channel') or 'email', to, subj, body, 'the report')
     store.add_route(mid, None, 'send', None,
                     f'sent automatically to {who} - this report is set to send without review', [], 'report')
     store.audit('message', mid, 'outbound_sent', 'report', 'agent', {'to': to, 'channel': sent.get('channel')})
     return {'gate': 'auto', 'message_id': mid, 'sent': sent}
+
+
+def _sent_out(store, mid: int, ch: str, to, subj: str, body: str, what: str) -> dict:
+    "Send the outbound line `mid` keeps as a draft; it reads sent only on the provider's receipt - a refused send leaves no 'sent' row."
+    from . import outbound
+    sent = outbound.send_out(store, ch, to, subj, body)
+    if not isinstance(sent, dict) or not sent.get('channel'): raise outbound.UncertainDelivery(f'the provider returned no delivery receipt for {what}')
+    store.set_message_status(mid, 'sent')
+    return sent
 
 
 def _own_data(src: dict) -> bool:

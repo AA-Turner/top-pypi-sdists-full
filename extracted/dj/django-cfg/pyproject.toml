@@ -1,3 +1,4 @@
+# Generated from the shipped package metadata for the flat public mirror.
 [build-system]
 # Pin below hatchling 1.32: 1.32.0 bumped the emitted Metadata-Version to 2.5,
 # which twine/packaging/PyPI reject ("'2.5' is not a valid metadata version"),
@@ -10,7 +11,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-cfg"
-version = "2.4.139"
+version = "2.4.145"
 description = "Build SaaS apps with Django using typed settings and reusable modules."
 readme = "README.md"
 keywords = [
@@ -66,7 +67,7 @@ dependencies = [
     "pydantic-settings>=2.11.0,<3.0.0",
     "pydantic-yaml>=1.6.0,<2.0",
     "PyYAML>=6.0,<7.0",
-    
+
     # CLI & Utils
     "click>=8.2.0,<9.0",
     "questionary>=2.1.0,<3.0",
@@ -81,7 +82,7 @@ dependencies = [
     "coolname>=2.2.0,<3.0",
     "tzlocal>=5.3.1,<6.0",
     "psutil>=7.0.0",
-    
+
     # django_notion: leads mirrored into Notion (API 2025-09-03, data sources)
     "notion-client>=3.1.0,<4.0",
 
@@ -92,7 +93,7 @@ dependencies = [
     # Database
     "psycopg[binary,pool]>=3.2.0,<4.0",
     "pgvector>=0.4.2,<1.0",
-    
+
     # Django Extensions
     "whitenoise>=6.8.0,<7.0",
     "django-cors-headers>=4.7.0,<5.0",
@@ -116,21 +117,21 @@ dependencies = [
     "drf-spectacular>=0.28.0,<1.0",
     "drf-spectacular-sidecar>=2025.8.0,<2026.0",
     "adrf>=0.1.11,<0.2.0",
-    
+
     # Redis & Cache
     "django-redis>=6.0.0,<8.0",
     "redis>=6.4.0,<7.0",
     "hiredis>=2.0.0,<4.0",
-    
+
     # Authentication & Security
     "pyotp>=2.9.0,<3.0",
     "qrcode>=8.2,<9.0",
     "cryptography>=46.0.7",  # EC/RSA backend for PyJWT (PyJWT EC/RSA backend); floor covers CVE-2026-39892/-34073
     "email-validator>=2.3.0,<3.0",  # RFC-compliant email syntax validation
-    
+
     # Notifications
     "pyTelegramBotAPI>=4.28.0,<5.0",
-    
+
     # HTTP & Parsing
     "requests>=2.33.0,<3.0",  # 2.33.0 fixes CVE-2026-25645
     "httpx>=0.28.1,<1.0",
@@ -139,7 +140,7 @@ dependencies = [
     "beautifulsoup4>=4.13.0,<5.0",
     "lxml>=6.1.0,<7.0",  # 6.1.0 fixes XXE CVE-2026-41066
     "mistune>=3.2.1,<4.0",  # 3.2.1 fixes link-title ReDoS CVE-2026-33079
-    
+
     # AI & ML
     # Floors track what pydantic-ai-slim[openai] (extras: ai, full) requires —
     # openai>=2.45 / tiktoken>=0.12. Keeping them lower here made the base deps
@@ -459,7 +460,7 @@ ignore_missing_imports = true
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
-include = ["src/django_cfg"]
+include = ["django_cfg"]
 exclude = ["@dev", "@debug", "@doc-internal", "tests", "src/django_cfg/stubs"]
 typeCheckingMode = "basic"
 reportMissingImports = "warning"
@@ -944,7 +945,7 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = ["src/django_cfg"]
+source = ["django_cfg"]
 omit = [
     "*/tests/*",
     "*/migrations/*",
@@ -972,7 +973,7 @@ directory = "htmlcov"
 
 
 [tool.hatch.build.targets.wheel]
-packages = [ "src/django_cfg",]
+packages = [ "django_cfg",]
 exclude = [
     # internal / non-shippable — mirror the sdist target (SECRETS-001: keep secrets/@dev out of the wheel)
     "@*",
@@ -1012,12 +1013,12 @@ exclude = [
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "src/django_cfg",
-    "README.md",
-    "LICENSE",
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
-    "MANIFEST.in",
+    "/django_cfg",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/CONTRIBUTING.md",
+    "/MANIFEST.in",
 ]
 exclude = [
     "@*",
@@ -1042,9 +1043,3 @@ exclude = [
     "**/static/frontend/*.version",
     "**/apps/tools/geo/data/*.json",
 ]
-
-[tool.hatch.build.targets.wheel.force-include]
-LICENSE = "django_cfg/LICENSE"
-"CONTRIBUTING.md" = "django_cfg/CONTRIBUTING.md"
-"CHANGELOG.md" = "django_cfg/CHANGELOG.md"
-"pyproject.toml" = "django_cfg/pyproject.toml"

@@ -1,21 +1,16 @@
-"""How the SDK obtains the control-plane credential, and renews it.
+"""How the SDK gets the control-plane credential, and renews it.
 
 A caller with a static token passes it to :func:`~dlthub_sdk.connect` and needs
-none of this. A caller whose credential rotates — the CLI, holding a refresh
-token, or a long-lived server — implements :class:`Credentials` instead, so the
-SDK keeps owning its HTTP clients.
+none of this. A caller whose credential rotates implements :class:`Credentials`,
+for example the CLI with a refresh token, or a long-lived server. Then the SDK
+keeps its own HTTP clients.
 
-Conformance is structural, as it is for ``Transport``: do **not** inherit these
-protocols. A protocol member's ``...`` body is a concrete method returning
-``None``, so a subclass that forgets :meth:`Credentials.refreshed` would inherit
-one that silently means "give up" instead of failing. Unrelated to a class, a
-missing method is an ``AttributeError`` on first use, and mypy catches it at the
-``connect(credentials=...)`` call site either way.
-
-A leaf module: it imports nothing else from the package, and nothing from
-``httpx`` crosses it.
+A class implements these protocols without inheriting from them. A subclass that
+does not define :meth:`Credentials.refreshed` inherits a method that gives up
+silently. mypy reports a missing method at the ``connect(credentials=...)`` call.
 """
 
+# A leaf module: it imports nothing else from the package, and nothing from httpx.
 from __future__ import annotations
 
 # Python internals
@@ -23,18 +18,18 @@ from typing import TYPE_CHECKING, Protocol
 
 
 class Credentials(Protocol):
-    """A control-plane credential the SDK reads before each request.
+    """A control-plane credential that the SDK reads before each request.
 
-    Implement this for a credential that changes over the client's life. The
-    SDK never stores what :meth:`token` returns, so a rotation takes effect on
-    the next request.
+    A caller implements this protocol for a credential that changes during the
+    life of the client. The SDK never stores what :meth:`token` returns, so a
+    rotation takes effect on the next request.
     """
 
     def token(self) -> str:
         """Return the credential to send now.
 
-        Called before every control-plane request, so an implementation that
-        renews proactively does it here.
+        The SDK calls this method before every control-plane request. An
+        implementation that renews early does it here.
 
         Returns:
             The bearer token.
@@ -42,10 +37,11 @@ class Credentials(Protocol):
         ...
 
     def refreshed(self) -> str | None:
-        """Renew the credential after the platform rejected it.
+        """Renew the credential after the runtime rejected it.
 
-        Called at most once per request, only for a 401. Returning ``None``
-        makes the rejection final and the caller sees ``NotAuthenticated``.
+        The SDK calls this method at most once per request, and only after a 401.
+        A ``None`` return makes the rejection final, and the caller gets
+        ``NotAuthenticated``.
 
         Returns:
             A token to retry with, or ``None`` to give up.
@@ -65,7 +61,7 @@ class AsyncCredentials(Protocol):
         ...
 
     async def refreshed(self) -> str | None:
-        """Renew the credential after the platform rejected it.
+        """Renew the credential after the runtime rejected it.
 
         Returns:
             A token to retry with, or ``None`` to give up.

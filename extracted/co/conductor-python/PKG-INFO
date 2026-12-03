@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: conductor-python
-Version: 2.0.0
+Version: 2.1.0
 Summary: Python SDK for working with https://github.com/conductor-oss/conductor
 License: Apache-2.0
 Author: Orkes
@@ -16,6 +16,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Provides-Extra: adk
@@ -43,12 +44,12 @@ Requires-Dist: langgraph (>=1.1.3) ; extra == "langgraph" or extra == "agents"
 Requires-Dist: openai (>=2.28.0) ; extra == "openai" or extra == "agents"
 Requires-Dist: openai-agents (>=0.12.2) ; extra == "openai-agents" or extra == "agents"
 Requires-Dist: prometheus-client (>=0.13.1)
-Requires-Dist: python-dateutil (>=2.8.2,<3.0.0)
+Requires-Dist: python-dateutil (>=2.8.2,<5)
 Requires-Dist: requests (>=2.33.0)
 Requires-Dist: shortuuid (>=1.0.11)
 Requires-Dist: six (>=1.10)
 Requires-Dist: typing-extensions (>=4.2.0)
-Requires-Dist: urllib3 (>=2.6.3)
+Requires-Dist: urllib3 (>=2.8.0)
 Description-Content-Type: text/markdown
 
 # Python SDK for Conductor
@@ -59,6 +60,7 @@ Description-Content-Type: text/markdown
 [![License](https://img.shields.io/pypi/l/conductor-python.svg)](LICENSE)
 
 The Python SDK for [Conductor](https://www.conductor-oss.org/) lets you build durable Conductor agents, workflows, and workers. Conductor coordinates retries, state, and observability while your Python code runs wherever you deploy it.
+
 
 **Get involved:** [⭐ Conductor OSS](https://github.com/conductor-oss/conductor) · [Choose a Conductor OSS contribution](https://github.com/conductor-oss/conductor/contribute) · [Contribution guide](https://github.com/conductor-oss/conductor/blob/main/CONTRIBUTING.md)
 

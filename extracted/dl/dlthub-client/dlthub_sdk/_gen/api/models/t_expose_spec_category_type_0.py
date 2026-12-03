@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TExposeSpecCategoryType0(str, Enum):
+class TExposeSpecCategoryType0(StrEnum):
     BACKGROUND_AGENT = "background_agent"
     DASHBOARD = "dashboard"
     MCP = "mcp"

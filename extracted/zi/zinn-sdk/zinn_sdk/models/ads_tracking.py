@@ -26,7 +26,7 @@ class AdsTracking:
         connection_id (UUID):
         org_id (UUID):
         platform (str):
-        settings (AdsTrackingSettings): One ad account's tracking-truth settings (docs/1006 §21).
+        settings (AdsTrackingSettings): One ad account's tracking-truth settings.
         latest (AdsTrackingCheck | None):
         history (list[AdsTrackingCheck]):
         hold (AdsTrackingHoldType0 | None): Why the autopilot is not judging this account today (za-116), or null.

@@ -92,6 +92,7 @@ from blockether.vis._types_generated import (
     AutomationsWebhookEndpoint,
     AutomationsWebhookResult,
     AutomationsWebhookTrigger,
+    BashLogPage,
     BlockActivityData,
     BlockOutputData,
     BlockPreviewData,
@@ -236,6 +237,7 @@ from blockether.vis._types_generated import (
     RouterFleet,
     RouterPatch,
     RouterSelection,
+    RuntimeList,
     SessionAgent,
     SessionAgentNameUpdatedData,
     SessionAlert,
@@ -315,7 +317,6 @@ from blockether.vis._types_generated import (
     SettingsProjectExtensions,
     SettingsTarget,
     SettingValue,
-    ShellLogPage,
     SpeechCommittedData,
     SpeechInvalidatedData,
     SpeechVoice,
@@ -411,6 +412,9 @@ from blockether.vis._types_generated import (
     WebBrandTheme,
     WebLaunch,
     WebLaunchGrant,
+)
+from blockether.vis._types_generated import (
+    RuntimeRuntimeDescriptor as RuntimeDescriptor,
 )
 from blockether.vis._wire import JSONInput
 
@@ -783,8 +787,9 @@ if TYPE_CHECKING:
         SubagentRecord,
         SubagentTask,
     )
+    from blockether.vis._entities.bash import BashStatus
     from blockether.vis._models import SessionModel
-    from blockether.vis._shell_result import ShellResult
+    from blockether.vis._shell_result import BashResult
     from blockether.vis._structured import OutputAttempt, OutputProblem
     from blockether.vis._types_generated import StreamEvent as Event
     from blockether.vis.activity import ActivityReceipt
@@ -806,7 +811,8 @@ def __getattr__(name: str) -> object:
 
         return getattr(_transport, name)
     modules = {
-        "ShellResult": "_shell_result",
+        "BashResult": "_shell_result",
+        "BashStatus": "_entities.bash",
         "ViewJournalEvent": "_backend._transport_types",
         "CouncilWatch": "_entities._council_tasks",
         "InputResult": "_backend._transport_types",
@@ -1115,6 +1121,8 @@ __all__ = [
     "SessionAtifStepsItem",
     "SessionBlock",
     "SessionContext",
+    "RuntimeDescriptor",
+    "RuntimeList",
     "SessionCreated",
     "SessionCreatedData",
     "SessionDeletedData",
@@ -1183,8 +1191,9 @@ __all__ = [
     "SettingsGroupsItem",
     "SettingsProjectExtensions",
     "SettingsTarget",
-    "ShellLogPage",
-    "ShellResult",
+    "BashLogPage",
+    "BashResult",
+    "BashStatus",
     "SpeechCommittedData",
     "SpeechInvalidatedData",
     "SpeechVoice",

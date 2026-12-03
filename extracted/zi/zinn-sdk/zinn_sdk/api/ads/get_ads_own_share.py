@@ -89,7 +89,7 @@ def sync_detailed(
     placement, ip, term, keyword, country, adcopy), the count and the strongest few, each with the
     account it was learned in, for the whole company of the org asked about (an org the caller may see).
     `shared_changes` counts the shared changes by status. The sharing runs daily on the `zinn-ads-own-
-    share` Temporal schedule (docs/1006 §OWNSHARE).
+    share` Temporal schedule.
 
     Args:
         org_id (UUID | Unset):
@@ -127,7 +127,7 @@ def sync(
     placement, ip, term, keyword, country, adcopy), the count and the strongest few, each with the
     account it was learned in, for the whole company of the org asked about (an org the caller may see).
     `shared_changes` counts the shared changes by status. The sharing runs daily on the `zinn-ads-own-
-    share` Temporal schedule (docs/1006 §OWNSHARE).
+    share` Temporal schedule.
 
     Args:
         org_id (UUID | Unset):
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     placement, ip, term, keyword, country, adcopy), the count and the strongest few, each with the
     account it was learned in, for the whole company of the org asked about (an org the caller may see).
     `shared_changes` counts the shared changes by status. The sharing runs daily on the `zinn-ads-own-
-    share` Temporal schedule (docs/1006 §OWNSHARE).
+    share` Temporal schedule.
 
     Args:
         org_id (UUID | Unset):
@@ -196,7 +196,7 @@ async def asyncio(
     placement, ip, term, keyword, country, adcopy), the count and the strongest few, each with the
     account it was learned in, for the whole company of the org asked about (an org the caller may see).
     `shared_changes` counts the shared changes by status. The sharing runs daily on the `zinn-ads-own-
-    share` Temporal schedule (docs/1006 §OWNSHARE).
+    share` Temporal schedule.
 
     Args:
         org_id (UUID | Unset):

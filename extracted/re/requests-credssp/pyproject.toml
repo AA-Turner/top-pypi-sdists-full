@@ -1,0 +1,99 @@
+[build-system]
+requires = [
+    "setuptools >= 77.0.3",  # license and license-files alignment
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "requests-credssp"
+version = "2.1.0"
+description = "HTTPS CredSSP authentication with the requests library."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Jordan Borean", email = "jborean93@gmail.com" }
+]
+keywords = ["authentication", "auth", "microsoft", "credssp", "winrm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15"
+]
+dependencies = [
+    "cryptography",
+    "pyspnego >= 0.5.0",
+    "requests >= 2.0.0",
+]
+
+[project.optional-dependencies]
+kerberos = [
+    "pyspnego[kerberos]; sys_platform != 'win32'",
+]
+
+[project.urls]
+homepage = "https://github.com/jborean93/requests-credssp"
+
+[dependency-groups]
+dev = [
+    "basedpyright >= 1.40.2",
+    "pytest",
+    "pytest-cov",
+    "pytest-mock",
+    "ruff >= 0.17.0",
+    "types-requests",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+requests_credssp = ["py.typed"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "B",  # flake8-bugbear, likely bugs
+    "C4",  # flake8-comprehensions
+    "E",  # pycodestyle errors
+    "F",  # pyflakes
+    "I",  # isort
+    "LOG",  # flake8-logging
+    "PERF",  # perflint
+    "PIE",  # flake8-pie
+    "PT",  # flake8-pytest-style
+    "RUF",  # ruff specific rules
+    "SIM",  # flake8-simplify
+    "UP",  # pyupgrade, the typing aliases basedpyright reports as deprecated
+    "W",  # pycodestyle warnings
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["requests_credssp"]
+
+[tool.basedpyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+extraPaths = ["src"]
+reportAny = false
+# typing.override is 3.12+, and the 3.11 floor would need typing_extensions for it.
+reportImplicitOverride = false
+reportPrivateUsage = false
+reportUnannotatedClassAttribute = false
+reportUnusedCallResult = false
+
+executionEnvironments = [
+    # pytest fixtures are parameters a test may not use, and monkeypatch.setattr takes an untyped lambda.
+    { root = "tests", extraPaths = ["src"], reportUntypedFunctionDecorator = false, reportUnusedParameter = false, reportUnknownLambdaType = false },
+]
+
+[tool.pytest.ini_options]
+testpaths = "tests"
+junit_family = "xunit2"

@@ -76,9 +76,9 @@ def sync_detailed(
 ) -> Response[Error | ReleaseSitePluginUpdateHoldResponse200]:
     """Release an update hold on your site so the held version can be applied again.
 
-     L06 s1014 (docs/1027 §4). Only this site's own holds (a hold on every site is our team's to
-    release). Requires `sites.panel_access`: releasing lets a version that broke this site be applied
-    again. Audit-logged as `site.plugin_guard.hold_released`.
+     Only this site's own holds (a hold on every site is our team's to release). Requires
+    `sites.panel_access`: releasing lets a version that broke this site be applied again. Audit-logged
+    as `site.plugin_guard.hold_released`.
 
     Args:
         site_id (UUID):
@@ -112,9 +112,9 @@ def sync(
 ) -> Error | ReleaseSitePluginUpdateHoldResponse200 | None:
     """Release an update hold on your site so the held version can be applied again.
 
-     L06 s1014 (docs/1027 §4). Only this site's own holds (a hold on every site is our team's to
-    release). Requires `sites.panel_access`: releasing lets a version that broke this site be applied
-    again. Audit-logged as `site.plugin_guard.hold_released`.
+     Only this site's own holds (a hold on every site is our team's to release). Requires
+    `sites.panel_access`: releasing lets a version that broke this site be applied again. Audit-logged
+    as `site.plugin_guard.hold_released`.
 
     Args:
         site_id (UUID):
@@ -143,9 +143,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ReleaseSitePluginUpdateHoldResponse200]:
     """Release an update hold on your site so the held version can be applied again.
 
-     L06 s1014 (docs/1027 §4). Only this site's own holds (a hold on every site is our team's to
-    release). Requires `sites.panel_access`: releasing lets a version that broke this site be applied
-    again. Audit-logged as `site.plugin_guard.hold_released`.
+     Only this site's own holds (a hold on every site is our team's to release). Requires
+    `sites.panel_access`: releasing lets a version that broke this site be applied again. Audit-logged
+    as `site.plugin_guard.hold_released`.
 
     Args:
         site_id (UUID):
@@ -177,9 +177,9 @@ async def asyncio(
 ) -> Error | ReleaseSitePluginUpdateHoldResponse200 | None:
     """Release an update hold on your site so the held version can be applied again.
 
-     L06 s1014 (docs/1027 §4). Only this site's own holds (a hold on every site is our team's to
-    release). Requires `sites.panel_access`: releasing lets a version that broke this site be applied
-    again. Audit-logged as `site.plugin_guard.hold_released`.
+     Only this site's own holds (a hold on every site is our team's to release). Requires
+    `sites.panel_access`: releasing lets a version that broke this site be applied again. Audit-logged
+    as `site.plugin_guard.hold_released`.
 
     Args:
         site_id (UUID):

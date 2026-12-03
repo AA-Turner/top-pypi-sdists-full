@@ -14,7 +14,7 @@ T = TypeVar("T", bound="DatabaseLineConfig")
 
 @_attrs_define
 class DatabaseLineConfig:
-    """The managed database a `managed_database` cart line buys (`docs/497` §8).
+    """The managed database a `managed_database` cart line buys.
 
     The values are **not trusted from here**: the engine re-resolves the whole purchase through the same validator
     fulfilment will use, so a size that is not on sale, a version we do not run, an engine/size mismatch, a name the

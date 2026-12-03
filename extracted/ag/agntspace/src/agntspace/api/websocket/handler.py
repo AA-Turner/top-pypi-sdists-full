@@ -513,6 +513,9 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                     "kind": "chat_stream_regenerate" if is_regenerate else "chat_stream",
                     "source_channel": "websocket",
                 }
+                _quick_reply = data.get("quick_reply") is True
+                if _quick_reply:
+                    _provenance["quick_reply"] = True
                 _module_context = normalize_module_context(data.get("module_context"))
                 if _module_context:
                     _provenance["module_context"] = _module_context
@@ -709,6 +712,7 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                     _sink: _SocketSink = _sink,
                     _turn_agent: str | None = _turn_agent,
                     _turn_agent_name: str = _turn_agent_name,
+                    _quick_reply: bool = _quick_reply,
                 ) -> None:
                     _buffer_started_at: float = 0.0
                     if _turn_agent:
@@ -728,6 +732,7 @@ async def ws_chat_handler(websocket: WebSocket, conversation_id: str) -> None:
                         store_message=_store_message,
                         branch_group_id=_branch_group_id,
                         agent_key=_turn_agent,
+                        quick_reply=_quick_reply,
                     ):
                         # P4.7 (2026-05-19) — correlation_id event. The agent
                         # emits this as the first chunk of every turn so the UI

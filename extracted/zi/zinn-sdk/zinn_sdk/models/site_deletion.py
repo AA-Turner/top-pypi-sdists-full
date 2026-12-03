@@ -32,7 +32,7 @@ class SiteDeletion:
                 statement about elapsed time, not a different row state. It appears once a teardown has been running longer than
                 the same threshold `ZinnSiteDeletionWedged` alerts on (6h), and it exists because `deleting` previously meant
                 *in progress* and *broken* at once and rendered the reassuring one: three sites sat at "Deleting" for up to
-                fourteen days while the customer who asked was told it was in progress (D18042). Example: scheduled.
+                fourteen days while the customer who asked was told it was in progress. Example: scheduled.
             deletable (bool): Whether a deletion could be requested right now. False on a site whose state does not allow
                 it, so the form is explained rather than offered and refused.
             scheduled_for (datetime.datetime | None): When the teardown fires, or null when nothing is scheduled. Example:

@@ -86,12 +86,12 @@ def sync_detailed(
     lifetime of their account, with no endpoint, no screen and no way to change it, while a fully built
     58-locale pipeline sat one field-read away.
 
-    `User.currency` had the same shape until 2026-08-04 (#460). The dashboard's currency switcher wrote
-    a cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on
-    their laptop saw USD on their phone, and USD again after clearing cookies.
-    `Organization.default_currency` is not that field: it is the tenant's **billing** currency — what a
-    converting trial is charged in — and it belongs to the org because an invoice is issued to an org,
-    while what a person browses in belongs to the person.
+    `User.currency` had the same shape until 2026-08-04. The dashboard's currency switcher wrote a
+    cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on their
+    laptop saw USD on their phone, and USD again after clearing cookies. `Organization.default_currency`
+    is not that field: it is the tenant's **billing** currency — what a converting trial is charged in —
+    and it belongs to the org because an invoice is issued to an org, while what a person browses in
+    belongs to the person.
 
     Requires only an authenticated user session: this is a person changing a fact about themselves, not
     an act on an organization, so it carries no permission key.
@@ -99,8 +99,8 @@ def sync_detailed(
     Both fields are optional and independent — send the one that changed. Setting either marks it
     **chosen**, which is not cosmetic in either case. For language, an explicit choice outranks the
     `locale` claim the identity provider puts on every token. For currency, it outranks the geo/locale
-    inference that runs on every request (docs/29 §3.1). Without that distinction the inference silently
-    re-decides the value on the next request and the bug looks like "it does not save".
+    inference that runs on every request. Without that distinction the inference silently re-decides the
+    value on the next request and the bug looks like "it does not save".
 
     `name` and `email` are deliberately NOT writable here. Both belong to Keycloak, and a second
     writable copy in the engine would drift from the identity the tokens are minted against.
@@ -142,12 +142,12 @@ def sync(
     lifetime of their account, with no endpoint, no screen and no way to change it, while a fully built
     58-locale pipeline sat one field-read away.
 
-    `User.currency` had the same shape until 2026-08-04 (#460). The dashboard's currency switcher wrote
-    a cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on
-    their laptop saw USD on their phone, and USD again after clearing cookies.
-    `Organization.default_currency` is not that field: it is the tenant's **billing** currency — what a
-    converting trial is charged in — and it belongs to the org because an invoice is issued to an org,
-    while what a person browses in belongs to the person.
+    `User.currency` had the same shape until 2026-08-04. The dashboard's currency switcher wrote a
+    cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on their
+    laptop saw USD on their phone, and USD again after clearing cookies. `Organization.default_currency`
+    is not that field: it is the tenant's **billing** currency — what a converting trial is charged in —
+    and it belongs to the org because an invoice is issued to an org, while what a person browses in
+    belongs to the person.
 
     Requires only an authenticated user session: this is a person changing a fact about themselves, not
     an act on an organization, so it carries no permission key.
@@ -155,8 +155,8 @@ def sync(
     Both fields are optional and independent — send the one that changed. Setting either marks it
     **chosen**, which is not cosmetic in either case. For language, an explicit choice outranks the
     `locale` claim the identity provider puts on every token. For currency, it outranks the geo/locale
-    inference that runs on every request (docs/29 §3.1). Without that distinction the inference silently
-    re-decides the value on the next request and the bug looks like "it does not save".
+    inference that runs on every request. Without that distinction the inference silently re-decides the
+    value on the next request and the bug looks like "it does not save".
 
     `name` and `email` are deliberately NOT writable here. Both belong to Keycloak, and a second
     writable copy in the engine would drift from the identity the tokens are minted against.
@@ -193,12 +193,12 @@ async def asyncio_detailed(
     lifetime of their account, with no endpoint, no screen and no way to change it, while a fully built
     58-locale pipeline sat one field-read away.
 
-    `User.currency` had the same shape until 2026-08-04 (#460). The dashboard's currency switcher wrote
-    a cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on
-    their laptop saw USD on their phone, and USD again after clearing cookies.
-    `Organization.default_currency` is not that field: it is the tenant's **billing** currency — what a
-    converting trial is charged in — and it belongs to the org because an invoice is issued to an org,
-    while what a person browses in belongs to the person.
+    `User.currency` had the same shape until 2026-08-04. The dashboard's currency switcher wrote a
+    cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on their
+    laptop saw USD on their phone, and USD again after clearing cookies. `Organization.default_currency`
+    is not that field: it is the tenant's **billing** currency — what a converting trial is charged in —
+    and it belongs to the org because an invoice is issued to an org, while what a person browses in
+    belongs to the person.
 
     Requires only an authenticated user session: this is a person changing a fact about themselves, not
     an act on an organization, so it carries no permission key.
@@ -206,8 +206,8 @@ async def asyncio_detailed(
     Both fields are optional and independent — send the one that changed. Setting either marks it
     **chosen**, which is not cosmetic in either case. For language, an explicit choice outranks the
     `locale` claim the identity provider puts on every token. For currency, it outranks the geo/locale
-    inference that runs on every request (docs/29 §3.1). Without that distinction the inference silently
-    re-decides the value on the next request and the bug looks like "it does not save".
+    inference that runs on every request. Without that distinction the inference silently re-decides the
+    value on the next request and the bug looks like "it does not save".
 
     `name` and `email` are deliberately NOT writable here. Both belong to Keycloak, and a second
     writable copy in the engine would drift from the identity the tokens are minted against.
@@ -247,12 +247,12 @@ async def asyncio(
     lifetime of their account, with no endpoint, no screen and no way to change it, while a fully built
     58-locale pipeline sat one field-read away.
 
-    `User.currency` had the same shape until 2026-08-04 (#460). The dashboard's currency switcher wrote
-    a cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on
-    their laptop saw USD on their phone, and USD again after clearing cookies.
-    `Organization.default_currency` is not that field: it is the tenant's **billing** currency — what a
-    converting trial is charged in — and it belongs to the org because an invoice is issued to an org,
-    while what a person browses in belongs to the person.
+    `User.currency` had the same shape until 2026-08-04. The dashboard's currency switcher wrote a
+    cookie plus `localStorage` and made **no server call at all**, so a customer who chose GBP on their
+    laptop saw USD on their phone, and USD again after clearing cookies. `Organization.default_currency`
+    is not that field: it is the tenant's **billing** currency — what a converting trial is charged in —
+    and it belongs to the org because an invoice is issued to an org, while what a person browses in
+    belongs to the person.
 
     Requires only an authenticated user session: this is a person changing a fact about themselves, not
     an act on an organization, so it carries no permission key.
@@ -260,8 +260,8 @@ async def asyncio(
     Both fields are optional and independent — send the one that changed. Setting either marks it
     **chosen**, which is not cosmetic in either case. For language, an explicit choice outranks the
     `locale` claim the identity provider puts on every token. For currency, it outranks the geo/locale
-    inference that runs on every request (docs/29 §3.1). Without that distinction the inference silently
-    re-decides the value on the next request and the bug looks like "it does not save".
+    inference that runs on every request. Without that distinction the inference silently re-decides the
+    value on the next request and the bug looks like "it does not save".
 
     `name` and `email` are deliberately NOT writable here. Both belong to Keycloak, and a second
     writable copy in the engine would drift from the identity the tokens are minted against.

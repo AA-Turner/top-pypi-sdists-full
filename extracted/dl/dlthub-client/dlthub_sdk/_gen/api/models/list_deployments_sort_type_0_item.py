@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListDeploymentsSortType0Item(str, Enum):
+class ListDeploymentsSortType0Item(StrEnum):
     CREATED_AT = "created_at"
     VERSION = "version"
 

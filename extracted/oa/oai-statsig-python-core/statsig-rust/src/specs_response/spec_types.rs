@@ -453,6 +453,32 @@ pub struct SpecsResponseNoUpdates {
 }
 
 impl Condition {
+    pub(crate) fn contradicts_membership(&self, other: &Self) -> bool {
+        use ConditionType::{FailGate, PassGate};
+        if matches!(
+            (self.compiled_condition_type, other.compiled_condition_type),
+            (PassGate, FailGate) | (FailGate, PassGate)
+        ) {
+            return self.target_value.is_some() && self.target_value == other.target_value;
+        }
+        self.unit_id_list_check()
+            .is_some_and(|(key, required)| other.unit_id_list_check() == Some((key, !required)))
+    }
+
+    /// The (list name, ID type) being checked, and whether membership is required.
+    pub(crate) fn unit_id_list_check(&self) -> Option<((&str, &str), bool)> {
+        if self.compiled_condition_type != ConditionType::UnitId {
+            return None;
+        }
+        let required = match self.compiled_operator {
+            ConditionOperator::InSegmentList => true,
+            ConditionOperator::NotInSegmentList => false,
+            _ => return None,
+        };
+        let list = self.target_value.as_ref()?.as_value_ref().string_value()?;
+        Some(((list, self.id_type.value.as_str()), required))
+    }
+
     pub(crate) fn has_same_targeting(&self, other: &Self) -> bool {
         self.condition_type == other.condition_type
             && self.id_type == other.id_type

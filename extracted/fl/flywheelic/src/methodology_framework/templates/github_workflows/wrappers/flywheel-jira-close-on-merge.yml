@@ -28,14 +28,14 @@ jobs:
     needs: version-guard
     permissions:
       contents: read
-    uses: invoice-cloud/Flywheel/.github/workflows/jira-close-on-merge.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/jira-close-on-merge.yml@v1.3.4
     with:
       project_key: ${{ inputs.project_key }}
       stories_dir: ${{ inputs.stories_dir }}
       jira_base_url: ${{ inputs.jira_base_url }}
       jira_cloud_id: ${{ vars.JIRA_CLOUD_ID }}
       install_from_local: false
-      flywheel_version: "1.3.3"
+      flywheel_version: "1.3.4"
     secrets:
       JIRA_OAUTH_CLIENT_ID: ${{ secrets.JIRA_OAUTH_CLIENT_ID }}
       JIRA_OAUTH_CLIENT_SECRET: ${{ secrets.JIRA_OAUTH_CLIENT_SECRET }}

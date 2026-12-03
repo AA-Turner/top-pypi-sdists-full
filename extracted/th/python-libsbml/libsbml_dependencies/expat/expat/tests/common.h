@@ -10,7 +10,7 @@
    Copyright (c) 2003      Greg Stein <gstein@users.sourceforge.net>
    Copyright (c) 2005-2007 Steven Solie <steven@solie.ca>
    Copyright (c) 2005-2012 Karl Waclawek <karl@waclawek.net>
-   Copyright (c) 2016-2025 Sebastian Pipping <sebastian@pipping.org>
+   Copyright (c) 2016-2026 Sebastian Pipping <sebastian@pipping.org>
    Copyright (c) 2017-2022 Rhodri James <rhodri@wildebeest.org.uk>
    Copyright (c) 2017      Joe Orton <jorton@redhat.com>
    Copyright (c) 2017      José Gutiérrez de la Concha <jose@zeroc.com>
@@ -59,9 +59,6 @@
 #ifdef XML_UNICODE_WCHAR_T
 #  define XML_FMT_STR "ls"
 #  include <wchar.h>
-#  define xcstrlen(s) wcslen(s)
-#  define xcstrcmp(s, t) wcscmp((s), (t))
-#  define xcstrncmp(s, t, n) wcsncmp((s), (t), (n))
 #  define XCS(s) _XCS(s)
 #  define _XCS(s) L##s
 #else
@@ -69,9 +66,6 @@
 #    error "No support for UTF-16 character without wchar_t in tests"
 #  else
 #    define XML_FMT_STR "s"
-#    define xcstrlen(s) strlen(s)
-#    define xcstrcmp(s, t) strcmp((s), (t))
-#    define xcstrncmp(s, t, n) strncmp((s), (t), (n))
 #    define XCS(s) s
 #  endif /* XML_UNICODE */
 #endif   /* XML_UNICODE_WCHAR_T */
@@ -96,8 +90,19 @@ extern void _xml_failure(XML_Parser parser, const char *file, int line);
 
 #define xml_failure(parser) _xml_failure((parser), __FILE__, __LINE__)
 
-extern enum XML_Status _XML_Parse_SINGLE_BYTES(XML_Parser parser, const char *s,
-                                               int len, int isFinal);
+extern enum XML_Status XML_Parse_SINGLE_BYTES(XML_Parser parser, const char *s,
+                                              int len, int isFinal);
+
+extern enum XML_Status XML_Parse64_SINGLE_BYTES(XML_Parser parser,
+                                                const char *s, size_t len,
+                                                XML_Bool isFinal);
+
+enum XML_Status XMLCALL XML_ParseBuffer_SINGLE_BYTES(XML_Parser parser, int len,
+                                                     int isFinal);
+
+enum XML_Status XMLCALL XML_ParseBuffer64_SINGLE_BYTES(XML_Parser parser,
+                                                       size_t len,
+                                                       XML_Bool isFinal);
 
 extern void _expect_failure(const char *text, enum XML_Error errorCode,
                             const char *errorMessage, const char *file,
@@ -145,5 +150,7 @@ extern void *duff_allocator(size_t size);
 extern void *duff_reallocator(void *ptr, size_t size);
 
 extern char *portable_strndup(const char *s, size_t n);
+
+extern XML_Char *xcsdup_str(const char *s);
 
 #endif /* XML_COMMON_H */

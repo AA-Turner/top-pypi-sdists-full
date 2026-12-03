@@ -38,9 +38,9 @@ class TldRequirements:
         source_updated (str): When that documentation was last updated.
         owner_local (list[str] | Unset): Countries the registry demands the OWNER have an address in (ISO 3166-1
             alpha-2), enforced on a register and on a transfer that replaces the holder; empty when there is no such demand.
-        local_presence_addon (None | TldLocalPresenceAddon | Unset): LOCALPRES1114 (docs/1343). The paid local-presence
-            (trustee) add-on, when the registrar sells one for this extension and a priced row exists: buy it as a cart line
-            of kind `local_presence_addon` beside the domain (same term) when checkout refuses the owner with
+        local_presence_addon (None | TldLocalPresenceAddon | Unset): The paid local-presence (trustee) add-on, when the
+            registrar sells one for this extension and a priced row exists: buy it as a cart line of kind
+            `local_presence_addon` beside the domain (same term) when checkout refuses the owner with
             `country_not_eligible`. Priced per year; never discounted by a promo code. Null when no trustee is sold.
     """
 

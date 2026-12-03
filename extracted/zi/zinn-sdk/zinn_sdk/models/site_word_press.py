@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 
 from ..models.site_word_press_unavailable_reason import SiteWordPressUnavailableReason
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_word_press_capabilities import SiteWordPressCapabilities
@@ -45,13 +47,13 @@ class SiteWordPress:
             reworded vendor message degrades to "we could not read this" rather than silently resuming the claim that the
             site does not exist). Always `""` on vendors that answer the question directly rather than by probing.
 
-            ⛔ `not-routed` is **not one of the three above and must not be rendered like them** (D14127). The other three
-            all mean *something is wrong with this site*; this one means *this hosting package does not carry the WordPress
-            family at all* — the vendor answers 404 for `wordpressVersion`, `wordpressIsInstalled` and `wordpressPlugins`
-            alike, which is a fact about the package, not a fault on the site. Folded into `unreadable` it was rendered as
-            **"WordPress is installed but is not responding … contact support"**, so a customer whose site was serving
-            perfectly well was told it was broken, and two lanes went looking for an outage that did not exist. Render it as
-            a neutral notice, exactly as a `404` on this resource is rendered. Example: database.
+            ⛔ `not-routed` is **not one of the three above and must not be rendered like them**. The other three all mean
+            *something is wrong with this site*; this one means *this hosting package does not carry the WordPress family at
+            all* — the vendor answers 404 for `wordpressVersion`, `wordpressIsInstalled` and `wordpressPlugins` alike, which
+            is a fact about the package, not a fault on the site. Folded into `unreadable` it was rendered as **"WordPress
+            is installed but is not responding … contact support"**, so a customer whose site was serving perfectly well was
+            told it was broken, and two lanes went looking for an outage that did not exist. Render it as a neutral notice,
+            exactly as a `404` on this resource is rendered. Example: database.
         capabilities (SiteWordPressCapabilities): Which of the eleven WordPress operations this package type permits,
             keyed by our **stable machine identifiers** — never a vendor string and never display text, so they are usable
             as i18n key suffixes (§2.7). One read gates eleven buttons, so a customer never learns their plan's shape by
@@ -60,6 +62,10 @@ class SiteWordPress:
             {'wp_plugins': True, 'wp_themes': True, 'wp_users': True, 'wp_admin_users': True, 'wp_search_replace': True,
             'wp_site_settings': True, 'wp_staging': True, 'wp_updates': True, 'wp_checksum': True, 'wp_database': True,
             'platform_reinstall': False}.
+        restore_point (None | Unset | UUID): P3-066: on the response to a manual update only, the id of the backup taken
+            just before it (one point covers a burst of updates made within 15 minutes, so "update all" restores to the site
+            before the first). `POST /v1/sites/{siteId}/backups/restore` with this id is "Undo this update". `null` where
+            the platform cannot take one. Never set on a plain read.
     """
 
     installed: bool
@@ -72,6 +78,7 @@ class SiteWordPress:
     wizard_required: bool
     unavailable_reason: SiteWordPressUnavailableReason
     capabilities: SiteWordPressCapabilities
+    restore_point: None | Unset | UUID = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         installed = self.installed
@@ -95,6 +102,14 @@ class SiteWordPress:
 
         capabilities = self.capabilities.to_dict()
 
+        restore_point: None | str | Unset
+        if isinstance(self.restore_point, Unset):
+            restore_point = UNSET
+        elif isinstance(self.restore_point, UUID):
+            restore_point = str(self.restore_point)
+        else:
+            restore_point = self.restore_point
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -111,6 +126,8 @@ class SiteWordPress:
                 "capabilities": capabilities,
             }
         )
+        if restore_point is not UNSET:
+            field_dict["restore_point"] = restore_point
 
         return field_dict
 
@@ -144,6 +161,23 @@ class SiteWordPress:
 
         capabilities = SiteWordPressCapabilities.from_dict(d.pop("capabilities"))
 
+        def _parse_restore_point(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                restore_point_type_0 = UUID(data)
+
+                return restore_point_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        restore_point = _parse_restore_point(d.pop("restore_point", UNSET))
+
         site_word_press = cls(
             installed=installed,
             version=version,
@@ -155,6 +189,7 @@ class SiteWordPress:
             wizard_required=wizard_required,
             unavailable_reason=unavailable_reason,
             capabilities=capabilities,
+            restore_point=restore_point,
         )
 
         return site_word_press

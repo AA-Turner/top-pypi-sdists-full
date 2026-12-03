@@ -16,8 +16,7 @@ T = TypeVar("T", bound="PrincipalAccountRestrictionsItem")
 class PrincipalAccountRestrictionsItem:
     """
     Attributes:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         reason (PrincipalAccountRestrictionsItemReason): `past_due` — a subscription the dunning ladder suspended for
             non-payment; `suspended` — the organisation itself is suspended.
     """

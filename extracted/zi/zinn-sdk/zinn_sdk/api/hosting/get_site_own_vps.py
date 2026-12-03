@@ -74,20 +74,21 @@ def sync_detailed(
 ) -> Response[Error | SiteOwnVps]:
     """Read whether a website can move onto the customer's own server, and its move.
 
-     Move a website onto a server that is the customer's alone while we keep managing it (s1014 VPS-r10,
-    docs/88 §11). `offered` is false while the `site_own_vps` launch switch is off for the organization
-    — then nothing else is filled in and the site panel shows no card. `refusal` is why this site cannot
-    move right now (not live, not Managed WordPress, already on its own server, already moving, a
-    payment to settle), or empty. `sizes` are our own-cloud server sizes in stock now that the move
-    accepts (at least 2 cores and 4 GB, x86 only), each with its monthly price per location — the server
-    plan is the whole price: the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL,
-    backups, logs) and needs no licence. `enrol_open` says whether a paid basket would be enrolled today
-    (the `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any
-    charge. `move` is the latest move onto (or back from) the customer's server, with `can_roll_back`
-    true inside the seven-day hold. Requires `sites.view`.
+     Move a website onto a server that is the customer's alone while we keep managing it. `offered` is
+    false while the `site_own_vps` launch switch OR the `site_own_vps_enrol` switch is off for the
+    organization (P1-081: the card shows only when the purchase can complete) — then nothing else is
+    filled in and the site panel shows no card. `refusal` is why this site cannot move right now (not
+    live, not Managed WordPress, already on its own server, already moving, a payment to settle), or
+    empty. `sizes` are our own-cloud server sizes in stock now that the move accepts (at least 2 cores
+    and 4 GB, x86 only), each with its monthly price per location — the server plan is the whole price:
+    the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL, backups, logs) and needs
+    no licence. `enrol_open` says whether a paid basket would be enrolled today (the
+    `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any charge.
+    `move` is the latest move onto (or back from) the customer's server, with `can_roll_back` true
+    inside the seven-day hold. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -116,20 +117,21 @@ def sync(
 ) -> Error | SiteOwnVps | None:
     """Read whether a website can move onto the customer's own server, and its move.
 
-     Move a website onto a server that is the customer's alone while we keep managing it (s1014 VPS-r10,
-    docs/88 §11). `offered` is false while the `site_own_vps` launch switch is off for the organization
-    — then nothing else is filled in and the site panel shows no card. `refusal` is why this site cannot
-    move right now (not live, not Managed WordPress, already on its own server, already moving, a
-    payment to settle), or empty. `sizes` are our own-cloud server sizes in stock now that the move
-    accepts (at least 2 cores and 4 GB, x86 only), each with its monthly price per location — the server
-    plan is the whole price: the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL,
-    backups, logs) and needs no licence. `enrol_open` says whether a paid basket would be enrolled today
-    (the `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any
-    charge. `move` is the latest move onto (or back from) the customer's server, with `can_roll_back`
-    true inside the seven-day hold. Requires `sites.view`.
+     Move a website onto a server that is the customer's alone while we keep managing it. `offered` is
+    false while the `site_own_vps` launch switch OR the `site_own_vps_enrol` switch is off for the
+    organization (P1-081: the card shows only when the purchase can complete) — then nothing else is
+    filled in and the site panel shows no card. `refusal` is why this site cannot move right now (not
+    live, not Managed WordPress, already on its own server, already moving, a payment to settle), or
+    empty. `sizes` are our own-cloud server sizes in stock now that the move accepts (at least 2 cores
+    and 4 GB, x86 only), each with its monthly price per location — the server plan is the whole price:
+    the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL, backups, logs) and needs
+    no licence. `enrol_open` says whether a paid basket would be enrolled today (the
+    `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any charge.
+    `move` is the latest move onto (or back from) the customer's server, with `can_roll_back` true
+    inside the seven-day hold. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -153,20 +155,21 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteOwnVps]:
     """Read whether a website can move onto the customer's own server, and its move.
 
-     Move a website onto a server that is the customer's alone while we keep managing it (s1014 VPS-r10,
-    docs/88 §11). `offered` is false while the `site_own_vps` launch switch is off for the organization
-    — then nothing else is filled in and the site panel shows no card. `refusal` is why this site cannot
-    move right now (not live, not Managed WordPress, already on its own server, already moving, a
-    payment to settle), or empty. `sizes` are our own-cloud server sizes in stock now that the move
-    accepts (at least 2 cores and 4 GB, x86 only), each with its monthly price per location — the server
-    plan is the whole price: the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL,
-    backups, logs) and needs no licence. `enrol_open` says whether a paid basket would be enrolled today
-    (the `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any
-    charge. `move` is the latest move onto (or back from) the customer's server, with `can_roll_back`
-    true inside the seven-day hold. Requires `sites.view`.
+     Move a website onto a server that is the customer's alone while we keep managing it. `offered` is
+    false while the `site_own_vps` launch switch OR the `site_own_vps_enrol` switch is off for the
+    organization (P1-081: the card shows only when the purchase can complete) — then nothing else is
+    filled in and the site panel shows no card. `refusal` is why this site cannot move right now (not
+    live, not Managed WordPress, already on its own server, already moving, a payment to settle), or
+    empty. `sizes` are our own-cloud server sizes in stock now that the move accepts (at least 2 cores
+    and 4 GB, x86 only), each with its monthly price per location — the server plan is the whole price:
+    the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL, backups, logs) and needs
+    no licence. `enrol_open` says whether a paid basket would be enrolled today (the
+    `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any charge.
+    `move` is the latest move onto (or back from) the customer's server, with `can_roll_back` true
+    inside the seven-day hold. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -193,20 +196,21 @@ async def asyncio(
 ) -> Error | SiteOwnVps | None:
     """Read whether a website can move onto the customer's own server, and its move.
 
-     Move a website onto a server that is the customer's alone while we keep managing it (s1014 VPS-r10,
-    docs/88 §11). `offered` is false while the `site_own_vps` launch switch is off for the organization
-    — then nothing else is filled in and the site panel shows no card. `refusal` is why this site cannot
-    move right now (not live, not Managed WordPress, already on its own server, already moving, a
-    payment to settle), or empty. `sizes` are our own-cloud server sizes in stock now that the move
-    accepts (at least 2 cores and 4 GB, x86 only), each with its monthly price per location — the server
-    plan is the whole price: the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL,
-    backups, logs) and needs no licence. `enrol_open` says whether a paid basket would be enrolled today
-    (the `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any
-    charge. `move` is the latest move onto (or back from) the customer's server, with `can_roll_back`
-    true inside the seven-day hold. Requires `sites.view`.
+     Move a website onto a server that is the customer's alone while we keep managing it. `offered` is
+    false while the `site_own_vps` launch switch OR the `site_own_vps_enrol` switch is off for the
+    organization (P1-081: the card shows only when the purchase can complete) — then nothing else is
+    filled in and the site panel shows no card. `refusal` is why this site cannot move right now (not
+    live, not Managed WordPress, already on its own server, already moving, a payment to settle), or
+    empty. `sizes` are our own-cloud server sizes in stock now that the move accepts (at least 2 cores
+    and 4 GB, x86 only), each with its monthly price per location — the server plan is the whole price:
+    the site runs on our standard managed stack (OpenLiteSpeed, multi-PHP, SSL, backups, logs) and needs
+    no licence. `enrol_open` says whether a paid basket would be enrolled today (the
+    `site_own_vps_enrol` switch) — while it is false, checkout refuses the basket before any charge.
+    `move` is the latest move onto (or back from) the customer's server, with `can_roll_back` true
+    inside the seven-day hold. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

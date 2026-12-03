@@ -4,7 +4,6 @@ from datetime import timedelta
 
 import jwt
 import requests
-from oauth2client.client import Credentials
 
 from . import context, credentials, response, tokens
 
@@ -27,7 +26,7 @@ def is_token_expired(token, expiry_threshold_min=2):
     return (expiry - datetime.utcnow()) < timedelta(minutes=expiry_threshold_min)
 
 
-class TokenStore(Credentials):
+class TokenStore:
     def __init__(self, data=None):
         self.valid = True
         if data:
@@ -51,11 +50,10 @@ class TokenStore(Credentials):
         self.root_token = root_token
 
     @classmethod
-    def from_json(self, json_data):
-        data = json.loads(json_data)
-        return self(data)
+    def from_json(cls, json_data):
+        return cls(data=json.loads(json_data))
 
-    def _to_json(self, strip, to_serialize=None):
+    def to_json(self):
         return json.dumps(self.data)
 
     def add(self, org_id, token):
@@ -171,8 +169,11 @@ def _need_new_token(ctx, token):
     try:
         current_scopes = _get_agilicus_scopes(token.scopes())
     except Exception as exc:
+        # Introspection failed, typically because the API is unreachable. The
+        # call that follows will report the real error; forcing an interactive
+        # re-login here would just add a browser round-trip to a broken command.
         print(f"failed to retreive scopes {exc}")
-        return True
+        return False
 
     new_scopes = _get_agilicus_scopes(context.get_scopes(ctx))
     diff = new_scopes.symmetric_difference(current_scopes)

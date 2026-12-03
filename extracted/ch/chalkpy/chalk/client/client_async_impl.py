@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional, TypeVar, Union
 from uuid import UUID
 
 from chalk.client import AsyncChalkClient
-from chalk.client.client_impl import ChalkAPIClientImpl, OnlineQueryResponseImpl
+from chalk.client.client_impl import PROMPT_EVALUATION_DEPRECATION, ChalkAPIClientImpl, OnlineQueryResponseImpl
 from chalk.client.dataset import Dataset, DatasetImpl
 from chalk.client.models import (
     BulkOnlineQueryResponse,
@@ -181,6 +181,7 @@ class AsyncChalkClientImpl(AsyncChalkClient):
         *args: Any,
         **kwargs: Any,
     ) -> Dataset:
+        warnings.warn(PROMPT_EVALUATION_DEPRECATION, DeprecationWarning, stacklevel=2)
         return await self._current_loop().run_in_executor(
             self._executor,
             partial(self._client.prompt_evaluation, *args, **kwargs),

@@ -81,27 +81,27 @@ def sync_detailed(
 ) -> Response[EntitlementUsage | Error]:
     """What this organization's plan grants, and how much of it is used.
 
-     The customer-facing half of entitlement enforcement (#2726). Returns every **counted allowance** the
-    engine refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates
-    on, marked included or not.
+     The customer-facing half of entitlement enforcement. Returns every **counted allowance** the engine
+    refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates on,
+    marked included or not.
 
     A cap the engine refuses on and the customer cannot see is a cap nobody can plan around: the first
     they learn of it is the moment it stops them. So the numbers here are the same numbers the refusal
     quotes.
 
-    `limit` distinguishes three states (docs/144 §1) and they are **not** interchangeable: `-1` means
-    the plan sold "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan
-    states no cap at all**, which is neither a promise nor a limit and is the normal case — only 8 of
-    134 live plans state `team_seats`. `enforced` is the single field a client should branch on to
-    decide whether to draw a usage bar.
+    `limit` distinguishes three states and they are **not** interchangeable: `-1` means the plan sold
+    "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan states no cap
+    at all**, which is neither a promise nor a limit and is the normal case — only 8 of 134 live plans
+    state `team_seats`. `enforced` is the single field a client should branch on to decide whether to
+    draw a usage bar.
 
     Resolution walks the organization tree: a reseller's client org holds no subscription of its own, so
     the answer comes from the nearest ancestor that grants one, and `entitling_org_id` names it.
     Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -129,27 +129,27 @@ def sync(
 ) -> EntitlementUsage | Error | None:
     """What this organization's plan grants, and how much of it is used.
 
-     The customer-facing half of entitlement enforcement (#2726). Returns every **counted allowance** the
-    engine refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates
-    on, marked included or not.
+     The customer-facing half of entitlement enforcement. Returns every **counted allowance** the engine
+    refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates on,
+    marked included or not.
 
     A cap the engine refuses on and the customer cannot see is a cap nobody can plan around: the first
     they learn of it is the moment it stops them. So the numbers here are the same numbers the refusal
     quotes.
 
-    `limit` distinguishes three states (docs/144 §1) and they are **not** interchangeable: `-1` means
-    the plan sold "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan
-    states no cap at all**, which is neither a promise nor a limit and is the normal case — only 8 of
-    134 live plans state `team_seats`. `enforced` is the single field a client should branch on to
-    decide whether to draw a usage bar.
+    `limit` distinguishes three states and they are **not** interchangeable: `-1` means the plan sold
+    "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan states no cap
+    at all**, which is neither a promise nor a limit and is the normal case — only 8 of 134 live plans
+    state `team_seats`. `enforced` is the single field a client should branch on to decide whether to
+    draw a usage bar.
 
     Resolution walks the organization tree: a reseller's client org holds no subscription of its own, so
     the answer comes from the nearest ancestor that grants one, and `entitling_org_id` names it.
     Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -172,27 +172,27 @@ async def asyncio_detailed(
 ) -> Response[EntitlementUsage | Error]:
     """What this organization's plan grants, and how much of it is used.
 
-     The customer-facing half of entitlement enforcement (#2726). Returns every **counted allowance** the
-    engine refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates
-    on, marked included or not.
+     The customer-facing half of entitlement enforcement. Returns every **counted allowance** the engine
+    refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates on,
+    marked included or not.
 
     A cap the engine refuses on and the customer cannot see is a cap nobody can plan around: the first
     they learn of it is the moment it stops them. So the numbers here are the same numbers the refusal
     quotes.
 
-    `limit` distinguishes three states (docs/144 §1) and they are **not** interchangeable: `-1` means
-    the plan sold "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan
-    states no cap at all**, which is neither a promise nor a limit and is the normal case — only 8 of
-    134 live plans state `team_seats`. `enforced` is the single field a client should branch on to
-    decide whether to draw a usage bar.
+    `limit` distinguishes three states and they are **not** interchangeable: `-1` means the plan sold
+    "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan states no cap
+    at all**, which is neither a promise nor a limit and is the normal case — only 8 of 134 live plans
+    state `team_seats`. `enforced` is the single field a client should branch on to decide whether to
+    draw a usage bar.
 
     Resolution walks the organization tree: a reseller's client org holds no subscription of its own, so
     the answer comes from the nearest ancestor that grants one, and `entitling_org_id` names it.
     Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -218,27 +218,27 @@ async def asyncio(
 ) -> EntitlementUsage | Error | None:
     """What this organization's plan grants, and how much of it is used.
 
-     The customer-facing half of entitlement enforcement (#2726). Returns every **counted allowance** the
-    engine refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates
-    on, marked included or not.
+     The customer-facing half of entitlement enforcement. Returns every **counted allowance** the engine
+    refuses on — with `used`, `limit` and `remaining` — and every **boolean feature** it gates on,
+    marked included or not.
 
     A cap the engine refuses on and the customer cannot see is a cap nobody can plan around: the first
     they learn of it is the moment it stops them. So the numbers here are the same numbers the refusal
     quotes.
 
-    `limit` distinguishes three states (docs/144 §1) and they are **not** interchangeable: `-1` means
-    the plan sold "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan
-    states no cap at all**, which is neither a promise nor a limit and is the normal case — only 8 of
-    134 live plans state `team_seats`. `enforced` is the single field a client should branch on to
-    decide whether to draw a usage bar.
+    `limit` distinguishes three states and they are **not** interchangeable: `-1` means the plan sold
+    "unlimited" and says so; a non-negative integer is a real cap; **`null` means the plan states no cap
+    at all**, which is neither a promise nor a limit and is the normal case — only 8 of 134 live plans
+    state `team_seats`. `enforced` is the single field a client should branch on to decide whether to
+    draw a usage bar.
 
     Resolution walks the organization tree: a reseller's client org holds no subscription of its own, so
     the answer comes from the nearest ancestor that grants one, and `entitling_org_id` names it.
     Requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -104,14 +104,13 @@ def sync_detailed(
      Brings a site you suspended back into service. Refused with a `409` for a site this surface did not
     suspend — releasing a malware or abuse hold from a billing panel would hand out hosting the abuse
     desk had deliberately taken offline. Requires `reseller.provision`. Answers `202` at once; the
-    release is applied on the server by a durable workflow (D50801) and `serving_change` shows it until
-    then.
+    release is applied on the server by a durable workflow and `serving_change` shows it until then.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -144,14 +143,13 @@ def sync(
      Brings a site you suspended back into service. Refused with a `409` for a site this surface did not
     suspend — releasing a malware or abuse hold from a billing panel would hand out hosting the abuse
     desk had deliberately taken offline. Requires `reseller.provision`. Answers `202` at once; the
-    release is applied on the server by a durable workflow (D50801) and `serving_change` shows it until
-    then.
+    release is applied on the server by a durable workflow and `serving_change` shows it until then.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,14 +177,13 @@ async def asyncio_detailed(
      Brings a site you suspended back into service. Refused with a `409` for a site this surface did not
     suspend — releasing a malware or abuse hold from a billing panel would hand out hosting the abuse
     desk had deliberately taken offline. Requires `reseller.provision`. Answers `202` at once; the
-    release is applied on the server by a durable workflow (D50801) and `serving_change` shows it until
-    then.
+    release is applied on the server by a durable workflow and `serving_change` shows it until then.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,14 +214,13 @@ async def asyncio(
      Brings a site you suspended back into service. Refused with a `409` for a site this surface did not
     suspend — releasing a malware or abuse hold from a billing panel would hand out hosting the abuse
     desk had deliberately taken offline. Requires `reseller.provision`. Answers `202` at once; the
-    release is applied on the server by a durable workflow (D50801) and `serving_change` shows it until
-    then.
+    release is applied on the server by a durable workflow and `serving_change` shows it until then.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

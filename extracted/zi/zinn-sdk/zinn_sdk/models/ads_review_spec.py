@@ -17,7 +17,7 @@ T = TypeVar("T", bound="AdsReviewSpec")
 
 @_attrs_define
 class AdsReviewSpec:
-    """A scheduled review to create (AUTOREVIEW1, docs/1006 §54). `due_on` or `days`.
+    """A scheduled review to create. `due_on` or `days`.
 
     Attributes:
         title (str):

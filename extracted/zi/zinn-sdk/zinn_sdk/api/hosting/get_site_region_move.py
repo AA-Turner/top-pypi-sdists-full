@@ -83,10 +83,10 @@ def sync_detailed(
     lists none (that line has no region choice) and a site whose pool runs in one city lists none
     (Magento). `offered` is false until region moves are sold to this account (they are sold only once
     proven reliable). `blocked_reason` says why a move cannot start now; null means it can. No server
-    name or address is ever returned. Requires `sites.view`. `docs/88` §1b.
+    name or address is ever returned. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -120,10 +120,10 @@ def sync(
     lists none (that line has no region choice) and a site whose pool runs in one city lists none
     (Magento). `offered` is false until region moves are sold to this account (they are sold only once
     proven reliable). `blocked_reason` says why a move cannot start now; null means it can. No server
-    name or address is ever returned. Requires `sites.view`. `docs/88` §1b.
+    name or address is ever returned. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -152,10 +152,10 @@ async def asyncio_detailed(
     lists none (that line has no region choice) and a site whose pool runs in one city lists none
     (Magento). `offered` is false until region moves are sold to this account (they are sold only once
     proven reliable). `blocked_reason` says why a move cannot start now; null means it can. No server
-    name or address is ever returned. Requires `sites.view`. `docs/88` §1b.
+    name or address is ever returned. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -187,10 +187,10 @@ async def asyncio(
     lists none (that line has no region choice) and a site whose pool runs in one city lists none
     (Magento). `offered` is false until region moves are sold to this account (they are sold only once
     proven reliable). `blocked_reason` says why a move cannot start now; null means it can. No server
-    name or address is ever returned. Requires `sites.view`. `docs/88` §1b.
+    name or address is ever returned. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

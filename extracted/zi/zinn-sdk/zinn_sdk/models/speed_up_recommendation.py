@@ -11,7 +11,7 @@ T = TypeVar("T", bound="SpeedUpRecommendation")
 
 @_attrs_define
 class SpeedUpRecommendation:
-    """Which optimisation tier to lead with for this site, and the evidence for it (docs/85 §7).
+    """Which optimisation tier to lead with for this site, and the evidence for it.
 
     Before this, the speed-up offer fired on a traffic-light band alone while the platform stored ranked, quantified,
     priced-in-milliseconds opportunities and read none of them.

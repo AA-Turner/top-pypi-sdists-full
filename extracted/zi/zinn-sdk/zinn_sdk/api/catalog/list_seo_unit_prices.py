@@ -72,9 +72,8 @@ def sync_detailed(
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
     minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
     0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065, docs/26 §7.0). **Public** catalogue data: no auth, no
-    tenant scope, no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like
-    `listCatalogPlans`.
+    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
+    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -109,9 +108,8 @@ def sync(
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
     minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
     0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065, docs/26 §7.0). **Public** catalogue data: no auth, no
-    tenant scope, no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like
-    `listCatalogPlans`.
+    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
+    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -141,9 +139,8 @@ async def asyncio_detailed(
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
     minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
     0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065, docs/26 §7.0). **Public** catalogue data: no auth, no
-    tenant scope, no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like
-    `listCatalogPlans`.
+    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
+    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -176,9 +173,8 @@ async def asyncio(
     a content brief and the rest), read from the same price rows the point of spend reads, plus the
     minimum a run is ever charged (USD 0.02, owner ruling A238: measured cost x 4, rounded up to USD
     0.001; the link check stays USD 0.028). The public price page, the cost guide and `llms-full.txt`
-    are generated from this, never typed (P5-065, docs/26 §7.0). **Public** catalogue data: no auth, no
-    tenant scope, no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like
-    `listCatalogPlans`.
+    are generated from this, never typed (P5-065). **Public** catalogue data: no auth, no tenant scope,
+    no vendor cost. Money is integer micro-dollars (§2.8). Cacheable like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):

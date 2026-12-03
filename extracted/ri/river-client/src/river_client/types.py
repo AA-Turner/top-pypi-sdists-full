@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from typing import Any, Callable
+import uuid
 
 import numpy as np
 
@@ -47,6 +49,9 @@ class LoraConfig:
     train_mlp: bool = True
     train_unembed: bool = False
     seed: int | None = None
+    # LoRA scaling: updates are multiplied by alpha / rank. None keeps the
+    # server default, 2 * rank.
+    alpha: float | None = None
 
 
 @dataclass(frozen=True)
@@ -167,6 +172,12 @@ class ExpertRouting:
     Byte layout (when ids are present): ``[num_tokens, num_decoder_layers,
     top_k]`` row-major int16 little-endian. ``num_tokens = seqlen - 1``
     because routing capture omits the trailing position.
+
+    A request sampled with ``routing_start`` stores a chunk instead: the rows
+    of positions ``[chunk_start, chunk_start + num_tokens)`` of its sequence.
+    ``chunk_start`` is ``None`` for a capture of the whole sequence. Pass
+    ``end`` as the next turn's ``routing_start`` and build the datum keys of
+    the whole conversation with :func:`routing_chunk_datum_keys`.
     """
 
     # Authoritative — the wire bytes themselves.
@@ -179,6 +190,126 @@ class ExpertRouting:
     # Opaque, server-minted routing reference. The client round-trips just this
     # handle when routing replay or routing metrics are enabled.
     handle: str = ""
+    # First position of a chunk; None when the capture covers the sequence.
+    chunk_start: int | None = None
+    # Informational: leading rows the server read from its cache.
+    cached_rows: int = 0
+
+    @property
+    def skipped(self) -> bool:
+        """Whether the server stored no rows for this request.
+
+        A server that skips captures for some turns returns a handle that
+        marks the skip. Training with it uses trainer-computed routing.
+        """
+        return _skipped_routing_handle(self.handle)
+
+    @property
+    def end(self) -> int | None:
+        """The position after the last stored row, or ``None`` when the
+        server stored no rows. The next turn's ``routing_start``."""
+        if not self.handle or self.skipped:
+            return None
+        return (self.chunk_start or 0) + self.num_tokens
+
+
+# The model feature a server lists when it stores routing chunks.
+_ROUTING_CHUNKS_FEATURE = "routing_chunks_v1"
+_ROUTING_CHUNK_LIST_PREFIX = b"rtc1:"
+# The server admits at most this many chunks for one datum.
+_MAX_ROUTING_CHUNKS = 8192
+# A single handle's limit, and the bytes of the longest chunk list: the
+# prefix, 36-character handles and the commas between them.
+_MAX_ROUTING_HANDLE_BYTES = 4096
+_MAX_ROUTING_CHUNK_LIST_BYTES = (
+    len(_ROUTING_CHUNK_LIST_PREFIX) + 37 * _MAX_ROUTING_CHUNKS - 1
+)
+
+
+def _skipped_routing_handle(handle: str) -> bool:
+    """Whether ``handle`` marks a capture the server chose not to store."""
+    try:
+        raw = uuid.UUID(handle).bytes
+    except (ValueError, AttributeError, TypeError):
+        return False
+    return raw[:4] == b"RTSK" and raw[6] >> 4 == 8
+
+
+def _restore_chunk_start(
+    routing: ExpertRouting | None,
+    sent: int | str | None,
+    prompt_tokens: int,
+    generated: int,
+) -> ExpertRouting | None:
+    """Give a chunk back the start that an API replica which predates the
+    field dropped from its reply.
+
+    ``sent`` is the request's ``routing_start``. The chunk that was asked
+    for holds exactly the rows from that start to the end of the sequence,
+    which the reply's own ``prompt_tokens`` and row count confirm. A reply
+    that does not fit is left alone: it is a whole-sequence or skipped
+    capture from a sampler that predates chunks.
+    """
+    if (
+        routing is None
+        or sent is None
+        or routing.chunk_start is not None
+        or routing.end is None
+        or prompt_tokens <= 0
+    ):
+        return routing
+    rows = prompt_tokens + generated - 1
+    start = prompt_tokens - 1 if sent == "generated" else sent
+    # At 0 the chunk is the whole sequence, which is how it already reads.
+    if 0 < start and routing.num_tokens == rows - start:
+        routing.chunk_start = start
+    return routing
+
+
+def _routing_handle_value(handles: list[str]) -> bytes:
+    """The ``expert_routing_handle`` value for an ordered list of captures
+    that together cover a datum: one handle as it is, several as a list."""
+    if len(handles) == 1:
+        return handles[0].encode("utf-8")
+    return _ROUTING_CHUNK_LIST_PREFIX + ",".join(handles).encode("utf-8")
+
+
+def _routing_chunk_list_bytes(value) -> int:
+    """The length of an ``expert_routing_handle`` datum value that is a
+    chunk list; 0 for a single handle or anything else."""
+    if isinstance(value, str):
+        value = value.encode("utf-8")
+    elif isinstance(value, np.ndarray):
+        value = value.tobytes()
+    elif isinstance(value, (bytearray, memoryview)):
+        value = bytes(value)
+    if isinstance(value, bytes) and value.startswith(_ROUTING_CHUNK_LIST_PREFIX):
+        return len(value)
+    return 0
+
+
+def _tile_routing(captures: Iterable[tuple[str, int, int | None]]):
+    """Order ``(handle, num_tokens, chunk_start)`` captures of one sequence
+    into the handles that cover it from position 0.
+
+    Returns ``(handles, end)``: the rows ``[0, end)`` are covered. A capture
+    of the whole sequence replaces everything before it, a skipped capture
+    adds nothing, and a chunk must start where the coverage ends. Returns
+    ``None`` when a chunk does not, because the result would replay rows at
+    the wrong positions.
+    """
+    handles: list[str] = []
+    end = 0
+    for handle, num_tokens, chunk_start in captures:
+        if chunk_start is None:
+            if not _skipped_routing_handle(handle):
+                handles, end = [handle], num_tokens
+        elif chunk_start == end:
+            handles.append(handle)
+            end += num_tokens
+        else:
+            return None
+    return handles, end
 
 
 @dataclass(frozen=True)
@@ -306,6 +437,64 @@ class Sample:
                 "compute_expert_flip_metric."
             )
         return {}
+
+
+def routing_chunk_datum_keys(samples: Iterable[Sample]) -> dict[str, bytes]:
+    """Return the per-datum routing keys for one conversation whose turns
+    were sampled with ``routing_start``.
+
+    ``samples`` are the conversation's samples in the order they were
+    generated. Each stored the rows after the previous one: the first was
+    sampled with ``routing_start=0`` and every later one with the previous
+    sample's ``expert_routing.end``. Splat the result into the datum that
+    holds the whole conversation, as with :meth:`Sample.routing_datum_keys`::
+
+        start, samples = 0, []
+        for prompt_ids in turns:
+            sample = model.sample(
+                prompt_token_ids=prompt_ids,
+                return_expert_routing=True,
+                routing_start=start,
+            )[0][0]
+            samples.append(sample)
+            if sample.expert_routing.end is not None:
+                start = sample.expert_routing.end
+        datum = {"input_ids": ..., **routing_chunk_datum_keys(samples)}
+
+    The server checks that the chunks cover the datum exactly, and admits at
+    most 8192 chunks for one datum; a longer conversation raises. When the
+    server stored no rows for the last sample, the result is that sample's
+    handle, and the datum trains with trainer-computed routing where the
+    request allows it (``allow_routing_fallback``). Raises ``ValueError``
+    when a sample has no routing capture, or when the chunks leave a gap or
+    overlap.
+    """
+    captures = []
+    for index, sample in enumerate(samples):
+        routing = sample.expert_routing
+        if routing is None or not routing.handle:
+            raise ValueError(
+                f"sample {index} has no routing capture; sample every turn "
+                "with return_expert_routing=True"
+            )
+        captures.append((routing.handle, routing.num_tokens, routing.chunk_start))
+    if captures and _skipped_routing_handle(captures[-1][0]):
+        return {"expert_routing_handle": captures[-1][0].encode("utf-8")}
+    tiled = _tile_routing(captures)
+    if tiled is None:
+        raise ValueError(
+            "routing chunks leave a gap or overlap; sample each turn with "
+            "routing_start set to the previous sample's expert_routing.end"
+        )
+    handles, _ = tiled
+    if not handles:
+        raise ValueError("no sample stored routing rows")
+    if len(handles) > _MAX_ROUTING_CHUNKS:
+        raise ValueError(
+            f"{len(handles)} routing chunks exceed the {_MAX_ROUTING_CHUNKS} a "
+            "datum may list; train this datum without routing keys"
+        )
+    return {"expert_routing_handle": _routing_handle_value(handles)}
 
 
 @dataclass
@@ -505,8 +694,28 @@ class Checkpoint:
             self.policy_version = PolicyVersion(**self.policy_version)
 
 
+@dataclass(frozen=True)
+class ImportReport:
+    """How an imported adapter mapped onto the trainer's LoRA modules."""
+
+    # Trainer LoRA modules the adapter supplied weights for.
+    covered_modules: int
+    # Active trainer LoRA modules the adapter did not cover; they start at
+    # the identity (B = 0) and train from there.
+    newly_trained_modules: int
+    # Adapter modules dropped because the trainer cannot train them (only
+    # when loaded with drop_untrainable_modules=True).
+    dropped_modules: tuple[str, ...] = ()
+
+
 class RiverError(Exception):
     """Base exception for River client errors."""
+
+
+class _RoutingChunksUnsupported(RiverError):
+    """``routing_start`` was refused before sending: the model does not list
+    the feature. A rollout engine that chose chunks itself falls back to
+    whole-sequence captures on it."""
 
 
 class AutoCheckpointFailedError(RiverError):

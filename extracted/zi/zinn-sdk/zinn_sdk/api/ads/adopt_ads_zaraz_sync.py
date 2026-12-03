@@ -96,10 +96,10 @@ def sync_detailed(
 ) -> Response[AdoptAdsZarazSyncResponse200 | Error]:
     """Keep Cloudflare's version - it becomes the agreed version and its ids go back into the hub.
 
-     za-133 (docs/1006 §110), the second way of the two-way sync. Gated on `ads.manage`; audit action
-    `ads.zaraz_adopt`. The tag and conversion ids found in the zone's `zinn_*` tools are written into
-    the tracking hub (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id).
-    Refusals: `hubRefused`, `hubUnavailable`, and the token codes.
+     za-133, the second way of the two-way sync. Gated on `ads.manage`; audit action `ads.zaraz_adopt`.
+    The tag and conversion ids found in the zone's `zinn_*` tools are written into the tracking hub
+    (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id). Refusals:
+    `hubRefused`, `hubUnavailable`, and the token codes.
 
     Args:
         connection_id (UUID):
@@ -133,10 +133,10 @@ def sync(
 ) -> AdoptAdsZarazSyncResponse200 | Error | None:
     """Keep Cloudflare's version - it becomes the agreed version and its ids go back into the hub.
 
-     za-133 (docs/1006 §110), the second way of the two-way sync. Gated on `ads.manage`; audit action
-    `ads.zaraz_adopt`. The tag and conversion ids found in the zone's `zinn_*` tools are written into
-    the tracking hub (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id).
-    Refusals: `hubRefused`, `hubUnavailable`, and the token codes.
+     za-133, the second way of the two-way sync. Gated on `ads.manage`; audit action `ads.zaraz_adopt`.
+    The tag and conversion ids found in the zone's `zinn_*` tools are written into the tracking hub
+    (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id). Refusals:
+    `hubRefused`, `hubUnavailable`, and the token codes.
 
     Args:
         connection_id (UUID):
@@ -165,10 +165,10 @@ async def asyncio_detailed(
 ) -> Response[AdoptAdsZarazSyncResponse200 | Error]:
     """Keep Cloudflare's version - it becomes the agreed version and its ids go back into the hub.
 
-     za-133 (docs/1006 §110), the second way of the two-way sync. Gated on `ads.manage`; audit action
-    `ads.zaraz_adopt`. The tag and conversion ids found in the zone's `zinn_*` tools are written into
-    the tracking hub (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id).
-    Refusals: `hubRefused`, `hubUnavailable`, and the token codes.
+     za-133, the second way of the two-way sync. Gated on `ads.manage`; audit action `ads.zaraz_adopt`.
+    The tag and conversion ids found in the zone's `zinn_*` tools are written into the tracking hub
+    (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id). Refusals:
+    `hubRefused`, `hubUnavailable`, and the token codes.
 
     Args:
         connection_id (UUID):
@@ -200,10 +200,10 @@ async def asyncio(
 ) -> AdoptAdsZarazSyncResponse200 | Error | None:
     """Keep Cloudflare's version - it becomes the agreed version and its ids go back into the hub.
 
-     za-133 (docs/1006 §110), the second way of the two-way sync. Gated on `ads.manage`; audit action
-    `ads.zaraz_adopt`. The tag and conversion ids found in the zone's `zinn_*` tools are written into
-    the tracking hub (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id).
-    Refusals: `hubRefused`, `hubUnavailable`, and the token codes.
+     za-133, the second way of the two-way sync. Gated on `ads.manage`; audit action `ads.zaraz_adopt`.
+    The tag and conversion ids found in the zone's `zinn_*` tools are written into the tracking hub
+    (other hub ids are kept; a tool removed in Cloudflare does not remove its hub id). Refusals:
+    `hubRefused`, `hubUnavailable`, and the token codes.
 
     Args:
         connection_id (UUID):

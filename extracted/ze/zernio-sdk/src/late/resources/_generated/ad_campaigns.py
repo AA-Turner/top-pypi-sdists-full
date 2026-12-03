@@ -859,7 +859,7 @@ class AdCampaignsResource:
         *,
         stage: bool | None = None,
     ) -> dict[str, Any]:
-        """Edit a Google campaign's device, location, excluded location, or language targeting"""
+        """Edit a Google campaign's device, location, excluded location, language, or user list targeting"""
         payload = self._build_body(
             {
                 "stage": stage,
@@ -1380,6 +1380,7 @@ class AdCampaignsResource:
         sitelinks: list[Any] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[Any] | None = None,
+        call_assets: list[Any] | None = None,
         images: list[str] | None = None,
     ) -> dict[str, Any]:
         """Attach campaign assets"""
@@ -1392,6 +1393,7 @@ class AdCampaignsResource:
                 "sitelinks": sitelinks,
                 "callouts": callouts,
                 "structuredSnippets": structured_snippets,
+                "callAssets": call_assets,
                 "images": images,
             }
         )
@@ -1478,6 +1480,7 @@ class AdCampaignsResource:
         sitelinks: list[Any] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[Any] | None = None,
+        call_assets: list[Any] | None = None,
         images: list[str] | None = None,
     ) -> dict[str, Any]:
         """Attach ad-group assets"""
@@ -1490,6 +1493,7 @@ class AdCampaignsResource:
                 "sitelinks": sitelinks,
                 "callouts": callouts,
                 "structuredSnippets": structured_snippets,
+                "callAssets": call_assets,
                 "images": images,
             }
         )
@@ -2057,6 +2061,7 @@ class AdCampaignsResource:
         sitelinks: list[dict[str, Any]] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[dict[str, Any]] | None = None,
+        call_assets: list[Any] | None = None,
         advantage_audience: Any | None = None,
         attribution_spec: list[dict[str, Any]] | None = None,
         gender: str | None = "all",
@@ -2188,6 +2193,7 @@ class AdCampaignsResource:
                 "sitelinks": sitelinks,
                 "callouts": callouts,
                 "structuredSnippets": structured_snippets,
+                "callAssets": call_assets,
                 "advantageAudience": advantage_audience,
                 "attributionSpec": attribution_spec,
                 "gender": gender,
@@ -3013,7 +3019,7 @@ class AdCampaignsResource:
         *,
         stage: bool | None = None,
     ) -> dict[str, Any]:
-        """Edit a Google campaign's device, location, excluded location, or language targeting (async)"""
+        """Edit a Google campaign's device, location, excluded location, language, or user list targeting (async)"""
         payload = self._build_body(
             {
                 "stage": stage,
@@ -3542,6 +3548,7 @@ class AdCampaignsResource:
         sitelinks: list[Any] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[Any] | None = None,
+        call_assets: list[Any] | None = None,
         images: list[str] | None = None,
     ) -> dict[str, Any]:
         """Attach campaign assets (async)"""
@@ -3554,6 +3561,7 @@ class AdCampaignsResource:
                 "sitelinks": sitelinks,
                 "callouts": callouts,
                 "structuredSnippets": structured_snippets,
+                "callAssets": call_assets,
                 "images": images,
             }
         )
@@ -3642,6 +3650,7 @@ class AdCampaignsResource:
         sitelinks: list[Any] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[Any] | None = None,
+        call_assets: list[Any] | None = None,
         images: list[str] | None = None,
     ) -> dict[str, Any]:
         """Attach ad-group assets (async)"""
@@ -3654,6 +3663,7 @@ class AdCampaignsResource:
                 "sitelinks": sitelinks,
                 "callouts": callouts,
                 "structuredSnippets": structured_snippets,
+                "callAssets": call_assets,
                 "images": images,
             }
         )
@@ -4227,6 +4237,7 @@ class AdCampaignsResource:
         sitelinks: list[dict[str, Any]] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[dict[str, Any]] | None = None,
+        call_assets: list[Any] | None = None,
         advantage_audience: Any | None = None,
         attribution_spec: list[dict[str, Any]] | None = None,
         gender: str | None = "all",
@@ -4358,6 +4369,7 @@ class AdCampaignsResource:
                 "sitelinks": sitelinks,
                 "callouts": callouts,
                 "structuredSnippets": structured_snippets,
+                "callAssets": call_assets,
                 "advantageAudience": advantage_audience,
                 "attributionSpec": attribution_spec,
                 "gender": gender,

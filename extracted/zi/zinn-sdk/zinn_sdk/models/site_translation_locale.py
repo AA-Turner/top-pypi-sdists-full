@@ -12,7 +12,7 @@ T = TypeVar("T", bound="SiteTranslationLocale")
 class SiteTranslationLocale:
     """
     Attributes:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         name (str): The language's own name for itself, for the switcher.
         translated (int): Strings finished in this locale.
         total (int): Strings that exist for this site, translated or not.

@@ -72,7 +72,7 @@
 #
 # ``MODULE_SUFFIX <ModuleSuffix>``
 #   Suffix appended to the python extension module file.
-#   The default suffix is retrieved using ``sysconfig.get_config_var("SO")"``,
+#   The default suffix is retrieved using ``sysconfig.get_config_var("EXT_SUFFIX")``,
 #   if not available, the default is then ``.so`` on unix and ``.pyd`` on
 #   windows.
 #   Setting the variable ``PYTHON_EXTENSION_MODULE_SUFFIX`` in the caller
@@ -104,17 +104,16 @@
 #                         [HEADER_OUTPUT_VAR <HeaderOutputVar>]
 #                         [INCLUDE_DIR_OUTPUT_VAR <IncludeDirOutputVar>])
 #
-# without the extension is used as the logical name.  If only ``<Name>`` is
-#
 # If only ``<Name>`` is provided, and it ends in the ".h" extension, then it
 # is assumed to be the ``<HeaderFilename>``.  The filename of the header file
+# without the extension is used as the logical name.  If only ``<Name>`` is
 # provided, and it does not end in the ".h" extension, then the
-# ``<HeaderFilename>`` is assumed to ``<Name>.h``.
+# ``<HeaderFilename>`` is assumed to be ``<Name>.h``.
 #
 # The exact contents of the generated header file depend on the logical
 # ``<Name>``.  It should be set to a value that corresponds to the target
 # application, or for the case of multiple applications, some identifier that
-# conveyes its purpose.  It is featured in the generated multiple inclusion
+# conveys its purpose.  It is featured in the generated multiple inclusion
 # guard as well as the names of the generated initialization routines.
 #
 # The generated header file includes forward declarations for all listed
@@ -133,7 +132,7 @@
 #   preprocessing macro ``EXCLUDE_LOAD_ALL_FUNCTION`` is defined.
 #
 # ``void Py_Initialize_Wrapper();``
-#   Wrapper arpund ``Py_Initialize()`` that initializes all listed python
+#   Wrapper around ``Py_Initialize()`` that initializes all listed python
 #   extension modules.  This function is excluded during preprocessing if the
 #   preprocessing macro ``EXCLUDE_PY_INIT_WRAPPER`` is defined.  If this
 #   function is generated, then ``Py_Initialize()`` is redefined to a macro
@@ -255,10 +254,7 @@ include(targetLinkLibrariesWithDynamicLookup)
 
 set(_command "
 import sys
-if sys.version_info >= (3, 10):
-    import sysconfig
-else:
-    import distutils.sysconfig
+import sysconfig
 
 import itertools
 import os
@@ -270,10 +266,7 @@ rel_result = None
 candidate_lists = []
 
 try:
-    if sys.version_info >= (3, 10):
-        candidate_lists.append((sysconfig.get_paths()['purelib'],))
-    else:
-        candidate_lists.append((distutils.sysconfig.get_python_lib(),))
+    candidate_lists.append((sysconfig.get_paths()['purelib'],))
 except AttributeError: pass
 
 try:
@@ -294,10 +287,7 @@ for candidate in candidates:
         rel_result = rel_candidate
         break
 
-if sys.version_info >= (3, 10):
-    ext_suffix = sysconfig.get_config_var('EXT_SUFFIX')
-else:
-    ext_suffix = distutils.sysconfig.get_config_var('EXT_SUFFIX')
+ext_suffix = sysconfig.get_config_var('EXT_SUFFIX')
 sys.stdout.write(\";\".join((
     os.sep,
     os.pathsep,
@@ -343,7 +333,6 @@ function(_set_python_extension_symbol_visibility _target)
   else()
     set(_modinit_prefix "init")
   endif()
-  message("_modinit_prefix:${_modinit_prefix}")
   if("${CMAKE_C_COMPILER_ID}" STREQUAL "MSVC")
     set_target_properties(${_target} PROPERTIES LINK_FLAGS
         "/EXPORT:${_modinit_prefix}${_target}"
@@ -602,7 +591,7 @@ function(python_modules_header _name)
   if(_args_INCLUDE_DIR_OUTPUT_VAR)
     set(_include_dir_var ${_args_INCLUDE_DIR_OUTPUT_VAR})
   endif()
-  set(${_include_dirs_var} ${CMAKE_CURRENT_BINARY_DIR} PARENT_SCOPE)
+  set(${_include_dir_var} ${CMAKE_CURRENT_BINARY_DIR} PARENT_SCOPE)
 endfunction()
 
 include(UsePythonExtensions)

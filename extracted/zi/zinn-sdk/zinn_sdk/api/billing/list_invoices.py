@@ -109,32 +109,31 @@ def sync_detailed(
     with its lines, its payment summaries and the captured amounts. Cursor-paginated, filterable by
     `status`; RLS-scoped; requires `billing.view`.
 
-    **These are the real legal documents (docs/34 §1).** Each is an immutable snapshot with a gapless,
-    per-entity `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates.
-    `document_type` separates an invoice from a credit note; `credits_invoice_id` says which invoice a
-    credit note un-bills.
+    **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
+    `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
+    separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
+    bills.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
-    checkout** (docs/34 §4.1). Render a pending state for a just-placed order rather than assuming the
-    document is there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands
-    (#708).
+    checkout**. Render a pending state for a just-placed order rather than assuming the document is
+    there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         status (InvoiceStatus | Unset): A billing document's payment state, read off the document
-            itself (docs/34 §4.1). `paid` — money captured; `due` — issued and still owed; `overdue` —
-            past its due date unpaid; `refunded` — the money went back; `credited` — the whole of it
-            has been un-billed by credit notes, and a credit note itself always reads `credited`.
+            itself. `paid` — money captured; `due` — issued and still owed; `overdue` — past its due
+            date unpaid; `refunded` — the money went back; `credited` — the whole of it has been un-
+            billed by credit notes, and a credit note itself always reads `credited`.
 
-            ⛔ `canceled` was removed in #710. It was reachable only while this endpoint projected
-            `Order` rows: a canceled order is never invoiced, so no legal document can carry that
-            state. `overdue` and `credited` are the two members that arrived with the real `Invoice`
-            model. Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded`
-            are declared because the column can hold them and this endpoint serves that column —
-            dunning does not yet write either.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            ⛔ `canceled` was removed. It was reachable only while this endpoint projected `Order`
+            rows: a canceled order is never invoiced, so no legal document can carry that state.
+            `overdue` and `credited` are the two members that arrived with the real `Invoice` model.
+            Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded` are
+            declared because the column can hold them and this endpoint serves that column — dunning
+            does not yet write either.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -175,32 +174,31 @@ def sync(
     with its lines, its payment summaries and the captured amounts. Cursor-paginated, filterable by
     `status`; RLS-scoped; requires `billing.view`.
 
-    **These are the real legal documents (docs/34 §1).** Each is an immutable snapshot with a gapless,
-    per-entity `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates.
-    `document_type` separates an invoice from a credit note; `credits_invoice_id` says which invoice a
-    credit note un-bills.
+    **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
+    `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
+    separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
+    bills.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
-    checkout** (docs/34 §4.1). Render a pending state for a just-placed order rather than assuming the
-    document is there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands
-    (#708).
+    checkout**. Render a pending state for a just-placed order rather than assuming the document is
+    there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         status (InvoiceStatus | Unset): A billing document's payment state, read off the document
-            itself (docs/34 §4.1). `paid` — money captured; `due` — issued and still owed; `overdue` —
-            past its due date unpaid; `refunded` — the money went back; `credited` — the whole of it
-            has been un-billed by credit notes, and a credit note itself always reads `credited`.
+            itself. `paid` — money captured; `due` — issued and still owed; `overdue` — past its due
+            date unpaid; `refunded` — the money went back; `credited` — the whole of it has been un-
+            billed by credit notes, and a credit note itself always reads `credited`.
 
-            ⛔ `canceled` was removed in #710. It was reachable only while this endpoint projected
-            `Order` rows: a canceled order is never invoiced, so no legal document can carry that
-            state. `overdue` and `credited` are the two members that arrived with the real `Invoice`
-            model. Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded`
-            are declared because the column can hold them and this endpoint serves that column —
-            dunning does not yet write either.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            ⛔ `canceled` was removed. It was reachable only while this endpoint projected `Order`
+            rows: a canceled order is never invoiced, so no legal document can carry that state.
+            `overdue` and `credited` are the two members that arrived with the real `Invoice` model.
+            Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded` are
+            declared because the column can hold them and this endpoint serves that column — dunning
+            does not yet write either.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -236,32 +234,31 @@ async def asyncio_detailed(
     with its lines, its payment summaries and the captured amounts. Cursor-paginated, filterable by
     `status`; RLS-scoped; requires `billing.view`.
 
-    **These are the real legal documents (docs/34 §1).** Each is an immutable snapshot with a gapless,
-    per-entity `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates.
-    `document_type` separates an invoice from a credit note; `credits_invoice_id` says which invoice a
-    credit note un-bills.
+    **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
+    `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
+    separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
+    bills.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
-    checkout** (docs/34 §4.1). Render a pending state for a just-placed order rather than assuming the
-    document is there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands
-    (#708).
+    checkout**. Render a pending state for a just-placed order rather than assuming the document is
+    there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         status (InvoiceStatus | Unset): A billing document's payment state, read off the document
-            itself (docs/34 §4.1). `paid` — money captured; `due` — issued and still owed; `overdue` —
-            past its due date unpaid; `refunded` — the money went back; `credited` — the whole of it
-            has been un-billed by credit notes, and a credit note itself always reads `credited`.
+            itself. `paid` — money captured; `due` — issued and still owed; `overdue` — past its due
+            date unpaid; `refunded` — the money went back; `credited` — the whole of it has been un-
+            billed by credit notes, and a credit note itself always reads `credited`.
 
-            ⛔ `canceled` was removed in #710. It was reachable only while this endpoint projected
-            `Order` rows: a canceled order is never invoiced, so no legal document can carry that
-            state. `overdue` and `credited` are the two members that arrived with the real `Invoice`
-            model. Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded`
-            are declared because the column can hold them and this endpoint serves that column —
-            dunning does not yet write either.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            ⛔ `canceled` was removed. It was reachable only while this endpoint projected `Order`
+            rows: a canceled order is never invoiced, so no legal document can carry that state.
+            `overdue` and `credited` are the two members that arrived with the real `Invoice` model.
+            Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded` are
+            declared because the column can hold them and this endpoint serves that column — dunning
+            does not yet write either.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -300,32 +297,31 @@ async def asyncio(
     with its lines, its payment summaries and the captured amounts. Cursor-paginated, filterable by
     `status`; RLS-scoped; requires `billing.view`.
 
-    **These are the real legal documents (docs/34 §1).** Each is an immutable snapshot with a gapless,
-    per-entity `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates.
-    `document_type` separates an invoice from a credit note; `credits_invoice_id` says which invoice a
-    credit note un-bills.
+    **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
+    `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
+    separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
+    bills.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
-    checkout** (docs/34 §4.1). Render a pending state for a just-placed order rather than assuming the
-    document is there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands
-    (#708).
+    checkout**. Render a pending state for a just-placed order rather than assuming the document is
+    there the moment checkout returns. `pdf_url` stays `null` until PDF rendering lands.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         status (InvoiceStatus | Unset): A billing document's payment state, read off the document
-            itself (docs/34 §4.1). `paid` — money captured; `due` — issued and still owed; `overdue` —
-            past its due date unpaid; `refunded` — the money went back; `credited` — the whole of it
-            has been un-billed by credit notes, and a credit note itself always reads `credited`.
+            itself. `paid` — money captured; `due` — issued and still owed; `overdue` — past its due
+            date unpaid; `refunded` — the money went back; `credited` — the whole of it has been un-
+            billed by credit notes, and a credit note itself always reads `credited`.
 
-            ⛔ `canceled` was removed in #710. It was reachable only while this endpoint projected
-            `Order` rows: a canceled order is never invoiced, so no legal document can carry that
-            state. `overdue` and `credited` are the two members that arrived with the real `Invoice`
-            model. Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded`
-            are declared because the column can hold them and this endpoint serves that column —
-            dunning does not yet write either.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            ⛔ `canceled` was removed. It was reachable only while this endpoint projected `Order`
+            rows: a canceled order is never invoiced, so no legal document can carry that state.
+            `overdue` and `credited` are the two members that arrived with the real `Invoice` model.
+            Of the five, `due`/`paid`/`credited` are produced today; `overdue` and `refunded` are
+            declared because the column can hold them and this endpoint serves that column — dunning
+            does not yet write either.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:

@@ -15,7 +15,7 @@ import weakref
 from probe.sdk.hardware.grid import HW_STEP_SECONDS
 from probe.sdk.hardware.mappings import MappingPack
 from probe.sdk.hardware.hardware import HwMonitor, elect_leader
-from probe.sdk.hardware.resources.nvidia import NvidiaResource
+from probe.sdk.hardware.resources.gpu import open_gpu_resource
 from probe.sdk.hardware.resources.openmetrics import OpenMetricsResource
 from probe.sdk.hardware.resources.system import SystemResource
 from probe.sdk.routes import WriteOp, path_for
@@ -104,10 +104,10 @@ def build_sources() -> list:
     if system is not None:
         system.families = frozenset({"system"})
         sources.append(system)
-    nvml = NvidiaResource.create()
-    if nvml is not None:
-        nvml.families = frozenset({"gpu"})
-        sources.append(nvml)
+    gpu = open_gpu_resource()
+    if gpu is not None:
+        gpu.families = frozenset({"gpu"})
+        sources.append(gpu)
     return sources
 
 

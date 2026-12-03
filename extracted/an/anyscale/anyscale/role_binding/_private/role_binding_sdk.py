@@ -1,4 +1,5 @@
-from typing import List, Optional
+import re
+from typing import Dict, Iterable, List, Optional
 
 from anyscale._private.sdk.base_sdk import BaseSDK
 from anyscale.client.openapi_client.models import (
@@ -14,20 +15,41 @@ from anyscale.role_binding.models import (
     PolicyRole,
     RoleBindingPolicy,
 )
+from anyscale.shared_anyscale_utils.utils.id_gen import IDTypes
 
 
 _USER = "user"
 _USER_GROUP = "user_group"
+_MOST_IDS_PER_ROLE_READ = 50
+_MOST_PRINCIPALS_LOOKED_UP = 50
+
+
+def _shown(principal) -> str:
+    """
+    A person by email, which is unique where a full name may not be. A service
+    account or a group by name.
+    """
+    if principal.principal_sub_type == _USER and principal.email:
+        return principal.email
+    return principal.name or ""
+
+
+_RESOURCE_ID_PREFIX = {
+    "organization": IDTypes.organizations.value,
+    "cloud": IDTypes.clouds.value,
+    "project": IDTypes.projects.value,
+}
+_RESOURCE_ID_SUFFIX = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class PrivateRoleBindingSDK(BaseSDK):
     """A resource's access list, read and written as one document.
 
-    Roles and principals are identified by id, in and out. Nothing here
-    resolves a name, so nothing here reads an organization wide listing: a
-    caller whose authority reaches one resource needs no more than that.
-    `anyscale role list` and `anyscale user-group list` are how a name becomes
-    an id.
+    Roles and principals are identified by id, in and out. Names are only ever
+    looked up to show beside the ids, and only through the resource's own
+    routes, so nothing here reads an organization wide listing: a caller whose
+    authority reaches one resource needs no more than that. `anyscale role
+    list` and `anyscale user-group list` are how a name becomes an id.
     """
 
     def generate_policy(
@@ -108,6 +130,46 @@ class PrivateRoleBindingSDK(BaseSDK):
                 raise
             raise AppliedResultUnreadable(str(e)) from None
 
+    def names(
+        self,
+        resource_type: str,
+        resource_id: Optional[str],
+        role_ids: Iterable[str],
+        principal_ids: Iterable[str],
+    ) -> Dict[str, str]:
+        """
+        What each of these roles and principals is called, keyed by id.
+
+        Principals are named from the resource's own listing. One the listing
+        does not hold, such as one a dry run would grant or an apply revoked
+        entirely, is looked up by id, for the first fifty such. An id with no
+        name found is left out.
+        """
+        resource_id = self._resource_id(resource_type, resource_id)
+        names: Dict[str, str] = {}
+
+        wanted_roles = sorted(set(role_ids))
+        for start in range(0, len(wanted_roles), _MOST_IDS_PER_ROLE_READ):
+            for role in self.client.list_assignable_roles(
+                resource_type,
+                resource_id,
+                ids=wanted_roles[start : start + _MOST_IDS_PER_ROLE_READ],
+                include_archived=True,
+            ):
+                names[role.id] = role.name
+
+        wanted = set(principal_ids)
+        if wanted:
+            for principal in self.client.list_resource_principals(resource_type, resource_id):
+                if principal.principal_id in wanted:
+                    names[principal.principal_id] = _shown(principal)
+        for principal_id in sorted(wanted - names.keys())[:_MOST_PRINCIPALS_LOOKED_UP]:
+            found = self.client.lookup_resource_principal(resource_type, resource_id, principal_id)
+            if found is not None:
+                names[principal_id] = _shown(found)
+
+        return names
+
     @staticmethod
     def _result(result, dry_run: bool) -> PolicyApplyResult:
         """
@@ -142,12 +204,28 @@ class PrivateRoleBindingSDK(BaseSDK):
         a different one, so filling the caller's own in belongs here, where the
         caller's identity is already known. Only an absent id is filled in: a
         blank one is a value that was meant to say something and did not.
+
+        An id that cannot name a resource of the type is refused here, with the
+        rule the API applies: the type's prefix, an underscore, then letters,
+        digits, underscores or dashes. One with a slash or a dot segment would
+        never reach the API's route and come back as a bare 404.
         """
         if resource_id is not None:
             if not resource_id.strip():
                 raise ValueError(
                     f"A resource id is required for resource type '{resource_type}', "
                     "and the one given is blank."
+                )
+            prefix = _RESOURCE_ID_PREFIX.get(resource_type)
+            head, _, suffix = resource_id.partition("_")
+            if prefix is not None and (
+                head != prefix or not _RESOURCE_ID_SUFFIX.fullmatch(suffix)
+            ):
+                article = "an" if resource_type[0] in "aeiou" else "a"
+                raise ValueError(
+                    f"'{resource_id}' is not {article} {resource_type} id. "
+                    f"{article.capitalize()} {resource_type} id is '{prefix}_' followed by "
+                    "letters and digits."
                 )
             return resource_id
         if resource_type != "organization":

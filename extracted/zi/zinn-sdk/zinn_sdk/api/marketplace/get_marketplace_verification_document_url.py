@@ -73,10 +73,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceDocumentUrl]:
     """A short-lived URL that downloads one identity document.
 
-     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. docs/82
-    §7a asks *"who looked at this document"*, and the honest answer includes the account holder — a
-    support agent investigating an account takeover needs to know the documents were pulled, and from
-    which session.
+     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. asks *"who
+    looked at this document"*, and the honest answer includes the account holder — a support agent
+    investigating an account takeover needs to know the documents were pulled, and from which session.
 
     The URL carries its own signature and is therefore a credential for its lifetime. Never log it,
     never store it.
@@ -110,10 +109,9 @@ def sync(
 ) -> Error | MarketplaceDocumentUrl | None:
     """A short-lived URL that downloads one identity document.
 
-     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. docs/82
-    §7a asks *"who looked at this document"*, and the honest answer includes the account holder — a
-    support agent investigating an account takeover needs to know the documents were pulled, and from
-    which session.
+     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. asks *"who
+    looked at this document"*, and the honest answer includes the account holder — a support agent
+    investigating an account takeover needs to know the documents were pulled, and from which session.
 
     The URL carries its own signature and is therefore a credential for its lifetime. Never log it,
     never store it.
@@ -142,10 +140,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceDocumentUrl]:
     """A short-lived URL that downloads one identity document.
 
-     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. docs/82
-    §7a asks *"who looked at this document"*, and the honest answer includes the account holder — a
-    support agent investigating an account takeover needs to know the documents were pulled, and from
-    which session.
+     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. asks *"who
+    looked at this document"*, and the honest answer includes the account holder — a support agent
+    investigating an account takeover needs to know the documents were pulled, and from which session.
 
     The URL carries its own signature and is therefore a credential for its lifetime. Never log it,
     never store it.
@@ -177,10 +174,9 @@ async def asyncio(
 ) -> Error | MarketplaceDocumentUrl | None:
     """A short-lived URL that downloads one identity document.
 
-     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. docs/82
-    §7a asks *"who looked at this document"*, and the honest answer includes the account holder — a
-    support agent investigating an account takeover needs to know the documents were pulled, and from
-    which session.
+     ⛔⛔ **Every view is audit-logged**, including the seller's own view of their own passport. asks *"who
+    looked at this document"*, and the honest answer includes the account holder — a support agent
+    investigating an account takeover needs to know the documents were pulled, and from which session.
 
     The URL carries its own signature and is therefore a credential for its lifetime. Never log it,
     never store it.

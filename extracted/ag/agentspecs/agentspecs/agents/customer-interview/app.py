@@ -45,6 +45,8 @@ app = Agent.from_spec(
         "enabled": True,
         # Not offered by the pickers, as an application was not: run by id and from its own page.
         "listed": False,
+        # One of the examples the Studio lists to start from.
+        "example": True,
         # Its own suggestions (below), in place of those of the agent it extends.
         "suggestions": ["!replace"],
         "system_prompt_append": (
@@ -127,8 +129,8 @@ app = Agent.from_spec(
             ],
             "verified": {
                 "live": [
-                    "Tried signed out in the browser from its example's page "
-                    "(2026-10-04): the model answered. Its Python code did not run there.",
+                    "Tried signed out in the browser from its example's page: "
+                    "the model answered. Its Python code did not run there.",
                 ],
                 "recorded": [
                     "Its code runs in process in Datalayer's own tests with a scripted "

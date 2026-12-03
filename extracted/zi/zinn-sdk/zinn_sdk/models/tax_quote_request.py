@@ -18,8 +18,8 @@ T = TypeVar("T", bound="TaxQuoteRequest")
 
 @_attrs_define
 class TaxQuoteRequest:
-    """Net amounts the caller already holds, to be rated for display (#1482). ⛔ Nothing here re-prices: the amounts come
-    from the catalogue and come back rated, so this cannot become a second source of prices. Send exactly one of `items`
+    """Net amounts the caller already holds, to be rated for display. ⛔ Nothing here re-prices: the amounts come from the
+    catalogue and come back rated, so this cannot become a second source of prices. Send exactly one of `items`
     (display-only previews: bounded, never charged) or `cart_id` (signed-in route only: the server re-prices the
     caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds the lines itself, so a checkout figure never
     rests on client amounts). Both together, or neither, is a 422.
@@ -50,7 +50,7 @@ class TaxQuoteRequest:
                 the number is valid. The answer comes back as `vat_check`.
             cart_token (str | Unset): Public route only, optional. The visitor's guest cart token; used only to bound how
                 many VAT registry lookups one cart may cause.
-            currency (str | Unset): ISO 4217. Defaults to the `docs/29` §3.1 resolution for the request.
+            currency (str | Unset): ISO 4217. Defaults to the resolution for the request.
             per_item (bool | Unset): Absent means false. Which question is asked. `false` prices a BASKET exactly as its
                 invoice will be rounded (VAT once per rate group, leftover cents by largest remainder), so the totals are what
                 checkout charges: use it for a cart or checkout. `true` prices a LIST of independent items, each rated as its

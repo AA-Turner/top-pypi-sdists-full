@@ -24,8 +24,7 @@ class ResellerTaxRegistration:
         effective_from (datetime.date): The date the registration takes effect. Required and never defaulted to today:
             the date your tax authority gave you is usually not the day you enter it here, and guessing it either charges
             VAT for a period you were not liable for or misses one you were.
-        id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         scheme (ResellerTaxRegistrationScheme | Unset):  Default: ResellerTaxRegistrationScheme.STANDARD.
         effective_to (datetime.date | None | Unset): The date it ended, or `null` while still in force.
         in_force (bool | Unset): Whether this registration is in force today.

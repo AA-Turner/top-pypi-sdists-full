@@ -78,14 +78,14 @@ def sync_detailed(
 ) -> Response[DomainNameserverResync | Error]:
     """Who can move this domain's nameservers, and what the last resync concluded.
 
-     W43-79 (docs/719). Answered from our own records with no call to any registrar, so a screen may
-    render it on every load. `holder` says whether a resync is possible at all: `zinn` (registered with
-    us), `locked` (a route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
+     Answered from our own records with no call to any registrar, so a screen may render it on every
+    load. `holder` says whether a resync is possible at all: `zinn` (registered with us), `locked` (a
+    route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
     `connected_unknown` (a registrar is connected but no import has placed this domain in it yet), or
     `none`. Requires `sites.view`, RLS-scoped.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -114,14 +114,14 @@ def sync(
 ) -> DomainNameserverResync | Error | None:
     """Who can move this domain's nameservers, and what the last resync concluded.
 
-     W43-79 (docs/719). Answered from our own records with no call to any registrar, so a screen may
-    render it on every load. `holder` says whether a resync is possible at all: `zinn` (registered with
-    us), `locked` (a route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
+     Answered from our own records with no call to any registrar, so a screen may render it on every
+    load. `holder` says whether a resync is possible at all: `zinn` (registered with us), `locked` (a
+    route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
     `connected_unknown` (a registrar is connected but no import has placed this domain in it yet), or
     `none`. Requires `sites.view`, RLS-scoped.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -145,14 +145,14 @@ async def asyncio_detailed(
 ) -> Response[DomainNameserverResync | Error]:
     """Who can move this domain's nameservers, and what the last resync concluded.
 
-     W43-79 (docs/719). Answered from our own records with no call to any registrar, so a screen may
-    render it on every load. `holder` says whether a resync is possible at all: `zinn` (registered with
-    us), `locked` (a route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
+     Answered from our own records with no call to any registrar, so a screen may render it on every
+    load. `holder` says whether a resync is possible at all: `zinn` (registered with us), `locked` (a
+    route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
     `connected_unknown` (a registrar is connected but no import has placed this domain in it yet), or
     `none`. Requires `sites.view`, RLS-scoped.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -179,14 +179,14 @@ async def asyncio(
 ) -> DomainNameserverResync | Error | None:
     """Who can move this domain's nameservers, and what the last resync concluded.
 
-     W43-79 (docs/719). Answered from our own records with no call to any registrar, so a screen may
-    render it on every load. `holder` says whether a resync is possible at all: `zinn` (registered with
-    us), `locked` (a route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
+     Answered from our own records with no call to any registrar, so a screen may render it on every
+    load. `holder` says whether a resync is possible at all: `zinn` (registered with us), `locked` (a
+    route that keeps its own nameservers), a linked registrar vendor such as `godaddy`,
     `connected_unknown` (a registrar is connected but no import has placed this domain in it yet), or
     `none`. Requires `sites.view`, RLS-scoped.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

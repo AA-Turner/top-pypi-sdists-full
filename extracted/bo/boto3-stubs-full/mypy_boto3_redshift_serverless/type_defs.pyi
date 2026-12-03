@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Union
 
 from .literals import (
+    ExpressS3TableGranularityType,
     IdentityFederationModeType,
     LakehouseIdcRegistrationType,
     LakehouseRegistrationType,
@@ -59,6 +60,8 @@ __all__ = (
     "CreateNamespaceResponseTypeDef",
     "CreateReservationRequestTypeDef",
     "CreateReservationResponseTypeDef",
+    "CreateRoleAssociationRequestTypeDef",
+    "CreateRoleAssociationResponseTypeDef",
     "CreateScheduledActionRequestTypeDef",
     "CreateScheduledActionResponseTypeDef",
     "CreateSnapshotCopyConfigurationRequestTypeDef",
@@ -77,6 +80,8 @@ __all__ = (
     "DeleteNamespaceRequestTypeDef",
     "DeleteNamespaceResponseTypeDef",
     "DeleteResourcePolicyRequestTypeDef",
+    "DeleteRoleAssociationRequestTypeDef",
+    "DeleteRoleAssociationResponseTypeDef",
     "DeleteScheduledActionRequestTypeDef",
     "DeleteScheduledActionResponseTypeDef",
     "DeleteSnapshotCopyConfigurationRequestTypeDef",
@@ -89,12 +94,15 @@ __all__ = (
     "DeleteWorkgroupResponseTypeDef",
     "EndpointAccessTypeDef",
     "EndpointTypeDef",
+    "ExpressConfigurationTypeDef",
+    "ExpressS3TablePublishStatusTypeDef",
     "GetCredentialsRequestTypeDef",
     "GetCredentialsResponseTypeDef",
     "GetCustomDomainAssociationRequestTypeDef",
     "GetCustomDomainAssociationResponseTypeDef",
     "GetEndpointAccessRequestTypeDef",
     "GetEndpointAccessResponseTypeDef",
+    "GetExpressConfigurationResponseTypeDef",
     "GetIdentityCenterAuthTokenRequestTypeDef",
     "GetIdentityCenterAuthTokenResponseTypeDef",
     "GetNamespaceRequestTypeDef",
@@ -119,6 +127,8 @@ __all__ = (
     "GetUsageLimitResponseTypeDef",
     "GetWorkgroupRequestTypeDef",
     "GetWorkgroupResponseTypeDef",
+    "IamPrincipalInputTypeDef",
+    "IamPrincipalOutputTypeDef",
     "IdentityConfigurationOutputTypeDef",
     "IdentityConfigurationTypeDef",
     "IdentityConfigurationUnionTypeDef",
@@ -144,6 +154,8 @@ __all__ = (
     "ListReservationsRequestPaginateTypeDef",
     "ListReservationsRequestTypeDef",
     "ListReservationsResponseTypeDef",
+    "ListRoleAssociationsRequestTypeDef",
+    "ListRoleAssociationsResponseTypeDef",
     "ListScheduledActionsRequestPaginateTypeDef",
     "ListScheduledActionsRequestTypeDef",
     "ListScheduledActionsResponseTypeDef",
@@ -167,11 +179,15 @@ __all__ = (
     "ListWorkgroupsRequestPaginateTypeDef",
     "ListWorkgroupsRequestTypeDef",
     "ListWorkgroupsResponseTypeDef",
+    "LoggingConfigurationStatusTypeDef",
+    "LoggingConfigurationTypeDef",
     "ManagedWorkgroupListItemTypeDef",
     "NamespaceTypeDef",
     "NetworkInterfaceTypeDef",
     "PaginatorConfigTypeDef",
     "PerformanceTargetTypeDef",
+    "PrincipalInputTypeDef",
+    "PrincipalOutputTypeDef",
     "PutResourcePolicyRequestTypeDef",
     "PutResourcePolicyResponseTypeDef",
     "RecoveryPointTypeDef",
@@ -187,6 +203,7 @@ __all__ = (
     "RestoreTableFromRecoveryPointResponseTypeDef",
     "RestoreTableFromSnapshotRequestTypeDef",
     "RestoreTableFromSnapshotResponseTypeDef",
+    "RoleAssociationEntryTypeDef",
     "S3TablePublishStatusTypeDef",
     "ScheduleOutputTypeDef",
     "ScheduleTypeDef",
@@ -210,6 +227,8 @@ __all__ = (
     "UpdateCustomDomainAssociationResponseTypeDef",
     "UpdateEndpointAccessRequestTypeDef",
     "UpdateEndpointAccessResponseTypeDef",
+    "UpdateExpressConfigurationRequestTypeDef",
+    "UpdateExpressConfigurationResponseTypeDef",
     "UpdateLakehouseConfigurationRequestTypeDef",
     "UpdateLakehouseConfigurationResponseTypeDef",
     "UpdateNamespaceRequestTypeDef",
@@ -363,6 +382,13 @@ class VpcSecurityGroupMembershipTypeDef(TypedDict):
     vpcSecurityGroupId: NotRequired[str]
     status: NotRequired[str]
 
+class ExpressS3TablePublishStatusTypeDef(TypedDict):
+    s3Tables: NotRequired[list[str]]
+    s3TableNamespace: NotRequired[str]
+    s3TableGranularity: NotRequired[ExpressS3TableGranularityType]
+    enabledAll: NotRequired[bool]
+    lastIngestionTimes: NotRequired[dict[str, str]]
+
 class GetCredentialsRequestTypeDef(TypedDict):
     dbName: NotRequired[str]
     durationSeconds: NotRequired[int]
@@ -452,6 +478,13 @@ class GetUsageLimitRequestTypeDef(TypedDict):
 class GetWorkgroupRequestTypeDef(TypedDict):
     workgroupName: str
 
+class IamPrincipalInputTypeDef(TypedDict):
+    arn: str
+
+class IamPrincipalOutputTypeDef(TypedDict):
+    arn: str
+    resolvedUniqueId: NotRequired[str]
+
 class IdentityFederationSettingTypeDef(TypedDict):
     mode: NotRequired[IdentityFederationModeType]
     inherited: NotRequired[bool]
@@ -506,6 +539,10 @@ class ListReservationsRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     maxResults: NotRequired[int]
 
+class ListRoleAssociationsRequestTypeDef(TypedDict):
+    targetArn: str
+    roleType: NotRequired[str]
+
 class ListScheduledActionsRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     maxResults: NotRequired[int]
@@ -543,6 +580,14 @@ class ListWorkgroupsRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     maxResults: NotRequired[int]
     ownerAccount: NotRequired[str]
+
+class LoggingConfigurationTypeDef(TypedDict):
+    logExports: NotRequired[Sequence[LogExportType]]
+    logDestinationType: NotRequired[LogDestinationTypeType]
+    s3TableAction: NotRequired[S3TableActionType]
+    s3TableNames: NotRequired[Sequence[str]]
+    s3TableKmsKeyId: NotRequired[str]
+    s3TableGranularity: NotRequired[ExpressS3TableGranularityType]
 
 class S3TablePublishStatusTypeDef(TypedDict):
     s3Tables: NotRequired[list[str]]
@@ -837,6 +882,10 @@ class UpdateWorkgroupRequestTypeDef(TypedDict):
     trackName: NotRequired[str]
     extraComputeForAutomaticOptimization: NotRequired[bool]
 
+class LoggingConfigurationStatusTypeDef(TypedDict):
+    logExports: NotRequired[list[LogExportType]]
+    s3TablePublishStatus: NotRequired[ExpressS3TablePublishStatusTypeDef]
+
 class GetRecoveryPointResponseTypeDef(TypedDict):
     recoveryPoint: RecoveryPointTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -888,6 +937,12 @@ class RestoreTableFromRecoveryPointResponseTypeDef(TypedDict):
 class RestoreTableFromSnapshotResponseTypeDef(TypedDict):
     tableRestoreStatus: TableRestoreStatusTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class PrincipalInputTypeDef(TypedDict):
+    iam: NotRequired[IamPrincipalInputTypeDef]
+
+class PrincipalOutputTypeDef(TypedDict):
+    iam: NotRequired[IamPrincipalOutputTypeDef]
 
 class IdentityConfigurationOutputTypeDef(TypedDict):
     identityFederation: NotRequired[IdentityFederationSettingTypeDef]
@@ -971,6 +1026,11 @@ class ListScheduledActionsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class UpdateExpressConfigurationRequestTypeDef(TypedDict):
+    configParameters: NotRequired[Sequence[ConfigParameterTypeDef]]
+    maxCapacity: NotRequired[int]
+    loggingConfiguration: NotRequired[LoggingConfigurationTypeDef]
+
 class VpcEndpointTypeDef(TypedDict):
     vpcEndpointId: NotRequired[str]
     vpcId: NotRequired[str]
@@ -1001,6 +1061,32 @@ class ListReservationsResponseTypeDef(TypedDict):
     reservationsList: list[ReservationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class CreateRoleAssociationRequestTypeDef(TypedDict):
+    targetArn: str
+    roleType: str
+    principal: PrincipalInputTypeDef
+
+class DeleteRoleAssociationRequestTypeDef(TypedDict):
+    targetArn: str
+    roleType: str
+    principal: PrincipalInputTypeDef
+
+class CreateRoleAssociationResponseTypeDef(TypedDict):
+    targetArn: str
+    roleType: str
+    principal: PrincipalOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteRoleAssociationResponseTypeDef(TypedDict):
+    targetArn: str
+    roleType: str
+    principal: PrincipalOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RoleAssociationEntryTypeDef(TypedDict):
+    roleType: str
+    principals: list[PrincipalOutputTypeDef]
 
 class NamespaceTypeDef(TypedDict):
     namespaceArn: NotRequired[str]
@@ -1065,6 +1151,11 @@ class ScheduledActionResponseTypeDef(TypedDict):
     scheduledActionUuid: NotRequired[str]
 
 TargetActionUnionTypeDef = Union[TargetActionTypeDef, TargetActionOutputTypeDef]
+
+class ListRoleAssociationsResponseTypeDef(TypedDict):
+    targetArn: str
+    roleAssociations: list[RoleAssociationEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateNamespaceResponseTypeDef(TypedDict):
     namespace: NamespaceTypeDef
@@ -1151,6 +1242,15 @@ class UpdateEndpointAccessResponseTypeDef(TypedDict):
     endpoint: EndpointAccessTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class ExpressConfigurationTypeDef(TypedDict):
+    workgroupArn: NotRequired[str]
+    workgroupName: NotRequired[str]
+    configParameters: NotRequired[list[ConfigParameterTypeDef]]
+    maxCapacity: NotRequired[int]
+    endpoint: NotRequired[EndpointTypeDef]
+    dbName: NotRequired[str]
+    loggingConfiguration: NotRequired[LoggingConfigurationStatusTypeDef]
+
 class WorkgroupTypeDef(TypedDict):
     workgroupId: NotRequired[str]
     workgroupArn: NotRequired[str]
@@ -1215,6 +1315,14 @@ class UpdateScheduledActionRequestTypeDef(TypedDict):
     scheduledActionDescription: NotRequired[str]
     startTime: NotRequired[TimestampTypeDef]
     endTime: NotRequired[TimestampTypeDef]
+
+class GetExpressConfigurationResponseTypeDef(TypedDict):
+    expressConfiguration: ExpressConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateExpressConfigurationResponseTypeDef(TypedDict):
+    expressConfiguration: ExpressConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateWorkgroupResponseTypeDef(TypedDict):
     workgroup: WorkgroupTypeDef

@@ -63,9 +63,13 @@ from .type_defs import (
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PublisherTypeDef,
+    QuarantineRegisteredWorkloadRequestTypeDef,
+    QuarantineRegisteredWorkloadResponseTypeDef,
     SubmitRegistryRecordForApprovalRequestTypeDef,
     SubmitRegistryRecordForApprovalResponseTypeDef,
     TagResourceRequestTypeDef,
+    UnquarantineRegisteredWorkloadRequestTypeDef,
+    UnquarantineRegisteredWorkloadResponseTypeDef,
     UntagResourceRequestTypeDef,
     UpdatePublisherAssociationApprovalStatusRequestTypeDef,
     UpdateRegistryRecordRequestTypeDef,
@@ -136,8 +140,9 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[AssociatePublisherRequestTypeDef]
     ) -> AssociatePublisherResponseTypeDef:
         """
-        Associate a registry record with a publisher and assign the record a public
-        identifier under the publisher's domain.
+        Associates a registry record in Amazon Web Services Agent Registry with a
+        publisher and assigns the record a public identifier under the publisher's
+        verified domain.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/associate_publisher.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#associate_publisher)
@@ -147,7 +152,7 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[CreatePublisherRequestTypeDef]
     ) -> CreatePublisherResponseTypeDef:
         """
-        Create a publisher for a domain you control.
+        Creates a publisher for a domain that you control.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/create_publisher.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#create_publisher)
@@ -178,7 +183,7 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[DeletePublisherRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Delete a publisher.
+        Deletes a publisher.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/delete_publisher.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#delete_publisher)
@@ -208,8 +213,8 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[DisassociatePublisherRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Remove a registry record's publisher association and release its public
-        identifier.
+        Removes the publisher association from a registry record and releases the
+        record's public identifier.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/disassociate_publisher.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#disassociate_publisher)
@@ -217,8 +222,8 @@ class AgentRegistryControlClient(BaseClient):
 
     def get_publisher(self, **kwargs: Unpack[GetPublisherRequestTypeDef]) -> PublisherTypeDef:
         """
-        Get a publisher, including its verification status and the DNS challenge for
-        its domain.
+        Gets a publisher, including its domain verification status and the Domain Name
+        System (DNS) challenge for its domain.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/get_publisher.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#get_publisher)
@@ -248,7 +253,7 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[ListPublisherAssociationsRequestTypeDef]
     ) -> ListPublisherAssociationsResponseTypeDef:
         """
-        List the registry record associations your account created.
+        Lists the registry record associations that your account created.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/list_publisher_associations.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#list_publisher_associations)
@@ -258,8 +263,8 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[ListPublishersRequestTypeDef]
     ) -> ListPublishersResponseTypeDef:
         """
-        List the publishers your account owns, followed by the ACTIVE publishers shared
-        with your account.
+        Lists the publishers that your account owns, followed by the
+        <code>ACTIVE</code> publishers that are shared with your account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/list_publishers.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#list_publishers)
@@ -298,6 +303,16 @@ class AgentRegistryControlClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#list_tags_for_resource)
         """
 
+    def quarantine_registered_workload(
+        self, **kwargs: Unpack[QuarantineRegisteredWorkloadRequestTypeDef]
+    ) -> QuarantineRegisteredWorkloadResponseTypeDef:
+        """
+        Quarantines the workload that a registry record describes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/quarantine_registered_workload.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#quarantine_registered_workload)
+        """
+
     def submit_registry_record_for_approval(
         self, **kwargs: Unpack[SubmitRegistryRecordForApprovalRequestTypeDef]
     ) -> SubmitRegistryRecordForApprovalResponseTypeDef:
@@ -318,6 +333,16 @@ class AgentRegistryControlClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#tag_resource)
         """
 
+    def unquarantine_registered_workload(
+        self, **kwargs: Unpack[UnquarantineRegisteredWorkloadRequestTypeDef]
+    ) -> UnquarantineRegisteredWorkloadResponseTypeDef:
+        """
+        Lifts the quarantine on the workload that a registry record describes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/unquarantine_registered_workload.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#unquarantine_registered_workload)
+        """
+
     def untag_resource(self, **kwargs: Unpack[UntagResourceRequestTypeDef]) -> dict[str, Any]:
         """
         Removes one or more tags from the specified Amazon Web Services Agent Registry
@@ -331,8 +356,8 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[UpdatePublisherAssociationApprovalStatusRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Record the curator's decision (APPROVED or REJECTED) on a registry record's
-        publisher association.
+        Records a curator's decision, <code>APPROVED</code> or <code>REJECTED</code>,
+        on the publisher association of a registry record.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/update_publisher_association_approval_status.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#update_publisher_association_approval_status)
@@ -374,7 +399,8 @@ class AgentRegistryControlClient(BaseClient):
         self, **kwargs: Unpack[ValidatePublisherRequestTypeDef]
     ) -> ValidatePublisherResponseTypeDef:
         """
-        Restart domain verification for a publisher in FAILED or SUSPENDED.
+        Restarts domain verification for a publisher that is <code>FAILED</code> or
+        <code>SUSPENDED</code>.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/agent-registry-control/client/validate_publisher.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_agent_registry_control/client/#validate_publisher)

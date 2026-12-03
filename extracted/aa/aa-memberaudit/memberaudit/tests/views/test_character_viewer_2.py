@@ -507,6 +507,9 @@ class TestSkillSetsData(NoSocketsTestCase):
         self.assertEqual(row["skill_set_name"], "Ship 2")
         self.assertFalse(row["has_required"])
         self.assertIn("Caldari Carrier&nbsp;III", row["failed_required_skills"])
+        self.assertIn(
+            '<span class="badge text-bg-secondary">', row["failed_required_skills"]
+        )
         url = reverse(
             "memberaudit:character_skill_set_details",
             args=[character.pk, ship_2.id],
@@ -802,22 +805,31 @@ class TestSkillqueue(NoSocketsTestCase):
         self.assertEqual(strip_tags(row["skill_html"]), "Caldari Carrier V")
         self.assertEqual(strip_tags(row["remaining_html"]), "7 days")
 
-    def test_should_not_show_any_skill_when_not_active(self):
+    def test_should_show_skills_when_queue_paused(self):
+        # given
         CharacterSkillqueueEntryFactory(
             character=self.character,
             eve_type=self.amarr_carrier_skill_type,
-            finish_date=None,
             finished_level=5,
             queue_position=0,
+            start_date=None,
+            finish_date=None,
         )
         request = self.factory.get(
             reverse("memberaudit:character_skillqueue_data", args=[self.character.pk])
         )
         request.user = self.user
+        # when
         response = character_skillqueue_data(request, self.character.pk)
+        # then
         self.assertEqual(response.status_code, HTTPStatus.OK)
         data = json_response_to_python_2(response)
-        self.assertEqual(len(data), 0)
+        self.assertEqual(len(data), 1)
+        row = data[0]
+        self.assertFalse(row["is_active"])
+        self.assertFalse(row["is_completed"])
+        self.assertEqual(strip_tags(row["skill_html"]), "Amarr Carrier V")
+        self.assertEqual(strip_tags(row["remaining_html"]), "Paused")
 
 
 class TestStandings(NoSocketsTestCase):

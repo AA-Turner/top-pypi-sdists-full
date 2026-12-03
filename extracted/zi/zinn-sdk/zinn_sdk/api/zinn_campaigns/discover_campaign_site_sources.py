@@ -115,8 +115,8 @@ def sync_detailed(
     allowance and audit-logged (`email_marketing.site_source.ai_ranked`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DiscoverCampaignSiteSourcesBody):
 
     Raises:
@@ -152,8 +152,8 @@ def sync(
     allowance and audit-logged (`email_marketing.site_source.ai_ranked`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DiscoverCampaignSiteSourcesBody):
 
     Raises:
@@ -184,8 +184,8 @@ async def asyncio_detailed(
     allowance and audit-logged (`email_marketing.site_source.ai_ranked`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DiscoverCampaignSiteSourcesBody):
 
     Raises:
@@ -219,8 +219,8 @@ async def asyncio(
     allowance and audit-logged (`email_marketing.site_source.ai_ranked`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DiscoverCampaignSiteSourcesBody):
 
     Raises:

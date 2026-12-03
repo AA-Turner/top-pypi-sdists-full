@@ -1,4 +1,4 @@
-"""``flyte get``, ``suspend``, ``delete`` and ``connect sandbox``: sandboxes by name.
+"""``flyte get``, ``suspend``, ``delete``, ``connect`` and ``fork sandbox``: sandboxes by name.
 
 ``flyte get sandbox`` lists the project's sandboxes; ``flyte get sandbox NAME``
 shows one, and the runs it has had (a sandbox started again after its run
@@ -12,6 +12,11 @@ and come back to it. Leaving suspends it by default (``--on-exit``), so the
 next connect within ``--keep`` resumes it where it was, processes and all;
 the shell itself is found again by its name (``--shell-id``), unless it has
 exited or ``--new-shell`` asks for another.
+
+``flyte fork sandbox SOURCE NAME`` forks a running sandbox: NAME is restored
+from a snapshot of SOURCE, memory and processes and all, and is then a
+sandbox like any other (``flyte fork`` routes its ``sandbox`` subcommand
+here).
 
 ``connect`` is a group of its own (``flyte connect``) since the flyte CLI ships
 no such verb, as ``fork`` and ``mount`` are; flyte, the remote objects and the
@@ -45,11 +50,13 @@ SHELL_ENV = {"LANG": "C.UTF-8"}
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
-def _duration(value: str, what: str) -> float:
-    """``value`` in seconds: ``90``, ``90s``, ``10m``, ``2h`` or ``1d``."""
+def _duration(value: str, what: str, *, zero: bool = False) -> float:
+    """``value`` in seconds: ``90``, ``90s``, ``10m``, ``2h`` or ``1d``. Positive,
+    or 0 as well with ``zero``."""
     m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*", str(value))
-    if not m or float(m.group(1)) <= 0:
-        raise click.BadParameter(f"{value!r}: a positive duration, e.g. 90, 90s, 10m, 2h", param_hint=what)
+    if not m or float(m.group(1)) < 0 or (not zero and float(m.group(1)) == 0):
+        kind = "a duration of 0 or more" if zero else "a positive duration"
+        raise click.BadParameter(f"{value!r}: {kind}, e.g. 90, 90s, 10m, 2h", param_hint=what)
     return float(m.group(1)) * _UNITS[m.group(2) or "s"]
 
 
@@ -142,6 +149,8 @@ def get_sandbox(
 
 #: The longest a node keeps a suspended sandbox paused (its MAX_KEEP), seconds.
 MAX_KEEP_S = 3600
+#: How long a suspended SOURCE is kept after `flyte fork sandbox` resumed it to take the snapshot.
+SUSPENDED_SOURCE_KEEP_S = 600.0
 
 
 @click.group("suspend")
@@ -153,9 +162,12 @@ def suspend() -> None:
 @click.argument("name", type=str)
 @click.option(
     "--keep",
-    default="10m",
+    default="0",
     show_default=True,
-    help="How long it is kept suspended (at most 1h): a connect within that resumes it where it was.",
+    help=(
+        "How long it is kept paused (at most 1h): a connect within that resumes it where it was. "
+        "0 ends it once its snapshot is taken, and the next connect starts it again from that."
+    ),
 )
 @click.option("--ready-timeout", default="5m", show_default=True, help="How long to wait to reach it.")
 @click.pass_obj
@@ -172,7 +184,8 @@ def suspend_sandbox(
     Pauses it where it is, processes and all, and keeps it paused for
     --keep: `flyte connect sandbox NAME` (or `env.connect(NAME)`) within that
     resumes it in about a second. Past --keep its run ends, and a connect
-    starts its next run from the snapshot. A sandbox that has ended is left
+    starts its next run from the snapshot. --keep is 0 by default: its run
+    ends as soon as the snapshot is taken. A sandbox that has ended is left
     as it is.
 
     Examples:
@@ -183,7 +196,7 @@ def suspend_sandbox(
     """
     from flyteplugins.union.remote import Sandbox
 
-    keep_s = _duration(keep, "--keep")
+    keep_s = _duration(keep, "--keep", zero=True)
     if keep_s > MAX_KEEP_S:
         # The node keeps a suspended sandbox at most this long, and would cut it silently.
         raise click.BadParameter(f"at most 1h, got {keep}", param_hint="--keep")
@@ -213,9 +226,15 @@ async def _suspend(env: Any, name: str, keep: float, ready_timeout: float) -> No
         was = sb.connected
         snapshot = await sb.suspend(keep=keep)
     again = "already suspended: suspended again" if was == "resumed" else "suspended"
+    taken = f"snapshot {getattr(snapshot, 'name', '') or 'taken'}"
+    if not keep:
+        click.echo(
+            f"Sandbox {name} {again} and ended ({taken}): `flyte connect sandbox {name}` starts it again from that.",
+            err=True,
+        )
+        return
     click.echo(
-        f"Sandbox {name} {again} for {keep:g}s (snapshot {getattr(snapshot, 'name', '') or 'taken'}): "
-        f"`flyte connect sandbox {name}` within that resumes it.",
+        f"Sandbox {name} {again} for {keep:g}s ({taken}): `flyte connect sandbox {name}` within that resumes it.",
         err=True,
     )
 
@@ -655,9 +674,23 @@ async def _connect(
     finally:
         ticker.cancel()
         progress.stop()
+    _left(name, opts, getattr(sb, "left", None))
+
+
+def _left(name: str, opts: dict, left: Optional[str] = None) -> None:
+    """Says what leaving did to the sandbox named ``name`` (``left``, as the session recorded
+    it; else what ``--on-exit`` asked for), and how to come back."""
     keep = opts["keep"]
     again = f"flyte connect sandbox {name}"
-    if opts["on_exit"] == "suspend":
+    if left == "suspend_failed":
+        click.echo(
+            f"Warning: sandbox {name} could not be suspended, and was left running: `{again}` connects to it "
+            f"again, and `flyte suspend sandbox {name}` retries the suspend.",
+            err=True,
+        )
+    elif opts["on_exit"] == "suspend" and not keep:
+        click.echo(f"Sandbox {name} suspended and ended: `{again}` starts it again from its snapshot.", err=True)
+    elif opts["on_exit"] == "suspend":
         click.echo(f"Sandbox {name} suspended for {keep:g}s: `{again}` within that resumes it.", err=True)
     elif opts["on_exit"] == "detach":
         click.echo(f"Sandbox {name} left running: `{again}` connects to it again.", err=True)
@@ -722,7 +755,15 @@ async def _connected(sb: Any, opts: dict, overridden: List[str]) -> None:
     show_default=True,
     help="What leaving does to the sandbox: suspend it for --keep, leave it running, or close it.",
 )
-@click.option("--keep", default="10m", show_default=True, help="How long a suspended sandbox is kept (at most 1h).")
+@click.option(
+    "--keep",
+    default="0",
+    show_default=True,
+    help=(
+        "How long a suspended sandbox is kept paused (at most 1h): 0 ends it once its snapshot is taken, "
+        "and the next connect starts it again from that."
+    ),
+)
 @click.option("--ready-timeout", default="5m", show_default=True, help="How long to wait for the sandbox.")
 @click.pass_obj
 def connect_sandbox(
@@ -748,11 +789,13 @@ def connect_sandbox(
     """Open a shell in the sandbox named NAME, creating it if there is none.
 
     The same sandbox every time: leave it (Ctrl-] detaches, or exit the
-    shell) and connect again later to carry on. Leaving suspends it for
-    --keep by default, so a connect within that resumes it where it was, its
-    processes as they were; the shell is found again by its name unless it
-    exited. A sandbox suspended for longer than --keep has ended: a platform
-    with sandbox resume starts it again from its disk, one without says so.
+    shell) and connect again later to carry on. Leaving suspends it by
+    default; with --keep 10m (say) a connect within that resumes it where it
+    was, its processes as they were, and the shell is found again by its name
+    unless it exited. --keep is 0 by default: the sandbox ends as soon as its
+    snapshot is taken. A sandbox suspended for longer than --keep has ended: a
+    platform with sandbox resume starts it again from its disk, one without
+    says so.
 
     A sandbox this creates is made from --env, or from --cpu, --memory,
     --max-duration, --runtime and --network. One that exists keeps its own
@@ -775,10 +818,13 @@ def connect_sandbox(
         "shell_id": shell_id,
         "new_shell": new_shell,
         "on_exit": on_exit,
-        "keep": _duration(keep, "--keep"),
+        "keep": _duration(keep, "--keep", zero=True),
         "ready_timeout": _duration(ready_timeout, "--ready-timeout"),
         "terminal": _interactive(),
     }
+    if opts["keep"] > MAX_KEEP_S:
+        # The node keeps a suspended sandbox at most this long, and would cut it silently.
+        raise click.BadParameter(f"at most 1h, got {keep}", param_hint="--keep")
     flags = {
         "--image": image,
         "--cpu": cpu,
@@ -831,3 +877,224 @@ def connect_sandbox(
     finally:
         # However it ended (an error, Ctrl-C): the terminal is left as it was.
         progress.stop()
+
+
+# --- flyte fork sandbox ------------------------------------------------------------------------
+
+
+@click.command("sandbox", cls=common.CommandBase)
+@click.argument("source", type=str)
+@click.argument("name", type=str)
+@click.option(
+    "--network",
+    type=click.Choice(["none", "pypi", "internet"]),
+    default="none",
+    show_default=True,
+    help="Outbound network of the fork (the source's own is not known here: say it again to keep it).",
+)
+@click.option("--max-duration", help="The longest each run of the fork lives (e.g. 2h).")
+@click.option("--shell", default="bash", show_default=True, help="The shell to start, if it has none running.")
+@click.option(
+    "--shell-id",
+    default=SHELL_ID,
+    show_default=True,
+    help="The shell's name in the fork: the source's shell of that name runs on in it.",
+)
+@click.option("--new-shell", is_flag=True, help="Start a new shell, rather than attach to the forked one.")
+@click.option(
+    "--on-exit",
+    type=click.Choice(["suspend", "detach", "close"]),
+    default="suspend",
+    show_default=True,
+    help="What leaving does to the fork: suspend it for --keep, leave it running, or close it.",
+)
+@click.option(
+    "--keep",
+    default="0",
+    show_default=True,
+    help=(
+        "How long a suspended fork is kept paused (at most 1h): 0 ends it once its snapshot is taken, "
+        "and the next connect starts it again from that."
+    ),
+)
+@click.option("--ready-timeout", default="5m", show_default=True, help="How long to wait for each sandbox.")
+@click.pass_obj
+def fork_sandbox(
+    cfg: common.CLIConfig,
+    source: str,
+    name: str,
+    network: str,
+    max_duration: Optional[str],
+    shell: str,
+    shell_id: str,
+    new_shell: bool,
+    on_exit: str,
+    keep: str,
+    ready_timeout: str,
+    project: Optional[str] = None,
+    domain: Optional[str] = None,
+):
+    """Fork the running sandbox SOURCE into a new sandbox NAME, and open a shell in it.
+
+    NAME starts as SOURCE is at this instant, memory and processes and all:
+    it is restored from a snapshot of SOURCE, on a copy of its disk and the
+    volumes it mounts, with SOURCE's cpu and memory. Both run on, apart.
+    NAME is then a sandbox like any other: `flyte connect sandbox NAME`
+    reaches it again.
+
+    Taking the snapshot pauses SOURCE for about a second and resets its
+    connections: a command run in it at that moment is cut, and its guest's
+    network connections close (processes it started run on). NAME's
+    processes share whatever SOURCE's held (secrets, random state already
+    drawn); their network connections are gone too.
+
+    SOURCE must be running, and NAME must not exist. The fork runs on a node
+    like SOURCE's; its outbound network is --network, not SOURCE's.
+
+    Examples:
+
+        $ flyte fork sandbox my-agent my-agent-try-1
+
+        $ flyte fork sandbox my-agent try-2 --network internet --on-exit detach
+    """
+    from flyteplugins.union.errors import SandboxSessionError, SandboxUsageError
+    from flyteplugins.union.sandbox import _session
+
+    try:
+        for n in (source, name):
+            _session._remote().check_connect_name(n)
+    except SandboxUsageError as e:
+        raise click.BadParameter(str(e)) from e
+    if source == name:
+        raise click.BadParameter(f"the fork needs a name of its own, not {source!r}", param_hint="NAME")
+    opts = {
+        "shell": shell,
+        "shell_id": shell_id,
+        "new_shell": new_shell,
+        "on_exit": on_exit,
+        "keep": _duration(keep, "--keep", zero=True),
+        "ready_timeout": _duration(ready_timeout, "--ready-timeout"),
+        "terminal": _interactive(),
+    }
+    if opts["keep"] > MAX_KEEP_S:
+        raise click.BadParameter(f"at most 1h, got {keep}", param_hint="--keep")
+    duration = _duration(max_duration, "--max-duration") if max_duration else None
+    if not opts["terminal"]:
+        click.echo("Not on a terminal: forking without a shell.", err=True)
+
+    cfg.init(project=project, domain=domain)
+    # Everything that can refuse is asked before the snapshot, which pauses SOURCE.
+    _check_fork(source, name, project, domain)
+    try:
+        asyncio.run(_fork(source, name, opts, network, duration))
+    except click.ClickException:
+        raise
+    except (SandboxSessionError, SandboxUsageError) as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _check_fork(source: str, name: str, project: Optional[str], domain: Optional[str]) -> None:
+    """Refuses a fork before it touches anything: SOURCE not running, or NAME taken."""
+    from connectrpc.code import Code
+    from connectrpc.errors import ConnectError
+
+    from flyteplugins.union.remote import Sandbox
+
+    try:
+        Sandbox.get(source, project=project, domain=domain)
+    except ConnectError as e:
+        if e.code == Code.NOT_FOUND:
+            raise click.ClickException(f"No sandbox named {source}.") from e
+        raise click.ClickException(f"Unable to find sandbox {source}: {e}") from e
+    except Exception as e:
+        raise click.ClickException(f"Unable to find sandbox {source}: {e}") from e
+    try:
+        now = Sandbox.current(source, project=project, domain=domain)
+    except Exception as e:
+        raise click.ClickException(f"Unable to find sandbox {source}: {e}") from e
+    # A connect to one that isn't running would start or resume it: not a fork's to do.
+    if now.is_ended:
+        raise click.ClickException(
+            f"Sandbox {source} has ended ({now.phase}): only a running sandbox can be forked. "
+            f"`flyte connect sandbox {source}` starts it again."
+        )
+    if not now.is_ready:
+        raise click.ClickException(
+            f"Sandbox {source} is {now.state or 'starting'}: fork it once it is running "
+            f"(`flyte connect sandbox {source}` resumes a suspended one)."
+        )
+    try:
+        Sandbox.get(name, project=project, domain=domain)
+    except ConnectError as e:
+        if e.code == Code.NOT_FOUND:
+            return
+        raise click.ClickException(f"Unable to check whether sandbox {name} exists: {e}") from e
+    except Exception as e:
+        raise click.ClickException(f"Unable to check whether sandbox {name} exists: {e}") from e
+    # A connect would find it rather than restore the fork: a shell in the wrong sandbox.
+    raise click.ClickException(
+        f"Sandbox {name} exists already: fork into a new name (or `flyte delete sandbox {name}` first)."
+    )
+
+
+async def _fork(source: str, name: str, opts: dict, network: str, max_duration: Optional[float]) -> None:
+    from flyteplugins.union.sandbox._sandbox import keep_seconds
+
+    # SOURCE's own settings stand (it exists): this environment only reaches it.
+    lookup = _default_env(source, None, None, None, None, "microvm", "none")
+    async with lookup.connect(source, create=False, on_exit="detach", ready_timeout=opts["ready_timeout"]) as sb:
+        click.echo(f"Snapshotting sandbox {source}...", err=True)
+        snap = await sb.snapshot()
+        if sb.connected == "resumed":
+            # It was suspended (still within its --keep, so it reported ready): attaching resumed
+            # it. Put it back as it was found, rather than leave it running.
+            await sb.suspend(keep=keep_seconds(SUSPENDED_SOURCE_KEEP_S))
+            click.echo(
+                f"Sandbox {source} was suspended: it was resumed to take the snapshot, and suspended again "
+                f"(kept {SUSPENDED_SOURCE_KEEP_S / 60:g}m).",
+                err=True,
+            )
+    # Leaving SOURCE's block with "detach" leaves it as it was.
+    if snap.vcpus <= 0 or snap.mem_mib <= 0:
+        raise click.ClickException(
+            f"Snapshot {snap.name} of {source} has no size ({snap.vcpus} vCPU, {snap.mem_mib} MiB): it can't be "
+            f"restored as {name}."
+        )
+    click.echo(
+        f"Snapshot {snap.name} of {source} taken ({snap.vcpus} vCPU, {snap.mem_mib} MiB): restoring it as {name}.",
+        err=True,
+    )
+    # A restore needs the snapshot's cpu and memory. Snapshots are microVM memory snapshots:
+    # only a microVM restores one.
+    env = _default_env(name, None, str(snap.vcpus), f"{snap.mem_mib}Mi", max_duration, "microvm", network)
+    progress = _Progress(name)
+    progress.start()
+    ticker = asyncio.ensure_future(progress.ticking())
+    try:
+        # "detach" here, and on_exit done below once it is known to be the fork: a
+        # sandbox of that name made since the check is someone else's, never to suspend.
+        async with env.connect(
+            name,
+            snapshot=snap,
+            ready_timeout=opts["ready_timeout"],
+            on_exit="detach",
+            on_phase=progress,
+        ) as child:
+            ticker.cancel()
+            progress.stop()
+            if child.connected != "created":
+                # The connect found an existing NAME (made between the check and now), and may have
+                # resumed or restored it: say what it found, and leave it.
+                raise click.ClickException(
+                    f"Sandbox {name} was created by someone else while forking (the connect {child.connected} it): "
+                    f"it is not the fork, and was not changed further. Fork into another name; snapshot "
+                    f"{snap.name} is unused."
+                )
+            try:
+                await _connected(child, opts, [])
+            finally:
+                await env._leave(child, opts["on_exit"], keep_seconds(opts["keep"]))
+    finally:
+        ticker.cancel()
+        progress.stop()
+    _left(name, opts)

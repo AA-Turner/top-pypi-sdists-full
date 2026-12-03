@@ -271,6 +271,22 @@ impl<'a> SpecView<'a> {
         }
     }
 
+    pub(crate) fn rule_requires_all_conditions_of(self, rule: usize, earlier: usize) -> bool {
+        fn contains_all<T: PartialEq>(conditions: &[T], required: &[T]) -> bool {
+            required.iter().all(|id| conditions.contains(id))
+        }
+        match self {
+            Self::Owned(spec) => contains_all(
+                &spec.rules[rule].conditions,
+                &spec.rules[earlier].conditions,
+            ),
+            Self::Archived(spec) => contains_all(
+                &spec.rules()[rule].conditions,
+                &spec.rules()[earlier].conditions,
+            ),
+        }
+    }
+
     pub(crate) fn id_type(self) -> InternedStrRef<'a> {
         match self {
             Self::Owned(spec) => (&spec.id_type).into(),
@@ -314,6 +330,10 @@ impl<'a> SpecView<'a> {
             Self::Owned(spec) => spec.served_version,
             Self::Archived(spec) => spec.served_version(),
         }
+    }
+
+    pub(crate) fn distinct_served_version(self) -> Option<u32> {
+        self.served_version().filter(|v| Some(*v) != self.version())
     }
 
     pub(crate) fn forward_all_exposures(self) -> Option<bool> {

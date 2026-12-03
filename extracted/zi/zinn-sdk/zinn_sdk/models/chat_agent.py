@@ -20,8 +20,8 @@ T = TypeVar("T", bound="ChatAgent")
 
 @_attrs_define
 class ChatAgent:
-    """One site's AI chat agent (W42-L, `docs/594`). Everything a visitor sees is the customer's own branding — this
-    product is white-label by default.
+    """One site's AI chat agent. Everything a visitor sees is the customer's own branding — this product is white-label by
+    default.
 
         Attributes:
             id (UUID):

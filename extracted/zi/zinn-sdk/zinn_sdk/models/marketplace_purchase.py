@@ -26,20 +26,17 @@ class MarketplacePurchase:
     the platform takes from the seller is the seller's deal, not theirs.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            state (MarketplaceSaleState): Where one purchased package is in its life (docs/82 §3). The terminal state is
-                `accepted`, not `delivered`: delivery is the vendor's claim, acceptance is the buyer's act, and it is acceptance
-                that ends the refund window and releases the money.
-            listing_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            state (MarketplaceSaleState): Where one purchased package is in its life. The terminal state is `accepted`, not
+                `delivered`: delivery is the vendor's claim, acceptance is the buyer's act, and it is acceptance that ends the
+                refund window and releases the money.
+            listing_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             listing_title (str):
             package_name (str):
             amount_minor (int):
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
-            listed_amount_minor (int | Unset): L66 (docs/82 §2-fx) — the listed price (minor units of `listed_currency`).
-                Equal to `amount_minor` unless the buyer was charged in EUR/GBP; `amount_minor`/`currency` are always what the
-                buyer was charged.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
+            listed_amount_minor (int | Unset): the listed price (minor units of `listed_currency`). Equal to `amount_minor`
+                unless the buyer was charged in EUR/GBP; `amount_minor`/`currency` are always what the buyer was charged.
             listed_currency (str | Unset):
             package_description (str | Unset):
             vendor_display_name (str | Unset): Always "Zinn Digital®" (merchant of record). The vendor's own name is never
@@ -51,16 +48,15 @@ class MarketplacePurchase:
             revision_count (int | Unset):
             link_guarantee (MarketplaceLinkGuarantee | None | Unset): The watched page of a guaranteed link sale ([A283]);
                 null before delivery or when not watched.
-            billing_mode (MarketplaceBillingMode | Unset): How an offer is charged (docs/82 §2a). A property of the OFFER,
-                chosen by the seller from what the listing type permits — a $200 one-off audit and $150/month of link building
-                sit side by side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds
-                the permitted set.
+            billing_mode (MarketplaceBillingMode | Unset): How an offer is charged. A property of the OFFER, chosen by the
+                seller from what the listing type permits — a $200 one-off audit and $150/month of link building sit side by
+                side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds the permitted
+                set.
             billing_interval (None | str | Unset):
             period_index (int | Unset): 0 for a one-time sale and a subscription's first period; one per renewal.
             auto_accepts (bool | Unset): Read this BEFORE `accept_by`. A null `accept_by` means two completely different
                 things — not delivered yet, or this type never auto-accepts at all (an asset sale releasing on a handover
-                checklist, docs/83 §4.5) — and a UI that inferred "no deadline" from the null date would be wrong in both
-                directions.
+                checklist) — and a UI that inferred "no deadline" from the null date would be wrong in both directions.
             auto_accept_days (int | None | Unset):
             accept_by (datetime.datetime | None | Unset): When this purchase auto-accepts if the buyer does nothing.
             delivered_at (datetime.datetime | None | Unset):
@@ -70,7 +66,7 @@ class MarketplacePurchase:
                 fires rather than told after.
             last_revision_reason (str | Unset):
             last_revision_at (datetime.datetime | None | Unset):
-            order_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            order_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             created_at (datetime.datetime | Unset):
     """

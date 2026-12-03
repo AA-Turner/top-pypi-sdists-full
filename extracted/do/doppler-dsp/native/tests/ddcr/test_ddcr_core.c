@@ -7,11 +7,15 @@
  * serializers (hbdecim_r2c -> LO -> RateConverter), none of which have a
  * standalone C target.
  */
+#include "doppler/RateConverter/RateConverter_core.h"
 #include "doppler/ddcr/ddcr_core.h"
 #include "doppler/dp_complex.h"
 #include "dp_mf_test.h"
+#include "dp_round_test.h"
 #include "dp_test.h"
+#include <float.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -292,9 +296,8 @@ test_clipped_forwards (void)
   float          *in  = malloc (L * sizeof (float));
   float _Complex *out = malloc (L * sizeof (float _Complex));
   for (size_t i = 0; i < L; i++)
-    /* Past the encoder's PAPR headroom, which IS full scale — see
-       CIC_PAPR_HEADROOM. */
-    in[i] = (float)(2.0 * CIC_PAPR_HEADROOM * cos (0.11 * (double)i));
+    /* Past the CIC's full scale as built, CIC_PAPR_WIDE. */
+    in[i] = (float)(2.0 * CIC_PAPR_WIDE * cos (0.11 * (double)i));
 
   dp_ddcr_state_t *r = dp_ddcr_create_matched (0.0, 2.0 / 64.0, RC_PULSE_RRC,
                                                0.35, 8, 2.0, 1024);
@@ -348,6 +351,138 @@ test_scratch_persists (void)
   free (b);
 }
 
+/* The paired push is RateConverter's own pair behind this front end
+   (ratesync-timing.md 9.1): fed the same post-LO samples, a converter
+   built with the same arms returns the same out, dout, arm, cu and
+   pre-terminal tap, byte for byte: that is STRUCTURAL, the same external
+   function (dp_RateConverter_execute_ctrl_push_pair) on the same inputs.
+   The tap call is held the same way against a converter's TAP call on
+   its own post-LO samples. The pair's out is the tap call's to a T-tap
+   dot product's rounding (dp_round_test.h),
+   T * FLT_EPSILON * sum|h[arm]| * max|terminal input|, never to the byte:
+   the tap and the pair reach the terminal stage through separately
+   inlined copies of one body, and -O3 with fast math reassociates each
+   copy's reduction in its own order (#3462's flag bisection). The arm
+   kind reaches the cascade (has_derivative). Two plans, the two optimum
+   kinds, both ports steered. */
+static int
+test_pair_is_the_converters_pair (void)
+{
+  enum
+  {
+    N   = 6000,
+    CAP = 8
+  };
+  /* the halfband halves the input, so the cascade runs RateConverter's
+     two pair plans, 0.99 and 0.0625 */
+  static const double rates[2] = { 0.495, 0.03125 };
+  static const double psps[2]  = { 3.663, 4.0 };
+  for (int k = 0; k < 2; k++)
+    for (int sc = 0; sc < 2; sc++)
+      {
+        const int        arms = sc ? RC_ARM_UNIT_NOISE : RC_ARM_SYMBOL;
+        dp_ddcr_state_t *dp   = dp_ddcr_create_matched_scaled (
+            -0.03, rates[k], RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, arms);
+        dp_ddcr_state_t *dt = dp_ddcr_create_matched_scaled (
+            -0.03, rates[k], RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, arms);
+        dp_ddcr_state_t *ds = dp_ddcr_create_matched (
+            -0.03, rates[k], RC_PULSE_IANDD, 0.0, 1, psps[k], 1024);
+        dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+            2.0 * rates[k], 1, RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, arms);
+        dp_RateConverter_state_t *rt = dp_RateConverter_create_matched_scaled (
+            2.0 * rates[k], 1, RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, arms);
+        DP_REQUIRE (dp && dt && ds && rc && rt);
+        DP_CHECK (dp_ddcr_has_derivative (dp) == 1);
+        DP_CHECK (dp_ddcr_has_derivative (ds) == 0);
+        size_t total = 0, nd = 0;
+        int    same = 1, tap = 1, live = 0, pre_seen = 0;
+        float  pmax = 0.0f;
+        static float _Complex po[2 * N], pto[2 * N];
+        static uint32_t darm[2 * N];
+        for (size_t n = 0; n < N; n++)
+          {
+            const float x
+                = cosf (0.37f * (float)n) + 0.5f * sinf (0.11f * (float)n);
+            const double rctl = 2e-3 * sin (0.0037 * (double)n);
+            const double fctl = 1e-4 * cos (0.0011 * (double)n);
+            float _Complex o[CAP], d[CAP], ot[CAP], ro[CAP], rd[CAP];
+            uint32_t a[CAP], ra[CAP];
+            double   c[CAP], rcu[CAP];
+            float _Complex lo = 0.0f, lot = 0.0f, pp = 0.0f, pt = 0.0f;
+            float _Complex rp = 0.0f, rtp = 0.0f, rto[CAP];
+            int nlo = 0, nlot = 0, npp = -1, npt = -1, rnp = -1, rtnp = -1;
+            const size_t np = dp_ddcr_execute_ctrl_push_pair (
+                dp, x, rctl, fctl, o, d, a, c, CAP, &lo, &nlo, &pp, &npp);
+            const size_t nt = dp_ddcr_execute_ctrl_push_tap2 (
+                dt, x, rctl, fctl, ot, CAP, &lot, &nlot, &pt, &npt);
+            const size_t nr
+                = nlo ? dp_RateConverter_execute_ctrl_push_pair (
+                            rc, lo, rctl, ro, rd, ra, rcu, CAP, &rp, &rnp)
+                      : 0;
+            /* the tap call against the converter's tap call, on tap2's
+               own post-LO sample: structural, like the pair's */
+            const size_t nrt = nlot ? dp_RateConverter_execute_ctrl_push_tap (
+                                          rt, lot, rctl, rto, CAP, &rtp, &rtnp)
+                                    : 0;
+            same &= nt == nrt
+                    && (!nlot
+                        || (npt == rtnp
+                            && (npt != 1
+                                || memcmp (&pt, &rtp, sizeof pt) == 0)));
+            for (size_t j = 0; j < nt && j < nrt; j++)
+              same &= memcmp (&ot[j], &rto[j], sizeof ot[j]) == 0;
+            same &= np == nr;
+            tap &= np == nt;
+            /* the pre-terminal tap rides the pair as the converter's own */
+            same &= !nlo
+                    || (npp == rnp
+                        && (npp != 1 || memcmp (&pp, &rp, sizeof pp) == 0));
+            pre_seen |= npp == 1;
+            if (npp == 1)
+              pmax = fmaxf (pmax, cabsf (pp));
+            for (size_t j = 0; j < np && j < nr && j < nt; j++)
+              {
+                if (nd < 2 * N)
+                  {
+                    po[nd]   = o[j];
+                    pto[nd]  = ot[j];
+                    darm[nd] = a[j];
+                    nd++;
+                  }
+                same &= memcmp (&o[j], &ro[j], sizeof o[j]) == 0
+                        && memcmp (&d[j], &rd[j], sizeof d[j]) == 0
+                        && a[j] == ra[j]
+                        && memcmp (&c[j], &rcu[j], sizeof c[j]) == 0;
+                live |= crealf (d[j]) != 0.0f || cimagf (d[j]) != 0.0f;
+              }
+            total += np;
+          }
+        DP_CHECK_MSG (total > 100, "the plan emits outputs");
+        /* the bound, per output, from the terminal bank's own taps */
+        const resamp_state_t *bank
+            = (const resamp_state_t *)dp->rc->stage_ptrs[dp->rc->n_stages - 1];
+        DP_CHECK_MSG (nd == total, "every output is compared");
+        const double worst
+            = dp_round_worst_ratio (po, pto, darm, nd, bank->bank,
+                                    bank->num_phases, bank->num_taps, pmax);
+        printf ("%s plan %d arms %d: pair vs tap2, worst |diff| / bound "
+                "%.3g\n",
+                "ddcr", k, sc, worst);
+        tap &= worst <= 1.0;
+        DP_CHECK_MSG (
+            same, "the pair and the tap are the converter's, byte for byte");
+        DP_CHECK_MSG (tap, "the pair's out is the tap call's, to rounding");
+        DP_CHECK_MSG (pre_seen, "the pre-terminal tap is written");
+        DP_CHECK_MSG (live, "the derivative bank is read");
+        dp_RateConverter_destroy (rt);
+        dp_RateConverter_destroy (rc);
+        dp_ddcr_destroy (ds);
+        dp_ddcr_destroy (dt);
+        dp_ddcr_destroy (dp);
+      }
+  return 0;
+}
+
 int
 main (void)
 {
@@ -367,6 +502,7 @@ main (void)
   test_matched_recovers_symbols ();
   test_clipped_forwards ();
   test_scratch_persists ();
+  DP_CHECK (test_pair_is_the_converters_pair () == 0);
 
   DP_TEST_END ("test_ddcr_core");
 }

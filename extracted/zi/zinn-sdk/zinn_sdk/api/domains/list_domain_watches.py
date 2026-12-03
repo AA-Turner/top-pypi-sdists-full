@@ -93,9 +93,9 @@ def sync_detailed(
 ) -> Response[DomainWatchPage | Error]:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30, `docs/296` §5). Every domain registered with us and every
-    domain attached to hosting with us is on this list automatically; the customer may add any other
-    name they like, mute one, or remove it.
+     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
+    to hosting with us is on this list automatically; the customer may add any other name they like,
+    mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
@@ -146,9 +146,9 @@ def sync(
 ) -> DomainWatchPage | Error | None:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30, `docs/296` §5). Every domain registered with us and every
-    domain attached to hosting with us is on this list automatically; the customer may add any other
-    name they like, mute one, or remove it.
+     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
+    to hosting with us is on this list automatically; the customer may add any other name they like,
+    mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
@@ -194,9 +194,9 @@ async def asyncio_detailed(
 ) -> Response[DomainWatchPage | Error]:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30, `docs/296` §5). Every domain registered with us and every
-    domain attached to hosting with us is on this list automatically; the customer may add any other
-    name they like, mute one, or remove it.
+     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
+    to hosting with us is on this list automatically; the customer may add any other name they like,
+    mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off
@@ -245,9 +245,9 @@ async def asyncio(
 ) -> DomainWatchPage | Error | None:
     """The domains this customer is watching — ours, theirs and third parties'.
 
-     The domain monitor (⚖️ owner 2026-08-30, `docs/296` §5). Every domain registered with us and every
-    domain attached to hosting with us is on this list automatically; the customer may add any other
-    name they like, mute one, or remove it.
+     The domain monitor (⚖️ owner 2026-08-30). Every domain registered with us and every domain attached
+    to hosting with us is on this list automatically; the customer may add any other name they like,
+    mute one, or remove it.
 
     ⛔ **A removed watch is soft-removed and never returned here.** Auto-add runs on every provision, so
     a hard delete would let tomorrow's provision resurrect a domain the customer deliberately took off

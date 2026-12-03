@@ -21,7 +21,8 @@ class TriggerJobsRequest:
             Default: False.
         job_ids (list[UUID] | None | Unset): Jobs to trigger, each fired via its `default_trigger` (or `manual:<ref>`
             when it has none). At least one of `job_ids` or `selectors` must be non-empty.
-        profile (None | str | Unset): Profile override for all triggered runs.
+        profile (None | str | Unset): Deprecated: a job runs under its own profile. Only that profile's name is
+            accepted; any other is refused with 400.
         refresh (bool | Unset): Start each triggered job as a refresh, as `refresh` does for `create_job_run`; the
             progress of the jobs downstream of them is reset too. Ignored for a job whose `refresh_propagation` is `block`.
             Skipped jobs are not refreshed. Default: False.

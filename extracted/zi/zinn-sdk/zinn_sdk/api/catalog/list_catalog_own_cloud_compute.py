@@ -97,7 +97,7 @@ def sync_detailed(
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
     words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
     no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for (#1956).
+    languages is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.
@@ -151,7 +151,7 @@ def sync(
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
     words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
     no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for (#1956).
+    languages is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.
@@ -200,7 +200,7 @@ async def asyncio_detailed(
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
     words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
     no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for (#1956).
+    languages is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.
@@ -252,7 +252,7 @@ async def asyncio(
     ⛔ `locations` are **our** city slugs (`falkenstein`, `singapore`), never a supplier zone token. The
     words a visitor reads are a translated catalogue entry per locale (§2.19); a zone whose city we have
     no public words for is **omitted**, because a vendor inventory key on an indexed page in 58
-    languages is a footprint disclosure nobody asked for (#1956).
+    languages is a footprint disclosure nobody asked for.
 
     Args:
         include_sold_out (bool | Unset):  Default: False.

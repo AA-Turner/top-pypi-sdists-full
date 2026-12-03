@@ -81,7 +81,7 @@ def sync_detailed(
 ) -> Response[Error | ListAdsZarazConnectionsResponse200]:
     """The organisation's Cloudflare zones connected for Zaraz.
 
-     za-131 (docs/1006 §88). Gated on `ads.view`. Our own rows; no Cloudflare call.
+     Gated on `ads.view`. Our own rows; no Cloudflare call.
 
     Args:
         org_id (UUID | Unset):
@@ -112,7 +112,7 @@ def sync(
 ) -> Error | ListAdsZarazConnectionsResponse200 | None:
     """The organisation's Cloudflare zones connected for Zaraz.
 
-     za-131 (docs/1006 §88). Gated on `ads.view`. Our own rows; no Cloudflare call.
+     Gated on `ads.view`. Our own rows; no Cloudflare call.
 
     Args:
         org_id (UUID | Unset):
@@ -138,7 +138,7 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsZarazConnectionsResponse200]:
     """The organisation's Cloudflare zones connected for Zaraz.
 
-     za-131 (docs/1006 §88). Gated on `ads.view`. Our own rows; no Cloudflare call.
+     Gated on `ads.view`. Our own rows; no Cloudflare call.
 
     Args:
         org_id (UUID | Unset):
@@ -167,7 +167,7 @@ async def asyncio(
 ) -> Error | ListAdsZarazConnectionsResponse200 | None:
     """The organisation's Cloudflare zones connected for Zaraz.
 
-     za-131 (docs/1006 §88). Gated on `ads.view`. Our own rows; no Cloudflare call.
+     Gated on `ads.view`. Our own rows; no Cloudflare call.
 
     Args:
         org_id (UUID | Unset):

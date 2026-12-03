@@ -6,14 +6,11 @@ import time
 from pathlib import Path
 
 from ... import errors
+from ...settings.hosted import is_same_service
 from ..journal.journal import Journal
 
 if TYPE_CHECKING:
     from ...client.client import Client
-
-
-def _origin(url: str | None) -> str:
-    return (url or "").strip().rstrip("/").lower()
 
 
 def check_origin(directory: Path, client: Client, *, allow_mismatch: bool = False) -> list[str]:
@@ -23,7 +20,7 @@ def check_origin(directory: Path, client: Client, *, allow_mismatch: bool = Fals
     manifest = read_manifest(directory) or {}
     warnings_: list[str] = []
     recorded_url, current_url = manifest.get("base_url"), getattr(client.settings, "base_url", None)
-    if recorded_url and current_url and _origin(recorded_url) != _origin(current_url):
+    if recorded_url and current_url and not is_same_service(recorded_url, current_url):
         message = (
             f"recorded against {recorded_url}, but this login syncs to {current_url}"
         )

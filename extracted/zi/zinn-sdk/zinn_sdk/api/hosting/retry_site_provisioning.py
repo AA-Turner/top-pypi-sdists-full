@@ -125,7 +125,7 @@ def sync_detailed(
     good standing - exactly when `Site.install.retry.enabled` is `false`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProvisioningRetryRequest | Unset): Optional. Name another network to rebuild on
             (R42): validated exactly as `createSite` validates the same two fields. Only for a
@@ -190,7 +190,7 @@ def sync(
     good standing - exactly when `Site.install.retry.enabled` is `false`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProvisioningRetryRequest | Unset): Optional. Name another network to rebuild on
             (R42): validated exactly as `createSite` validates the same two fields. Only for a
@@ -250,7 +250,7 @@ async def asyncio_detailed(
     good standing - exactly when `Site.install.retry.enabled` is `false`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProvisioningRetryRequest | Unset): Optional. Name another network to rebuild on
             (R42): validated exactly as `createSite` validates the same two fields. Only for a
@@ -313,7 +313,7 @@ async def asyncio(
     good standing - exactly when `Site.install.retry.enabled` is `false`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProvisioningRetryRequest | Unset): Optional. Name another network to rebuild on
             (R42): validated exactly as `createSite` validates the same two fields. Only for a

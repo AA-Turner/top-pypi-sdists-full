@@ -104,8 +104,9 @@ def sync_detailed(
     """CreateJobRun
 
     Starts a run of the job's latest version with the workspace's latest deployment and
-    configuration, under `profile` or the job's own profile. A paused job still runs; pausing
-    only stops scheduled runs.
+    configuration, under the job's own profile. A paused job still runs; pausing only stops
+    scheduled runs. The deprecated `profile` is accepted only when it names the job's own profile;
+    any other is refused with 400.
 
     `mode` controls run creation:
     - `always` (default): always creates a new run (201).
@@ -113,14 +114,15 @@ def sync_detailed(
       otherwise creates a new one (201).
 
     Answers 400 for an archived job, and 404 when the job has no version or the workspace has no
-    deployment or configuration yet. A run the platform declines to start answers 409 or 403 with
+    deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
     `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role and answers 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role and answers
+    403. A job definition that declares no access is judged by its profile: `access` reads, any
+    other profile writes.
 
     Args:
         workspace_id (UUID):
@@ -154,8 +156,9 @@ def sync(
     """CreateJobRun
 
     Starts a run of the job's latest version with the workspace's latest deployment and
-    configuration, under `profile` or the job's own profile. A paused job still runs; pausing
-    only stops scheduled runs.
+    configuration, under the job's own profile. A paused job still runs; pausing only stops
+    scheduled runs. The deprecated `profile` is accepted only when it names the job's own profile;
+    any other is refused with 400.
 
     `mode` controls run creation:
     - `always` (default): always creates a new run (201).
@@ -163,14 +166,15 @@ def sync(
       otherwise creates a new one (201).
 
     Answers 400 for an archived job, and 404 when the job has no version or the workspace has no
-    deployment or configuration yet. A run the platform declines to start answers 409 or 403 with
+    deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
     `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role and answers 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role and answers
+    403. A job definition that declares no access is judged by its profile: `access` reads, any
+    other profile writes.
 
     Args:
         workspace_id (UUID):
@@ -199,8 +203,9 @@ async def asyncio_detailed(
     """CreateJobRun
 
     Starts a run of the job's latest version with the workspace's latest deployment and
-    configuration, under `profile` or the job's own profile. A paused job still runs; pausing
-    only stops scheduled runs.
+    configuration, under the job's own profile. A paused job still runs; pausing only stops
+    scheduled runs. The deprecated `profile` is accepted only when it names the job's own profile;
+    any other is refused with 400.
 
     `mode` controls run creation:
     - `always` (default): always creates a new run (201).
@@ -208,14 +213,15 @@ async def asyncio_detailed(
       otherwise creates a new one (201).
 
     Answers 400 for an archived job, and 404 when the job has no version or the workspace has no
-    deployment or configuration yet. A run the platform declines to start answers 409 or 403 with
+    deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
     `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role and answers 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role and answers
+    403. A job definition that declares no access is judged by its profile: `access` reads, any
+    other profile writes.
 
     Args:
         workspace_id (UUID):
@@ -247,8 +253,9 @@ async def asyncio(
     """CreateJobRun
 
     Starts a run of the job's latest version with the workspace's latest deployment and
-    configuration, under `profile` or the job's own profile. A paused job still runs; pausing
-    only stops scheduled runs.
+    configuration, under the job's own profile. A paused job still runs; pausing only stops
+    scheduled runs. The deprecated `profile` is accepted only when it names the job's own profile;
+    any other is refused with 400.
 
     `mode` controls run creation:
     - `always` (default): always creates a new run (201).
@@ -256,14 +263,15 @@ async def asyncio(
       otherwise creates a new one (201).
 
     Answers 400 for an archived job, and 404 when the job has no version or the workspace has no
-    deployment or configuration yet. A run the platform declines to start answers 409 or 403 with
+    deployment or configuration yet. A run the runtime declines to start answers 409 or 403 with
     a `code` naming why and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,
     `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,
     `compute_minutes_exhausted` (403), or `run_not_started` for any other reason (409).
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role and answers 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role and answers
+    403. A job definition that declares no access is judged by its profile: `access` reads, any
+    other profile writes.
 
     Args:
         workspace_id (UUID):

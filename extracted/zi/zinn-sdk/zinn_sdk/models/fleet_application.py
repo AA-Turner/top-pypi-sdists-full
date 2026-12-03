@@ -19,9 +19,9 @@ T = TypeVar("T", bound="FleetApplication")
 
 @_attrs_define
 class FleetApplication:
-    """One application the platform installs on its own fleet (docs/139). Distinct from `SiteApplication`, which is a
-    **vendor** catalogue entry read live from the resold platform: this one is ours, so it carries our own copy rather
-    than third-party marketing prose, and it names the stack it answers.
+    """One application the platform installs on its own fleet. Distinct from `SiteApplication`, which is a **vendor**
+    catalogue entry read live from the resold platform: this one is ours, so it carries our own copy rather than third-
+    party marketing prose, and it names the stack it answers.
 
         Attributes:
             category (FleetApplicationCategory): What kind of software an application is (s1006 Q305): the buy screen groups
@@ -35,13 +35,13 @@ class FleetApplication:
                 version is refused with a 422 on `php_version`.
             key (str): The identifier sent back when creating a site, e.g. `strapi`. Example: strapi.
             name (str): The project's own name, as a proper noun. Not translated. Example: Strapi.
-            stack_type (StackType): The application stack a site runs (docs/04 §1).
+            stack_type (StackType): The application stack a site runs.
 
-                `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139, docs/564): we install
-                them ourselves from each project's own distribution, and the tuning that makes them work — PHP extensions
-                through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a
-                resold package. A site on one of those stacks whose placement is not our fleet is refused rather than
-                provisioned as an empty account.
+                `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install them ourselves from
+                each project's own distribution, and the tuning that makes them work — PHP extensions through CloudLinux's
+                selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A
+                site on one of those stacks whose placement is not our fleet is refused rather than provisioned as an empty
+                account.
 
                 `php_app` and `one_click` are the two halves of "application hosting" and are not interchangeable. `one_click`
                 installs from a resold platform's own catalogue and can only be built on a resold deploy target; `php_app`
@@ -49,8 +49,8 @@ class FleetApplication:
                 built there. The applications each offers are read from different endpoints — `/v1/hosting/applications` for the
                 first, `/v1/hosting/fleet-applications` for the second.
             runtime (Runtime): The runtime the web server serves the site with. `node`, `python` and `ruby` are long-lived
-                application processes the web server itself runs (docs/715); `dotnet` is one the platform supervises and the web
-                server proxies to (docs/681 §6b).
+                application processes the web server itself runs; `dotnet` is one the platform supervises and the web server
+                proxies to.
             summary (str): One sentence of **our** copy describing what it is for. Localised through the frontend catalogue;
                 this is the English reference.
             admin_path (str): Where the customer signs in, relative to the site root. Example: /admin.
@@ -62,8 +62,8 @@ class FleetApplication:
                 organisations are offered it). The price is per month, net of tax, in integer minor units.
             vendor_url (str | Unset): The project's own site. Rendered as a link, never followed by us.
             product_lines (list[str] | Unset): Only on `listCatalogApplications`: the active product lines whose application
-                policy offers this application — the public site's one source for "which plans can install it" (D32723). A line
-                with no policy row offers nothing (fails closed).
+                policy offers this application — the public site's one source for "which plans can install it". A line with no
+                policy row offers nothing (fails closed).
     """
 
     category: FleetApplicationCategory

@@ -95,8 +95,8 @@ def sync_detailed(
      Declines a pending refund request; no money moves. Staff-only — requires `billing.refund`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundDecisionInput | Unset): A staff approve/reject decision — an optional internal
             note.
 
@@ -131,8 +131,8 @@ def sync(
      Declines a pending refund request; no money moves. Staff-only — requires `billing.refund`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundDecisionInput | Unset): A staff approve/reject decision — an optional internal
             note.
 
@@ -162,8 +162,8 @@ async def asyncio_detailed(
      Declines a pending refund request; no money moves. Staff-only — requires `billing.refund`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundDecisionInput | Unset): A staff approve/reject decision — an optional internal
             note.
 
@@ -196,8 +196,8 @@ async def asyncio(
      Declines a pending refund request; no money moves. Staff-only — requires `billing.refund`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundDecisionInput | Unset): A staff approve/reject decision — an optional internal
             note.
 

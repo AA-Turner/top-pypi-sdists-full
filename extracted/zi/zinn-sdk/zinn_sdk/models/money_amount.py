@@ -11,11 +11,11 @@ T = TypeVar("T", bound="MoneyAmount")
 
 @_attrs_define
 class MoneyAmount:
-    """A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+    """A money value — integer minor units + an ISO 4217 code.
 
     Attributes:
         amount_minor (int):  Example: 3000.
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
     """
 
     amount_minor: int

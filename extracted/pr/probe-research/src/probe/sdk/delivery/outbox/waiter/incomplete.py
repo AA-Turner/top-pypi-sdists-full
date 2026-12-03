@@ -90,11 +90,12 @@ _SERVER_NOT_SHOWN_ADVICE = (
 def get_recovery_server(base_url: str | None) -> str | None:
     """The server a recovery drain must be told (`PROBE_BASE_URL`), exactly as the run had it; None for
     the default one, which a fresh shell's drain matches by itself (both judged by
-    `normalize_endpoint`). An address with userinfo, a query or a fragment is never kept here: it is
-    printed, and a URL can carry a secret."""
-    from probe.sdk.settings.settings import DEFAULT_BASE_URL, normalize_endpoint
+    `settings.hosted.is_same_service`). An address with userinfo, a query or a fragment is never kept here: it
+    is printed, and a URL can carry a secret."""
+    from probe.sdk.settings.hosted import is_same_service
+    from probe.sdk.settings.settings import DEFAULT_BASE_URL
 
-    if not base_url or normalize_endpoint(base_url) == normalize_endpoint(DEFAULT_BASE_URL):
+    if not base_url or is_same_service(base_url, DEFAULT_BASE_URL):
         return None
     server = base_url.strip().rstrip("/")
     return server if _is_plain_url(server) else _SERVER_NOT_SHOWN

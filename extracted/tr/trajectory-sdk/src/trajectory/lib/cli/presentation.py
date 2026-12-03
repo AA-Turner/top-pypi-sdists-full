@@ -11,6 +11,8 @@ class Presenter:
   def render(command: str, value: Any) -> str:
     if not isinstance(value, dict):
       return json.dumps(value, indent=2, ensure_ascii=False)
+    if command == "docs":
+      return value["content"]
     if command in {"login", "whoami"}:
       organization = value.get("organization") or {}
       name = (

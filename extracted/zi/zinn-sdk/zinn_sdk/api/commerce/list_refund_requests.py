@@ -106,11 +106,11 @@ def sync_detailed(
      The refund requests in scope, newest first. Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (RefundRequestStatus | Unset): A refund request's lifecycle state (docs/05 §4.13).
+        status (RefundRequestStatus | Unset): A refund request's lifecycle state.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,11 +147,11 @@ def sync(
      The refund requests in scope, newest first. Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (RefundRequestStatus | Unset): A refund request's lifecycle state (docs/05 §4.13).
+        status (RefundRequestStatus | Unset): A refund request's lifecycle state.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,11 +183,11 @@ async def asyncio_detailed(
      The refund requests in scope, newest first. Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (RefundRequestStatus | Unset): A refund request's lifecycle state (docs/05 §4.13).
+        status (RefundRequestStatus | Unset): A refund request's lifecycle state.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -222,11 +222,11 @@ async def asyncio(
      The refund requests in scope, newest first. Cursor-paginated, RLS-scoped; requires `billing.view`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        status (RefundRequestStatus | Unset): A refund request's lifecycle state (docs/05 §4.13).
+        status (RefundRequestStatus | Unset): A refund request's lifecycle state.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

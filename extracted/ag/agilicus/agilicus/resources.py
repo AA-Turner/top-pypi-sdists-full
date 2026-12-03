@@ -176,7 +176,10 @@ def create_resource_group(ctx, resource_members, name, org_id=None):
     for member in resource_members:
         member_objs.append(agilicus.ResourceMember(id=member))
     spec = agilicus.ResourceSpec(
-        resource_members=member_objs, resource_type="group", name=name, org_id=org_id
+        resource_members=member_objs,
+        resource_type=agilicus.ResourceTypeEnum("group"),
+        name=name,
+        org_id=org_id,
     )
     resource = agilicus.Resource(spec=spec)
 

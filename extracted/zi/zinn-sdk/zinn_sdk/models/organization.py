@@ -20,12 +20,10 @@ T = TypeVar("T", bound="Organization")
 class Organization:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         type_ (OrgType): Organization type in the tenancy tree.
         name (str):  Example: Acme Agency.
-        default_currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example:
-            USD.
+        default_currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         status (OrganizationStatus):
         created_at (datetime.datetime):
         parent_org_id (None | Unset | UUID): Parent in the tenancy tree; null for a top-level org.

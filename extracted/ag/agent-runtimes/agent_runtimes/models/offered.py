@@ -81,9 +81,7 @@ _lock = asyncio.Lock()
 def catalogue_id(name: str) -> str | None:
     """The catalogue's id for a model as ai-inference names it, or ``None``.
 
-    ``bedrock/us.anthropic.claude-sonnet-4-6`` → ``bedrock:us.anthropic.claude-sonnet-4-6``;
-    an id the catalogue knows by an older name (its aliases) answers with
-    today's.
+    ``bedrock/us.anthropic.claude-sonnet-4-6`` → ``bedrock:us.anthropic.claude-sonnet-4-6``.
     """
     from agent_runtimes.specs.models import get_model
 
@@ -173,8 +171,7 @@ _given: dict[str, Any] = {"token": None, "expires_at": None}
 #: How long whatever needs the runtime's token at once waits for it, in
 #: seconds (`await_inference_token`): an always-on deployment's first keep on a
 #: fresh runtime starts its harness as the companion is still giving the
-#: runtime its token (r1, 28 October 2026: an OpenCode agent's keep
-#: refused with the note below, and fine on the next try).
+#: runtime its token.
 INFERENCE_TOKEN_WAIT = float(
     os.environ.get("AGENT_RUNTIMES_INFERENCE_TOKEN_WAIT", "30")
 )
@@ -778,7 +775,7 @@ def offered_model_ids(agent_id: str | None) -> list[str] | None:
 
 
 def _is_offered(model_id: str, offered: list[str]) -> bool:
-    """Whether a model is one of these, aliases read as the catalogue's ids."""
+    """Whether a model is one of these, each read as the catalogue's id."""
     return _canonical(model_id) in {_canonical(m) for m in offered}
 
 
@@ -851,7 +848,7 @@ def mode_model_problems(app: Any, offered: list[str]) -> list[str]:
 
 
 def _canonical(model_id: str) -> str:
-    """The catalogue's id for a model named by an alias; what was given otherwise."""
+    """The catalogue's id for a model, versioned or not; what was given otherwise."""
     from agent_runtimes.specs.models import get_model
 
     spec = get_model(model_id)

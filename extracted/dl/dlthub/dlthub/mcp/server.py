@@ -1,7 +1,7 @@
 from typing import Optional
 
 from dlt.common import logger
-from dlt._workspace.mcp import DltMCP
+from dlt._workspace.mcp.server import DltMCP
 
 from dlthub.project.project_context import ProjectRunContext
 from dlthub.mcp import tools

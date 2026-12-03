@@ -52,17 +52,20 @@ def _weight_files(root: Path, stem: str) -> tuple[list[Path], dict[str, str] | N
     return [single_path], None
 
 
-def _base_shapes(base_model: str, revision: str | None) -> dict[str, tuple[int, ...]]:
+def _base_tensors(
+    base_model: str, revision: str | None
+) -> dict[str, tuple[tuple[int, ...], str | None]]:
+    """Shape and safetensors dtype of every base tensor, from headers only."""
     from safetensors import safe_open
 
     root = Path(base_model).resolve()
     if root.is_dir():
         files, weight_map = _weight_files(root, "model")
-        shapes = {}
+        tensors = {}
         for path in files:
             with safe_open(path, framework="pt", device="cpu") as shard:
                 for key in shard.keys():
-                    if key in shapes:
+                    if key in tensors:
                         raise ValueError(f"Duplicate base tensor: {key}")
                     if (
                         weight_map is not None
@@ -72,16 +75,21 @@ def _base_shapes(base_model: str, revision: str | None) -> dict[str, tuple[int, 
                         raise ValueError(
                             f"Base weight index disagrees with shard for {key}"
                         )
-                    shapes[key] = tuple(shard.get_slice(key).get_shape())
-        if weight_map is not None and shapes.keys() != weight_map.keys():
+                    header = shard.get_slice(key)
+                    tensors[key] = (tuple(header.get_shape()), header.get_dtype())
+        if weight_map is not None and tensors.keys() != weight_map.keys():
             raise ValueError("Base checkpoint is missing indexed tensors")
-        return shapes
+        return tensors
     metadata = get_safetensors_metadata(base_model, revision=revision)
     return {
-        key: tuple(info.shape)
+        key: (tuple(info.shape), getattr(info, "dtype", None))
         for file in metadata.files_metadata.values()
         for key, info in file.tensors.items()
     }
+
+
+def _base_shapes(base_model: str, revision: str | None) -> dict[str, tuple[int, ...]]:
+    return {key: value[0] for key, value in _base_tensors(base_model, revision).items()}
 
 
 def _text_path(module: str) -> str:
@@ -91,26 +99,76 @@ def _text_path(module: str) -> str:
     return module
 
 
-def _matching_modules(module: str, shapes: dict[str, tuple[int, ...]]) -> list[str]:
-    if f"{module}.weight" in shapes:
-        return [module]
-    # River strips the text-model wrapper. Match only the documented wrappers,
-    # never an arbitrary suffix that could accidentally select the vision tower.
-    return [
-        name.removesuffix(".weight")
-        for name in shapes
-        if name.endswith(".weight")
-        and _text_path(name.removesuffix(".weight")) == _text_path(module)
-    ]
+# DeepSeek V4 checkpoints keep the reference implementation's spelling: SwiGLU
+# projections w1/w3/w2 and an output projection named head. River names them
+# gate_proj/up_proj/down_proj and lm_head.
+_CHECKPOINT_SPELLINGS = (
+    (
+        re.compile(r"^(layers\.\d+\.ffn\.(?:experts\.\d+|shared_experts))\.gate_proj$"),
+        r"\1.w1",
+    ),
+    (
+        re.compile(r"^(layers\.\d+\.ffn\.(?:experts\.\d+|shared_experts))\.up_proj$"),
+        r"\1.w3",
+    ),
+    (
+        re.compile(r"^(layers\.\d+\.ffn\.(?:experts\.\d+|shared_experts))\.down_proj$"),
+        r"\1.w2",
+    ),
+    (re.compile(r"^lm_head$"), "head"),
+)
 
 
-def _resolve_module(module: str, shapes: dict[str, tuple[int, ...]]) -> str:
-    candidates = _matching_modules(module, shapes)
-    if len(candidates) != 1:
-        raise ValueError(
-            f"Expected one HF base module for {module}, found {candidates}"
-        )
-    return candidates[0]
+class _BaseIndex:
+    """Base checkpoint tensor names, indexed by their text-model path."""
+
+    def __init__(
+        self,
+        shapes: dict[str, tuple[int, ...]],
+        dtypes: dict[str, str | None] | None = None,
+    ):
+        self.shapes = shapes
+        self.dtypes = dtypes or {}
+        self._modules: dict[str, list[str]] = {}
+        self._parameters: dict[str, list[str]] = {}
+        for name in shapes:
+            self._parameters.setdefault(_text_path(name), []).append(name)
+            if name.endswith(".weight"):
+                module = name.removesuffix(".weight")
+                self._modules.setdefault(_text_path(module), []).append(module)
+
+    def module_paths(self):
+        return self._modules.keys()
+
+    def modules(self, module: str) -> list[str]:
+        """Base modules a River module maps to.
+
+        River strips the text-model wrapper. Match only the documented
+        wrappers, never an arbitrary suffix that could accidentally select
+        the vision tower.
+        """
+        if f"{module}.weight" in self.shapes:
+            return [module]
+        text = _text_path(module)
+        found = self._modules.get(text)
+        if found is None:
+            for pattern, spelling in _CHECKPOINT_SPELLINGS:
+                alias, count = pattern.subn(spelling, text)
+                if count and alias in self._modules:
+                    found = self._modules[alias]
+                    break
+        return list(found or ())
+
+    def resolve(self, module: str) -> str:
+        candidates = self.modules(module)
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Expected one HF base module for {module}, found {candidates}"
+            )
+        return candidates[0]
+
+    def parameters(self, name: str) -> list[str]:
+        return list(self._parameters.get(_text_path(name), ()))
 
 
 def _pattern_value(patterns: dict, module: str, default: float) -> float:
@@ -120,7 +178,7 @@ def _pattern_value(patterns: dict, module: str, default: float) -> float:
     return default
 
 
-def _export_fused_experts(pairs, shapes, config):
+def _export_fused_experts(pairs, base, config):
     """Map independent expert updates to PEFT's 3D parameter adapters.
 
     Qwen's fused expert Parameters are [experts, out, in]. PEFT 0.18
@@ -132,7 +190,7 @@ def _export_fused_experts(pairs, shapes, config):
     groups = {}
     for module in list(pairs):
         match = re.fullmatch(r"(.+\.experts)\.(\d+)\.(gate|up|down)_proj", module)
-        if match is None or _matching_modules(module, shapes):
+        if match is None or base.modules(module):
             continue
         owner, expert, projection = match.groups()
         groups.setdefault(owner, {})[(int(expert), projection)] = (
@@ -152,17 +210,13 @@ def _export_fused_experts(pairs, shapes, config):
         ):
             if not any(projection in projections for expert, projection in experts):
                 continue
-            candidates = [
-                name
-                for name in shapes
-                if _text_path(name) == _text_path(f"{owner}.{parameter}")
-            ]
+            candidates = base.parameters(f"{owner}.{parameter}")
             if len(candidates) != 1:
                 raise ValueError(
                     f"Expected one fused HF expert parameter for {owner}.{parameter}, found {candidates}"
                 )
             target = candidates[0]
-            shape = shapes[target]
+            shape = base.shapes[target]
             if len(shape) != 3:
                 raise ValueError(f"Fused expert parameter must be 3D: {target}")
             count, rows, columns = shape
@@ -295,7 +349,7 @@ def export_hf_adapter(
             "Specify base_model or set base_model_name_or_path in adapter_config.json"
         )
     revision = revision if revision is not None else config.get("revision")
-    shapes = _base_shapes(base_model, revision)
+    index = _BaseIndex(_base_shapes(base_model, revision))
     files, weight_map = _weight_files(source, "adapter_model")
     pairs = {}
     seen = set()
@@ -319,7 +373,7 @@ def export_hf_adapter(
     if not pairs:
         raise ValueError("Adapter checkpoint has no LoRA tensors")
 
-    tensors, parameters, ranks, alphas = _export_fused_experts(pairs, shapes, config)
+    tensors, parameters, ranks, alphas = _export_fused_experts(pairs, index, config)
     targets = set()
     for module, pair in pairs.items():
         if pair.keys() != {"A", "B"}:
@@ -333,16 +387,14 @@ def export_hf_adapter(
             raise ValueError(
                 f"Invalid LoRA shapes/rank for {module}: A={tuple(a.shape)}, B={tuple(b.shape)}, r={rank}"
             )
-        if module.endswith(".linear_attn.in_proj_qkvz") and not _matching_modules(
-            module, shapes
-        ):
+        if module.endswith(".linear_attn.in_proj_qkvz") and not index.modules(module):
             outputs = [
-                _resolve_module(module.removesuffix("in_proj_qkvz") + suffix, shapes)
+                index.resolve(module.removesuffix("in_proj_qkvz") + suffix)
                 for suffix in ("in_proj_qkv", "in_proj_z")
             ]
         else:
-            outputs = [_resolve_module(module, shapes)]
-        sizes = [shapes[f"{target}.weight"] for target in outputs]
+            outputs = [index.resolve(module)]
+        sizes = [index.shapes[f"{target}.weight"] for target in outputs]
         if (
             any(len(shape) != 2 or shape[1] != a.shape[1] for shape in sizes)
             or sum(shape[0] for shape in sizes) != b.shape[0]

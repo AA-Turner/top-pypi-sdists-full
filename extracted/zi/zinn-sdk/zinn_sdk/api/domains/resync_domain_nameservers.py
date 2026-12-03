@@ -92,14 +92,14 @@ def sync_detailed(
     needs from the DNS provider actually holding its zone, and sets them at the registrar — ours, or the
     customer's connected one. Returns `202`; the outcome lands on `last_outcome` a few seconds later.
 
-    A domain with **no site** (docs/844) is "use our nameservers": when we hold no zone for it
-    (`has_zone: false`) the press PREPARES one on our DNS with a copy of what the domain publishes today
-    and changes nothing at the registrar (`last_outcome: zone_prepared`), so the records can be checked
-    first; when we do, the press delegates the domain to the nameservers that zone reports. `409` when
-    no credential we hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
+    A domain with **no site** is "use our nameservers": when we hold no zone for it (`has_zone: false`)
+    the press PREPARES one on our DNS with a copy of what the domain publishes today and changes nothing
+    at the registrar (`last_outcome: zone_prepared`), so the records can be checked first; when we do,
+    the press delegates the domain to the nameservers that zone reports. `409` when no credential we
+    hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -132,14 +132,14 @@ def sync(
     needs from the DNS provider actually holding its zone, and sets them at the registrar — ours, or the
     customer's connected one. Returns `202`; the outcome lands on `last_outcome` a few seconds later.
 
-    A domain with **no site** (docs/844) is "use our nameservers": when we hold no zone for it
-    (`has_zone: false`) the press PREPARES one on our DNS with a copy of what the domain publishes today
-    and changes nothing at the registrar (`last_outcome: zone_prepared`), so the records can be checked
-    first; when we do, the press delegates the domain to the nameservers that zone reports. `409` when
-    no credential we hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
+    A domain with **no site** is "use our nameservers": when we hold no zone for it (`has_zone: false`)
+    the press PREPARES one on our DNS with a copy of what the domain publishes today and changes nothing
+    at the registrar (`last_outcome: zone_prepared`), so the records can be checked first; when we do,
+    the press delegates the domain to the nameservers that zone reports. `409` when no credential we
+    hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -167,14 +167,14 @@ async def asyncio_detailed(
     needs from the DNS provider actually holding its zone, and sets them at the registrar — ours, or the
     customer's connected one. Returns `202`; the outcome lands on `last_outcome` a few seconds later.
 
-    A domain with **no site** (docs/844) is "use our nameservers": when we hold no zone for it
-    (`has_zone: false`) the press PREPARES one on our DNS with a copy of what the domain publishes today
-    and changes nothing at the registrar (`last_outcome: zone_prepared`), so the records can be checked
-    first; when we do, the press delegates the domain to the nameservers that zone reports. `409` when
-    no credential we hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
+    A domain with **no site** is "use our nameservers": when we hold no zone for it (`has_zone: false`)
+    the press PREPARES one on our DNS with a copy of what the domain publishes today and changes nothing
+    at the registrar (`last_outcome: zone_prepared`), so the records can be checked first; when we do,
+    the press delegates the domain to the nameservers that zone reports. `409` when no credential we
+    hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -205,14 +205,14 @@ async def asyncio(
     needs from the DNS provider actually holding its zone, and sets them at the registrar — ours, or the
     customer's connected one. Returns `202`; the outcome lands on `last_outcome` a few seconds later.
 
-    A domain with **no site** (docs/844) is "use our nameservers": when we hold no zone for it
-    (`has_zone: false`) the press PREPARES one on our DNS with a copy of what the domain publishes today
-    and changes nothing at the registrar (`last_outcome: zone_prepared`), so the records can be checked
-    first; when we do, the press delegates the domain to the nameservers that zone reports. `409` when
-    no credential we hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
+    A domain with **no site** is "use our nameservers": when we hold no zone for it (`has_zone: false`)
+    the press PREPARES one on our DNS with a copy of what the domain publishes today and changes nothing
+    at the registrar (`last_outcome: zone_prepared`), so the records can be checked first; when we do,
+    the press delegates the domain to the nameservers that zone reports. `409` when no credential we
+    hold can move it (`holder` `none` or `locked`). Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

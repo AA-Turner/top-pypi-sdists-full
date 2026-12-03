@@ -84,12 +84,12 @@ def sync_detailed(
     """A TikTok advertiser's campaigns, ad groups and ads with status, budget, bid and 7-day spend
     (TTFULL).
 
-     Gated on `ads.view`. Read from TikTok now (TTFULL, docs/1006 §TikTok writes): every campaign, ad
-    group and ad TikTok lists (deleted ones it does not), whether each is serving, its own budget and
-    bid (null where it has none), the audiences an ad group excludes and its spend over the last
-    `since_days` days. `grants` is what this connection's grant may do, measured from TikTok's answers
-    (`writes`, `audiences`, `diagnosis`; absent = not measured yet). Refusals (`422`):
-    `noSuchConnection` (not a TikTok connection), `needsReconnect`.
+     Gated on `ads.view`. Read from TikTok now (TTFULL, writes): every campaign, ad group and ad TikTok
+    lists (deleted ones it does not), whether each is serving, its own budget and bid (null where it has
+    none), the audiences an ad group excludes and its spend over the last `since_days` days. `grants` is
+    what this connection's grant may do, measured from TikTok's answers (`writes`, `audiences`,
+    `diagnosis`; absent = not measured yet). Refusals (`422`): `noSuchConnection` (not a TikTok
+    connection), `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -121,12 +121,12 @@ def sync(
     """A TikTok advertiser's campaigns, ad groups and ads with status, budget, bid and 7-day spend
     (TTFULL).
 
-     Gated on `ads.view`. Read from TikTok now (TTFULL, docs/1006 §TikTok writes): every campaign, ad
-    group and ad TikTok lists (deleted ones it does not), whether each is serving, its own budget and
-    bid (null where it has none), the audiences an ad group excludes and its spend over the last
-    `since_days` days. `grants` is what this connection's grant may do, measured from TikTok's answers
-    (`writes`, `audiences`, `diagnosis`; absent = not measured yet). Refusals (`422`):
-    `noSuchConnection` (not a TikTok connection), `needsReconnect`.
+     Gated on `ads.view`. Read from TikTok now (TTFULL, writes): every campaign, ad group and ad TikTok
+    lists (deleted ones it does not), whether each is serving, its own budget and bid (null where it has
+    none), the audiences an ad group excludes and its spend over the last `since_days` days. `grants` is
+    what this connection's grant may do, measured from TikTok's answers (`writes`, `audiences`,
+    `diagnosis`; absent = not measured yet). Refusals (`422`): `noSuchConnection` (not a TikTok
+    connection), `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -153,12 +153,12 @@ async def asyncio_detailed(
     """A TikTok advertiser's campaigns, ad groups and ads with status, budget, bid and 7-day spend
     (TTFULL).
 
-     Gated on `ads.view`. Read from TikTok now (TTFULL, docs/1006 §TikTok writes): every campaign, ad
-    group and ad TikTok lists (deleted ones it does not), whether each is serving, its own budget and
-    bid (null where it has none), the audiences an ad group excludes and its spend over the last
-    `since_days` days. `grants` is what this connection's grant may do, measured from TikTok's answers
-    (`writes`, `audiences`, `diagnosis`; absent = not measured yet). Refusals (`422`):
-    `noSuchConnection` (not a TikTok connection), `needsReconnect`.
+     Gated on `ads.view`. Read from TikTok now (TTFULL, writes): every campaign, ad group and ad TikTok
+    lists (deleted ones it does not), whether each is serving, its own budget and bid (null where it has
+    none), the audiences an ad group excludes and its spend over the last `since_days` days. `grants` is
+    what this connection's grant may do, measured from TikTok's answers (`writes`, `audiences`,
+    `diagnosis`; absent = not measured yet). Refusals (`422`): `noSuchConnection` (not a TikTok
+    connection), `needsReconnect`.
 
     Args:
         connection_id (UUID):
@@ -188,12 +188,12 @@ async def asyncio(
     """A TikTok advertiser's campaigns, ad groups and ads with status, budget, bid and 7-day spend
     (TTFULL).
 
-     Gated on `ads.view`. Read from TikTok now (TTFULL, docs/1006 §TikTok writes): every campaign, ad
-    group and ad TikTok lists (deleted ones it does not), whether each is serving, its own budget and
-    bid (null where it has none), the audiences an ad group excludes and its spend over the last
-    `since_days` days. `grants` is what this connection's grant may do, measured from TikTok's answers
-    (`writes`, `audiences`, `diagnosis`; absent = not measured yet). Refusals (`422`):
-    `noSuchConnection` (not a TikTok connection), `needsReconnect`.
+     Gated on `ads.view`. Read from TikTok now (TTFULL, writes): every campaign, ad group and ad TikTok
+    lists (deleted ones it does not), whether each is serving, its own budget and bid (null where it has
+    none), the audiences an ad group excludes and its spend over the last `since_days` days. `grants` is
+    what this connection's grant may do, measured from TikTok's answers (`writes`, `audiences`,
+    `diagnosis`; absent = not measured yet). Refusals (`422`): `noSuchConnection` (not a TikTok
+    connection), `needsReconnect`.
 
     Args:
         connection_id (UUID):

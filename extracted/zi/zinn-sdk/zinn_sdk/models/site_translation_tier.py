@@ -19,12 +19,11 @@ class SiteTranslationTier:
         price_minor (int): Monthly price in minor units of `currency` (§2.8 — never a float), converted server-side for
             the caller.
         currency (str): The currency `price_minor` is in — **the caller's**, not the stored USD. ⛔ This field returned a
-            hardcoded `USD` until D19222, while `GET /v1/extras` quoted the same three products converted, so one console
-            showed one product at two prices in two currencies (measured on production: `$19.00` on the site's Translation
-            tab against `IDR 1,042,000 / mo` on the storefront). Both endpoints now price through the same
-            `extras.service.quoted_price` the purchase captures, so what is shown is what is billed. A currency with no
-            stored FX rate reports `USD` rather than labelling an unconverted number with the requested symbol. Example:
-            USD.
+            hardcoded `USD`, while `GET /v1/extras` quoted the same three products converted, so one console showed one
+            product at two prices in two currencies (measured on production: `$19.00` on the site's Translation tab against
+            `IDR 1,042,000 / mo` on the storefront). Both endpoints now price through the same `extras.service.quoted_price`
+            the purchase captures, so what is shown is what is billed. A currency with no stored FX rate reports `USD`
+            rather than labelling an unconverted number with the requested symbol. Example: USD.
     """
 
     code: str

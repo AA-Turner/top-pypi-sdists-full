@@ -29,7 +29,7 @@ docker)
     line="${line/#docker /$CONTAINER }"
     echo "$line"
     out="$($line)"
-    printf '%s\n' "$out" | head -5
+    printf '%s\n' "$out" | sed -n 1,5p
     [ -n "$out" ] || { echo "docs-walk-docker: the image printed nothing"; exit 1; }
     ;;
 walk)
@@ -41,7 +41,9 @@ walk)
     git -C "$src" fetch -q "$ROOT" HEAD
     git -C "$src" checkout -q --detach FETCH_HEAD
     echo "walking commit $(git -C "$src" rev-parse HEAD) ($MODE, v$V, $IMAGE, $CONTAINER)"
-    run() { "$CONTAINER" run --rm --init --pull=never "$@"; }
+    # -e APT_STALL_CONFIG: the Makefile's apt stall options, which each
+    # container's script writes as a drop-in (tests/install/apt-stall.sh).
+    run() { "$CONTAINER" run --rm --init --pull=never -e APT_STALL_CONFIG "$@"; }
     # A directory of this run's own: an artifact left by an earlier run (an
     # older wheel, other .debs) must never be walked as if it were this one's.
     mkdir -p "$WORK"

@@ -22,7 +22,7 @@ class ExtraPurchaseArrearsOrdersItem:
         order_id (UUID):
         human_ref (str):
         due_on (datetime.date):
-        total (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        total (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
     """
 
     order_id: UUID

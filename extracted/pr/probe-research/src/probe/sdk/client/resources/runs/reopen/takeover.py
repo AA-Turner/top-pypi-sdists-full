@@ -220,6 +220,11 @@ class TakeoverMixin:
           SIGTERM close wrote (`probe_finish.reason` 'preempted', #2119): a
           scheduler's stop, which is how `scontrol requeue` ends the attempt
           it is about to start again with the same PROBE_RUN_ID.
+        * 'completed' with nothing ever attached -- ask the server to reopen it. A
+          cluster queue ends such a run when its job finishes without calling Probe
+          (T20), a guess; this attach proves otherwise (a launcher whose child
+          attaches late, a slow first attach). The server reopens only that case
+          and refuses any other completed run, and this raises as below.
         * any other 'failed' / 'canceled' / anything past the window -- raise,
           naming the run and when it ended. Somebody chose that ending.
         * reopen refused because a concurrent attach won -- re-read and accept
@@ -229,14 +234,16 @@ class TakeoverMixin:
         if status in self._LIVE_RUN_STATUSES:
             return data
         run_id = data["id"]
-        if status not in self._REOPENABLE_ON_ATTACH and not self._ended_by_preemption(data):
-            raise errors.ConflictError(
-                f"run {data.get('slug') or run_id} is {status!r} and will not be "
-                f"reopened by attach (ended {data.get('ended_at')!r}). Something "
-                "chose that ending. If PROBE_RUN_ID is left over from an earlier "
-                "job, clear it; to deliberately continue this run, reopen it "
-                "explicitly with `probe run reopen`."
-            )
+        chosen = errors.ConflictError(
+            f"run {data.get('slug') or run_id} is {status!r} and will not be "
+            f"reopened by attach (ended {data.get('ended_at')!r}). Something "
+            "chose that ending. If PROBE_RUN_ID is left over from an earlier "
+            "job, clear it; to deliberately continue this run, reopen it "
+            "explicitly with `probe run reopen`."
+        )
+        is_queue_guess = status == "completed" and not data.get("attached_at")
+        if status not in self._REOPENABLE_ON_ATTACH and not self._ended_by_preemption(data) and not is_queue_guess:
+            raise chosen
         ended_at = data.get("ended_at")
         if ended_at and self._older_than_reopen_window(ended_at):
             raise errors.ConflictError(
@@ -261,6 +268,14 @@ class TakeoverMixin:
             fresh = self.get_run(run_id)
             if fresh.get("status") in self._LIVE_RUN_STATUSES:
                 return fresh
+            if is_queue_guess:
+                # The server says somebody chose this completion (a launcher's run, an older server).
+                raise chosen from None
+            raise
+        except errors.NotFoundError:
+            if is_queue_guess:
+                # A server older than /reopen: the same refusal attach always gave a completed run.
+                raise chosen from None
             raise
         row = receipt.get("run") or receipt
         if receipt.get("write_epoch") is not None:

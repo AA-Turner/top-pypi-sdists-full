@@ -7,8 +7,8 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
+from ..models.run_exit_reason import RunExitReason
 from ..models.run_status import RunStatus
 from ..types import UNSET, Unset
 
@@ -42,6 +42,9 @@ class JobRunResponse:
             started through the API, `null` for runs the scheduler, another job or a public URL started.
         updated_at (datetime.datetime): When it was last changed.
         workspace_id (UUID): The ID of the workspace the run belongs to
+        attempt (int | Unset): Which try this is of the run, starting at 1. Later tries share `number`. Default: 1.
+        exit_code (int | None | Unset): Process exit code of a finished run; null until the run has one.
+        exit_reason (None | RunExitReason | str | Unset): Why the run finished, when that is known.
         interval_end (datetime.datetime | None | Unset): End of the interval the run processes; `null` for a job without
             intervals.
         interval_start (datetime.datetime | None | Unset): Start of the interval the run processes; `null` for a job
@@ -52,6 +55,8 @@ class JobRunResponse:
         previous_job_run_id (None | Unset | UUID): The upstream run whose completion started this one, through a
             `job.success:` / `job.fail:` trigger or a freshness dependency; `null` for a run started manually, by its own
             schedule, or by a trigger request.
+        retry_at (datetime.datetime | None | Unset): When a failed run is scheduled to be tried again; null when none is
+            pending.
     """
 
     configuration_id: UUID
@@ -70,10 +75,14 @@ class JobRunResponse:
     triggered_by: None | UUID
     updated_at: datetime.datetime
     workspace_id: UUID
+    attempt: int | Unset = 1
+    exit_code: int | None | Unset = UNSET
+    exit_reason: None | RunExitReason | str | Unset = UNSET
     interval_end: datetime.datetime | None | Unset = UNSET
     interval_start: datetime.datetime | None | Unset = UNSET
     pipeline_run_summaries: list[PipelineRunSummaryResponse] | Unset = UNSET
     previous_job_run_id: None | Unset | UUID = UNSET
+    retry_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -127,6 +136,22 @@ class JobRunResponse:
 
         workspace_id = str(self.workspace_id)
 
+        attempt = self.attempt
+
+        exit_code: int | None | Unset
+        if isinstance(self.exit_code, Unset):
+            exit_code = UNSET
+        else:
+            exit_code = self.exit_code
+
+        exit_reason: None | str | Unset
+        if isinstance(self.exit_reason, Unset):
+            exit_reason = UNSET
+        elif isinstance(self.exit_reason, RunExitReason):
+            exit_reason = self.exit_reason.value
+        else:
+            exit_reason = self.exit_reason
+
         interval_end: None | str | Unset
         if isinstance(self.interval_end, Unset):
             interval_end = UNSET
@@ -158,6 +183,14 @@ class JobRunResponse:
         else:
             previous_job_run_id = self.previous_job_run_id
 
+        retry_at: None | str | Unset
+        if isinstance(self.retry_at, Unset):
+            retry_at = UNSET
+        elif isinstance(self.retry_at, datetime.datetime):
+            retry_at = self.retry_at.isoformat()
+        else:
+            retry_at = self.retry_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -180,6 +213,12 @@ class JobRunResponse:
                 "workspace_id": workspace_id,
             }
         )
+        if attempt is not UNSET:
+            field_dict["attempt"] = attempt
+        if exit_code is not UNSET:
+            field_dict["exit_code"] = exit_code
+        if exit_reason is not UNSET:
+            field_dict["exit_reason"] = exit_reason
         if interval_end is not UNSET:
             field_dict["interval_end"] = interval_end
         if interval_start is not UNSET:
@@ -188,17 +227,21 @@ class JobRunResponse:
             field_dict["pipeline_run_summaries"] = pipeline_run_summaries
         if previous_job_run_id is not UNSET:
             field_dict["previous_job_run_id"] = previous_job_run_id
+        if retry_at is not UNSET:
+            field_dict["retry_at"] = retry_at
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.pipeline_run_summary_response import PipelineRunSummaryResponse
+        from ..models.pipeline_run_summary_response import (
+            PipelineRunSummaryResponse,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         configuration_id = UUID(d.pop("configuration_id"))
 
-        created_at = isoparse(d.pop("created_at"))
+        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         deployment_id = UUID(d.pop("deployment_id"))
 
@@ -215,7 +258,7 @@ class JobRunResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                finished_at_type_0 = isoparse(data)
+                finished_at_type_0 = datetime.datetime.fromisoformat(data)
 
                 return finished_at_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -245,7 +288,7 @@ class JobRunResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                started_at_type_0 = isoparse(data)
+                started_at_type_0 = datetime.datetime.fromisoformat(data)
 
                 return started_at_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -284,9 +327,37 @@ class JobRunResponse:
 
         triggered_by = _parse_triggered_by(d.pop("triggered_by"))
 
-        updated_at = isoparse(d.pop("updated_at"))
+        updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
         workspace_id = UUID(d.pop("workspace_id"))
+
+        attempt = d.pop("attempt", UNSET)
+
+        def _parse_exit_code(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        exit_code = _parse_exit_code(d.pop("exit_code", UNSET))
+
+        def _parse_exit_reason(data: object) -> None | RunExitReason | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                exit_reason_type_0 = RunExitReason(data)
+
+                return exit_reason_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | RunExitReason | str | Unset, data)
+
+        exit_reason = _parse_exit_reason(d.pop("exit_reason", UNSET))
 
         def _parse_interval_end(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -296,7 +367,7 @@ class JobRunResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                interval_end_type_0 = isoparse(data)
+                interval_end_type_0 = datetime.datetime.fromisoformat(data)
 
                 return interval_end_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -313,7 +384,7 @@ class JobRunResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                interval_start_type_0 = isoparse(data)
+                interval_start_type_0 = datetime.datetime.fromisoformat(data)
 
                 return interval_start_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -352,6 +423,23 @@ class JobRunResponse:
             d.pop("previous_job_run_id", UNSET)
         )
 
+        def _parse_retry_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                retry_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return retry_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        retry_at = _parse_retry_at(d.pop("retry_at", UNSET))
+
         job_run_response = cls(
             configuration_id=configuration_id,
             created_at=created_at,
@@ -369,10 +457,14 @@ class JobRunResponse:
             triggered_by=triggered_by,
             updated_at=updated_at,
             workspace_id=workspace_id,
+            attempt=attempt,
+            exit_code=exit_code,
+            exit_reason=exit_reason,
             interval_end=interval_end,
             interval_start=interval_start,
             pipeline_run_summaries=pipeline_run_summaries,
             previous_job_run_id=previous_job_run_id,
+            retry_at=retry_at,
         )
 
         job_run_response.additional_properties = d

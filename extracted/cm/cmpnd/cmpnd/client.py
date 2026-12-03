@@ -339,6 +339,7 @@ class Client:
         credential: credentials.Provider | None = None,
         kernel_line: kernel_lines.KernelLine | None = None,
         lm_overrides: LMOverrides | None = None,
+        from_candidate: str | None = None,
     ) -> Any:
         """Deploy ``program`` to the platform on this client's account, and return its ``cmpnd.DeployedProgram``.
 
@@ -377,6 +378,11 @@ class Client:
                 ``cmpnd deploy --lm-override`` names them. Each one set wins over the
                 program's value for that key, and the deployment records both. The
                 ready ``DeployedProgram.lm_settings`` shows what it resolved to.
+            from_candidate: The optimization candidate the program runs, as
+                ``"op_RUN/ca_CANDIDATE"`` from ``list_candidates``. The deployment
+                records the run and the candidate, and reads as optimized. The
+                platform refuses the upload when an instruction the candidate names
+                differs from the program's, and names the first that differs.
 
         Raises:
             TypeError: If ``program`` is not a ``cmpnd.Program``, ``provider`` is a
@@ -384,7 +390,8 @@ class Client:
                 provider up with ``get_provider``. Also if ``kernel_line`` is not a
                 ``KernelLine``, or if ``lm_overrides`` is not a ``cmpnd.LMOverrides``.
             ValueError: If the program overrides ``forward``. Packaging cannot
-                rebuild a program's own code yet.
+                rebuild a program's own code yet. Also if ``from_candidate`` is not
+                ``"op_RUN/ca_CANDIDATE"``.
             DeployFailed: If the platform could not make the deployment ready.
             TimeoutError: If the deployment is not ready within ``timeout`` seconds.
         """
@@ -403,6 +410,7 @@ class Client:
             credential_name=credential_name,
             kernel_line=kernel_line,
             lm_overrides=lm_overrides,
+            from_candidate=from_candidate,
         )
 
     def list_kernel_lines(self) -> list[kernel_lines.KernelLine]:
@@ -681,6 +689,7 @@ class Client:
         credential: credentials.Provider | None = None,
         max_metric_calls: int | None = None,
         auto: str | None = None,
+        max_proposals: int | None = None,
         may_author_code: bool | None = None,
         seed: int = 0,
         poll_interval: float = 3.0,
@@ -858,16 +867,22 @@ class Client:
                 binding's protocol, such as a chat-only provider behind a
                 ``cmpnd.SystemOne`` binding.
             credential: Deprecated name of ``provider``. It still works and warns.
-            max_metric_calls: **A budget is required**, and this is the usual one:
-                the ceiling on metric calls, which is one call per rollout. Pass
-                this or ``auto`` (or ``config["max_full_evals"]``), exactly one.
-                The optimizer refuses to choose for you, so that a run's spend is
+            max_metric_calls: **A budget is required**: the ceiling on metric
+                calls, which is one call per rollout. Pass this, ``max_proposals``,
+                both, or ``auto`` (or ``config["max_full_evals"]``) alone. The
+                optimizer refuses to choose for you, so that a run's spend is
                 always something you asked for — and this refusal happens here,
                 before any network call, rather than as a failed run.
             auto: The budget as a t-shirt size — ``"light"``, ``"medium"`` or
                 ``"heavy"`` — sized from the program's predictor count and the
                 valset, using GEPA's own settings. Easier to reach for than a call
                 count when you do not yet know what a run costs.
+            max_proposals: The budget as a number of proposals. A proposal sends
+                one minibatch's results to the reflection model and gets one new
+                candidate back, and the run stops after this many, accepted or
+                rejected. Alone, the platform derives a metric-call ceiling from
+                the dataset sizes. With ``max_metric_calls``, the run stops at
+                whichever it reaches first.
             may_author_code: Whether this run may rewrite the SOURCE of the program's
                 ``dspy.Flex`` submodules, rather than only their instructions. Left
                 unset, the platform's answer is yes — writing a ``dspy.Flex`` is
@@ -924,6 +939,7 @@ class Client:
             credential=chosen,
             max_metric_calls=max_metric_calls,
             auto=auto,
+            max_proposals=max_proposals,
             may_author_code=may_author_code,
             seed=seed,
             poll_interval=poll_interval,
@@ -943,9 +959,11 @@ class Client:
         reflection_provider: credentials.Provider | None = None,
         max_metric_calls: int | None = None,
         auto: str | None = None,
+        max_proposals: int | None = None,
         poll_interval: float = 3.0,
         timeout: float = 600.0,
         labels: dict[str, str | list[str]] | None = None,
+        lm_overrides: LMOverrides | None = None,
     ) -> Any:
         """Run a new optimization from one candidate of a completed one, and return its best program.
 
@@ -970,6 +988,15 @@ class Client:
 
             rethought = client.continue_optimization(best, reflection_model="openai/gpt-5", auto="light")
 
+        With ``lm_overrides``, the new run sets the student's sampling parameters over the
+        completed run's, key by key. A loop over efforts compares them on one model::
+
+            for effort in ["low", "high"]:
+                tuned = client.continue_optimization(
+                    best, lm_overrides=cmpnd.LMOverrides(reasoning_effort=effort), auto="light"
+                )
+                print(effort, tuned.score)
+
         Args:
             run: The completed run's ``op_`` id, or the ``DeployedProgram`` an
                 optimization returned.
@@ -992,22 +1019,32 @@ class Client:
                 ``client.get_provider(NAME)``. The default is the provider the
                 completed run's reflection model spent, even when ``provider`` moves
                 the student to another.
-            max_metric_calls: The budget as a ceiling on metric calls. Pass this or
-                ``auto``, exactly one.
+            max_metric_calls: The budget as a ceiling on metric calls. Pass this,
+                ``max_proposals``, both, or ``auto`` alone.
             auto: The budget as ``"light"``, ``"medium"`` or ``"heavy"``.
+            max_proposals: The budget as a number of proposals, counted from zero
+                for the new run, as on ``optimize_deployment``.
             poll_interval: Seconds between status polls (default 3.0).
             timeout: Polling timeout in seconds (default 600).
             labels: Labels on every trace the new run produces, as on
                 ``optimize_deployment``. The default is the completed run's labels,
                 and ``{}`` starts the new run with none.
+            lm_overrides: The student's sampling parameters, such as
+                ``reasoning_effort``, ``max_tokens`` or ``temperature``, as a
+                ``cmpnd.LMOverrides``. Each one it sets replaces the completed run's
+                value for the new run and the version it finds, and a key it leaves out
+                keeps the completed run's. It cannot set ``model``: pass ``model``.
+                A setting cannot be removed yet.
 
         Returns:
             The new run's best program, a ``cmpnd.DeployedProgram``, as
             ``optimize_deployment`` returns.
 
         Raises:
-            ValueError: No budget or two budgets, a ``DeployedProgram`` that no
-                optimization produced, or a label that breaks a label rule.
+            ValueError: No budget or a pair of budgets other than ``max_proposals``
+                with ``max_metric_calls``, a ``DeployedProgram`` that no
+                optimization produced, a label that breaks a label rule, or
+                ``lm_overrides`` that set ``model``.
             TypeError: ``provider`` or ``reflection_provider`` is a string, or both
                 ``provider`` and ``credential`` are given. Look a provider up with
                 ``get_provider``.
@@ -1016,7 +1053,8 @@ class Client:
                 ``no_credential``. A platform that predates ``reflection_model``
                 ignores it and starts the run on the completed run's reflection
                 model, so this raises ``reflection_model_unsupported``, naming that
-                run in ``optimization_id`` to cancel.
+                run in ``optimization_id`` to cancel. A platform that predates
+                ``lm_overrides`` raises ``lm_overrides_unsupported`` the same way.
             OptimizeFailed: The new run transitioned to ``status="failed"``.
         """
         self._check_active()
@@ -1042,9 +1080,11 @@ class Client:
             reflection_credential_name=reflection_credential_name,
             max_metric_calls=max_metric_calls,
             auto=auto,
+            max_proposals=max_proposals,
             poll_interval=poll_interval,
             timeout=timeout,
             labels=labels,
+            lm_overrides=lm_overrides,
         )
 
     def pause_optimization(self, run: Any) -> dict[str, Any]:
@@ -1147,6 +1187,29 @@ class Client:
 
         return optimization.cancel_optimization(_run_id_of(run), cfg=self._config)
 
+    def delete_optimization(self, run: Any) -> None:
+        """Delete an optimization run, so it leaves your optimization lists.
+
+        You can delete a run that is completed, cancelled, failed, interrupted or
+        paused. Deleting an interrupted or paused run also cancels it, so the platform
+        does not resume it. You cannot delete a run that is running, pausing or queued.
+        Cancel it with ``cancel_optimization`` first. The run's traces stay.
+
+        Args:
+            run: The run's ``op_`` id, or the ``OptimizeError`` or ``DeployedProgram``
+                that names it.
+
+        Raises:
+            OptimizeError: Serve refused. Its message is serve's, and its
+                ``error_code`` says why: ``optimization_in_progress`` for a run that
+                is running, pausing or queued, with the status in ``values``, or
+                ``optimization_not_found`` for a run your organization does not hold.
+        """
+        self._check_active()
+        from . import optimization
+
+        optimization.delete_optimization(_run_id_of(run), cfg=self._config)
+
     # -- data surface (flat verb-object over the client's credentials) -----
     #
     # Flat methods (create_valset_entry, list_assessments, get_trace, …), so the
@@ -1167,6 +1230,24 @@ class Client:
         """
         _exporter_pool.flush(self._config)
         return programs.program_id_for(_http.ApiClient(self._config.api_key, self._config.endpoint), program)
+
+    def deploy_candidate(self, run_id: str, candidate_id: str) -> dict[str, Any]:
+        """Create the version of an optimization's program that runs one of its candidates.
+
+        The platform builds the version from the package of the deployment the run
+        started from, with the candidate appended, so nothing is uploaded. It runs on that
+        deployment's model, provider and kernel line, and no tag moves. The answer names
+        the version's ``deployment_id`` and carries ``created``, which is false when the
+        candidate already had a version::
+
+            candidates = client.list_candidates("op_…")
+            chosen = max(candidates, key=lambda c: c["aggregate_score"])
+            version = client.deploy_candidate("op_…", chosen["candidate_id"])
+        """
+        self._check_active()
+        from . import optimization
+
+        return optimization.deploy_candidate(run_id, candidate_id, cfg=self._config)
 
     def list_candidates(self, run_id: str) -> list[dict[str, Any]]:
         """The candidates of an optimization run, to choose one to continue from.

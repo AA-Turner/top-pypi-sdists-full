@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class LogIoStream(str, Enum):
+class LogIoStream(StrEnum):
     OTHER = "other"
     STDERR = "stderr"
     STDOUT = "stdout"

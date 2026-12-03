@@ -2,6 +2,7 @@
 [server].token in config to require an X-Taskuary-Token header (for LAN/self-hosting).
 """
 import asyncio, collections, contextlib, contextvars, copy, json, re, secrets, sys, threading, time, weakref
+from .card import waiting_row
 import requests
 from starlette.concurrency import run_in_threadpool
 from contextlib import asynccontextmanager
@@ -32,6 +33,7 @@ from .wrapup import PAUSE_MARKER, REPORTS, pause_note, reply_target, wrap as end
 from . import aisetup, assistant, demo, deps, learning, memory, operations, outbound, skills, rank, responder, signatures, waitroom
 from . import live as live_bus
 from . import processing_all
+from . import shipped
 
 # whatever the owner's Install button added lives beside their data, not in the build - and it has
 # to be importable BEFORE any card reaches for it (deps.py)
@@ -113,6 +115,14 @@ def prime_adapters():
     hub_agents.prime_adapters()
 
 
+def _harness_ready(name: str):
+    "A CLI installed or updated (cliinstall.ON_DONE): the AI cards' tasks that waited on it start now (harness.ready_again)."
+    from . import harness
+    harness.ready_again(store, name)
+from . import cliinstall as _cliinstall
+_cliinstall.ON_DONE.append(_harness_ready)
+
+
 def _warm_reads():
     """THE PAGE'S FIRST READS, MADE BEFORE IT ASKS (the owner's restart, 2026-11-16: the setup, first-run and agents reads each looked for
     every AI CLI on every PATH folder, and the rail was built from nothing, all inside the page's first requests - 2-6 s each, on top of the
@@ -149,9 +159,21 @@ def _walk_settled(timeout: float = WALK_WAIT) -> bool:
     logger.warning(f'the new chat was not ready after {timeout:.0f}s - going on without it'); return False
 
 
+def quiet_resets(loop) -> None:
+    """A BROWSER THAT DROPS ITS CONNECTION IS NO ERROR (the owner's live log, 2026-12-01): Python 3.10's Windows proactor loop logs a traceback,
+    "Exception in callback _ProactorBasePipeTransport._call_connection_lost ... ConnectionResetError: [WinError 10054]", each time a page
+    closes a socket under it. Exactly that one is let go; everything else goes to the handler the loop had."""
+    was = loop.get_exception_handler()
+    def handler(lp, ctx):
+        if isinstance(ctx.get('exception'), ConnectionResetError) and '_call_connection_lost' in str(ctx.get('handle') or ctx.get('message') or ''): return
+        was(lp, ctx) if was else lp.default_exception_handler(ctx)
+    loop.set_exception_handler(handler)
+
+
 @asynccontextmanager
 async def _lifespan(_app):
     live_bus.bind(asyncio.get_running_loop())
+    quiet_resets(asyncio.get_running_loop())
     try:                                              # Taskuary's own browser, where a CLI agent's shell finds it by name
         from . import browserruntime; browserruntime.on_path()
     except Exception as e: logger.warning(f'browser folder not put on PATH: {e}')
@@ -191,9 +213,6 @@ async def _lifespan(_app):
             from . import recentlydeleted; recentlydeleted.purge(store)
         except Exception as e: logger.warning(f'Recently deleted not purged: {e}')
         backups.start(config.db_path())               # a copy of the database and its files once a day, the newest three kept
-        try:                                          # ...and the copy before the chat's log, on its own thread from the start: never in a read
-            from . import chatlog; chatlog.backed_up(store)
-        except Exception as e: logger.warning(f'the copy before the chat log was not begun: {e}')
         # ...and the agents' records kept before slim(), written again in its form, once
         threading.Thread(target=slim_records, daemon=True, name='taskuary-slim-records').start()
     else:
@@ -639,6 +658,7 @@ class DispatchBody(BaseModel):
     instruction: str | None = None; model: str | None = None
     files: list[str] = []           # ...what he attached to the instruction, beside his words: saved uploads only (prompt_images)
     line_id: str | None = None      # ...the name his page drew his words under at the press: the server's line takes it, so the two are one line
+    also: list[int] = []            # ...the other items on his box (an FYI handful's lines, a thread's replies): the task's material with the item
     standing: bool = False          # a REPORT run only: learn this as a rule for every run, not a one-off use of this run
     # The button says "Send to agent".  The task's Kind remains authoritative once a task
     # exists; this hint is only how an unpromoted message says which kind of task to create.
@@ -1332,8 +1352,8 @@ def tasks(status: str = None, active: bool = False, q: str = None):
                       'Session': sessions.get(t['TaskId']),
                       'Queued': _queued_info(qs.get(t['TaskId'])), 'Waiting': wc.get(t['TaskId'], 0),
                       'HadAgent': t['TaskId'] in agented,
-                      # what the task IS right now - the one state the list's chip and the Board's column both draw (T1-T9)
-                      'State': taskstate.state(store, t, sessions.get(t['TaskId']), qs.get(t['TaskId']))}
+                      # what the task IS right now - the one status the list's chip, the Board's column, the rail and the header draw (T1-T9)
+                      'State': taskstate.status(store, t, sessions.get(t['TaskId']), qs.get(t['TaskId']))}
                      for t in store.list_tasks(status, active_only=active, q=q, also=rail)]}
 
 
@@ -1598,23 +1618,28 @@ def _start_on_item(start, p: dict, where) -> dict:
     this 40 times"): a mail, an FYI, a report, a dashboard, a routine's run or an Advisor idea. `start(body)` makes the item's task and hands its
     agent `body` - his exact words (`instructions`), his files and the AI he chose - by the dispatch door, so his line is drawn as his under the
     item (conversation.started_by, the arrival) and the agent reads the item as its material, then his words (general.prompt_parts). The other
-    items on his box (`also`, an FYI handful's lines) join the task as its material before its first turn, which runs after this answers.
+    items on his box (`also`, an FYI handful's lines) join the task as its material before his words are heard (_dispatch_task_to_its_agent).
     Pressed again while its agent works, his words are his next line to it - never a refusal."""
     body = DispatchBody(kind=str(p.get('kind') or 'general'), instruction=str(p.get('instructions') or '').strip() or None, files=p.get('files') or [],
-                        agent=p.get('agent'), brain=p.get('brain'), pick=p.get('pick'), model=p.get('model'), line_id=p.get('line_id'))
-    try: out = start(body)
+                        agent=p.get('agent'), brain=p.get('brain'), pick=p.get('pick'), model=p.get('model'), line_id=p.get('line_id'),
+                        also=[int(m) for m in p.get('also') or []])
+    try: return start(body)
     except HTTPException as e:
         if e.status_code != 409 or not body.instruction or not (tid := where()): raise
         from . import general
+        _bring(tid, body.also)
         general.to_agent(store, tid, body.instruction, ACTOR, frm='owner', files=body.files or None)
-        out = {'taskId': tid, 'ref': task_ref(tid), 'existing': True}
-    put = [int(m) for m in (p.get('also') or []) if out.get('taskId') and (x := store.get_message(int(m))) and not x.get('TaskId')
-           and store.arrive(int(m), out['taskId'], 'routed')]
-    # ...his to hand over: his press vouches for them as it does for the item (senders.hand_over), so none is kept from the agent as a stranger's
+        return {'taskId': tid, 'ref': task_ref(tid), 'existing': True}
+
+def _bring(tid: int, also: list) -> None:
+    "The other items on his box, made task `tid`'s own - and his to hand over: his press vouches for them as for the item (senders.hand_over)."
+    put = [m for m in also if (x := store.get_message(m)) and not x.get('TaskId') and store.arrive(m, tid, 'routed')]
+    # ...each joined NOW, on its route as the item is (general.JOINED reads when from it): with none, a thread's replies stood above the mail
+    # they answer, by when they were stored
+    for m in put: store.add_route(m, tid, 'attach', None, 'handed to the agent with the item it was on his box with', [], ACTOR)
     if put:
         from .senders import hand_over
-        hand_over(store, out['taskId'], put, ACTOR)
-    return out
+        hand_over(store, tid, put, ACTOR)
 
 def _run_kind(op: dict, background: BackgroundTasks):
     """The shared handler for each kind - the same code the task page and the timeline run."""
@@ -2126,7 +2151,7 @@ def preview_operation(oid: str):
     op = operations.get(store, oid)
     if not op or op['kind'] != 'report.create': raise HTTPException(404, 'nothing to preview')
     cfg = dict((op['params'] or {}).get('config') or {})
-    if scopes.needs(cfg.get('type')) != 'read':
+    if scopes.kind_of(cfg.get('type'), cfg) != 'read':
         raise HTTPException(422, f"{cfg.get('type')} writes to a system - a dry run could too; run it from Reports once created")
     for k in ('deliver', 'alert', 'triage', 'on_startup', 'cron', 'every_minutes', 'daily_at'): cfg.pop(k, None)
     return report_preview(cfg)
@@ -2309,11 +2334,19 @@ def _vouch(task_id: int, scope: str = '') -> tuple:
     return org, others
 
 
+@app.get('/api/rulebook')
+def rulebook_rows():
+    "What waits for his press and what never runs, as the one rulebook says it (presspolicy.rows) - This computer's table."
+    from . import presspolicy
+    return {'data': presspolicy.rows()}
+
+
 @app.get('/api/trusted')
 def trusted_list():
     "Every sender and organisation the owner trusted (senders.trusted) - Settings -> Agent permissions, with Remove."
     from . import flow, senders
-    return {'data': senders.trusted(store) + flow.standing_list(store)}      # ...and every routine step he always approved (flow.grant)
+    # ...and every routine step he always approved (flow.grant)
+    return {'data': senders.trusted(store) + flow.standing_list(store)}
 
 class UntrustBody(BaseModel):
     kind: str
@@ -2448,11 +2481,9 @@ def _cut_messages(d: dict, keep: set) -> None:
 def _task_detail(task_id: int, rev: str = '', opened: bool = False, whole: bool = False):
     d = store.task_detail(task_id)
     if not d: raise HTTPException(404, 'task not found')
-    # ONE CARD AT A TIME (cardqueue): what waits behind the card that stands is not the page's to draw yet
-    from . import cardqueue
+    from . import cardqueue, conversation
     q = cardqueue.state(store, task_id)
-    held = cardqueue.behind(q)
-    d['reviews'] = [r for r in d['reviews'] if r['ReviewId'] not in held and not cardqueue.obsolete_read(store, task_id, r)]
+    d['reviews'] = [r for r in d['reviews'] if not cardqueue.obsolete_read(store, task_id, r)]
     # ...and each row of a card that is a set under tabs carries its tab's name (cardqueue.sets: the one answer to "tabs or a list")
     tabs = {t['rid']: t['name'] for ts in cardqueue.sets(store, task_id).values() for t in ts}
     d['reviews'] = [{**r, 'Tab': tabs[r['ReviewId']]} if r['ReviewId'] in tabs else r for r in d['reviews']]
@@ -2464,12 +2495,12 @@ def _task_detail(task_id: int, rev: str = '', opened: bool = False, whole: bool 
     if _origin.keeps_him(store, task_id):
         past_ = set(q['past'])
         d['reviews'] = [r for r in d['reviews'] if r.get('Status') != 'pending' or r['ReviewId'] in past_]
-    d['queue'] = {'live': q['live'], 'held': q['held']}
-    # ...and what the chat moved past reads as it will once its agent hears that (proposals.written_past): greyed in place, from this read on
-    from .proposals import SET_ASIDE
-    past = q['past']
-    for r in d['reviews']:
-        if r['ReviewId'] in past: r.update(Status='superseded', DecideNote=SET_ASIDE)
+    # ...and each card as it IS (card.views: the one view every surface draws) - what the chat moved past greyed in place from this read on,
+    # as it will read once its agent hears that (proposals.written_past)
+    from . import card
+    card.views(store, d['reviews'], past=q['past'], q=q)
+    # ...and WHAT WAITS ON HIM, card by card, in the order the page brings them (card.waiting - the one answer to "a card waits")
+    d['waits'] = [{k: c.get(k) for k in ('id', 'kind', 'sort', 'state', 'rids', 'front', 'what')} for c in card.waiting(store, task_id)]
     # a session that has ended still leaves work to close out, so the page has to know one
     # happened - the Done and Pause buttons used to vanish with the pty
     tr = store.last_transcript(task_id)
@@ -2543,6 +2574,8 @@ def _task_detail(task_id: int, rev: str = '', opened: bool = False, whole: bool 
             # ...and on a promise task, the owner's own mail the promise was made in, with whom it was made to: the page answers it as a
             # task's reply source, so Close out says "Answering <them>" and the row leads with Reply (store.promised_in, 2026-10-26)
             'owed': _owed(d),
+            # ...and WHAT MADE IT, said once (conversation.started_by): the chat's first row and the box's chip name the same item
+            'madeBy': conversation.started_by(store, d['task']),
             'artifacts': [_artifact_row(a) for a in d.get('artifacts') or []],
             # The detail page only needs lifecycle here; its terminal pane loads its own rich data.
             # Do not block selecting a task on git status.
@@ -2554,8 +2587,9 @@ def _task_detail(task_id: int, rev: str = '', opened: bool = False, whole: bool 
             # ...and what the task IS, the list's own State (taskstate): the table opens a task with no list row, and without it an
             # agent's own close read "stopped and saved" and opened on Close out (the owner, 2026-10-21)
             'state': (st := _task_state(task_id, d, session)),
-            # ...and ITS STATUS IN WORDS, said once (taskstate.status): the header's pill draws it as the phone and the bell say it
-            'status': _task_status(task_id, d, session, st),
+            # ...and ITS STATUS, said once (taskstate.status): the header's pill draws it as the rail, the phone and the bell say it - and
+            # whether anything runs for it now (State.working), the one fact the header's "agent working" reads
+            'State': _task_status(task_id, d, session, st),
             # ...and what a watch on it waits for, in its one line (watch.line - the chip's hover and the rail's row say the same)
             'watch': watch.line(store, d['task']),
             # ...and its "back when ..." alone, for a page that already leads with the why (taskLayout.aboutOf)
@@ -2697,7 +2731,9 @@ def _ran_on(task_id: int, tr=None):
             name = c.get('Name') or c.get('Type') or 'AI connector'
         else: name = pick.split(':', 1)[-1] or pick
         from .aidefaults import runs                 # ...the model as that brain runs it: a Claude name saved on Codex is Codex's own
-        return {'brain': name, 'model': runs(store, pick, saved.get('Model')), 'pick': pick}
+        from .aiusage import ran_model               # ...and the one that answered, by its run's own record, before what was saved
+        from .harness import road
+        return {'brain': name, 'model': ran_model(store, task_id, (pick, road(store, pick))) or runs(store, pick, saved.get('Model')), 'pick': pick}
     # ...with the pick it is in the AI pickers (`pick`), so the task's head marks the one at work (TaskPage's SwitchAi)
     if tr and tr['Brain']: return {'brain': tr['Brain'], 'model': '', 'pick': f"cli:{tr['Brain']}"}
     return None
@@ -2721,7 +2757,7 @@ def _workerstate():
 
 
 def _assistant_payload(task_id: int, session=None):
-    from . import cardqueue as _cardqueue, general, proposals as _proposals
+    from . import general, proposals as _proposals
     task = store.get_task(task_id)
     if not task: raise HTTPException(404, 'task not found')
     # ...READ on every task, a coding one too (the owner, 2026-11-25: "it should be exactly the same"): its files and its action cards stand in
@@ -2747,7 +2783,7 @@ def _assistant_payload(task_id: int, session=None):
     # AN ACT IS DRAWN IN THE TURN THAT SET IT UP (the owner, 2026-11-05): every proposal on a tool a catalogue card declares an action view
     # for (a post, a tracker comment - connectorcatalog.action_for), waiting or answered, with the answer it belongs to and who it goes out
     # as - ActionCard draws what the card declares, and once it went, that it did and where
-    from . import connectorcatalog as _cat
+    from . import card, connectorcatalog as _cat
     cards = []
     for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' ORDER BY ReviewId", (task_id,)):
         try: p = json.loads(r.get('FinalText') or r.get('DraftText') or '{}')
@@ -2759,8 +2795,8 @@ def _assistant_payload(task_id: int, session=None):
         again, title = _proposals.retryable(store, r), (_cat.by_type(act['card']) or {}).get('title') or act['card']
         # ...WHO IT GOES OUT AS, never the network again (walk 28: "X (Twitter) · X" - the card's own default name stood where a person belongs)
         name = str((c or {}).get('Name') or '')
-        # ...and what set it aside, where Taskuary did (DecideNote: the routine's next run) - his no is "dismissed", that is not (actionCard.stateOf)
-        cards.append({**{k: r.get(k) for k in ('ReviewId', 'Status', 'CreatedAt', 'DecidedAt', 'Reason', 'ActError', 'OwnerEdit', 'Versions', 'DecideNote')}, 'post': p,
+        # ...and what it IS (card.view: done, failed, set aside and why - his no is "dismissed", what Taskuary set aside is not)
+        cards.append({**{k: r.get(k) for k in ('ReviewId', 'Status', 'CreatedAt', 'DecidedAt', 'Reason', 'OwnerEdit', 'Versions')}, **card.settled_cols(r), 'post': p, 'view': card.view(store, r),
                       'ActRetry': 1 if again else None, 'after': at_turn(r.get('CreatedAt')),
                       'network': _proposals.POSTS.get(p['type']) or title,
                       'as': who or (name if name.casefold() not in (title.casefold(), str(act['card']).casefold()) else ''),
@@ -2777,18 +2813,13 @@ def _assistant_payload(task_id: int, session=None):
             # the conversations of the agents run before this one: drawn IN the chat now (shown_history: every run), never a fold of their own
             'earlier': [],
             # the files the agent made for this task (outputs.py): listed on the canvas, and a chip where an answer names one
-            # ...each under the answer of the turn that made it (`after`, as a published page), so the turn shows what it made
             # ...by the turn that wrote it where that turn kept it (outputs.made_by), else by when it was made
             # ...never a file a card carries: it is drawn on that card (outputs.on_cards); nor one he attached, until a turn writes it (outputs.made)
-            # ...AND A FILE IS DRAWN ONLY WHERE IT WAS HANDED OVER (the owner's live task, 2026-11-25: "it should work through what it needs and
-            # action cards, not a bunch of artifacts"): charts a script made and a drafts file stood in the chat beside the cards that carried them.
-            # A file made is in the task's files; `by` is the turn that wrote it, so the turn whose words or summary name it draws it - placed
-            # under that turn (`after`) only once `show` handed it over (outputs.hand), what one call handed one artifact (`call`)
-            # ...the handed ones in the order he was handed them (outputs.as_handed), not newest first
-            'outputs': outputs.as_handed([{**o, 'by': (t := by.get(o['path']) or at_turn(o.get('at'))), **({'after': t, 'handed': True, 'call': gave[o['path']]} if o['path'] in gave else {}),
-                         **({'title': ts[o['path']]} if o['path'] in ts else {})}
-                        for by, cards, gave, ts in [(outputs.made_by(task_id), outputs.on_cards(store, task_id), outputs.call_of(task_id), outputs.titles(task_id))]
-                        for o in outputs.made(store, task_id) if o.get('name') not in cards], outputs.handed(task_id)),
+            # ...AND A FILE IS DRAWN IN THE CHAT ONLY WHERE `show` HANDED IT OVER, at that step (the owner's live task, 2026-11-25: "it should work
+            # through what it needs and action cards, not a bunch of artifacts"); this list is the task's files
+            'outputs': [{**o, 'by': by.get(o['path']) or at_turn(o.get('at'))}
+                        for by, cards in [(outputs.made_by(task_id), outputs.on_cards(store, task_id))]
+                        for o in outputs.made(store, task_id) if o.get('name') not in cards],
             # ...and each EARLIER turn's own version of a file a later turn changed (outputs.turn_versions): drawn under that turn instead
             'turnOutputs': [o for cards in [outputs.on_cards(store, task_id)] for o in outputs.turn_versions(task_id) if o.get('name') not in cards],
             # ONE ENTRY PER CLI, and only the installed ones: this listed a provider per worker
@@ -2810,10 +2841,6 @@ def _assistant_payload(task_id: int, session=None):
             # still open, and `resting` - typing answers it as the next turn, which starts the agent again
             # ...and a step handed over on a page that has closed since says so, its one press bringing it back (browsergate.shown_ask)
             'asking': (asking_ := taskstate.asking(store, task, session)),
-            # pages its Claude session published (claude_artifacts) and files it chose to show (selfclose.SHOW_LINE) - the
-            # conversation draws each in the turn that made it, by the cards' one rule (at_turn): a turn stopped or failed has no answer, and
-            # its page went to the NEXT turn's (the overnight walk, 2026-11-11); lists any it cannot place at its foot
-            'published': [{**r, 'after': at_turn(r.get('created_at'))} for r in outputs.pages(store, task_id)],
             # A SKILL DRAFTED IN THIS CONVERSATION IS APPROVED IN IT (the owner, 2026-10-21): "Draft ready on the task" pointed at
             # Close out, which a live session hides - Approve was reachable only after Stop and save, which nothing said to press
             'skillDrafts': [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND Status='pending' "
@@ -2821,7 +2848,6 @@ def _assistant_payload(task_id: int, session=None):
                                if _proposals._action(r) in ('save_skill', 'save_skill')],
             # ...AND A HELD BROWSER ACT, the same way (2026-10-25): its card sat inside the hidden Close out, so the owner reached it only
             # by Stop and save - which closed the agent's browser, and then Approve said "the agent's browser is closed"
-            # ...ONLY THE ONE THE LINE HAS AT ITS FRONT (cardqueue; a hard rule): one held behind it is its front's "next" and nothing more
             'browserActs': (acts_ := taskstate.browser_acts(store, task_id)),
             # ...and WHETHER HE HAS A PART ON THE PAGE, said once here (taskstate.needs_owner) - the page drew its own answer from the ask's id
             'needsOwner': taskstate.needs_owner(asking_, acts_, getattr(session, 'sid', '') if session else ''),
@@ -2943,16 +2969,20 @@ def waiting_now(task_id: int):
     when the turn ends, as it would have - said so, never a press that did nothing."""
     from . import conversation, waitroom
     if not conversation.items(store, task_id).get('now'): return {'ok': False, 'why': 'this agent takes it when its turn ends'}
-    return {'ok': True, **waitroom.deliver(store, task_id)}
+    out = waitroom.deliver(store, task_id, pressed=True)
+    # ...ok only where it went: a press that moved nothing said ok, and he pressed it again and again until a later one did (2026-12-01)
+    return {'ok': bool(out.get('delivered')), **out, **({} if out.get('delivered') else {'why': out.get('why') or 'the agent could not take it this moment - it goes in when its step ends'})}
 
 class ViaBrowserBody(BaseModel):
     final_text: str | None = None
     fields: dict | None = None       # the lines he changed on the card (a title), as the press carries them: connectorcatalog.owner_edits
 @app.post('/api/reviews/{rid}/via-browser')
 def post_via_browser(rid: int, body: ViaBrowserBody):
-    "A post card's Post via the browser: proposals.via_browser."
-    from . import proposals
-    return proposals.via_browser(store, rid, body.final_text, ACTOR, body.fields)
+    "A post card's Post via the browser: proposals.via_browser - with the card's view as it now stands (card.view)."
+    from . import card, proposals
+    out = proposals.via_browser(store, rid, body.final_text, ACTOR, body.fields)
+    if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv)
+    return out
 
 @app.post('/api/tasks/{task_id}/again')
 def try_again(task_id: int):
@@ -3047,8 +3077,8 @@ def assistant_seen(task_id: int):
 def assistant_cancel(task_id: int):
     """The stop button. The ONLY thing that stops an answer being written - walking away does
     not (see the stream's docstring)."""
-    from . import general
-    return {'stopped': general.stop_turn(store, task_id)}
+    from . import turnend
+    return {'stopped': turnend.stop(store, task_id)}
 
 @app.post('/api/tasks/{task_id}/assistant/stream')
 async def assistant_stream(task_id: int, body: AssistantMessageBody):
@@ -3429,11 +3459,11 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     if not task: raise HTTPException(404, 'task not found')
     coding = str(task.get('Kind') or '').lower() in hub_agents.CODING_KINDS
     o = _ready_ai(pick, coding)
-    from . import workerstate as ws
+    from . import turnend, workerstate as ws
     asked = [r for r in ws.status(store, task_id)['requests'] if ws.own_question(r)]     # ...its question goes on with the work (ws.carry)
     at_work = False
     if (s := general.session_for(task_id)):
-        if (at_work := bool(s.busy)) and general.stop_turn(store, task_id):
+        if (at_work := bool(s.busy)) and turnend.stop(store, task_id):
             end = time.time() + 5
             while s.busy and time.time() < end: time.sleep(0.05)
         hub_term.close(s.sid)
@@ -3591,7 +3621,7 @@ def resume_previous_work(task_id: int, background: BackgroundTasks):
         task = store.get_task(task_id)
         if not task: raise HTTPException(404, 'task not found')
         if task.get('Status') == 'dropped': raise HTTPException(409, 'This task was dismissed.')
-        review = store.waiting_on_owner(task_id)
+        review = waiting_row(store, task_id)
         if review: return {'action': 'review', 'reviewId': review['ReviewId'], 'taskId': task_id}
         # A finished task is not a closed conversation. The agent's own session is still there to
         # pick up - and picking it up means there is live work again, so the task comes back to the
@@ -4306,30 +4336,10 @@ def _doc_row(d: dict) -> dict:
             **({'rows': got['total_rows']} if got.get('total_rows') is not None else {})}
 
 
-@app.get('/api/tasks/{tid}/documents')
-def task_documents(tid: int):
-    "The documents a task's messages link to, once each, as the page lists them - an agent reads one with the call below."
-    if not store.get_task(tid): raise HTTPException(404, 'task not found')
-    from . import linkdocs
-    return {'data': [{**_doc_row(d), 'message_id': d['mid']} for d in linkdocs.of_task(store, tid)]}
-
-
-@app.get('/api/tasks/{tid}/documents/{did}')
-def task_document(tid: int, did: str, offset: int = 0, limit: int = 0, fresh: bool = True):
-    """One linked document IN FULL, through the card that owns it: a table's rows from `offset` (up to linkdocs.FULL_ROWS a call),
-    a text from character `offset`, and `related` - the files beside it in its folder. Only a document on THIS task's messages:
-    the id is looked up there, so the call never opens an address a caller names with the owner's accounts."""
-    from . import linkdocs
-    if not store.get_task(tid): raise HTTPException(404, 'task not found')
-    d = linkdocs.find_on_task(store, tid, did)
-    if not d: raise HTTPException(404, f'no document {did} on {task_ref(tid)} - GET /api/tasks/{tid}/documents lists them')
-    got = linkdocs.read(store, d, auto=False, full=True, fresh=fresh, offset=offset, limit=max(0, min(int(limit or 0), linkdocs.FULL_ROWS)))
-    return {'id': d['id'], 'kind': d['label'], 'url': d['url'], 'name': linkdocs.name_of(d, got), **got}
-
 # GET and HEAD: the page asks HEAD before it saves (Attachments.saveFile), so a file that is gone is a line on the page, never the
 # window navigated to a JSON 404 - the desktop window has no Back to come home with
 @app.api_route('/api/attachments/{aid}', methods=['GET', 'HEAD'])
-def attachment(aid: int, download: bool = False, preview: bool = False, sheet: str = ''):
+def attachment(aid: int, download: bool = False, preview: bool = False, sheet: str = '', to: str = ''):
     """The bytes, or a preview - on the road a file an agent made is served (_serve_file). Path is confined to the attachments dir;
     SVG/HTML never render as a document on this origin."""
     a = store.get_attachment(aid)
@@ -4339,7 +4349,7 @@ def attachment(aid: int, download: bool = False, preview: bool = False, sheet: s
         raise HTTPException(404, f'{_att_filename(a.get("Name"))} {GONE} from Taskuary\'s attachments folder - open the original message for it')
     if not path:
         raise HTTPException(404, 'this one was never saved - open the original message for it')
-    return _serve_file(path, a.get('Name'), _att_type(a), download, preview, sheet, f'attachment {aid}')
+    return _serve_file(path, a.get('Name'), _att_type(a), download, preview, sheet, f'attachment {aid}', to)
 
 
 def _signed_for_owner(request: Request, path: Path, name: str, download: bool):
@@ -4354,27 +4364,27 @@ def _signed_for_owner(request: Request, path: Path, name: str, download: bool):
     return _sealed(r, 'application/pdf')
 
 @app.api_route('/api/task-artifacts/{aid}', methods=['GET', 'HEAD'])
-def task_artifact(aid: int, request: Request, download: bool = False):
+def task_artifact(aid: int, request: Request, download: bool = False, to: str = ''):
     """Open or download a session artifact without exposing arbitrary local files."""
     from . import session_artifacts
     artifact = store.get_task_artifact(aid)
     if not artifact: raise HTTPException(404, 'artifact not found')
     path = session_artifacts.confined(artifact.get('Path'))
     if not path: raise HTTPException(404, f'{_att_filename(artifact.get("Name"))} {GONE} - it is no longer in Taskuary\'s artifacts folder')
-    if (got := _signed_for_owner(request, path, _att_filename(artifact.get('Name')), download)): return got
+    if not to and (got := _signed_for_owner(request, path, _att_filename(artifact.get('Name')), download)): return got
     # a picture the chat SHOWED (session_artifacts.shown) is drawn by <img> as itself, and a PDF by the browser's viewer (application/pdf
     # inline, as the outputs route serves one); anything that could run - SVG, a page - comes back as text like a Claude page below, for
     # the sandboxed frame or the reader to draw (_NOSCRIPT)
     name = _att_filename(artifact.get('Name'))
     kind = served_type(artifact.get('ContentType'), name if Path(name).suffix else path.name)
-    if artifact.get('Kind') == 'shown' and (kind.startswith('image/') or kind == 'application/pdf') and kind not in _NOSCRIPT:
+    if not to and artifact.get('Kind') == 'shown' and (kind.startswith('image/') or kind == 'application/pdf') and kind not in _NOSCRIPT:
         response = Response(path.read_bytes(), media_type=kind)
         response.headers['Content-Disposition'] = _disposition('attachment' if download else 'inline', name)
         return _sealed(response, kind)
     # SAVED, a page the agent published or showed is the file itself - its own type and its own extension: a published page is
     # titled ("Budget coverage"), and the download was a text file with no extension that opened in nothing. An attachment is
     # never drawn on this origin, so its script cannot run as Taskuary.
-    if download and artifact.get('Kind') in ('claude_artifact', 'shown'):
+    if download and not to and artifact.get('Kind') in ('claude_artifact', 'shown'):
         if not Path(name).suffix and path.suffix: name = f'{name}{path.suffix}'
         return _sealed(FileResponse(path, media_type=kind, filename=name, content_disposition_type='attachment'), kind)
     text = path.read_text(encoding='utf-8', errors='replace')
@@ -4385,6 +4395,7 @@ def task_artifact(aid: int, request: Request, download: bool = False):
         # Old artifacts copied the raw PTY stream after the useful result. Keep that durable source
         # file intact, but do not make the in-app reader render terminal repaints and tool chatter.
         text, media = text.split('\n## Full session transcript', 1)[0].rstrip() + '\n', 'text/markdown; charset=utf-8'
+    if to: return _exported(name if Path(name).suffix else f'{name}{".md" if "markdown" in media else path.suffix}', text.encode('utf-8'), to)
     response = Response(text, media_type=media)
     response.headers['Content-Disposition'] = _disposition('attachment' if download else 'inline', name)
     return _sealed(response, media)
@@ -4413,7 +4424,7 @@ def open_task_outputs(tid: int, request: Request):
 
 
 @app.api_route('/api/task-outputs/{tid}/{rel:path}', methods=['GET', 'HEAD'])
-def task_output(tid: int, rel: str, request: Request, download: bool = False, preview: bool = False, sheet: str = '', turn: int = 0):
+def task_output(tid: int, rel: str, request: Request, download: bool = False, preview: bool = False, sheet: str = '', turn: int = 0, to: str = ''):
     """One file from THIS task's outputs folder - a name inside it, never a path out of it (outputs.resolve). `preview` gives a
     workbook's sheet as rows (outputs.sheet) or a document's paragraphs and tables (outputs.document); otherwise the bytes: a
     picture drawn as itself, text and anything that could run as plain text, the rest as a download under its own name (_NOSCRIPT,
@@ -4423,16 +4434,26 @@ def task_output(tid: int, rel: str, request: Request, download: bool = False, pr
     path = outputs.resolve(tid, rel, outputs.turn_folder(tid, turn) if turn > 0 else None)
     if not path: raise HTTPException(404, f'{Path(str(rel).replace(chr(92), "/")).name or "That file"} {GONE} - it is no longer in '
                                           f'{task_ref(tid)}\'s folder ({outputs.folder(tid)})')
-    if (got := _signed_for_owner(request, path, path.name, download)): return got
-    return _serve_file(path, path.name, outputs.content_type(path.name), download, preview, sheet, f'task {tid} output')
+    if not to and (got := _signed_for_owner(request, path, path.name, download)): return got
+    return _serve_file(path, path.name, outputs.content_type(path.name), download, preview, sheet, f'task {tid} output', to)
 
 
-def _serve_file(path: Path, name: str, ct: str, download: bool, preview: bool, sheet: str, what: str):
+def _exported(name: str, data: bytes, to: str):
+    "A file saved as another kind (`to`, a row of the Download menu): written by officefiles.export, or a 422 saying why it cannot be."
+    from . import officefiles
+    try: got, fname = officefiles.export(name, data, to)
+    except Exception as e: raise HTTPException(422, f'{_att_filename(name)} cannot be saved as .{_att_filename(to)} - {e}')
+    r = Response(got, media_type=officefiles.EXPORTS[to]); r.headers['Content-Disposition'] = _disposition('attachment', fname)
+    return _sealed(r, officefiles.EXPORTS[to])
+
+
+def _serve_file(path: Path, name: str, ct: str, download: bool, preview: bool, sheet: str, what: str, to: str = ''):
     """A confined file as every file route serves it - a mail's attachment and an agent's file alike (the owner, 2026-11-16: "the same
     code both in the agent and on the email"). `preview`: a workbook's sheet as rows or a document's paragraphs and tables, read once per
-    content (outputs.previewed); otherwise the bytes: a picture drawn as itself, text and anything that could run as plain text, the rest as
-    a download under its own name (_NOSCRIPT)."""
+    content (outputs.previewed); `to`: saved as another kind (_exported); otherwise the bytes: a picture drawn as itself, text and anything
+    that could run as plain text, the rest as a download under its own name (_NOSCRIPT)."""
     from . import outputs
+    if to: return _exported(name or path.name, path.read_bytes(), to)
     if preview:
         how = outputs.PREVIEW.get(Path(name or path.name).suffix.lower())
         if how not in ('sheet', 'document'): raise HTTPException(422, 'only a workbook or a document has a preview here - open the file itself')
@@ -4899,6 +4920,9 @@ def _dispatch_task_to_its_agent(tid: int, body: DispatchBody, background: Backgr
     if body is not None and body.files and not body.app_words:
         from . import outputs
         body = body.model_copy(update={'files': outputs.take_in(tid, prompt_images(body.files))})
+    # ...AND THE OTHER ITEMS ON HIS BOX ARE THE TASK'S BEFORE HIS WORDS ARE HEARD (walk 39: joined after the hand-over, a thread's two replies
+    # stood in the chat under the turn that had read them, and no hand-over had given them to its agent)
+    if body is not None and body.also: _bring(tid, body.also)
     with _STARTING_LOCK: gate = _STARTING.setdefault(int(tid), threading.Lock())
     waited = not gate.acquire(blocking=False)
     if waited: gate.acquire()
@@ -5345,8 +5369,10 @@ def send_targets():
 
 @app.post('/api/tasks/{task_id}/handoff')
 def handoff(task_id: int, body: HandoffBody):
-    """Hand the task to a PERSON: his own words go out on the channel he picked, at his press. `ask`: his ask to the task's agent instead
-    (general.to_agent) - it writes the forward and raises its card (the owner, 2026-11-27: "side model should never work in agent canvas")."""
+    """Hand the task to a PERSON: his own words, on the channel he picked, as ONE SEND CARD on the task (the owner, 2026-12-02: "Yes, a normal
+    card") - the letter road his share takes (slots.draft), so his press sends it through verdicts.decide and what came of it is on the card;
+    its task waits on them once it went (slots.settled). `ask`: his ask to the task's agent instead (general.to_agent) - it writes the
+    forward and raises its card (the owner, 2026-11-27: "side model should never work in agent canvas")."""
     t = store.get_task(task_id)
     if not t: raise HTTPException(404, 'task not found')
     text = (body.text or '').strip()
@@ -5357,43 +5383,21 @@ def handoff(task_id: int, body: HandoffBody):
         try: how = general.to_agent(store, task_id, said, ACTOR, frm='owner', wait=False, built=True)
         except (ValueError, RuntimeError) as e: raise HTTPException(422, str(e))
         return {'asked': bool(how), 'taskId': task_id}
-    try:
-        # what goes is what the owner wrote (the spine audit, 2026-11-09)
-        if not text: raise HTTPException(422, 'write what it says first')
-        subject = f"{task_ref(task_id)} {t.get('Title') or ''}".strip()
-        chat = [m for m in store.list_messages(task_id) if m['Channel'] == 'teams'] if body.channel == 'teams' else []
-        if chat:
-            # back into the conversation this task CAME from: no address to give, because the
-            # thread is the recipient. (The old code demanded one anyway and then ignored it.)
-            sent = outbound.send_teams(store, (chat[-1].get('ConversationId') or '')[6:], text)
-        elif not body.to:
-            raise HTTPException(422, 'who is it going to?')
-        elif body.channel == 'email':
-            sent = outbound.send_email(store, [body.to], subject, text)
-        else:
-            # ...and everywhere else this install can send. Handing work to a person was email or
-            # the task's own Teams chat and nothing else, while the app has been able to send on
-            # WhatsApp, Slack and Telegram for months - so "hand this to a colleague" meant opening
-            # WhatsApp yourself, which is the app this one exists to keep you out of. send_out is
-            # the same road a report's delivery takes: same senders, same credentials, and a
-            # channel switched off for replies is off for this too.
-            from . import capabilities
-            no = capabilities.send_refusal(store, body.channel)
-            if no: raise HTTPException(422, no)
-            sent = outbound.send_out(store, body.channel, body.to, subject, text)
-    except HTTPException: raise
-    except Exception as e: raise HTTPException(422, str(e)[:400])
-    from .general import HANDED_OFF
-    store.add_comment(task_id, ACTOR, 'human', f'{HANDED_OFF}{body.to} by {body.channel}:\n{text}')
-    # FORWARD ONLY (the owner, 2026-10-18): handing it on used to close the task too, and nobody then saw whether the person
-    # took it. Like Send, it does one thing: the task stays open and waits on them (the rail's "waiting on them"), and Mark
-    # done is the owner's own step once it is finished. A task already closed stays closed.
-    st = t.get('Status') if t.get('Status') in ('done', 'dropped') else 'waiting'
-    if st != t.get('Status'): store.update_task(task_id, {'Status': st}, ACTOR)
-    from . import funnel
-    funnel.invalidate()
-    store.audit('task', task_id, 'handoff', ACTOR, detail={'to': body.to, 'channel': body.channel, 'closed': False})
-    return {'sent': sent, 'text': text, 'status': st}
+    # what goes is what the owner wrote (the spine audit, 2026-11-09) - on any channel this install can send on, a channel switched off
+    # for replies off for this too (capabilities.send_refusal); a Teams hand-off with no one named goes back into the chat the task came from
+    if not text: raise HTTPException(422, 'write what it says first')
+    from . import capabilities, slots
+    if (no := capabilities.send_refusal(store, body.channel)): raise HTTPException(422, no)
+    chat = [m for m in store.list_messages(task_id) if m['Channel'] == 'teams'] if body.channel == 'teams' and not body.to else []
+    to = (chat[-1].get('ConversationId') or '')[6:] if chat else body.to
+    if not to: raise HTTPException(422, 'who is it going to?')
+    out = slots.draft(store, task_id, text, to=to, subject=f"{task_ref(task_id)} {t.get('Title') or ''}".strip(), agent='owner', channel=body.channel)
+    if not out.get('ok'): raise HTTPException(422, out.get('why') or 'the card could not be raised')
+    # FORWARD ONLY (the owner, 2026-10-18): once it went, the task stays open and waits on them - never closed (slots.settled)
+    env = json.loads((store.get_review(out['review_id']) or {}).get('Deliver') or '{}') or {}
+    store.set_review_deliver(out['review_id'], json.dumps({**env, 'forward': True}))
+    store.audit('task', task_id, 'handoff', ACTOR, detail={'to': to, 'channel': body.channel, 'review': out['review_id']})
+    return {'review': out['review_id'], 'taskId': task_id}
 
 @app.get('/api/runs/live')
 def live_runs(lines: int = 3):
@@ -5457,7 +5461,8 @@ def reviews(request: Request, status: str = None):
             r['LatestMessageId'] = latest.get('MessageId')
             r['LatestPreview'] = str(latest.get('BodyText') or '')[:1500]
             r['LatestSentAt'] = latest.get('SentAt')
-    return {'data': rows}
+    from . import card
+    return {'data': card.views(store, rows)}
 
 @app.post('/api/reviews/{rid}/attachment')
 async def review_attach(rid: int, request: Request, name: str = ''):
@@ -5470,7 +5475,7 @@ async def review_attach(rid: int, request: Request, name: str = ''):
     _owners(rid); return out
 
 @app.get('/api/reviews/{rid}/attachment')
-def review_attachment_read(rid: int, name: str, request: Request, download: bool = False, preview: bool = False, sheet: str = ''):
+def review_attachment_read(rid: int, name: str, request: Request, download: bool = False, preview: bool = False, sheet: str = '', to: str = ''):
     """A file on a pending reply, read back for its preview (the owner, 2026-11-05: "can't click the file"): only one named in that reply's
     envelope, from the path it was stored at - never a path from the request. Served as every file route serves it (_serve_file): it handed
     the page a workbook's bytes where it asked for its preview, and a 15,018-row sheet read "This sheet is empty." (2026-11-17)"""
@@ -5481,8 +5486,8 @@ def review_attachment_read(rid: int, name: str, request: Request, download: bool
     env = verdicts._envelope(rv)
     f = next((x for x in (env.get('attachments') or []) if x.get('name') == name), None)
     if not f or not f.get('path') or not os.path.isfile(f['path']): raise HTTPException(404, 'that file is not on this reply')
-    if (got := _signed_for_owner(request, Path(f['path']), name, download)): return got
-    return _serve_file(Path(f['path']), name, outputs.content_type(name), download, preview, sheet, f'reply {rid} file')
+    if not to and (got := _signed_for_owner(request, Path(f['path']), name, download)): return got
+    return _serve_file(Path(f['path']), name, outputs.content_type(name), download, preview, sheet, f'reply {rid} file', to)
 
 @app.delete('/api/reviews/{rid}/attachment')
 def review_detach(rid: int, name: str):
@@ -5493,8 +5498,11 @@ def review_detach(rid: int, name: str):
 
 @app.post('/api/reviews/{rid}/decide')
 def decide(rid: int, body: DecideBody, background: BackgroundTasks = None):
-    "The desk's press on review `rid` - the one press road every surface takes (card.press -> press_review)."
-    return press_review(store, rid, body, background)
+    "The desk's press on review `rid` - the one press road every surface takes (card.press -> press_review) - with the card as it now IS (card.view)."
+    out = press_review(store, rid, body, background)
+    from . import card
+    if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv)
+    return out
 
 
 def press_review(st, rid: int, body: DecideBody, background: BackgroundTasks = None):
@@ -5502,6 +5510,7 @@ def press_review(st, rid: int, body: DecideBody, background: BackgroundTasks = N
     (a 'approve' typed in the notify chat lands the same way this button does)."""
     rv = st.get_review(rid)
     if not rv: raise HTTPException(404, 'review not found')
+    from . import card
     from .verdicts import VERB2STATUS, context_moved, decide as land
     if body.verb not in VERB2STATUS: raise HTTPException(422, 'bad verb')
     from .proposals import unlike_shown
@@ -5522,7 +5531,7 @@ def press_review(st, rid: int, body: DecideBody, background: BackgroundTasks = N
     # the draft here would prevent that check (or replace text that may already be sent).
     # ...and never in the demo: its world was written in advance, nothing arrives between a draft and its Send, and there is no AI to redraft
     if (body.verb in ('approve', 'edit') and rv.get('Kind') != 'action' and not demo.enabled()
-            and rv.get('DeliveryState') not in ('unknown', 'sending')):
+            and not card.doubt(rv)):
         # ...the live poll reads the server's own mailboxes and chats: a press on another store (a test's) has none to read
         try: st is store and _refresh_chat_context(task_id=rv.get('TaskId'), message_id=rv.get('MessageId'))
         except RuntimeError as e: raise HTTPException(503, str(e))
@@ -5597,8 +5606,9 @@ def batch_run(key: str, body: BatchRunBody):
 
 @app.get('/api/reviews/batch/{key}')
 def batch_state(key: str):
-    from . import bulkcard
-    return bulkcard.state(store, key)
+    "The run of bulk card `key` as it stands, and each of its rows as its card IS (card.view_set)."
+    from . import bulkcard, card
+    return {**bulkcard.state(store, key), 'views': card.view_set(store, bulkcard.rows(store, key))}
 
 @app.post('/api/reviews/batch/{key}/cancel')
 def batch_cancel(key: str):
@@ -5707,19 +5717,17 @@ def task_record(tid: int):
 
 @app.post('/api/hooks/claude/ask')
 async def cli_hook_ask(payload: dict):
-    """Claude's AskUserQuestion, BEFORE it draws its form (hooks.ask): recorded, and on the owner's own task let go at once
-    so the form is asked in the terminal. A stranger's session is held here - a worker thread, up to hooks.ASK_WAIT -
-    while the owner answers in the Assistant or on the phone, then the answers are this hook's reply. {} lets Claude
-    draw its own form; so does anything that goes wrong - a hook must never trouble the agent.
-
-    On the permits' own threads (_PERMIT_POOL), never anyio's shared forty: queued behind other sync routes the question
-    was recorded nowhere while Claude sat on "running PreToolUse hook" until curl's 570 s ran out."""
+    """Claude's AskUserQuestion, BEFORE it draws its form (hooks.ask): his one questions card, and the call waits at it on the permits' threads
+    for his answer - this hook's reply. Not a pane of ours: {}, Claude's own form."""
     from . import hooks
+    payload = payload if isinstance(payload, dict) else {}
+    t = hooks._pane(payload, 'claude')
+    no = lambda why: {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': why}}
     def go():
-        try: return hooks.ask(payload if isinstance(payload, dict) else {})
+        try: return hooks.ask(payload)
         except Exception as e:
-            logger.debug(f'ask hook ignored: {e}'); return {}
-    return await asyncio.get_running_loop().run_in_executor(_PERMIT_POOL, go)
+            logger.warning(f'ask hook failed: {e}'); return no(f'Your questions were not put to the owner ({type(e).__name__}) - ask them again.') if t else {}
+    return await _parked(int(getattr(t, 'task_id', 0) or 0), go, lambda: no(f'{PARK_MAX} asks of this task already wait for the owner - ask again once one is answered.'))
 
 
 @app.post('/api/hooks/claude/reason')
@@ -5745,9 +5753,9 @@ async def cli_hook_browser(payload: dict, sid: str = '', task: str = '', own: st
     out = await _judged(lambda: hooks.browser(payload, sid=sid, task=task, own=bool(own)),       # sid: a general chat's own hook (hooks.browser_settings)
                         hooks.GATE_WAIT, lambda why: hooks.unjudged(payload, sid, task, why))
     # ...HELD, THE CALL WAITS HERE FOR HIS PRESS (presswait), parked on the permits' threads: his Approve lets it run, his Dismiss is its answer
-    if isinstance(out, dict) and out.get('wait'):
-        bare = {k: v for k, v in out.items() if k not in ('wait', 'task')}
-        return await _parked(int(out.get('task') or 0), partial(hooks.pressed, payload, out['wait'], out, sid, task), lambda: bare)
+    if isinstance(out, dict) and (out.get('wait') or out.get('hold')):
+        bare = {k: v for k, v in out.items() if k not in ('wait', 'hold', 'task')}
+        return await _parked(int(out.get('task') or 0), partial(hooks.pressed, payload, out.get('wait'), out, sid, task), lambda: bare)
     return out
 
 
@@ -6843,7 +6851,13 @@ async def mcp_rpc(request: Request, task: int = 0):
     if guard.scope_of(cfg['server'], request.headers) == guard.STRANGER: skip = tuple(n for n in agenttools.TOOLS if n not in agenttools.STRANGER_TOOLS)
     told = []
     def one(m): return agenttools.rpc(m, run, skip, task, told, store) if isinstance(m, dict) else {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'not a request'}}
-    out = await run_in_threadpool(lambda: [r for r in map(one, msg if isinstance(msg, list) else [msg]) if r is not None])   # the doors are sync
+    go = lambda: [r for r in map(one, msg if isinstance(msg, list) else [msg]) if r is not None]       # the doors are sync
+    # ...A CALL THAT WAITS FOR HIS PRESS (agenttools.held) PARKS ON THE PERMITS' THREADS: it may wait days, and never on the shared pool
+    named = lambda m: (m.get('params') or {}).get('name') if isinstance(m, dict) and m.get('method') == 'tools/call' else None
+    holds = any(agenttools.holder(store, task, agenttools.aliased(n, {})[0]) for m in (msg if isinstance(msg, list) else [msg]) if (n := named(m)))
+    out = await (asyncio.wrap_future(_PERMIT_POOL.submit(contextvars.copy_context().run, go)) if holds else run_in_threadpool(go))
+    # ...A HELD CALL WHOSE CALLER HAS GONE (its request dropped while it waited): what came of his press reaches the agent another way
+    if holds and out and await request.is_disconnected(): await run_in_threadpool(agenttools.unheard, store, task, out)
     if not out: return Response(status_code=202)
     # ...A CALL THAT FOUND TOOLS SAYS THE LIST CHANGED, AHEAD OF ITS ANSWER, ON THE STREAM THE CLIENT TAKES (Streamable HTTP): it lists them again
     if told and 'text/event-stream' in request.headers.get('accept', ''):
@@ -6903,15 +6917,13 @@ def task_diff(tid: int, scope: str = 'task'):
 
 @app.post('/api/tasks/{tid}/land')
 def task_land(tid: int, flow: str = None):
-    """Publish this task's work the way Settings says: a DRAFT pull request, or the commits
-    pushed straight onto the default branch. `flow` overrides for this one task. Never
-    merges, never force-pushes. His press is the yes: 'Agents may push / deploy' says only whether an agent may go without one."""
+    """Publish this task's work as a DRAFT pull request. Never merges, never force-pushes. A push straight onto the default branch is the
+    agent's own `git push`, held for his press on the card that shows it (shellgate) - one road (the owner, 2026-12-01)."""
     if not store.get_task(tid): raise HTTPException(404, 'task not found')
-    from . import ci
+    from . import ci, landing
+    if flow == 'direct': raise HTTPException(422, landing.PUSHED_BY_SHELL)
     try:
-        if flow == 'direct': return ci.push_direct(store, tid, ACTOR)
-        if flow == 'pr': return ci.open_for_task(store, tid, ACTOR)
-        return ci.land(store, tid, ACTOR)
+        return ci.open_for_task(store, tid, ACTOR)
     except Exception as e:
         raise HTTPException(422, str(e)[:300])
 
@@ -7135,6 +7147,7 @@ class RailWalkBody(BaseModel):
     pressed: str | None = None; since: str | None = None
     light: bool = False                 # the move's answer without the rail: the page reads it behind (NEXT TURNS BLUE AS THE MOVE SAVES)
     away: bool = False                  # a close whose row is no longer the one on the page's table: the act, and no move (railwalk.leave)
+    back: bool = False                  # a search pick: an item off the rail comes back onto it, unread (railwalk.open)
 class ConciergeSayBody(BaseModel):
     text: str; key: str | None = None; context_mid: int | None = None; open_card: str | None = None; images: list[str] = []
     view: dict | None = None
@@ -7438,7 +7451,7 @@ def walk_open(body: RailWalkBody):
     # yet? took a long time to light up"): opening a row reads its "+N", and that write made the answer build the whole rail before it
     # went - Back and Next stand greyed until a move lands, ~0.5 s of a click on 450 rows, more on a real home. The rail it opened is
     # the one on screen; the cached one rides when nothing moved, else the page reads it after the answer has drawn
-    out = railwalk.open(store, body.key, ACTOR, press=body.press, at=body.from_key)
+    out = railwalk.open(store, body.key, ACTOR, press=body.press, at=body.from_key, back=body.back)
     return _walk_answer(out, body, along=funnel.warm(store))
 
 @app.post('/api/walk/leave')
@@ -7472,14 +7485,14 @@ def concierge_stop():
     for c in live: c.set()
     return {'stopped': len(live)}
 
-class ArriveBody(BaseModel): leaving: bool = False
+class ArriveBody(BaseModel): leaving: bool = False; keep: bool = False
 
 @app.post('/api/concierge/arrive')
 def concierge_arrive(body: ArriveBody = ArriveBody()):
     """The owner is in front of the chat (the page opened, the window got focus) or just left it. The first time on a new
     day, or back after a long gap, the chat opens with the day in a breath (welcome.arrive) - code, never a model call."""
     from . import welcome
-    return welcome.arrive(store, actor=ACTOR, leaving=body.leaving)
+    return welcome.arrive(store, actor=ACTOR, leaving=body.leaving, keep=body.keep)
 
 class ConciergeStreamBody(BaseModel):
     mode: str = 'say'; text: str | None = None; key: str | None = None; only: str | None = None; context_mid: int | None = None
@@ -7590,13 +7603,10 @@ def report_rerun(sid: int, request: Request):
         src = store.get_source(sid)
         if tid is None or not store.get_task(tid) or not src or src.get('Channel') != 'report':
             raise HTTPException(403, "agents cannot do this: running a report again is the owner's press, or the Assistant's")
-        from . import proposals
-        from .selfclose import CARD_TAIL
-        try: title = json.loads(src.get('ConfigJson') or '{}').get('title') or src.get('Address')
-        except ValueError: title = src.get('Address')
-        q = proposals.queue(store, tid, {'action': 'rerun_report', 'source_id': sid, 'title': str(title or f'report {sid}')}, 'taskuary', refused=(miss := []))
-        if not q: raise HTTPException(422, f"not run: {miss[0] if miss else 'it was not put to him'}")
-        return JSONResponse({'ok': True, 'queued': True, 'review': q['reviewId'], 'says': f'Not run yet: running "{title}" again: {CARD_TAIL}'}, status_code=202)
+        from .workflows import rerun_card
+        try: q = rerun_card(store, tid, src)
+        except ValueError as e: raise HTTPException(422, str(e))
+        return JSONResponse({'ok': True, 'queued': True, **q}, status_code=202)
     return _rerun_report(sid)
 
 
@@ -8287,6 +8297,9 @@ def connectors(request: Request):
     # FellBack: the card's calls are answered by another model than the one asked for (brainroute.fell_line) - the bell's own line
     from .brainroute import fell_line
     rows = [c | {'FellBack': fell_line(store, f"connector:{c['ConnectorId']}")} if c['IsAI'] else c for c in rows]
+    # NeedsModel: an AI card that runs only the model he names, with none named (connectorcatalog.needs_model) - its Test and its switch wait on it
+    from .connectorcatalog import needs_model
+    rows = [c | {'NeedsModel': needs_model(c)} if c['IsAI'] else c for c in rows]
     # Spend: what the card's own access code has spent against its cap, as its gateway keeps it (llm.spend_line) - kept, never waited for
     from .llm import spend_line
     rows = [c | {'Spend': spend_line(store, c)} if c['IsAI'] else c for c in rows]
@@ -8331,7 +8344,7 @@ def connectors(request: Request):
         rows = [guard.without_config_secrets(c) for c in rows]
     rows = [guard.masked_config(c) for c in rows]
     from .connectorcatalog import connected_count
-    return {'data': rows, 'connected': connected_count(store, demo.cli_connections() if demo.enabled() else cfg.get('cli_connections'))}
+    return {'data': rows, 'connected': connected_count(store, cfg.get('cli_connections'))}
 
 @app.get('/api/scopes')
 def scope_catalog():
@@ -8425,7 +8438,7 @@ def save_connector(body: ConnectorBody):
             raise HTTPException(422, f"no connector type {fields['Type']!r} - the catalogue's cards name the ones there are")
         # New instances start with the normal role for their type, but never inherit credentials,
         # cursors, sources or test state from the card they were added beside.
-        fields.setdefault('Roles', store_mod.DEFAULT_ROLES.get(fields['Type'], ''))
+        fields.setdefault('Roles', store_mod.default_roles(fields['Type']))
     current = store.get_connector(fields['ConnectorId']) if fields.get('ConnectorId') else None
     typ = fields.get('Type') or (current or {}).get('Type')
     if current and fields.get('ConfigJson') is not None:
@@ -8448,6 +8461,14 @@ def save_connector(body: ConnectorBody):
         from . import llm
         try: patch = {**patch, 'base_url': llm.gateway_url(patch['base_url'])}
         except ValueError as e: raise HTTPException(422, str(e))
+    # AN AI CARD IS SWITCHED ON WITH ITS MODEL (the owner, 2026-12-02: "there should be a box to choose model and it won't let you enable
+    # before that"): a card that runs only the model he names is not turned on while its box names none
+    if fields.get('Active') and not (current or {}).get('Active'):
+        from .connectorcatalog import needs_model
+        try: conf = json.loads((fields['ConfigJson'] if fields.get('ConfigJson') is not None else (current or {}).get('ConfigJson')) or '{}')
+        except ValueError: conf = {}
+        if needs_model({'Type': typ, 'ConfigJson': json.dumps({**(conf if isinstance(conf, dict) else {}), **(patch or {})})}):
+            raise HTTPException(422, f'{name} runs only the model you pick - pick one of the models it lists, then switch it on')
     cid = store.save_connector(fields, ACTOR)
     if patch: store.merge_config('connector', cid, patch, keep=guard.WRITE_ONLY_CONFIG.get(typ, ()))
     # the keys a patch changed, never their values: a field's save may be a client secret
@@ -8468,11 +8489,6 @@ def save_connector(body: ConnectorBody):
         except Exception as e:
             from .say import plain_failure
             discovery = {'error': plain_failure(e)}      # shown under Save: "401 Client Error ... api.github.com" helped nobody
-    # an AI card switched on or given its key here fills its empty model boxes from what it lists (firstrun.fill_tiers)
-    from . import llm as _llm
-    if c.get('Type') in _llm.AI_TYPES and c.get('Active') and (c.get('Secret') or c['Type'] == 'ollama') and ('Secret' in fields or fields.get('Active')):
-        from . import firstrun
-        firstrun.fill_tiers(store, cid)
     # an organisation's AI card switched on here: each job still unpointed goes to the model that fits it (firstrun.models_by_job)
     if c.get('Type') == 'hipaa_ai' and c.get('Active') and c.get('Secret') and ('Secret' in fields or fields.get('Active')):
         from . import firstrun
@@ -8480,7 +8496,7 @@ def save_connector(body: ConnectorBody):
         # ...and what a save found is SAID HERE, per kind of card (the owner's screen, 2026-11-11: this card's save read "authenticated as
         # undefined · undefined repos discovered" - the page had spelled GitHub's sentence over whatever a save returned)
         ms = [m for m in (discovery.get('fast'), discovery.get('agent')) if m]
-        discovery['said'] = ('connected · its models: ' + ', '.join(dict.fromkeys(ms))) if ms else 'saved · its gateway listed no models yet - press Test'
+        discovery['said'] = 'connected · ' + (f"its models: {', '.join(dict.fromkeys(ms))}" if ms else "its gateway's own model - pick others under Settings")
     from .docsync import sync_connections
     sync_connections(store, ACTOR)
     return {'ok': True, 'connectorId': cid, 'discovery': discovery}
@@ -8584,10 +8600,6 @@ def connector_test(cid: int, body: ConnectorTestBody | None = None):
         return {**out, 'draft': True}
     out = test_connector(store, cid)
     store.audit('connector', cid, 'test_ok' if out['ok'] else 'test_failed', ACTOR, detail=out['detail'])
-    from . import llm as _llm
-    if out['ok'] and c['Type'] in _llm.AI_TYPES:
-        from . import firstrun
-        out['tiers'] = firstrun.fill_tiers(store, cid)
     if not out['ok']: _failed_test(cid, c.get('Name') or c.get('Type'), out)
     # the test rewrote LastError, which the rail does not count as a change (touch_connector): without this the pile kept the old
     # error, Next put the row down under it, and the new one raised it again the moment Next was pressed (the card's Check again)
@@ -9369,8 +9381,11 @@ def tool_run(body: dict, request: Request):
     if t not in REGISTRY:
         from .docsync import not_a_tool
         raise HTTPException(422, not_a_tool(store, t, guard.session_tid(cfg['server'], request.headers)))
-    from .reports import card_of, query_only
+    from .reports import card_of, query_only, OWN_RECORDS
     from . import scopes
+    # ...TASKUARY'S OWN CERTIFIED FIGURES ARE READ WITH NO CARD (semantic.py): no card holds them, and "has no connection card" refused every
+    # agent told to fetch one with this call
+    if t in OWN_RECORDS: return _tool_ran(t, None, body, ACTOR, request)
     connector_id = (body or {}).get('connector_id')
     from .reports import tool_card
     try: int(connector_id or 0)
@@ -9431,6 +9446,9 @@ def tool_run(body: dict, request: Request):
             from .agenttools import refusal
             raise HTTPException(403, refusal(pp.why(k), pp.way_on(k)))
         why = scopes.reaches(t, body, tool)
+        # ...unless he trusts the repository it acts on: the switch his pushes there already go by, the same answer as the shell's (shellgate.may)
+        from . import shellgate
+        if t in scopes.CODE_HOST and (card := shellgate.repo_card(store, (body or {}).get('repo'))) and card['ConnectorId'] == conn['ConnectorId']                 and shellgate.may(card, t): why = ''
         if why and t in scopes.REACHES: return _agent_proposes(request, t, conn, body, why)
         # ...and a change above the card's Authority is the same proposal (docsync.agent_systems tells the agent so): the 403 below said
         # "raise it under the card", a step only the owner can take, and lit nothing for them to press. So is a call on a connection he
@@ -9449,25 +9467,31 @@ def tool_run(body: dict, request: Request):
     except PermissionError as e:
         store.audit('tool', conn['ConnectorId'], 'run_refused', actor, detail={'type': t, 'scope': scopes.scope_of(conn)})
         raise HTTPException(403, str(e))
+    return _tool_ran(t, conn, body, actor, request, wtid, author=t in hub_tools)
+
+def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None, author: bool = False) -> dict:
+    "One tool call run, on the card checked (`conn`; None for Taskuary's own records, reports.OWN_RECORDS), and audited - its rows, or why not."
+    from . import scopes
+    from .reports import query_only
     try:
         # the body says WHAT to run, never WHERE: a base_url/account/server in it used to override the
         # card's, sending the card's token to a host of the caller's choosing (reports.query_only)
         # ...and the card checked above is the card that runs: query_only drops connector_id, which fell back to the first of the type
-        tool_cfg = {**query_only(body), 'type': t, 'connector_id': conn['ConnectorId']}
+        tool_cfg = {**query_only(body), 'type': t, **({'connector_id': conn['ConnectorId']} if conn else {})}
         if t == 'calendar': tool_cfg['_task'] = wtid           # ...whose call: an agent's reads its own profile's calendars (calendar.agenda)
-        # SQL commits only on a card the owner raised to write; at read, the batch is rolled back (mssql.run_query) - and an AWS operation
-        # that is not a read runs the same way (aws.run_aws)
-        if t in ('mssql', 'database', 'aws'): tool_cfg['_write'] = guard.scope_of(cfg['server'], request.headers) != guard.AGENT and scopes.rank(scopes.scope_of(conn)) >= scopes.rank('write')
-        if t in hub_tools:
-            # The token decides who spoke. A tool payload cannot claim to be the owner or
-            # another agent, even though the executor accepts an author for internal calls.
-            tool_cfg['author'] = actor
+        # A WRITE COMMITS ONLY ON THE OWNER'S OWN CALL ON A CARD AT WRITE, whatever its executor (scopes.kind_of: every SQL card, an AWS operation);
+        # an agent's only ever reads - at read the batch is rolled back (mssql.run_query, db.read_only)
+        tool_cfg['_write'] = (guard.scope_of(cfg['server'], request.headers) != guard.AGENT and scopes.kind_of(t, tool_cfg) != 'read'
+                              and scopes.rank(scopes.scope_of(conn or {})) >= scopes.rank('write'))
+        # The token decides who spoke. A tool payload cannot claim to be the owner or
+        # another agent, even though the executor accepts an author for internal calls.
+        if author: tool_cfg['author'] = actor
         head, out = pair(REGISTRY[t](resolve_cfg(store, tool_cfg)))
     except Exception as e:
         # ...in the words every Taskuary tool's failure takes (agenttools.failed): a field it needs and was not given is named, never "'query'"
         from .agenttools import failed
         store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run_failed', actor, detail={'type': t, 'error': str(e)[:300]})
-        return {'ok': False, 'error': failed(t, e)}               # ...bounded there, its next step kept
+        return {'ok': False, 'error': failed('run_system', e, {**body, 'type': t, 'connector_id': (conn or {}).get('ConnectorId')})}     # ...its step a call that works
     store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run', actor, detail={'type': t, 'headline': str(head)[:200]})
     return {'ok': True, 'headline': head, 'output': (out or '')[:20000]}
 
@@ -9517,14 +9541,14 @@ def _agent_proposes(request: Request, t: str, conn: dict, body: dict, why: str):
     # ...A WRITE ASKED THROUGH run_system IS HANDED BACK TO propose'S ROAD (agenttools; the design audit, 2026-11-27): one road to the card, whose
     # rules - its step after the press, its `replaces`, nothing raised under a standing question - hold for it too
     if (body or {}).get('_hand'): return {'ok': True, 'write': p}
-    # ...and a shell's call that comes here is held by the question all the same (locked rule 4)
-    from . import cardqueue
-    if cardqueue.asking(store, tid):
-        from .agenttools import refusal
-        raise HTTPException(409, refusal('your question to the owner stands - nothing was raised', 'wait for his answer, then call it again'))
     q = proposals.queue(store, tid, p, 'agent', refused=(miss := []))
     if not q: raise HTTPException(403, proposals.refusal_line(miss[0] if miss else ''))
     store.audit('tool', conn['ConnectorId'], 'run_proposed', 'agent', detail={'type': t, 'task': tid, 'review': q['reviewId']})
+    # ...AND A CALL MADE FROM ITS SHELL (curl) WAITS AT ITS CARD AS A TOOL'S DOES (the design review, 2026-12-01): its agent at work in its turn
+    # hears what came of his press as this call's answer - nothing of its own goes on under the card meanwhile
+    from . import agenttools
+    if (s := agenttools.holder(store, tid, 'run_system')) and (said := agenttools.wait_for(store, tid, [q['reviewId']], lambda: not getattr(s, 'alive', False), turn=s)) is not None:
+        return {'ok': True, 'review': q['reviewId'], 'came_of_it': said}
     return JSONResponse({'ok': True, 'queued': True, 'review': q['reviewId'],
                          'says': q.get('says') or f"Waiting on the owner's press: this {why}. Nothing was sent; it runs only when they press Approve."},
                         status_code=202)
@@ -9897,6 +9921,16 @@ def inbound_address(request: Request, cid: int):
     c = store.get_connector(cid, with_secret=True)
     if not c or c['Type'] not in pushin.KINDS: raise HTTPException(404, 'not a card a vendor pushes to')
     return {'path': pushin.path(store, c)}
+
+@app.get('/api/connectors/{cid}/guide')
+def guide_values(request: Request, cid: int):
+    """The values the card's guide names - the redirect its sign-in sends, the push path, the scopes - for its steps to show and copy
+    (guidevalues.py). The owner's: a push path carries the card's key."""
+    from . import guidevalues
+    _owner_only(request, "a card's guide values are the owner's to see")
+    c = store.get_connector(cid, with_secret=True)
+    if not c: raise HTTPException(404, 'no such connection')
+    return {'values': guidevalues.values(store, c, cfg['server'])}
 
 @app.get('/api/connectors/{cid}/zoho/customers')
 def zoho_customers(cid: int):
@@ -10607,8 +10641,7 @@ def agents():
 
 def _template_text(name: str) -> str:
     "The shipped template of an operator document (templates/<name>.md), '' for one that ships none."
-    from pathlib import Path
-    f = Path(__file__).parent / 'templates' / f'{name}.md'
+    f = shipped.path(name)
     return f.read_text(encoding='utf-8') if re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name) and f.is_file() else ''
 
 def _heal_blank_doc(name: str) -> str:
@@ -10630,8 +10663,7 @@ def how_it_works():
     """The reference page in Settings → Docs: the Assistant, and the gates a message passes in order.
     Shipped with the app (templates/how-it-works.md) and read-only - it describes what the code does,
     so it is not an operator document to edit and never becomes a `doc` row."""
-    from pathlib import Path
-    f = Path(__file__).parent / 'templates' / 'how-it-works.md'
+    f = shipped.path('how-it-works')
     if not f.exists(): raise HTTPException(404, 'the reference page is missing from this build')
     return {'text': f.read_text(encoding='utf-8')}
 
@@ -11250,7 +11282,8 @@ def _context_update_line(freshness: dict) -> str:
     rv = store.get_review(item['rid']) if item.get('rid') else None
     # the owner answered outside Taskuary (PW-053): the draft was retired by the sync, so say that - not
     # 'redraft it' - and leave any newer ask to triage, which already read it
-    if rv and rv.get('Status') == 'superseded':
+    from .card import retired
+    if retired(rv):
         return (f'You already answered {ref} outside Taskuary, so the pending draft was retired - nothing to send. '
                 'Anything asked since went through triage.')
     draft = ' The earlier draft is now out of date; redraft it before sending.' if rv and rv.get('Status') == 'pending' else ''
@@ -11731,11 +11764,12 @@ def _heal_ended():
 
 
 def _agent_tier():
-    "A card's untouched agent model to its model tier, once (firstrun.move_agent_tier) - it asks the gateway, so behind the start, never in it."
+    "The models an earlier update guessed for a card, forgotten once (firstrun.forget_guessed)."
     from . import firstrun
-    try:
-        if (moved := firstrun.move_agent_tier(store, cfg)): logger.info(f'agents moved to the model tier: {moved}')
-    except Exception as e: logger.warning(f'agent tier not moved: {e}')
+    try: firstrun.forget_guessed(store)
+    except Exception as e: logger.warning(f'guessed models not cleared: {e}')
+    try: firstrun.hipaa_off_claude(store)
+    except Exception as e: logger.warning(f"HIPAA AI's claude models not cleared: {e}")
 
 
 def catch_up_on_startup():
@@ -12063,8 +12097,8 @@ def cancel_task_agent(task_id: int):
     """Stop THIS TURN of a coding session over ACP (acpcoding.py): session/cancel - the conversation stays, and what is typed next carries
     on. A pty's turn is stopped by the key its CLI stops on, Esc - the x on the turn was the one stop left there and did nothing (the owner,
     2026-11-10: "we should have x button for agent to stop in middle of the work"); the session itself ends at /agent/stop."""
-    from . import general
-    return {'stopped': general.stop_turn(store, task_id)}
+    from . import turnend
+    return {'stopped': turnend.stop(store, task_id)}
 
 @app.post('/api/tasks/{task_id}/agent/stop')
 def stop_task_agent(task_id: int):
@@ -12474,6 +12508,30 @@ def terminal_browser_open(sid: str, body: OpenUrlBody):
     try: return {'url': browserview.navigate(sid, body.url)}
     except ValueError as e: raise HTTPException(422, str(e))
 
+class BrowserNavBody(BaseModel): act: str; tab: str = ''; url: str = ''
+
+@app.post('/api/terminals/{sid}/browser/nav')
+def terminal_browser_nav(sid: str, body: BrowserNavBody):
+    "The view's own bar: Back, Forward, Reload, a tab closed or opened - on the session's real Chrome (browserview.nav)."
+    from . import browserview
+    try: return browserview.nav(sid, body.act, body.tab, body.url)
+    except ValueError as e: raise HTTPException(422, str(e))
+
+@app.post('/api/tasks/{task_id}/browser/open')
+def task_browser_open(task_id: int, body: OpenUrlBody, request: Request):
+    """A web link pressed in the task's chat: that page in the task's own browser, beside the chat - the Chrome its agent drives and sees -
+    never his own browser, which neither Taskuary nor the agent can see (the owner, 2026-12-01). The app's own address is never opened there."""
+    from . import browserview
+    from urllib.parse import urlsplit
+    if not store.get_task(task_id): raise HTTPException(404, 'no such task')
+    u, loop = urlsplit(body.url.strip()), ('localhost', '127.0.0.1', '::1', request.url.hostname)
+    try: ours = u.hostname in loop and (u.port or (443 if u.scheme == 'https' else 80)) == (request.url.port or 80)
+    except ValueError: ours = False
+    if ours: raise HTTPException(422, "that is Taskuary's own page - it opens in this window, not in the task's browser")
+    got = browserview.open_link(store, task_id, body.url)
+    if not got.get('ok'): raise HTTPException(409, got.get('why') or 'the page could not be opened')
+    return got
+
 class ViewportBody(BaseModel):
     w: int
     h: int
@@ -12778,14 +12836,13 @@ class AiDefaultBody(BaseModel):
     value: str = None                   # None = leave the brain/agent alone, only touch the model
     model: str = None                   # None = leave alone; '' = clear back to the provider default
     effort: str = None
-    strong_model: str = None            # None = leave alone; '' = no strong tier on this brain
     sensitive_ok: bool = None           # None = leave alone; the owner's "may read sensitive data" mark on this brain
 
 
 @app.post('/api/ai/defaults')
 def set_ai_default(body: AiDefaultBody):
     from . import aidefaults
-    try: return aidefaults.apply(store, cfg, body.slot, body.value, body.model, body.effort, ACTOR, strong=body.strong_model, sensitive=body.sensitive_ok)
+    try: return aidefaults.apply(store, cfg, body.slot, body.value, body.model, body.effort, ACTOR, sensitive=body.sensitive_ok)
     except ValueError as e: raise HTTPException(422, str(e))
 
 

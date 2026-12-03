@@ -106,7 +106,7 @@ def sync_detailed(
     is a `422`, not a no-op success. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCanonicalHostUpdate):
 
@@ -151,7 +151,7 @@ def sync(
     is a `422`, not a no-op success. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCanonicalHostUpdate):
 
@@ -191,7 +191,7 @@ async def asyncio_detailed(
     is a `422`, not a no-op success. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCanonicalHostUpdate):
 
@@ -234,7 +234,7 @@ async def asyncio(
     is a `422`, not a no-op success. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCanonicalHostUpdate):
 

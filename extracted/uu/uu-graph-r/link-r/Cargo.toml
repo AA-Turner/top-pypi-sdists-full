@@ -3,7 +3,7 @@
 
 [package]
 name = "uu-link-r"
-version = "0.4.3"
+version = "0.4.6"
 edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"
@@ -76,7 +76,7 @@ smallvec = { version = "1.13", features = ["union", "const_generics"] }
 compact_str = "0.8"
 thiserror = "1.0"
 futures = "0.3"
-url = "2.5"
+url = "2.5.9"
 zstd = "0.13"
 secrecy = "0.10"
 roaring = "0.10"
@@ -84,7 +84,7 @@ roaring = "0.10"
 # files and the text rules (one implementation with graph-r's lexicon).
 graph-r = { package = "uu-graph-r", path = "../graph-r", version = ">=0.4.0, <0.7", default-features = false, features = ["mmap"] }
 # Retry, backoff and Retry-After policy shared with every HTTP client.
-objstore-r = { package = "uu-objstore-r", path = "../objstore-r", version = ">=0.2.0, <0.4" }
+objstore-r = { package = "uu-objstore-r", path = "../objstore-r", version = ">=0.2.0, <0.5" }
 # try_join: the knowledge base hydrates both halves concurrently (feature kb).
 futures-util = { version = "0.3", optional = true, default-features = false, features = ["alloc"] }
 
@@ -104,7 +104,7 @@ rayon = { version = "1.10", optional = true }
 texting_robots = { version = "0.2", optional = true }
 
 [dev-dependencies]
-objstore-r = { package = "uu-objstore-r", path = "../objstore-r", version = ">=0.2.0, <0.4", features = ["testing", "gcs", "mirror"] }
+objstore-r = { package = "uu-objstore-r", path = "../objstore-r", version = ">=0.2.0, <0.5", features = ["testing", "gcs", "mirror"] }
 tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "test-util", "net", "io-util", "time"] }
 criterion = { version = "0.5", features = ["html_reports", "async_tokio"] }
 proptest = "1.5"
@@ -129,7 +129,8 @@ name = "crawl_github_docs"
 required-features = ["crawl"]
 
 [workspace]
-# `bindings/python` (PyO3 cdylib) joins as a member in Phase 6.
+# Deliberately empty: `bindings/python` and `fuzz` are their own workspaces
+# with their own lockfiles, so neither's dependencies reach this crate's.
 members = []
 
 [profile.release]

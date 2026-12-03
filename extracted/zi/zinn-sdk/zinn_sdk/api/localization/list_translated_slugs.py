@@ -92,7 +92,7 @@ def sync_detailed(
 
      Returns the calling organization's translated public URL slugs, keyed by the canonical (source-
     locale) identifier then by locale — what the public frontend needs to build locale-routed URLs and
-    `hreflang` alternates (CLAUDE.md §2.19, docs/28, docs/30).
+    `hreflang` alternates.
 
     Reads the `slug` surface only.
 
@@ -103,10 +103,10 @@ def sync_detailed(
     The caller then falls back to the canonical URL, which is a live, indexable page; publishing the
     broken form would advertise a URL the router cannot resolve.
 
-    This was added by W24-B on 2026-08-20 (`docs/72` D12010) after measuring that **694 of 4,043**
-    settled page slugs were values the public site's own validator refused — `"Über uns"`, `"Относно"` —
-    every one `up_to_date`, every one counted complete on the admin Translation Status dashboard, and
-    not one of them reachable by any reader in any language.
+    This was added by W24-B on 2026-08-20 after measuring that **694 of 4,043** settled page slugs were
+    values the public site's own validator refused — `"Über uns"`, `"Относно"` — every one `up_to_date`,
+    every one counted complete on the admin Translation Status dashboard, and not one of them reachable
+    by any reader in any language.
 
     **A locale's slug is emitted ONLY when its status is `up_to_date`.** This is stricter than `GET
     /v1/i18n/bundles/{locale}`, and deliberately so: a URL is not a string on a page, it is an identity.
@@ -153,7 +153,7 @@ def sync(
 
      Returns the calling organization's translated public URL slugs, keyed by the canonical (source-
     locale) identifier then by locale — what the public frontend needs to build locale-routed URLs and
-    `hreflang` alternates (CLAUDE.md §2.19, docs/28, docs/30).
+    `hreflang` alternates.
 
     Reads the `slug` surface only.
 
@@ -164,10 +164,10 @@ def sync(
     The caller then falls back to the canonical URL, which is a live, indexable page; publishing the
     broken form would advertise a URL the router cannot resolve.
 
-    This was added by W24-B on 2026-08-20 (`docs/72` D12010) after measuring that **694 of 4,043**
-    settled page slugs were values the public site's own validator refused — `"Über uns"`, `"Относно"` —
-    every one `up_to_date`, every one counted complete on the admin Translation Status dashboard, and
-    not one of them reachable by any reader in any language.
+    This was added by W24-B on 2026-08-20 after measuring that **694 of 4,043** settled page slugs were
+    values the public site's own validator refused — `"Über uns"`, `"Относно"` — every one `up_to_date`,
+    every one counted complete on the admin Translation Status dashboard, and not one of them reachable
+    by any reader in any language.
 
     **A locale's slug is emitted ONLY when its status is `up_to_date`.** This is stricter than `GET
     /v1/i18n/bundles/{locale}`, and deliberately so: a URL is not a string on a page, it is an identity.
@@ -209,7 +209,7 @@ async def asyncio_detailed(
 
      Returns the calling organization's translated public URL slugs, keyed by the canonical (source-
     locale) identifier then by locale — what the public frontend needs to build locale-routed URLs and
-    `hreflang` alternates (CLAUDE.md §2.19, docs/28, docs/30).
+    `hreflang` alternates.
 
     Reads the `slug` surface only.
 
@@ -220,10 +220,10 @@ async def asyncio_detailed(
     The caller then falls back to the canonical URL, which is a live, indexable page; publishing the
     broken form would advertise a URL the router cannot resolve.
 
-    This was added by W24-B on 2026-08-20 (`docs/72` D12010) after measuring that **694 of 4,043**
-    settled page slugs were values the public site's own validator refused — `"Über uns"`, `"Относно"` —
-    every one `up_to_date`, every one counted complete on the admin Translation Status dashboard, and
-    not one of them reachable by any reader in any language.
+    This was added by W24-B on 2026-08-20 after measuring that **694 of 4,043** settled page slugs were
+    values the public site's own validator refused — `"Über uns"`, `"Относно"` — every one `up_to_date`,
+    every one counted complete on the admin Translation Status dashboard, and not one of them reachable
+    by any reader in any language.
 
     **A locale's slug is emitted ONLY when its status is `up_to_date`.** This is stricter than `GET
     /v1/i18n/bundles/{locale}`, and deliberately so: a URL is not a string on a page, it is an identity.
@@ -268,7 +268,7 @@ async def asyncio(
 
      Returns the calling organization's translated public URL slugs, keyed by the canonical (source-
     locale) identifier then by locale — what the public frontend needs to build locale-routed URLs and
-    `hreflang` alternates (CLAUDE.md §2.19, docs/28, docs/30).
+    `hreflang` alternates.
 
     Reads the `slug` surface only.
 
@@ -279,10 +279,10 @@ async def asyncio(
     The caller then falls back to the canonical URL, which is a live, indexable page; publishing the
     broken form would advertise a URL the router cannot resolve.
 
-    This was added by W24-B on 2026-08-20 (`docs/72` D12010) after measuring that **694 of 4,043**
-    settled page slugs were values the public site's own validator refused — `"Über uns"`, `"Относно"` —
-    every one `up_to_date`, every one counted complete on the admin Translation Status dashboard, and
-    not one of them reachable by any reader in any language.
+    This was added by W24-B on 2026-08-20 after measuring that **694 of 4,043** settled page slugs were
+    values the public site's own validator refused — `"Über uns"`, `"Относно"` — every one `up_to_date`,
+    every one counted complete on the admin Translation Status dashboard, and not one of them reachable
+    by any reader in any language.
 
     **A locale's slug is emitted ONLY when its status is `up_to_date`.** This is stricter than `GET
     /v1/i18n/bundles/{locale}`, and deliberately so: a URL is not a string on a page, it is an identity.

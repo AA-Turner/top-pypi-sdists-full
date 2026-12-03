@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 from ...recording_rules import recording_rules as _ignore
+from ...settings.hosted import is_same_service
 #: A dead run's spools are recovered only after they sat this long unchanged.
 ORPHAN_AGE_S = 600.0
 
@@ -87,7 +88,7 @@ def recover_orphans(client: Any, *, now: float | None = None, late_only: bool = 
         if not isinstance(owner, dict):
             continue
         if not offline:
-            if owner.get("base_url") and url and owner["base_url"] != url:
+            if owner.get("base_url") and url and not is_same_service(owner["base_url"], url):
                 continue
             if owner.get("token_id") and token and owner["token_id"] != token:
                 continue

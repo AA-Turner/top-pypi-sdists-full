@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import torch
 
 from attn_gym._backends.autotune import should_autotune
@@ -11,8 +13,11 @@ from attn_gym.linear._delta_rule.chunk_schedule import (
     ScheduleRequest,
     prepare_ragged_chunk_metadata,
 )
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as _CHUNK_SIZE
 from attn_gym.linear._delta_rule.span import pack_dense_batch
+from attn_gym.linear._delta_rule.state_checkpoints import state_checkpoint_op_args
 from attn_gym.linear._delta_rule.validation import require_inference_only
+from attn_gym.linear.kda.impl.replay import replay_paged_chunk_forward
 from attn_gym.linear.kda.ops import (
     chunk_bwd_op,
     chunk_bwd_with_state_grad_op,
@@ -21,15 +26,10 @@ from attn_gym.linear.kda.ops import (
     chunk_fwd_ragged_paged_op,
     chunk_fwd_ragged_with_state_op,
     chunk_fwd_with_state_op,
-    chunk_replay_commit_op,
-    chunk_replay_prefill_commit_op,
-    chunk_replay_prefill_prepare_op,
-    chunk_replay_prepare_op,
-    chunk_replay_state_gather_op,
 )
-from attn_gym.linear.types import ReplayState
+from attn_gym.linear.kda.validation import cast_to_kernel_dtypes
+from attn_gym.linear.types import ReplayState, StateCheckpoints
 
-_CHUNK_SIZE = 64
 _HEAD_DIM = 128
 
 
@@ -217,14 +217,8 @@ def chunk_forward(
     _validate_fused_constraints(q, v)
     output_dtype = q.dtype
     output_shape = q.shape
-    kernel_dtype = (
-        q.dtype
-        if q.dtype in (torch.float16, torch.bfloat16) and k.dtype == v.dtype == q.dtype
-        else torch.bfloat16
-    )
-    q, k, v = (tensor.to(kernel_dtype) for tensor in (q, k, v))
-    gate = gate.float()
-    beta = beta.float().contiguous()
+    q, k, v, gate, beta = cast_to_kernel_dtypes(q, k, v, gate, beta)
+    beta = beta.contiguous()
     batch, tokens = output_shape[:2]
     metadata = (
         prepare_ragged_chunk_metadata(cu_seqlens, tokens, _CHUNK_SIZE)
@@ -288,6 +282,7 @@ def paged_chunk_forward(
     autotune: bool,
     schedule: ScheduleRequest = ScheduleRequest.AUTO,
     replay_state: ReplayState | None = None,
+    state_checkpoints: StateCheckpoints | None = None,
 ) -> torch.Tensor:
     """Run paged chunk prefill or replay-backed decode."""
     _validate_fused_constraints(q, v)
@@ -309,146 +304,29 @@ def paged_chunk_forward(
             has_initial_state=has_initial_state,
             autotune=autotune,
             schedule=schedule,
+            state_checkpoints=state_checkpoints,
         )
 
-    replay_q, replay_k, replay_v, replay_gate, replay_beta, replay_count = replay_state
-    if cu_seqlens is None and q.shape[1] == 1:
-        (
-            active_q,
-            active_k,
-            active_v,
-            active_gate,
-            active_beta,
-            active_state,
-            active_counts,
-        ) = chunk_replay_prepare_op(
-            q.to(torch.bfloat16),
-            k.to(torch.bfloat16),
-            v.to(torch.bfloat16),
-            gate.float(),
-            beta.float(),
-            state_cache,
-            replay_q,
-            replay_k,
-            replay_v,
-            replay_gate,
-            replay_beta,
-            replay_count,
-            state_indices,
-            has_initial_state,
-        )
-        output, final_state = chunk_forward(
-            active_q,
-            active_k,
-            active_v,
-            active_gate,
-            active_beta,
-            active_state,
+    return replay_paged_chunk_forward(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        state_cache,
+        state_indices,
+        replay_state,
+        cu_seqlens=cu_seqlens,
+        has_initial_state=has_initial_state,
+        state_checkpoints=state_checkpoints,
+        chunk_forward=partial(
+            chunk_forward,
             scale=q.shape[-1] ** -0.5,
-            output_final_state=True,
             fastmath=True,
             autotune=autotune,
             schedule=schedule,
-        )
-        assert final_state is not None
-        chunk_replay_commit_op(
-            final_state,
-            state_indices,
-            has_initial_state,
-            active_counts,
-            state_cache,
-            replay_count,
-        )
-        return (
-            output[
-                torch.arange(
-                    active_counts.shape[0],
-                    dtype=torch.int64,
-                    device=active_counts.device,
-                ),
-                active_counts,
-            ]
-            .unsqueeze(1)
-            .to(q.dtype)
-        )
-
-    if cu_seqlens is None:
-        cu_seqlens = torch.arange(q.shape[0] + 1, dtype=torch.int32, device=q.device) * q.shape[1]
-    (
-        prefix_q,
-        prefix_k,
-        prefix_v,
-        prefix_gate,
-        prefix_beta,
-        prefix_cu_seqlens,
-        output_route,
-        tail_q,
-        tail_k,
-        tail_v,
-        tail_gate,
-        tail_beta,
-        tail_counts,
-    ) = chunk_replay_prefill_prepare_op(
-        q.to(torch.bfloat16),
-        k.to(torch.bfloat16),
-        v.to(torch.bfloat16),
-        gate.float(),
-        beta.float(),
-        state_cache,
-        replay_q,
-        replay_k,
-        replay_v,
-        replay_gate,
-        replay_beta,
-        replay_count,
-        state_indices,
-        has_initial_state,
-        cu_seqlens,
-    )
-    prefix_output = _paged_chunk_state_forward(
-        prefix_q,
-        prefix_k,
-        prefix_v,
-        prefix_gate,
-        prefix_beta,
-        state_cache,
-        state_indices,
-        cu_seqlens=prefix_cu_seqlens,
-        has_initial_state=has_initial_state,
-        autotune=autotune,
-        schedule=schedule,
-    )
-    tail_output, _ = chunk_forward(
-        tail_q,
-        tail_k,
-        tail_v,
-        tail_gate,
-        tail_beta,
-        chunk_replay_state_gather_op(state_cache, state_indices),
-        scale=q.shape[-1] ** -0.5,
-        output_final_state=False,
-        fastmath=True,
-        autotune=autotune,
-        schedule=schedule,
-    )
-    return chunk_replay_prefill_commit_op(
-        prefix_output,
-        tail_output,
-        output_route,
-        tail_q,
-        tail_k,
-        tail_v,
-        tail_gate,
-        tail_beta,
-        tail_counts,
-        state_indices,
-        replay_q,
-        replay_k,
-        replay_v,
-        replay_gate,
-        replay_beta,
-        replay_count,
-        q,
+        ),
+        paged_forward=partial(_paged_chunk_state_forward, autotune=autotune, schedule=schedule),
     )
 
 
@@ -465,6 +343,7 @@ def _paged_chunk_state_forward(
     has_initial_state: torch.Tensor | None,
     autotune: bool,
     schedule: ScheduleRequest,
+    state_checkpoints: StateCheckpoints | None = None,
 ) -> torch.Tensor:
     """Run the original paged state-only chunk path."""
     output_dtype = q.dtype
@@ -496,6 +375,7 @@ def _paged_chunk_state_forward(
         metadata.chunk_offsets,
         autotune,
         schedule.value,
+        *state_checkpoint_op_args(state_checkpoints),
     )
     return output.reshape(output_shape).to(output_dtype)
 

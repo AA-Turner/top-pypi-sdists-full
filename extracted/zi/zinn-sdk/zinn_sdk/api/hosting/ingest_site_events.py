@@ -113,8 +113,7 @@ def sync_detailed(
     Args:
         x_zinn_cache_timestamp (str):
         x_zinn_cache_signature (str):
-        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself (docs/85
-            §6.2).
+        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,8 +169,7 @@ def sync(
     Args:
         x_zinn_cache_timestamp (str):
         x_zinn_cache_signature (str):
-        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself (docs/85
-            §6.2).
+        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -222,8 +220,7 @@ async def asyncio_detailed(
     Args:
         x_zinn_cache_timestamp (str):
         x_zinn_cache_signature (str):
-        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself (docs/85
-            §6.2).
+        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -277,8 +274,7 @@ async def asyncio(
     Args:
         x_zinn_cache_timestamp (str):
         x_zinn_cache_signature (str):
-        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself (docs/85
-            §6.2).
+        body (SiteEventReportRequest): What a site's Zinn® plugin reports about itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

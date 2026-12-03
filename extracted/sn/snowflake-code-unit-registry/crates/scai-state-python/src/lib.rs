@@ -60,6 +60,7 @@ fn parse_write_options(
             let mode = parse_checksum(py, &s)?;
             Ok(Some(WriteOptions {
                 checksum_mode: mode,
+                ..WriteOptions::default()
             }))
         }
     }

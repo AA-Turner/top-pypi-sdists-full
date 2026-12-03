@@ -241,7 +241,7 @@ class B2Api(metaclass=B2TraceMeta):
         :param str name: bucket name
         :param str bucket_type: a bucket type, could be one of the following values: ``"allPublic"``, ``"allPrivate"``
         :param dict bucket_info: additional bucket info to store with the bucket
-        :param dict cors_rules: bucket CORS rules to store with the bucket
+        :param list[dict] cors_rules: bucket CORS rules to store with the bucket
         :param lifecycle_rules: bucket lifecycle rules to store with the bucket
         :param b2sdk.v2.EncryptionSetting default_server_side_encryption: default server side encryption settings (``None`` if unknown)
         :param bool is_file_lock_enabled: boolean value specifies whether bucket is File Lock-enabled
@@ -265,7 +265,7 @@ class B2Api(metaclass=B2TraceMeta):
         bucket = self.BUCKET_FACTORY_CLASS.from_api_bucket_dict(self, response)
         assert (
             name == bucket.name
-        ), f'API created a bucket with different name than requested: {name} != {name}'
+        ), f'API created a bucket with different name than requested: {name} != {bucket.name}'
         assert (
             bucket_type == bucket.type_
         ), f'API created a bucket with different type than requested: {bucket_type} != {bucket.type_}'
@@ -383,6 +383,7 @@ class B2Api(metaclass=B2TraceMeta):
         """
         account_id = self.account_info.get_account_id()
         self.session.delete_bucket(account_id, bucket.id_)
+        self.cache.clear()
 
     def list_buckets(
         self, bucket_name=None, bucket_id=None, *, use_cache: bool = False
@@ -525,7 +526,7 @@ class B2Api(metaclass=B2TraceMeta):
         :param capabilities: a list of capabilities
         :param key_name: a name of a key
         :param valid_duration_seconds: key auto-expire time after it is created, in seconds, or ``None`` to not expire
-        :param bucket_id: a bucket ID to restrict the key to, or ``None`` to not restrict
+        :param bucket_ids: a list of bucket IDs to restrict the key to, or ``None`` for no bucket restriction
         :param name_prefix: a remote filename prefix to restrict the key to or ``None`` to not restrict
         """
         account_id = self.account_info.get_account_id()

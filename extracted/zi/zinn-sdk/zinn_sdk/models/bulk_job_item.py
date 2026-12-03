@@ -24,8 +24,7 @@ T = TypeVar("T", bound="BulkJobItem")
 class BulkJobItem:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_domain (str): Carried on the row rather than joined, so the report survives the site being deleted mid-job
             — which, on a long run, is not hypothetical.
         status (BulkItemStatus): One site's outcome. `unsupported` means the site's platform cannot do this at all (no

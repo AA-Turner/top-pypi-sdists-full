@@ -85,8 +85,8 @@ def sync_detailed(
     a site's own settings panel asks. A malformed id returns an empty list.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
 
     Raises:
@@ -121,8 +121,8 @@ def sync(
     a site's own settings panel asks. A malformed id returns an empty list.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
 
     Raises:
@@ -152,8 +152,8 @@ async def asyncio_detailed(
     a site's own settings panel asks. A malformed id returns an empty list.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
 
     Raises:
@@ -186,8 +186,8 @@ async def asyncio(
     a site's own settings panel asks. A malformed id returns an empty list.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
 
     Raises:

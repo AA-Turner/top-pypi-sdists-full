@@ -13,7 +13,7 @@ T = TypeVar("T", bound="PlanMovePrice")
 class PlanMovePrice:
     """
     Attributes:
-        amount_minor (int): Integer minor units — never a float (CLAUDE.md §2.8). Example: 2999.
+        amount_minor (int): Integer minor units — never a float. Example: 2999.
         currency (str): ISO 4217, the organization's own billing currency. Example: EUR.
     """
 

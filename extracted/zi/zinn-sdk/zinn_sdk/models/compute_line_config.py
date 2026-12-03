@@ -61,15 +61,15 @@ class ComputeLineConfig:
                 form always sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an unknown size, a
                 range we do not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused `422`
                 (`refusal.compute.panel*`) and nothing is charged.
-            blueprint (ComputeLineConfigBlueprint | Unset): W43-49 (`docs/689`). The software stack installed at first boot
-                on a Zinn® Cloud machine. Refused at add-to-cart on a range whose first boot we do not write.
+            blueprint (ComputeLineConfigBlueprint | Unset): The software stack installed at first boot on a Zinn® Cloud
+                machine. Refused at add-to-cart on a range whose first boot we do not write.
             managed_care (bool | Unset): SERVERCARE-r1: order the machine Zinn® Managed (patching, monitoring, on-call) from
                 day one (absent means self-managed). Priced from the live `managed` add-on row and added to the machine's line;
                 refused at add-to-cart when the range or currency cannot take it. Coexists with `add_on`. Refused on a website's
                 own server (`own_vps_site_id`) with `refusal.ownVps.managedCareNotOnMove`, at add-to-cart and again at checkout:
                 that server is already run by us.
             add_on (str | Unset): The add-on to install while the machine is built — `cloudlinux`, `plesk_web_pro`,
-                `plesk_web_host`, or omitted for a bare machine (W22-X, `docs/154`).
+                `plesk_web_host`, or omitted for a bare machine.
 
                 ⛔⛔ **This is the ONLY way a cloud-init add-on can be bought.** The provider runs `user_data` once at first boot
                 and `POST /servers/{id}/rebuild` takes no user data, so adding CloudLinux or Plesk to a machine that already

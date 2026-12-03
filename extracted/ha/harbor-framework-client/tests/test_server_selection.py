@@ -47,11 +47,11 @@ async def test_server_filters_survive_empty_pages_and_opaque_cursors(
         if len(seen) == 1:
             return httpx.Response(
                 200,
-                json={**page, "items": [], "next_cursor": cursor, "prev_cursor": None},
+                json={**page, "items": [], "next_cursor": cursor},
             )
         return httpx.Response(
             200,
-            json={**page, "items": [item], "next_cursor": None, "prev_cursor": None},
+            json={**page, "items": [item], "next_cursor": None},
         )
 
     results = await invoke(
@@ -87,7 +87,7 @@ async def test_nullable_error_type_rows_decode_with_both_sort_directions(
         assert request.url.params["sort"] == sort
         return httpx.Response(
             200,
-            json={**page, "items": [item], "next_cursor": None, "prev_cursor": None},
+            json={**page, "items": [item], "next_cursor": None},
         )
 
     results = await invoke(namespace, "list", {"sort": sort}, handler, asynchronous)
@@ -101,9 +101,12 @@ async def test_nullable_error_type_rows_decode_with_both_sort_directions(
 async def test_facets_use_server_selection_and_return_typed_counts(
     namespace, asynchronous, flag
 ):
+    schema = SPEC["components"]["schemas"]["TrialFilterValuesResponse"]
+    value = example(schema["properties"]["values"]["items"])
     payload = {
+        **response_fixture(f"/v1/{namespace}/filters"),
         "field": "error_type",
-        "values": [{"value": "RuntimeError", "count": 3}],
+        "values": [{**value, "value": "RuntimeError", "count": 3}],
         "truncated": True,
     }
 

@@ -17,6 +17,7 @@ class ListCheckInstanceResultRequest(DaraModel):
         lang: str = None,
         page_size: int = None,
         region_id_key: str = None,
+        resource_directory_account_id: int = None,
         sort_types: List[str] = None,
         statuses: List[str] = None,
     ):
@@ -40,6 +41,7 @@ class ListCheckInstanceResultRequest(DaraModel):
         self.page_size = page_size
         # The region ID of the instance.
         self.region_id_key = region_id_key
+        self.resource_directory_account_id = resource_directory_account_id
         # The sort types for the check items.
         self.sort_types = sort_types
         # The statuses of the check items.
@@ -77,6 +79,9 @@ class ListCheckInstanceResultRequest(DaraModel):
         if self.region_id_key is not None:
             result['RegionIdKey'] = self.region_id_key
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.sort_types is not None:
             result['SortTypes'] = self.sort_types
 
@@ -110,6 +115,9 @@ class ListCheckInstanceResultRequest(DaraModel):
 
         if m.get('RegionIdKey') is not None:
             self.region_id_key = m.get('RegionIdKey')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('SortTypes') is not None:
             self.sort_types = m.get('SortTypes')

@@ -72,10 +72,10 @@ def sync_detailed(
 ) -> Response[ClaimAdsWordPressSiteResponse201 | Error]:
     """The Zinn® Ads plugin exchanges a one-time code for its site token.
 
-     ⛔ **No authentication** — the one-time code is the whole authorisation (docs/1006 §102). Unknown,
-    used and expired codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep
-    only its SHA-256 hash. Re-connecting a host that is already connected retires its old token in the
-    same step. Audit action `ads.wordpress_site_connected`.
+     ⛔ **No authentication** — the one-time code is the whole authorisation. Unknown, used and expired
+    codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep only its SHA-256
+    hash. Re-connecting a host that is already connected retires its old token in the same step. Audit
+    action `ads.wordpress_site_connected`.
 
     Args:
         body (ClaimAdsWordPressSiteBody):
@@ -106,10 +106,10 @@ def sync(
 ) -> ClaimAdsWordPressSiteResponse201 | Error | None:
     """The Zinn® Ads plugin exchanges a one-time code for its site token.
 
-     ⛔ **No authentication** — the one-time code is the whole authorisation (docs/1006 §102). Unknown,
-    used and expired codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep
-    only its SHA-256 hash. Re-connecting a host that is already connected retires its old token in the
-    same step. Audit action `ads.wordpress_site_connected`.
+     ⛔ **No authentication** — the one-time code is the whole authorisation. Unknown, used and expired
+    codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep only its SHA-256
+    hash. Re-connecting a host that is already connected retires its old token in the same step. Audit
+    action `ads.wordpress_site_connected`.
 
     Args:
         body (ClaimAdsWordPressSiteBody):
@@ -135,10 +135,10 @@ async def asyncio_detailed(
 ) -> Response[ClaimAdsWordPressSiteResponse201 | Error]:
     """The Zinn® Ads plugin exchanges a one-time code for its site token.
 
-     ⛔ **No authentication** — the one-time code is the whole authorisation (docs/1006 §102). Unknown,
-    used and expired codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep
-    only its SHA-256 hash. Re-connecting a host that is already connected retires its old token in the
-    same step. Audit action `ads.wordpress_site_connected`.
+     ⛔ **No authentication** — the one-time code is the whole authorisation. Unknown, used and expired
+    codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep only its SHA-256
+    hash. Re-connecting a host that is already connected retires its old token in the same step. Audit
+    action `ads.wordpress_site_connected`.
 
     Args:
         body (ClaimAdsWordPressSiteBody):
@@ -167,10 +167,10 @@ async def asyncio(
 ) -> ClaimAdsWordPressSiteResponse201 | Error | None:
     """The Zinn® Ads plugin exchanges a one-time code for its site token.
 
-     ⛔ **No authentication** — the one-time code is the whole authorisation (docs/1006 §102). Unknown,
-    used and expired codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep
-    only its SHA-256 hash. Re-connecting a host that is already connected retires its old token in the
-    same step. Audit action `ads.wordpress_site_connected`.
+     ⛔ **No authentication** — the one-time code is the whole authorisation. Unknown, used and expired
+    codes are one answer (422 `codeInvalid`). The `token` is returned ONCE; we keep only its SHA-256
+    hash. Re-connecting a host that is already connected retires its old token in the same step. Audit
+    action `ads.wordpress_site_connected`.
 
     Args:
         body (ClaimAdsWordPressSiteBody):

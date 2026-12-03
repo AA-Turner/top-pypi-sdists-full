@@ -20,15 +20,14 @@ class AdsInsightReadingType0Figures:
     `total_conversions`, `total_value`, `total_budget_cost_micros`, `campaigns` [{campaign_id, campaign, impressions,
     clicks, conversions, share, lost_budget, lost_rank, missed_clicks_budget, missed_clicks_rank,
     missed_conversions_budget, missed_conversions_rank, missed_value, budget_cost_micros, budget_micros, cap_micros, fix
-    (raiseBudget/raiseCap/improveRank), flag_id}]; ladder (BUILDL2, docs/1006 §34): `business_type`, `currency`,
-    `at_risk` [campaign_id], `chosen`, `wait_days`, `window_start`, `window_end`, `stages` [{stage, signal
-    (signup/activation/paid), truth (proven/silent/missing/broken), alert, recorded, per_1000_clicks, actions
-    [{resource, name, category, recorded, broken}]}], `unassigned` [{resource, name, category}], `counts` {"1","2","3"},
-    `campaigns` [{campaign_id, campaign, stage, judged_on, age_days, clicks, cost_micros, signals {signup, activation,
-    paid}, cost_per_signal_micros, paid_value, value_bidding, next {stage, reason
-    (signalNotProven/tooEarly/notEnoughData), truth, need_days, need_signals, signal, need_clicks} | null, allowed,
-    not_allowed, at_risk {signal, signals, deeper, deeper_recorded, days, cost_micros, truth, recommend
-    (bidOnDeeper/recordDeeper), actions} | null}]; share (ZWASTE3, za-179, docs/1006 §36): `window_days`,
+    (raiseBudget/raiseCap/improveRank), flag_id}]; ladder: `business_type`, `currency`, `at_risk` [campaign_id],
+    `chosen`, `wait_days`, `window_start`, `window_end`, `stages` [{stage, signal (signup/activation/paid), truth
+    (proven/silent/missing/broken), alert, recorded, per_1000_clicks, actions [{resource, name, category, recorded,
+    broken}]}], `unassigned` [{resource, name, category}], `counts` {"1","2","3"}, `campaigns` [{campaign_id, campaign,
+    stage, judged_on, age_days, clicks, cost_micros, signals {signup, activation, paid}, cost_per_signal_micros,
+    paid_value, value_bidding, next {stage, reason (signalNotProven/tooEarly/notEnoughData), truth, need_days,
+    need_signals, signal, need_clicks} | null, allowed, not_allowed, at_risk {signal, signals, deeper, deeper_recorded,
+    days, cost_micros, truth, recommend (bidOnDeeper/recordDeeper), actions} | null}]; share: `window_days`,
     `window_start`, `window_end`, `currency`, `splits` [{campaign_id, campaign, dominant, dominant_share, starved
     [{country, share, impressions}], impressions, lost_budget, lost_rank, fix (splitCountry)}], `new_lost`
     [{campaign_id, campaign, age_days, lost_budget, lost_rank, fix (raiseBudget/improveRank)}], `cheap` (ZWASTE5,

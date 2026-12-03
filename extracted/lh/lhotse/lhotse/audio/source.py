@@ -3,15 +3,20 @@ import os
 import warnings
 from dataclasses import dataclass
 from io import BytesIO, FileIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from subprocess import PIPE, run
 from typing import List, Optional, Tuple, Union
+from urllib.parse import unquote, urlsplit
 
 import numpy as np
 import soundfile as sf
 import torch
 
-from lhotse.audio.backend import read_audio
+from lhotse.audio.backend import (
+    read_audio,
+    torchaudio_ffmpeg_backend_available,
+    torchcodec_load_video,
+)
 from lhotse.audio.utils import (
     DurationMismatchError,
     VideoInfo,
@@ -20,9 +25,60 @@ from lhotse.audio.utils import (
 )
 from lhotse.caching import AudioCache
 from lhotse.serialization import open_best
-from lhotse.utils import Pathlike, Seconds, asdict_nonull, compute_num_samples, fastcopy
+from lhotse.utils import (
+    Pathlike,
+    Seconds,
+    asdict_nonull,
+    compute_num_samples,
+    fastcopy,
+    is_torchcodec_available,
+)
 
 PathOrFilelike = Union[str, BytesIO, FileIO]
+
+
+_S3_LOCAL_MIRROR_ROOTS_ENV = "LHOTSE_S3_LOCAL_MIRROR_ROOTS"
+_TAR_ARCHIVE_SUFFIXES = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar")
+
+
+def resolve_s3_to_local_mirror(source: str) -> str:
+    """Resolve an S3 URI through an optional path-preserving local mirror.
+
+    Mirror roots are read from ``LHOTSE_S3_LOCAL_MIRROR_ROOTS`` and searched
+    in order. Each root must use the layout ``<root>/<bucket>/<key>``. For an
+    archive-member URI such as ``s3://bucket/a.tar/member.wav``, only the
+    archive itself must exist.
+
+    The input is returned unchanged when mirroring is not configured, the input
+    is not an S3 URI, or no mirror contains the referenced file.
+    """
+    roots = os.environ.get(_S3_LOCAL_MIRROR_ROOTS_ENV)
+    if not roots or not source.startswith("s3://"):
+        return source
+
+    parsed = urlsplit(source)
+    bucket = unquote(parsed.netloc)
+    key = unquote(parsed.path.lstrip("/"))
+    if not bucket or "/" in bucket or "\\" in bucket or key.startswith(("/", "\\")):
+        return source
+
+    relative = PurePosixPath(bucket, key)
+    if any(part == ".." or "\\" in part for part in relative.parts):
+        return source
+
+    relative_posix = relative.as_posix()
+    probe = relative
+    for suffix in _TAR_ARCHIVE_SUFFIXES:
+        marker = f"{suffix}/"
+        if marker in relative_posix:
+            probe = PurePosixPath(relative_posix.split(marker, 1)[0] + suffix)
+            break
+
+    for root in filter(None, roots.split(os.pathsep)):
+        mirror_root = Path(root)
+        if mirror_root.joinpath(*probe.parts).is_file():
+            return str(mirror_root.joinpath(*relative.parts))
+    return source
 
 
 @dataclass
@@ -39,6 +95,8 @@ class AudioSource:
     - 'url' (any URL type that is supported by "smart_open" library, e.g. http/https/s3/gcp/azure/etc.)
     - 'memory' (any format, read from a binary string attached to 'source' member of AudioSource)
     - 'shar' (indicates a placeholder that will be filled later when using Lhotse Shar data format)
+    - 'shar_ptr' (a lazy pointer into a Shar tar shard; resolved by seek+read at load time;
+                  ``source`` is a string of the form ``<tar_path>?o=<offset>&e=<end_offset>``)
     """
 
     channels: List[int]
@@ -113,9 +171,23 @@ class AudioSource:
         duration: Optional[Seconds] = None,
         with_audio: bool = True,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        import torchaudio
-
         try:
+            if is_torchcodec_available():
+                return torchcodec_load_video(
+                    self.source,
+                    offset=offset,
+                    duration=duration,
+                    with_audio=with_audio,
+                    width=self.video.width,
+                    height=self.video.height,
+                )
+
+            if not torchaudio_ffmpeg_backend_available():
+                raise ImportError(
+                    "Reading video requires torchcodec>=0.10 (pip install -U torchcodec) "
+                    "or torchaudio<2.9 with FFmpeg."
+                )
+            import torchaudio
 
             # Open the video file for reading.
             stream = torchaudio.io.StreamReader(self.source)
@@ -262,6 +334,7 @@ class AudioSource:
             "url",
             "memory",
             "shar",
+            "shar_ptr",
         ), f"Unexpected AudioSource type: '{self.type}'"
 
         source = self.source
@@ -286,6 +359,8 @@ class AudioSource:
 
         elif self.type == "url":
 
+            source = resolve_s3_to_local_mirror(str(source))
+
             if offset != 0.0 or duration is not None and not AudioCache.enabled():
                 warnings.warn(
                     "You requested a subset of a recording that is read from URL. "
@@ -298,7 +373,7 @@ class AudioSource:
             # never a microphone-stream or a live-stream.
             audio_bytes = AudioCache.try_cache(self.source)
             if not audio_bytes:
-                with open_best(self.source, "rb") as f:
+                with open_best(source, "rb") as f:
                     audio_bytes = f.read()
                 AudioCache.add_to_cache(self.source, audio_bytes)
             source = BytesIO(audio_bytes)
@@ -318,19 +393,41 @@ class AudioSource:
                 "that was not filled during deserialization."
             )
 
+        elif self.type == "shar_ptr":
+
+            audio_bytes = AudioCache.try_cache(self.source)
+            if not audio_bytes:
+                from lhotse.shar.lazy_pointer import read_payload
+
+                audio_bytes = read_payload(self.source)
+                AudioCache.add_to_cache(self.source, audio_bytes)
+            source = BytesIO(audio_bytes)
+
         return source
 
     def _get_format(self) -> str:
         """Get format for the audio source.
         If using 'file' or 'url' types, the format is inferred from the file extension, as in soundfile.
-        If using 'memory' type, the format is inferred from the binary data.
+        If using 'memory' or 'shar_ptr' types, the format is inferred from the binary data.
         """
         if self.type in ("file", "url"):
             # Resolve audio format based on the filename
             format = os.path.splitext(self.source)[-1][1:]
             return format.lower()
-        elif self.type == "memory":
-            sf_info = sf.info(io.BytesIO(self.source))
+        elif self.type in ("memory", "shar_ptr"):
+            if self.type == "shar_ptr":
+                # Route through AudioCache to avoid a second tar read when
+                # load_audio() runs after _get_format() (common: format is
+                # queried during recording-level introspection).
+                payload = AudioCache.try_cache(self.source)
+                if not payload:
+                    from lhotse.shar.lazy_pointer import read_payload
+
+                    payload = read_payload(self.source)
+                    AudioCache.add_to_cache(self.source, payload)
+            else:
+                payload = self.source
+            sf_info = sf.info(io.BytesIO(payload))
             if sf_info.format == "OGG" and sf_info.subtype == "OPUS":
                 # soundfile describes opus as ogg container with opus coding
                 return "opus"

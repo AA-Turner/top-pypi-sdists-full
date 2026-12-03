@@ -37,7 +37,7 @@ class SiteCreate:
             site onto their own domain later with `POST /v1/sites/{site_id}/rename-domain` (the free address keeps
             redirecting). Not allowed together with `primary_domain`; one of the two is required.
         name (str | Unset):  Example: Acme Marketing Site.
-        source (SiteSource | Unset): Where a site's initial content came from (docs/04 §2).
+        source (SiteSource | Unset): Where a site's initial content came from.
 
             `blueprint` is a fresh site off one of our published stack recipes. `site_blueprint` is a copy of one of the
             **customer's own** built sites, restored from a template they captured (`GET /v1/site-blueprints`) — a different
@@ -54,13 +54,13 @@ class SiteCreate:
             both is a `422`. When given, `source`, `stack_type` and `runtime` are all derived and must not be sent. A
             blueprint whose capture has not finished, or whose backup is no longer available, is a `422` at create time
             rather than a site that comes up empty an hour later.
-        stack_type (StackType | Unset): The application stack a site runs (docs/04 §1).
+        stack_type (StackType | Unset): The application stack a site runs.
 
-            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only** (docs/139, docs/564): we install
-            them ourselves from each project's own distribution, and the tuning that makes them work — PHP extensions
-            through CloudLinux's selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a
-            resold package. A site on one of those stacks whose placement is not our fleet is refused rather than
-            provisioned as an empty account.
+            `nextcloud`, `owncloud`, `headless_cms` and `php_app` are **own-fleet only**: we install them ourselves from
+            each project's own distribution, and the tuning that makes them work — PHP extensions through CloudLinux's
+            selector, a per-account ini, LVE caps, a crontab, a Redis ACL user — has no equivalent on a resold package. A
+            site on one of those stacks whose placement is not our fleet is refused rather than provisioned as an empty
+            account.
 
             `php_app` and `one_click` are the two halves of "application hosting" and are not interchangeable. `one_click`
             installs from a resold platform's own catalogue and can only be built on a resold deploy target; `php_app`
@@ -68,8 +68,8 @@ class SiteCreate:
             built there. The applications each offers are read from different endpoints — `/v1/hosting/applications` for the
             first, `/v1/hosting/fleet-applications` for the second.
         runtime (Runtime | Unset): The runtime the web server serves the site with. `node`, `python` and `ruby` are
-            long-lived application processes the web server itself runs (docs/715); `dotnet` is one the platform supervises
-            and the web server proxies to (docs/681 §6b).
+            long-lived application processes the web server itself runs; `dotnet` is one the platform supervises and the web
+            server proxies to.
         php_version (str | Unset): The PHP version the site starts on, as a minor-version family. Must be a version
             offered on this product line (`GET /v1/catalog/php-versions`); anything else is a `422` naming what is
             available, never a silent fallback. Omit for the line's default. A `422` too on a stack that does not run PHP —

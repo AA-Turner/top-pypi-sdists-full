@@ -63,7 +63,6 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
         runtimes_url: str = DEFAULT_DATALAYER_RUNTIMES_URL,
         iam_url: Optional[str] = None,
         token: Optional[str] = None,
-        api_key: Optional[str] = None,
         runtime_name: Optional[str] = None,
         ingress: Optional[str] = None,
         reservation_id: Optional[str] = None,
@@ -76,6 +75,8 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
         deployment_uid: str = "",
         egress: Optional[list[str]] = None,
         kind: str = "",
+        agents: Optional[list[dict[str, Any]]] = None,
+        sessions: int = 0,
     ):
         """
         Initialize a runtime service.
@@ -94,8 +95,6 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
             Datalayer IAM server URL.
         token : Optional[str]
             Authentication token (can also be set via DATALAYER_API_KEY env var).
-        api_key : Optional[str]
-            Authentication API key alias for ``token``.
         runtime_name : Optional[str]
             Name of the pod running the runtime.
         ingress : Optional[str]
@@ -120,8 +119,13 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
             web, as the platform answers them.
         kind : str
             What it runs, as the Operator decided it at launch:
-            ``agent``, ``agent`` or ``sandbox``; ``''`` for a runtime
+            ``agent`` or ``sandbox``; ``''`` for a runtime
             not read from a listing (one this client launches).
+        agents : Optional[list[dict[str, Any]]]
+            The agents on it, as the Operator records them once a session
+            opens on one (``agent_uid``, ``agent_spec_id``).
+        sessions : int
+            How many sessions it holds, as the Operator counts them.
         """
         # Initialize the runtime model with all the data fields
         self._model = RuntimeModel(
@@ -130,7 +134,7 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
             time_reservation=time_reservation,
             runtimes_url=runtimes_url,
             iam_url=iam_url,
-            token=token or api_key,
+            token=token,
             external_token=None,
             runtime_name=runtime_name,
             ingress=ingress,
@@ -154,6 +158,9 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
         #: The extra ``host:port`` its launch allowed the sandbox beyond the
         #: web (any public host on ports 80 and 443); empty for none.
         self.egress: list[str] = list(egress or [])
+        #: The agents on it and how many sessions it holds, as the Operator says.
+        self.agents: list[dict[str, Any]] = list(agents or [])
+        self.sessions = int(sessions or 0)
 
     @property
     def model(self) -> RuntimeModel:
@@ -299,9 +306,8 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
             # `_start` books the runtime first and connects to it second, so a
             # failure to connect leaves a live runtime nobody holds — and
             # because Python does not call `__exit__` when `__enter__` raises,
-            # `with` is no protection here. Each such failure used to burn a
-            # slot in the environment permanently, so one bad start made the
-            # next start likelier to fail, and the one after that certain to.
+            # `with` is no protection here: a failure kept would hold a slot in
+            # the environment for good.
             self._stop()
             print(f"Failed to start runtime: {str(e)}")
             raise
@@ -469,9 +475,7 @@ class RuntimeService(AuthnMixin, RuntimesMixin, SandboxSnapshotsMixin):
                 self.model.kernel_id = None
 
         # Terminate whatever was booked, whether or not anything ever connected
-        # to it. This used to be nested inside the branch above, so a runtime
-        # that was created but never reached — the common failure — was left
-        # running for good.
+        # to it: a runtime created but never reached is the common failure.
         if self.model.runtime_name and not self._terminated:
             # Flagged rather than clearing `runtime_name`: stopping twice must
             # not send a second termination, but a caller inspecting which

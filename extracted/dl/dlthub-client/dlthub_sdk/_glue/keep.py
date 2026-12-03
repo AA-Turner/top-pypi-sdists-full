@@ -18,9 +18,9 @@ class _Keep(Enum):
 
 
 KEEP: Final = _Keep.KEEP
-"""Leave this field as it is: the default of every optional update argument.
+"""Leaves the field as it is.
 
-Pass `None` to clear a field instead.
+It is the default of every optional update argument. `None` clears the field.
 """
 
 Keep = Literal[_Keep.KEEP]

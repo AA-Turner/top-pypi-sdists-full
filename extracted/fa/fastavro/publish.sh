@@ -35,7 +35,8 @@ for os in $OSes; do
         if [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "312" ]]; then
             wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_13_universal2.whl
         elif [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "313" ]]; then
-            wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_13_universal2.whl
+            :
+# wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_13_universal2.whl
         elif [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "314" ]]; then
             wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_15_universal2.whl
         elif [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "315" ]]; then
@@ -47,7 +48,9 @@ for os in $OSes; do
 done
 
 # Free-threaded builds
-OSes="macosx_10_13_universal2
+OSes="win_amd64
+win_arm64
+macosx_10_13_universal2
 manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64
 manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64
 musllinux_1_2_x86_64
@@ -58,7 +61,7 @@ PyVers="314"
 for os in $OSes; do
     for pyver in $PyVers; do
         if [[ ${os} == "macosx_10_13_universal2" && ${pyver} == "314" ]]; then
-            wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_15_universal2.whl
+            wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}t-macosx_10_15_universal2.whl
         else
             wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}t-${os}.whl
         fi

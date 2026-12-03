@@ -105,7 +105,7 @@ def sync_detailed(
     is not belt-and-braces: the authority accepts an order **without** one, charges for it, and issues
     nothing. Two such orders were created against our own account on 2026-08-29 by a probe reading
     validation errors, and the giveaway is how unlike a purchase they look — no common name, no issue
-    date (`docs/272` §9).
+    date.
 
     ⭐ A customer-generated CSR is the better path and the one to encourage: the private key then never
     leaves their machine. Answers `503` when the authority could not be reached — in which case the
@@ -123,7 +123,7 @@ def sync_detailed(
     staff settle it with `releaseAdminCertificateOrder`. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitCertificateOrderBody):
 
@@ -162,7 +162,7 @@ def sync(
     is not belt-and-braces: the authority accepts an order **without** one, charges for it, and issues
     nothing. Two such orders were created against our own account on 2026-08-29 by a probe reading
     validation errors, and the giveaway is how unlike a purchase they look — no common name, no issue
-    date (`docs/272` §9).
+    date.
 
     ⭐ A customer-generated CSR is the better path and the one to encourage: the private key then never
     leaves their machine. Answers `503` when the authority could not be reached — in which case the
@@ -180,7 +180,7 @@ def sync(
     staff settle it with `releaseAdminCertificateOrder`. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitCertificateOrderBody):
 
@@ -214,7 +214,7 @@ async def asyncio_detailed(
     is not belt-and-braces: the authority accepts an order **without** one, charges for it, and issues
     nothing. Two such orders were created against our own account on 2026-08-29 by a probe reading
     validation errors, and the giveaway is how unlike a purchase they look — no common name, no issue
-    date (`docs/272` §9).
+    date.
 
     ⭐ A customer-generated CSR is the better path and the one to encourage: the private key then never
     leaves their machine. Answers `503` when the authority could not be reached — in which case the
@@ -232,7 +232,7 @@ async def asyncio_detailed(
     staff settle it with `releaseAdminCertificateOrder`. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitCertificateOrderBody):
 
@@ -269,7 +269,7 @@ async def asyncio(
     is not belt-and-braces: the authority accepts an order **without** one, charges for it, and issues
     nothing. Two such orders were created against our own account on 2026-08-29 by a probe reading
     validation errors, and the giveaway is how unlike a purchase they look — no common name, no issue
-    date (`docs/272` §9).
+    date.
 
     ⭐ A customer-generated CSR is the better path and the one to encourage: the private key then never
     leaves their machine. Answers `503` when the authority could not be reached — in which case the
@@ -287,7 +287,7 @@ async def asyncio(
     staff settle it with `releaseAdminCertificateOrder`. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitCertificateOrderBody):
 

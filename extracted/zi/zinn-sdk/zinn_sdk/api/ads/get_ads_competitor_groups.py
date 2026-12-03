@@ -78,17 +78,17 @@ def sync_detailed(
 ) -> Response[AdsCompetitorGroupsEnvelope | Error]:
     """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
 
-     za-71 (docs/1006 §89): a rival the house table says must not be built (a free host, or a local brand
-    searched off its market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its
-    own customer switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's
-    Automatic mode builds and blocks are sent through the change gate (kill switch, good standing) with
-    an Undo, otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The
-    daily audit (Temporal) reads the account's own search terms and proposes, for approval, one ad group
-    `<Rival> alternative` per rival per language market whose searches reach the thresholds, with PHRASE
-    keywords and one responsive search ad copied from an approved ad in that campaign (or the English ad
-    translated in one batched call), with no competitor name in the ad text (docs/1006 §81). Proposals
-    are ordinary approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan
-    carrying `ads_competitor_groups`. Read from stored rows, never a network call in the request.
+     a rival the house table says must not be built (a free host, or a local brand searched off its
+    market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
+    switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
+    builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
+    otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The daily audit
+    (Temporal) reads the account's own search terms and proposes, for approval, one ad group `<Rival>
+    alternative` per rival per language market whose searches reach the thresholds, with PHRASE keywords
+    and one responsive search ad copied from an approved ad in that campaign (or the English ad
+    translated in one batched call), with no competitor name in the ad text. Proposals are ordinary
+    approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan carrying
+    `ads_competitor_groups`. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -119,17 +119,17 @@ def sync(
 ) -> AdsCompetitorGroupsEnvelope | Error | None:
     """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
 
-     za-71 (docs/1006 §89): a rival the house table says must not be built (a free host, or a local brand
-    searched off its market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its
-    own customer switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's
-    Automatic mode builds and blocks are sent through the change gate (kill switch, good standing) with
-    an Undo, otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The
-    daily audit (Temporal) reads the account's own search terms and proposes, for approval, one ad group
-    `<Rival> alternative` per rival per language market whose searches reach the thresholds, with PHRASE
-    keywords and one responsive search ad copied from an approved ad in that campaign (or the English ad
-    translated in one batched call), with no competitor name in the ad text (docs/1006 §81). Proposals
-    are ordinary approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan
-    carrying `ads_competitor_groups`. Read from stored rows, never a network call in the request.
+     a rival the house table says must not be built (a free host, or a local brand searched off its
+    market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
+    switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
+    builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
+    otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The daily audit
+    (Temporal) reads the account's own search terms and proposes, for approval, one ad group `<Rival>
+    alternative` per rival per language market whose searches reach the thresholds, with PHRASE keywords
+    and one responsive search ad copied from an approved ad in that campaign (or the English ad
+    translated in one batched call), with no competitor name in the ad text. Proposals are ordinary
+    approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan carrying
+    `ads_competitor_groups`. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -155,17 +155,17 @@ async def asyncio_detailed(
 ) -> Response[AdsCompetitorGroupsEnvelope | Error]:
     """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
 
-     za-71 (docs/1006 §89): a rival the house table says must not be built (a free host, or a local brand
-    searched off its market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its
-    own customer switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's
-    Automatic mode builds and blocks are sent through the change gate (kill switch, good standing) with
-    an Undo, otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The
-    daily audit (Temporal) reads the account's own search terms and proposes, for approval, one ad group
-    `<Rival> alternative` per rival per language market whose searches reach the thresholds, with PHRASE
-    keywords and one responsive search ad copied from an approved ad in that campaign (or the English ad
-    translated in one batched call), with no competitor name in the ad text (docs/1006 §81). Proposals
-    are ordinary approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan
-    carrying `ads_competitor_groups`. Read from stored rows, never a network call in the request.
+     a rival the house table says must not be built (a free host, or a local brand searched off its
+    market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
+    switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
+    builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
+    otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The daily audit
+    (Temporal) reads the account's own search terms and proposes, for approval, one ad group `<Rival>
+    alternative` per rival per language market whose searches reach the thresholds, with PHRASE keywords
+    and one responsive search ad copied from an approved ad in that campaign (or the English ad
+    translated in one batched call), with no competitor name in the ad text. Proposals are ordinary
+    approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan carrying
+    `ads_competitor_groups`. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -194,17 +194,17 @@ async def asyncio(
 ) -> AdsCompetitorGroupsEnvelope | Error | None:
     """Competitor ad groups in every language - thresholds and the last run (za-15, za-71).
 
-     za-71 (docs/1006 §89): a rival the house table says must not be built (a free host, or a local brand
-    searched off its market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its
-    own customer switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's
-    Automatic mode builds and blocks are sent through the change gate (kill switch, good standing) with
-    an Undo, otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The
-    daily audit (Temporal) reads the account's own search terms and proposes, for approval, one ad group
-    `<Rival> alternative` per rival per language market whose searches reach the thresholds, with PHRASE
-    keywords and one responsive search ad copied from an approved ad in that campaign (or the English ad
-    translated in one batched call), with no competitor name in the ad text (docs/1006 §81). Proposals
-    are ordinary approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan
-    carrying `ads_competitor_groups`. Read from stored rows, never a network call in the request.
+     a rival the house table says must not be built (a free host, or a local brand searched off its
+    market) is BLOCKED with EXACT campaign negatives instead, each verdict behind its own customer
+    switch (`block_free_hosts`, `block_off_market`, Recommended on); in the customer's Automatic mode
+    builds and blocks are sent through the change gate (kill switch, good standing) with an Undo,
+    otherwise queued for approval. Gated on `ads.view`. On the caller's own connection. The daily audit
+    (Temporal) reads the account's own search terms and proposes, for approval, one ad group `<Rival>
+    alternative` per rival per language market whose searches reach the thresholds, with PHRASE keywords
+    and one responsive search ad copied from an approved ad in that campaign (or the English ad
+    translated in one batched call), with no competitor name in the ad text. Proposals are ordinary
+    approve-first changes (`listAdsChanges`). `enabled` is the competitor switch AND a plan carrying
+    `ads_competitor_groups`. Read from stored rows, never a network call in the request.
 
     Args:
         connection_id (UUID):

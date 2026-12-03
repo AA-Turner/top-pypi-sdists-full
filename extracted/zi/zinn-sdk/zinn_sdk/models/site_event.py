@@ -16,8 +16,8 @@ T = TypeVar("T", bound="SiteEvent")
 
 @_attrs_define
 class SiteEvent:
-    """One change to a site, plotted on the same time axis as its speed history (docs/85 §6) — so that "plugin X activated
-    → LCP +0.4 s" is something you can see rather than something a customer has to remember.
+    """One change to a site, plotted on the same time axis as its speed history — so that "plugin X activated → LCP +0.4 s"
+    is something you can see rather than something a customer has to remember.
 
         Attributes:
             id (UUID):

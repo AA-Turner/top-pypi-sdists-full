@@ -84,8 +84,8 @@ def sync_detailed(
     """Set email up on a domain.
 
      Registers the email service and requests its provisioning. Returns `201` with the service `pending`:
-    creating the backend account and publishing the mail DNS is a durable Temporal workflow (CLAUDE.md
-    §2.9), so poll `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
+    creating the backend account and publishing the mail DNS is a durable Temporal workflow, so poll
+    `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
 
     ⛔ **Provisioning refuses to overwrite existing mail.** If the domain's apex already carries a
     foreign `MX`, or its zone cannot be read at all, the service ends `failed` rather than replacing
@@ -125,8 +125,8 @@ def sync(
     """Set email up on a domain.
 
      Registers the email service and requests its provisioning. Returns `201` with the service `pending`:
-    creating the backend account and publishing the mail DNS is a durable Temporal workflow (CLAUDE.md
-    §2.9), so poll `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
+    creating the backend account and publishing the mail DNS is a durable Temporal workflow, so poll
+    `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
 
     ⛔ **Provisioning refuses to overwrite existing mail.** If the domain's apex already carries a
     foreign `MX`, or its zone cannot be read at all, the service ends `failed` rather than replacing
@@ -161,8 +161,8 @@ async def asyncio_detailed(
     """Set email up on a domain.
 
      Registers the email service and requests its provisioning. Returns `201` with the service `pending`:
-    creating the backend account and publishing the mail DNS is a durable Temporal workflow (CLAUDE.md
-    §2.9), so poll `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
+    creating the backend account and publishing the mail DNS is a durable Temporal workflow, so poll
+    `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
 
     ⛔ **Provisioning refuses to overwrite existing mail.** If the domain's apex already carries a
     foreign `MX`, or its zone cannot be read at all, the service ends `failed` rather than replacing
@@ -200,8 +200,8 @@ async def asyncio(
     """Set email up on a domain.
 
      Registers the email service and requests its provisioning. Returns `201` with the service `pending`:
-    creating the backend account and publishing the mail DNS is a durable Temporal workflow (CLAUDE.md
-    §2.9), so poll `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
+    creating the backend account and publishing the mail DNS is a durable Temporal workflow, so poll
+    `status` or subscribe to `mail.provisioned` / `mail.provisioning_failed`.
 
     ⛔ **Provisioning refuses to overwrite existing mail.** If the domain's apex already carries a
     foreign `MX`, or its zone cannot be read at all, the service ends `failed` rather than replacing

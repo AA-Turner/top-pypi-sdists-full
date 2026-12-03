@@ -19,7 +19,7 @@ T = TypeVar("T", bound="AdsTrackingSettings")
 
 @_attrs_define
 class AdsTrackingSettings:
-    """One ad account's tracking-truth settings (docs/1006 §21).
+    """One ad account's tracking-truth settings.
 
     Attributes:
         compare_actions (list[str] | Unset): Network actions that stand for these outcomes; empty = every PRIMARY one.

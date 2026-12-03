@@ -79,9 +79,9 @@ def sync_detailed(
 
      Site token only. Up to 500 visits a batch, the facts an access log holds. Visits that carry a paid-
     click id (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) and are older than the 10-minute
-    dwell window are scored by the same click-fraud shield as sites hosted by Zinn® (docs/1006 §15), on
-    the connected host whatever host a visit names. Each click is stored once, so a re-sent batch stores
-    nothing new. Nothing is scored when the organisation switched the shield off.
+    dwell window are scored by the same click-fraud shield as sites hosted by Zinn®, on the connected
+    host whatever host a visit names. Each click is stored once, so a re-sent batch stores nothing new.
+    Nothing is scored when the organisation switched the shield off.
 
     Args:
         body (SendAdsWordPressClicksBody):
@@ -114,9 +114,9 @@ def sync(
 
      Site token only. Up to 500 visits a batch, the facts an access log holds. Visits that carry a paid-
     click id (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) and are older than the 10-minute
-    dwell window are scored by the same click-fraud shield as sites hosted by Zinn® (docs/1006 §15), on
-    the connected host whatever host a visit names. Each click is stored once, so a re-sent batch stores
-    nothing new. Nothing is scored when the organisation switched the shield off.
+    dwell window are scored by the same click-fraud shield as sites hosted by Zinn®, on the connected
+    host whatever host a visit names. Each click is stored once, so a re-sent batch stores nothing new.
+    Nothing is scored when the organisation switched the shield off.
 
     Args:
         body (SendAdsWordPressClicksBody):
@@ -144,9 +144,9 @@ async def asyncio_detailed(
 
      Site token only. Up to 500 visits a batch, the facts an access log holds. Visits that carry a paid-
     click id (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) and are older than the 10-minute
-    dwell window are scored by the same click-fraud shield as sites hosted by Zinn® (docs/1006 §15), on
-    the connected host whatever host a visit names. Each click is stored once, so a re-sent batch stores
-    nothing new. Nothing is scored when the organisation switched the shield off.
+    dwell window are scored by the same click-fraud shield as sites hosted by Zinn®, on the connected
+    host whatever host a visit names. Each click is stored once, so a re-sent batch stores nothing new.
+    Nothing is scored when the organisation switched the shield off.
 
     Args:
         body (SendAdsWordPressClicksBody):
@@ -177,9 +177,9 @@ async def asyncio(
 
      Site token only. Up to 500 visits a batch, the facts an access log holds. Visits that carry a paid-
     click id (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) and are older than the 10-minute
-    dwell window are scored by the same click-fraud shield as sites hosted by Zinn® (docs/1006 §15), on
-    the connected host whatever host a visit names. Each click is stored once, so a re-sent batch stores
-    nothing new. Nothing is scored when the organisation switched the shield off.
+    dwell window are scored by the same click-fraud shield as sites hosted by Zinn®, on the connected
+    host whatever host a visit names. Each click is stored once, so a re-sent batch stores nothing new.
+    Nothing is scored when the organisation switched the shield off.
 
     Args:
         body (SendAdsWordPressClicksBody):

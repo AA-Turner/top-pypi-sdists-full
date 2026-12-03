@@ -209,11 +209,52 @@ def _apply_budget(blocks: list[tuple[int, str]], budget: int) -> str:
 # ── Signals ───────────────────────────────────────────────────────────────
 
 _RATCHET_RE = re.compile(r"may only shrink|grew from \d+ to \d+")
+
+#: `scripts/backend_loc_ratchet.py`'s own tabular failure row — `<path>
+#: <loc> <min> <max> OVER|UNDER` (quadraui#2452's own log: `quadraui-
+#: binding-core/src 15537 15496 15536 OVER`). Never matched by
+#: :data:`_RATCHET_RE`'s "may only shrink|grew from N to N" wording, since
+#: that script reports its own OVER/UNDER verdict in a fixed-width table,
+#: not that phrasing — a distinct ratchet shape, same underlying meaning
+#: ("a tracked count drifted past its allowed bound").
+_LOC_RATCHET_ROW_RE = re.compile(r"^\S+\s+\d+\s+\d+\s+\d+\s+(?:OVER|UNDER)\s*$", re.MULTILINE)
+
+#: `tests/readme_truth.rs`'s own assertion wording (quadraui#2452:
+#: `doesn't contain "60 primitive"`) — a generated-count-vs-README drift,
+#: the same "a tracked count/baseline fell out of sync with source" shape
+#: as the ratchet row above, just phrased as a quoted-string assertion
+#: rather than a tabular row. Anchored to a nearby "readme"/"readme_truth"
+#: mention (the panic's own `tests/readme_truth.rs:LINE:COL:` location, or
+#: the assertion message itself naming "README") within a bounded,
+#: newline-spanning window — a plain `assert!(out.contains("x"), "output
+#: doesn't contain {:?}", "x")` in an unrelated behavioural test shares
+#: this exact wording but never that context, and must not register as a
+#: ratchet.
+_README_TRUTH_RE = re.compile(
+    r"readme(?:_truth)?.{0,200}?doesn't contain\s+\"[^\"]*\"", re.IGNORECASE | re.DOTALL,
+)
+
 # Deliberately narrow: a stage merely NAMED "cargo fmt --check"/"rustfmt" in
 # a runner's own stage header is not evidence of a lint failure (every
 # fixture's clean-pass stage list says "cargo fmt" whether or not it found
 # anything) — only an actual clippy lint id or a real rustfmt diff does.
 _LINT_RE = re.compile(r"clippy::|^Diff in ", re.MULTILINE)
+
+#: Wire-types / generated-file staleness (quadraui#3200's CI check: "Wire
+#: types (generated .pyi / .d.ts) staleness + type-check", fixed by one
+#: `python3 scripts/gen_wire_types.py` run). Matches the check's own name,
+#: the well-known regeneration script, or the generic "a generated
+#: artifact is out of date" wording a `--check`-style regen script prints
+#: — whichever the log actually carries. Anchored to "generated"/"wire
+#: types"/a known extension rather than a bare "stale"/"out of date" alone,
+#: which would false-positive on an unrelated cache/dependency message.
+_GENERATED_STALE_RE = re.compile(
+    r"wire types\s*\(generated"
+    r"|gen_wire_types\.py"
+    r"|generated[^\n]{0,80}\b(?:out[- ]of[- ]date|stale)\b"
+    r"|\b(?:\.pyi|\.d\.ts)\b[^\n]{0,80}\b(?:out[- ]of[- ]date|stale)\b",
+    re.IGNORECASE,
+)
 #: Per-target "ran zero tests" counterparts — every cargo workspace prints
 #: one of these per target (a `src/main.rs` bin, a doc-test pass with no
 #: examples, an empty integration binary routinely says `running 0 tests`
@@ -222,6 +263,40 @@ _LINT_RE = re.compile(r"clippy::|^Diff in ", re.MULTILINE)
 _RUNNING_N_TESTS_RE = re.compile(r"running (\d+) tests?", re.IGNORECASE)
 _COLLECTED_N_ITEMS_RE = re.compile(r"collected (\d+) items?", re.IGNORECASE)
 _NO_TESTS_RAN_PHRASE_RE = re.compile(r"no tests ran", re.IGNORECASE)
+
+
+# ── CI job-log infra signatures (#4282) ──────────────────────────────────
+
+#: Known GitHub-Actions-runner/transport phrases proving the JOB's own
+#: infrastructure failed before it ever produced a verdict about the
+#: code — a lost/cancelled runner, no runner ever acquired, a network or
+#: container setup failure. The ONE place this phrase list lives (#2096,
+#: #4282 review): both `coord.failure_triage.ci_log_infra_verdict` (a CI
+#: job's raw log) and `coord.ci_fix.triage_ci_failure` (which calls that
+#: same function rather than keeping its own copy) check the SAME
+#: known-phrase question through here, never two independently
+#: maintained copies drifting apart the next time a new runner-failure
+#: phrasing turns up. A false positive here means a real regression gets
+#: rerun instead of fixed, so this stays a short, literal allow-list,
+#: never a catch-all.
+_INFRA_LOG_SIGNATURE_RE = re.compile(
+    r"the\s+operation\s+was\s+canceled"
+    r"|runner\s+has\s+received\s+a\s+shutdown\s+signal"
+    r"|lost\s+communication\s+with\s+the\s+(?:server|runner)"
+    r"|no\s+hosted\s+runner\s+(?:was\s+)?(?:ever\s+)?(?:acquired|available)"
+    r"|could\s+not\s+resolve\s+host"
+    r"|failed\s+to\s+start\s+the\s+container",
+    re.IGNORECASE,
+)
+
+
+def infra_log_signature(log: str | None) -> str | None:
+    """The matched :data:`_INFRA_LOG_SIGNATURE_RE` phrase in *log*, or
+    ``None`` when it carries none (#4282)."""
+    if not log:
+        return None
+    match = _INFRA_LOG_SIGNATURE_RE.search(log)
+    return match.group(0) if match else None
 
 
 @dataclass(frozen=True)
@@ -233,6 +308,11 @@ class FailureSignals:
     ratchet: bool = False
     lint: bool = False
     no_tests_ran: bool = False
+    #: A generated-file/wire-types staleness check failed (#4262) — distinct
+    #: from `ratchet` (a drifted COUNT) even though both are the same
+    #: "mechanical, re-run the regen script" shape: this one names a stale
+    #: ARTIFACT, never a number to re-baseline.
+    generated_stale: bool = False
 
     def to_dict(self) -> dict[str, bool]:
         return {
@@ -241,6 +321,7 @@ class FailureSignals:
             "ratchet": self.ratchet,
             "lint": self.lint,
             "no_tests_ran": self.no_tests_ran,
+            "generated_stale": self.generated_stale,
         }
 
     @classmethod
@@ -252,6 +333,7 @@ class FailureSignals:
             ratchet=bool(d.get("ratchet", False)),
             lint=bool(d.get("lint", False)),
             no_tests_ran=bool(d.get("no_tests_ran", False)),
+            generated_stale=bool(d.get("generated_stale", False)),
         )
 
 
@@ -280,12 +362,18 @@ def _compute_signals(log: str) -> FailureSignals:
         or _PYTEST_FAILED_RE.search(log)
         or "AssertionError" in log
     )
+    ratchet = bool(
+        _RATCHET_RE.search(log)
+        or _LOC_RATCHET_ROW_RE.search(log)
+        or _README_TRUTH_RE.search(log)
+    )
     return FailureSignals(
         compile_error=compile_error,
         test_assertion=test_assertion,
-        ratchet=bool(_RATCHET_RE.search(log)),
+        ratchet=ratchet,
         lint=bool(_LINT_RE.search(log)),
         no_tests_ran=_no_tests_ran(log),
+        generated_stale=bool(_GENERATED_STALE_RE.search(log)),
     )
 
 

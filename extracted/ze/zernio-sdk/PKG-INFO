@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: zernio-sdk
-Version: 1.4.2212
+Version: 1.4.2235
 Summary: The official Python library for the Zernio API
 Project-URL: Homepage, https://zernio.com
 Project-URL: Documentation, https://docs.zernio.com
@@ -346,7 +346,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `accounts.get_all_accounts_health()` | Check accounts health |
 | `accounts.list_accounts()` | List accounts |
 | `accounts.list_business_partners()` | List partner businesses of the Page |
-| `accounts.list_gohighlevel_audience_syncs()` | List HighLevel tag audience syncs |
+| `accounts.list_gohighlevel_audience_syncs()` | List LeadConnector tag audience syncs |
 | `accounts.list_hub_spot_contact_properties()` | List HubSpot contact properties |
 | `accounts.list_tik_tok_commercial_music()` | List trending commercial music |
 | `accounts.get_account()` | Get account |
@@ -355,8 +355,8 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `accounts.get_bluesky_settings()` | Get Bluesky account settings |
 | `accounts.get_chargebee_settings()` | Get Chargebee sales settings |
 | `accounts.get_follower_stats()` | Get follower stats |
-| `accounts.get_gohighlevel_funnel_tracking()` | Get HighLevel funnel tracking |
-| `accounts.get_gohighlevel_settings()` | Get HighLevel account settings |
+| `accounts.get_gohighlevel_funnel_tracking()` | Get LeadConnector funnel tracking |
+| `accounts.get_gohighlevel_settings()` | Get LeadConnector account settings |
 | `accounts.get_google_business_review()` | Get a review |
 | `accounts.get_google_business_reviews()` | Get reviews |
 | `accounts.get_hub_spot_settings()` | Get HubSpot account settings |
@@ -372,7 +372,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `accounts.update_account()` | Update account |
 | `accounts.update_bluesky_settings()` | Update Bluesky account settings |
 | `accounts.update_chargebee_settings()` | Update Chargebee sales settings |
-| `accounts.update_gohighlevel_settings()` | Update HighLevel account settings |
+| `accounts.update_gohighlevel_settings()` | Update LeadConnector account settings |
 | `accounts.update_hub_spot_settings()` | Update HubSpot account settings |
 | `accounts.update_paddle_settings()` | Update Paddle sales settings |
 | `accounts.update_salesforce_settings()` | Update Salesforce account settings |
@@ -388,10 +388,10 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `accounts.reply_to_google_business_review()` | Reply to a review |
 | `accounts.revoke_business_partner()` | Revoke a partner business from the Page |
 | `accounts.search_tik_tok_locations()` | Search TikTok location tags |
-| `accounts.send_gohighlevel_past_won_deals()` | Send past HighLevel won deals as conversions |
-| `accounts.start_gohighlevel_audience_sync()` | Sync a HighLevel tag to ad audiences |
-| `accounts.stop_gohighlevel_audience_sync()` | Stop a HighLevel tag audience sync |
-| `accounts.verify_gohighlevel_funnel_tracking()` | Check the Zernio tag on a HighLevel funnel page |
+| `accounts.send_gohighlevel_past_won_deals()` | Send past LeadConnector won deals as conversions |
+| `accounts.start_gohighlevel_audience_sync()` | Sync a LeadConnector tag to ad audiences |
+| `accounts.stop_gohighlevel_audience_sync()` | Stop a LeadConnector tag audience sync |
+| `accounts.verify_gohighlevel_funnel_tracking()` | Check the Zernio tag on a LeadConnector funnel page |
 
 ### Profiles
 | Method | Description |
@@ -406,6 +406,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 ### Analytics
 | Method | Description |
 |--------|-------------|
+| `analytics.list_external_posts()` | List an account's synced posts |
 | `analytics.list_facebook_tagged_posts()` | List the posts a Facebook Page is tagged in |
 | `analytics.list_facebook_visitor_posts()` | List visitor posts on a Facebook Page |
 | `analytics.list_google_search_console_sitemaps()` | List Google Search Console sitemaps |
@@ -560,7 +561,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `connect.get_email_connect_url()` | Get a hosted link to connect any mailbox |
 | `connect.get_facebook_pages()` | List Facebook pages |
 | `connect.get_gmb_locations()` | List Google Business Profile locations |
-| `connect.get_gohighlevel_connect_url()` | Get HighLevel OAuth connect URL |
+| `connect.get_gohighlevel_connect_url()` | Get LeadConnector OAuth connect URL |
 | `connect.get_google_analytics_connect_url()` | Get Google Analytics OAuth connect URL |
 | `connect.get_google_search_console_connect_url()` | Get Google Search Console OAuth connect URL |
 | `connect.get_hub_spot_connect_url()` | Get HubSpot OAuth connect URL |
@@ -688,6 +689,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 ### Ad Accounts
 | Method | Description |
 |--------|-------------|
+| `ad_accounts.list_account_call_assets()` | List account call assets |
 | `ad_accounts.list_account_callouts()` | List account callouts |
 | `ad_accounts.list_account_sitelinks()` | List account sitelinks |
 | `ad_accounts.list_account_structured_snippets()` | List account snippets |
@@ -727,6 +729,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `ad_accounts.get_dsa_recommendations()` | Get DSA recommendations |
 | `ad_accounts.get_ios_fourteen_campaign_limits()` | Get iOS 14 campaign limits |
 | `ad_accounts.get_value_rule_set()` | Read a value rule set |
+| `ad_accounts.update_account_call_assets()` | Update account call assets |
 | `ad_accounts.update_account_callouts()` | Update account callouts |
 | `ad_accounts.update_account_sitelinks()` | Update account sitelinks |
 | `ad_accounts.update_account_structured_snippets()` | Update account snippets |
@@ -738,6 +741,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `ad_accounts.delete_ad_comment()` | Delete an ad comment |
 | `ad_accounts.delete_ad_negative_keyword_list()` | Delete a negative keyword list |
 | `ad_accounts.delete_value_rule_set()` | Delete a value rule set |
+| `ad_accounts.add_account_call_assets()` | Add account call assets |
 | `ad_accounts.add_account_callouts()` | Add account callouts |
 | `ad_accounts.add_account_sitelinks()` | Add account sitelinks |
 | `ad_accounts.add_account_structured_snippets()` | Add account snippets |
@@ -749,6 +753,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `ad_accounts.hide_ad_comment()` | Hide or unhide an ad comment |
 | `ad_accounts.invite_ad_account_to_manager()` | Invite a client account to a manager |
 | `ad_accounts.invite_ad_account_user()` | Invite a user to an ad account by email |
+| `ad_accounts.remove_account_call_asset()` | Remove account call asset |
 | `ad_accounts.remove_account_callout()` | Remove account callout |
 | `ad_accounts.remove_account_sitelink()` | Remove account sitelink |
 | `ad_accounts.remove_account_structured_snippet()` | Remove account snippet |
@@ -843,7 +848,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `ad_campaigns.update_campaign_ad_schedule()` | Replace a campaign's ad schedule (dayparting) |
 | `ad_campaigns.update_campaign_assets()` | Update campaign assets |
 | `ad_campaigns.update_campaign_conversion_goals()` | Update campaign conversion goals |
-| `ad_campaigns.update_campaign_targeting()` | Edit a Google campaign's device, location, excluded location, or language targeting |
+| `ad_campaigns.update_campaign_targeting()` | Edit a Google campaign's device, location, excluded location, language, or user list targeting |
 | `ad_campaigns.update_google_asset_group()` | Update a Performance Max asset group |
 | `ad_campaigns.delete_ad()` | Cancel an ad |
 | `ad_campaigns.delete_ad_campaign()` | Delete a campaign |
@@ -1305,6 +1310,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `conversions.create_conversion_destination()` | Create a conversion destination |
 | `conversions.create_custom_conversion_goal()` | Create a custom conversion goal |
 | `conversions.create_event_destination()` | Add an event destination |
+| `conversions.create_facebook_dataset()` | Get the Page dataset for Messenger events |
 | `conversions.create_forwarding_rule()` | Add a forwarding rule |
 | `conversions.create_tracking_site()` | Turn on server-side tracking for a website |
 | `conversions.get_ad_conversion_destination()` | Get a conversion destination |
@@ -1336,6 +1342,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `conversions.add_conversion_associations()` | Associate campaigns |
 | `conversions.adjust_conversions()` | Adjust uploaded conversions |
 | `conversions.check_tracking_site_proxy()` | Check a tracking site's own-domain path |
+| `conversions.check_tracking_site_tag()` | Check the tag on a tracking site's homepage |
 | `conversions.remove_ad_conversion_associations()` | Remove associated campaigns |
 | `conversions.remove_conversion_associations()` | Remove associated campaigns |
 | `conversions.remove_custom_conversion_goal()` | Remove a custom conversion goal |
@@ -1607,6 +1614,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 ### Instagram
 | Method | Description |
 |--------|-------------|
+| `instagram.list_instagram_collaboration_invites()` | List the collaboration invites an Instagram account received |
 | `instagram.list_instagram_live_media()` | List the live broadcasts of an Instagram account |
 | `instagram.list_instagram_media_collaborators()` | List the collaborators of an Instagram post |
 | `instagram.list_instagram_stories()` | List active Instagram stories |
@@ -1617,6 +1625,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `instagram.get_instagram_mentioned_media()` | Get a post that mentions an Instagram account in its caption |
 | `instagram.get_instagram_publishing_limit()` | Get Instagram publishing limit |
 | `instagram.get_instagram_story_insights()` | Get Instagram story insights |
+| `instagram.respond_to_instagram_collaboration_invite()` | Accept or decline an Instagram collaboration invite |
 | `instagram.search_instagram_audio()` | Search Instagram audio |
 | `instagram.search_instagram_hashtag()` | Search public Instagram media by hashtag |
 

@@ -1114,6 +1114,8 @@ class Heartbeat:
             # Rule 21 (2026-11-23) — two subject articles in one base under
             # one slug. Same module and detect.yaml as the scan above.
             ("_shared_slug_detector", "Shared-slug"),
+            # Rule 21 (2026-11-24): a base's library holds a file twice.
+            ("_library_duplicate_detector", "Library-duplicates"),
             # Rule 21 (2026-07-29) — wiki stubs whose TITLE describes something
             # instead of naming it, so nothing can ever fill them. Daily
             # cadence; the age threshold and the per-language title patterns

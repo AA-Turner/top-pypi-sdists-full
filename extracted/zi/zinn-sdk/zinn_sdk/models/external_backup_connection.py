@@ -52,8 +52,8 @@ class ExternalBackupConnection:
         missing_data_paths (list[ExternalBackupDataPath]): Folders named by the application's configuration or the
             customer that did not exist at the last backup, so are NOT in it.
         restore_test (ExternalBackupRestoreTest | None): The newest weekly scratch restore test of this site's newest
-            stored backup (docs/1354): the archive is restored into a throwaway folder on our side and checked, never
-            touching the customer's server. `null` until the first test has run, and on an unconfigured site.
+            stored backup: the archive is restored into a throwaway folder on our side and checked, never touching the
+            customer's server. `null` until the first test has run, and on an unconfigured site.
         job_token (None | str | Unset): Present **only** on the response to `PUT` with `channel: connector`, and only
             that once. The token the Zinn® Connector plugin presents when it asks for a backup job — paste it into the
             plugin's Backups tab ("Backup token"). We keep only its hash, so it cannot be read again: a lost token is

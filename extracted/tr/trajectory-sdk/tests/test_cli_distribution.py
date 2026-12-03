@@ -47,7 +47,7 @@ def test_macos_installer_handoff_has_pollable_terminal_and_preserves_exit_status
       "-c",
       "from pathlib import Path; from trajectory.lib.cli.assistants import handoff; "
       f"result = handoff({assistant!r}, Path.cwd(), 'benchmark', "
-      "'Literal $(touch unexpected) `touch unexpected`', None, None, True); "
+      "None, None, True, organization_key='Literal $(touch unexpected) `touch unexpected`'); "
       "raise SystemExit(result['exit_code'])",
     ],
     cwd=project,
@@ -109,26 +109,6 @@ def test_cli_schema_is_machine_readable_without_authentication(tmp_path: Path) -
   assert result.returncode == 0, result.stderr
   assert isinstance(json.loads(result.stdout), dict)
   assert "Traceback" not in result.stderr
-
-
-@pytest.mark.parametrize(
-  ("topic", "expected_content"),
-  [("onboarding", "tj specs push"), ("skill", "tj whoami --json")],
-)
-def test_cli_reads_bundled_guides_without_network(
-  tmp_path: Path, topic: str, expected_content: str
-) -> None:
-  result = subprocess.run(
-    [sys.executable, "-m", "trajectory.lib.cli.main", "docs", "--topic", topic, "--json"],
-    cwd=tmp_path,
-    capture_output=True,
-    text=True,
-    check=False,
-  )
-  assert result.returncode == 0, result.stderr
-  document = json.loads(result.stdout)
-  assert Path(document["path"]).is_file()
-  assert expected_content in document["content"]
 
 
 @pytest.mark.parametrize(

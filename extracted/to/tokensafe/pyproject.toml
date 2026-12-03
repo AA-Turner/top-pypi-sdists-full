@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokensafe"
-version = "5.0.8"
+version = "5.4.1"
 description = "Your AI agent is smart enough to code all day. Now it actually can. Local runtime firewall & zero-loss context optimizer for AI coding agents."
 readme = "README.md"
 authors = [
@@ -78,3 +78,6 @@ tokensafe-stats = "tokensafe.dashboard:main"
 [tool.setuptools.packages.find]
 include = ["tokensafe*"]
 exclude = ["tokensafe.cloud_backend*", "tokensafe.cloud*", "tokensafe.mailer*", "tokensafe.weekly_digest*"]
+
+[tool.setuptools.package-data]
+"tokensafe.panel" = ["assets/*.html", "assets/*.css", "assets/*.js", "assets/*.png", "assets/fonts/*"]

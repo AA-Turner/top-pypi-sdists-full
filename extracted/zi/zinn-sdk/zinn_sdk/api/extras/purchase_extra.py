@@ -100,14 +100,14 @@ def sync_detailed(
     """Purchase an extra service.
 
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
-    automated workflow, or a staff task). The price and fulfilment path are server-decided (docs/26 §3).
-    Requires `billing.payment.manage`.
+    automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
+    `billing.payment.manage`.
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
     was refused — the remedy is to add a payment method — or pay with PayPal or cryptocurrency — and buy
     again. `UNPROCESSABLE_ENTITY` on this path is a genuine gateway decline. Reporting the first as the
-    second tells a customer who has never entered a card that their bank refused them (`docs/491` §7).
+    second tells a customer who has never entered a card that their bank refused them.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -127,7 +127,7 @@ def sync_detailed(
     AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
     (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added (`docs/26` §3c).
+    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
     Args:
         code (str):
@@ -163,14 +163,14 @@ def sync(
     """Purchase an extra service.
 
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
-    automated workflow, or a staff task). The price and fulfilment path are server-decided (docs/26 §3).
-    Requires `billing.payment.manage`.
+    automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
+    `billing.payment.manage`.
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
     was refused — the remedy is to add a payment method — or pay with PayPal or cryptocurrency — and buy
     again. `UNPROCESSABLE_ENTITY` on this path is a genuine gateway decline. Reporting the first as the
-    second tells a customer who has never entered a card that their bank refused them (`docs/491` §7).
+    second tells a customer who has never entered a card that their bank refused them.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -190,7 +190,7 @@ def sync(
     AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
     (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added (`docs/26` §3c).
+    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
     Args:
         code (str):
@@ -221,14 +221,14 @@ async def asyncio_detailed(
     """Purchase an extra service.
 
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
-    automated workflow, or a staff task). The price and fulfilment path are server-decided (docs/26 §3).
-    Requires `billing.payment.manage`.
+    automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
+    `billing.payment.manage`.
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
     was refused — the remedy is to add a payment method — or pay with PayPal or cryptocurrency — and buy
     again. `UNPROCESSABLE_ENTITY` on this path is a genuine gateway decline. Reporting the first as the
-    second tells a customer who has never entered a card that their bank refused them (`docs/491` §7).
+    second tells a customer who has never entered a card that their bank refused them.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -248,7 +248,7 @@ async def asyncio_detailed(
     AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
     (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added (`docs/26` §3c).
+    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
     Args:
         code (str):
@@ -282,14 +282,14 @@ async def asyncio(
     """Purchase an extra service.
 
      Buys the extra: it is charged wallet-first then gateway, and handed to durable fulfilment (an
-    automated workflow, or a staff task). The price and fulfilment path are server-decided (docs/26 §3).
-    Requires `billing.payment.manage`.
+    automated workflow, or a staff task). The price and fulfilment path are server-decided. Requires
+    `billing.payment.manage`.
 
     Two different `422`s, and a client must tell them apart: `PAYMENT_METHOD_REQUIRED` means the
     organization holds no chargeable payment method, so nothing was presented to any gateway and nothing
     was refused — the remedy is to add a payment method — or pay with PayPal or cryptocurrency — and buy
     again. `UNPROCESSABLE_ENTITY` on this path is a genuine gateway decline. Reporting the first as the
-    second tells a customer who has never entered a card that their bank refused them (`docs/491` §7).
+    second tells a customer who has never entered a card that their bank refused them.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -309,7 +309,7 @@ async def asyncio(
     AccelerateWP run only on WordPress. Bought with a `site_id` whose site does not run WordPress
     (static, PHP, Node.js, any other application), the request is refused `422` with the refusal key
     `refusal.extras.wordpressOnly` BEFORE any price is captured or anything is charged. The basket
-    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added (`docs/26` §3c).
+    refuses the same line with `refusal.cart.extraWordpressOnly` when it is added.
 
     Args:
         code (str):

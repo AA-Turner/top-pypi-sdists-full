@@ -24,8 +24,7 @@ class PublicComputeAddOn:
             is_free (bool):
             included_backup_gb (int): Backup storage in GB the add-on includes on the machine holding it (`watch`, Server
                 Watch: 50), read from the catalogue row; 0 when it includes none.
-            prices (list[PublicComputeAddOnPricesItem]): The stored monthly price per currency, in minor units (CLAUDE.md
-                §2.8).
+            prices (list[PublicComputeAddOnPricesItem]): The stored monthly price per currency, in minor units.
     """
 
     code: str

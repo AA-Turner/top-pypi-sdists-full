@@ -11,6 +11,7 @@ import stat
 import tempfile
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -29,8 +30,22 @@ STATE_ROOT_DIR_ENV = "VLLM_SR_STATE_ROOT_DIR"
 PRIVATE_STATE_FILE_MODE = 0o600
 CONTAINER_READABLE_STATE_FILE_MODE = 0o644
 MAX_PRIVATE_STATE_BYTES = 64 * 1024
+# The Dashboard image's nonroot group. Its entrypoint gives this group access
+# to the runtime state the Dashboard manages, such as .vllm-sr, while it runs.
+DASHBOARD_STATE_GID = 65532
 
 log = get_logger(__name__)
+
+
+def cli_user_share_gid() -> int:
+    """The host group through which the CLI's user and the Dashboard share files.
+
+    The Dashboard joins it for the log spool and the Recipe store. GID 0 never
+    reaches a container: a root CLI reads everything anyway and uses the
+    Dashboard's own group instead.
+    """
+
+    return DASHBOARD_STATE_GID if os.getgid() == 0 else os.getgid()
 
 
 def _current_posix_user_id() -> int | None:
@@ -38,6 +53,46 @@ def _current_posix_user_id() -> int | None:
 
     get_user_id = getattr(os, "geteuid", None) or getattr(os, "getuid", None)
     return get_user_id() if os.name == "posix" and get_user_id is not None else None
+
+
+def _shared_with_dashboard(info: os.stat_result) -> bool:
+    """Whether a directory is private to its owner and the Dashboard's group."""
+
+    mode = stat.S_IMODE(info.st_mode)
+    return (
+        info.st_gid == DASHBOARD_STATE_GID
+        and mode & stat.S_IRWXU == stat.S_IRWXU
+        and not mode & stat.S_IRWXO
+    )
+
+
+def _chmod_directory_without_following(
+    directory: Path, mode: int, expected: os.stat_result
+) -> os.stat_result:
+    """Set a directory's mode through a descriptor that never follows symlinks.
+
+    ``os.chmod(..., follow_symlinks=False)`` relies on glibc >= 2.32 emulating
+    ``fchmodat(AT_SYMLINK_NOFOLLOW)`` and raises ``NotImplementedError`` on older
+    glibc. Opening with ``O_NOFOLLOW`` and calling ``fchmod`` works everywhere
+    and changes exactly the inode that was inspected. The pathname is checked
+    again afterwards, while the descriptor still pins the inode, so a path
+    swapped during ``fchmod`` is refused instead of returned as secured.
+    """
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(directory, flags)
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino):
+            raise OSError(errno.ESTALE, "directory changed while hardening", directory)
+        os.fchmod(fd, mode)
+        secured = os.fstat(fd)
+        current = os.lstat(directory)
+        if (current.st_dev, current.st_ino) != (secured.st_dev, secured.st_ino):
+            raise OSError(errno.ESTALE, "directory changed while hardening", directory)
+        return secured
+    finally:
+        os.close(fd)
 
 
 def _create_or_harden_private_directory(
@@ -77,14 +132,19 @@ def _create_or_harden_private_directory(
         raise ValueError(
             f"Runtime state directory must be owned by the current user: {directory}"
         )
+    # Hardening a directory a running Dashboard shares would lock it out of
+    # its runtime config and lock until the next `vllm-sr serve` restarts it.
+    if _shared_with_dashboard(info):
+        return directory
     if stat.S_IMODE(info.st_mode) != _PRIVATE_DIRECTORY_MODE:
         try:
-            os.chmod(directory, _PRIVATE_DIRECTORY_MODE, follow_symlinks=False)
+            secured_info = _chmod_directory_without_following(
+                directory, _PRIVATE_DIRECTORY_MODE, info
+            )
         except (NotImplementedError, OSError) as error:
             raise ValueError(
                 f"Runtime state directory permissions cannot be secured: {directory}"
             ) from error
-        secured_info = directory.lstat()
         if (
             not stat.S_ISDIR(secured_info.st_mode)
             or secured_info.st_uid != current_user_id
@@ -340,16 +400,44 @@ def write_runtime_config_projection(
     return path
 
 
+def recover_pending_runtime_config_projection(path: Path) -> None:
+    """Recover a startup write before comparing source and active provenance."""
+    state_path = path.with_suffix(".projection.json")
+    data = read_private_state_bytes(state_path)
+    receipt = json.loads(data) if data else None
+    if receipt is None:
+        return
+    if not isinstance(receipt, dict) or set(receipt) != {
+        "pre_projection_digest",
+        "projected_digest",
+        "provenance",
+    }:
+        raise ValueError(f"Invalid runtime projection receipt: {state_path}")
+    recover_runtime_config_projection(path, receipt)
+    write_private_state_bytes(state_path, b"null\n")
+
+
+def write_journaled_runtime_config_projection(path: Path, data: bytes) -> Path:
+    """Record write intent before publishing, retaining unrelated edit ownership."""
+    state_path = path.with_suffix(".projection.json")
+    receipt = runtime_config_projection_receipt(path, data)
+    write_private_state_bytes(state_path, json.dumps(receipt).encode())
+    write_runtime_config_projection(path, data, receipt)
+    write_private_state_bytes(state_path, b"null\n")
+    return path
+
+
 def write_private_state_bytes(
     path: Path, data: bytes, *, mode: int = PRIVATE_STATE_FILE_MODE
 ) -> Path:
     """Atomically write one runtime-state file inside an owned private directory.
 
     The containing directory is created or hardened first, so the write always
-    lands in an owner-only 0700 directory. ``mode`` defaults to owner-only and
+    lands in a directory no other host user can enter: owner-only 0700, or
+    shared only with the Dashboard's group. ``mode`` defaults to owner-only and
     exists for the narrow case of a file an unprivileged container uid must
-    read after bind mount; the directory stays 0700 either way, which keeps a
-    relaxed file mode unreachable for other host users.
+    read after bind mount; the directory keeps a relaxed file mode unreachable
+    for other host users either way.
     """
 
     path = path.expanduser().absolute()
@@ -477,6 +565,36 @@ def _load_provenance(path: Path) -> dict[str, str] | None:
     return document
 
 
+@dataclass(frozen=True)
+class ConfigSourceRevision:
+    stat: os.stat_result
+    data: bytes
+
+    @classmethod
+    def capture(cls, path: Path) -> ConfigSourceRevision:
+        with path.open("rb") as source:
+            return cls(os.fstat(source.fileno()), source.read())
+
+
+def read_config_source(path: Path, expected: ConfigSourceRevision | None) -> bytes:
+    """Read the source, refusing a revision different from the one planned."""
+    if expected is None:
+        return path.read_bytes()
+    current = ConfigSourceRevision.capture(path)
+    original = expected.stat
+    if (
+        not os.path.samestat(current.stat, original)
+        or current.stat.st_mtime_ns != original.st_mtime_ns
+        or current.stat.st_ctime_ns != original.st_ctime_ns
+        or current.data != expected.data
+    ):
+        raise ValueError(
+            f"Config source changed while applying {path}. "
+            "Run `vllm-sr config apply` again to plan the current file."
+        )
+    return current.data
+
+
 def materialize_runtime_config(
     source_config_path: Path,
     effective_data: bytes,
@@ -484,21 +602,32 @@ def materialize_runtime_config(
     state_root_dir: str | Path | None = None,
     stack_name: str | None = None,
     replace_active: bool = False,
+    preserve_unchanged_source: bool = False,
     before_replace: Callable[[], None] | None = None,
+    expected_source: ConfigSourceRevision | None = None,
 ) -> Path:
     """Reconcile one runtime-owned active config without overwriting edits.
 
     The CLI records the digest it last materialized. A Dashboard or package
     activation changes the active digest without changing that receipt, so a
-    later ``serve`` preserves the active file and reports the divergence.
+    later ``serve`` preserves the active file and reports the divergence. An
+    active document that says the same as the source (such as the one
+    ``vllm-sr config apply`` sent, re-encoded by the Router) is not a
+    divergence.
     ``replace_active`` is the explicit deployment boundary for replacing that
     drifted active document from the selected source config.
     ``before_replace`` lets restart orchestration stop old file consumers before
     an existing active document changes. It is not called for a preserved file.
+    ``preserve_unchanged_source`` retains resolved startup resources when the
+    authored source bytes are unchanged. Any source edit selects a fresh source
+    document; this does not merge old overrides into new authoring.
+
+    ``expected_source`` checks the file revision used by a prior plan before
+    publishing a replacement or updating provenance.
     """
 
     source_config_path = source_config_path.expanduser().absolute()
-    source_data = source_config_path.read_bytes()
+    source_data = read_config_source(source_config_path, expected_source)
     runtime_config_path = _runtime_config_output_path(
         source_config_path,
         state_root_dir=state_root_dir,
@@ -513,7 +642,7 @@ def materialize_runtime_config(
                 f"Runtime config must be a regular file: {runtime_config_path}"
             )
         active_data = runtime_config_path.read_bytes()
-        if active_data == effective_data:
+        if active_data == effective_data or _same_document(active_data, effective_data):
             _write_provenance(provenance_path, source_data, active_data)
             return runtime_config_path
 
@@ -551,9 +680,16 @@ def materialize_runtime_config(
         if active_digest != provenance["last_materialized_active_digest"]:
             log.warning(
                 "Preserving Dashboard or package changes in runtime config %s; "
-                "source updates were not materialized",
+                "source updates were not materialized. To serve %s instead, "
+                "rerun with --replace-active-config",
                 runtime_config_path,
+                source_config_path,
             )
+            return runtime_config_path
+        if (
+            preserve_unchanged_source
+            and _digest_bytes(source_data) == provenance["source_digest"]
+        ):
             return runtime_config_path
 
     if runtime_config_path.exists() and before_replace is not None:
@@ -561,6 +697,14 @@ def materialize_runtime_config(
     _atomic_write_private_bytes(runtime_config_path, effective_data)
     _write_provenance(provenance_path, source_data, effective_data)
     return runtime_config_path
+
+
+def _same_document(first: bytes, second: bytes) -> bool:
+    try:
+        parsed = yaml.safe_load(first)
+        return parsed is not None and parsed == yaml.safe_load(second)
+    except yaml.YAMLError:
+        return False
 
 
 def _write_runtime_config(source_config_path: Path, config: dict[str, object]) -> Path:

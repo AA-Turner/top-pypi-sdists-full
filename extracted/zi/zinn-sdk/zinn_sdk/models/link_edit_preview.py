@@ -14,7 +14,7 @@ class LinkEditPreview:
     """The three numbers a confirmation must name before anything is written.
 
     Computed from our own index, never by asking two hundred boxes: the confirmation is in the request path, and a
-    request that fans out to the estate is the synchronous bottleneck CLAUDE.md 2.16 forbids.
+    request that fans out to the estate is the synchronous bottleneck forbids.
 
         Attributes:
             links (int):

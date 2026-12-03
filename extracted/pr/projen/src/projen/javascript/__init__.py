@@ -15410,7 +15410,7 @@ class PnpmWorkspaceYaml(
         cache_dir: typing.Optional[builtins.str] = None,
         cafile: typing.Optional[builtins.str] = None,
         cargo: typing.Optional[typing.Union["PnpmWorkspaceYamlSchemaCargo", typing.Dict[builtins.str, typing.Any]]] = None,
-        catalog: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        catalog: typing.Any = None,
         catalog_mode: typing.Optional["PnpmWorkspaceYamlSchemaCatalogMode"] = None,
         catalog_prune: typing.Optional[builtins.bool] = None,
         catalogs: typing.Optional[typing.Mapping[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
@@ -15617,9 +15617,9 @@ class PnpmWorkspaceYaml(
         :param cache_dir: (experimental) The location of the cache (package metadata and dlx).
         :param cafile: (experimental) A path to a file containing one or multiple Certificate Authority signing certificates.
         :param cargo: (experimental) Cargo (Rust) dependencies support: when enabled, ``pnpm install`` resolves and installs the workspace's Cargo dependencies next to the npm packages. Multi-ecosystem support is experimental. Added in: v12.4.0 (pnpm v12 only).
-        :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default.
-        :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog.
-        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins.
+        :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
+        :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog. When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
+        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
         :param catalogs: (experimental) Define arbitrarily named catalogs.
         :param cert: (experimental) A client certificate to pass when accessing the registry.
         :param changed_files_ignore_pattern: (experimental) Glob patterns of changed files to ignore when filtering for the projects changed since a commit or branch.
@@ -16277,7 +16277,7 @@ class PnpmWorkspaceYamlSchema:
         cache_dir: typing.Optional[builtins.str] = None,
         cafile: typing.Optional[builtins.str] = None,
         cargo: typing.Optional[typing.Union["PnpmWorkspaceYamlSchemaCargo", typing.Dict[builtins.str, typing.Any]]] = None,
-        catalog: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        catalog: typing.Any = None,
         catalog_mode: typing.Optional["PnpmWorkspaceYamlSchemaCatalogMode"] = None,
         catalog_prune: typing.Optional[builtins.bool] = None,
         catalogs: typing.Optional[typing.Mapping[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
@@ -16484,9 +16484,9 @@ class PnpmWorkspaceYamlSchema:
         :param cache_dir: (experimental) The location of the cache (package metadata and dlx).
         :param cafile: (experimental) A path to a file containing one or multiple Certificate Authority signing certificates.
         :param cargo: (experimental) Cargo (Rust) dependencies support: when enabled, ``pnpm install`` resolves and installs the workspace's Cargo dependencies next to the npm packages. Multi-ecosystem support is experimental. Added in: v12.4.0 (pnpm v12 only).
-        :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default.
-        :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog.
-        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins.
+        :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
+        :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog. When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
+        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
         :param catalogs: (experimental) Define arbitrarily named catalogs.
         :param cert: (experimental) A client certificate to pass when accessing the registry.
         :param changed_files_ignore_pattern: (experimental) Glob patterns of changed files to ignore when filtering for the projects changed since a commit or branch.
@@ -17516,18 +17516,20 @@ class PnpmWorkspaceYamlSchema:
         return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaCargo"], result)
 
     @builtins.property
-    def catalog(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''(experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default.
+    def catalog(self) -> typing.Any:
+        '''(experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalog
         '''
         result = self._values.get("catalog")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+        return typing.cast(typing.Any, result)
 
     @builtins.property
     def catalog_mode(self) -> typing.Optional["PnpmWorkspaceYamlSchemaCatalogMode"]:
         '''(experimental) Controlling if and how dependencies are added to the default catalog.
+
+        When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalogMode
@@ -17539,7 +17541,7 @@ class PnpmWorkspaceYamlSchema:
     def catalog_prune(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to true, pnpm will remove unused catalog entries during installation.
 
-        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins.
+        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalogPrune
@@ -19918,6 +19920,8 @@ class PnpmWorkspaceYamlSchemaCargo:
 @jsii.enum(jsii_type="projen.javascript.PnpmWorkspaceYamlSchemaCatalogMode")
 class PnpmWorkspaceYamlSchemaCatalogMode(enum.Enum):
     '''(experimental) Controlling if and how dependencies are added to the default catalog.
+
+    When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
 
     :stability: experimental
     :schema: PnpmWorkspaceYamlSchemaCatalogMode
@@ -29378,7 +29382,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         cache_dir: typing.Optional[builtins.str] = None,
         cafile: typing.Optional[builtins.str] = None,
         cargo: typing.Optional[typing.Union["PnpmWorkspaceYamlSchemaCargo", typing.Dict[builtins.str, typing.Any]]] = None,
-        catalog: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        catalog: typing.Any = None,
         catalog_mode: typing.Optional["PnpmWorkspaceYamlSchemaCatalogMode"] = None,
         catalog_prune: typing.Optional[builtins.bool] = None,
         catalogs: typing.Optional[typing.Mapping[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
@@ -29585,9 +29589,9 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         :param cache_dir: (experimental) The location of the cache (package metadata and dlx).
         :param cafile: (experimental) A path to a file containing one or multiple Certificate Authority signing certificates.
         :param cargo: (experimental) Cargo (Rust) dependencies support: when enabled, ``pnpm install`` resolves and installs the workspace's Cargo dependencies next to the npm packages. Multi-ecosystem support is experimental. Added in: v12.4.0 (pnpm v12 only).
-        :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default.
-        :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog.
-        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins.
+        :param catalog: (experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
+        :param catalog_mode: (experimental) Controlling if and how dependencies are added to the default catalog. When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
+        :param catalog_prune: (experimental) When set to true, pnpm will remove unused catalog entries during installation. ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
         :param catalogs: (experimental) Define arbitrarily named catalogs.
         :param cert: (experimental) A client certificate to pass when accessing the registry.
         :param changed_files_ignore_pattern: (experimental) Glob patterns of changed files to ignore when filtering for the projects changed since a commit or branch.
@@ -30617,18 +30621,20 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
         return typing.cast(typing.Optional["PnpmWorkspaceYamlSchemaCargo"], result)
 
     @builtins.property
-    def catalog(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
-        '''(experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default.
+    def catalog(self) -> typing.Any:
+        '''(experimental) Define dependency version ranges as reusable constants, for later reference in package.json files. This (singular) field creates a catalog named default. The packages may also be nested under catalog.entries to configure cleanup and pnpm add behavior alongside them; without entries, a key named unused refers to a package.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalog
         '''
         result = self._values.get("catalog")
-        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+        return typing.cast(typing.Any, result)
 
     @builtins.property
     def catalog_mode(self) -> typing.Optional["PnpmWorkspaceYamlSchemaCatalogMode"]:
         '''(experimental) Controlling if and how dependencies are added to the default catalog.
+
+        When the catalog field uses the object form and sets catalog.mode, catalog.mode wins.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalogMode
@@ -30640,7 +30646,7 @@ class PnpmWorkspaceYamlOptions(PnpmWorkspaceYamlSchema):
     def catalog_prune(self) -> typing.Optional[builtins.bool]:
         '''(experimental) When set to true, pnpm will remove unused catalog entries during installation.
 
-        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins.
+        ``cleanupUnusedCatalogs`` is the deprecated spelling of this setting and continues to work; when both are set, ``catalogPrune`` wins. When the catalog field uses the object form and sets catalog.unused, catalog.unused wins over this setting.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchema#catalogPrune
@@ -34271,7 +34277,7 @@ def _typecheckingstub__2098b1b8773738a237232b163e5af035f5b36bc50fe697693830c7eef
     cache_dir: typing.Optional[builtins.str] = None,
     cafile: typing.Optional[builtins.str] = None,
     cargo: typing.Optional[typing.Union[PnpmWorkspaceYamlSchemaCargo, typing.Dict[builtins.str, typing.Any]]] = None,
-    catalog: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    catalog: typing.Any = None,
     catalog_mode: typing.Optional[PnpmWorkspaceYamlSchemaCatalogMode] = None,
     catalog_prune: typing.Optional[builtins.bool] = None,
     catalogs: typing.Optional[typing.Mapping[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
@@ -34487,7 +34493,7 @@ def _typecheckingstub__8c0d18b78abd4d7d7b8c60a5b9e4c40e284c9830427750e4fc61011e0
     cache_dir: typing.Optional[builtins.str] = None,
     cafile: typing.Optional[builtins.str] = None,
     cargo: typing.Optional[typing.Union[PnpmWorkspaceYamlSchemaCargo, typing.Dict[builtins.str, typing.Any]]] = None,
-    catalog: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    catalog: typing.Any = None,
     catalog_mode: typing.Optional[PnpmWorkspaceYamlSchemaCatalogMode] = None,
     catalog_prune: typing.Optional[builtins.bool] = None,
     catalogs: typing.Optional[typing.Mapping[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,
@@ -35581,7 +35587,7 @@ def _typecheckingstub__8b43c6e9a1feb513673408cec48906696415a56b44bbb2d9306ac7cbb
     cache_dir: typing.Optional[builtins.str] = None,
     cafile: typing.Optional[builtins.str] = None,
     cargo: typing.Optional[typing.Union[PnpmWorkspaceYamlSchemaCargo, typing.Dict[builtins.str, typing.Any]]] = None,
-    catalog: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    catalog: typing.Any = None,
     catalog_mode: typing.Optional[PnpmWorkspaceYamlSchemaCatalogMode] = None,
     catalog_prune: typing.Optional[builtins.bool] = None,
     catalogs: typing.Optional[typing.Mapping[builtins.str, typing.Mapping[builtins.str, builtins.str]]] = None,

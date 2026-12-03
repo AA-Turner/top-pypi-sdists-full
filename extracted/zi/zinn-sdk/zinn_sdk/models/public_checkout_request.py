@@ -35,18 +35,18 @@ class PublicCheckoutRequest:
         turnstile_token (str | Unset): Q114: the Cloudflare Turnstile token from the sign-up form's challenge (site key
             from `GET /v1/public/quotes/form`). Demanded once the `signup` human-check surface is on; a replay of an
             already-converted cart is not asked again (tokens are single-use).
-        registrant (Registrant | Unset): Who a domain is registered to — the ICANN registrant (docs/803). Validated as a
-            registrar would: every field except `org_name` and `state` is required, `country` is ISO 3166-1 alpha-2, and
-            `phone` must be international with its country code.
+        registrant (Registrant | Unset): Who a domain is registered to — the ICANN registrant. Validated as a registrar
+            would: every field except `org_name` and `state` is required, `country` is ISO 3166-1 alpha-2, and `phone` must
+            be international with its country code.
         registry_data (PublicCheckoutRequestRegistryData | Unset): Q10 — `domain_name` → the fields that domain's
             registry demands beyond the registrant (`getTldRequirements` lists them per extension: ID / tax / company
             numbers, `.us` nexus, `.ca` legal type, registry acceptances …). Every `domain_register` / `domain_transfer`
             line is checked against its extension BEFORE anything is placed; a missing or invalid value is `422
             REGISTRY_DATA_REQUIRED` with one `details[]` entry per problem (`domain`, `field`, `code`). Keys an extension
             does not declare are dropped. Write-only: never echoed on an order.
-        news_opt_in (bool | Unset): The UNTICKED "Send me Zinn® news" box at sign-up / checkout (s1014 DOUBLEOPTIN,
-            docs/1052 §7j). `true` sends ONE confirmation e-mail with a signed link; nothing is marketing until it is
-            clicked (double opt-in). Omitted means `false`. No schema `default`, for the reason `marketing_opt_out` gives.
+        news_opt_in (bool | Unset): The UNTICKED "Send me Zinn® news" box at sign-up / checkout. `true` sends ONE
+            confirmation e-mail with a signed link; nothing is marketing until it is clicked (double opt-in). Omitted means
+            `false`. No schema `default`, for the reason `marketing_opt_out` gives.
         news_source (PublicCheckoutRequestNewsSource | Unset): Where the box was ticked, for the consent record. Omitted
             means `checkout`.
         news_wording (str | Unset): The version of the sentence shown beside the box (`news-v1`), for the consent
@@ -56,15 +56,15 @@ class PublicCheckoutRequest:
             unsubscribe does for the account this checkout creates. OPTIONAL: omitted means `false` (we may send marketing)
             — the server applies that default. ⛔ No schema `default` here: the generated TS types turn a defaulted property
             into a REQUIRED one, which broke every existing caller of this public endpoint (marketplace-web build,
-            2026-10-14, #9576).
-        promo_code (str | Unset): A hosting/SEO-tool coupon typed on the public checkout (docs/1311), e.g. a partner's
-            code. Checked before any account exists; a code that cannot apply is a `422` with `details[0].field =
-            promo_code` and `details[0].code` naming why. The saving is taken off the first billing period of each eligible
-            line of the placed order.
+            2026-10-14).
+        promo_code (str | Unset): A hosting/SEO-tool coupon typed on the public checkout, e.g. a partner's code. Checked
+            before any account exists; a code that cannot apply is a `422` with `details[0].field = promo_code` and
+            `details[0].code` naming why. The saving is taken off the first billing period of each eligible line of the
+            placed order.
         expected_total_minor (int | None | Unset): The order total (tax included, minor units) the checkout page
             displayed. When sent and the placed order would total anything else, checkout refuses `422` with
             `details[0].code = TOTAL_CHANGED` before any order is placed, and nothing is charged: the visitor is shown the
-            new total and confirms again (docs/1311).
+            new total and confirms again.
             ⛔ **Becoming required** (CHKFIX-A, 2026-11-22). While the engine setting `CHECKOUT_REQUIRE_EXPECTED_TOTAL` is
             off (the default) a request without it is accepted, logged and counted in
             `checkout_expected_total_missing_total{endpoint}`. Once it is on, a request without it is refused `400` with

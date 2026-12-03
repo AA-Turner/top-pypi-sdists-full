@@ -21,8 +21,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from attn_gym.warpdrive import alias
-from attn_gym.warpdrive.alias import PTX
-from attn_gym.warpdrive.protocol import Event, ProtocolError
+from attn_gym.warpdrive.protocol import PTX, Event, ProtocolError
 
 FENCE_KINDS = ("tmem_store", "tmem_load", "smem_async")
 SIDE_FENCES = {"producer": "commit_fence", "consumer": "release_fence"}
@@ -196,10 +195,12 @@ def _modes(access: alias.Access) -> list[Access]:
     ]
 
 
-def _event_fences(ev: Event) -> tuple[str, ...]:
+def event_fences(ev: Event) -> tuple[str, ...]:
+    """The fence kinds event ``ev`` runs: a hand fence, or a fenced managed signal's
+    channel fences (managed signals record them on their close, not as fence events)."""
     if ev.kind == "fence":
         return (ev.data["kind"],)
-    if ev.kind == "close" and ev.data["signal"]:
+    if ev.kind == "close" and ev.data["signal"] and ev.data["fenced"]:
         rec = ev.data["handle"]
         return rec.chan.fences("producer" if rec.producer else "consumer", rec.role)
     return ()
@@ -214,17 +215,19 @@ def _other_handoff(s: alias.Access, t: alias.Access | None, chan, kind: str) -> 
         ):
             continue
         if any(
-            ev.data.get("handle") is h and kind in _event_fences(ev)
+            ev.data.get("handle") is h and kind in event_fences(ev)
             for ev in s.role.events[s.index + 1 :]
         ):
             return True
     return False
 
 
-def _counterparts(s: alias.Access, rec, other: str, theirs, pairs, res: FenceResult):
+def _counterparts(
+    kernel, roles, s: alias.Access, rec, other: str, theirs, pairs, res: FenceResult
+):
     chan = rec.chan
     matches = []
-    for ri, slot in chan.consumers if other == "consumer" else chan.producers:
+    for ri, slot in chan.bound(other):
         # An end bound to one slot never touches the others.
         if ri.raw or (slot is not None and slot != rec.slot):
             continue
@@ -246,7 +249,13 @@ def _counterparts(s: alias.Access, rec, other: str, theirs, pairs, res: FenceRes
             and any(s.storage[1] == b.name for b in chan.buffers.values())
         )
         if implied:
-            matches.append((default, None))
+            # The default TMA/UMMA access is to the peer's stages of this buffer, not all
+            # stages when that peer takes turns. Joined peers still cover the whole ring.
+            other_parts = alias.smem_stage_parts(
+                kernel._ws_smem[s.storage[1]], roles[ri.name], chan, other == "producer"
+            )
+            if any(alias._overlap(a, b) for _, _, a in s.parts for _, _, b in other_parts):
+                matches.append((default, None))
         elif not same_storage and not (s.storage[0] == "tmem" and default.agent == "tma"):
             res.unverified.append(f"{s.describe()}: no annotated {other} access by {ri.name}")
     return matches
@@ -260,7 +269,7 @@ def _check_handoff(s: alias.Access, rec, other: str, matches, res: FenceResult):
         covered = ev.data.get("handle") is rec or (
             where[: len(ev.where)] == ev.where and ev.data.get("once") != "last"
         )
-        (fenced if covered else uncertain).update(_event_fences(ev))
+        (fenced if covered else uncertain).update(event_fences(ev))
         if ev.kind != "close" or ev.data["handle"] is not rec:
             continue
         break
@@ -298,7 +307,7 @@ def _check_side(kernel, chan, side: str, roles: list[alias.RoleEvents], pairs) -
         return res
     signalling = {
         ri.name
-        for ri, _ in (chan.producers if producer else chan.consumers)
+        for ri, _ in chan.bound(side)
         if default_access(chan.mechanism(side, ri.role), side).agent == "threads"
     }
     if not signalling:
@@ -310,6 +319,7 @@ def _check_side(kernel, chan, side: str, roles: list[alias.RoleEvents], pairs) -
     for name in signalling:
         if not any(s.role.name == name for s in mine):
             res.unverified.append(f"no recorded access by {name} while holding {chan.name}")
+    by_name = {role.name: role for role in roles}
     for s in mine:
         if s.agent != "threads" or s.role.raw:
             continue
@@ -317,9 +327,9 @@ def _check_side(kernel, chan, side: str, roles: list[alias.RoleEvents], pairs) -
         for rec in held:
             if rec.chan is not chan or rec.producer != producer:
                 continue
-            matches = _counterparts(s, rec, other, theirs, pairs, res)
+            matches = _counterparts(kernel, by_name, s, rec, other, theirs, pairs, res)
             _check_handoff(s, rec, other, matches, res)
-    involved = signalling | {ri.name for ri, _ in (chan.consumers if producer else chan.producers)}
+    involved = signalling | {ri.name for ri, _ in chan.bound(other)}
     for role in roles:
         if role.name not in involved:
             continue

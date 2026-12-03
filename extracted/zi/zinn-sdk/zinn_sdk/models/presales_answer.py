@@ -29,7 +29,7 @@ class PresalesAnswer:
                 turns these into links to the page that sells them.
             plans (list[PresalesAnswerPlansItem]): The plans in `plan_codes`, in the same order, with the name a visitor
                 sees. ⛔ A code is an internal identifier and is never shown; the answer text has already had every supplied code
-                replaced by its name (D25026).
+                replaced by its name.
     """
 
     answer: str

@@ -105,7 +105,7 @@ def sync_detailed(
     any check is paid for.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         sentiment (GetVisibilityBrandSerpSentiment | Unset):
         history (bool | Unset):  Default: False.
@@ -153,7 +153,7 @@ def sync(
     any check is paid for.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         sentiment (GetVisibilityBrandSerpSentiment | Unset):
         history (bool | Unset):  Default: False.
@@ -196,7 +196,7 @@ async def asyncio_detailed(
     any check is paid for.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         sentiment (GetVisibilityBrandSerpSentiment | Unset):
         history (bool | Unset):  Default: False.
@@ -242,7 +242,7 @@ async def asyncio(
     any check is paid for.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         sentiment (GetVisibilityBrandSerpSentiment | Unset):
         history (bool | Unset):  Default: False.

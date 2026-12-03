@@ -99,6 +99,24 @@ class TrainingBatch(Sequence):
         ]
 
 
+def admission_window(order, count, max_skipped, uncounted=()):
+    """The outstanding groups a batch of ``count`` groups may draw from.
+
+    ``order`` lists outstanding groups oldest admission first. The window is
+    its shortest prefix holding ``count + max_skipped`` groups outside
+    ``uncounted``, so a full batch taken from it passes over at most
+    ``max_skipped`` unfinished groups that were admitted before the groups it
+    takes. ``max_skipped=0`` takes the oldest ``count`` groups exactly.
+    """
+    window, counted = [], 0
+    for group in order:
+        if counted == count + max_skipped:
+            break
+        window.append(group)
+        counted += group not in uncounted
+    return window
+
+
 def _datum(item):
     build = item.build
     data, masks = item.source._data(

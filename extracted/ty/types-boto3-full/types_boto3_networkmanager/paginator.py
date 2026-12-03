@@ -38,10 +38,13 @@ Usage::
         ListContextStoreAssociationsPaginator,
         ListContextStoresPaginator,
         ListContextsPaginator,
+        ListCoreNetworkDryRunRoutesPaginator,
         ListCoreNetworkPolicyVersionsPaginator,
         ListCoreNetworkPrefixListAssociationsPaginator,
         ListCoreNetworkRoutingInformationPaginator,
         ListCoreNetworksPaginator,
+        ListNetworkScopePrincipalsPaginator,
+        ListNetworkScopesPaginator,
         ListPeeringsPaginator,
         ListSSERegionsPaginator,
         ListSseConnectTransitGatewayAttachmentsPaginator,
@@ -77,10 +80,13 @@ Usage::
     list_context_store_associations_paginator: ListContextStoreAssociationsPaginator = client.get_paginator("list_context_store_associations")
     list_context_stores_paginator: ListContextStoresPaginator = client.get_paginator("list_context_stores")
     list_contexts_paginator: ListContextsPaginator = client.get_paginator("list_contexts")
+    list_core_network_dry_run_routes_paginator: ListCoreNetworkDryRunRoutesPaginator = client.get_paginator("list_core_network_dry_run_routes")
     list_core_network_policy_versions_paginator: ListCoreNetworkPolicyVersionsPaginator = client.get_paginator("list_core_network_policy_versions")
     list_core_network_prefix_list_associations_paginator: ListCoreNetworkPrefixListAssociationsPaginator = client.get_paginator("list_core_network_prefix_list_associations")
     list_core_network_routing_information_paginator: ListCoreNetworkRoutingInformationPaginator = client.get_paginator("list_core_network_routing_information")
     list_core_networks_paginator: ListCoreNetworksPaginator = client.get_paginator("list_core_networks")
+    list_network_scope_principals_paginator: ListNetworkScopePrincipalsPaginator = client.get_paginator("list_network_scope_principals")
+    list_network_scopes_paginator: ListNetworkScopesPaginator = client.get_paginator("list_network_scopes")
     list_peerings_paginator: ListPeeringsPaginator = client.get_paginator("list_peerings")
     list_sse_regions_paginator: ListSSERegionsPaginator = client.get_paginator("list_sse_regions")
     list_sse_connect_transit_gateway_attachments_paginator: ListSseConnectTransitGatewayAttachmentsPaginator = client.get_paginator("list_sse_connect_transit_gateway_attachments")
@@ -148,6 +154,8 @@ from .type_defs import (
     ListContextStoreAssociationsResponseTypeDef,
     ListContextStoresRequestPaginateTypeDef,
     ListContextStoresResponseTypeDef,
+    ListCoreNetworkDryRunRoutesRequestPaginateTypeDef,
+    ListCoreNetworkDryRunRoutesResponseTypeDef,
     ListCoreNetworkPolicyVersionsRequestPaginateTypeDef,
     ListCoreNetworkPolicyVersionsResponseTypeDef,
     ListCoreNetworkPrefixListAssociationsRequestPaginateTypeDef,
@@ -156,6 +164,10 @@ from .type_defs import (
     ListCoreNetworkRoutingInformationResponseTypeDef,
     ListCoreNetworksRequestPaginateTypeDef,
     ListCoreNetworksResponseTypeDef,
+    ListNetworkScopePrincipalsRequestPaginateTypeDef,
+    ListNetworkScopePrincipalsResponseTypeDef,
+    ListNetworkScopesRequestPaginateTypeDef,
+    ListNetworkScopesResponseTypeDef,
     ListPeeringsRequestPaginateTypeDef,
     ListPeeringsResponseTypeDef,
     ListSseConnectsRequestPaginateTypeDef,
@@ -199,10 +211,13 @@ __all__ = (
     "ListContextStoreAssociationsPaginator",
     "ListContextStoresPaginator",
     "ListContextsPaginator",
+    "ListCoreNetworkDryRunRoutesPaginator",
     "ListCoreNetworkPolicyVersionsPaginator",
     "ListCoreNetworkPrefixListAssociationsPaginator",
     "ListCoreNetworkRoutingInformationPaginator",
     "ListCoreNetworksPaginator",
+    "ListNetworkScopePrincipalsPaginator",
+    "ListNetworkScopesPaginator",
     "ListPeeringsPaginator",
     "ListSSERegionsPaginator",
     "ListSseConnectTransitGatewayAttachmentsPaginator",
@@ -775,6 +790,29 @@ class ListContextsPaginator(_ListContextsPaginatorBase):
 
 
 if TYPE_CHECKING:
+    _ListCoreNetworkDryRunRoutesPaginatorBase = Paginator[
+        ListCoreNetworkDryRunRoutesResponseTypeDef
+    ]
+else:
+    _ListCoreNetworkDryRunRoutesPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListCoreNetworkDryRunRoutesPaginator(_ListCoreNetworkDryRunRoutesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListCoreNetworkDryRunRoutes.html#NetworkManager.Paginator.ListCoreNetworkDryRunRoutes)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listcorenetworkdryrunroutespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListCoreNetworkDryRunRoutesRequestPaginateTypeDef]
+    ) -> PageIterator[ListCoreNetworkDryRunRoutesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListCoreNetworkDryRunRoutes.html#NetworkManager.Paginator.ListCoreNetworkDryRunRoutes.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listcorenetworkdryrunroutespaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListCoreNetworkPolicyVersionsPaginatorBase = Paginator[
         ListCoreNetworkPolicyVersionsResponseTypeDef
     ]
@@ -863,6 +901,48 @@ class ListCoreNetworksPaginator(_ListCoreNetworksPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListCoreNetworks.html#NetworkManager.Paginator.ListCoreNetworks.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listcorenetworkspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListNetworkScopePrincipalsPaginatorBase = Paginator[ListNetworkScopePrincipalsResponseTypeDef]
+else:
+    _ListNetworkScopePrincipalsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListNetworkScopePrincipalsPaginator(_ListNetworkScopePrincipalsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListNetworkScopePrincipals.html#NetworkManager.Paginator.ListNetworkScopePrincipals)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listnetworkscopeprincipalspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListNetworkScopePrincipalsRequestPaginateTypeDef]
+    ) -> PageIterator[ListNetworkScopePrincipalsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListNetworkScopePrincipals.html#NetworkManager.Paginator.ListNetworkScopePrincipals.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listnetworkscopeprincipalspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListNetworkScopesPaginatorBase = Paginator[ListNetworkScopesResponseTypeDef]
+else:
+    _ListNetworkScopesPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListNetworkScopesPaginator(_ListNetworkScopesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListNetworkScopes.html#NetworkManager.Paginator.ListNetworkScopes)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listnetworkscopespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListNetworkScopesRequestPaginateTypeDef]
+    ) -> PageIterator[ListNetworkScopesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/paginator/ListNetworkScopes.html#NetworkManager.Paginator.ListNetworkScopes.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/paginators/#listnetworkscopespaginator)
         """
 
 

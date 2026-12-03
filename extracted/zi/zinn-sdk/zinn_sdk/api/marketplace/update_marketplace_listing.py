@@ -92,7 +92,7 @@ def sync_detailed(
     and loses the ranking that link earned.
 
     ⛔ A `domain` value is stored in the reveal table, never in `field_values` — the storefront's read
-    path cannot leak what it cannot see (docs/83 §3).
+    path cannot leak what it cannot see.
 
     Args:
         listing_id (UUID):
@@ -135,7 +135,7 @@ def sync(
     and loses the ranking that link earned.
 
     ⛔ A `domain` value is stored in the reveal table, never in `field_values` — the storefront's read
-    path cannot leak what it cannot see (docs/83 §3).
+    path cannot leak what it cannot see.
 
     Args:
         listing_id (UUID):
@@ -173,7 +173,7 @@ async def asyncio_detailed(
     and loses the ranking that link earned.
 
     ⛔ A `domain` value is stored in the reveal table, never in `field_values` — the storefront's read
-    path cannot leak what it cannot see (docs/83 §3).
+    path cannot leak what it cannot see.
 
     Args:
         listing_id (UUID):
@@ -214,7 +214,7 @@ async def asyncio(
     and loses the ranking that link earned.
 
     ⛔ A `domain` value is stored in the reveal table, never in `field_values` — the storefront's read
-    path cannot leak what it cannot see (docs/83 §3).
+    path cannot leak what it cannot see.
 
     Args:
         listing_id (UUID):

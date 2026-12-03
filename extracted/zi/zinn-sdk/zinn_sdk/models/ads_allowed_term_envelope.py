@@ -17,7 +17,7 @@ T = TypeVar("T", bound="AdsAllowedTermEnvelope")
 class AdsAllowedTermEnvelope:
     """
     Attributes:
-        data (AdsAllowedTerm): One competitor name allowed in ONE ad group's ad text (za-237, docs/1006 §53).
+        data (AdsAllowedTerm): One competitor name allowed in ONE ad group's ad text.
     """
 
     data: AdsAllowedTerm

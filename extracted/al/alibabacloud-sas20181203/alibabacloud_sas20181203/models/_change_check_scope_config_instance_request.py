@@ -12,6 +12,7 @@ class ChangeCheckScopeConfigInstanceRequest(DaraModel):
         add_asset_uuids: List[str] = None,
         config_id: str = None,
         delete_asset_uuids: List[str] = None,
+        resource_directory_account_id: int = None,
         selection_key: str = None,
     ):
         # The list of UUIDs of the cloud assets to add.
@@ -23,6 +24,9 @@ class ChangeCheckScopeConfigInstanceRequest(DaraModel):
         self.config_id = config_id
         # The list of UUIDs of the cloud assets to delete.
         self.delete_asset_uuids = delete_asset_uuids
+        # The ID of the resource folder member accounts (Alibaba Cloud account).
+        # >You can invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
+        self.resource_directory_account_id = resource_directory_account_id
         # The cross-page select-all key.
         self.selection_key = selection_key
 
@@ -43,6 +47,9 @@ class ChangeCheckScopeConfigInstanceRequest(DaraModel):
         if self.delete_asset_uuids is not None:
             result['DeleteAssetUuids'] = self.delete_asset_uuids
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.selection_key is not None:
             result['SelectionKey'] = self.selection_key
 
@@ -58,6 +65,9 @@ class ChangeCheckScopeConfigInstanceRequest(DaraModel):
 
         if m.get('DeleteAssetUuids') is not None:
             self.delete_asset_uuids = m.get('DeleteAssetUuids')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('SelectionKey') is not None:
             self.selection_key = m.get('SelectionKey')

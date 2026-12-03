@@ -85,9 +85,9 @@ def sync_detailed(
     immediately, so update the receiver in the same sitting.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        webhook_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        webhook_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -122,9 +122,9 @@ def sync(
     immediately, so update the receiver in the same sitting.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        webhook_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        webhook_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -154,9 +154,9 @@ async def asyncio_detailed(
     immediately, so update the receiver in the same sitting.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        webhook_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        webhook_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -189,9 +189,9 @@ async def asyncio(
     immediately, so update the receiver in the same sitting.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        webhook_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        webhook_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

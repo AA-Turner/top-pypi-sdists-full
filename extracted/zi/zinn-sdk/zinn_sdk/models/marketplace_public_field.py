@@ -27,7 +27,7 @@ class MarketplacePublicField:
         value (Any): Already masked. A `domain` arrives as `site****.com`.
         verified (bool): Whether the value carries a verification envelope, not who verified it.
         structured (bool): Whether this field may appear in JSON-LD. ⭐ Decided in the engine so the rendered array and
-            the structured-data array are the same object — two filters would eventually disagree, invisibly (docs/82 §4a).
+            the structured-data array are the same object — two filters would eventually disagree, invisibly.
         measured_by (str | Unset): Who produced this value — `platform` for a number Zinn® measured, empty for a seller-
             declared one. Owner directive D8: a vendor can never type, edit or override a metric, so `platform` is the only
             value that carries authority.

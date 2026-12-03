@@ -18,8 +18,7 @@ class SharedBoardJoined:
     """
     Attributes:
         joined (bool):
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         seated (bool | Unset): Whether this call created the seat, as opposed to returning an existing one.
         role (AgencyBoardInviteRole | Unset): What a share link grants. `viewer` is **link-only**: it creates no board
             seat and no organisation membership, because it grants no identity — it is read-through-the-token, which is what

@@ -28,6 +28,12 @@ pub(crate) struct FileStorage {
     /// concurrent rename (see [`Self::hide_from_listings`]).
     #[cfg(test)]
     hidden: std::sync::Mutex<Vec<String>>,
+    /// Test-only: puts written with `durable` true / false (see
+    /// [`Self::put_durability`]).
+    #[cfg(test)]
+    durable_puts: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    relaxed_puts: std::sync::atomic::AtomicUsize,
 }
 
 impl FileStorage {
@@ -36,7 +42,23 @@ impl FileStorage {
             dir,
             #[cfg(test)]
             hidden: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            durable_puts: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            relaxed_puts: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Test-only: how many puts so far asked for durable renames, and how many
+    /// did not, so a test can prove which one a write path requested (the
+    /// effect itself is only observable on Windows).
+    #[cfg(test)]
+    pub(crate) fn put_durability(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.durable_puts.load(Relaxed),
+            self.relaxed_puts.load(Relaxed),
+        )
     }
 
     /// Test-only: make the sync engine's listings of this instance omit the
@@ -180,6 +202,19 @@ impl FileStorage {
         durable: bool,
         record: bool,
     ) -> Vec<Result<Option<Written>>> {
+        #[cfg(test)]
+        {
+            let puts = writes
+                .iter()
+                .filter(|w| matches!(w, StorageWrite::Put { .. }))
+                .count();
+            let counter = if durable {
+                &self.durable_puts
+            } else {
+                &self.relaxed_puts
+            };
+            counter.fetch_add(puts, std::sync::atomic::Ordering::Relaxed);
+        }
         writes
             .par_iter()
             .map(|write| match *write {

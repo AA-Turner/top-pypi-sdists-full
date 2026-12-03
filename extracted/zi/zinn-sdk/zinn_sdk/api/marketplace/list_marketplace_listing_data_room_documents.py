@@ -70,8 +70,8 @@ def sync_detailed(
 ) -> Response[Error | ListMarketplaceListingDataRoomDocumentsResponse200]:
     """Your listing's data-room documents and their review state (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `storage_ready` false means uploads refuse
-    until the private bucket is configured.
+     Your own listing only. `storage_ready` false means uploads refuse until the private bucket is
+    configured.
 
     Args:
         listing_id (UUID):
@@ -102,8 +102,8 @@ def sync(
 ) -> Error | ListMarketplaceListingDataRoomDocumentsResponse200 | None:
     """Your listing's data-room documents and their review state (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `storage_ready` false means uploads refuse
-    until the private bucket is configured.
+     Your own listing only. `storage_ready` false means uploads refuse until the private bucket is
+    configured.
 
     Args:
         listing_id (UUID):
@@ -129,8 +129,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ListMarketplaceListingDataRoomDocumentsResponse200]:
     """Your listing's data-room documents and their review state (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `storage_ready` false means uploads refuse
-    until the private bucket is configured.
+     Your own listing only. `storage_ready` false means uploads refuse until the private bucket is
+    configured.
 
     Args:
         listing_id (UUID):
@@ -159,8 +159,8 @@ async def asyncio(
 ) -> Error | ListMarketplaceListingDataRoomDocumentsResponse200 | None:
     """Your listing's data-room documents and their review state (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `storage_ready` false means uploads refuse
-    until the private bucket is configured.
+     Your own listing only. `storage_ready` false means uploads refuse until the private bucket is
+    configured.
 
     Args:
         listing_id (UUID):

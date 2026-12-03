@@ -19,8 +19,8 @@ class MarketplaceVendorRegistration:
         display_name (str): The name buyers see. Required.
         contact_email (str | Unset):
         country (str | Unset): ISO-3166-1 alpha-2. Example: GB.
-        org_id (UUID | Unset): The organisation to register (D51530). Beats `X-Zinn-Org`; must be in the caller's scope
-            or the call is `403`. Omit it on a single-organisation account.
+        org_id (UUID | Unset): The organisation to register. Beats `X-Zinn-Org`; must be in the caller's scope or the
+            call is `403`. Omit it on a single-organisation account.
     """
 
     display_name: str

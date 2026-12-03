@@ -18,9 +18,9 @@ class SendCampaignBody:
     Attributes:
         confirm (str | Unset):
         org_id (UUID | Unset):
-        scheduled_for (datetime.datetime | None | Unset): docs/1000 §3 — send later: a time zone-aware moment more than
-            2 minutes and at most 90 days ahead. The campaign reads `scheduled` until then (Temporal holds the delay);
-            cancelling it before then stops it without sending.
+        scheduled_for (datetime.datetime | None | Unset): send later: a time zone-aware moment more than 2 minutes and
+            at most 90 days ahead. The campaign reads `scheduled` until then (Temporal holds the delay); cancelling it
+            before then stops it without sending.
     """
 
     confirm: str | Unset = UNSET

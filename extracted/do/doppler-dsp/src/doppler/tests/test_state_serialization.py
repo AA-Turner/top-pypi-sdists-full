@@ -68,6 +68,10 @@ from doppler.dsss import (
     Ccsds415Receiver,
     Despreader,
 )
+from doppler.estimation import (
+    MatchedSymbolTimingEstimator,
+    SymbolTimingEstimator,
+)
 from doppler.filter import FIR, MovingAverage
 from doppler.impairment import DopplerChannel
 from doppler.ofdm import Ofdm
@@ -379,6 +383,16 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
         ),
         lambda o, seg: np.array(o.execute(seg)),
     ),
+    # The rectangle's optimum arms (arms="symbol") are a different bank on
+    # the same plan: the blob carries the stages' input history, which the
+    # bank does not change, so the arm kind is config and resume must hold
+    # on it as on the sampled arms.
+    "MatchedRateConverter[symbol]": (
+        lambda: MatchedRateConverter(
+            2 / 17.333333333, compensate=1, pulse="iandd", arms="symbol"
+        ),
+        lambda o, seg: np.array(o.execute(seg)),
+    ),
     "Resampler": (
         lambda: Resampler(0.5),
         lambda o, seg: np.array(o.execute(seg)),
@@ -446,10 +460,19 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
         lambda: AccTrace(n=8, mode="exp", alpha=0.25),
         _acctrace_feed,
     ),
+    # The input is interleaved I/Q int16, two elements per sample: the feed
+    # interleaves each complex sample, so an odd cut (777 samples) is 1554
+    # elements, whole samples that still split the decimator mid-pair. Fed
+    # only the real parts it was 777 elements, which the binding refuses as
+    # half a sample (just-makeit#1999).
     "HalfbandDecimatorQ15": (
         lambda: HalfbandDecimatorQ15(_HB_TAPS),
         lambda o, seg: np.array(
-            o.execute(np.clip(seg.real * 1000, -32767, 32767).astype(np.int16))
+            o.execute(
+                np.clip(seg.view(np.float32) * 1000, -32767, 32767).astype(
+                    np.int16
+                )
+            )
         ),
     ),
     # Compositions — children nested as self-validating sub-blobs.
@@ -613,6 +636,39 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
     "KalmanStateFilter": (
         lambda: KalmanStateFilter(sigma_e=1.0, sigma_a=2e-3),
         lambda o, seg: np.array(o.steps(seg.real.astype(np.float64))),
+    ),
+    # Feedforward symbol timing. Each segment is one block; the estimate
+    # itself is the output, and the second segment's carries a rate only if
+    # the symbol clock and the previous block came across in the blob.
+    "SymbolTimingEstimator": (
+        lambda: SymbolTimingEstimator(sps=4.3),
+        lambda o, seg: np.array(
+            [
+                (e := o.estimate(seg)).tau,
+                e.rate,
+                e.quality,
+                e.power,
+                e.symbols,
+                float(e.has_rate),
+                e.eye,
+            ]
+        ),
+    ),
+    # The matched flavor: the same record, behind its own converter, whose
+    # delay lines and terminal phase have to come across with the clock.
+    "MatchedSymbolTimingEstimator": (
+        lambda: MatchedSymbolTimingEstimator(sps=5.0, pulse="rrc"),
+        lambda o, seg: np.array(
+            [
+                (e := o.estimate(seg)).tau,
+                e.rate,
+                e.quality,
+                e.power,
+                e.symbols,
+                float(e.has_rate),
+                e.eye,
+            ]
+        ),
     ),
     # Lock detector — a real metric stream wobbling across the hysteresis
     # band exercises both state-machine sides and the in-flight verify run.

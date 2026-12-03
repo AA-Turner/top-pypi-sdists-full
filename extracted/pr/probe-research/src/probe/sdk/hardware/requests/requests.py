@@ -12,7 +12,7 @@ import socket
 import time
 from datetime import datetime, timezone
 
-from ..resources.nvidia import NvidiaResource
+from ..resources.gpu import open_gpu_resource
 from ..trace import GpuTrace
 
 logger = logging.getLogger(__name__)
@@ -29,8 +29,8 @@ FIRST_READ_TIMEOUT_S = 10.0
 class GpuRequests:
     def __init__(self, *, create_resource=None, interval=1.0, max_readings=512, visible_devices=None,
                  min_gap=MIN_READ_GAP_S) -> None:  # fmt: skip
-        self._create_resource = create_resource or functools.partial(NvidiaResource.create, strict_visible=True,
-                                                                    visible_devices=visible_devices)
+        self._create_resource = create_resource or functools.partial(open_gpu_resource, is_strict=True,
+                                                                     visible_devices=visible_devices)
         self._resource = None
         self._interval = interval
         self._min_gap = min(min_gap, interval)

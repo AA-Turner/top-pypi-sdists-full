@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from ... import deployment_runs
+from ... import _http, deployment_runs
 from ... import labels as trace_labels
 from .. import api_client, deprecation, label_args, pagination
 
@@ -544,6 +544,7 @@ def _http_refusal(exc: httpx.HTTPStatusError) -> api_client.CliError:
         status_code=exc.response.status_code,
         deployment_run_id=getattr(exc, "_cmpnd_deployment_run_id", None),
         error_code=getattr(exc, "error_code", None),
+        detail=_http._json_object(exc.response),
         remedy=getattr(exc, "remedy", None),
     )
 

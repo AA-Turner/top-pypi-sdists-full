@@ -667,8 +667,8 @@ class LogStreamer:
         seam = ""
         if not cut.at_line_end and not withheld:
             seam = (self._seam + text)[-SEAM_CONTEXT_CHARS:]
-        # scanning disabled: cleaned = redact(text, self._seam)
-        cleaned = text
+        # The full scan is off; this replaces Probe's own tokens only (`redact_log_text`).
+        cleaned = redact(text, self._seam)
         if withheld and not (self._in_run and cut.withhold_from == 0):
             cleaned += _RUN_WITHHELD  # once per run: its rest adds nothing
         epoch = self._epoch() if self._epoch is not None else None

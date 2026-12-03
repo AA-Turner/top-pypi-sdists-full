@@ -91,9 +91,6 @@ class MessageSubtype(StrEnum):
     # simplemente "Meta no lo compartio") lo decide el frontend segun si la empresa es
     # coexistence HOY, igual que el resto de las leyendas.
     UNSUPPORTED_CONTENT = "unsupported_content"
-    # Instagram (TDD §4.1, D6): something the business sent from the Instagram app (or another tool), received as
-    # an echo (`is_echo`) and not sent by Chatty. Its author is the reserved «sent from Instagram» id.
-    INSTAGRAM_APP_ECHO = "instagram_app_echo"
     NONE = ""
     # Central notification subtypes / Highlight subtypes
     FAST_ANSWER_SENT = "fast_answer_sent"

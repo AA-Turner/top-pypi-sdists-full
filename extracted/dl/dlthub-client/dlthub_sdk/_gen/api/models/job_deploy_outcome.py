@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class JobDeployOutcome(str, Enum):
+class JobDeployOutcome(StrEnum):
     ARCHIVED = "archived"
     CREATED = "created"
     UNCHANGED = "unchanged"

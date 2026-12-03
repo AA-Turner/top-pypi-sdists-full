@@ -121,11 +121,6 @@ const string& Syntax::getTypeDefinition(TypeDesc type) const
     return syntax.getTypeDefinition();
 }
 
-bool Syntax::typeSupported(const TypeDesc*) const
-{
-    return true;
-}
-
 string Syntax::getArrayVariableSuffix(TypeDesc type, const Value& value) const
 {
     if (type.isArray())
@@ -153,7 +148,7 @@ void Syntax::makeValidName(string& name) const
 {
     std::replace_if(name.begin(), name.end(), isInvalidChar, '_');
     name = replaceSubstrings(name, _invalidTokens);
-    if (std::find(_reservedWords.begin(), _reservedWords.end(), name) != _reservedWords.end())
+    if (_reservedWords.find(name) != _reservedWords.end())
     {
         // We append "1" here because thats the prior behavior from makeIdentifier() below when
         // the reservedWords were added to the identifiers list.
@@ -275,7 +270,9 @@ StructTypeSyntax::StructTypeSyntax(const Syntax* parent, const string& name, con
 
 string StructTypeSyntax::getValue(const Value& value, bool /*uniform*/) const
 {
-    const AggregateValue& aggValue = static_cast<const AggregateValue&>(value);
+    // Throws ExceptionTypeError if the value is not an aggregate, e.g. when a
+    // TypeDef shadows a built-in type name and the port carries a TypedValue<T>.
+    const AggregateValue& aggValue = value.asA<AggregateValue>();
 
     string result = "{";
 

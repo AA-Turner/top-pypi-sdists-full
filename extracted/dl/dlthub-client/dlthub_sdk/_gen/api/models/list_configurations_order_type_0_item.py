@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListConfigurationsOrderType0Item(str, Enum):
+class ListConfigurationsOrderType0Item(StrEnum):
     ASC = "asc"
     DESC = "desc"
 

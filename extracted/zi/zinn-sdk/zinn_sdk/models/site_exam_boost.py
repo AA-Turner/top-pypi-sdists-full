@@ -19,7 +19,7 @@ T = TypeVar("T", bound="SiteExamBoost")
 
 @_attrs_define
 class SiteExamBoost:
-    """Exam Boost for one Moodle site (s1014, docs/1160 §8).
+    """Exam Boost for one Moodle site.
 
     Attributes:
         site_id (UUID):

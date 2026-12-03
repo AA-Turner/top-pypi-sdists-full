@@ -101,7 +101,6 @@ def definition(store, src) -> dict:
             'connections': list(cfg.get('uses') or ([cfg['connector_id']] if cfg.get('connector_id') else [])),
             # ...said by name in the brief: "CONNECTIONS: 38" told the agent nothing
             'connection_names': _names(store, cfg.get('uses') or ([cfg['connector_id']] if cfg.get('connector_id') else [])),
-            'allowed_actions': ['write'] if cfg.get('access') == 'write' or cfg.get('type') == 'zoho_monthly_invoices' else ['read'],
             'approvals': str(cfg.get('ask_first') or cfg.get('approvals') or '').strip(), 'done_when': str(cfg.get('done_when') or '').strip(),
             'browser': bool(cfg.get('browser')),
             'on_mail': str(cfg.get('on_mail') or '').strip(),
@@ -499,6 +498,42 @@ def lookup(store, name: str = '') -> str:
                                          + (f":\n{x['prompt']}" if x.get('prompt') else '') for x in steps)])
 
 
+def rerun_card(store, tid: int, src: dict) -> dict:
+    "His Run now of a saved report or routine, as one card on task `tid` (proposals 'rerun_report') - {review, says}, or ValueError why not."
+    from . import proposals
+    from .selfclose import CARD_TAIL
+    title = cfg_of(src).get('title') or src.get('Address') or f"report {src['SourceId']}"
+    q = proposals.queue(store, tid, {'action': 'rerun_report', 'source_id': src['SourceId'], 'title': str(title)}, 'taskuary', refused=(miss := []))
+    if not q: raise ValueError(f"not run: {miss[0] if miss else 'it was not put to him'}")
+    return {'review': q['reviewId'], 'says': f'Not run yet: running "{title}" again: {CARD_TAIL}'}
+
+
+def read_now(store, tid: int, name: str) -> str:
+    """A saved report's or dashboard's rows NOW, as its own run reads them (reports.run_source_parts) - a read, so it runs on an agent's call
+    (locked rule 9), lands nowhere and sends nothing. A routine, or a report that writes, is his Run now: its card. Each source's card is
+    one the agent on task `tid` may use (workstreams.may_use) - down the tree: a dashboard among its sources is its own sources too."""
+    from . import reports, scopes
+    from .store import roles_of
+    from .workstreams import may_use
+    src = named_setup(store, name)
+    if not src: raise ValueError(f'no routine or report is called {name!r} - routines with no name lists them')
+    cfg = cfg_of(src)
+    # ...each source as this task's agent reads it: the calendar its own profile's (calendar.agenda's `tid`), at any depth
+    def mine(subs): return [{**s, **({'_task': tid} if s.get('type') == 'calendar' else {}), **({'sources': mine(s['sources'])} if s.get('type') == 'dashboard'
+                             and isinstance(s.get('sources'), list) else {})} for s in subs if isinstance(s, dict) and s.get('type')]
+    def every(subs): return [x for s in subs for x in [s, *(every(s['sources']) if s.get('type') == 'dashboard' and isinstance(s.get('sources'), list) else [])]]
+    subs = mine(cfg.get('sources') or []) or mine([cfg])
+    if not subs: raise ValueError(f'{name!r} reads no source - open it on its page')
+    if is_workflow(src) or any(s['type'] in ('assistant', 'agent') or scopes.kind_of(s['type'], s) != 'read' for s in every(subs)):
+        return rerun_card(store, tid, src)['says']
+    for s in every(subs):
+        c = reports._connector(store, reports.card_of(s['type']), s.get('connector_id'))
+        if c and not may_use(store, tid, c['ConnectorId']): raise ValueError(f"it reads {c.get('Name') or c['Type']}, an account of another profile")
+        if c and 'tool' not in roles_of(c): raise ValueError(f"it reads {c.get('Name') or c['Type']}, which the owner switched off for agents")
+    head, body = reports.stack(reports.run_source_parts(store, subs))
+    return f"{cfg.get('title') or src.get('Address')} (#{src['SourceId']}), read now: {head}\n\n{body}"
+
+
 # A CHANGE TO SOMETHING STORED SHOWS WHAT IT WILL SAY (the owner, 2026-11-24, over a card whose box held "prompt: <whole old> -> <whole new>":
 # "to edit text it should show the edited text?"): each set of words it rewrites is a box of its own holding the NEW words, beside what they were
 # (texts: {key, label, was, now}), and what else it changes is a fact read off (rows: {label, was, now}). One place for the card, the press that
@@ -606,11 +641,12 @@ def of_task(store, task) -> dict | None:
 def running(store, sid) -> dict | None:
     """The previous run of this workflow while its worker still has it: a turn at work, a start on its way, or a queued start that
     has not given up. One that is merely open - waiting on the owner's yes - is not running, so tomorrow's run still goes; nor is a chat's
-    session kept alive between turns (walk 30: Run now within 30 minutes said "this run is still working" of an agent at rest)."""
-    from . import terminal
+    session kept alive between turns (walk 30: Run now within 30 minutes said "this run is still working" of an agent at rest), nor a turn held
+    at its card for his press (walk 38: the next run was queued behind that card's wait, and nothing ran - the new run sets the card aside, land)."""
+    from . import presswait, terminal
     from .agents import LIVE_STATUSES
     for t in store.dock_tasks(f'workflow:{sid}', limit=3):
-        if t.get('Status') not in LIVE_STATUSES: continue
+        if t.get('Status') not in LIVE_STATUSES or presswait.task_held(store, t['TaskId']): continue
         q, tid = store.get_dispatch(t['TaskId']), t['TaskId']
         turn = any(x.task_id == tid and x.alive and getattr(x, 'busy', True) for x in list(terminal.SESSIONS.values()))  # ...a terminal's is its work
         if at_work(tid) or turn or (q and q.get('State') != 'failed'): return t

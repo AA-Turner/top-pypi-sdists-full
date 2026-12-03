@@ -24,71 +24,238 @@ import System.Threading
 QuantConnect_Orders_OrderTicket_Get_T = typing.TypeVar("QuantConnect_Orders_OrderTicket_Get_T")
 
 
-class OrderSizing(System.Object):
-    """Provides methods for computing a maximum order size."""
+class OrderType(IntEnum):
+    """Type of the order: market, limit or stop"""
 
-    @staticmethod
-    def adjust_by_lot_size(security: QuantConnect.Securities.Security, quantity: float) -> float:
+    MARKET = 0
+    """Market Order Type (0)"""
+
+    LIMIT = 1
+    """Limit Order Type (1)"""
+
+    STOP_MARKET = 2
+    """Stop Market Order Type - Fill at market price when break target price (2)"""
+
+    STOP_LIMIT = 3
+    """Stop limit order type - trigger fill once pass the stop price; but limit fill to limit price (3)"""
+
+    MARKET_ON_OPEN = 4
+    """Market on open type - executed on exchange open (4)"""
+
+    MARKET_ON_CLOSE = 5
+    """Market on close type - executed on exchange close (5)"""
+
+    OPTION_EXERCISE = 6
+    """Option Exercise Order Type (6)"""
+
+    LIMIT_IF_TOUCHED = 7
+    """Limit if Touched Order Type - a limit order to be placed after first reaching a trigger value (7)"""
+
+    COMBO_MARKET = 8
+    """Combo Market Order Type - (8)"""
+
+    COMBO_LIMIT = 9
+    """Combo Limit Order Type - (9)"""
+
+    COMBO_LEG_LIMIT = 10
+    """Combo Leg Limit Order Type - (10)"""
+
+    TRAILING_STOP = 11
+    """Trailing Stop Order Type - (11)"""
+
+    def is_limit_order(self) -> bool:
         """
-        Adjusts the provided order quantity to respect the securities lot size.
-        If the quantity is missing 1M part of the lot size it will be rounded up
-        since we suppose it's due to floating point error, this is required to avoid diff
-        between Py and C#
+        Determines whether or not the specified order is a limit order
         
-        :param security: The security instance
-        :param quantity: The desired quantity to adjust, can be signed
-        :returns: The signed adjusted quantity.
+        :returns: True if the order is a limit order, false otherwise.
         """
         ...
 
-    @staticmethod
-    def get_order_size_for_maximum_value(security: QuantConnect.Securities.Security, maximum_order_value_in_account_currency: float, desired_order_size: float) -> float:
+    def is_stop_order(self) -> bool:
         """
-        Adjust the provided order size to respect the maximum total order value
+        Determines whether or not the specified order is a stop order
         
-        :param security: The security object
-        :param maximum_order_value_in_account_currency: The maximum order value in units of the account currency
-        :param desired_order_size: The desired order size to adjust
-        :returns: The signed adjusted order size.
+        :returns: True if the order is a stop order, false otherwise.
         """
         ...
 
-    @staticmethod
-    def get_order_size_for_percent_volume(security: QuantConnect.Securities.Security, maximum_percent_current_volume: float, desired_order_size: float) -> float:
+
+class OrderStatus(IntEnum):
+    """Fill status of the order class."""
+
+    NEW = 0
+    """New order pre-submission to the order processor (0)"""
+
+    SUBMITTED = 1
+    """Order submitted to the market (1)"""
+
+    PARTIALLY_FILLED = 2
+    """Partially filled, In Market Order (2)"""
+
+    FILLED = 3
+    """Completed, Filled, In Market Order (3)"""
+
+    CANCELED = 5
+    """Order cancelled before it was filled (5)"""
+
+    NONE = 6
+    """No Order State Yet (6)"""
+
+    INVALID = 7
+    """Order invalidated before it hit the market (e.g. insufficient capital) (7)"""
+
+    CANCEL_PENDING = 8
+    """Order waiting for confirmation of cancellation (8)"""
+
+    UPDATE_SUBMITTED = 9
+    """Order update submitted to the market (9)"""
+
+    def is_closed(self) -> bool:
         """
-        Adjust the provided order size to respect maximum order size based on a percentage of current volume.
+        Determines if the specified status is in a closed state.
         
-        :param security: The security object
-        :param maximum_percent_current_volume: The maximum percentage of the current bar's volume
-        :param desired_order_size: The desired order size to adjust
-        :returns: The signed adjusted order size.
+        :returns: True if the status is OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
         """
         ...
 
-    @staticmethod
+    def is_fill(self) -> bool:
+        """
+        Determines if the specified status is a fill, that is, OrderStatus.FILLED
+        order OrderStatus.PARTIALLY_FILLED
+        
+        :returns: True if the status is OrderStatus.FILLED or OrderStatus.PARTIALLY_FILLED, false otherwise.
+        """
+        ...
+
+    def is_open(self) -> bool:
+        """
+        Determines if the specified status is in an open state.
+        
+        :returns: True if the status is not OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
+        """
+        ...
+
+
+class OrderDirection(IntEnum):
+    """Direction of the order"""
+
+    BUY = 0
+    """Buy Order (0)"""
+
+    SELL = 1
+    """Sell Order (1)"""
+
+    HOLD = 2
+    """Default Value - No Order Direction (2)"""
+
+    def closes(self, side: QuantConnect.PositionSide) -> bool:
+        """
+        Determines if an order with the specified direction would close a position with the
+        specified side
+        
+        :param side: The side of the position, long/short
+        :returns: True if the order direction would close the position, otherwise false.
+        """
+        ...
+
+
+class OrderSubmissionData(System.Object):
+    """
+    The purpose of this class is to store time and price information
+    available at the time an order was submitted.
+    """
+
+    @property
+    def bid_price(self) -> float:
+        """The bid price at order submission time"""
+        ...
+
+    @property
+    def ask_price(self) -> float:
+        """The ask price at order submission time"""
+        ...
+
+    @property
+    def last_price(self) -> float:
+        """The current price at order submission time"""
+        ...
+
+    def __init__(self, bid_price: float, ask_price: float, last_price: float) -> None:
+        """Initializes a new instance of the OrderSubmissionData class"""
+        ...
+
+    def clone(self) -> QuantConnect.Orders.OrderSubmissionData:
+        """Return a new instance clone of this object"""
+        ...
+
+
+class GroupOrderManager(System.Object):
+    """Manager of a group of orders"""
+
+    @property
+    def id(self) -> int:
+        """The unique order group Id"""
+        ...
+
+    @property
+    def quantity(self) -> float:
+        """The group order quantity"""
+        ...
+
+    @property
+    def count(self) -> int:
+        """The total order count associated with this order group"""
+        ...
+
+    @property
+    def limit_price(self) -> float:
+        """The limit price associated with this order group if any"""
+        ...
+
+    @limit_price.setter
+    def limit_price(self, value: float) -> None:
+        ...
+
+    @property
+    def order_ids(self) -> System.Collections.Generic.HashSet[int]:
+        """The order Ids in this group"""
+        ...
+
+    @property
+    def direction(self) -> QuantConnect.Orders.OrderDirection:
+        """Order Direction Property based off Quantity."""
+        ...
+
+    @property
+    def absolute_quantity(self) -> float:
+        """Get the absolute quantity for this combo order"""
+        ...
+
     @overload
-    def get_unordered_quantity(algorithm: QuantConnect.Interfaces.IAlgorithm, target: QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget, security: QuantConnect.Securities.Security, account_for_fees: bool = False) -> float:
+    def __init__(self) -> None:
+        """Creates a new empty instance"""
+        ...
+
+    @overload
+    def __init__(self, id: int, leg_count: int, quantity: float, limit_price: float = 0) -> None:
         """
-        Gets the remaining quantity to be ordered to reach the specified target quantity.
+        Creates a new instance of GroupOrderManager
         
-        :param algorithm: The algorithm instance
-        :param target: The portfolio target
-        :param security: The target security
-        :param account_for_fees: True for taking into account the fee's in the order quantity.
-        False, otherwise.
-        :returns: The signed remaining quantity to be ordered.
+        :param id: This order group unique Id
+        :param leg_count: The order leg count
+        :param quantity: The group order quantity
+        :param limit_price: The limit price associated with this order group if any
         """
         ...
 
-    @staticmethod
     @overload
-    def get_unordered_quantity(algorithm: QuantConnect.Interfaces.IAlgorithm, target: QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget) -> float:
+    def __init__(self, leg_count: int, quantity: float, limit_price: float = 0) -> None:
         """
-        Gets the remaining quantity to be ordered to reach the specified target quantity.
+        Creates a new instance of GroupOrderManager
         
-        :param algorithm: The algorithm instance
-        :param target: The portfolio target
-        :returns: The signed remaining quantity to be ordered.
+        :param leg_count: The order leg count
+        :param quantity: The group order quantity
+        :param limit_price: The limit price associated with this order group if any
         """
         ...
 
@@ -186,260 +353,6 @@ class ContingencyLink(System.Object):
 
     def to_string(self) -> str:
         """Returns a string that represents the current object"""
-        ...
-
-
-class OrderRequestType(IntEnum):
-    """Specifies the type of OrderRequest"""
-
-    SUBMIT = 0
-    """The request is a SubmitOrderRequest (0)"""
-
-    UPDATE = 1
-    """The request is a UpdateOrderRequest (1)"""
-
-    CANCEL = 2
-    """The request is a CancelOrderRequest (2)"""
-
-
-class OrderRequestStatus(IntEnum):
-    """Specifies the status of a request"""
-
-    UNPROCESSED = 0
-    """This is an unprocessed request (0)"""
-
-    PROCESSING = 1
-    """This request is partially processed (1)"""
-
-    PROCESSED = 2
-    """This request has been completely processed (2)"""
-
-    ERROR = 3
-    """This request encountered an error (3)"""
-
-
-class OrderRequest(System.Object, metaclass=abc.ABCMeta):
-    """Represents a request to submit, update, or cancel an order"""
-
-    @property
-    @abc.abstractmethod
-    def order_request_type(self) -> QuantConnect.Orders.OrderRequestType:
-        """Gets the type of this order request"""
-        ...
-
-    @property
-    def status(self) -> QuantConnect.Orders.OrderRequestStatus:
-        """Gets the status of this request"""
-        ...
-
-    @property
-    def time(self) -> datetime.datetime:
-        """Gets the UTC time the request was created"""
-        ...
-
-    @property
-    def order_id(self) -> int:
-        """Gets the order id the request acts on"""
-        ...
-
-    @order_id.setter
-    def order_id(self, value: int) -> None:
-        ...
-
-    @property
-    def tag(self) -> str:
-        """Gets a tag for this request"""
-        ...
-
-    @property
-    def response(self) -> QuantConnect.Orders.OrderResponse:
-        """
-        Gets the response for this request. If this request was never processed then this
-        will equal OrderResponse.UNPROCESSED. This value is never equal to null.
-        """
-        ...
-
-    def __init__(self, time: typing.Union[datetime.datetime, datetime.date], order_id: int, tag: str) -> None:
-        """
-        Initializes a new instance of the OrderRequest class
-        
-        
-        This Class is protected.
-        
-        :param time: The time this request was created
-        :param order_id: The order id this request acts on, specify zero for SubmitOrderRequest
-        :param tag: A custom tag for the request
-        """
-        ...
-
-    def set_response(self, response: QuantConnect.Orders.OrderResponse, status: QuantConnect.Orders.OrderRequestStatus = ...) -> None:
-        """
-        Sets the response for this request
-        
-        :param response: The response to this request
-        :param status: The current status of this request
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
-        """
-        ...
-
-
-class OrderType(IntEnum):
-    """Type of the order: market, limit or stop"""
-
-    MARKET = 0
-    """Market Order Type (0)"""
-
-    LIMIT = 1
-    """Limit Order Type (1)"""
-
-    STOP_MARKET = 2
-    """Stop Market Order Type - Fill at market price when break target price (2)"""
-
-    STOP_LIMIT = 3
-    """Stop limit order type - trigger fill once pass the stop price; but limit fill to limit price (3)"""
-
-    MARKET_ON_OPEN = 4
-    """Market on open type - executed on exchange open (4)"""
-
-    MARKET_ON_CLOSE = 5
-    """Market on close type - executed on exchange close (5)"""
-
-    OPTION_EXERCISE = 6
-    """Option Exercise Order Type (6)"""
-
-    LIMIT_IF_TOUCHED = 7
-    """Limit if Touched Order Type - a limit order to be placed after first reaching a trigger value (7)"""
-
-    COMBO_MARKET = 8
-    """Combo Market Order Type - (8)"""
-
-    COMBO_LIMIT = 9
-    """Combo Limit Order Type - (9)"""
-
-    COMBO_LEG_LIMIT = 10
-    """Combo Leg Limit Order Type - (10)"""
-
-    TRAILING_STOP = 11
-    """Trailing Stop Order Type - (11)"""
-
-    def is_limit_order(self) -> bool:
-        """
-        Determines whether or not the specified order is a limit order
-        
-        :returns: True if the order is a limit order, false otherwise.
-        """
-        ...
-
-    def is_stop_order(self) -> bool:
-        """
-        Determines whether or not the specified order is a stop order
-        
-        :returns: True if the order is a stop order, false otherwise.
-        """
-        ...
-
-
-class OrderDirection(IntEnum):
-    """Direction of the order"""
-
-    BUY = 0
-    """Buy Order (0)"""
-
-    SELL = 1
-    """Sell Order (1)"""
-
-    HOLD = 2
-    """Default Value - No Order Direction (2)"""
-
-    def closes(self, side: QuantConnect.PositionSide) -> bool:
-        """
-        Determines if an order with the specified direction would close a position with the
-        specified side
-        
-        :param side: The side of the position, long/short
-        :returns: True if the order direction would close the position, otherwise false.
-        """
-        ...
-
-    def to_csv(self) -> str:
-        ...
-
-
-class GroupOrderManager(System.Object):
-    """Manager of a group of orders"""
-
-    @property
-    def id(self) -> int:
-        """The unique order group Id"""
-        ...
-
-    @property
-    def quantity(self) -> float:
-        """The group order quantity"""
-        ...
-
-    @property
-    def count(self) -> int:
-        """The total order count associated with this order group"""
-        ...
-
-    @property
-    def limit_price(self) -> float:
-        """The limit price associated with this order group if any"""
-        ...
-
-    @limit_price.setter
-    def limit_price(self, value: float) -> None:
-        ...
-
-    @property
-    def order_ids(self) -> System.Collections.Generic.HashSet[int]:
-        """The order Ids in this group"""
-        ...
-
-    @property
-    def direction(self) -> QuantConnect.Orders.OrderDirection:
-        """Order Direction Property based off Quantity."""
-        ...
-
-    @property
-    def absolute_quantity(self) -> float:
-        """Get the absolute quantity for this combo order"""
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Creates a new empty instance"""
-        ...
-
-    @overload
-    def __init__(self, id: int, leg_count: int, quantity: float, limit_price: float = 0) -> None:
-        """
-        Creates a new instance of GroupOrderManager
-        
-        :param id: This order group unique Id
-        :param leg_count: The order leg count
-        :param quantity: The group order quantity
-        :param limit_price: The limit price associated with this order group if any
-        """
-        ...
-
-    @overload
-    def __init__(self, leg_count: int, quantity: float, limit_price: float = 0) -> None:
-        """
-        Creates a new instance of GroupOrderManager
-        
-        :param leg_count: The order leg count
-        :param quantity: The group order quantity
-        :param limit_price: The limit price associated with this order group if any
-        """
         ...
 
 
@@ -569,6 +482,226 @@ class OrderContingency(System.Object):
         with the given links of its own
         
         :param links: The links of the other order to the rest of the set
+        """
+        ...
+
+
+class OrderRequestType(IntEnum):
+    """Specifies the type of OrderRequest"""
+
+    SUBMIT = 0
+    """The request is a SubmitOrderRequest (0)"""
+
+    UPDATE = 1
+    """The request is a UpdateOrderRequest (1)"""
+
+    CANCEL = 2
+    """The request is a CancelOrderRequest (2)"""
+
+
+class OrderRequestStatus(IntEnum):
+    """Specifies the status of a request"""
+
+    UNPROCESSED = 0
+    """This is an unprocessed request (0)"""
+
+    PROCESSING = 1
+    """This request is partially processed (1)"""
+
+    PROCESSED = 2
+    """This request has been completely processed (2)"""
+
+    ERROR = 3
+    """This request encountered an error (3)"""
+
+
+class OrderRequest(System.Object, metaclass=abc.ABCMeta):
+    """Represents a request to submit, update, or cancel an order"""
+
+    @property
+    @abc.abstractmethod
+    def order_request_type(self) -> QuantConnect.Orders.OrderRequestType:
+        """Gets the type of this order request"""
+        ...
+
+    @property
+    def status(self) -> QuantConnect.Orders.OrderRequestStatus:
+        """Gets the status of this request"""
+        ...
+
+    @property
+    def time(self) -> datetime.datetime:
+        """Gets the UTC time the request was created"""
+        ...
+
+    @property
+    def order_id(self) -> int:
+        """Gets the order id the request acts on"""
+        ...
+
+    @order_id.setter
+    def order_id(self, value: int) -> None:
+        ...
+
+    @property
+    def tag(self) -> str:
+        """Gets a tag for this request"""
+        ...
+
+    @property
+    def response(self) -> QuantConnect.Orders.OrderResponse:
+        """
+        Gets the response for this request. If this request was never processed then this
+        will equal OrderResponse.UNPROCESSED. This value is never equal to null.
+        """
+        ...
+
+    def __init__(self, time: typing.Union[datetime.datetime, datetime.date], order_id: int, tag: str) -> None:
+        """
+        Initializes a new instance of the OrderRequest class
+        
+        
+        This Class is protected.
+        
+        :param time: The time this request was created
+        :param order_id: The order id this request acts on, specify zero for SubmitOrderRequest
+        :param tag: A custom tag for the request
+        """
+        ...
+
+    def set_response(self, response: QuantConnect.Orders.OrderResponse, status: QuantConnect.Orders.OrderRequestStatus = ...) -> None:
+        """
+        Sets the response for this request
+        
+        :param response: The response to this request
+        :param status: The current status of this request
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+
+class UpdateOrderFields(System.Object):
+    """Specifies the data in an order to be updated"""
+
+    @property
+    def quantity(self) -> typing.Optional[float]:
+        """Specify to update the quantity of the order"""
+        ...
+
+    @quantity.setter
+    def quantity(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def limit_price(self) -> typing.Optional[float]:
+        """Specify to update the limit price of the order"""
+        ...
+
+    @limit_price.setter
+    def limit_price(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def stop_price(self) -> typing.Optional[float]:
+        """Specify to update the stop price of the order"""
+        ...
+
+    @stop_price.setter
+    def stop_price(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def trigger_price(self) -> typing.Optional[float]:
+        """Specify to update the trigger price of the order"""
+        ...
+
+    @trigger_price.setter
+    def trigger_price(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def trailing_amount(self) -> typing.Optional[float]:
+        """The trailing stop order trailing amount"""
+        ...
+
+    @trailing_amount.setter
+    def trailing_amount(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def tag(self) -> str:
+        """Specify to update the order's tag"""
+        ...
+
+    @tag.setter
+    def tag(self, value: str) -> None:
+        ...
+
+
+class UpdateOrderRequest(QuantConnect.Orders.OrderRequest):
+    """Defines a request to update an order's values"""
+
+    @property
+    def order_request_type(self) -> QuantConnect.Orders.OrderRequestType:
+        """Gets Orders.OrderRequestType.Update"""
+        ...
+
+    @property
+    def quantity(self) -> typing.Optional[float]:
+        """Gets the new quantity of the order, null to not change the quantity"""
+        ...
+
+    @property
+    def limit_price(self) -> typing.Optional[float]:
+        """Gets the new limit price of the order, null to not change the limit price"""
+        ...
+
+    @property
+    def stop_price(self) -> typing.Optional[float]:
+        """Gets the new stop price of the order, null to not change the stop price"""
+        ...
+
+    @property
+    def trigger_price(self) -> typing.Optional[float]:
+        """Gets the new trigger price of the order, null to not change the trigger price"""
+        ...
+
+    @property
+    def trailing_amount(self) -> typing.Optional[float]:
+        """The trailing stop order trailing amount"""
+        ...
+
+    def __init__(self, time: typing.Union[datetime.datetime, datetime.date], order_id: int, fields: QuantConnect.Orders.UpdateOrderFields) -> None:
+        """
+        Initializes a new instance of the UpdateOrderRequest class
+        
+        :param time: The time the request was submitted
+        :param order_id: The order id to be updated
+        :param fields: The fields defining what should be updated
+        """
+        ...
+
+    def is_allowed_for_closed_order(self) -> bool:
+        """
+        Checks whether the update request is allowed for a closed order.
+        Only tag updates are allowed on closed orders.
+        
+        :returns: True if the update request is allowed for a closed order.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
         """
         ...
 
@@ -767,373 +900,6 @@ class SubmitOrderRequest(QuantConnect.Orders.OrderRequest):
         
         :param orders: The orders to trigger, for a combo order all its legs
         :returns: This instance.
-        """
-        ...
-
-
-class Leg(System.Object):
-    """Basic order leg"""
-
-    @property
-    def symbol(self) -> QuantConnect.Symbol:
-        """The legs symbol"""
-        ...
-
-    @symbol.setter
-    def symbol(self, value: QuantConnect.Symbol) -> None:
-        ...
-
-    @property
-    def quantity(self) -> int:
-        """Quantity multiplier used to specify proper scale (and direction) of the leg within the strategy"""
-        ...
-
-    @quantity.setter
-    def quantity(self, value: int) -> None:
-        ...
-
-    @property
-    def order_price(self) -> typing.Optional[float]:
-        """Order limit price of the leg in case limit order is sent to the market on strategy execution"""
-        ...
-
-    @order_price.setter
-    def order_price(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @staticmethod
-    def create(symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: int, limit_price: typing.Optional[float] = None) -> QuantConnect.Orders.Leg:
-        """
-        Creates a new instance
-        
-        :param symbol: The symbol
-        :param quantity: The quantity
-        :param limit_price: Associated limit price if any
-        """
-        ...
-
-
-class OrderFactory(System.Object):
-    """
-    Creates SubmitOrderRequest for an algorithm to be submitted later, so they can be composed into contingent orders before:
-    an order can trigger others once it fills (SubmitOrderRequest.triggers(SubmitOrderRequest<>)), which can in turn
-    cancel (one_cancels_other(SubmitOrderRequest<>)) or update (one_updates_other(SubmitOrderRequest<>)) each other,
-    see SubmitOrderRequest.bracket. The order id and the contingency set id of the requests are assigned once they are submitted
-    """
-
-    def __init__(self, algorithm: QuantConnect.Interfaces.IAlgorithm) -> None:
-        """
-        Creates a new instance for the given algorithm, which provides the time and default order properties of the requests
-        
-        :param algorithm: The algorithm instance
-        """
-        ...
-
-    def combo_leg_limit_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """Combo leg limit order requests, one per leg, each leg with its own limit price"""
-        ...
-
-    def combo_limit_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """Combo limit order requests, one per leg, with a single limit price for the combo"""
-        ...
-
-    def combo_market_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """Combo market order requests, one per leg. The legs are a single unit: composed and submitted together"""
-        ...
-
-    def exercise_option(self, option_symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Option exercise order request"""
-        ...
-
-    def limit_if_touched_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trigger_price: float, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Limit if touched order request"""
-        ...
-
-    def limit_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Limit order request"""
-        ...
-
-    def market_on_close_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Market on close order request"""
-        ...
-
-    def market_on_open_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Market on open order request"""
-        ...
-
-    def market_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Market order request"""
-        ...
-
-    @overload
-    def one_cancels_other(self, *orders: typing.Union[QuantConnect.Orders.SubmitOrderRequest, typing.Iterable[QuantConnect.Orders.SubmitOrderRequest]]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """
-        Relates the orders so that once one of them fills, even partially, the rest are canceled (One Cancels Other/All)
-        
-        :param orders: The orders to relate
-        :returns: The same orders, so they can be submitted or triggered by another order.
-        """
-        ...
-
-    @overload
-    def one_cancels_other(self, orders: typing.List[QuantConnect.Orders.SubmitOrderRequest]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """
-        Relates the orders so that once one of them fills, even partially, the rest are canceled (One Cancels Other/All)
-        
-        :param orders: The orders to relate, including all the legs of combo orders
-        :returns: The same orders, so they can be submitted or triggered by another order.
-        """
-        ...
-
-    @overload
-    def one_updates_other(self, *orders: typing.Union[QuantConnect.Orders.SubmitOrderRequest, typing.Iterable[QuantConnect.Orders.SubmitOrderRequest]]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """
-        Relates the orders so that once one of them partially fills the remaining quantity of the rest is reduced proportionally,
-        and canceled once it completely fills (One Updates Other)
-        
-        :param orders: The orders to relate
-        :returns: The same orders, so they can be submitted or triggered by another order.
-        """
-        ...
-
-    @overload
-    def one_updates_other(self, orders: typing.List[QuantConnect.Orders.SubmitOrderRequest]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """
-        Relates the orders so that once one of them partially fills the remaining quantity of the rest is reduced proportionally,
-        and canceled once it completely fills (One Updates Other)
-        
-        :param orders: The orders to relate, including all the legs of combo orders
-        :returns: The same orders, so they can be submitted or triggered by another order.
-        """
-        ...
-
-    def option_strategy_order(self, strategy: QuantConnect.Securities.Option.OptionStrategy, quantity: int, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
-        """Option strategy order requests, a combo market order of the strategy legs"""
-        ...
-
-    def stop_limit_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Stop limit order request"""
-        ...
-
-    def stop_market_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Stop market order request"""
-        ...
-
-    @overload
-    def trailing_stop_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trailing_amount: float, trailing_as_percentage: bool, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """
-        Trailing stop order request. The initial stop price is calculated based on the market price at the
-        time the order starts working: once submitted, or once triggered for an order triggered by another
-        """
-        ...
-
-    @overload
-    def trailing_stop_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, trailing_amount: float, trailing_as_percentage: bool, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Trailing stop order request with an initial stop price"""
-        ...
-
-
-class OrderStatus(IntEnum):
-    """Fill status of the order class."""
-
-    NEW = 0
-    """New order pre-submission to the order processor (0)"""
-
-    SUBMITTED = 1
-    """Order submitted to the market (1)"""
-
-    PARTIALLY_FILLED = 2
-    """Partially filled, In Market Order (2)"""
-
-    FILLED = 3
-    """Completed, Filled, In Market Order (3)"""
-
-    CANCELED = 5
-    """Order cancelled before it was filled (5)"""
-
-    NONE = 6
-    """No Order State Yet (6)"""
-
-    INVALID = 7
-    """Order invalidated before it hit the market (e.g. insufficient capital) (7)"""
-
-    CANCEL_PENDING = 8
-    """Order waiting for confirmation of cancellation (8)"""
-
-    UPDATE_SUBMITTED = 9
-    """Order update submitted to the market (9)"""
-
-    def is_closed(self) -> bool:
-        """
-        Determines if the specified status is in a closed state.
-        
-        :returns: True if the status is OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
-        """
-        ...
-
-    def is_fill(self) -> bool:
-        """
-        Determines if the specified status is a fill, that is, OrderStatus.FILLED
-        order OrderStatus.PARTIALLY_FILLED
-        
-        :returns: True if the status is OrderStatus.FILLED or OrderStatus.PARTIALLY_FILLED, false otherwise.
-        """
-        ...
-
-    def is_open(self) -> bool:
-        """
-        Determines if the specified status is in an open state.
-        
-        :returns: True if the status is not OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
-        """
-        ...
-
-
-class OrderSubmissionData(System.Object):
-    """
-    The purpose of this class is to store time and price information
-    available at the time an order was submitted.
-    """
-
-    @property
-    def bid_price(self) -> float:
-        """The bid price at order submission time"""
-        ...
-
-    @property
-    def ask_price(self) -> float:
-        """The ask price at order submission time"""
-        ...
-
-    @property
-    def last_price(self) -> float:
-        """The current price at order submission time"""
-        ...
-
-    def __init__(self, bid_price: float, ask_price: float, last_price: float) -> None:
-        """Initializes a new instance of the OrderSubmissionData class"""
-        ...
-
-    def clone(self) -> QuantConnect.Orders.OrderSubmissionData:
-        """Return a new instance clone of this object"""
-        ...
-
-
-class UpdateOrderFields(System.Object):
-    """Specifies the data in an order to be updated"""
-
-    @property
-    def quantity(self) -> typing.Optional[float]:
-        """Specify to update the quantity of the order"""
-        ...
-
-    @quantity.setter
-    def quantity(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def limit_price(self) -> typing.Optional[float]:
-        """Specify to update the limit price of the order"""
-        ...
-
-    @limit_price.setter
-    def limit_price(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def stop_price(self) -> typing.Optional[float]:
-        """Specify to update the stop price of the order"""
-        ...
-
-    @stop_price.setter
-    def stop_price(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def trigger_price(self) -> typing.Optional[float]:
-        """Specify to update the trigger price of the order"""
-        ...
-
-    @trigger_price.setter
-    def trigger_price(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def trailing_amount(self) -> typing.Optional[float]:
-        """The trailing stop order trailing amount"""
-        ...
-
-    @trailing_amount.setter
-    def trailing_amount(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def tag(self) -> str:
-        """Specify to update the order's tag"""
-        ...
-
-    @tag.setter
-    def tag(self, value: str) -> None:
-        ...
-
-
-class UpdateOrderRequest(QuantConnect.Orders.OrderRequest):
-    """Defines a request to update an order's values"""
-
-    @property
-    def order_request_type(self) -> QuantConnect.Orders.OrderRequestType:
-        """Gets Orders.OrderRequestType.Update"""
-        ...
-
-    @property
-    def quantity(self) -> typing.Optional[float]:
-        """Gets the new quantity of the order, null to not change the quantity"""
-        ...
-
-    @property
-    def limit_price(self) -> typing.Optional[float]:
-        """Gets the new limit price of the order, null to not change the limit price"""
-        ...
-
-    @property
-    def stop_price(self) -> typing.Optional[float]:
-        """Gets the new stop price of the order, null to not change the stop price"""
-        ...
-
-    @property
-    def trigger_price(self) -> typing.Optional[float]:
-        """Gets the new trigger price of the order, null to not change the trigger price"""
-        ...
-
-    @property
-    def trailing_amount(self) -> typing.Optional[float]:
-        """The trailing stop order trailing amount"""
-        ...
-
-    def __init__(self, time: typing.Union[datetime.datetime, datetime.date], order_id: int, fields: QuantConnect.Orders.UpdateOrderFields) -> None:
-        """
-        Initializes a new instance of the UpdateOrderRequest class
-        
-        :param time: The time the request was submitted
-        :param order_id: The order id to be updated
-        :param fields: The fields defining what should be updated
-        """
-        ...
-
-    def is_allowed_for_closed_order(self) -> bool:
-        """
-        Checks whether the update request is allowed for a closed order.
-        Only tag updates are allowed on closed orders.
-        
-        :returns: True if the update request is allowed for a closed order.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
         """
         ...
 
@@ -1762,6 +1528,257 @@ class OrderResponse(System.Object):
         ...
 
 
+class OrderTicket(System.Object):
+    """
+    Provides a single reference to an order for the algorithm to maintain. As the order gets
+    updated this ticket will also get updated
+    """
+
+    @property
+    def order_id(self) -> int:
+        """Gets the order id of this ticket"""
+        ...
+
+    @property
+    def status(self) -> QuantConnect.Orders.OrderStatus:
+        """Gets the current status of this order ticket"""
+        ...
+
+    @property
+    def symbol(self) -> QuantConnect.Symbol:
+        """Gets the symbol being ordered"""
+        ...
+
+    @property
+    def security_type(self) -> QuantConnect.SecurityType:
+        """Gets the symbol's security_type"""
+        ...
+
+    @property
+    def quantity(self) -> float:
+        """Gets the number of units ordered"""
+        ...
+
+    @property
+    def average_fill_price(self) -> float:
+        """
+        Gets the average fill price for this ticket. If no fills have been processed
+        then this will return a value of zero.
+        """
+        ...
+
+    @property
+    def quantity_filled(self) -> float:
+        """
+        Gets the total qantity filled for this ticket. If no fills have been processed
+        then this will return a value of zero.
+        """
+        ...
+
+    @property
+    def quantity_remaining(self) -> float:
+        """
+        Gets the remaining quantity for this order ticket.
+        This is the difference between the total quantity ordered and the total quantity filled.
+        """
+        ...
+
+    @property
+    def time(self) -> datetime.datetime:
+        """Gets the time this order was last updated"""
+        ...
+
+    @property
+    def order_type(self) -> QuantConnect.Orders.OrderType:
+        """Gets the type of order"""
+        ...
+
+    @property
+    def tag(self) -> str:
+        """Gets the order's current tag"""
+        ...
+
+    @property
+    def contingency(self) -> QuantConnect.Orders.OrderContingency:
+        """
+        Gets the current contingency of this order: the set of contingent orders it belongs to (OCO, OTO, OUO, brackets)
+        and how it relates to them. Null if it's not a contingent order
+        """
+        ...
+
+    @property
+    def submit_request(self) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Gets the SubmitOrderRequest that initiated this order"""
+        ...
+
+    @property
+    def update_requests(self) -> typing.Sequence[QuantConnect.Orders.UpdateOrderRequest]:
+        """
+        Gets a list of UpdateOrderRequest containing an item for each
+        UpdateOrderRequest that was sent for this order id
+        """
+        ...
+
+    @property
+    def cancel_request(self) -> QuantConnect.Orders.CancelOrderRequest:
+        """
+        Gets the CancelOrderRequest if this order was canceled. If this order
+        was not canceled, this will return null
+        """
+        ...
+
+    @property
+    def order_events(self) -> typing.Sequence[QuantConnect.Orders.OrderEvent]:
+        """Gets a list of all order events for this ticket"""
+        ...
+
+    @property
+    def order_closed(self) -> System.Threading.WaitHandle:
+        """Gets a wait handle that can be used to wait until this order has filled"""
+        ...
+
+    @property
+    def has_order(self) -> bool:
+        """Returns true if the order has been set for this ticket"""
+        ...
+
+    @property
+    def order_set(self) -> System.Threading.WaitHandle:
+        """Gets a wait handle that can be used to wait until the order has been set"""
+        ...
+
+    @property
+    def get(self) -> QuantConnect.Orders._OrderTicket_Get:
+        ...
+
+    def __init__(self, transaction_manager: QuantConnect.Securities.SecurityTransactionManager, submit_request: QuantConnect.Orders.SubmitOrderRequest) -> None:
+        """
+        Initializes a new instance of the OrderTicket class
+        
+        :param transaction_manager: The transaction manager used for submitting updates and cancels for this ticket
+        :param submit_request: The order request that initiated this order ticket
+        """
+        ...
+
+    def cancel(self, tag: str = None) -> QuantConnect.Orders.OrderResponse:
+        """Submits a new request to cancel this order"""
+        ...
+
+    def get_most_recent_order_request(self) -> QuantConnect.Orders.OrderRequest:
+        """
+        Gets the most recent OrderRequest for this ticket
+        
+        :returns: The most recent OrderRequest for this ticket.
+        """
+        ...
+
+    def get_most_recent_order_response(self) -> QuantConnect.Orders.OrderResponse:
+        """
+        Gets the most recent OrderResponse for this ticket
+        
+        :returns: The most recent OrderResponse for this ticket.
+        """
+        ...
+
+    @staticmethod
+    def invalid_cancel_order_id(transaction_manager: QuantConnect.Securities.SecurityTransactionManager, request: QuantConnect.Orders.CancelOrderRequest) -> QuantConnect.Orders.OrderTicket:
+        """Creates a new OrderTicket that represents trying to cancel an order for which no ticket exists"""
+        ...
+
+    @staticmethod
+    def invalid_submit_request(transaction_manager: QuantConnect.Securities.SecurityTransactionManager, request: QuantConnect.Orders.SubmitOrderRequest, response: QuantConnect.Orders.OrderResponse) -> QuantConnect.Orders.OrderTicket:
+        """Creates a new OrderTicket that represents trying to submit a new order that had errors embodied in the response"""
+        ...
+
+    @staticmethod
+    def invalid_update_order_id(transaction_manager: QuantConnect.Securities.SecurityTransactionManager, request: QuantConnect.Orders.UpdateOrderRequest) -> QuantConnect.Orders.OrderTicket:
+        """Creates a new OrderTicket that represents trying to update an order for which no ticket exists"""
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+    def update(self, fields: QuantConnect.Orders.UpdateOrderFields) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticket with data specified in fields
+        
+        :param fields: Defines what properties of the order should be updated
+        :returns: The OrderResponse from updating the order.
+        """
+        ...
+
+    def update_limit_price(self, limit_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticker with limit price specified in limit_price and with tag specified in tag
+        
+        :param limit_price: The new limit price for this order ticket
+        :param tag: The new tag for this order ticket
+        :returns: OrderResponse from updating the order.
+        """
+        ...
+
+    def update_quantity(self, quantity: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticket with quantity specified in quantity and with tag specified in quantity
+        
+        :param quantity: The new quantity for this order ticket
+        :param tag: The new tag for this order ticket
+        :returns: OrderResponse from updating the order.
+        """
+        ...
+
+    def update_stop_price(self, stop_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticker with stop price specified in stop_price and with tag specified in tag
+        
+        :param stop_price: The new stop price  for this order ticket
+        :param tag: The new tag for this order ticket
+        :returns: OrderResponse from updating the order.
+        """
+        ...
+
+    def update_stop_trailing_amount(self, trailing_amount: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticker with stop trailing amount specified in trailing_amount and with tag specified in tag
+        
+        :param trailing_amount: The new trailing amount for this order ticket
+        :param tag: The new tag for this order ticket
+        :returns: OrderResponse from updating the order.
+        """
+        ...
+
+    def update_tag(self, tag: str) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticket with tag specified in tag
+        
+        :param tag: The new tag for this order ticket
+        :returns: OrderResponse from updating the order.
+        """
+        ...
+
+    def update_trigger_price(self, trigger_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
+        """
+        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
+        the ticker with trigger price specified in trigger_price and with tag specified in tag
+        
+        :param trigger_price: The new price which, when touched, will trigger the setting of a limit order.
+        :param tag: The new tag for this order ticket
+        :returns: OrderResponse from updating the order.
+        """
+        ...
+
+
 class OrderEvent(System.Object):
     """Order Event - Messaging class signifying a change in an order state and record the change in the user's algorithm portfolio"""
 
@@ -2060,444 +2077,6 @@ class OrderEvent(System.Object):
         ...
 
 
-class OrderTicket(System.Object):
-    """
-    Provides a single reference to an order for the algorithm to maintain. As the order gets
-    updated this ticket will also get updated
-    """
-
-    @property
-    def order_id(self) -> int:
-        """Gets the order id of this ticket"""
-        ...
-
-    @property
-    def status(self) -> QuantConnect.Orders.OrderStatus:
-        """Gets the current status of this order ticket"""
-        ...
-
-    @property
-    def symbol(self) -> QuantConnect.Symbol:
-        """Gets the symbol being ordered"""
-        ...
-
-    @property
-    def security_type(self) -> QuantConnect.SecurityType:
-        """Gets the symbol's security_type"""
-        ...
-
-    @property
-    def quantity(self) -> float:
-        """Gets the number of units ordered"""
-        ...
-
-    @property
-    def average_fill_price(self) -> float:
-        """
-        Gets the average fill price for this ticket. If no fills have been processed
-        then this will return a value of zero.
-        """
-        ...
-
-    @property
-    def quantity_filled(self) -> float:
-        """
-        Gets the total qantity filled for this ticket. If no fills have been processed
-        then this will return a value of zero.
-        """
-        ...
-
-    @property
-    def quantity_remaining(self) -> float:
-        """
-        Gets the remaining quantity for this order ticket.
-        This is the difference between the total quantity ordered and the total quantity filled.
-        """
-        ...
-
-    @property
-    def time(self) -> datetime.datetime:
-        """Gets the time this order was last updated"""
-        ...
-
-    @property
-    def order_type(self) -> QuantConnect.Orders.OrderType:
-        """Gets the type of order"""
-        ...
-
-    @property
-    def tag(self) -> str:
-        """Gets the order's current tag"""
-        ...
-
-    @property
-    def contingency(self) -> QuantConnect.Orders.OrderContingency:
-        """
-        Gets the current contingency of this order: the set of contingent orders it belongs to (OCO, OTO, OUO, brackets)
-        and how it relates to them. Null if it's not a contingent order
-        """
-        ...
-
-    @property
-    def submit_request(self) -> QuantConnect.Orders.SubmitOrderRequest:
-        """Gets the SubmitOrderRequest that initiated this order"""
-        ...
-
-    @property
-    def update_requests(self) -> typing.Sequence[QuantConnect.Orders.UpdateOrderRequest]:
-        """
-        Gets a list of UpdateOrderRequest containing an item for each
-        UpdateOrderRequest that was sent for this order id
-        """
-        ...
-
-    @property
-    def cancel_request(self) -> QuantConnect.Orders.CancelOrderRequest:
-        """
-        Gets the CancelOrderRequest if this order was canceled. If this order
-        was not canceled, this will return null
-        """
-        ...
-
-    @property
-    def order_events(self) -> typing.Sequence[QuantConnect.Orders.OrderEvent]:
-        """Gets a list of all order events for this ticket"""
-        ...
-
-    @property
-    def order_closed(self) -> System.Threading.WaitHandle:
-        """Gets a wait handle that can be used to wait until this order has filled"""
-        ...
-
-    @property
-    def has_order(self) -> bool:
-        """Returns true if the order has been set for this ticket"""
-        ...
-
-    @property
-    def order_set(self) -> System.Threading.WaitHandle:
-        """Gets a wait handle that can be used to wait until the order has been set"""
-        ...
-
-    @property
-    def get(self) -> QuantConnect.Orders._OrderTicket_Get:
-        ...
-
-    def __init__(self, transaction_manager: QuantConnect.Securities.SecurityTransactionManager, submit_request: QuantConnect.Orders.SubmitOrderRequest) -> None:
-        """
-        Initializes a new instance of the OrderTicket class
-        
-        :param transaction_manager: The transaction manager used for submitting updates and cancels for this ticket
-        :param submit_request: The order request that initiated this order ticket
-        """
-        ...
-
-    def cancel(self, tag: str = None) -> QuantConnect.Orders.OrderResponse:
-        """Submits a new request to cancel this order"""
-        ...
-
-    def get_most_recent_order_request(self) -> QuantConnect.Orders.OrderRequest:
-        """
-        Gets the most recent OrderRequest for this ticket
-        
-        :returns: The most recent OrderRequest for this ticket.
-        """
-        ...
-
-    def get_most_recent_order_response(self) -> QuantConnect.Orders.OrderResponse:
-        """
-        Gets the most recent OrderResponse for this ticket
-        
-        :returns: The most recent OrderResponse for this ticket.
-        """
-        ...
-
-    @staticmethod
-    def invalid_cancel_order_id(transaction_manager: QuantConnect.Securities.SecurityTransactionManager, request: QuantConnect.Orders.CancelOrderRequest) -> QuantConnect.Orders.OrderTicket:
-        """Creates a new OrderTicket that represents trying to cancel an order for which no ticket exists"""
-        ...
-
-    @staticmethod
-    def invalid_submit_request(transaction_manager: QuantConnect.Securities.SecurityTransactionManager, request: QuantConnect.Orders.SubmitOrderRequest, response: QuantConnect.Orders.OrderResponse) -> QuantConnect.Orders.OrderTicket:
-        """Creates a new OrderTicket that represents trying to submit a new order that had errors embodied in the response"""
-        ...
-
-    @staticmethod
-    def invalid_update_order_id(transaction_manager: QuantConnect.Securities.SecurityTransactionManager, request: QuantConnect.Orders.UpdateOrderRequest) -> QuantConnect.Orders.OrderTicket:
-        """Creates a new OrderTicket that represents trying to update an order for which no ticket exists"""
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
-        """
-        ...
-
-    def update(self, fields: QuantConnect.Orders.UpdateOrderFields) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticket with data specified in fields
-        
-        :param fields: Defines what properties of the order should be updated
-        :returns: The OrderResponse from updating the order.
-        """
-        ...
-
-    def update_limit_price(self, limit_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with limit price specified in limit_price and with tag specified in tag
-        
-        :param limit_price: The new limit price for this order ticket
-        :param tag: The new tag for this order ticket
-        :returns: OrderResponse from updating the order.
-        """
-        ...
-
-    def update_quantity(self, quantity: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticket with quantity specified in quantity and with tag specified in quantity
-        
-        :param quantity: The new quantity for this order ticket
-        :param tag: The new tag for this order ticket
-        :returns: OrderResponse from updating the order.
-        """
-        ...
-
-    def update_stop_price(self, stop_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with stop price specified in stop_price and with tag specified in tag
-        
-        :param stop_price: The new stop price  for this order ticket
-        :param tag: The new tag for this order ticket
-        :returns: OrderResponse from updating the order.
-        """
-        ...
-
-    def update_stop_trailing_amount(self, trailing_amount: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with stop trailing amount specified in trailing_amount and with tag specified in tag
-        
-        :param trailing_amount: The new trailing amount for this order ticket
-        :param tag: The new tag for this order ticket
-        :returns: OrderResponse from updating the order.
-        """
-        ...
-
-    def update_tag(self, tag: str) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticket with tag specified in tag
-        
-        :param tag: The new tag for this order ticket
-        :returns: OrderResponse from updating the order.
-        """
-        ...
-
-    def update_trigger_price(self, trigger_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
-        """
-        Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with trigger price specified in trigger_price and with tag specified in tag
-        
-        :param trigger_price: The new price which, when touched, will trigger the setting of a limit order.
-        :param tag: The new tag for this order ticket
-        :returns: OrderResponse from updating the order.
-        """
-        ...
-
-
-class GroupOrderExtensions(System.Object):
-    """Group (combo) orders extension methods for easiest combo order manipulation"""
-
-    @staticmethod
-    def get_error_message(securities: System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security], has_sufficient_buying_power_result: QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult) -> str:
-        """
-        Returns an error string message saying there is insufficient buying power for the given orders associated with their respective
-        securities
-        """
-        ...
-
-    @staticmethod
-    def get_group_id(tickets: typing.List[QuantConnect.Orders.OrderTicket]) -> typing.Optional[int]:
-        """
-        Gets the id of the group of orders the given combo order leg tickets belong to, null if there are no tickets
-        
-        :param tickets: The combo order leg tickets
-        :returns: The group order manager id of the first ticket.
-        """
-        ...
-
-    @staticmethod
-    def get_group_quantity_by_each_leg_quantity(leg_quantity: typing.List[float], order_direction: QuantConnect.Orders.OrderDirection) -> float:
-        """
-        Calculates the greatest common divisor (GCD) of the provided leg quantities
-        and returns it as a signed quantity based on the OrderDirection.
-        
-        :param leg_quantity: A collection of leg quantities.
-        :param order_direction: Determines the sign of the returned quantity:
-        OrderDirection.BUY returns a positive quantity,
-        OrderDirection.SELL returns a negative quantity.
-        :returns: The greatest common divisor of the leg quantities, signed according to order_direction.
-        """
-        ...
-
-    @staticmethod
-    def get_order_leg_group_quantity(leg_ratio: float, group_order_manager: QuantConnect.Orders.GroupOrderManager) -> float:
-        """
-        Gets the combo order leg group quantity, that is, the total number of shares to be bought/sold from this leg,
-        from its ratio and the group order quantity
-        
-        :param leg_ratio: The leg ratio
-        :param group_order_manager: The group order manager
-        :returns: The total number of shares to be bought/sold from this leg.
-        """
-        ...
-
-    @staticmethod
-    def get_order_leg_ratio(leg_group_quantity: float, group_order_manager: QuantConnect.Orders.GroupOrderManager) -> float:
-        """
-        Gets the combo order leg ratio from its group quantity and the group order quantity
-        
-        :param leg_group_quantity: The total number of shares to be bought/sold from this leg, that is, the result of the let ratio times the group quantity
-        :param group_order_manager: The group order manager
-        :returns: The ratio of this combo order leg.
-        """
-        ...
-
-    @staticmethod
-    def is_filled(tickets: typing.List[QuantConnect.Orders.OrderTicket]) -> bool:
-        """
-        Determines whether every one of the given combo order leg tickets is filled
-        
-        :param tickets: The combo order leg tickets
-        :returns: True if there is at least one ticket and all of them are filled.
-        """
-        ...
-
-    @staticmethod
-    def try_get_group_orders(order: QuantConnect.Orders.Order, order_provider: typing.Callable[[int], QuantConnect.Orders.Order], orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
-        """
-        Gets the grouped orders (legs) of a group order
-        
-        :param order: Target order, which can be any of the legs of the combo
-        :param order_provider: Order provider to use to access the existing orders
-        :param orders: List of orders in the combo
-        :returns: False if any of the orders in the combo is not yet found in the order provider. True otherwise.
-        """
-        ...
-
-    @staticmethod
-    def try_get_group_orders_securities(orders: typing.List[QuantConnect.Orders.Order], security_provider: QuantConnect.Securities.ISecurityProvider, securities: typing.Optional[System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security]]) -> typing.Tuple[bool, System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security]]:
-        """
-        Gets the securities corresponding to each order in the group
-        
-        :param orders: List of orders to map
-        :param security_provider: The security provider to use
-        :param securities: The resulting map of order to security
-        :returns: True if the mapping is successful, false otherwise.
-        """
-        ...
-
-
-class LimitIfTouchedOrder(QuantConnect.Orders.Order):
-    """
-    In effect, a LimitIfTouchedOrder behaves opposite to the StopLimitOrder;
-    after a trigger price is touched, a limit order is set for some user-defined value above (below)
-    the trigger when selling (buying).
-    https://www.interactivebrokers.ca/en/index.php?f=45318
-    """
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """Order Type"""
-        ...
-
-    @property
-    def trigger_price(self) -> float:
-        """The price which, when touched, will trigger the setting of a limit order at limit_price."""
-        ...
-
-    @property
-    def limit_price(self) -> float:
-        """The price at which to set the limit order following trigger_price being touched."""
-        ...
-
-    @property
-    def trigger_touched(self) -> bool:
-        """Whether or not the trigger_price has been touched."""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trigger_price: typing.Optional[float], limit_price: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New LimitIfTouchedOrder constructor.
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param limit_price: Maximum price to fill the order
-        :param time: Time the order was placed
-        :param trigger_price: Price which must be touched in order to then set a limit order
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Default constructor for JSON Deserialization:"""
-        ...
-
-    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
-        """
-        Modifies the state of this order to match the update request
-        
-        :param request: The request to update this order object
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_default_tag(self) -> str:
-        """
-        Gets the default tag for this order
-        
-        :returns: The default tag.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency for a single unit.
-        A single unit here is a single share of stock, or a single barrel of oil, or the
-        cost of a single share in an option contract.
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
-        """
-        ...
-
-
 class TimeInForce(System.Object, QuantConnect.Interfaces.ITimeInForceHandler, metaclass=abc.ABCMeta):
     """Time In Force - defines the length of time over which an order will continue working before it is canceled"""
 
@@ -2573,162 +2152,6 @@ class OrderProperties(System.Object, QuantConnect.Interfaces.IOrderProperties):
         ...
 
 
-class ClearStreetOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Represents the properties of an order in Clear Street."""
-
-    @property
-    def outside_regular_trading_hours(self) -> bool:
-        """
-        If set to true, allows the order to trigger or fill outside of regular trading hours
-        (the extended session).
-        """
-        ...
-
-    @outside_regular_trading_hours.setter
-    def outside_regular_trading_hours(self, value: bool) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
-        """Returns a new instance clone of this object"""
-        ...
-
-
-class ContingentOrderExtensions(System.Object):
-    """Contingent orders (OCO, OTO, OUO, brackets) extension methods for easiest manipulation"""
-
-    @staticmethod
-    def get_contingency_link(order: QuantConnect.Orders.Order, role: QuantConnect.Orders.ContingencyRole) -> QuantConnect.Orders.ContingencyLink:
-        """Gets the first ContingencyType.ONE_TRIGGERS_OTHER link of the order with the given role, null if none"""
-        ...
-
-    @staticmethod
-    def get_contingent_children(order: QuantConnect.Orders.Order, contingent_orders: typing.List[QuantConnect.Orders.Order]) -> typing.Sequence[QuantConnect.Orders.Order]:
-        """
-        Gets the children the given parent order triggers once filled
-        
-        :param order: The parent order
-        :param contingent_orders: The orders in the set
-        """
-        ...
-
-    @staticmethod
-    def get_contingent_descendants(order: QuantConnect.Orders.Order, contingent_orders: typing.Sequence[QuantConnect.Orders.Order]) -> typing.List[QuantConnect.Orders.Order]:
-        """
-        Gets all the descendants of the given order: its children, their children and so on
-        
-        :param order: The parent order
-        :param contingent_orders: The orders in the set
-        """
-        ...
-
-    @staticmethod
-    def get_contingent_parents(order: QuantConnect.Orders.Order, contingent_orders: typing.List[QuantConnect.Orders.Order]) -> typing.Sequence[QuantConnect.Orders.Order]:
-        """
-        Gets the parent orders of the given child, more than one when the parent is a combo order
-        
-        :param order: The child order
-        :param contingent_orders: The orders in the set
-        """
-        ...
-
-    @staticmethod
-    def get_contingent_siblings(order: QuantConnect.Orders.Order, contingent_orders: typing.List[QuantConnect.Orders.Order]) -> typing.Sequence[QuantConnect.Orders.Order]:
-        """
-        Gets the sibling orders of the given one, the other members of its OCO/OUO contingency.
-        The legs of the same combo order are not siblings
-        
-        :param order: The member order
-        :param contingent_orders: The orders in the set
-        """
-        ...
-
-    @staticmethod
-    def get_existing_contingent_orders(order: QuantConnect.Orders.Order, order_provider: typing.Callable[[int], QuantConnect.Orders.Order]) -> typing.List[QuantConnect.Orders.Order]:
-        """
-        Gets the orders of the set which exist in the given provider, without requiring all of them to be present
-        
-        :param order: Target order, which can be any of the orders in the set
-        :param order_provider: Order provider to use to access the existing orders
-        :returns: The existing orders of the set, including the given one, sorted by id.
-        """
-        ...
-
-    @staticmethod
-    def get_sibling_link(order: QuantConnect.Orders.Order) -> QuantConnect.Orders.ContingencyLink:
-        """
-        Gets the link of the order to its siblings, the other members of its ContingencyType.ONE_CANCELS_OTHER
-        or ContingencyType.ONE_UPDATES_OTHER contingency, null if none
-        """
-        ...
-
-    @staticmethod
-    def get_triggered_time(order: QuantConnect.Orders.Order) -> typing.Optional[datetime.datetime]:
-        """Gets the utc time at which the contingent child order was triggered, null if not a child or not triggered yet"""
-        ...
-
-    @staticmethod
-    def get_working_time(order: QuantConnect.Orders.Order) -> datetime.datetime:
-        """
-        Gets the utc time from which the order is considered to be working in the market:
-        the time it was triggered for contingent child orders, else its creation time
-        """
-        ...
-
-    @staticmethod
-    def is_contingent(order: QuantConnect.Orders.Order) -> bool:
-        """Determines whether the order is part of a set of contingent orders"""
-        ...
-
-    @staticmethod
-    def is_contingent_sibling(order: QuantConnect.Orders.Order, other: QuantConnect.Orders.Order) -> bool:
-        """
-        Determines whether both orders are members of the same ContingencyType.ONE_CANCELS_OTHER
-        or ContingencyType.ONE_UPDATES_OTHER contingency, so at most one of them is expected to completely fill
-        """
-        ...
-
-    @staticmethod
-    def is_same_group_order(order: QuantConnect.Orders.Order, other: QuantConnect.Orders.Order) -> bool:
-        """Determines whether both orders are legs of the same group (combo) order"""
-        ...
-
-    @staticmethod
-    def is_waiting_for_trigger(order: QuantConnect.Orders.Order) -> bool:
-        """
-        Determines whether the order is a contingent child still held waiting for its parent to fill,
-        that is, the order is not working in the market yet
-        """
-        ...
-
-    @staticmethod
-    def try_get_contingent_orders(order: QuantConnect.Orders.Order, order_provider: typing.Callable[[int], QuantConnect.Orders.Order], orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
-        """
-        Gets all the orders in the set of contingent orders the given order belongs to
-        
-        :param order: Target order, which can be any of the orders in the set
-        :param order_provider: Order provider to use to access the existing orders
-        :param orders: List of orders in the set, sorted by id
-        :returns: False if any of the orders in the set is not yet found in the order provider. True otherwise.
-        """
-        ...
-
-
-class TradierOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Provides an implementation of the OrderProperties specific to Tradier order."""
-
-    @property
-    def outside_regular_trading_hours(self) -> bool:
-        """
-        If set to true, allows orders to also trigger and fill outside of regular trading hours.
-        If on extended hours, the order will be valid only during the current extended session.
-        """
-        ...
-
-    @outside_regular_trading_hours.setter
-    def outside_regular_trading_hours(self, value: bool) -> None:
-        ...
-
-
 class InteractiveBrokersOrderProperties(QuantConnect.Orders.OrderProperties):
     """Contains additional properties and settings for an order submitted to Interactive Brokers"""
 
@@ -2798,64 +2221,105 @@ class InteractiveBrokersFixOrderProperties(QuantConnect.Orders.InteractiveBroker
     """Contains additional properties and settings for an order submitted to Fix Interactive Brokers"""
 
 
-class IndiaOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Indian Brokerages"""
-
-    class IndiaProductType(IntEnum):
-        """Define the India Order type that we are targeting (MIS/CNC/NRML)."""
-
-        MIS = 0
-        """Margin Intraday Square Off (0)"""
-
-        CNC = 1
-        """Cash and Carry (1)"""
-
-        NRML = 2
-        """Normal (2)"""
+class BybitOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Class containing Bybit OrderProperties"""
 
     @property
-    def product_type(self) -> str:
-        """India product type"""
+    def post_only(self) -> bool:
+        """
+        This flag will ensure the order executes only as a maker (no fee) order.
+        If part of the order results in taking liquidity rather than providing,
+        it will be rejected and no part of the order will execute.
+        Note: this flag is only applied to Limit orders.
+        """
         ...
 
-    @overload
-    def __init__(self, exchange: QuantConnect.Exchange) -> None:
+    @post_only.setter
+    def post_only(self, value: bool) -> None:
+        ...
+
+    @property
+    def reduce_only(self) -> typing.Optional[bool]:
         """
-        Initialize a new OrderProperties for IndiaOrderProperties
+        This flag will ensure your position can only reduce in size if the order is triggered.
+        https://www.bybit.com/en-US/help-center/s/article/What-is-a-Reduce-Only-Order
+        """
+        ...
+
+    @reduce_only.setter
+    def reduce_only(self, value: typing.Optional[bool]) -> None:
+        ...
+
+
+class CoinbaseOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Coinbase brokerage"""
+
+    @property
+    def post_only(self) -> bool:
+        """
+        This flag will ensure the order executes only as a maker (no fee) order.
+        If part of the order results in taking liquidity rather than providing,
+        it will be rejected and no part of the order will execute.
+        Note: this flag is only applied to Limit orders.
+        """
+        ...
+
+    @post_only.setter
+    def post_only(self, value: bool) -> None:
+        ...
+
+    @property
+    def self_trade_prevention_id(self) -> bool:
+        """
+        Gets or sets a value indicating whether self-trade prevention is enabled for this order.
+        Self-trade prevention helps prevent an order from crossing against the same user,
+        reducing the risk of unintentional trades within the same account.
+        """
+        ...
+
+    @self_trade_prevention_id.setter
+    def self_trade_prevention_id(self, value: bool) -> None:
+        ...
+
+
+class TimeInForceJsonConverter:
+    """Provides an implementation of JsonConverter that can deserialize TimeInForce objects"""
+
+    @property
+    def can_write(self) -> bool:
+        """Gets a value indicating whether this Newtonsoft.Json.JsonConverter can write JSON."""
+        ...
+
+    def can_convert(self, object_type: typing.Type) -> bool:
+        """
+        Determines whether this instance can convert the specified object type.
         
-        :param exchange: Exchange value, nse/bse etc
+        :param object_type: Type of the object.
+        :returns: true if this instance can convert the specified object type; otherwise, false.
         """
         ...
 
-    @overload
-    def __init__(self, exchange: QuantConnect.Exchange, product_type: QuantConnect.Orders.IndiaOrderProperties.IndiaProductType) -> None:
+    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
         """
-        Initialize a new OrderProperties for IndiaOrderProperties
+        Reads the JSON representation of the object.
         
-        :param exchange: Exchange value, nse/bse etc
-        :param product_type: ProductType value, MIS/CNC/NRML etc
+        :param reader: The Newtonsoft.Json.JsonReader to read from.
+        :param object_type: Type of the object.
+        :param existing_value: The existing value of object being read.
+        :param serializer: The calling serializer.
+        :returns: The object value.
         """
         ...
 
-    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
-        """Returns a new instance clone of this object"""
+    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
+        """
+        Writes the JSON representation of the object.
+        
+        :param writer: The Newtonsoft.Json.JsonWriter to write to.
+        :param value: The value.
+        :param serializer: The calling serializer.
+        """
         ...
-
-
-class OrderPosition(IntEnum):
-    """Position of the order"""
-
-    BUY_TO_OPEN = 0
-    """Indicates the buy order will result in a long position, starting either from zero or an existing long position (0)"""
-
-    BUY_TO_CLOSE = 1
-    """Indicates the buy order is starting from an existing short position, resulting in a closed or long position (1)"""
-
-    SELL_TO_OPEN = 2
-    """Indicates the sell order will result in a short position, starting either from zero or an existing short position (2)"""
-
-    SELL_TO_CLOSE = 3
-    """Indicates the sell order is starting from an existing long position, resulting in a closed or short position (3)"""
 
 
 class ApiOrderResponse(QuantConnect.Api.StringRepresentation):
@@ -2939,646 +2403,35 @@ class OrdersResponseWrapper(QuantConnect.Api.RestResponse):
         ...
 
 
-class BrokerageOrderIdChangedEvent(System.Object):
-    """Event used when the brokerage order id has changed"""
+class OrderError(IntEnum):
+    """Specifies the possible error states during presubmission checks"""
 
-    @property
-    def order_id(self) -> int:
-        """The lean order ID."""
-        ...
+    CAN_NOT_UPDATE_FILLED_ORDER = -8
+    """Order has already been filled and cannot be modified (-8)"""
 
-    @order_id.setter
-    def order_id(self, value: int) -> None:
-        ...
+    GENERAL_ERROR = -7
+    """General error in order (-7)"""
 
-    @property
-    def broker_id(self) -> typing.List[str]:
-        """Brokerage Id for this order"""
-        ...
+    TIMESTAMP_ERROR = -6
+    """Order timestamp error. Order appears to be executing in the future (-6)"""
 
-    @broker_id.setter
-    def broker_id(self, value: typing.List[str]) -> None:
-        ...
+    MAX_ORDERS_EXCEEDED = -5
+    """Exceeded maximum allowed orders for one analysis period (-5)"""
 
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current BrokerageOrderIdChangedEvent.
-        
-        :returns: A string containing the order ID and associated brokerage IDs.
-        """
-        ...
+    INSUFFICIENT_CAPITAL = -4
+    """Insufficient capital to execute order (-4)"""
 
+    MARKET_CLOSED = -3
+    """Attempting market order outside of market hours (-3)"""
 
-class ComboOrder(QuantConnect.Orders.Order, metaclass=abc.ABCMeta):
-    """Combo order type"""
+    NO_DATA = -2
+    """There is no data yet for this security - please wait for data (market order price not available yet) (-2)"""
 
-    @property
-    def quantity(self) -> float:
-        """
-        Number of shares to execute.
-        For combo orders, we store the ratio of each leg instead of the quantity,
-        and the actual quantity is calculated when requested using the group order manager quantity.
-        This allows for a single quantity update to be applied to all the legs of the combo.
-        """
-        ...
+    ZERO_QUANTITY = -1
+    """Order quantity must not be zero (-1)"""
 
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], group_order_manager: QuantConnect.Orders.GroupOrderManager, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New market order constructor
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param time: Time the order was placed
-        :param group_order_manager: Manager for the orders in the group
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Added a default constructor for JSON Deserialization:"""
-        ...
-
-    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
-        """
-        Modifies the state of this order to match the update request
-        
-        :param request: The request to update this order object
-        """
-        ...
-
-
-class FixOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order sent over a FIX connection"""
-
-    @property
-    def additional_properties(self) -> QuantConnect.Util.BaseExtendedDictionary[str, str]:
-        """
-        Custom FIX tags to send with the order. The key is the FIX tag number
-        and the value is the tag value, e.g. AdditionalProperties<"9301"> = "1"
-        """
-        ...
-
-    @additional_properties.setter
-    def additional_properties(self, value: QuantConnect.Util.BaseExtendedDictionary[str, str]) -> None:
-        ...
-
-    @property
-    def handle_instruction(self) -> typing.Optional[str]:
-        """Instruction for order handling on Broker floor"""
-        ...
-
-    @handle_instruction.setter
-    def handle_instruction(self, value: typing.Optional[str]) -> None:
-        ...
-
-    @property
-    def notes(self) -> str:
-        """Free format text string"""
-        ...
-
-    @notes.setter
-    def notes(self, value: str) -> None:
-        ...
-
-    AUTOMATED_EXECUTION_ORDER_PRIVATE: str = ...
-    """Automated execution order, private, no broker intervention"""
-
-    AUTOMATED_EXECUTION_ORDER_PUBLIC: str = ...
-    """Automated execution order, public, broker, intervention OK"""
-
-    MANUAL_ORDER: str = ...
-    """Staged order, broker intervention required"""
-
-    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
-        """Returns a new instance clone of this object"""
-        ...
-
-
-class BloombergFixOrderProperties(QuantConnect.Orders.FixOrderProperties):
-    """Contains additional properties and settings for an order submitted to Fix Bloomberg"""
-
-    @property
-    def locate_broker(self) -> str:
-        """
-        The broker the shares are borrowed from for a short sale.
-        Reads and writes fix tag LocateBroker 5700 in FixOrderProperties.additional_properties.
-        """
-        ...
-
-    @locate_broker.setter
-    def locate_broker(self, value: str) -> None:
-        ...
-
-    @property
-    def locate_reqd(self) -> str:
-        """
-        Whether a locate is required for the short sale, "Y" or "N".
-        Reads and writes fix tag LocateReqd 114 in FixOrderProperties.additional_properties.
-        """
-        ...
-
-    @locate_reqd.setter
-    def locate_reqd(self, value: str) -> None:
-        ...
-
-    @property
-    def automatic_position_sides(self) -> bool:
-        """
-        Whether the plugin works the position side out from the current holdings (buy-to-open, sell-to-close, etc.)
-        instead of sending a plain buy or sell. On by default
-        """
-        ...
-
-    @automatic_position_sides.setter
-    def automatic_position_sides(self, value: bool) -> None:
-        ...
-
-    @property
-    def position_side(self) -> typing.Optional[QuantConnect.Orders.OrderPosition]:
-        """
-        Can optionally specify the position side of the order (buy-to-open, sell-to-close, etc.)
-        instead of the plugin working it out from the current holdings
-        """
-        ...
-
-    @position_side.setter
-    def position_side(self, value: typing.Optional[QuantConnect.Orders.OrderPosition]) -> None:
-        ...
-
-
-class StopLimitOrder(QuantConnect.Orders.Order):
-    """Stop Market Order Type Definition"""
-
-    @property
-    def stop_price(self) -> float:
-        """Stop price for this stop market order."""
-        ...
-
-    @property
-    def stop_triggered(self) -> bool:
-        """Signal showing the "StopLimitOrder" has been converted into a Limit Order"""
-        ...
-
-    @property
-    def stop_triggered_time(self) -> typing.Optional[datetime.datetime]:
-        """Time in UTC at which the stop was triggered, the end time of the data that triggered it, if any"""
-        ...
-
-    @property
-    def limit_price(self) -> float:
-        """Limit price for the stop limit order"""
-        ...
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """StopLimit Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, limit_price: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New Stop Market Order constructor -
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param limit_price: Maximum price to fill the order
-        :param time: Time the order was placed
-        :param stop_price: Price the order should be filled at if a limit order
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Default constructor for JSON Deserialization:"""
-        ...
-
-    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
-        """
-        Modifies the state of this order to match the update request
-        
-        :param request: The request to update this order object
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_default_tag(self) -> str:
-        """
-        Gets the default tag for this order
-        
-        :returns: The default tag.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
-        """
-        ...
-
-
-class TradingTechnologiesOrderProperties(QuantConnect.Orders.FixOrderProperties):
-    """Trading Technologies order properties"""
-
-
-class EzeOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to EZE brokerage"""
-
-    @property
-    def route(self) -> str:
-        """Gets or sets the route name as shown in Eze EMS."""
-        ...
-
-    @route.setter
-    def route(self, value: str) -> None:
-        ...
-
-    @property
-    def account(self) -> str:
-        """
-        Gets or sets a semi-colon separated list of trade or neutral accounts
-        the user has permission for, e.g., "TAL;TEST;USER1;TRADE" or "TAL;TEST;USER2;NEUTRAL".
-        """
-        ...
-
-    @account.setter
-    def account(self, value: str) -> None:
-        ...
-
-    @property
-    def notes(self) -> str:
-        """Gets or sets the user message or notes."""
-        ...
-
-    @notes.setter
-    def notes(self, value: str) -> None:
-        ...
-
-    @property
-    def account_type(self) -> str:
-        """Gets or sets the account type for the order."""
-        ...
-
-    @account_type.setter
-    def account_type(self, value: str) -> None:
-        ...
-
-    def __init__(self, route: str = ..., account: str = ..., notes: str = ..., account_type: str = ...) -> None:
-        """
-        Initializes a new instance with optional route, account, and notes.
-        
-        :param route: The trading route name (optional).
-        :param account: The trading account with specific permissions (optional).
-        :param notes: Optional notes about the order.
-        :param account_type: The account type for the order (e.g., "119" for margin orders) (optional).
-        """
-        ...
-
-
-class MarketOnCloseOrder(QuantConnect.Orders.Order):
-    """Market on close order type - submits a market order on exchange close"""
-
-    DEFAULT_SUBMISSION_TIME_BUFFER: datetime.timedelta = ...
-    """
-    Gets the default interval before market close that an MOC order may be submitted.
-    For example, US equity exchanges typically require MOC orders to be placed no later
-    than 15 minutes before market close, which yields a nominal time of 3:45PM.
-    This buffer value takes into account the 15 minutes and adds an additional 30 seconds
-    to account for other potential delays, such as LEAN order processing and placement of
-    the order to the exchange.
-    """
-
-    submission_time_buffer: datetime.timedelta = ...
-    """The interval before market close that an MOC order may be submitted."""
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """MarketOnClose Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        Initializes a new instance of the MarketOnCloseOrder class.
-        
-        :param symbol: The security's symbol being ordered
-        :param quantity: The number of units to order
-        :param time: The current time
-        :param tag: A user defined tag for the order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Initializes a new instance of the MarketOnCloseOrder class."""
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-
-class WolverineOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Wolverine order properties"""
-
-    @property
-    def exchange_post_fix(self) -> str:
-        """The exchange post fix to apply if any"""
-        ...
-
-    @exchange_post_fix.setter
-    def exchange_post_fix(self, value: str) -> None:
-        ...
-
-    @property
-    def locate_broker(self) -> str:
-        """Identifies the broker source for borrowed stock"""
-        ...
-
-    @locate_broker.setter
-    def locate_broker(self, value: str) -> None:
-        ...
-
-    @property
-    def position_side(self) -> typing.Optional[QuantConnect.Orders.OrderPosition]:
-        """Can optionally specify the position side in the order direction (buy-to-open, sell-to-close, etc.) instead of the default handling"""
-        ...
-
-    @position_side.setter
-    def position_side(self, value: typing.Optional[QuantConnect.Orders.OrderPosition]) -> None:
-        ...
-
-
-class ContingentOrderCache(System.Object):
-    """
-    Provides a thread-safe service for caching the orders of a set of contingent orders (OCO, OTO, OUO, brackets) until all of them
-    have arrived, so that a brokerage can submit them together. Orders are placed one by one, see GroupOrderCacheManager
-    """
-
-    def try_get_contingent_cached_orders(self, order: QuantConnect.Orders.Order, orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
-        """
-        Attempts to retrieve all the orders in the set of contingent orders from the cache
-        
-        :param order: Target order, which can be any of the orders of the set
-        :param orders: All the orders in the set sorted by id: parents come before the orders they trigger
-        :returns: True if all the orders of the set were successfully retrieved from the cache, which are removed from it.
-        Otherwise false, the target order is cached for future retrieval.
-        """
-        ...
-
-
-class OrderUpdateEvent(System.Object):
-    """
-    Event that fires each time an order is updated in the brokerage side.
-    These are not status changes but mainly price changes, like the stop price of a trailing stop order.
-    """
-
-    @property
-    def order_id(self) -> int:
-        """The order ID."""
-        ...
-
-    @order_id.setter
-    def order_id(self, value: int) -> None:
-        ...
-
-    @property
-    def trailing_stop_price(self) -> float:
-        """The updated stop price for a TrailingStopOrder"""
-        ...
-
-    @trailing_stop_price.setter
-    def trailing_stop_price(self, value: float) -> None:
-        ...
-
-    @property
-    def stop_triggered(self) -> bool:
-        """Flag indicating whether stop has been triggered for a StopLimitOrder"""
-        ...
-
-    @stop_triggered.setter
-    def stop_triggered(self, value: bool) -> None:
-        ...
-
-    @property
-    def stop_triggered_time(self) -> typing.Optional[datetime.datetime]:
-        """Time in UTC at which the stop was triggered for a StopLimitOrder, if any"""
-        ...
-
-    @stop_triggered_time.setter
-    def stop_triggered_time(self, value: typing.Optional[datetime.datetime]) -> None:
-        ...
-
-    @property
-    def contingency_triggered(self) -> bool:
-        """
-        Flag indicating whether a contingent child order has been triggered, that is, its parent filled and
-        the order was released to the market. See ContingencyLink.triggered
-        """
-        ...
-
-    @contingency_triggered.setter
-    def contingency_triggered(self, value: bool) -> None:
-        ...
-
-    @property
-    def quantity(self) -> typing.Optional[float]:
-        """
-        The updated order quantity, if any. Used when the brokerage resizes an order on its side,
-        like for the members of a ContingencyType.ONE_UPDATES_OTHER contingency or the legs of a bracket order
-        """
-        ...
-
-    @quantity.setter
-    def quantity(self, value: typing.Optional[float]) -> None:
-        ...
-
-
-class OrderExtensions(System.Object):
-    """Provides extension methods for the Order class and for the OrderStatus enumeration"""
-
-    @staticmethod
-    def is_closed(status: QuantConnect.Orders.OrderStatus) -> bool:
-        """
-        Determines if the specified status is in a closed state.
-        
-        :param status: The status to check
-        :returns: True if the status is OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
-        """
-        ...
-
-    @staticmethod
-    def is_fill(status: QuantConnect.Orders.OrderStatus) -> bool:
-        """
-        Determines if the specified status is a fill, that is, OrderStatus.FILLED
-        order OrderStatus.PARTIALLY_FILLED
-        
-        :param status: The status to check
-        :returns: True if the status is OrderStatus.FILLED or OrderStatus.PARTIALLY_FILLED, false otherwise.
-        """
-        ...
-
-    @staticmethod
-    def is_limit_order(order_type: QuantConnect.Orders.OrderType) -> bool:
-        """
-        Determines whether or not the specified order is a limit order
-        
-        :param order_type: The order to check
-        :returns: True if the order is a limit order, false otherwise.
-        """
-        ...
-
-    @staticmethod
-    def is_open(status: QuantConnect.Orders.OrderStatus) -> bool:
-        """
-        Determines if the specified status is in an open state.
-        
-        :param status: The status to check
-        :returns: True if the status is not OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
-        """
-        ...
-
-    @staticmethod
-    def is_stop_order(order_type: QuantConnect.Orders.OrderType) -> bool:
-        """
-        Determines whether or not the specified order is a stop order
-        
-        :param order_type: The order to check
-        :returns: True if the order is a stop order, false otherwise.
-        """
-        ...
-
-
-class dYdXOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Binance brokerage"""
-
-    @property
-    def post_only(self) -> bool:
-        """
-        This flag will ensure the order executes only as a maker (no fee) order.
-        If part of the order results in taking liquidity rather than providing,
-        it will be rejected and no part of the order will execute.
-        Note: this flag is only applied to Limit orders.
-        """
-        ...
-
-    @post_only.setter
-    def post_only(self, value: bool) -> None:
-        ...
-
-    @property
-    def ioc(self) -> bool:
-        """
-        Enforces that an order only be placed
-        on the book as a maker order. Note this means that validators will cancel
-        any newly placed post only orders that would cross with other maker
-        orders.
-        """
-        ...
-
-    @ioc.setter
-    def ioc(self, value: bool) -> None:
-        ...
-
-    @property
-    def gas_limit(self) -> int:
-        """The maximum amount of gas to use for the order."""
-        ...
-
-    @gas_limit.setter
-    def gas_limit(self, value: int) -> None:
-        ...
-
-    @property
-    def reduce_only(self) -> bool:
-        """If you send a reduce-only order, it will only trade if it decreases your position size."""
-        ...
-
-    @reduce_only.setter
-    def reduce_only(self, value: bool) -> None:
-        ...
-
-    @property
-    def good_til_block_offset(self) -> int:
-        """The block height at which the order expires."""
-        ...
-
-    @good_til_block_offset.setter
-    def good_til_block_offset(self, value: int) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
-        """Returns a new instance clone of this object"""
-        ...
-
-
-class PublicOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Represents the properties of an order in Public.com."""
-
-    @property
-    def outside_regular_trading_hours(self) -> bool:
-        """
-        If set to true, allows the order to trigger or fill outside of regular trading hours
-        (the extended session).
-        """
-        ...
-
-    @outside_regular_trading_hours.setter
-    def outside_regular_trading_hours(self, value: bool) -> None:
-        ...
-
-    @property
-    def use_margin(self) -> typing.Optional[bool]:
-        """
-        Controls the buying power used by the order.
-        true uses margin buying power when the account allows it; false uses cash-only buying power.
-        When left null, the brokerage model fills it in from the account type before the order is sent.
-        """
-        ...
-
-    @use_margin.setter
-    def use_margin(self, value: typing.Optional[bool]) -> None:
-        ...
+    NONE = 0
+    """The order is OK (0)"""
 
 
 class StopMarketOrder(QuantConnect.Orders.Order):
@@ -3655,6 +2508,650 @@ class StopMarketOrder(QuantConnect.Orders.Order):
         :returns: A string that represents the current object.
         """
         ...
+
+
+class TrailingStopOrder(QuantConnect.Orders.StopMarketOrder):
+    """Trailing Stop Order Type Definition"""
+
+    @property
+    def trailing_amount(self) -> float:
+        """Trailing amount for this trailing stop order"""
+        ...
+
+    @property
+    def trailing_as_percentage(self) -> bool:
+        """Determines whether the trailing_amount is a percentage or an absolute currency value"""
+        ...
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """StopLimit Order Type"""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, trailing_amount: float, trailing_as_percentage: bool, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New Trailing Stop Market Order constructor
+        
+        :param symbol: Symbol asset being traded
+        :param quantity: Quantity of the asset to be traded
+        :param stop_price: Initial stop price at which the order should be triggered
+        :param trailing_amount: The trailing amount to be used to update the stop price
+        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
+        :param time: Time the order was placed
+        :param tag: User defined data tag for this order
+        :param properties: The properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trailing_amount: float, trailing_as_percentage: bool, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New Trailing Stop Market Order constructor.
+        It creates a new Trailing Stop Market Order with an initial stop price calculated by subtracting (for a sell) or adding (for a buy) the
+        trailing amount to the current market price.
+        
+        :param symbol: Symbol asset being traded
+        :param quantity: Quantity of the asset to be traded
+        :param trailing_amount: The trailing amount to be used to update the stop price
+        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
+        :param time: Time the order was placed
+        :param tag: User defined data tag for this order
+        :param properties: The properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Default constructor for JSON Deserialization:"""
+        ...
+
+    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
+        """
+        Modifies the state of this order to match the update request
+        
+        :param request: The request to update this order object
+        """
+        ...
+
+    @staticmethod
+    def calculate_stop_price(current_market_price: float, trailing_amount: float, trailing_as_percentage: bool, direction: QuantConnect.Orders.OrderDirection) -> float:
+        """
+        Calculates the stop price for a trailing stop order given the current market price
+        
+        :param current_market_price: The current market price
+        :param trailing_amount: The trailing amount to be used to update the stop price
+        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
+        :param direction: The order direction
+        :returns: The stop price for the order given the current market price.
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_default_tag(self) -> str:
+        """
+        Gets the default tag for this order
+        
+        :returns: The default tag.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+    @staticmethod
+    def try_update_stop_price(current_market_price: float, current_stop_price: float, trailing_amount: float, trailing_as_percentage: bool, direction: QuantConnect.Orders.OrderDirection, updated_stop_price: typing.Optional[float]) -> typing.Tuple[bool, float]:
+        """
+        Tries to update the stop price for a trailing stop order given the current market price
+        
+        :param current_market_price: The current market price
+        :param current_stop_price: The current trailing stop order stop price
+        :param trailing_amount: The trailing amount to be used to update the stop price
+        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
+        :param direction: The order direction
+        :param updated_stop_price: The updated stop price
+        :returns: Whether the stop price was updated.
+        This only happens when the distance between the current stop price and the current market price is greater than the trailing amount,
+        which will happen when the market price raises/falls for sell/buy orders respectively.
+        """
+        ...
+
+
+class Leg(System.Object):
+    """Basic order leg"""
+
+    @property
+    def symbol(self) -> QuantConnect.Symbol:
+        """The legs symbol"""
+        ...
+
+    @symbol.setter
+    def symbol(self, value: QuantConnect.Symbol) -> None:
+        ...
+
+    @property
+    def quantity(self) -> int:
+        """Quantity multiplier used to specify proper scale (and direction) of the leg within the strategy"""
+        ...
+
+    @quantity.setter
+    def quantity(self, value: int) -> None:
+        ...
+
+    @property
+    def order_price(self) -> typing.Optional[float]:
+        """Order limit price of the leg in case limit order is sent to the market on strategy execution"""
+        ...
+
+    @order_price.setter
+    def order_price(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @staticmethod
+    def create(symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: int, limit_price: typing.Optional[float] = None) -> QuantConnect.Orders.Leg:
+        """
+        Creates a new instance
+        
+        :param symbol: The symbol
+        :param quantity: The quantity
+        :param limit_price: Associated limit price if any
+        """
+        ...
+
+
+class OrderFactory(System.Object):
+    """
+    Creates SubmitOrderRequest for an algorithm to be submitted later, so they can be composed into contingent orders before:
+    an order can trigger others once it fills (SubmitOrderRequest.triggers(SubmitOrderRequest<>)), which can in turn
+    cancel (one_cancels_other(SubmitOrderRequest<>)) or update (one_updates_other(SubmitOrderRequest<>)) each other,
+    see SubmitOrderRequest.bracket. The order id and the contingency set id of the requests are assigned once they are submitted
+    """
+
+    def __init__(self, algorithm: QuantConnect.Interfaces.IAlgorithm) -> None:
+        """
+        Creates a new instance for the given algorithm, which provides the time and default order properties of the requests
+        
+        :param algorithm: The algorithm instance
+        """
+        ...
+
+    def combo_leg_limit_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """Combo leg limit order requests, one per leg, each leg with its own limit price"""
+        ...
+
+    def combo_limit_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """Combo limit order requests, one per leg, with a single limit price for the combo"""
+        ...
+
+    def combo_market_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """Combo market order requests, one per leg. The legs are a single unit: composed and submitted together"""
+        ...
+
+    def exercise_option(self, option_symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Option exercise order request"""
+        ...
+
+    def limit_if_touched_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trigger_price: float, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Limit if touched order request"""
+        ...
+
+    def limit_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Limit order request"""
+        ...
+
+    def market_on_close_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Market on close order request"""
+        ...
+
+    def market_on_open_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Market on open order request"""
+        ...
+
+    def market_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Market order request"""
+        ...
+
+    @overload
+    def one_cancels_other(self, *orders: typing.Union[QuantConnect.Orders.SubmitOrderRequest, typing.Iterable[QuantConnect.Orders.SubmitOrderRequest]]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """
+        Relates the orders so that once one of them fills, even partially, the rest are canceled (One Cancels Other/All)
+        
+        :param orders: The orders to relate
+        :returns: The same orders, so they can be submitted or triggered by another order.
+        """
+        ...
+
+    @overload
+    def one_cancels_other(self, orders: typing.List[QuantConnect.Orders.SubmitOrderRequest]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """
+        Relates the orders so that once one of them fills, even partially, the rest are canceled (One Cancels Other/All)
+        
+        :param orders: The orders to relate, including all the legs of combo orders
+        :returns: The same orders, so they can be submitted or triggered by another order.
+        """
+        ...
+
+    @overload
+    def one_updates_other(self, *orders: typing.Union[QuantConnect.Orders.SubmitOrderRequest, typing.Iterable[QuantConnect.Orders.SubmitOrderRequest]]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """
+        Relates the orders so that once one of them partially fills the remaining quantity of the rest is reduced proportionally,
+        and canceled once it completely fills (One Updates Other)
+        
+        :param orders: The orders to relate
+        :returns: The same orders, so they can be submitted or triggered by another order.
+        """
+        ...
+
+    @overload
+    def one_updates_other(self, orders: typing.List[QuantConnect.Orders.SubmitOrderRequest]) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """
+        Relates the orders so that once one of them partially fills the remaining quantity of the rest is reduced proportionally,
+        and canceled once it completely fills (One Updates Other)
+        
+        :param orders: The orders to relate, including all the legs of combo orders
+        :returns: The same orders, so they can be submitted or triggered by another order.
+        """
+        ...
+
+    def option_strategy_order(self, strategy: QuantConnect.Securities.Option.OptionStrategy, quantity: int, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.SubmitOrderRequest]:
+        """Option strategy order requests, a combo market order of the strategy legs"""
+        ...
+
+    def stop_limit_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Stop limit order request"""
+        ...
+
+    def stop_market_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Stop market order request"""
+        ...
+
+    @overload
+    def trailing_stop_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trailing_amount: float, trailing_as_percentage: bool, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """
+        Trailing stop order request. The initial stop price is calculated based on the market price at the
+        time the order starts working: once submitted, or once triggered for an order triggered by another
+        """
+        ...
+
+    @overload
+    def trailing_stop_order(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, trailing_amount: float, trailing_as_percentage: bool, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> QuantConnect.Orders.SubmitOrderRequest:
+        """Trailing stop order request with an initial stop price"""
+        ...
+
+
+class OptionExerciseOrder(QuantConnect.Orders.Order):
+    """Option exercise order type definition"""
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """Option Exercise Order Type"""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New option exercise order constructor. We model option exercising as an underlying asset long/short order with strike equal to limit price.
+        This means that by exercising a call we get into long asset position, by exercising a put we get into short asset position.
+        
+        :param symbol: Option symbol we're seeking to exercise
+        :param quantity: Quantity of the option we're seeking to exercise. Must be a positive value.
+        :param time: Time the order was placed
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Added a default constructor for JSON Deserialization:"""
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in option contracts quoted in options's currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+
+class ComboOrder(QuantConnect.Orders.Order, metaclass=abc.ABCMeta):
+    """Combo order type"""
+
+    @property
+    def quantity(self) -> float:
+        """
+        Number of shares to execute.
+        For combo orders, we store the ratio of each leg instead of the quantity,
+        and the actual quantity is calculated when requested using the group order manager quantity.
+        This allows for a single quantity update to be applied to all the legs of the combo.
+        """
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], group_order_manager: QuantConnect.Orders.GroupOrderManager, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New market order constructor
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param time: Time the order was placed
+        :param group_order_manager: Manager for the orders in the group
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Added a default constructor for JSON Deserialization:"""
+        ...
+
+    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
+        """
+        Modifies the state of this order to match the update request
+        
+        :param request: The request to update this order object
+        """
+        ...
+
+
+class ComboLegLimitOrder(QuantConnect.Orders.ComboOrder):
+    """Combo leg limit order type"""
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """Combo Limit Leg Order Type"""
+        ...
+
+    @property
+    def limit_price(self) -> float:
+        """Limit price for this order."""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, limit_price: float, time: typing.Union[datetime.datetime, datetime.date], group_order_manager: QuantConnect.Orders.GroupOrderManager, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New limit order constructor
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param time: Time the order was placed
+        :param group_order_manager: Manager for the orders in the group
+        :param limit_price: Price the order should be filled at if a limit order
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Added a default constructor for JSON Deserialization:"""
+        ...
+
+    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
+        """
+        Modifies the state of this order to match the update request
+        
+        :param request: The request to update this order object
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in units of the security's quote currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+
+class MarketOrder(QuantConnect.Orders.Order):
+    """Market order type definition"""
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """Market Order Type"""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], price: float, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New market order constructor
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param time: Time the order was placed
+        :param price: Price of the order
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New market order constructor
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param time: Time the order was placed
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Added a default constructor for JSON Deserialization:"""
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in units of the security's quote currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+
+class TDAmeritradeOrderProperties(QuantConnect.Orders.OrderProperties):
+    """TDAmeritrade order properties"""
+
+
+class OrderUpdateEvent(System.Object):
+    """
+    Event that fires each time an order is updated in the brokerage side.
+    These are not status changes but mainly price changes, like the stop price of a trailing stop order.
+    """
+
+    @property
+    def order_id(self) -> int:
+        """The order ID."""
+        ...
+
+    @order_id.setter
+    def order_id(self, value: int) -> None:
+        ...
+
+    @property
+    def trailing_stop_price(self) -> float:
+        """The updated stop price for a TrailingStopOrder"""
+        ...
+
+    @trailing_stop_price.setter
+    def trailing_stop_price(self, value: float) -> None:
+        ...
+
+    @property
+    def stop_triggered(self) -> bool:
+        """Flag indicating whether stop has been triggered for a StopLimitOrder"""
+        ...
+
+    @stop_triggered.setter
+    def stop_triggered(self, value: bool) -> None:
+        ...
+
+    @property
+    def stop_triggered_time(self) -> typing.Optional[datetime.datetime]:
+        """Time in UTC at which the stop was triggered for a StopLimitOrder, if any"""
+        ...
+
+    @stop_triggered_time.setter
+    def stop_triggered_time(self, value: typing.Optional[datetime.datetime]) -> None:
+        ...
+
+    @property
+    def contingency_triggered(self) -> bool:
+        """
+        Flag indicating whether a contingent child order has been triggered, that is, its parent filled and
+        the order was released to the market. See ContingencyLink.triggered
+        """
+        ...
+
+    @contingency_triggered.setter
+    def contingency_triggered(self, value: bool) -> None:
+        ...
+
+    @property
+    def quantity(self) -> typing.Optional[float]:
+        """
+        The updated order quantity, if any. Used when the brokerage resizes an order on its side,
+        like for the members of a ContingencyType.ONE_UPDATES_OTHER contingency or the legs of a bracket order
+        """
+        ...
+
+    @quantity.setter
+    def quantity(self, value: typing.Optional[float]) -> None:
+        ...
+
+
+class EzeOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to EZE brokerage"""
+
+    @property
+    def route(self) -> str:
+        """Gets or sets the route name as shown in Eze EMS."""
+        ...
+
+    @route.setter
+    def route(self, value: str) -> None:
+        ...
+
+    @property
+    def account(self) -> str:
+        """
+        Gets or sets a semi-colon separated list of trade or neutral accounts
+        the user has permission for, e.g., "TAL;TEST;USER1;TRADE" or "TAL;TEST;USER2;NEUTRAL".
+        """
+        ...
+
+    @account.setter
+    def account(self, value: str) -> None:
+        ...
+
+    @property
+    def notes(self) -> str:
+        """Gets or sets the user message or notes."""
+        ...
+
+    @notes.setter
+    def notes(self, value: str) -> None:
+        ...
+
+    @property
+    def account_type(self) -> str:
+        """Gets or sets the account type for the order."""
+        ...
+
+    @account_type.setter
+    def account_type(self, value: str) -> None:
+        ...
+
+    def __init__(self, route: str = ..., account: str = ..., notes: str = ..., account_type: str = ...) -> None:
+        """
+        Initializes a new instance with optional route, account, and notes.
+        
+        :param route: The trading route name (optional).
+        :param account: The trading account with specific permissions (optional).
+        :param notes: Optional notes about the order.
+        :param account_type: The account type for the order (e.g., "119" for margin orders) (optional).
+        """
+        ...
+
+
+class CharlesSchwabOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Charles Schwab brokerage"""
+
+    @property
+    def extended_regular_trading_hours(self) -> bool:
+        """If set to true, allows orders to also trigger or fill outside of regular trading hours."""
+        ...
+
+    @extended_regular_trading_hours.setter
+    def extended_regular_trading_hours(self, value: bool) -> None:
+        ...
+
+
+class OrderPosition(IntEnum):
+    """Position of the order"""
+
+    BUY_TO_OPEN = 0
+    """Indicates the buy order will result in a long position, starting either from zero or an existing long position (0)"""
+
+    BUY_TO_CLOSE = 1
+    """Indicates the buy order is starting from an existing short position, resulting in a closed or long position (1)"""
+
+    SELL_TO_OPEN = 2
+    """Indicates the sell order will result in a short position, starting either from zero or an existing short position (2)"""
+
+    SELL_TO_CLOSE = 3
+    """Indicates the sell order is starting from an existing long position, resulting in a closed or short position (3)"""
 
 
 class QuantBridgeOrderProperties(QuantConnect.Orders.OrderProperties):
@@ -3904,210 +3401,13 @@ class QuantBridgeOrderProperties(QuantConnect.Orders.OrderProperties):
         ...
 
 
-class FixOrderProperites(QuantConnect.Orders.FixOrderProperties):
+class TerminalLinkOrderProperties(QuantConnect.Orders.QuantBridgeOrderProperties):
     """
-    FIX (Financial Information Exchange) order properties
+    The terminal link order properties
     
     
-    FixOrderProperites is deprecated. Use FixOrderProperties instead.
+    TerminalLinkOrderProperties is deprecated. Use QuantBridgeOrderProperties instead.
     """
-
-
-class ReadOrdersResponseJsonConverter:
-    """Api orders read response json converter"""
-
-    def can_convert(self, object_type: typing.Type) -> bool:
-        """Determines if can convert the given open type"""
-        ...
-
-    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
-        """Deserialize the given api order response"""
-        ...
-
-    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
-        """Serialize the given api order response"""
-        ...
-
-
-class CoinbaseOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Coinbase brokerage"""
-
-    @property
-    def post_only(self) -> bool:
-        """
-        This flag will ensure the order executes only as a maker (no fee) order.
-        If part of the order results in taking liquidity rather than providing,
-        it will be rejected and no part of the order will execute.
-        Note: this flag is only applied to Limit orders.
-        """
-        ...
-
-    @post_only.setter
-    def post_only(self, value: bool) -> None:
-        ...
-
-    @property
-    def self_trade_prevention_id(self) -> bool:
-        """
-        Gets or sets a value indicating whether self-trade prevention is enabled for this order.
-        Self-trade prevention helps prevent an order from crossing against the same user,
-        reducing the risk of unintentional trades within the same account.
-        """
-        ...
-
-    @self_trade_prevention_id.setter
-    def self_trade_prevention_id(self, value: bool) -> None:
-        ...
-
-
-class OrderError(IntEnum):
-    """Specifies the possible error states during presubmission checks"""
-
-    CAN_NOT_UPDATE_FILLED_ORDER = -8
-    """Order has already been filled and cannot be modified (-8)"""
-
-    GENERAL_ERROR = -7
-    """General error in order (-7)"""
-
-    TIMESTAMP_ERROR = -6
-    """Order timestamp error. Order appears to be executing in the future (-6)"""
-
-    MAX_ORDERS_EXCEEDED = -5
-    """Exceeded maximum allowed orders for one analysis period (-5)"""
-
-    INSUFFICIENT_CAPITAL = -4
-    """Insufficient capital to execute order (-4)"""
-
-    MARKET_CLOSED = -3
-    """Attempting market order outside of market hours (-3)"""
-
-    NO_DATA = -2
-    """There is no data yet for this security - please wait for data (market order price not available yet) (-2)"""
-
-    ZERO_QUANTITY = -1
-    """Order quantity must not be zero (-1)"""
-
-    NONE = 0
-    """The order is OK (0)"""
-
-
-class TrailingStopOrder(QuantConnect.Orders.StopMarketOrder):
-    """Trailing Stop Order Type Definition"""
-
-    @property
-    def trailing_amount(self) -> float:
-        """Trailing amount for this trailing stop order"""
-        ...
-
-    @property
-    def trailing_as_percentage(self) -> bool:
-        """Determines whether the trailing_amount is a percentage or an absolute currency value"""
-        ...
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """StopLimit Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, trailing_amount: float, trailing_as_percentage: bool, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New Trailing Stop Market Order constructor
-        
-        :param symbol: Symbol asset being traded
-        :param quantity: Quantity of the asset to be traded
-        :param stop_price: Initial stop price at which the order should be triggered
-        :param trailing_amount: The trailing amount to be used to update the stop price
-        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
-        :param time: Time the order was placed
-        :param tag: User defined data tag for this order
-        :param properties: The properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trailing_amount: float, trailing_as_percentage: bool, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New Trailing Stop Market Order constructor.
-        It creates a new Trailing Stop Market Order with an initial stop price calculated by subtracting (for a sell) or adding (for a buy) the
-        trailing amount to the current market price.
-        
-        :param symbol: Symbol asset being traded
-        :param quantity: Quantity of the asset to be traded
-        :param trailing_amount: The trailing amount to be used to update the stop price
-        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
-        :param time: Time the order was placed
-        :param tag: User defined data tag for this order
-        :param properties: The properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Default constructor for JSON Deserialization:"""
-        ...
-
-    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
-        """
-        Modifies the state of this order to match the update request
-        
-        :param request: The request to update this order object
-        """
-        ...
-
-    @staticmethod
-    def calculate_stop_price(current_market_price: float, trailing_amount: float, trailing_as_percentage: bool, direction: QuantConnect.Orders.OrderDirection) -> float:
-        """
-        Calculates the stop price for a trailing stop order given the current market price
-        
-        :param current_market_price: The current market price
-        :param trailing_amount: The trailing amount to be used to update the stop price
-        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
-        :param direction: The order direction
-        :returns: The stop price for the order given the current market price.
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_default_tag(self) -> str:
-        """
-        Gets the default tag for this order
-        
-        :returns: The default tag.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
-        """
-        ...
-
-    @staticmethod
-    def try_update_stop_price(current_market_price: float, current_stop_price: float, trailing_amount: float, trailing_as_percentage: bool, direction: QuantConnect.Orders.OrderDirection, updated_stop_price: typing.Optional[float]) -> typing.Tuple[bool, float]:
-        """
-        Tries to update the stop price for a trailing stop order given the current market price
-        
-        :param current_market_price: The current market price
-        :param current_stop_price: The current trailing stop order stop price
-        :param trailing_amount: The trailing amount to be used to update the stop price
-        :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
-        :param direction: The order direction
-        :param updated_stop_price: The updated stop price
-        :returns: Whether the stop price was updated.
-        This only happens when the distance between the current stop price and the current market price is greater than the trailing amount,
-        which will happen when the market price raises/falls for sell/buy orders respectively.
-        """
-        ...
 
 
 class TradeStationOrderProperties(QuantConnect.Orders.OrderProperties):
@@ -4149,501 +3449,6 @@ class TradeStationOrderProperties(QuantConnect.Orders.OrderProperties):
         ...
 
 
-class KrakenOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Kraken order properties"""
-
-    @property
-    def post_only(self) -> bool:
-        """Post-only order (available when ordertype = limit)"""
-        ...
-
-    @post_only.setter
-    def post_only(self, value: bool) -> None:
-        ...
-
-    @property
-    def fee_in_base(self) -> bool:
-        """If true or by default when selling, fees will be charged in base currency. If false will be ignored. Mutually exclusive with FeeInQuote."""
-        ...
-
-    @fee_in_base.setter
-    def fee_in_base(self, value: bool) -> None:
-        ...
-
-    @property
-    def fee_in_quote(self) -> bool:
-        """If true or by default when buying, fees will be charged in quote currency. If false will be ignored. Mutually exclusive with FeeInBase."""
-        ...
-
-    @fee_in_quote.setter
-    def fee_in_quote(self, value: bool) -> None:
-        ...
-
-    @property
-    def no_market_price_protection(self) -> bool:
-        """https://support.kraken.com/hc/en-us/articles/201648183-Market-Price-Protection"""
-        ...
-
-    @no_market_price_protection.setter
-    def no_market_price_protection(self, value: bool) -> None:
-        ...
-
-    @property
-    def conditional_order(self) -> QuantConnect.Orders.Order:
-        """Conditional close orders are triggered by execution of the primary order in the same quantity and opposite direction. Ordertypes can be the same with primary order."""
-        ...
-
-    @conditional_order.setter
-    def conditional_order(self, value: QuantConnect.Orders.Order) -> None:
-        ...
-
-
-class OrderJsonConverter:
-    """Provides an implementation of JsonConverter that can deserialize Orders"""
-
-    @property
-    def can_write(self) -> bool:
-        """Gets a value indicating whether this Newtonsoft.Json.JsonConverter can write JSON."""
-        ...
-
-    def can_convert(self, object_type: typing.Type) -> bool:
-        """
-        Determines whether this instance can convert the specified object type.
-        
-        :param object_type: Type of the object.
-        :returns: true if this instance can convert the specified object type; otherwise, false.
-        """
-        ...
-
-    @staticmethod
-    def create_order_from_j_object(j_object: typing.Any) -> QuantConnect.Orders.Order:
-        """
-        Create an order from a simple JObject
-        
-        :param j_object: 
-        :returns: Order Object.
-        """
-        ...
-
-    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
-        """
-        Reads the JSON representation of the object.
-        
-        :param reader: The Newtonsoft.Json.JsonReader to read from.
-        :param object_type: Type of the object.
-        :param existing_value: The existing value of object being read.
-        :param serializer: The calling serializer.
-        :returns: The object value.
-        """
-        ...
-
-    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
-        """
-        Writes the JSON representation of the object.
-        
-        :param writer: The Newtonsoft.Json.JsonWriter to write to.
-        :param value: The value.
-        :param serializer: The calling serializer.
-        """
-        ...
-
-
-class ComboLegLimitOrder(QuantConnect.Orders.ComboOrder):
-    """Combo leg limit order type"""
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """Combo Limit Leg Order Type"""
-        ...
-
-    @property
-    def limit_price(self) -> float:
-        """Limit price for this order."""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, limit_price: float, time: typing.Union[datetime.datetime, datetime.date], group_order_manager: QuantConnect.Orders.GroupOrderManager, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New limit order constructor
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param time: Time the order was placed
-        :param group_order_manager: Manager for the orders in the group
-        :param limit_price: Price the order should be filled at if a limit order
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Added a default constructor for JSON Deserialization:"""
-        ...
-
-    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
-        """
-        Modifies the state of this order to match the update request
-        
-        :param request: The request to update this order object
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-
-class GDAXOrderProperties(QuantConnect.Orders.CoinbaseOrderProperties):
-    """
-    Contains additional properties and settings for an order submitted to GDAX brokerage
-    
-    
-    GDAXOrderProperties is deprecated. Use CoinbaseOrderProperties instead.
-    """
-
-
-class OptionExerciseOrder(QuantConnect.Orders.Order):
-    """Option exercise order type definition"""
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """Option Exercise Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New option exercise order constructor. We model option exercising as an underlying asset long/short order with strike equal to limit price.
-        This means that by exercising a call we get into long asset position, by exercising a put we get into short asset position.
-        
-        :param symbol: Option symbol we're seeking to exercise
-        :param quantity: Quantity of the option we're seeking to exercise. Must be a positive value.
-        :param time: Time the order was placed
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Added a default constructor for JSON Deserialization:"""
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in option contracts quoted in options's currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-
-class AlpacaOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Provides an implementation of the OrderProperties specific to Alpaca order."""
-
-    @property
-    def outside_regular_trading_hours(self) -> bool:
-        """Flag to allow orders to also trigger or fill outside of regular trading hours."""
-        ...
-
-    @outside_regular_trading_hours.setter
-    def outside_regular_trading_hours(self, value: bool) -> None:
-        ...
-
-
-class WebullOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Represents the properties of an order in Webull."""
-
-    @property
-    def outside_regular_trading_hours(self) -> bool:
-        """
-        If set to true, allows the order to trigger or fill outside of regular trading hours
-        (pre-market and after-hours sessions).
-        """
-        ...
-
-    @outside_regular_trading_hours.setter
-    def outside_regular_trading_hours(self, value: bool) -> None:
-        ...
-
-
-class MarketOrder(QuantConnect.Orders.Order):
-    """Market order type definition"""
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """Market Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], price: float, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New market order constructor
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param time: Time the order was placed
-        :param price: Price of the order
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New market order constructor
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param time: Time the order was placed
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Added a default constructor for JSON Deserialization:"""
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-
-class ComboLimitOrder(QuantConnect.Orders.ComboOrder):
-    """Combo limit order type"""
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """Combo Limit Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, limit_price: float, time: typing.Union[datetime.datetime, datetime.date], group_order_manager: QuantConnect.Orders.GroupOrderManager, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        New limit order constructor
-        
-        :param symbol: Symbol asset we're seeking to trade
-        :param quantity: Quantity of the asset we're seeking to trade
-        :param time: Time the order was placed
-        :param group_order_manager: Manager for the orders in the group
-        :param limit_price: Price the order should be filled at if a limit order
-        :param tag: User defined data tag for this order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Added a default constructor for JSON Deserialization:"""
-        ...
-
-    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
-        """
-        Modifies the state of this order to match the update request
-        
-        :param request: The request to update this order object
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-
-class MarketOnOpenOrder(QuantConnect.Orders.Order):
-    """Market on Open order type, submits a market order when the exchange opens"""
-
-    @property
-    def type(self) -> QuantConnect.Orders.OrderType:
-        """MarketOnOpen Order Type"""
-        ...
-
-    @overload
-    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
-        """
-        Initializes a new instance of the MarketOnOpenOrder class.
-        
-        :param symbol: The security's symbol being ordered
-        :param quantity: The number of units to order
-        :param time: The current time
-        :param tag: A user defined tag for the order
-        :param properties: The order properties for this order
-        """
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Initializes a new instance of the MarketOnOpenOrder class."""
-        ...
-
-    def clone(self) -> QuantConnect.Orders.Order:
-        """
-        Creates a deep-copy clone of this order
-        
-        :returns: A copy of this order.
-        """
-        ...
-
-    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
-        """
-        Gets the order value in units of the security's quote currency
-        
-        
-        This Class is protected.
-        
-        :param security: The security matching this order's symbol
-        """
-        ...
-
-
-class TimeInForceJsonConverter:
-    """Provides an implementation of JsonConverter that can deserialize TimeInForce objects"""
-
-    @property
-    def can_write(self) -> bool:
-        """Gets a value indicating whether this Newtonsoft.Json.JsonConverter can write JSON."""
-        ...
-
-    def can_convert(self, object_type: typing.Type) -> bool:
-        """
-        Determines whether this instance can convert the specified object type.
-        
-        :param object_type: Type of the object.
-        :returns: true if this instance can convert the specified object type; otherwise, false.
-        """
-        ...
-
-    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
-        """
-        Reads the JSON representation of the object.
-        
-        :param reader: The Newtonsoft.Json.JsonReader to read from.
-        :param object_type: Type of the object.
-        :param existing_value: The existing value of object being read.
-        :param serializer: The calling serializer.
-        :returns: The object value.
-        """
-        ...
-
-    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
-        """
-        Writes the JSON representation of the object.
-        
-        :param writer: The Newtonsoft.Json.JsonWriter to write to.
-        :param value: The value.
-        :param serializer: The calling serializer.
-        """
-        ...
-
-
-class TerminalLinkOrderProperties(QuantConnect.Orders.QuantBridgeOrderProperties):
-    """
-    The terminal link order properties
-    
-    
-    TerminalLinkOrderProperties is deprecated. Use QuantBridgeOrderProperties instead.
-    """
-
-
-class CharlesSchwabOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Charles Schwab brokerage"""
-
-    @property
-    def extended_regular_trading_hours(self) -> bool:
-        """If set to true, allows orders to also trigger or fill outside of regular trading hours."""
-        ...
-
-    @extended_regular_trading_hours.setter
-    def extended_regular_trading_hours(self, value: bool) -> None:
-        ...
-
-
-class RBIOrderProperties(QuantConnect.Orders.OrderProperties):
-    """RBI order properties"""
-
-
-class BinanceOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Binance brokerage"""
-
-    @property
-    def post_only(self) -> bool:
-        """
-        This flag will ensure the order executes only as a maker (no fee) order.
-        If part of the order results in taking liquidity rather than providing,
-        it will be rejected and no part of the order will execute.
-        Note: this flag is only applied to Limit orders.
-        """
-        ...
-
-    @post_only.setter
-    def post_only(self, value: bool) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
-        """Returns a new instance clone of this object"""
-        ...
-
-
 class FTXOrderProperties(QuantConnect.Orders.OrderProperties):
     """Contains additional properties and settings for an order submitted to FTX brokerage"""
 
@@ -4672,6 +3477,75 @@ class FTXOrderProperties(QuantConnect.Orders.OrderProperties):
 
     def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
         """Returns a new instance clone of this object"""
+        ...
+
+
+class OrderSizing(System.Object):
+    """Provides methods for computing a maximum order size."""
+
+    @staticmethod
+    def adjust_by_lot_size(security: QuantConnect.Securities.Security, quantity: float) -> float:
+        """
+        Adjusts the provided order quantity to respect the securities lot size.
+        If the quantity is missing 1M part of the lot size it will be rounded up
+        since we suppose it's due to floating point error, this is required to avoid diff
+        between Py and C#
+        
+        :param security: The security instance
+        :param quantity: The desired quantity to adjust, can be signed
+        :returns: The signed adjusted quantity.
+        """
+        ...
+
+    @staticmethod
+    def get_order_size_for_maximum_value(security: QuantConnect.Securities.Security, maximum_order_value_in_account_currency: float, desired_order_size: float) -> float:
+        """
+        Adjust the provided order size to respect the maximum total order value
+        
+        :param security: The security object
+        :param maximum_order_value_in_account_currency: The maximum order value in units of the account currency
+        :param desired_order_size: The desired order size to adjust
+        :returns: The signed adjusted order size.
+        """
+        ...
+
+    @staticmethod
+    def get_order_size_for_percent_volume(security: QuantConnect.Securities.Security, maximum_percent_current_volume: float, desired_order_size: float) -> float:
+        """
+        Adjust the provided order size to respect maximum order size based on a percentage of current volume.
+        
+        :param security: The security object
+        :param maximum_percent_current_volume: The maximum percentage of the current bar's volume
+        :param desired_order_size: The desired order size to adjust
+        :returns: The signed adjusted order size.
+        """
+        ...
+
+    @staticmethod
+    @overload
+    def get_unordered_quantity(algorithm: QuantConnect.Interfaces.IAlgorithm, target: QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget, security: QuantConnect.Securities.Security, account_for_fees: bool = False) -> float:
+        """
+        Gets the remaining quantity to be ordered to reach the specified target quantity.
+        
+        :param algorithm: The algorithm instance
+        :param target: The portfolio target
+        :param security: The target security
+        :param account_for_fees: True for taking into account the fee's in the order quantity.
+        False, otherwise.
+        :returns: The signed remaining quantity to be ordered.
+        """
+        ...
+
+    @staticmethod
+    @overload
+    def get_unordered_quantity(algorithm: QuantConnect.Interfaces.IAlgorithm, target: QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget) -> float:
+        """
+        Gets the remaining quantity to be ordered to reach the specified target quantity.
+        
+        :param algorithm: The algorithm instance
+        :param target: The portfolio target
+        :returns: The signed remaining quantity to be ordered.
+        """
         ...
 
 
@@ -4751,8 +3625,992 @@ class LimitOrder(QuantConnect.Orders.Order):
         ...
 
 
-class TDAmeritradeOrderProperties(QuantConnect.Orders.OrderProperties):
-    """TDAmeritrade order properties"""
+class AlpacaOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Provides an implementation of the OrderProperties specific to Alpaca order."""
+
+    @property
+    def outside_regular_trading_hours(self) -> bool:
+        """Flag to allow orders to also trigger or fill outside of regular trading hours."""
+        ...
+
+    @outside_regular_trading_hours.setter
+    def outside_regular_trading_hours(self, value: bool) -> None:
+        ...
+
+
+class dYdXOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Binance brokerage"""
+
+    @property
+    def post_only(self) -> bool:
+        """
+        This flag will ensure the order executes only as a maker (no fee) order.
+        If part of the order results in taking liquidity rather than providing,
+        it will be rejected and no part of the order will execute.
+        Note: this flag is only applied to Limit orders.
+        """
+        ...
+
+    @post_only.setter
+    def post_only(self, value: bool) -> None:
+        ...
+
+    @property
+    def ioc(self) -> bool:
+        """
+        Enforces that an order only be placed
+        on the book as a maker order. Note this means that validators will cancel
+        any newly placed post only orders that would cross with other maker
+        orders.
+        """
+        ...
+
+    @ioc.setter
+    def ioc(self, value: bool) -> None:
+        ...
+
+    @property
+    def gas_limit(self) -> int:
+        """The maximum amount of gas to use for the order."""
+        ...
+
+    @gas_limit.setter
+    def gas_limit(self, value: int) -> None:
+        ...
+
+    @property
+    def reduce_only(self) -> bool:
+        """If you send a reduce-only order, it will only trade if it decreases your position size."""
+        ...
+
+    @reduce_only.setter
+    def reduce_only(self, value: bool) -> None:
+        ...
+
+    @property
+    def good_til_block_offset(self) -> int:
+        """The block height at which the order expires."""
+        ...
+
+    @good_til_block_offset.setter
+    def good_til_block_offset(self, value: int) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
+        """Returns a new instance clone of this object"""
+        ...
+
+
+class ContingentOrderCache(System.Object):
+    """
+    Provides a thread-safe service for caching the orders of a set of contingent orders (OCO, OTO, OUO, brackets) until all of them
+    have arrived, so that a brokerage can submit them together. Orders are placed one by one, see GroupOrderCacheManager
+    """
+
+    def try_get_contingent_cached_orders(self, order: QuantConnect.Orders.Order, orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
+        """
+        Attempts to retrieve all the orders in the set of contingent orders from the cache
+        
+        :param order: Target order, which can be any of the orders of the set
+        :param orders: All the orders in the set sorted by id: parents come before the orders they trigger
+        :returns: True if all the orders of the set were successfully retrieved from the cache, which are removed from it.
+        Otherwise false, the target order is cached for future retrieval.
+        """
+        ...
+
+
+class BitfinexOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Bitfinex brokerage"""
+
+    @property
+    def post_only(self) -> bool:
+        """
+        This flag will ensure the order executes only as a maker (no fee) order.
+        If part of the order results in taking liquidity rather than providing,
+        it will be rejected and no part of the order will execute.
+        Note: this flag is only applied to Limit orders.
+        """
+        ...
+
+    @post_only.setter
+    def post_only(self, value: bool) -> None:
+        ...
+
+    @property
+    def hidden(self) -> bool:
+        """
+        The hidden order option ensures an order does not appear in the order book; thus does not influence other market participants.
+        If you place a hidden order, you will always pay the taker fee. If you place a limit order that hits a hidden order, you will always pay the maker fee.
+        """
+        ...
+
+    @hidden.setter
+    def hidden(self, value: bool) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
+        """Returns a new instance clone of this object"""
+        ...
+
+
+class BrokerageOrderIdChangedEvent(System.Object):
+    """Event used when the brokerage order id has changed"""
+
+    @property
+    def order_id(self) -> int:
+        """The lean order ID."""
+        ...
+
+    @order_id.setter
+    def order_id(self, value: int) -> None:
+        ...
+
+    @property
+    def broker_id(self) -> typing.List[str]:
+        """Brokerage Id for this order"""
+        ...
+
+    @broker_id.setter
+    def broker_id(self, value: typing.List[str]) -> None:
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current BrokerageOrderIdChangedEvent.
+        
+        :returns: A string containing the order ID and associated brokerage IDs.
+        """
+        ...
+
+
+class ClearStreetOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Represents the properties of an order in Clear Street."""
+
+    @property
+    def outside_regular_trading_hours(self) -> bool:
+        """
+        If set to true, allows the order to trigger or fill outside of regular trading hours
+        (the extended session).
+        """
+        ...
+
+    @outside_regular_trading_hours.setter
+    def outside_regular_trading_hours(self, value: bool) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
+        """Returns a new instance clone of this object"""
+        ...
+
+
+class PublicOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Represents the properties of an order in Public.com."""
+
+    @property
+    def outside_regular_trading_hours(self) -> bool:
+        """
+        If set to true, allows the order to trigger or fill outside of regular trading hours
+        (the extended session).
+        """
+        ...
+
+    @outside_regular_trading_hours.setter
+    def outside_regular_trading_hours(self, value: bool) -> None:
+        ...
+
+    @property
+    def use_margin(self) -> typing.Optional[bool]:
+        """
+        Controls the buying power used by the order.
+        true uses margin buying power when the account allows it; false uses cash-only buying power.
+        When left null, the brokerage model fills it in from the account type before the order is sent.
+        """
+        ...
+
+    @use_margin.setter
+    def use_margin(self, value: typing.Optional[bool]) -> None:
+        ...
+
+
+class ReadOrdersResponseJsonConverter:
+    """Api orders read response json converter"""
+
+    def can_convert(self, object_type: typing.Type) -> bool:
+        """Determines if can convert the given open type"""
+        ...
+
+    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
+        """Deserialize the given api order response"""
+        ...
+
+    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
+        """Serialize the given api order response"""
+        ...
+
+
+class FixOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order sent over a FIX connection"""
+
+    @property
+    def additional_properties(self) -> QuantConnect.Util.BaseExtendedDictionary[str, str]:
+        """
+        Custom FIX tags to send with the order. The key is the FIX tag number
+        and the value is the tag value, e.g. AdditionalProperties<"9301"> = "1"
+        """
+        ...
+
+    @additional_properties.setter
+    def additional_properties(self, value: QuantConnect.Util.BaseExtendedDictionary[str, str]) -> None:
+        ...
+
+    @property
+    def handle_instruction(self) -> typing.Optional[str]:
+        """Instruction for order handling on Broker floor"""
+        ...
+
+    @handle_instruction.setter
+    def handle_instruction(self, value: typing.Optional[str]) -> None:
+        ...
+
+    @property
+    def notes(self) -> str:
+        """Free format text string"""
+        ...
+
+    @notes.setter
+    def notes(self, value: str) -> None:
+        ...
+
+    AUTOMATED_EXECUTION_ORDER_PRIVATE: str = ...
+    """Automated execution order, private, no broker intervention"""
+
+    AUTOMATED_EXECUTION_ORDER_PUBLIC: str = ...
+    """Automated execution order, public, broker, intervention OK"""
+
+    MANUAL_ORDER: str = ...
+    """Staged order, broker intervention required"""
+
+    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
+        """Returns a new instance clone of this object"""
+        ...
+
+
+class WebullOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Represents the properties of an order in Webull."""
+
+    @property
+    def outside_regular_trading_hours(self) -> bool:
+        """
+        If set to true, allows the order to trigger or fill outside of regular trading hours
+        (pre-market and after-hours sessions).
+        """
+        ...
+
+    @outside_regular_trading_hours.setter
+    def outside_regular_trading_hours(self, value: bool) -> None:
+        ...
+
+
+class WolverineOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Wolverine order properties"""
+
+    @property
+    def exchange_post_fix(self) -> str:
+        """The exchange post fix to apply if any"""
+        ...
+
+    @exchange_post_fix.setter
+    def exchange_post_fix(self, value: str) -> None:
+        ...
+
+    @property
+    def locate_broker(self) -> str:
+        """Identifies the broker source for borrowed stock"""
+        ...
+
+    @locate_broker.setter
+    def locate_broker(self, value: str) -> None:
+        ...
+
+    @property
+    def position_side(self) -> typing.Optional[QuantConnect.Orders.OrderPosition]:
+        """Can optionally specify the position side in the order direction (buy-to-open, sell-to-close, etc.) instead of the default handling"""
+        ...
+
+    @position_side.setter
+    def position_side(self, value: typing.Optional[QuantConnect.Orders.OrderPosition]) -> None:
+        ...
+
+
+class LimitIfTouchedOrder(QuantConnect.Orders.Order):
+    """
+    In effect, a LimitIfTouchedOrder behaves opposite to the StopLimitOrder;
+    after a trigger price is touched, a limit order is set for some user-defined value above (below)
+    the trigger when selling (buying).
+    https://www.interactivebrokers.ca/en/index.php?f=45318
+    """
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """Order Type"""
+        ...
+
+    @property
+    def trigger_price(self) -> float:
+        """The price which, when touched, will trigger the setting of a limit order at limit_price."""
+        ...
+
+    @property
+    def limit_price(self) -> float:
+        """The price at which to set the limit order following trigger_price being touched."""
+        ...
+
+    @property
+    def trigger_touched(self) -> bool:
+        """Whether or not the trigger_price has been touched."""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, trigger_price: typing.Optional[float], limit_price: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New LimitIfTouchedOrder constructor.
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param limit_price: Maximum price to fill the order
+        :param time: Time the order was placed
+        :param trigger_price: Price which must be touched in order to then set a limit order
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Default constructor for JSON Deserialization:"""
+        ...
+
+    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
+        """
+        Modifies the state of this order to match the update request
+        
+        :param request: The request to update this order object
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_default_tag(self) -> str:
+        """
+        Gets the default tag for this order
+        
+        :returns: The default tag.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in units of the security's quote currency for a single unit.
+        A single unit here is a single share of stock, or a single barrel of oil, or the
+        cost of a single share in an option contract.
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+
+class StopLimitOrder(QuantConnect.Orders.Order):
+    """Stop Market Order Type Definition"""
+
+    @property
+    def stop_price(self) -> float:
+        """Stop price for this stop market order."""
+        ...
+
+    @property
+    def stop_triggered(self) -> bool:
+        """Signal showing the "StopLimitOrder" has been converted into a Limit Order"""
+        ...
+
+    @property
+    def stop_triggered_time(self) -> typing.Optional[datetime.datetime]:
+        """Time in UTC at which the stop was triggered, the end time of the data that triggered it, if any"""
+        ...
+
+    @property
+    def limit_price(self) -> float:
+        """Limit price for the stop limit order"""
+        ...
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """StopLimit Order Type"""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, stop_price: float, limit_price: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New Stop Market Order constructor -
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param limit_price: Maximum price to fill the order
+        :param time: Time the order was placed
+        :param stop_price: Price the order should be filled at if a limit order
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Default constructor for JSON Deserialization:"""
+        ...
+
+    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
+        """
+        Modifies the state of this order to match the update request
+        
+        :param request: The request to update this order object
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_default_tag(self) -> str:
+        """
+        Gets the default tag for this order
+        
+        :returns: The default tag.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in units of the security's quote currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+
+class KrakenOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Kraken order properties"""
+
+    @property
+    def post_only(self) -> bool:
+        """Post-only order (available when ordertype = limit)"""
+        ...
+
+    @post_only.setter
+    def post_only(self, value: bool) -> None:
+        ...
+
+    @property
+    def fee_in_base(self) -> bool:
+        """If true or by default when selling, fees will be charged in base currency. If false will be ignored. Mutually exclusive with FeeInQuote."""
+        ...
+
+    @fee_in_base.setter
+    def fee_in_base(self, value: bool) -> None:
+        ...
+
+    @property
+    def fee_in_quote(self) -> bool:
+        """If true or by default when buying, fees will be charged in quote currency. If false will be ignored. Mutually exclusive with FeeInBase."""
+        ...
+
+    @fee_in_quote.setter
+    def fee_in_quote(self, value: bool) -> None:
+        ...
+
+    @property
+    def no_market_price_protection(self) -> bool:
+        """https://support.kraken.com/hc/en-us/articles/201648183-Market-Price-Protection"""
+        ...
+
+    @no_market_price_protection.setter
+    def no_market_price_protection(self, value: bool) -> None:
+        ...
+
+    @property
+    def conditional_order(self) -> QuantConnect.Orders.Order:
+        """Conditional close orders are triggered by execution of the primary order in the same quantity and opposite direction. Ordertypes can be the same with primary order."""
+        ...
+
+    @conditional_order.setter
+    def conditional_order(self, value: QuantConnect.Orders.Order) -> None:
+        ...
+
+
+class MarketOnCloseOrder(QuantConnect.Orders.Order):
+    """Market on close order type - submits a market order on exchange close"""
+
+    DEFAULT_SUBMISSION_TIME_BUFFER: datetime.timedelta = ...
+    """
+    Gets the default interval before market close that an MOC order may be submitted.
+    For example, US equity exchanges typically require MOC orders to be placed no later
+    than 15 minutes before market close, which yields a nominal time of 3:45PM.
+    This buffer value takes into account the 15 minutes and adds an additional 30 seconds
+    to account for other potential delays, such as LEAN order processing and placement of
+    the order to the exchange.
+    """
+
+    submission_time_buffer: datetime.timedelta = ...
+    """The interval before market close that an MOC order may be submitted."""
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """MarketOnClose Order Type"""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        Initializes a new instance of the MarketOnCloseOrder class.
+        
+        :param symbol: The security's symbol being ordered
+        :param quantity: The number of units to order
+        :param time: The current time
+        :param tag: A user defined tag for the order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Initializes a new instance of the MarketOnCloseOrder class."""
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in units of the security's quote currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+
+class GroupOrderCacheManager(System.Object):
+    """Provides a thread-safe service for caching and managing original orders when they are part of a group."""
+
+    def try_get_group_cached_orders(self, order: QuantConnect.Orders.Order, orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
+        """
+        Attempts to retrieve all the orders in the combo group from the cache.
+        
+        :param order: Target order, which can be any of the legs of the combo
+        :param orders: List of orders in the combo
+        :returns: true if all the orders in the combo group were successfully retrieved from the cache;
+        otherwise, false. If the retrieval fails, the target order is cached for future retrieval.
+        """
+        ...
+
+
+class ComboLimitOrder(QuantConnect.Orders.ComboOrder):
+    """Combo limit order type"""
+
+    @property
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """Combo Limit Order Type"""
+        ...
+
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, limit_price: float, time: typing.Union[datetime.datetime, datetime.date], group_order_manager: QuantConnect.Orders.GroupOrderManager, tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
+        """
+        New limit order constructor
+        
+        :param symbol: Symbol asset we're seeking to trade
+        :param quantity: Quantity of the asset we're seeking to trade
+        :param time: Time the order was placed
+        :param group_order_manager: Manager for the orders in the group
+        :param limit_price: Price the order should be filled at if a limit order
+        :param tag: User defined data tag for this order
+        :param properties: The order properties for this order
+        """
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Added a default constructor for JSON Deserialization:"""
+        ...
+
+    def apply_update_order_request(self, request: QuantConnect.Orders.UpdateOrderRequest) -> None:
+        """
+        Modifies the state of this order to match the update request
+        
+        :param request: The request to update this order object
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Orders.Order:
+        """
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
+        """
+        ...
+
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
+        """
+        Gets the order value in units of the security's quote currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+
+class BloombergFixOrderProperties(QuantConnect.Orders.FixOrderProperties):
+    """Contains additional properties and settings for an order submitted to Fix Bloomberg"""
+
+    @property
+    def locate_broker(self) -> str:
+        """
+        The broker the shares are borrowed from for a short sale.
+        Reads and writes fix tag LocateBroker 5700 in FixOrderProperties.additional_properties.
+        """
+        ...
+
+    @locate_broker.setter
+    def locate_broker(self, value: str) -> None:
+        ...
+
+    @property
+    def locate_reqd(self) -> str:
+        """
+        Whether a locate is required for the short sale, "Y" or "N".
+        Reads and writes fix tag LocateReqd 114 in FixOrderProperties.additional_properties.
+        """
+        ...
+
+    @locate_reqd.setter
+    def locate_reqd(self, value: str) -> None:
+        ...
+
+    @property
+    def automatic_position_sides(self) -> bool:
+        """
+        Whether the plugin works the position side out from the current holdings (buy-to-open, sell-to-close, etc.)
+        instead of sending a plain buy or sell. On by default
+        """
+        ...
+
+    @automatic_position_sides.setter
+    def automatic_position_sides(self, value: bool) -> None:
+        ...
+
+    @property
+    def position_side(self) -> typing.Optional[QuantConnect.Orders.OrderPosition]:
+        """
+        Can optionally specify the position side of the order (buy-to-open, sell-to-close, etc.)
+        instead of the plugin working it out from the current holdings
+        """
+        ...
+
+    @position_side.setter
+    def position_side(self, value: typing.Optional[QuantConnect.Orders.OrderPosition]) -> None:
+        ...
+
+
+class ContingentOrderExtensions(System.Object):
+    """Contingent orders (OCO, OTO, OUO, brackets) extension methods for easiest manipulation"""
+
+    @staticmethod
+    def get_contingency_link(order: QuantConnect.Orders.Order, role: QuantConnect.Orders.ContingencyRole) -> QuantConnect.Orders.ContingencyLink:
+        """Gets the first ContingencyType.ONE_TRIGGERS_OTHER link of the order with the given role, null if none"""
+        ...
+
+    @staticmethod
+    def get_contingent_children(order: QuantConnect.Orders.Order, contingent_orders: typing.List[QuantConnect.Orders.Order]) -> typing.Sequence[QuantConnect.Orders.Order]:
+        """
+        Gets the children the given parent order triggers once filled
+        
+        :param order: The parent order
+        :param contingent_orders: The orders in the set
+        """
+        ...
+
+    @staticmethod
+    def get_contingent_descendants(order: QuantConnect.Orders.Order, contingent_orders: typing.Sequence[QuantConnect.Orders.Order]) -> typing.List[QuantConnect.Orders.Order]:
+        """
+        Gets all the descendants of the given order: its children, their children and so on
+        
+        :param order: The parent order
+        :param contingent_orders: The orders in the set
+        """
+        ...
+
+    @staticmethod
+    def get_contingent_parents(order: QuantConnect.Orders.Order, contingent_orders: typing.List[QuantConnect.Orders.Order]) -> typing.Sequence[QuantConnect.Orders.Order]:
+        """
+        Gets the parent orders of the given child, more than one when the parent is a combo order
+        
+        :param order: The child order
+        :param contingent_orders: The orders in the set
+        """
+        ...
+
+    @staticmethod
+    def get_contingent_siblings(order: QuantConnect.Orders.Order, contingent_orders: typing.List[QuantConnect.Orders.Order]) -> typing.Sequence[QuantConnect.Orders.Order]:
+        """
+        Gets the sibling orders of the given one, the other members of its OCO/OUO contingency.
+        The legs of the same combo order are not siblings
+        
+        :param order: The member order
+        :param contingent_orders: The orders in the set
+        """
+        ...
+
+    @staticmethod
+    def get_existing_contingent_orders(order: QuantConnect.Orders.Order, order_provider: typing.Callable[[int], QuantConnect.Orders.Order]) -> typing.List[QuantConnect.Orders.Order]:
+        """
+        Gets the orders of the set which exist in the given provider, without requiring all of them to be present
+        
+        :param order: Target order, which can be any of the orders in the set
+        :param order_provider: Order provider to use to access the existing orders
+        :returns: The existing orders of the set, including the given one, sorted by id.
+        """
+        ...
+
+    @staticmethod
+    def get_sibling_link(order: QuantConnect.Orders.Order) -> QuantConnect.Orders.ContingencyLink:
+        """
+        Gets the link of the order to its siblings, the other members of its ContingencyType.ONE_CANCELS_OTHER
+        or ContingencyType.ONE_UPDATES_OTHER contingency, null if none
+        """
+        ...
+
+    @staticmethod
+    def get_triggered_time(order: QuantConnect.Orders.Order) -> typing.Optional[datetime.datetime]:
+        """Gets the utc time at which the contingent child order was triggered, null if not a child or not triggered yet"""
+        ...
+
+    @staticmethod
+    def get_working_time(order: QuantConnect.Orders.Order) -> datetime.datetime:
+        """
+        Gets the utc time from which the order is considered to be working in the market:
+        the time it was triggered for contingent child orders, else its creation time
+        """
+        ...
+
+    @staticmethod
+    def is_contingent(order: QuantConnect.Orders.Order) -> bool:
+        """Determines whether the order is part of a set of contingent orders"""
+        ...
+
+    @staticmethod
+    def is_contingent_sibling(order: QuantConnect.Orders.Order, other: QuantConnect.Orders.Order) -> bool:
+        """
+        Determines whether both orders are members of the same ContingencyType.ONE_CANCELS_OTHER
+        or ContingencyType.ONE_UPDATES_OTHER contingency, so at most one of them is expected to completely fill
+        """
+        ...
+
+    @staticmethod
+    def is_same_group_order(order: QuantConnect.Orders.Order, other: QuantConnect.Orders.Order) -> bool:
+        """Determines whether both orders are legs of the same group (combo) order"""
+        ...
+
+    @staticmethod
+    def is_waiting_for_trigger(order: QuantConnect.Orders.Order) -> bool:
+        """
+        Determines whether the order is a contingent child still held waiting for its parent to fill,
+        that is, the order is not working in the market yet
+        """
+        ...
+
+    @staticmethod
+    def try_get_contingent_orders(order: QuantConnect.Orders.Order, order_provider: typing.Callable[[int], QuantConnect.Orders.Order], orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
+        """
+        Gets all the orders in the set of contingent orders the given order belongs to
+        
+        :param order: Target order, which can be any of the orders in the set
+        :param order_provider: Order provider to use to access the existing orders
+        :param orders: List of orders in the set, sorted by id
+        :returns: False if any of the orders in the set is not yet found in the order provider. True otherwise.
+        """
+        ...
+
+
+class FixOrderProperites(QuantConnect.Orders.FixOrderProperties):
+    """
+    FIX (Financial Information Exchange) order properties
+    
+    
+    FixOrderProperites is deprecated. Use FixOrderProperties instead.
+    """
+
+
+class IndiaOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Indian Brokerages"""
+
+    class IndiaProductType(IntEnum):
+        """Define the India Order type that we are targeting (MIS/CNC/NRML)."""
+
+        MIS = 0
+        """Margin Intraday Square Off (0)"""
+
+        CNC = 1
+        """Cash and Carry (1)"""
+
+        NRML = 2
+        """Normal (2)"""
+
+    @property
+    def product_type(self) -> str:
+        """India product type"""
+        ...
+
+    @overload
+    def __init__(self, exchange: QuantConnect.Exchange) -> None:
+        """
+        Initialize a new OrderProperties for IndiaOrderProperties
+        
+        :param exchange: Exchange value, nse/bse etc
+        """
+        ...
+
+    @overload
+    def __init__(self, exchange: QuantConnect.Exchange, product_type: QuantConnect.Orders.IndiaOrderProperties.IndiaProductType) -> None:
+        """
+        Initialize a new OrderProperties for IndiaOrderProperties
+        
+        :param exchange: Exchange value, nse/bse etc
+        :param product_type: ProductType value, MIS/CNC/NRML etc
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
+        """Returns a new instance clone of this object"""
+        ...
+
+
+class TastytradeOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Tastytrade brokerage"""
+
+
+class OrderExtensions(System.Object):
+    """Provides extension methods for the Order class and for the OrderStatus enumeration"""
+
+    @staticmethod
+    def is_closed(status: QuantConnect.Orders.OrderStatus) -> bool:
+        """
+        Determines if the specified status is in a closed state.
+        
+        :param status: The status to check
+        :returns: True if the status is OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
+        """
+        ...
+
+    @staticmethod
+    def is_fill(status: QuantConnect.Orders.OrderStatus) -> bool:
+        """
+        Determines if the specified status is a fill, that is, OrderStatus.FILLED
+        order OrderStatus.PARTIALLY_FILLED
+        
+        :param status: The status to check
+        :returns: True if the status is OrderStatus.FILLED or OrderStatus.PARTIALLY_FILLED, false otherwise.
+        """
+        ...
+
+    @staticmethod
+    def is_limit_order(order_type: QuantConnect.Orders.OrderType) -> bool:
+        """
+        Determines whether or not the specified order is a limit order
+        
+        :param order_type: The order to check
+        :returns: True if the order is a limit order, false otherwise.
+        """
+        ...
+
+    @staticmethod
+    def is_open(status: QuantConnect.Orders.OrderStatus) -> bool:
+        """
+        Determines if the specified status is in an open state.
+        
+        :param status: The status to check
+        :returns: True if the status is not OrderStatus.FILLED, OrderStatus.CANCELED, or OrderStatus.INVALID.
+        """
+        ...
+
+    @staticmethod
+    def is_stop_order(order_type: QuantConnect.Orders.OrderType) -> bool:
+        """
+        Determines whether or not the specified order is a stop order
+        
+        :param order_type: The order to check
+        :returns: True if the order is a stop order, false otherwise.
+        """
+        ...
+
+
+class BinanceOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Contains additional properties and settings for an order submitted to Binance brokerage"""
+
+    @property
+    def post_only(self) -> bool:
+        """
+        This flag will ensure the order executes only as a maker (no fee) order.
+        If part of the order results in taking liquidity rather than providing,
+        it will be rejected and no part of the order will execute.
+        Note: this flag is only applied to Limit orders.
+        """
+        ...
+
+    @post_only.setter
+    def post_only(self, value: bool) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
+        """Returns a new instance clone of this object"""
+        ...
 
 
 class ComboMarketOrder(QuantConnect.Orders.ComboOrder):
@@ -4802,86 +4660,225 @@ class ComboMarketOrder(QuantConnect.Orders.ComboOrder):
         ...
 
 
-class BybitOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Class containing Bybit OrderProperties"""
+class OrderJsonConverter:
+    """Provides an implementation of JsonConverter that can deserialize Orders"""
 
     @property
-    def post_only(self) -> bool:
+    def can_write(self) -> bool:
+        """Gets a value indicating whether this Newtonsoft.Json.JsonConverter can write JSON."""
+        ...
+
+    def can_convert(self, object_type: typing.Type) -> bool:
         """
-        This flag will ensure the order executes only as a maker (no fee) order.
-        If part of the order results in taking liquidity rather than providing,
-        it will be rejected and no part of the order will execute.
-        Note: this flag is only applied to Limit orders.
+        Determines whether this instance can convert the specified object type.
+        
+        :param object_type: Type of the object.
+        :returns: true if this instance can convert the specified object type; otherwise, false.
         """
         ...
 
-    @post_only.setter
-    def post_only(self, value: bool) -> None:
+    @staticmethod
+    def create_order_from_j_object(j_object: typing.Any) -> QuantConnect.Orders.Order:
+        """
+        Create an order from a simple JObject
+        
+        :param j_object: 
+        :returns: Order Object.
+        """
         ...
+
+    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
+        """
+        Reads the JSON representation of the object.
+        
+        :param reader: The Newtonsoft.Json.JsonReader to read from.
+        :param object_type: Type of the object.
+        :param existing_value: The existing value of object being read.
+        :param serializer: The calling serializer.
+        :returns: The object value.
+        """
+        ...
+
+    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
+        """
+        Writes the JSON representation of the object.
+        
+        :param writer: The Newtonsoft.Json.JsonWriter to write to.
+        :param value: The value.
+        :param serializer: The calling serializer.
+        """
+        ...
+
+
+class RBIOrderProperties(QuantConnect.Orders.OrderProperties):
+    """RBI order properties"""
+
+
+class MarketOnOpenOrder(QuantConnect.Orders.Order):
+    """Market on Open order type, submits a market order when the exchange opens"""
 
     @property
-    def reduce_only(self) -> typing.Optional[bool]:
-        """
-        This flag will ensure your position can only reduce in size if the order is triggered.
-        https://www.bybit.com/en-US/help-center/s/article/What-is-a-Reduce-Only-Order
-        """
+    def type(self) -> QuantConnect.Orders.OrderType:
+        """MarketOnOpen Order Type"""
         ...
 
-    @reduce_only.setter
-    def reduce_only(self, value: typing.Optional[bool]) -> None:
-        ...
-
-
-class TastytradeOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Tastytrade brokerage"""
-
-
-class BitfinexOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Contains additional properties and settings for an order submitted to Bitfinex brokerage"""
-
-    @property
-    def post_only(self) -> bool:
+    @overload
+    def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
         """
-        This flag will ensure the order executes only as a maker (no fee) order.
-        If part of the order results in taking liquidity rather than providing,
-        it will be rejected and no part of the order will execute.
-        Note: this flag is only applied to Limit orders.
+        Initializes a new instance of the MarketOnOpenOrder class.
+        
+        :param symbol: The security's symbol being ordered
+        :param quantity: The number of units to order
+        :param time: The current time
+        :param tag: A user defined tag for the order
+        :param properties: The order properties for this order
         """
         ...
 
-    @post_only.setter
-    def post_only(self, value: bool) -> None:
+    @overload
+    def __init__(self) -> None:
+        """Initializes a new instance of the MarketOnOpenOrder class."""
         ...
 
-    @property
-    def hidden(self) -> bool:
+    def clone(self) -> QuantConnect.Orders.Order:
         """
-        The hidden order option ensures an order does not appear in the order book; thus does not influence other market participants.
-        If you place a hidden order, you will always pay the taker fee. If you place a limit order that hits a hidden order, you will always pay the maker fee.
+        Creates a deep-copy clone of this order
+        
+        :returns: A copy of this order.
         """
         ...
 
-    @hidden.setter
-    def hidden(self, value: bool) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Interfaces.IOrderProperties:
-        """Returns a new instance clone of this object"""
-        ...
-
-
-class GroupOrderCacheManager(System.Object):
-    """Provides a thread-safe service for caching and managing original orders when they are part of a group."""
-
-    def try_get_group_cached_orders(self, order: QuantConnect.Orders.Order, orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
+    def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
         """
-        Attempts to retrieve all the orders in the combo group from the cache.
+        Gets the order value in units of the security's quote currency
+        
+        
+        This Class is protected.
+        
+        :param security: The security matching this order's symbol
+        """
+        ...
+
+
+class GroupOrderExtensions(System.Object):
+    """Group (combo) orders extension methods for easiest combo order manipulation"""
+
+    @staticmethod
+    def get_error_message(securities: System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security], has_sufficient_buying_power_result: QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult) -> str:
+        """
+        Returns an error string message saying there is insufficient buying power for the given orders associated with their respective
+        securities
+        """
+        ...
+
+    @staticmethod
+    def get_group_id(tickets: typing.List[QuantConnect.Orders.OrderTicket]) -> typing.Optional[int]:
+        """
+        Gets the id of the group of orders the given combo order leg tickets belong to, null if there are no tickets
+        
+        :param tickets: The combo order leg tickets
+        :returns: The group order manager id of the first ticket.
+        """
+        ...
+
+    @staticmethod
+    def get_group_quantity_by_each_leg_quantity(leg_quantity: typing.List[float], order_direction: QuantConnect.Orders.OrderDirection) -> float:
+        """
+        Calculates the greatest common divisor (GCD) of the provided leg quantities
+        and returns it as a signed quantity based on the OrderDirection.
+        
+        :param leg_quantity: A collection of leg quantities.
+        :param order_direction: Determines the sign of the returned quantity:
+        OrderDirection.BUY returns a positive quantity,
+        OrderDirection.SELL returns a negative quantity.
+        :returns: The greatest common divisor of the leg quantities, signed according to order_direction.
+        """
+        ...
+
+    @staticmethod
+    def get_order_leg_group_quantity(leg_ratio: float, group_order_manager: QuantConnect.Orders.GroupOrderManager) -> float:
+        """
+        Gets the combo order leg group quantity, that is, the total number of shares to be bought/sold from this leg,
+        from its ratio and the group order quantity
+        
+        :param leg_ratio: The leg ratio
+        :param group_order_manager: The group order manager
+        :returns: The total number of shares to be bought/sold from this leg.
+        """
+        ...
+
+    @staticmethod
+    def get_order_leg_ratio(leg_group_quantity: float, group_order_manager: QuantConnect.Orders.GroupOrderManager) -> float:
+        """
+        Gets the combo order leg ratio from its group quantity and the group order quantity
+        
+        :param leg_group_quantity: The total number of shares to be bought/sold from this leg, that is, the result of the let ratio times the group quantity
+        :param group_order_manager: The group order manager
+        :returns: The ratio of this combo order leg.
+        """
+        ...
+
+    @staticmethod
+    def is_filled(tickets: typing.List[QuantConnect.Orders.OrderTicket]) -> bool:
+        """
+        Determines whether every one of the given combo order leg tickets is filled
+        
+        :param tickets: The combo order leg tickets
+        :returns: True if there is at least one ticket and all of them are filled.
+        """
+        ...
+
+    @staticmethod
+    def try_get_group_orders(order: QuantConnect.Orders.Order, order_provider: typing.Callable[[int], QuantConnect.Orders.Order], orders: typing.Optional[typing.List[QuantConnect.Orders.Order]]) -> typing.Tuple[bool, typing.List[QuantConnect.Orders.Order]]:
+        """
+        Gets the grouped orders (legs) of a group order
         
         :param order: Target order, which can be any of the legs of the combo
+        :param order_provider: Order provider to use to access the existing orders
         :param orders: List of orders in the combo
-        :returns: true if all the orders in the combo group were successfully retrieved from the cache;
-        otherwise, false. If the retrieval fails, the target order is cached for future retrieval.
+        :returns: False if any of the orders in the combo is not yet found in the order provider. True otherwise.
         """
         ...
+
+    @staticmethod
+    def try_get_group_orders_securities(orders: typing.List[QuantConnect.Orders.Order], security_provider: QuantConnect.Securities.ISecurityProvider, securities: typing.Optional[System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security]]) -> typing.Tuple[bool, System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security]]:
+        """
+        Gets the securities corresponding to each order in the group
+        
+        :param orders: List of orders to map
+        :param security_provider: The security provider to use
+        :param securities: The resulting map of order to security
+        :returns: True if the mapping is successful, false otherwise.
+        """
+        ...
+
+
+class GDAXOrderProperties(QuantConnect.Orders.CoinbaseOrderProperties):
+    """
+    Contains additional properties and settings for an order submitted to GDAX brokerage
+    
+    
+    GDAXOrderProperties is deprecated. Use CoinbaseOrderProperties instead.
+    """
+
+
+class TradierOrderProperties(QuantConnect.Orders.OrderProperties):
+    """Provides an implementation of the OrderProperties specific to Tradier order."""
+
+    @property
+    def outside_regular_trading_hours(self) -> bool:
+        """
+        If set to true, allows orders to also trigger and fill outside of regular trading hours.
+        If on extended hours, the order will be valid only during the current extended session.
+        """
+        ...
+
+    @outside_regular_trading_hours.setter
+    def outside_regular_trading_hours(self, value: bool) -> None:
+        ...
+
+
+class TradingTechnologiesOrderProperties(QuantConnect.Orders.FixOrderProperties):
+    """Trading Technologies order properties"""
 
 

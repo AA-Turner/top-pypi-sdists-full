@@ -135,9 +135,11 @@ def was_login(fingerprint: str | None, base_url: str | None, account=None) -> bo
     (`record_account`'s ``login_of``) and, with ``account``, as that account's: another
     context's login on the same server, or a previous login of another person, is not the
     login stored now."""
+    from ....settings.hosted import is_same_service
+
     entry = _read_records(_accounts_path()).get(fingerprint or "") or {}
     login_of = entry.get("login_of") if isinstance(entry, dict) else None
-    if not login_of or str(login_of) != str(base_url or "").rstrip("/"):
+    if not login_of or not is_same_service(str(login_of), base_url):
         return False
     return account is None or recorded_account(fingerprint) == tuple(account)
 

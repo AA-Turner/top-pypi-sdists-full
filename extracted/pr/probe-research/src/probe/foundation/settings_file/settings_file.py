@@ -169,7 +169,7 @@ class SettingsFile:
         except FileNotFoundError:
             return SettingsDoc()
         except UnicodeDecodeError as exc:
-            raise SettingsUnreadable(f"settings.json is not text: {exc}") from None  # set aside, as the app does
+            raise SettingsUnreadable(f"settings.json is not text: {exc}") from None  # set aside
         return parse_text(text)
 
     def publish(self, key: SettingKey, value: Any, *, by: SetBy, context: str | None = None,

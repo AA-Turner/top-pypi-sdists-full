@@ -1,10 +1,14 @@
+"""What sessions need from outside: their stores, agent plugins and sources. What only some of them do is a
+Protocol of its own, checked with isinstance: a plugin implements a Protocol whole; one it can do only part of
+is two Protocols. Who implements which is listed in `conformance.py`."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from muxtower.terminal.models import ImageInput
 from muxtower.terminal.ports import PaneRef
@@ -13,6 +17,7 @@ if TYPE_CHECKING:
     from muxtower.runtimes.models import AgentState
     from muxtower.sessions.claude_processes import ClaudeProcess
     from muxtower.sessions.models import Conversation, Session
+    from muxtower.sessions.naming import AgentName
 
 
 class SessionSource(StrEnum):
@@ -95,6 +100,47 @@ class ClaudeProcessPort(Protocol):
         ...
 
 
+@runtime_checkable
+class PaneAgentLookup(Protocol):
+    """More about the agent in a pane, from an agent plugin that knows it (Claude Code's)."""
+
+    def name_origin(self, pane_pid: int, screen: str = "") -> AgentName | None:
+        """Where the name it goes by came from."""
+        ...
+
+    def moved(self, pane_pid: int, screen: str = "") -> bool:
+        """Whether it moved its conversation to a process of its own (Claude Code's background)."""
+        ...
+
+    def former_remote_ids(self, pane_pid: int) -> list[str]:
+        """Remote Control sessions its conversation ran before."""
+        ...
+
+
+@runtime_checkable
+class ConversationLookup(Protocol):
+    """Conversations found by id in the files an agent keeps on this machine, its process gone or not."""
+
+    def stamp(self) -> object:
+        """What changes when what is known of those files may have."""
+        ...
+
+    def transcript_for(self, agent_id: str) -> str | None: ...
+    def agent_for_remote(self, remote_id: str) -> str | None: ...
+    def conversation_of(self, remote_id: str) -> tuple[str, str] | None:
+        """A Remote Control session's conversation id and folder."""
+        ...
+
+    def holder(self, agent_id: str) -> str | None:
+        """How the live process that has this conversation open was started."""
+        ...
+
+    def ended_bridges(self) -> dict[str, str]: ...
+    def carries(self, transcript: str, first: str) -> bool:
+        """Whether a transcript is written for the conversation that starts with message `first`."""
+        ...
+
+
 class HeadlessStarter(Protocol):
     """A source that also starts sessions of one runtime without a terminal."""
 
@@ -125,3 +171,26 @@ class SessionSourcePort(Protocol):
     def detect_folder(self, session_id: str) -> str | None:
         """The folder the session's whole history names, if any (slow: reads all of it)."""
         ...
+
+
+@runtime_checkable
+class PaneInputSource(Protocol):
+    """A source whose sessions run in a terminal pane elsewhere (a node's), and that acts on the agent's input
+    there, after reading its screen again."""
+
+    def accept_suggestion(self, session_id: str, text: str) -> None: ...
+    def send_now(self, session_id: str) -> None: ...
+
+
+@runtime_checkable
+class InlineMediaSource(Protocol):
+    """A source that reads an image inside a tool's result again from its own log."""
+
+    def inline(self, session_id: str, seq: int, index: int) -> str: ...
+
+
+@runtime_checkable
+class RetitlingSource(Protocol):
+    """A source whose sessions can be given a title where they are listed (claude.ai)."""
+
+    def rename(self, session_id: str, title: str) -> None: ...

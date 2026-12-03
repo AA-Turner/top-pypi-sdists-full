@@ -25,12 +25,85 @@ logger = logging.getLogger(__name__)
 #: ``/vehicle/status/*`` itself.  It has to be set before the vehicle spawns.
 ROS2_AUTOWARE_CONTROL_ATTRIBUTE: str = "ros2_autoware_control"
 
+#: The blueprint attribute a vehicle's paint is set by, ``"R,G,B"``.
+COLOR_ATTRIBUTE: str = "color"
+
+#: The blueprints already warned of having no :data:`COLOR_ATTRIBUTE`: said
+#: once per blueprint, not once per vehicle spawned from it.
+_colorless_blueprints: set[str] = set()
+
+
+def _apply_color(
+    vehicle_bp: "carla.ActorBlueprint", vehicle_type: str, color: str
+) -> None:
+    """Paint *vehicle_bp* *color* (``"R,G,B"``), if it has a colour to set.
+
+    The value is set directly, whatever the blueprint's recommended colours
+    are.  A blueprint without :data:`COLOR_ATTRIBUTE` (a walker's, some
+    trucks') spawns in its own colour, said once per blueprint.
+    """
+    if vehicle_bp.has_attribute(COLOR_ATTRIBUTE):
+        vehicle_bp.set_attribute(COLOR_ATTRIBUTE, color)
+        return
+    if vehicle_type not in _colorless_blueprints:
+        _colorless_blueprints.add(vehicle_type)
+        logger.warning(
+            "Blueprint %r has no %r attribute: it spawns in its own colour, not %s",
+            vehicle_type,
+            COLOR_ATTRIBUTE,
+            color,
+        )
+
 
 @dataclass(frozen=True)
 class SpawnTransform:
-    """Spawn at an explicit :class:`carla.Transform`."""
+    """Spawn at an explicit :class:`carla.Transform`.
+
+    Its location and rotation are refused unless finite numbers when the
+    spawn location is built: a NaN or infinite location would be sent to
+    CARLA as it is, and a NaN yaw makes every spawn retry's offset NaN
+    (#2761).
+
+    Raises:
+        ValueError: naming the coordinate.
+    """
 
     value: "carla.Transform"
+
+    def __post_init__(self) -> None:
+        location = self.value.location
+        rotation = self.value.rotation
+        _check_coordinate("location.x", location.x)
+        _check_coordinate("location.y", location.y)
+        _check_coordinate("location.z", location.z)
+        _check_coordinate("rotation.pitch", rotation.pitch)
+        _check_coordinate("rotation.yaw", rotation.yaw)
+        _check_coordinate("rotation.roll", rotation.roll)
+
+
+def _check_coordinate(name: str, value: float) -> None:
+    """Refuse *value*, the :class:`SpawnTransform` coordinate *name*, unless a
+    finite number: not ``None`` or a string, which ``float()`` refuses with a
+    ``TypeError`` or a ``ValueError`` naming no coordinate, nor a NaN or an
+    infinity.
+
+    Raises:
+        ValueError: naming the coordinate.
+    """
+    # One clause per exception type, for the static check (docs/typecheck.md):
+    # Codon 0.19 does not take a tuple.
+    try:
+        number = float(value)
+    except TypeError:
+        raise ValueError(
+            f"SpawnTransform {name} must be a number, got {value!r}"
+        ) from None
+    except ValueError:
+        raise ValueError(
+            f"SpawnTransform {name} must be a number, got {value!r}"
+        ) from None
+    if not math.isfinite(number):
+        raise ValueError(f"SpawnTransform {name} must be finite, got {number}")
 
 
 @dataclass(frozen=True)
@@ -75,6 +148,7 @@ def spawn_vehicle_actor(
     spawn_retry_z_step: float = 0.5,
     ground_projection: Optional["GroundProjectionConfig"] = None,
     ros2_autoware_role_name: Optional[str] = None,
+    color: Optional[str] = None,
 ) -> "carla.Actor":
     """Spawn a vehicle actor in the CARLA world.
 
@@ -84,7 +158,10 @@ def spawn_vehicle_actor(
     When the initial spawn at a :class:`SpawnTransform` fails and
     *spawn_retry_max_count* > 0, the function retries by shifting the spawn
     transform across its own heading in increments of *spawn_retry_t_step*
-    metres (and up and down by *spawn_retry_z_step*).  A map spawn point
+    metres (and up and down by *spawn_retry_z_step*): each attempt tries the
+    level shifts first, then the upward ones, then the downward ones (within
+    the attempt only: its downward shifts still come before the next
+    attempt's upward ones).  A map spawn point
     (:class:`SpawnPointIndex`) is tried once: it is the map's own placement.
 
     Args:
@@ -114,6 +191,10 @@ def spawn_vehicle_actor(
             when it has not (a server older than CARLA 1.0), a warning says so
             and the vehicle spawns as it would without it.  ``None`` (the
             default) does neither.
+        color: The vehicle's paint, ``"R,G,B"`` (0-255), set as the
+            blueprint's :data:`COLOR_ATTRIBUTE` when it has one -- whatever
+            colours it recommends -- and warned of once per blueprint when
+            it has not.  ``None`` (the default) leaves the blueprint's own.
 
     Returns:
         The spawned vehicle actor.
@@ -179,6 +260,8 @@ def spawn_vehicle_actor(
                 role_name,
             )
     vehicle_bp.set_attribute("role_name", role_name)
+    if color is not None:
+        _apply_color(vehicle_bp, vehicle_type, color)
 
     # try_spawn_actor returns None on collision / out-of-bounds instead of
     # raising an opaque std::exception like spawn_actor does.
@@ -225,8 +308,13 @@ def spawn_vehicle_actor(
             base_z,
         )
 
-        # Signs to try per axis: 0 keeps the base value, ±1 shifts.
-        _SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
+        # Signs to try per axis: 0 keeps the base value, ±1 shifts.  Within
+        # an attempt, level first, then up, then down, so when several shifts
+        # of one attempt would clear, the level or upward one wins (#2761).
+        # The order is within an attempt only: attempt n's downward shifts
+        # are still tried before attempt n+1's upward ones.
+        _T_SIGNS = ((-1, "-"), (0, "0"), (+1, "+"))
+        _Z_SIGNS = ((0, "0"), (+1, "+"), (-1, "-"))
 
         for attempt in range(1, spawn_retry_max_count + 1):
             t_delta = spawn_retry_t_step * attempt
@@ -236,8 +324,8 @@ def spawn_vehicle_actor(
             # and each transform is tried once per attempt, in order (#2534).
             tried: list[tuple[float, float]] = [(0.0, 0.0)]
 
-            for (t_sign, t_label), (z_sign, z_label) in itertools.product(
-                _SIGNS, _SIGNS
+            for (z_sign, z_label), (t_sign, t_label) in itertools.product(
+                _Z_SIGNS, _T_SIGNS
             ):
                 t_offset = t_sign * t_delta
                 z_offset = z_sign * z_delta

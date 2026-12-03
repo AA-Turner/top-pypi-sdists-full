@@ -96,14 +96,14 @@ def sync_detailed(
     hours (1-24; `0` switches it off) and it switches itself off on time. `admin_trusted_only` needs at
     least one trusted address, or the owner could not sign in — refused `422`. On a site whose
     `wordpress_controls` is false, a WordPress-only rule set, a stricter `login`, `xmlrpc: blocked` or
-    `admin_trusted_only` is refused `422` too (docs/1170).
+    `admin_trusted_only` is refused `422` too.
 
     Answers `202`: the change is saved and pushed to the server as a background job; `apply_state` is
     `pending` until the server has proven it live, then `applied` (or `failed`, with `apply_error`).
     Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteFirewallUpdate):
 
@@ -140,14 +140,14 @@ def sync(
     hours (1-24; `0` switches it off) and it switches itself off on time. `admin_trusted_only` needs at
     least one trusted address, or the owner could not sign in — refused `422`. On a site whose
     `wordpress_controls` is false, a WordPress-only rule set, a stricter `login`, `xmlrpc: blocked` or
-    `admin_trusted_only` is refused `422` too (docs/1170).
+    `admin_trusted_only` is refused `422` too.
 
     Answers `202`: the change is saved and pushed to the server as a background job; `apply_state` is
     `pending` until the server has proven it live, then `applied` (or `failed`, with `apply_error`).
     Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteFirewallUpdate):
 
@@ -179,14 +179,14 @@ async def asyncio_detailed(
     hours (1-24; `0` switches it off) and it switches itself off on time. `admin_trusted_only` needs at
     least one trusted address, or the owner could not sign in — refused `422`. On a site whose
     `wordpress_controls` is false, a WordPress-only rule set, a stricter `login`, `xmlrpc: blocked` or
-    `admin_trusted_only` is refused `422` too (docs/1170).
+    `admin_trusted_only` is refused `422` too.
 
     Answers `202`: the change is saved and pushed to the server as a background job; `apply_state` is
     `pending` until the server has proven it live, then `applied` (or `failed`, with `apply_error`).
     Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteFirewallUpdate):
 
@@ -221,14 +221,14 @@ async def asyncio(
     hours (1-24; `0` switches it off) and it switches itself off on time. `admin_trusted_only` needs at
     least one trusted address, or the owner could not sign in — refused `422`. On a site whose
     `wordpress_controls` is false, a WordPress-only rule set, a stricter `login`, `xmlrpc: blocked` or
-    `admin_trusted_only` is refused `422` too (docs/1170).
+    `admin_trusted_only` is refused `422` too.
 
     Answers `202`: the change is saved and pushed to the server as a background job; `apply_state` is
     `pending` until the server has proven it live, then `applied` (or `failed`, with `apply_error`).
     Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteFirewallUpdate):
 

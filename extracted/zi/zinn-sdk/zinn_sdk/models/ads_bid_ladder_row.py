@@ -24,7 +24,7 @@ T = TypeVar("T", bound="AdsBidLadderRow")
 
 @_attrs_define
 class AdsBidLadderRow:
-    """One campaign on the bid-strategy ladder (za-183, docs/1006 §39).
+    """One campaign on the bid-strategy ladder.
 
     Attributes:
         campaign_id (str):

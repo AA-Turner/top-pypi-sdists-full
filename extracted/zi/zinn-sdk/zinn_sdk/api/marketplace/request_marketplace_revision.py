@@ -88,9 +88,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePurchase]:
     """Send the delivery back, and say what is wrong.
 
-     docs/82 §3. Not accepting is a **first-class path**, not an error state, and it **pauses the
-    acceptance clock** — so a seller cannot run the timer out by stalling, and a buyer who did engage is
-    never auto-accepted for a delivery they rejected.
+     Not accepting is a **first-class path**, not an error state, and it **pauses the acceptance clock**
+    — so a seller cannot run the timer out by stalling, and a buyer who did engage is never auto-
+    accepted for a delivery they rejected.
 
     The reason is required and becomes part of the order record, visible to the seller: a rejection they
     cannot read is an instruction to change something unnamed, which produces a second rejection.
@@ -131,9 +131,9 @@ def sync(
 ) -> Error | MarketplacePurchase | None:
     """Send the delivery back, and say what is wrong.
 
-     docs/82 §3. Not accepting is a **first-class path**, not an error state, and it **pauses the
-    acceptance clock** — so a seller cannot run the timer out by stalling, and a buyer who did engage is
-    never auto-accepted for a delivery they rejected.
+     Not accepting is a **first-class path**, not an error state, and it **pauses the acceptance clock**
+    — so a seller cannot run the timer out by stalling, and a buyer who did engage is never auto-
+    accepted for a delivery they rejected.
 
     The reason is required and becomes part of the order record, visible to the seller: a rejection they
     cannot read is an instruction to change something unnamed, which produces a second rejection.
@@ -169,9 +169,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePurchase]:
     """Send the delivery back, and say what is wrong.
 
-     docs/82 §3. Not accepting is a **first-class path**, not an error state, and it **pauses the
-    acceptance clock** — so a seller cannot run the timer out by stalling, and a buyer who did engage is
-    never auto-accepted for a delivery they rejected.
+     Not accepting is a **first-class path**, not an error state, and it **pauses the acceptance clock**
+    — so a seller cannot run the timer out by stalling, and a buyer who did engage is never auto-
+    accepted for a delivery they rejected.
 
     The reason is required and becomes part of the order record, visible to the seller: a rejection they
     cannot read is an instruction to change something unnamed, which produces a second rejection.
@@ -210,9 +210,9 @@ async def asyncio(
 ) -> Error | MarketplacePurchase | None:
     """Send the delivery back, and say what is wrong.
 
-     docs/82 §3. Not accepting is a **first-class path**, not an error state, and it **pauses the
-    acceptance clock** — so a seller cannot run the timer out by stalling, and a buyer who did engage is
-    never auto-accepted for a delivery they rejected.
+     Not accepting is a **first-class path**, not an error state, and it **pauses the acceptance clock**
+    — so a seller cannot run the timer out by stalling, and a buyer who did engage is never auto-
+    accepted for a delivery they rejected.
 
     The reason is required and becomes part of the order record, visible to the seller: a rejection they
     cannot read is an instruction to change something unnamed, which produces a second rejection.

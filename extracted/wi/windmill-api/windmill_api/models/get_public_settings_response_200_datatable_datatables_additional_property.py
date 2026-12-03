@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -35,6 +35,8 @@ class GetPublicSettingsResponse200DatatableDatatablesAdditionalProperty:
         governed_by (Union[Unset, GetPublicSettingsResponse200DatatableDatatablesAdditionalPropertyGovernedBy]): On a
             clone, the data table it was copied from, whose roles it takes. Server-owned like `reference`.
         migrations_enabled (Union[Unset, bool]): Whether the SQL migrations feature is opted in for this data table
+        schema_only_tables (Union[Unset, List[str]]): Tables a fork's copy with data copies without their rows, as
+            `[schema.]name` patterns where `*` matches any characters and an unqualified name matches in every schema.
         forked_from (Union[Unset, GetPublicSettingsResponse200DatatableDatatablesAdditionalPropertyForkedFrom]): Fork
             origin info with schema snapshot
     """
@@ -43,6 +45,7 @@ class GetPublicSettingsResponse200DatatableDatatablesAdditionalProperty:
     reference: Union[Unset, "GetPublicSettingsResponse200DatatableDatatablesAdditionalPropertyReference"] = UNSET
     governed_by: Union[Unset, "GetPublicSettingsResponse200DatatableDatatablesAdditionalPropertyGovernedBy"] = UNSET
     migrations_enabled: Union[Unset, bool] = UNSET
+    schema_only_tables: Union[Unset, List[str]] = UNSET
     forked_from: Union[Unset, "GetPublicSettingsResponse200DatatableDatatablesAdditionalPropertyForkedFrom"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -60,6 +63,10 @@ class GetPublicSettingsResponse200DatatableDatatablesAdditionalProperty:
             governed_by = self.governed_by.to_dict()
 
         migrations_enabled = self.migrations_enabled
+        schema_only_tables: Union[Unset, List[str]] = UNSET
+        if not isinstance(self.schema_only_tables, Unset):
+            schema_only_tables = self.schema_only_tables
+
         forked_from: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.forked_from, Unset):
             forked_from = self.forked_from.to_dict()
@@ -75,6 +82,8 @@ class GetPublicSettingsResponse200DatatableDatatablesAdditionalProperty:
             field_dict["governed_by"] = governed_by
         if migrations_enabled is not UNSET:
             field_dict["migrations_enabled"] = migrations_enabled
+        if schema_only_tables is not UNSET:
+            field_dict["schema_only_tables"] = schema_only_tables
         if forked_from is not UNSET:
             field_dict["forked_from"] = forked_from
 
@@ -121,6 +130,8 @@ class GetPublicSettingsResponse200DatatableDatatablesAdditionalProperty:
 
         migrations_enabled = d.pop("migrations_enabled", UNSET)
 
+        schema_only_tables = cast(List[str], d.pop("schema_only_tables", UNSET))
+
         _forked_from = d.pop("forked_from", UNSET)
         forked_from: Union[Unset, GetPublicSettingsResponse200DatatableDatatablesAdditionalPropertyForkedFrom]
         if isinstance(_forked_from, Unset):
@@ -135,6 +146,7 @@ class GetPublicSettingsResponse200DatatableDatatablesAdditionalProperty:
             reference=reference,
             governed_by=governed_by,
             migrations_enabled=migrations_enabled,
+            schema_only_tables=schema_only_tables,
             forked_from=forked_from,
         )
 

@@ -59,8 +59,8 @@ def sync_detailed(
      The engine's own authorization server for MCP clients (Claude, ChatGPT, Cursor…): dynamic client
     registration (RFC 7591), Client ID Metadata Documents, PKCE S256 only, rotating refresh tokens and
     RFC 7009 revocation. The person signs in through Keycloak on the dashboard consent page and picks
-    the organization and permissions the app gets (docs/27 §3a). `404` while the OAuth kill switch is
-    off. Unauthenticated.
+    the organization and permissions the app gets. `404` while the OAuth kill switch is off.
+    Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,8 +88,8 @@ def sync(
      The engine's own authorization server for MCP clients (Claude, ChatGPT, Cursor…): dynamic client
     registration (RFC 7591), Client ID Metadata Documents, PKCE S256 only, rotating refresh tokens and
     RFC 7009 revocation. The person signs in through Keycloak on the dashboard consent page and picks
-    the organization and permissions the app gets (docs/27 §3a). `404` while the OAuth kill switch is
-    off. Unauthenticated.
+    the organization and permissions the app gets. `404` while the OAuth kill switch is off.
+    Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -113,8 +113,8 @@ async def asyncio_detailed(
      The engine's own authorization server for MCP clients (Claude, ChatGPT, Cursor…): dynamic client
     registration (RFC 7591), Client ID Metadata Documents, PKCE S256 only, rotating refresh tokens and
     RFC 7009 revocation. The person signs in through Keycloak on the dashboard consent page and picks
-    the organization and permissions the app gets (docs/27 §3a). `404` while the OAuth kill switch is
-    off. Unauthenticated.
+    the organization and permissions the app gets. `404` while the OAuth kill switch is off.
+    Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,8 +140,8 @@ async def asyncio(
      The engine's own authorization server for MCP clients (Claude, ChatGPT, Cursor…): dynamic client
     registration (RFC 7591), Client ID Metadata Documents, PKCE S256 only, rotating refresh tokens and
     RFC 7009 revocation. The person signs in through Keycloak on the dashboard consent page and picks
-    the organization and permissions the app gets (docs/27 §3a). `404` while the OAuth kill switch is
-    off. Unauthenticated.
+    the organization and permissions the app gets. `404` while the OAuth kill switch is off.
+    Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -90,7 +90,7 @@ def sync_detailed(
     mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -127,7 +127,7 @@ def sync(
     mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -159,7 +159,7 @@ async def asyncio_detailed(
     mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -194,7 +194,7 @@ async def asyncio(
     mailbox on every product line is the customer's to remove (owner ruling 2026-08-16).
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

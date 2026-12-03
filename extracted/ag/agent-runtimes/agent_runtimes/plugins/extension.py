@@ -52,10 +52,11 @@ def plugin() -> tuple[PluginManifest, SessionsPlugin]:
             name=BUILTIN_PLUGIN,
             version="1.0.0",
             description=(
-                "The session's points — harness, session.store, session.format, "
-                "session.carry, session.hook, runtime.target, identity.provider — "
+                "The session's points — harness, session.carry, session.hook, "
+                "runtime.target, identity.provider — "
                 "and what agent-runtimes contributes to each."
             ),
+            emoji="💬",
             tags=["agent-runtimes", "sessions"],
             contribution_points=[point.id for point in POINTS],
         ),
@@ -79,6 +80,7 @@ def extension() -> ReactorExtension:
                 "where it runs and the tokens it acts with."
             ),
             octicon="versions",
+            emoji="🤖",
         ),
         plugins=[plugin(), *harness_plugins(), organization_plugin()],
     )

@@ -64,6 +64,9 @@ class Finding(BaseModel):
     next_step: str = ""
     commands: List[str] = Field(default_factory=list)
     graph_verified: Optional[bool] = None
+    # False: the cause does not explain the error the mission started from (aiops _explains_error); like a
+    # contradicted finding it is the agent's answer, never reused, re-checked as known or made a lesson
+    explains_error: Optional[bool] = None
     workload: Optional[str] = None             # what the investigation was about (aiops: the workload and namespace)
     namespace: Optional[str] = None
     # how the run reached it: full (investigated), verify (re-checked an earlier finding), reuse (took an earlier
@@ -74,7 +77,8 @@ class Finding(BaseModel):
 
     @property
     def found(self) -> bool:
-        return self.status.upper() in FOUND_STATUSES and bool(self.cause) and self.graph_verified is not False
+        return (self.status.upper() in FOUND_STATUSES and bool(self.cause) and self.graph_verified is not False
+                and self.explains_error is not False)
 
     @classmethod
     def from_investigation(cls, data: Optional[Dict[str, Any]], session_id: str,
@@ -100,7 +104,7 @@ class Finding(BaseModel):
                    confidence=max(0.0, min(confidence, 1.0)), evidence=evidence,
                    next_step=_line(data.get("recommended_next_step"), 400),
                    commands=[_line(c, 300) for c in data.get("commands_run") or []][:30],
-                   graph_verified=data.get("graph_verified"),
+                   graph_verified=data.get("graph_verified"), explains_error=data.get("explains_error"),
                    workload=data.get("workload") or None, namespace=data.get("namespace") or None,
                    mode=data.get("investigation_mode") or None,
                    based_on=data.get("reused_from") or data.get("verified_from") or None, checks=checks)
@@ -145,6 +149,8 @@ class Attempt(BaseModel):
 
 class Lesson(BaseModel):
     bullet_id: str
+    lineage_key: Optional[str] = None       # the mission line that learned it (for a related lesson: another one)
+    entity: Optional[str] = None            # 'namespace/workload' it is about (lessons.entity_key)
     status: Literal["active", "candidate"] = "active"
     content: str
     location: Optional[str] = None
@@ -162,7 +168,9 @@ class Lesson(BaseModel):
         status = str(row.get("status") or "active").lower()
         if status not in ("active", "candidate"):
             return None                       # rejected and refuted lessons never reach a run
+        from guardianhub.agents.lessons import entity_key
         return cls(bullet_id=row["bullet_id"], status=status, content=_line(row["content"], 600),
+                   lineage_key=row.get("lineage_key"), entity=row.get("entity") or entity_key(row.get("anchor")),
                    location=row.get("fault_location") or row.get("location"), component=row.get("component"),
                    anchor=row.get("anchor"), corroborations=int(row.get("corroborations") or 0),
                    helpful=int(row.get("helpful") or 0), harmful=int(row.get("harmful") or 0),
@@ -175,6 +183,12 @@ class FaultMemory(BaseModel):
     template_id: Optional[str] = None
     attempts: List[Attempt] = Field(default_factory=list)      # newest first
     lessons: List[Lesson] = Field(default_factory=list)
+    # lessons other mission lines (any agent) learned about the entities this one is about: its target and what its
+    # own findings were anchored on (EpisodicManager.get_lessons_about)
+    related: List[Lesson] = Field(default_factory=list)
+    # how each related entity stands to this run's target in the dependency graph ('a dependency seen failing now',
+    # 'a caller failing on it'), when the graph put it there
+    relations: Dict[str, str] = Field(default_factory=dict)
     total_attempts: int = 0                                     # before select() trimmed them
 
     @property
@@ -188,7 +202,31 @@ class FaultMemory(BaseModel):
 
     @property
     def empty(self) -> bool:
-        return not self.attempts and not self.lessons
+        return not self.attempts and not self.lessons and not self.related
+
+    def entities(self, target: Optional[str] = None, neighbours: Optional[Iterable[str]] = None) -> List[str]:
+        """What this fault line is about, for related lessons: the target ('namespace/workload'), the entities its
+        findings and lessons were anchored on (A63D5CE9: temporal-matching, and postgres-db its cause), then the
+        target's neighbours in the dependency graph (graph nodes, any naming)."""
+        from guardianhub.agents.lessons import entity_key
+        seen: List[str] = []
+        for e in [entity_key(target)] + [entity_key(a.finding.anchor) for a in self.attempts if a.finding] + \
+                 [l.entity for l in self.lessons] + [entity_key(n) for n in neighbours or []]:
+            if e and e not in seen:
+                seen.append(e)
+        return seen
+
+    def with_related(self, rows: Iterable[Dict[str, Any]], limit: int = 4,
+                     relations: Optional[Dict[str, str]] = None) -> "FaultMemory":
+        """This memory plus related lessons (graph rows from get_lessons_about), minus any it already has.
+        relations: {graph node or entity: how it stands to the target}, shown next to each lesson about it."""
+        from guardianhub.agents.lessons import entity_key
+        own = {l.bullet_id for l in self.lessons}
+        related = [l for l in (Lesson.from_bullet(r) for r in rows or []) if l and l.bullet_id not in own]
+        rel = {entity_key(k) or k: v for k, v in (relations or {}).items() if v}
+        return self.model_copy(update={"related": related[:limit],
+                                       "relations": {l.entity: rel[l.entity] for l in related[:limit]
+                                                     if l.entity in rel}})
 
     def investigation_mode(self, now: Optional[datetime.datetime] = None, reuse_hours: float = 6.0,
                            verify_hours: float = 72.0, min_confidence: float = 0.8, workload: Optional[str] = None,
@@ -235,6 +273,7 @@ class FaultMemory(BaseModel):
         if candidates:
             chosen += [l for l in self.lessons if l.status == "candidate" and l.anchor not in covered]
         return self.model_copy(update={"attempts": picked, "lessons": chosen[:lessons],
+                                       "related": self.related[:3],
                                        "total_attempts": self.total_attempts or len(self.attempts)})
 
     def commands_tried(self, limit: int = 8) -> List[Evidence]:
@@ -277,6 +316,8 @@ class FaultMemory(BaseModel):
                              + (f" [{f.anchor}]" if f.anchor else ""))
             if f.graph_verified is False:
                 lines.append("  The dependency graph contradicted this blame: treat it as unlikely.")
+            if f.explains_error is False:
+                lines.append("  This cause does not explain the error the mission started from: do not build on it.")
             if f.next_step:
                 lines.append(f"  Suggested next: {f.next_step}")
             sections.append("\n".join(lines))
@@ -284,6 +325,14 @@ class FaultMemory(BaseModel):
         if candidates:
             sections.append("Unconfirmed lessons (found once; verify before relying on them):\n" + "\n".join(
                 f"- {l.content}" + (f" [{l.anchor}]" if l.anchor else "") for l in candidates))
+        if self.related:
+            sections.append("What other missions learned about the same components (other fault lines or agents; "
+                            "check whether it applies here before relying on it):\n" + "\n".join(
+                f"- {l.content}" + (f" [{l.entity or l.anchor}" + (f": {self.relations[l.entity]}"
+                                                                    if l.entity in self.relations else "") + "]"
+                                    if (l.entity or l.anchor) else "")
+                + f" ({'confirmed' if l.status == 'active' else 'seen once'}"
+                + (f", from {l.lineage_key}" if l.lineage_key else "") + ")" for l in self.related))
         tried = self.commands_tried()
         if tried:
             sections.append("Commands already run, with what they showed:\n" + "\n".join(

@@ -5,9 +5,8 @@ from __future__ import annotations
 #: What a request may carry as its `context` (plan X2): the environment the
 #: action's (or `status.get`'s) child runs with, on top of the service's own
 #: clean one. Where Probe and the agents keep their files, and how the CLI,
-#: uv and what they run reach the network -- the desktop app's IMPORTED_ENV
-#: (prbe-ai/desktop `src-tauri/src/wizard.rs`), the variables a Finder-started
-#: app imports from the login shell. Never a credential by name: no token, no
+#: uv and what they run reach the network -- the variables a Finder-started
+#: process imports from the login shell. Never a credential by name: no token, no
 #: credentials, no PYTHONPATH. `PROBE_BASE_URL` and `base_url` both select only
 #: the endpoint, matching Finder's fixed imported environment. A name outside this set is
 #: refused, never dropped. The service also allows each coding agent's
@@ -67,9 +66,12 @@ CONTEXT_ENV = frozenset(
 #: env table), which outrank the CLI config's stored ones and which a request's
 #: `context` never carries: a caller holding one does the work itself, since a
 #: child of the service would act with another credential (or none).
-#: `hooks/_service_call.py` keeps a copy (tests/test_service_cli_surfaces.py).
+#: `hooks/_service_call.py` keeps a copy (tests/test_service_cli_surfaces.py). PROBE_RUN_TOKEN (a run's token
+#: forwarded over ssh) travels by name like the rest; the child's SDK takes it only as a run token
+#: (`settings.read_env_token`).
 CREDENTIAL_ENV = frozenset(
-    {"PROBE_TOKEN", "PROBE_MCP_TOKEN", "PROBE_SERVICE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_HMAC_SECRET"}
+    {"PROBE_TOKEN", "PROBE_RUN_TOKEN", "PROBE_MCP_TOKEN", "PROBE_SERVICE_TOKEN", "PROBE_INGEST_TOKEN",
+     "PROBE_HMAC_SECRET"}
 )
 #: `base_url` reaches the child as this variable (`probe.sdk.settings.settings.resolve`).
 BASE_URL_ENV = "PROBE_BASE_URL"

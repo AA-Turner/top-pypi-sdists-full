@@ -48,9 +48,8 @@ class MarketplaceOrderWorkspace:
             small lie that turns a dispute into a chargeback.
         waiting_on (MarketplaceOrderWaitingOn): What the order is waiting FOR — the half that makes `turn` actionable.
         is_buyer (bool):
-        listed_gross_minor (int | Unset): L66 (docs/82 §2-fx) — the listed USD price. To a buyer
-            `gross_minor`/`currency` are what they were charged (EUR/GBP when converted); to the seller, the listed USD the
-            payable is on.
+        listed_gross_minor (int | Unset): the listed USD price. To a buyer `gross_minor`/`currency` are what they were
+            charged (EUR/GBP when converted); to the seller, the listed USD the payable is on.
         listed_currency (str | Unset):
         listing_title (str | Unset):
         package_name (str | Unset):
@@ -78,9 +77,9 @@ class MarketplaceOrderWorkspace:
         vendor_net_minor (int | None | Unset): What we owe the seller — a trade payable, not money held on trust.
         requirements_schema (list[MarketplaceOrderWorkspaceRequirementsSchemaItem] | Unset): The questions AS ASKED,
             frozen at purchase. A seller who rewrites their questions tomorrow cannot change what this buyer was asked.
-            Every question carries `text_class` (docs/1067, ADR 0039): `verbatim` answers (anchor texts, URLs, keywords,
-            domains) are shown byte-identical and never translated; `communication` answers may be translated for the reader
-            with the original shown; `structured` answers are values with localised labels.
+            Every question carries `text_class` (ADR 0039): `verbatim` answers (anchor texts, URLs, keywords, domains) are
+            shown byte-identical and never translated; `communication` answers may be translated for the reader with the
+            original shown; `structured` answers are values with localised labels.
         requirements (MarketplaceOrderWorkspaceRequirements | Unset): The buyer's answers, in the same `{key: {v: …}}`
             envelope. `v` is exactly what the buyer typed; text answers also carry `lang`, the BCP-47 language detected from
             the brief (absent when unknown or when reader translation is off).

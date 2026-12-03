@@ -14,21 +14,26 @@ class AddAssetSelectionCriteriaRequest(DaraModel):
         criteria: str = None,
         criteria_operation: str = None,
         dry_run: bool = None,
+        resource_directory_account_id: int = None,
         selection_key: str = None,
         target_operation_list: List[main_models.AddAssetSelectionCriteriaRequestTargetOperationList] = None,
     ):
         # The client token that is used to ensure the idempotence of the request. Different requests must use different tokens. The token can contain only ASCII characters and cannot exceed 64 characters in length.
         self.client_token = client_token
-        # The conditions used to search for assets. This parameter is in JSON format. Note that the parameter is case-sensitive. You can search for assets by conditions such as instance ID, instance name, VPC ID, region, and public IP address. You can call the [DescribeCriteria](~~DescribeCriteria~~) operation to query supported search conditions.
+        # Specifies the conditions for searching assets. This parameter is in JSON format and is case-sensitive.
+        # > You can search for assets by using conditions such as the instance ID, instance name, VPC ID, region, and public IP address of the asset. You can call the [DescribeCriteria](~~DescribeCriteria~~) operation to query the supported search conditions.
         self.criteria = criteria
         # The operation type for the criteria. Valid values:
         # 
         # - **add**: Adds assets.
         # - **del**: Deletes assets.
         self.criteria_operation = criteria_operation
-        # Specifies whether to precheck only this request. A value of true indicates that only the request is checked and the actual operation is not performed. A value of false indicates that the request is normally executed. Default value: false.
+        # Specifies whether to only precheck the request. A value of true indicates that only the request is checked and no actual operation is performed. A value of false indicates that the request is executed. Default value: false.
         self.dry_run = dry_run
-        # The unique identifier for this asset selection.
+        # The ID of the member accounts in the resource folder (Alibaba Cloud account).
+        # > You can invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
+        self.resource_directory_account_id = resource_directory_account_id
+        # The unique identifier for the current asset selection.
         # 
         # This parameter is required.
         self.selection_key = selection_key
@@ -58,6 +63,9 @@ class AddAssetSelectionCriteriaRequest(DaraModel):
         if self.dry_run is not None:
             result['DryRun'] = self.dry_run
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.selection_key is not None:
             result['SelectionKey'] = self.selection_key
 
@@ -81,6 +89,9 @@ class AddAssetSelectionCriteriaRequest(DaraModel):
 
         if m.get('DryRun') is not None:
             self.dry_run = m.get('DryRun')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('SelectionKey') is not None:
             self.selection_key = m.get('SelectionKey')

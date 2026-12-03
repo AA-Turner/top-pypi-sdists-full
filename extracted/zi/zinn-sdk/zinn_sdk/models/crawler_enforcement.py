@@ -13,7 +13,7 @@ T = TypeVar("T", bound="CrawlerEnforcement")
 
 @_attrs_define
 class CrawlerEnforcement:
-    """Whether the stored crawler policy is actually a rule on a web server, and if not why not (#1954, D8300).
+    """Whether the stored crawler policy is actually a rule on a web server, and if not why not.
 
     ⛔ These are two different questions and collapsing them is the defect this schema exists to prevent. `supported` is
     a property of the site's PLATFORM and is answerable without contacting anything; `applied` is a claim only a
@@ -25,7 +25,7 @@ class CrawlerEnforcement:
             supported (bool): Whether this site's platform can carry server-level crawler rules.
             applied (bool): Whether the rules are currently written to the site's web server.
             reason (CrawlerEnforcementReason): Empty when supported and applied; otherwise why the stored policy is not a
-                rule on a server. `pending` (D30500) is what a save answers on a supported platform: the policy is stored and a
+                rule on a server. `pending` is what a save answers on a supported platform: the policy is stored and a
                 background workflow is writing it to the server now; re-read the policy until the reason changes to `""`
                 (enforced) or to the failure the workflow recorded. A save never waits for the server.
     """

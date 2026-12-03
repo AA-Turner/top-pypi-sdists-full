@@ -65,8 +65,8 @@ def sync_detailed(
 ) -> Response[ListIpAllowEntriesResponse200]:
     """Which addresses may open a shell on your sites.
 
-     Your organisation's SSH/SFTP allow-list (#1493). While it is EMPTY your sites are reachable from
-    anywhere; adding the first entry is what turns the restriction on.
+     Your organisation's SSH/SFTP allow-list. While it is EMPTY your sites are reachable from anywhere;
+    adding the first entry is what turns the restriction on.
 
     `restricted` says which of those two states you are in, in so many words. A client that inferred it
     from an empty array would be guessing at the difference between "open to the whole internet" and
@@ -105,8 +105,8 @@ def sync(
 ) -> ListIpAllowEntriesResponse200 | None:
     """Which addresses may open a shell on your sites.
 
-     Your organisation's SSH/SFTP allow-list (#1493). While it is EMPTY your sites are reachable from
-    anywhere; adding the first entry is what turns the restriction on.
+     Your organisation's SSH/SFTP allow-list. While it is EMPTY your sites are reachable from anywhere;
+    adding the first entry is what turns the restriction on.
 
     `restricted` says which of those two states you are in, in so many words. A client that inferred it
     from an empty array would be guessing at the difference between "open to the whole internet" and
@@ -140,8 +140,8 @@ async def asyncio_detailed(
 ) -> Response[ListIpAllowEntriesResponse200]:
     """Which addresses may open a shell on your sites.
 
-     Your organisation's SSH/SFTP allow-list (#1493). While it is EMPTY your sites are reachable from
-    anywhere; adding the first entry is what turns the restriction on.
+     Your organisation's SSH/SFTP allow-list. While it is EMPTY your sites are reachable from anywhere;
+    adding the first entry is what turns the restriction on.
 
     `restricted` says which of those two states you are in, in so many words. A client that inferred it
     from an empty array would be guessing at the difference between "open to the whole internet" and
@@ -178,8 +178,8 @@ async def asyncio(
 ) -> ListIpAllowEntriesResponse200 | None:
     """Which addresses may open a shell on your sites.
 
-     Your organisation's SSH/SFTP allow-list (#1493). While it is EMPTY your sites are reachable from
-    anywhere; adding the first entry is what turns the restriction on.
+     Your organisation's SSH/SFTP allow-list. While it is EMPTY your sites are reachable from anywhere;
+    adding the first entry is what turns the restriction on.
 
     `restricted` says which of those two states you are in, in so many words. A client that inferred it
     from an empty array would be guessing at the difference between "open to the whole internet" and

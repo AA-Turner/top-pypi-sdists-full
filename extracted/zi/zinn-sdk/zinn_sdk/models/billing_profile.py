@@ -21,20 +21,20 @@ T = TypeVar("T", bound="BillingProfile")
 
 @_attrs_define
 class BillingProfile:
-    """The organization's one "Bill to" block — what renders on its next invoice (docs/34 §2.5). Org-scoped. `vat_status`
-    is read-only (the validate-not-trust flow, §2.3, owns it).
+    """The organization's one "Bill to" block — what renders on its next invoice. Org-scoped. `vat_status` is read-only
+    (the validate-not-trust flow, §2.3, owns it).
 
         Attributes:
             org_id (UUID):
             legal_name (str):  Example: Acme Ltd.
             company_name (str):  Example: Acme.
             billing_address (BillingAddress): A billing address. Everything is optional **except** `country`, which tax
-                determination needs (docs/34 §2.2). `country` is an ISO 3166-1 alpha-2 code, uppercased by the server.
+                determination needs. `country` is an ISO 3166-1 alpha-2 code, uppercased by the server.
             vat_number (str):  Example: GB123456789.
-            vat_status (BillingProfileVatStatus): State of the validate-not-trust check on `vat_number` (docs/34 §2.3).
-                Read-only. A change to `vat_number` is checked at once: `valid` or `invalid` when the registry answered,
-                `pending` when it did not (re-checked daily), `unvalidated` when the number cannot be checked. Only `valid`
-                removes VAT. Example: unvalidated.
+            vat_status (BillingProfileVatStatus): State of the validate-not-trust check on `vat_number`. Read-only. A change
+                to `vat_number` is checked at once: `valid` or `invalid` when the registry answered, `pending` when it did not
+                (re-checked daily), `unvalidated` when the number cannot be checked. Only `valid` removes VAT. Example:
+                unvalidated.
             custom_invoice_fields (list[LabelValue]): Up to five customer-defined `{label, value}` lines, rendered verbatim.
             billing_email (str): Where invoices are delivered; blank means the account email.
             invoice_locale (str): Preferred invoice language; blank means the account language.

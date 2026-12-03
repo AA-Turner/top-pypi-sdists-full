@@ -6,7 +6,7 @@ from functools import lru_cache
 from io import BytesIO
 from math import ceil, floor
 from pathlib import Path
-from typing import Generator, List, NamedTuple, Optional, Type, Union
+from typing import Dict, Generator, List, NamedTuple, Optional, Type, Union
 
 import numpy as np
 
@@ -57,17 +57,14 @@ class FeaturesWriter(metaclass=ABCMeta):
 
     @property
     @abstractmethod
-    def name(self) -> str:
-        ...
+    def name(self) -> str: ...
 
     @property
     @abstractmethod
-    def storage_path(self) -> str:
-        ...
+    def storage_path(self) -> str: ...
 
     @abstractmethod
-    def write(self, key: str, value: np.ndarray) -> str:
-        ...
+    def write(self, key: str, value: np.ndarray) -> str: ...
 
     def store_array(
         self,
@@ -128,8 +125,7 @@ class FeaturesWriter(metaclass=ABCMeta):
     def __enter__(self):
         return self
 
-    def __exit__(self, *args, **kwargs):
-        ...
+    def __exit__(self, *args, **kwargs): ...
 
 
 class FeaturesReader(metaclass=ABCMeta):
@@ -159,8 +155,7 @@ class FeaturesReader(metaclass=ABCMeta):
 
     @property
     @abstractmethod
-    def name(self) -> str:
-        ...
+    def name(self) -> str: ...
 
     @abstractmethod
     def read(
@@ -168,8 +163,7 @@ class FeaturesReader(metaclass=ABCMeta):
         key: str,
         left_offset_frames: int = 0,
         right_offset_frames: Optional[int] = None,
-    ) -> np.ndarray:
-        ...
+    ) -> np.ndarray: ...
 
 
 READER_BACKENDS = {}
@@ -322,7 +316,7 @@ def get_reader(name: str) -> Type[FeaturesReader]:
         reader_type = get_reader("lilcom_files")
         reader = reader_type("/storage/features/")
     """
-    return READER_BACKENDS.get(name)
+    return _get_backend(READER_BACKENDS, name)
 
 
 def get_writer(name: str) -> Type[FeaturesWriter]:
@@ -334,7 +328,17 @@ def get_writer(name: str) -> Type[FeaturesWriter]:
         writer_type = get_writer("lilcom_files")
         writer = writer_type("/storage/features/")
     """
-    return WRITER_BACKENDS.get(name)
+    return _get_backend(WRITER_BACKENDS, name)
+
+
+def _get_backend(backends: Dict[str, type], name: str) -> type:
+    try:
+        return backends[name]
+    except KeyError:
+        raise ValueError(
+            f"Unknown features storage type: {name!r}. "
+            f"Available storage types: {', '.join(sorted(backends))}."
+        ) from None
 
 
 class FileIO:
@@ -952,15 +956,12 @@ class LilcomChunkyReader(FeaturesReader):
         chunk_offsets = np.cumsum(chunk_offsets)
         chunk_offsets = chunk_offsets[left_chunk_idx:right_chunk_idx]
 
-        chunk_data = []
+        decompressed_chunks = []
+        lilcom = get_lilcom_module()
         with open(self.storage_path, "rb") as file:
             for offset, end in pairwise(chunk_offsets):
                 file.seek(offset)
-                chunk_data.append(file.read(end - offset))
-
-        # Read, decode, concat
-        lilcom = get_lilcom_module()
-        decompressed_chunks = [lilcom.decompress(data) for data in chunk_data]
+                decompressed_chunks.append(lilcom.decompress(file.read(end - offset)))
         if decompressed_chunks:
             arr = np.concatenate(decompressed_chunks, axis=0)
         else:
@@ -1397,6 +1398,39 @@ class MemoryNpyReader(FeaturesReader):
         stream = BytesIO(raw_data)
         arr = np.load(stream)
         return arr[left_offset_frames:right_offset_frames]
+
+
+@register_reader
+class SharPtrArrayReader(FeaturesReader):
+    """
+    Reads ``Array``/``Features`` payloads referenced via a Shar lazy pointer
+    (``<tar_path>?o=<offset>&e=<end_offset>``). The ``key`` is the pointer
+    string. The format (numpy NPY vs lilcom) is dispatched from the payload's
+    magic bytes — no per-shard format hint required.
+    """
+
+    name = "shar_ptr_array"
+
+    def __init__(self, *args, **kwargs):
+        # Lazy-instantiated; we delegate decode to the memory readers below.
+        self._npy = MemoryNpyReader()
+
+    def read(
+        self,
+        key: str,
+        left_offset_frames: int = 0,
+        right_offset_frames: Optional[int] = None,
+    ) -> np.ndarray:
+        from lhotse.shar.lazy_pointer import read_payload
+
+        raw = read_payload(key)
+        # Dispatch by magic bytes; reuse existing in-memory readers.
+        delegate = self._npy if raw[:6] == b"\x93NUMPY" else MemoryLilcomReader()
+        return delegate.read(
+            raw,
+            left_offset_frames=left_offset_frames,
+            right_offset_frames=right_offset_frames,
+        )
 
 
 @register_reader

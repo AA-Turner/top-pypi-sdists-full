@@ -90,7 +90,7 @@ def sync_detailed(
     the site: another site's task id is a `404`. Audited as `site.cron.deleted`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
 
@@ -127,7 +127,7 @@ def sync(
     the site: another site's task id is a `404`. Audited as `site.cron.deleted`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
 
@@ -159,7 +159,7 @@ async def asyncio_detailed(
     the site: another site's task id is a `404`. Audited as `site.cron.deleted`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
 
@@ -194,7 +194,7 @@ async def asyncio(
     the site: another site's task id is a `404`. Audited as `site.cron.deleted`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         task_id (str):
 

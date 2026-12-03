@@ -105,21 +105,20 @@ def sync_detailed(
 ) -> Response[AdsServerEventsReceived | Error]:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`.
-    docs/1006.d/features/za-129-server-events.md, za-129. Your server sends each conversion ONCE with
-    your own `event_id`; it is stored once per organisation (a retry or a double send is a duplicate,
-    listed in `duplicate_event_ids`) and then fanned out, in the background, to every connected ad
-    account of the organisation (Google Ads offline / enhanced conversions, Microsoft offline
-    conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction / event
-    id every network receives, so no network counts one conversion twice — send the same id from your
-    browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped; never
-    send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are never
-    sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217 currency. Up
-    to 500 events per request (no limit on requests). Uploads follow each account's tracking settings
-    (an upload action per kind, recovery on) and stop while an account is paused or its kill switch is
-    on, or the subscription is not in good standing — they resume by themselves. `202` when any event
-    was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding `ads.manage` in the
-    organisation authenticates here.
+     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
+    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
+    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
+    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+    offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
+    / event id every network receives, so no network counts one conversion twice — send the same id from
+    your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
+    never send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are
+    never sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217
+    currency. Up to 500 events per request (no limit on requests). Uploads follow each account's
+    tracking settings (an upload action per kind, recovery on) and stop while an account is paused or
+    its kill switch is on, or the subscription is not in good standing — they resume by themselves.
+    `202` when any event was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding
+    `ads.manage` in the organisation authenticates here.
 
     Args:
         org_id (UUID | Unset):
@@ -153,21 +152,20 @@ def sync(
 ) -> AdsServerEventsReceived | Error | None:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`.
-    docs/1006.d/features/za-129-server-events.md, za-129. Your server sends each conversion ONCE with
-    your own `event_id`; it is stored once per organisation (a retry or a double send is a duplicate,
-    listed in `duplicate_event_ids`) and then fanned out, in the background, to every connected ad
-    account of the organisation (Google Ads offline / enhanced conversions, Microsoft offline
-    conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction / event
-    id every network receives, so no network counts one conversion twice — send the same id from your
-    browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped; never
-    send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are never
-    sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217 currency. Up
-    to 500 events per request (no limit on requests). Uploads follow each account's tracking settings
-    (an upload action per kind, recovery on) and stop while an account is paused or its kill switch is
-    on, or the subscription is not in good standing — they resume by themselves. `202` when any event
-    was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding `ads.manage` in the
-    organisation authenticates here.
+     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
+    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
+    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
+    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+    offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
+    / event id every network receives, so no network counts one conversion twice — send the same id from
+    your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
+    never send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are
+    never sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217
+    currency. Up to 500 events per request (no limit on requests). Uploads follow each account's
+    tracking settings (an upload action per kind, recovery on) and stop while an account is paused or
+    its kill switch is on, or the subscription is not in good standing — they resume by themselves.
+    `202` when any event was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding
+    `ads.manage` in the organisation authenticates here.
 
     Args:
         org_id (UUID | Unset):
@@ -196,21 +194,20 @@ async def asyncio_detailed(
 ) -> Response[AdsServerEventsReceived | Error]:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`.
-    docs/1006.d/features/za-129-server-events.md, za-129. Your server sends each conversion ONCE with
-    your own `event_id`; it is stored once per organisation (a retry or a double send is a duplicate,
-    listed in `duplicate_event_ids`) and then fanned out, in the background, to every connected ad
-    account of the organisation (Google Ads offline / enhanced conversions, Microsoft offline
-    conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction / event
-    id every network receives, so no network counts one conversion twice — send the same id from your
-    browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped; never
-    send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are never
-    sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217 currency. Up
-    to 500 events per request (no limit on requests). Uploads follow each account's tracking settings
-    (an upload action per kind, recovery on) and stop while an account is paused or its kill switch is
-    on, or the subscription is not in good standing — they resume by themselves. `202` when any event
-    was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding `ads.manage` in the
-    organisation authenticates here.
+     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
+    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
+    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
+    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+    offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
+    / event id every network receives, so no network counts one conversion twice — send the same id from
+    your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
+    never send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are
+    never sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217
+    currency. Up to 500 events per request (no limit on requests). Uploads follow each account's
+    tracking settings (an upload action per kind, recovery on) and stop while an account is paused or
+    its kill switch is on, or the subscription is not in good standing — they resume by themselves.
+    `202` when any event was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding
+    `ads.manage` in the organisation authenticates here.
 
     Args:
         org_id (UUID | Unset):
@@ -242,21 +239,20 @@ async def asyncio(
 ) -> AdsServerEventsReceived | Error | None:
     """The server events API — send a conversion once; it goes to every connected network.
 
-     Gated on `ads.manage`; audit action `ads.server_events_received`.
-    docs/1006.d/features/za-129-server-events.md, za-129. Your server sends each conversion ONCE with
-    your own `event_id`; it is stored once per organisation (a retry or a double send is a duplicate,
-    listed in `duplicate_event_ids`) and then fanned out, in the background, to every connected ad
-    account of the organisation (Google Ads offline / enhanced conversions, Microsoft offline
-    conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction / event
-    id every network receives, so no network counts one conversion twice — send the same id from your
-    browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped; never
-    send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are never
-    sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217 currency. Up
-    to 500 events per request (no limit on requests). Uploads follow each account's tracking settings
-    (an upload action per kind, recovery on) and stop while an account is paused or its kill switch is
-    on, or the subscription is not in good standing — they resume by themselves. `202` when any event
-    was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding `ads.manage` in the
-    organisation authenticates here.
+     Gated on `ads.manage`; audit action `ads.server_events_received`. za-129. Your server sends each
+    conversion ONCE with your own `event_id`; it is stored once per organisation (a retry or a double
+    send is a duplicate, listed in `duplicate_event_ids`) and then fanned out, in the background, to
+    every connected ad account of the organisation (Google Ads offline / enhanced conversions, Microsoft
+    offline conversions, the Meta Conversions API, the X Conversion API). `event_id` is the transaction
+    / event id every network receives, so no network counts one conversion twice — send the same id from
+    your browser pixel to dedupe the pair. A plain `email` is SHA-256-hashed at the door and dropped;
+    never send other personal data. `consent` is kept as sent: Google receives it, and Meta and X are
+    never sent an event whose consent is `DENIED`. Money is integer minor units plus an ISO 4217
+    currency. Up to 500 events per request (no limit on requests). Uploads follow each account's
+    tracking settings (an upload action per kind, recovery on) and stop while an account is paused or
+    its kill switch is on, or the subscription is not in good standing — they resume by themselves.
+    `202` when any event was new; `200` when all were duplicates. A long-lived API key (`zdk_…`) holding
+    `ads.manage` in the organisation authenticates here.
 
     Args:
         org_id (UUID | Unset):

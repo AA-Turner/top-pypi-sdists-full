@@ -1,4 +1,4 @@
-"""Job runs — one execution of a job, and what became of it."""
+"""Job runs: one execution of a job, and its outcome."""
 
 from __future__ import annotations
 
@@ -39,31 +39,31 @@ if TYPE_CHECKING:
 
 
 class JobRunStatus(StrEnum):
-    """Where a run has got to."""
+    """The state of a job run."""
 
     PENDING = "pending"
     """Accepted, not yet started."""
     STARTING = "starting"
-    """Being placed on a compute backend."""
+    """The runtime places it on a compute backend."""
     RUNNING = "running"
-    """Executing."""
+    """The job run is in progress."""
     CANCELLING = "cancelling"
-    """Cancellation asked for, not yet effective."""
+    """A cancel was requested and is not yet effective."""
     COMPLETED = "completed"
-    """Finished successfully."""
+    """The job run succeeded."""
     FAILED = "failed"
-    """Finished unsuccessfully."""
+    """The job run failed."""
     CANCELLED = "cancelled"
     """Stopped on request, or because it exceeded its maximum run time."""
     SKIPPED = "skipped"
-    """Recorded without running. A start the platform declines is normally reported
-    through :class:`TriggerStatus` and creates no run.
+    """The runtime recorded it but did not run it. The runtime normally reports a
+    declined start through :class:`TriggerStatus` and creates no job run.
     """
     UNKNOWN = "unknown"
-    """A status this SDK version does not know."""
+    """A status that this SDK version does not know."""
 
 
-#: The statuses a run never leaves. Anything else may still change.
+#: The statuses that a job run never leaves. Any other status can still change.
 TERMINAL_STATUSES = frozenset(
     {
         JobRunStatus.COMPLETED,
@@ -80,14 +80,13 @@ FAILED_STATUSES = frozenset({JobRunStatus.FAILED, JobRunStatus.CANCELLED})
 
 @dataclass(frozen=True)
 class PipelineRunSummary:
-    """One dlt pipeline a run executed, as telemetry reported it.
+    """One dlt pipeline that a job run ran, as telemetry reported it.
 
-    A run executes whatever pipelines its job calls, so a job that loads two
-    sources reports two. A run carries one entry per dlt pipeline name it
-    reported; a pipeline that ran more than once shows its latest report.
-    Telemetry fills this in after the pipeline reports, so a run that has just
-    started carries none, and a run whose job never reached a pipeline carries
-    none for good.
+    A job run runs every pipeline that its job calls, so a job that loads two
+    sources reports two. A job run carries one entry per dlt pipeline name that it
+    reported. A pipeline that ran more than once shows its latest report.
+    Telemetry adds an entry after the pipeline reports. A new job run has no
+    entries yet. A job run whose job never reached a pipeline never gets one.
     """
 
     pipeline_name: str
@@ -136,7 +135,7 @@ class PipelineRunSummary:
 
 @dataclass(frozen=True)
 class CancelledRun:
-    """One run a bulk cancel stopped."""
+    """One job run that a bulk cancel stopped."""
 
     job_ref: str
     """Job reference of the cancelled run."""
@@ -153,7 +152,9 @@ class CancelReport:
     """What a bulk cancel did."""
 
     cancelled: tuple[CancelledRun, ...]
-    """The runs asked to stop (now cancelling), or that would be in a dry run."""
+    """The job runs asked to stop, now cancelling. In a dry run, the job runs that the
+    call selects.
+    """
     not_running: tuple[str, ...]
     """Job refs that had nothing to stop, which is not an error."""
 
@@ -179,27 +180,28 @@ class CancelReport:
 
 @dataclass(frozen=True)
 class JobResultTrace:
-    """The whole job result a run delivered, as the job sent it.
+    """The whole job result that a job run delivered, as the job sent it.
 
-    :class:`JobResult` carries the summary fields; this carries the whole result
-    as the job delivered it, which is where an agent's per-turn tool calls live.
+    :class:`JobResult` carries the summary fields. This class carries the whole
+    result as the job delivered it. This is where the tool calls of an agent run
+    are, per turn.
     """
 
     job_run_id: str
-    """The run that declared it."""
+    """The job run that declared it."""
     result: Mapping[str, Any]
-    """The result exactly as delivered — the declared output and, for an agent, its
-    trace: turns and the tools each called, token counts, stop reason. Left opaque:
-    the platform stores and returns it verbatim and declares no shape for it.
+    """The result exactly as delivered: the declared output and, for an agent job,
+    its agent trace (turns, tool calls, token counts, stop reason). The runtime
+    stores it verbatim and declares no shape for it, so the SDK leaves it opaque.
     """
 
 
 @dataclass(frozen=True)
 class JobResult:
-    """The structured result a run declared.
+    """The structured result that a job run declared.
 
-    A run yields at most one, and most do not: a plain pipeline job declares
-    none, where an agent job reports its own outcome here. The agent fields are
+    A job run yields at most one, and most do not. A plain pipeline job declares
+    none, and an agent job reports its own outcome here. The agent fields are
     ``None`` for any other kind of result.
     """
 
@@ -330,22 +332,22 @@ class JobRun(Entity[M]):
 
     @property
     def finished(self) -> bool:
-        """Whether the status can still change.
+        """Whether the status can no longer change.
 
         Returns:
-            True once the run has reached a terminal status.
+            True when the job run is in a terminal status.
         """
         return self.status in TERMINAL_STATUSES
 
     @property
     def failed(self) -> bool:
-        """Whether the run finished without succeeding.
+        """Whether the job run finished without success.
 
-        A SKIPPED run is finished but not failed: nothing was attempted.
+        A SKIPPED job run is finished but not failed: the runtime attempted nothing.
 
         Returns:
-            True once the run has reached a terminal status other than
-            COMPLETED or SKIPPED.
+            True when the job run is in a terminal status other than COMPLETED or
+            SKIPPED.
         """
         return self.status in FAILED_STATUSES
 
@@ -356,21 +358,22 @@ class JobRun(Entity[M]):
     def cancel(self: JobRun[Async]) -> Awaitable[JobRun[Async]]: ...
 
     def cancel(self) -> JobRun[Any] | Awaitable[JobRun[Any]]:
-        """Ask the platform to stop this run.
+        """Ask the runtime to stop this job run.
 
-        The run moves to ``CANCELLING`` first, and to ``CANCELLED`` once it has
-        stopped.
+        The job run moves to ``CANCELLING`` first, and to ``CANCELLED`` when it
+        stops.
 
         Returns:
-            A fresh snapshot, usually ``CANCELLING`` rather than ``CANCELLED``;
-            awaitable in async mode.
+            A fresh snapshot, usually ``CANCELLING`` and not ``CANCELLED``. Async
+            mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
+            BadRequest: The runtime rejected the request, for example because the
+                job run already finished or is cancelling. `message`, `code` and
                 `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotFound: The run no longer exists.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
+            NotFound: The job run no longer exists.
         """
         workspace_id = self._ctx.require_workspace()
         run_id = self.id
@@ -386,20 +389,20 @@ class JobRun(Entity[M]):
     def logs(self: JobRun[Async]) -> AsyncIterable[LogLine]: ...
 
     def logs(self) -> Iterable[LogLine] | AsyncIterable[LogLine]:
-        """Read the run's stored log, oldest line first.
+        """Read the stored log of the job run, oldest line first.
 
         Lines arrive as the body does, so a long log is never held whole. The
-        platform consolidates a run's log after it ends, so this raises until
-        that has happened — :meth:`stream_logs` is what follows a live run.
-        Platform errors are raised when iteration begins, not by this call.
+        runtime stores the complete log after the job run ends. Until then, this
+        call raises. :meth:`stream_logs` follows a live job run. Errors from the
+        runtime raise when the iteration starts, not in this call.
 
         Returns:
-            An iterable of log lines; async-iterable in async mode.
+            An iterable of log lines. Async mode returns an async iterable.
 
         Raises:
-            NotFound: The run has no stored log, either because it does not
-                exist or because it has not been consolidated yet.
-            ScopeMissing: Reached without a workspace in scope.
+            NotFound: The job run has no stored log, because it does not exist or
+                because the runtime did not store the complete log yet.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -426,29 +429,27 @@ class JobRun(Entity[M]):
     def stream_logs(
         self, *, follow: bool = True
     ) -> Iterable[LogLine] | AsyncIterable[LogLine]:
-        """Follow the run's log live, until the run reaches a terminal status.
+        """Follow the log of the job run live, until it reaches a terminal status.
 
-        Read from the compute backend rather than from storage, so it works
-        while a run is going and stops on its own when the run ends. The
-        platform waits up to about a minute for a backend that has not started
-        reporting yet. Platform errors are raised when iteration begins, not by
-        this call.
+        It reads the live log, so it works while the job run is active and stops
+        when the job run ends. The runtime waits up to about a minute for a backend
+        that did not start to report yet. Errors from the runtime raise when the
+        iteration starts, not in this call.
 
         Args:
-            follow: Keep reading until the run ends. False replays what the
-                backend has already reported and stops, which the platform
-                marks only by going quiet — so a slow producer can end it early.
+            follow: Whether to read until the job run ends. False replays the
+                reported lines and stops. The runtime does not mark the end, so a
+                slow producer can end it early.
 
         Returns:
-            An iterable of log lines; async-iterable in async mode.
+            An iterable of log lines. Async mode returns an async iterable.
 
         Raises:
-            ApiError: The platform could not follow this run — it is unknown or
-                its backend never reported, the backend does not support live
-                logs, or the stream failed part-way. It reports these on an
-                otherwise successful response, so this can be raised after some
-                lines have already been yielded.
-            ScopeMissing: Reached without a workspace in scope.
+            ApiError: The runtime did not follow this job run. The job run is
+                unknown, its backend never reported, its backend has no live
+                logs, or the stream failed. The runtime reports this inside a
+                successful response, so the error can come after some lines.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -474,27 +475,26 @@ class JobRun(Entity[M]):
     def wait(
         self, *, timeout: float | None = None
     ) -> JobRun[Any] | Awaitable[JobRun[Any]]:
-        """Poll until the run stops changing, and return what it ended as.
+        """Poll until the job run stops changing, and return its final state.
 
-        Settles on any terminal status, so a failed or cancelled run returns
-        rather than raises — read :attr:`status` to find out which. Checks
-        roughly every second at first and backs off to every ten, so a short run
-        is noticed almost at once and a long one is not polled thousands of
-        times.
+        It stops at any terminal status, so a failed or cancelled job run returns
+        and does not raise. :attr:`status` tells which status it is. It checks
+        about every second at first, then backs off to every ten seconds. A short
+        job run returns almost at once, and a long one costs few requests.
 
         Args:
-            timeout: Give up after this many seconds. ``None``, the default,
-                waits as long as the run takes.
+            timeout: The most seconds to wait. ``None``, the default, waits until
+                the job run ends.
 
         Returns:
-            A snapshot in a terminal status; awaitable in async mode.
+            A snapshot in a terminal status. Async mode returns an awaitable.
 
         Raises:
-            NotFound: The run no longer exists.
-            ScopeMissing: Reached without a workspace in scope.
+            NotFound: The job run no longer exists.
+            ScopeMissing: No workspace in scope.
             ValueError: A negative ``timeout``.
-            WaitTimeout: The run was still going when the deadline passed. It is
-                unaffected — nothing cancels it — so this can be retried.
+            WaitTimeout: The job run was still active at the deadline. Nothing
+                cancels it, so a retry of the wait is safe.
         """
         workspace_id = self._ctx.require_workspace()
         run_id = self.id
@@ -503,7 +503,7 @@ class JobRun(Entity[M]):
             JobRun._from_payload,
             lambda run: run.finished,
             timeout=timeout,
-            subject=f"run {self.number} had not finished",
+            subject=f"job run {self.number} did not finish",
         )
 
     @overload
@@ -513,15 +513,16 @@ class JobRun(Entity[M]):
     def result(self: JobRun[Async]) -> Awaitable[JobResult]: ...
 
     def result(self) -> JobResult | Awaitable[JobResult]:
-        """Read the structured result this run declared.
+        """Read the structured result that this job run declared.
 
         Returns:
-            The result; awaitable in async mode.
+            The result. Async mode returns an awaitable.
 
         Raises:
-            NotFound: The run declared none, which is the normal case for a job
-                that reports no result — not a sign the run is missing.
-            ScopeMissing: Reached without a workspace in scope.
+            NotFound: The job run declared none. This is the normal case for a job
+                that reports no result, and does not mean that the job run is
+                missing.
+            ScopeMissing: No workspace in scope.
         """
         return JobRuns(self._ctx).result(id=self.id)
 
@@ -532,18 +533,19 @@ class JobRun(Entity[M]):
     def trace(self: JobRun[Async]) -> Awaitable[JobResultTrace]: ...
 
     def trace(self) -> JobResultTrace | Awaitable[JobResultTrace]:
-        """Read the whole result this run delivered, trace included.
+        """Read the whole result that this job run delivered, trace included.
 
         Returns:
-            The whole result; awaitable in async mode.
+            The whole result. Async mode returns an awaitable.
 
         Raises:
             ApiError: The result is too large to serve (``code``
-                ``job_result_trace_too_large``); :meth:`result` still reads the
+                ``job_result_trace_too_large``). :meth:`result` still reads the
                 summary fields.
-            NotFound: The run declared no result, which is the normal case for a
-                job that reports none — not a sign the run is missing.
-            ScopeMissing: Reached without a workspace in scope.
+            NotFound: The job run declared no result. This is the normal case for
+                a job that reports none, and does not mean that the job run is
+                missing.
+            ScopeMissing: No workspace in scope.
         """
         return JobRuns(self._ctx).trace(id=self.id)
 
@@ -591,7 +593,7 @@ class JobRun(Entity[M]):
 
 
 class JobRuns(Collection[M]):
-    """The runs of one workspace, or of one job within it."""
+    """The job runs of one workspace, or of one job in it."""
 
     _entity = JobRun
 
@@ -618,22 +620,22 @@ class JobRuns(Collection[M]):
     def get(self: JobRuns[Async], *, id: str) -> Awaitable[JobRun[Async]]: ...
 
     def get(self, *, id: str) -> JobRun[Any] | Awaitable[JobRun[Any]]:
-        """Return one run by id.
+        """Return one job run by ID.
 
-        Job runs are addressed by uuid; to find one by number, filter
-        :meth:`list` with ``number``.
+        Job runs are addressed by UUID. :meth:`list` with ``number`` finds one by
+        its number.
 
         Args:
-            id: The run's uuid.
+            id: The UUID of the job run.
 
         Returns:
-            The run; awaitable in async mode.
+            The job run. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotFound: No such run in this workspace.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotFound: The job run does not exist in this workspace.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         return self._ctx.run(
@@ -648,20 +650,20 @@ class JobRuns(Collection[M]):
     def result(self: JobRuns[Async], *, id: str) -> Awaitable[JobResult]: ...
 
     def result(self, *, id: str) -> JobResult | Awaitable[JobResult]:
-        """Read one run's declared result, without reading the run itself.
+        """Read the declared result of one job run, without reading the job run.
 
         Args:
-            id: The run's uuid.
+            id: The UUID of the job run.
 
         Returns:
-            The result; awaitable in async mode.
+            The result. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotFound: No such run, or it declared no result — the platform
-                answers the same either way.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotFound: The job run does not exist or declared no result. The runtime
+                answers the same for both.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -681,23 +683,23 @@ class JobRuns(Collection[M]):
     def trace(self: JobRuns[Async], *, id: str) -> Awaitable[JobResultTrace]: ...
 
     def trace(self, *, id: str) -> JobResultTrace | Awaitable[JobResultTrace]:
-        """Read one run's whole result, without reading the run itself.
+        """Read the whole result of one job run, without reading the job run.
 
         Args:
-            id: The run's uuid.
+            id: The UUID of the job run.
 
         Returns:
-            The whole result; awaitable in async mode.
+            The whole result. Async mode returns an awaitable.
 
         Raises:
             ApiError: The result is too large to serve (``code``
-                ``job_result_trace_too_large``); :meth:`result` still reads the
+                ``job_result_trace_too_large``). :meth:`result` still reads the
                 summary fields.
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotFound: No such run, or it declared no result — the platform
-                answers the same either way.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotFound: The job run does not exist or declared no result. The runtime
+                answers the same for both.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -725,21 +727,21 @@ class JobRuns(Collection[M]):
     def latest(
         self, *, job_id: str | None = None
     ) -> JobRun[Any] | Awaitable[JobRun[Any]]:
-        """Return the most recent run.
+        """Return the latest job run.
 
         Args:
-            job_id: Narrow to one job's runs. Omit to use the job in scope, or
-                the whole workspace when there is none, which leaves out system
-                jobs such as the dashboard.
+            job_id: Only the job runs of this job. ``None`` uses the job in scope,
+                or else the whole workspace without system jobs such as the
+                workspace dashboard.
 
         Returns:
-            The newest run; awaitable in async mode.
+            The newest job run. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotFound: Nothing has run yet.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotFound: The workspace or the job has no job run yet.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         wanted = self._job(job_id)
@@ -755,20 +757,20 @@ class JobRuns(Collection[M]):
     def count(self: JobRuns[Async], *, job_id: str | None = None) -> Awaitable[int]: ...
 
     def count(self, *, job_id: str | None = None) -> int | Awaitable[int]:
-        """Return how many runs there have been, without fetching them.
+        """Return the number of job runs, without reading them.
 
         Args:
-            job_id: Narrow to one job's runs. Omit to use the job in scope, or
-                the whole workspace when there is none, which leaves out system
-                jobs such as the dashboard.
+            job_id: Only the job runs of this job. ``None`` uses the job in scope,
+                or else the whole workspace without system jobs such as the
+                workspace dashboard.
 
         Returns:
-            The count; awaitable in async mode. Saturates at 10,001.
+            The count, which saturates at 10,001. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            ScopeMissing: No workspace in scope.
         """
         return self._ctx.count(self._listing(job_id))
 
@@ -800,27 +802,27 @@ class JobRuns(Collection[M]):
         limit: int | None = None,
         offset: int = 0,
     ) -> Iterable[JobRun[Any]] | AsyncIterable[JobRun[Any]]:
-        """Yield runs newest first, paging lazily.
+        """Yield job runs newest first, page by page.
 
-        Platform errors are raised when iteration begins, not by this call.
+        Errors from the runtime raise when the iteration starts, not in this call.
 
         Args:
-            job_id: Narrow to one job's runs. Omit to use the job in scope, or
-                the whole workspace when there is none, which leaves out system
-                jobs such as the dashboard.
-            number: Keep only the run with this per-job number. Numbers repeat
-                across jobs, so pair it with a job.
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            job_id: Only the job runs of this job. ``None`` uses the job in scope,
+                or else the whole workspace without system jobs such as the
+                workspace dashboard.
+            number: Only the job run with this number. Numbers repeat across jobs,
+                so this filter needs a job.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of runs; async-iterable in async mode.
+            An iterable of job runs. Async mode returns an async iterable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            ScopeMissing: No workspace in scope.
             ValueError: A negative ``limit`` or ``offset``.
         """
         return self._ctx.page(
@@ -843,22 +845,23 @@ class JobRuns(Collection[M]):
     def cancel_all(
         self, *, job_refs: Sequence[str], dry_run: bool = False
     ) -> CancelReport | Awaitable[CancelReport]:
-        """Stop whatever is running for the named jobs.
+        """Stop the active job runs of the named jobs.
 
-        Addressed by job, not by run: cancels every pending, starting or
-        running run of the named jobs. A ref that names no job, or has nothing
-        running, is reported in ``not_running``.
+        It addresses jobs, not job runs: it cancels every pending, starting or
+        running job run of the named jobs. A ref that names no job, or has no
+        active job run, is in ``not_running``.
 
         Args:
-            job_refs: The jobs whose runs to stop.
-            dry_run: Report what would be cancelled without stopping anything.
+            job_refs: The jobs whose job runs to stop.
+            dry_run: Whether to only report the plan. A dry run stops no job run.
 
         Returns:
-            What was cancelled and what was not running; awaitable in async mode.
+            What the call cancelled and what was not running. Async mode returns
+            an awaitable.
 
         Raises:
             ValueError: No job refs were given.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         if not job_refs:
             raise ValueError("pass at least one job ref to cancel")

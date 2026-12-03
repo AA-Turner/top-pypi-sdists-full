@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote_plus
 
 import pytest
 import requests
@@ -18,11 +20,14 @@ from methodology_framework.populate_acus import (
     AuthoringRead,
     AuthoringSessionUnreadableError,
     AuthoringSessionZeroConsumptionError,
+    DailyConsumption,
     DevinAuthError,
+    Filing,
     JsonFetcher,
     ReviewCost,
     SessionData,
     SessionUnreadableError,
+    billing_day,
     build_outcomes_deriver,
     build_ready_entered_reader,
     build_terminal_status_reader,
@@ -31,6 +36,7 @@ from methodology_framework.populate_acus import (
     derive_outcomes_for_pr,
     derive_pr_number,
     derive_story_outcomes,
+    divide_session_days,
     extract_session_id,
     fetch_acus_from_devin,
     fetch_pr_session_acus,
@@ -43,6 +49,7 @@ from methodology_framework.populate_acus import (
     parse_review_marker,
     publish_metrics_pages,
     read_named_session_acus,
+    read_session_consumption_days,
     ready_entered_reader,
     resolve_devin_session_api_root,
     rewrite_acus,
@@ -3138,16 +3145,29 @@ def test_an_organization_refusal_falls_back_to_enterprise_consumption() -> None:
     assert read == AuthoringRead(10.2, "enterprise consumption read")
 
 
-def test_only_an_organization_403_reaches_the_enterprise_endpoint() -> None:
+_ORGANIZATION_FAILURES: dict[str, dict[str, object]] = {
+    "http-404": {"status_code": 404},
+    "http-500": {"status_code": 500},
+    "connection-error": {"exc": requests.exceptions.ConnectionError("connection refused")},
+    "timeout": {"exc": requests.exceptions.Timeout("read timed out")},
+    "malformed-json": {"text": "{not json"},
+    "no-numeric-total": {"json": {"total_acus": "10.2", "consumption_by_date": []}},
+}
+
+
+@pytest.mark.parametrize("failure", list(_ORGANIZATION_FAILURES))
+def test_organization_consumption_failure_falls_back_to_enterprise(failure: str) -> None:
     with requests_mock.Mocker() as m:
         m.get(f"{_LIST_URL}/devin-bot1", status_code=403)
-        m.get(f"{_ORG_CONSUMPTION_URL}/devin-bot1", status_code=404)
+        m.get(f"{_ORG_CONSUMPTION_URL}/devin-bot1", **_ORGANIZATION_FAILURES[failure])
         m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-bot1", json=_consumption(10.2))
-        with pytest.raises(AuthoringSessionUnreadableError) as failed:
-            read_named_session_acus("bot1", "fake-token", "org-myorg")
-        assert _history(m) == [f"{_LIST_URL}/devin-bot1", f"{_ORG_CONSUMPTION_URL}/devin-bot1"]
-    assert failed.value.status_code == 404
-    assert "HTTP 404 from the organization consumption read" in failed.value.outcome
+        read = read_named_session_acus("bot1", "fake-token", "org-myorg")
+        assert _history(m) == [
+            f"{_LIST_URL}/devin-bot1",
+            f"{_ORG_CONSUMPTION_URL}/devin-bot1",
+            f"{_ENTERPRISE_CONSUMPTION_URL}/devin-bot1",
+        ]
+    assert read == AuthoringRead(10.2, "enterprise consumption read")
 
 
 def test_all_three_refused_reads_name_the_consumption_permissions() -> None:
@@ -3331,6 +3351,12 @@ _ALL_REFUSED_WARNING = (
 _ZERO_WARNING = (
     "has a zero consumption response (total_acus 0 from the organization consumption read)"
 )
+_BOTH_FAILED_WARNING = (
+    "could not be read (HTTP 403 from the individual session read; the organization "
+    "consumption read failed with HTTP 404; the enterprise consumption read failed with "
+    "HTTP 500; grant ViewOrgConsumption to an organization service user or "
+    "ViewAccountConsumption to an enterprise service user)"
+)
 
 
 @pytest.mark.parametrize(
@@ -3338,6 +3364,7 @@ _ZERO_WARNING = (
     [
         ("refused", _ALL_REFUSED_WARNING, "HTTP 403"),
         ("zero", _ZERO_WARNING, "zero consumption response"),
+        ("failed", _BOTH_FAILED_WARNING, "organization HTTP 404, enterprise HTTP 500"),
     ],
 )
 def test_main_nulls_authoring_for_a_named_session_without_a_cost_and_goes_red(
@@ -3351,7 +3378,9 @@ def test_main_nulls_authoring_for_a_named_session_without_a_cost_and_goes_red(
     """Story a's named session has no cost; story b's, read from consumption, is written; exit 1.
 
     ``refused``: all three reads of aaa111 answer 403. ``zero``: its organization
-    consumption read answers ``total_acus`` 0. Either way story b's refused session
+    consumption read answers ``total_acus`` 0, and enterprise is never read. ``failed``:
+    its organization consumption read answers 404 and its enterprise read 500. In every
+    case story b's refused session
     bbb222 is costed from organization consumption and the sweep and pages still run.
     """
     import sys
@@ -3377,6 +3406,13 @@ def test_main_nulls_authoring_for_a_named_session_without_a_cost_and_goes_red(
         f"repos/{slug}/pulls/11/files": [
             {"filename": "docs/stories/stories/b-readable.md", "status": "added"}
         ],
+        # One filing each (METH-224): the single-filing reads and red ending apply.
+        _filing_search_path("aaa111"): _search(
+            _search_item(10, "2026-11-25T16:51:15Z", _banner("aaa111"))
+        ),
+        _filing_search_path("bbb222"): _search(
+            _search_item(11, "2026-11-25T16:51:15Z", _banner("bbb222"))
+        ),
     }
     monkeypatch.chdir(repo)
     monkeypatch.setenv("DEVIN_ENTERPRISE_ACU_TOKEN", "token")
@@ -3417,17 +3453,28 @@ def test_main_nulls_authoring_for_a_named_session_without_a_cost_and_goes_red(
         if outcome == "refused":
             m.get(f"{_ORG_CONSUMPTION_URL}/devin-aaa111", status_code=403)
             m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-aaa111", status_code=403)
+        elif outcome == "failed":
+            m.get(f"{_ORG_CONSUMPTION_URL}/devin-aaa111", status_code=404)
+            m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-aaa111", status_code=500)
         else:
             m.get(f"{_ORG_CONSUMPTION_URL}/devin-aaa111", json=_consumption(0))
+            m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-aaa111", json=_consumption(5.0))
         m.get(f"{_LIST_URL}/devin-bbb222", status_code=403)
         m.get(f"{_ORG_CONSUMPTION_URL}/devin-bbb222", json=_consumption(4.0))
         m.get(_LIST_URL, json={"items": [], "has_next_page": False})
         sweep.return_value = []
         pages.return_value = []
         result = main()
+        enterprise_reads = [
+            url for url in _history(m) if url.startswith(f"{_ENTERPRISE_CONSUMPTION_URL}/")
+        ]
 
     out = capsys.readouterr().out
     assert result == 1
+    if outcome == "zero":
+        assert enterprise_reads == []
+    else:
+        assert enterprise_reads == [f"{_ENTERPRISE_CONSUMPTION_URL}/devin-aaa111"]
     sweep.assert_called_once()
     pages.assert_called_once()
     assert (
@@ -3448,3 +3495,498 @@ def test_main_nulls_authoring_for_a_named_session_without_a_cost_and_goes_red(
     assert (refused["authoring_acus"], refused["authoring_sessions"]) == (None, None)
     assert (readable["authoring_acus"], readable["authoring_sessions"]) == (4.0, 1)
     assert "agent_acus: 7.5" in (stories / "a-refused.md").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# METH-224: a session that files more than once is divided by billing day
+# ---------------------------------------------------------------------------
+
+_SLUG = "invoice-cloud/Flywheel"
+_DIVIDED = "98aaeff74845450ea6abd7a55d08080b"
+_NOV25 = 1795593600  # 2026-11-25 08:00 UTC
+_NOV26 = 1795680000  # 2026-11-26 08:00 UTC
+_DAY = 86400
+
+
+def _filing_search_path(session_id: str) -> str:
+    return "search/issues?q=" + quote_plus(f"repo:{_SLUG} is:pr in:body {session_id}")
+
+
+def _search_item(
+    number: int, created_at: str, body: str, *, merged: bool = True
+) -> dict[str, JsonValue]:
+    return {
+        "number": number,
+        "created_at": created_at,
+        "body": body,
+        "pull_request": {"merged_at": "2026-12-01T00:00:00Z" if merged else None},
+    }
+
+
+def _search(*items: dict[str, JsonValue], total: int | None = None) -> dict[str, JsonValue]:
+    return {
+        "total_count": len(items) if total is None else total,
+        "incomplete_results": False,
+        "items": list(items),
+    }
+
+
+def _days(*entries: tuple[int, float]) -> dict[str, object]:
+    return {
+        "total_acus": sum(acus for _date, acus in entries),
+        "consumption_by_date": [
+            {
+                "date": date,
+                "acus": acus,
+                "acus_by_product": {"devin": acus, "cascade": 0.0, "terminal": 0.0},
+            }
+            for date, acus in entries
+        ],
+    }
+
+
+_TWO_DAYS = _days((_NOV25, 5.5318274998305945), (_NOV26, 6.041830273865043))
+
+
+def _filed_pair(
+    repo: Path, first: tuple[int, str], second: tuple[int, str], session_id: str = _DIVIDED
+) -> dict[str, JsonValue]:
+    """Stories a and b, each the one story file of its own filing PR naming *session_id*."""
+    sha_a = _commit_story(repo, "a-first.md", STORY_WITH_PENDING)
+    sha_b = _commit_story(repo, "b-second.md", _SECOND_PENDING_STORY)
+    routes: dict[str, JsonValue] = {}
+    for sha, (number, created), name in ((sha_a, first, "a-first"), (sha_b, second, "b-second")):
+        routes[f"repos/{_SLUG}/commits/{sha}/pulls"] = [
+            {"number": number, "base": {"repo": {"full_name": _SLUG}}}
+        ]
+        routes[f"repos/{_SLUG}/pulls/{number}"] = {
+            "number": number,
+            "created_at": created,
+            "body": _banner(session_id),
+        }
+        routes[f"repos/{_SLUG}/pulls/{number}/files"] = [
+            {"filename": f"docs/stories/stories/{name}.md", "status": "added"}
+        ]
+    return routes
+
+
+def _run_main(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    routes: dict[str, JsonValue],
+    register: Callable[[requests_mock.Mocker], None],
+) -> tuple[int, list[str]]:
+    """Run ``main()`` over *repo* with GitHub answering from *routes*; (exit, Devin URLs read)."""
+    import sys
+
+    from methodology_framework.populate_acus import main
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("DEVIN_ENTERPRISE_ACU_TOKEN", "token")
+    monkeypatch.setenv("DEVIN_ORG_ID", "org-myorg")
+    monkeypatch.setenv("GITHUB_TOKEN", "gh-token")
+    monkeypatch.setenv("GITHUB_REPOSITORY", _SLUG)
+    for name in (
+        "DEVIN_SESSION_API_ROOT",
+        "DEVIN_API_ROOT",
+        "JIRA_OAUTH_CLIENT_ID",
+        "JIRA_OAUTH_CLIENT_SECRET",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    argv = [
+        "populate_acus",
+        "--story-path-pattern",
+        "docs/stories/**/*.md",
+        "--stories-dir",
+        "docs/stories",
+    ]
+    with (
+        patch.object(sys, "argv", argv),
+        patch(
+            "methodology_framework.populate_acus.build_github_fetcher",
+            return_value=routes.get,
+        ),
+        requests_mock.Mocker() as m,
+        patch("methodology_framework.populate_acus.run_done_move_sweep", return_value=[]),
+        patch("methodology_framework.populate_acus.publish_metrics_pages", return_value=[]),
+    ):
+        for notes_session in ("abc123def456", "fed654cba321"):
+            m.get(
+                f"{_LIST_URL}/devin-{notes_session}",
+                json={"acus_consumed": 7.5, "status": "finished"},
+            )
+        m.get(_LIST_URL, json={"items": [], "has_next_page": False})
+        register(m)
+        result = main()
+        return result, _history(m)
+
+
+def _authoring(repo: Path, name: str) -> tuple[object, object]:
+    sidecar = json.loads(
+        (repo / "docs/stories/stories" / f"{name}.sidecar.json").read_text(encoding="utf-8")
+    )
+    return sidecar["authoring_acus"], sidecar["authoring_sessions"]
+
+
+def _refused_with_days(days: dict[str, object]) -> Callable[[requests_mock.Mocker], None]:
+    def register(m: requests_mock.Mocker) -> None:
+        m.get(f"{_LIST_URL}/devin-{_DIVIDED}", status_code=403)
+        m.get(f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}", json=days)
+        m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-{_DIVIDED}", json=days)
+
+    return register
+
+
+def test_session_filed_twice_is_divided_by_billing_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Filings #778 and #782 name one session; each story is charged its own billing day."""
+    repo = _story_repo(tmp_path)
+    routes = _filed_pair(repo, (778, "2026-11-25T16:51:15Z"), (782, "2026-11-26T22:32:42Z"))
+    routes[_filing_search_path(_DIVIDED)] = _search(
+        _search_item(782, "2026-11-26T22:32:42Z", _banner(_DIVIDED)),
+        _search_item(778, "2026-11-25T16:51:15Z", _banner(_DIVIDED)),
+    )
+
+    result, _reads = _run_main(repo, monkeypatch, routes, _refused_with_days(_TWO_DAYS))
+
+    assert result == 0
+    assert _authoring(repo, "a-first") == (5.53, 1)
+    assert _authoring(repo, "b-second") == (6.04, 1)
+
+
+def _divided_fetcher(repo: Path, extra: dict[str, JsonValue]) -> JsonFetcher:
+    """Filing PR #12 (one story file, naming _DIVIDED) plus *extra* GitHub routes."""
+    routes = _named_filing_fetcher(repo, 1, _banner(_DIVIDED))
+
+    def fetch(path: str) -> JsonValue | None:
+        return extra[path] if path in extra else routes(path)
+
+    return fetch
+
+
+def _story_files(number: int, *statuses: str) -> dict[str, JsonValue]:
+    return {
+        f"repos/{_SLUG}/pulls/{number}/files": [
+            {"filename": f"docs/stories/stories/pr{number}-{n}.md", "status": status}
+            for n, status in enumerate(statuses)
+        ]
+    }
+
+
+def _derive_divided(
+    repo: Path,
+    story: Path,
+    extra: dict[str, JsonValue],
+    days: dict[str, object] | None = None,
+    reads: list[str] | None = None,
+) -> tuple[float | None, int | None]:
+    def session_read(session_id: str) -> AuthoringRead:
+        (reads if reads is not None else []).append(f"read {session_id}")
+        return AuthoringRead(11.57, "organization consumption read")
+
+    def session_days(session_id: str) -> DailyConsumption:
+        (reads if reads is not None else []).append(f"days {session_id}")
+        with requests_mock.Mocker() as m:
+            m.get(f"{_ORG_CONSUMPTION_URL}/devin-{session_id}", json=days or _TWO_DAYS)
+            return read_session_consumption_days(session_id, "fake-token", "org-myorg")
+
+    return derive_authoring_cost(
+        story,
+        Path("docs/stories"),
+        _SLUG,
+        _divided_fetcher(repo, extra),
+        repo_root=repo,
+        session_acus=lambda _url: {},
+        session_read=session_read,
+        session_days=session_days,
+    )
+
+
+def test_non_filing_and_unmerged_prs_leave_a_single_filing(tmp_path: Path) -> None:
+    repo, story = _filed_story_repo(tmp_path)
+    extra: dict[str, JsonValue] = {
+        _filing_search_path(_DIVIDED): _search(
+            _search_item(12, "2026-11-25T16:51:15Z", _banner(_DIVIDED)),
+            # Names the session but added no story file (an implementation PR).
+            _search_item(20, "2026-11-26T10:00:00Z", _banner(_DIVIDED)),
+            # Names the session and added a story file, but was never merged.
+            _search_item(21, "2026-11-26T11:00:00Z", _banner(_DIVIDED), merged=False),
+            # Merged and adds a story, but only mentions the id outside a session link.
+            _search_item(22, "2026-11-26T12:00:00Z", f"id {_DIVIDED} in prose"),
+        ),
+        **_story_files(20, "modified", "added"),
+        **_story_files(21, "added"),
+        **_story_files(22, "added"),
+    }
+    extra[f"repos/{_SLUG}/pulls/20/files"] = [
+        {"filename": "src/x.py", "status": "added"},
+        {"filename": "docs/stories/stories/s.md", "status": "modified"},
+    ]
+    reads: list[str] = []
+    assert _derive_divided(repo, story, extra, reads=reads) == (11.57, 1)
+    # One filing: the individual read (and its consumption fallback), never a division.
+    assert reads == [f"read {_DIVIDED}"]
+
+
+def test_daily_consumption_reads_organization_then_enterprise_without_a_time_range() -> None:
+    with requests_mock.Mocker() as m:
+        m.get(f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}", status_code=403)
+        m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-{_DIVIDED}", json=_TWO_DAYS)
+        days = read_session_consumption_days(_DIVIDED, "fake-token", "org-myorg")
+        assert _history(m) == [
+            f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}",
+            f"{_ENTERPRISE_CONSUMPTION_URL}/devin-{_DIVIDED}",
+        ]
+    assert days == DailyConsumption(
+        [(_NOV25, 5.5318274998305945), (_NOV26, 6.041830273865043)],
+        "enterprise consumption read",
+    )
+    with requests_mock.Mocker() as m:
+        m.get(f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}", json=_TWO_DAYS)
+        m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-{_DIVIDED}", json=_days())
+        days = read_session_consumption_days(f"devin-{_DIVIDED}", "fake-token", "org-myorg")
+        assert _history(m) == [f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}"]
+    assert days.source == "organization consumption read"
+
+
+def test_billing_day_starts_at_0800_utc() -> None:
+    def at(raw: str) -> datetime:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+
+    assert billing_day(at("2026-11-26T07:59:59Z")) == billing_day(_NOV25)
+    assert billing_day(at("2026-11-26T08:00:00Z")) == billing_day(_NOV26)
+    assert billing_day(_NOV26 - 1) == billing_day(_NOV25)
+
+
+def _divide(filing_pr: int, *filings: tuple[int, str], days: dict[str, object]) -> AuthoringRead:
+    parsed = [Filing(n, datetime.fromisoformat(c.replace("Z", "+00:00"))) for n, c in filings]
+    entries = [
+        (_as_int(e["date"]), float(e["acus"]))  # type: ignore[index]
+        for e in days["consumption_by_date"]  # type: ignore[union-attr]
+    ]
+    return divide_session_days(
+        _DIVIDED,
+        parsed,
+        filing_pr,
+        DailyConsumption(entries, "organization consumption read"),  # type: ignore[arg-type]
+    )
+
+
+def _as_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def test_filings_on_one_billing_day_share_its_window_equally() -> None:
+    days = _days((_NOV25, 6.0), (_NOV26, 4.0))
+    filings = (
+        (30, "2026-11-25T09:00:00Z"),
+        (31, "2026-11-26T07:30:00Z"),  # before 08:00 UTC: still the Nov 25 billing day
+        (32, "2026-11-26T08:00:00Z"),
+    )
+    assert _divide(30, *filings, days=days).acus == 3.0
+    assert _divide(31, *filings, days=days).acus == 3.0
+    shared = _divide(31, *filings, days=days)
+    assert shared.source == (
+        "organization consumption read, divided by billing day: filings #30, #31, #32; "
+        "took 2026-11-25 shared by 2; uncharged none"
+    )
+    assert _divide(32, *filings, days=days).acus == 4.0
+
+
+def test_days_after_the_last_filing_are_uncharged_and_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    repo, story = _filed_story_repo(tmp_path)
+    extra: dict[str, JsonValue] = {
+        _filing_search_path(_DIVIDED): _search(
+            _search_item(11, "2026-11-25T16:51:15Z", _banner(_DIVIDED)),
+            _search_item(12, "2026-11-26T22:32:42Z", _banner(_DIVIDED)),
+        ),
+        **_story_files(11, "added"),
+    }
+    days = _days((_NOV25, 5.0), (_NOV26, 6.0), (_NOV26 + _DAY, 7.0), (_NOV26 + 2 * _DAY, 1.0))
+    with caplog.at_level(logging.INFO, logger="methodology_framework.populate_acus"):
+        assert _derive_divided(repo, story, extra, days) == (6.0, 1)
+    (line,) = [r.getMessage() for r in caplog.records if "Authoring cost for" in r.getMessage()]
+    assert line == (
+        f"Authoring cost for {story}: 1 session(s) from {_FILING_PR} (1 named, 0 listed), "
+        f"shared over 1: {_DIVIDED} 6.0 (organization consumption read, divided by billing "
+        "day: filings #11, #12; took 2026-11-26; uncharged 2026-11-27, 2026-11-28)"
+    )
+
+
+def test_a_divided_session_is_summed_with_other_sessions_and_counted_once(
+    tmp_path: Path,
+) -> None:
+    repo, story = _filed_story_repo(tmp_path)
+    body = _banner(_DIVIDED) + "\nhttps://app.devin.ai/sessions/other1\n"
+    routes = _named_filing_fetcher(repo, 2, body)
+    extra: dict[str, JsonValue] = {
+        _filing_search_path(_DIVIDED): _search(
+            _search_item(11, "2026-11-25T16:51:15Z", _banner(_DIVIDED)),
+            _search_item(12, "2026-11-26T22:32:42Z", body),
+        ),
+        _filing_search_path("other1"): _search(_search_item(12, "2026-11-26T22:32:42Z", body)),
+        **_story_files(11, "added"),
+    }
+
+    def fetch(path: str) -> JsonValue | None:
+        return extra[path] if path in extra else routes(path)
+
+    with requests_mock.Mocker() as m:
+        m.get(f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}", json=_TWO_DAYS)
+        cost = derive_authoring_cost(
+            story,
+            Path("docs/stories"),
+            _SLUG,
+            fetch,
+            repo_root=repo,
+            session_acus=lambda _url: {_DIVIDED: 11.57, "listed2": 2.0},
+            session_read=lambda _sid: 4.0,
+            session_days=lambda sid: read_session_consumption_days(sid, "t", "org-myorg"),
+        )
+    # (6.04 for the divided session + 4.0 + 2.0 listed) over the PR's 2 story files.
+    assert cost == (round((6.041830273865043 + 4.0 + 2.0) / 2, 2), 3)
+
+
+_INCOMPLETE_SEARCHES: dict[str, tuple[JsonValue | None, str]] = {
+    "failed": (None, "the search for its filings failed (no readable GitHub search response)"),
+    "incomplete": (
+        {**_search(), "incomplete_results": True},
+        "the search for its filings is incomplete (GitHub reported incomplete_results)",
+    ),
+    "short-page": (
+        _search(_search_item(778, "2026-11-25T16:51:15Z", _banner(_DIVIDED)), total=101),
+        "the search for its filings is incomplete (1 of 101 results returned)",
+    ),
+    "filing-missing": (
+        _search(_search_item(782, "2026-11-26T22:32:42Z", _banner(_DIVIDED))),
+        "the search for its filings did not return the filing PR #778",
+    ),
+}
+
+
+_NO_DAYS = {"total_acus": 11.57}
+_DIVISION_OUTCOMES: dict[str, tuple[Callable[[requests_mock.Mocker], None], str]] = {
+    "no-consumption-by-date": (
+        _refused_with_days(_NO_DAYS),  # type: ignore[arg-type]
+        "no daily consumption: the organization consumption read failed with HTTP 200 and "
+        "no consumption_by_date; the enterprise consumption read failed with HTTP 200 and "
+        "no consumption_by_date",
+    ),
+    "zero-window": (
+        _refused_with_days(_days((_NOV26, 6.041830273865043))),
+        "its billing-day window for PR #778 adds up to zero",
+    ),
+    "both-reads-fail": (
+        lambda m: (
+            (
+                m.get(f"{_LIST_URL}/devin-{_DIVIDED}", status_code=403),
+                m.get(f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}", status_code=403),
+                m.get(f"{_ENTERPRISE_CONSUMPTION_URL}/devin-{_DIVIDED}", status_code=500),
+            )
+            and None
+        ),
+        "no daily consumption: the organization consumption read failed with HTTP 403; the "
+        "enterprise consumption read failed with HTTP 500",
+    ),
+}
+
+
+def _warned(out: str, reason: str, pr: int = 778, story: str = "a-first") -> bool:
+    return (
+        f"::warning::docs/stories/stories/{story}.md: authoring session {_DIVIDED} named in "
+        f"https://github.com/{_SLUG}/pull/{pr} files more than once and cannot be divided by "
+        f"billing day: {reason}; authoring_acus and authoring_sessions are written as null"
+    ) in out
+
+
+@pytest.mark.parametrize("outcome", list(_DIVISION_OUTCOMES))
+def test_an_unavailable_division_is_null_and_warned_without_a_red_run(
+    outcome: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    register, reason = _DIVISION_OUTCOMES[outcome]
+    repo = _story_repo(tmp_path)
+    routes = _filed_pair(repo, (778, "2026-11-25T16:51:15Z"), (782, "2026-11-26T22:32:42Z"))
+    routes[_filing_search_path(_DIVIDED)] = _search(
+        _search_item(778, "2026-11-25T16:51:15Z", _banner(_DIVIDED)),
+        _search_item(782, "2026-11-26T22:32:42Z", _banner(_DIVIDED)),
+    )
+
+    result, reads = _run_main(repo, monkeypatch, routes, register)
+
+    out = capsys.readouterr().out
+    assert result == 0
+    assert "::error::" not in out
+    assert _warned(out, reason)
+    assert _authoring(repo, "a-first") == (None, None)
+    # Never the whole total: no individual read of a divided session either.
+    assert f"{_LIST_URL}/devin-{_DIVIDED}" not in reads
+    assert all("?" not in url for url in reads if "/consumption/" in url)
+    if outcome == "zero-window":
+        assert _authoring(repo, "b-second") == (6.04, 1)
+    else:
+        assert _warned(out, reason, 782, "b-second")
+        assert _authoring(repo, "b-second") == (None, None)
+
+
+@pytest.mark.parametrize("search", list(_INCOMPLETE_SEARCHES))
+def test_a_failed_or_incomplete_filing_search_is_null_and_warned_without_a_red_run(
+    search: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    answer, reason = _INCOMPLETE_SEARCHES[search]
+    repo = _story_repo(tmp_path)
+    routes = _filed_pair(repo, (778, "2026-11-25T16:51:15Z"), (782, "2026-11-26T22:32:42Z"))
+    if answer is not None:
+        routes[_filing_search_path(_DIVIDED)] = answer
+
+    result, reads = _run_main(repo, monkeypatch, routes, _refused_with_days(_TWO_DAYS))
+
+    out = capsys.readouterr().out
+    assert result == 0
+    assert "::error::" not in out
+    assert _warned(out, reason)
+    assert _authoring(repo, "a-first") == (None, None)
+    if search == "filing-missing":
+        # #782's own search names only itself: one filing, read whole as before.
+        assert _authoring(repo, "b-second") == (11.57, 1)
+    else:
+        assert not [url for url in reads if _DIVIDED in url]
+
+
+def test_a_single_filing_keeps_the_whole_total_and_its_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _story_repo(tmp_path)
+    routes = _filed_pair(repo, (778, "2026-11-25T16:51:15Z"), (779, "2026-11-25T17:00:00Z"))
+    routes[f"repos/{_SLUG}/pulls/779"] = {"number": 779, "body": _banner("solo22")}
+    for number, session in ((778, _DIVIDED), (779, "solo22")):
+        routes[_filing_search_path(session)] = _search(
+            _search_item(number, "2026-11-25T16:51:15Z", _banner(session))
+        )
+
+    def register(m: requests_mock.Mocker) -> None:
+        _refused_with_days(_TWO_DAYS)(m)
+        m.get(f"{_LIST_URL}/devin-solo22", json={"acus_consumed": 3.0, "status": "finished"})
+
+    result, reads = _run_main(repo, monkeypatch, routes, register)
+
+    assert result == 0
+    assert "::warning::" not in capsys.readouterr().out
+    # The whole total_acus after the refused individual read; the readable one never
+    # reads consumption.
+    assert _authoring(repo, "a-first") == (11.57, 1)
+    assert _authoring(repo, "b-second") == (3.0, 1)
+    assert [url for url in reads if _DIVIDED in url or "solo22" in url] == [
+        f"{_LIST_URL}/devin-{_DIVIDED}",
+        f"{_ORG_CONSUMPTION_URL}/devin-{_DIVIDED}",
+        f"{_LIST_URL}/devin-solo22",
+    ]

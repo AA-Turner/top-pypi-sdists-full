@@ -21,9 +21,9 @@ T = TypeVar("T", bound="EmailMarketingSenderManagedType0")
 
 @_attrs_define
 class EmailMarketingSenderManagedType0:
-    """`kind: managed` only (docs/1052 §3.2e): the sending domain at our provider, the DNS records to publish, and its
-    warm-up ramp. `held` = the EU route is waiting for approval; the domain is saved and nothing is sent until it opens.
-    Null for every other kind.
+    """`kind: managed` only: the sending domain at our provider, the DNS records to publish, and its warm-up ramp. `held` =
+    the EU route is waiting for approval; the domain is saved and nothing is sent until it opens. Null for every other
+    kind.
 
         Attributes:
             domain (str):

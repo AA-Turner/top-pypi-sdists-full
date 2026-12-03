@@ -44,9 +44,9 @@ class NotificationConnection:
         verify_error (str | Unset):
         verify_error_code (NotificationConnectionVerifyErrorCode | Unset): The TRANSLATABLE half of `verify_error`. That
             sentence is authored English and this payload is rendered in 57 other languages, so a German customer was shown
-            a translated wrapper around an untranslated reason (W39-AM, D21133).
+            a translated wrapper around an untranslated reason.
 
-            ⭐ A code, never a redaction. CodeQL #315 asked for LESS engine text on that screen and §2.19 asks for the SAME
+            ⭐ A code, never a redaction. CodeQL asked for LESS engine text on that screen and §2.19 asks for the SAME
             information in the reader's language, and those pull in opposite directions: "something went wrong" would
             satisfy the first and make the second worse, because `their_endpoint_refused` is exactly the case where the
             customer must know it was their endpoint and not us.
@@ -73,8 +73,8 @@ class NotificationConnection:
             classifier never receives the exception - because the previous arrangement passed `str(exc)` straight through
             and our mail supplier's adapter names the supplier and its API URL, which then rendered verbatim on the
             customer's screen (CodeQL `py/stack-trace-exposure` alert 315). A destination the customer CHOSE may be named,
-            because they can go and look at it; a supplier they never chose may not (CLAUDE.md 2.57). The provider's own
-            words go to the log with their chain, so support loses nothing.
+            because they can go and look at it; a supplier they never chose may not. The provider's own words go to the log
+            with their chain, so support loses nothing.
         last_delivery_error_code (NotificationConnectionLastDeliveryErrorCode | Unset): The translatable half of
             `last_delivery_error`, on the same contract as `verify_error_code`. Classified by the adapter at the seam that
             knew what happened, never re-derived downstream.

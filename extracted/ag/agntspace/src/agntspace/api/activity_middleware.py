@@ -997,6 +997,7 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     # folds one into the other, keep-separate gives it its own slug; the
     # handlers log what changed, this row is the Rule 13 classification.
     ("POST",   "/api/shared-slugs/proposals",             "user",          "shared_slug_proposal_action", "User decided a shared-slug article pair", "medium"),
+    ("POST",   "/api/library-duplicates/proposals",       "user",          "library_duplicates_proposal_action", "User decided a library duplicate-files card", "medium"),
     # Rule 21 (2026-07-29) — pseudo-entity-stub proposals: wiki pages whose
     # title describes something instead of naming it, so no source can ever
     # fill them. APPROVE is an acknowledgement, not a delete (delete_article
@@ -1546,6 +1547,7 @@ def _classify(method: str, path: str) -> tuple[str, str, str, str] | None:
         "/api/contact-candidates/proposals/": "contact_candidate",
         "/api/duplicate-articles/proposals/": "duplicate_article",
         "/api/shared-slugs/proposals/":       "shared_slug",
+        "/api/library-duplicates/proposals/": "library_duplicates",
         "/api/pseudo-entity-stubs/proposals/": "pseudo_entity_stub",
         "/api/market-data-gaps/proposals/":   "market_data_gap",
         "/api/corporate-actions/proposals/":  "corporate_action",

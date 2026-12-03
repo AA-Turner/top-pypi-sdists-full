@@ -20,10 +20,8 @@ class AiRecipeRun:
     """One execution of a recipe.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        recipe_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        recipe_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         trigger (AiRecipeRunTrigger):
         state (AiRecipeRunState): ⛔ `partial` is a real state, not a rounding of failure: some posts were written and a
             later step failed. Telling the customer the run failed would make them run it again and pay twice for content
@@ -42,10 +40,10 @@ class AiRecipeRun:
         error_code (str | Unset): A stable machine code for what went wrong, empty on a clean run. ⛔ Set on a `partial`
             run as well as a `failed` one — `no_target_sites` (the recipe schedules but names no site) and
             `placement_refused` (its sites cannot receive a post). A `partial` run carrying no code told the customer an
-            outcome and no remedy, which is what D12060 measured on production.
+            outcome and no remedy, which is what measured on production.
         error (str | Unset): The engine's own English sentence, for a code a client does not recognise. ⛔ A client
             SHOULD render its own translated copy from `error_code` and fall back to this only for an unknown code:
-            rendering this verbatim puts English prose beside a translated status in all 58 languages (D12061).
+            rendering this verbatim puts English prose beside a translated status in all 58 languages.
     """
 
     id: UUID

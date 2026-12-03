@@ -8,6 +8,7 @@ from anyscale.cloud_utils import (
     get_cloud_id_and_name,
     get_organization_default_cloud,
 )
+from anyscale.commands.doc_metadata import command_metadata, CommandExample, ReleaseStatus
 from anyscale.commands.util import AnyscaleCommand
 from anyscale.controllers.kuberay_workload_controller import KuberayWorkloadController
 
@@ -15,15 +16,24 @@ from anyscale.controllers.kuberay_workload_controller import KuberayWorkloadCont
 log = BlockLogger()
 
 
+@command_metadata(
+    status=ReleaseStatus.BETA,
+    since="0.0.0",
+    examples=[
+        CommandExample(
+            description="Create a service from a RayService, or roll out its next version.",
+            command="anyscale apply -f rayservice.yaml --cloud my-cloud",
+        ),
+        CommandExample(
+            description="Run a RayJob.",
+            command="anyscale apply -f rayjob.yaml --cloud my-cloud",
+        ),
+    ],
+)
 @click.command(
     name="apply",
     cls=AnyscaleCommand,
-    # Hidden until the platform-submit flow is end-to-end (the scheduler stack must
-    # land). Fully usable; kept out of public --help/docs meanwhile. To document it,
-    # drop `hidden` and add an @command_metadata(examples=[...]) block.
-    hidden=True,
-    short_help="Submit a KubeRay workload (RayJob) to run on Anyscale.",
-    example="anyscale apply -f rayjob.yaml --cloud my-cloud",
+    short_help="Submit a KubeRay RayJob, RayCluster or RayService.",
 )
 @click.option(
     "-f",
@@ -31,14 +41,16 @@ log = BlockLogger()
     "file",
     required=True,
     type=str,
-    help="Path to a YAML file containing the KubeRay CR (a RayJob) to run.",
+    help="Path to a YAML file containing the KubeRay CR to run: a RayJob, a RayCluster or a "
+    "RayService.",
 )
 @click.option(
     "--cloud",
     required=False,
     default=None,
     type=str,
-    help="Name of the Anyscale cloud to run the workload on.",
+    help="Name of the Anyscale cloud to run the workload on. Defaults to the organization's "
+    "default cloud.",
 )
 @click.option(
     "--cloud-id",
@@ -60,7 +72,8 @@ log = BlockLogger()
     required=False,
     default=None,
     type=str,
-    help="Name for the workload. Defaults to the CR's metadata.name.",
+    help="Name for the workload, which for a RayService is the service name. Defaults to the "
+    "CR's metadata.name.",
 )
 @click.option(
     "--priority",
@@ -82,9 +95,11 @@ def apply(
 ) -> None:
     """Submit a KubeRay workload defined in a YAML file to run on Anyscale.
 
-    Reads the KubeRay custom resource (a RayJob) from the file and submits it to the
-    target cloud. The workload is recorded and the platform schedules and dispatches
-    it onto the cloud's KubeRay cluster.
+    Reads one KubeRay custom resource from the file and submits it to the target cloud:
+    a RayJob runs as a job, a RayCluster annotated anyscale.com/workspace: "true" as a
+    workspace, and a RayService as a service. Applying a RayService again under the same
+    name rolls out a new version of that service. The platform schedules the workload and
+    dispatches it onto the cloud's KubeRay cluster.
     """
     try:
         with open(file) as f:

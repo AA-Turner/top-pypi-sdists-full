@@ -81,14 +81,14 @@ def sync_detailed(
 ) -> Response[AccountBoostState | Error]:
     """The account's Account Performance Boost — level, price, and which sites have it.
 
-     The PBN boost's model for every OTHER hosting line we run on our own fleet (Q308, `docs/866` §3c):
-    one level for the whole account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the
-    most one server gives a site), including sites added later. Priced per site per month by the site's
-    class — `standard` (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,
-    .NET, Nextcloud, headless CMS, and every site on app, LMS, AI and developer hosting) — derived from
-    measured box economics, with a monthly minimum, in the org's billing currency (`default_currency`,
-    CHK-D r13; `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are
-    not counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
+     The PBN boost's model for every OTHER hosting line we run on our own fleet: one level for the whole
+    account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the most one server gives a
+    site), including sites added later. Priced per site per month by the site's class — `standard`
+    (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,.NET, Nextcloud,
+    headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
+    economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
+    `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
+    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
     without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
@@ -120,14 +120,14 @@ def sync(
 ) -> AccountBoostState | Error | None:
     """The account's Account Performance Boost — level, price, and which sites have it.
 
-     The PBN boost's model for every OTHER hosting line we run on our own fleet (Q308, `docs/866` §3c):
-    one level for the whole account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the
-    most one server gives a site), including sites added later. Priced per site per month by the site's
-    class — `standard` (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,
-    .NET, Nextcloud, headless CMS, and every site on app, LMS, AI and developer hosting) — derived from
-    measured box economics, with a monthly minimum, in the org's billing currency (`default_currency`,
-    CHK-D r13; `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are
-    not counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
+     The PBN boost's model for every OTHER hosting line we run on our own fleet: one level for the whole
+    account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the most one server gives a
+    site), including sites added later. Priced per site per month by the site's class — `standard`
+    (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,.NET, Nextcloud,
+    headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
+    economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
+    `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
+    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
     without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
@@ -154,14 +154,14 @@ async def asyncio_detailed(
 ) -> Response[AccountBoostState | Error]:
     """The account's Account Performance Boost — level, price, and which sites have it.
 
-     The PBN boost's model for every OTHER hosting line we run on our own fleet (Q308, `docs/866` §3c):
-    one level for the whole account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the
-    most one server gives a site), including sites added later. Priced per site per month by the site's
-    class — `standard` (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,
-    .NET, Nextcloud, headless CMS, and every site on app, LMS, AI and developer hosting) — derived from
-    measured box economics, with a monthly minimum, in the org's billing currency (`default_currency`,
-    CHK-D r13; `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are
-    not counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
+     The PBN boost's model for every OTHER hosting line we run on our own fleet: one level for the whole
+    account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the most one server gives a
+    site), including sites added later. Priced per site per month by the site's class — `standard`
+    (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,.NET, Nextcloud,
+    headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
+    economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
+    `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
+    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
     without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
@@ -191,14 +191,14 @@ async def asyncio(
 ) -> AccountBoostState | Error | None:
     """The account's Account Performance Boost — level, price, and which sites have it.
 
-     The PBN boost's model for every OTHER hosting line we run on our own fleet (Q308, `docs/866` §3c):
-    one level for the whole account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the
-    most one server gives a site), including sites added later. Priced per site per month by the site's
-    class — `standard` (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,
-    .NET, Nextcloud, headless CMS, and every site on app, LMS, AI and developer hosting) — derived from
-    measured box economics, with a monthly minimum, in the org's billing currency (`default_currency`,
-    CHK-D r13; `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are
-    not counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
+     The PBN boost's model for every OTHER hosting line we run on our own fleet: one level for the whole
+    account, 1.5x, 2x or 3x every counted site's CPU and memory (capped at the most one server gives a
+    site), including sites added later. Priced per site per month by the site's class — `standard`
+    (WordPress, PHP, a PHP application) or `heavy` (WooCommerce, Node, Python, Ruby,.NET, Nextcloud,
+    headless CMS, and every site on app, LMS, AI and developer hosting) — derived from measured box
+    economics, with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
+    `X-Zinn-Currency` only when no org resolves), re-priced only at renewal. Static sites are not
+    counted. `on_sale` is false until the owner approves the prices; the card then shows the figures
     without a buy button. The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:

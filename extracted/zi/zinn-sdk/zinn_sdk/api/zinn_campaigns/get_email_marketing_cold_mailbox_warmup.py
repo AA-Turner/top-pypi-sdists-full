@@ -89,13 +89,12 @@ def sync_detailed(
      Gated on `email_marketing.view`. The mailbox's warm-up state (`off`, `running`, or `paused` after an
     auto-pause, `paused_code` says why), the ramp day and today's target (2 a day on the first day, 2
     more each day, up to `ceiling`), how many of the org's other warming mailboxes it mails (`partners`,
-    the pool never crosses organisations), the last 7 days' counts and a 14-day chart (`docs/1052`
-    §11.8).
+    the pool never crosses organisations), the last 7 days' counts and a 14-day chart.
 
     Args:
         mailbox_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -128,13 +127,12 @@ def sync(
      Gated on `email_marketing.view`. The mailbox's warm-up state (`off`, `running`, or `paused` after an
     auto-pause, `paused_code` says why), the ramp day and today's target (2 a day on the first day, 2
     more each day, up to `ceiling`), how many of the org's other warming mailboxes it mails (`partners`,
-    the pool never crosses organisations), the last 7 days' counts and a 14-day chart (`docs/1052`
-    §11.8).
+    the pool never crosses organisations), the last 7 days' counts and a 14-day chart.
 
     Args:
         mailbox_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,13 +160,12 @@ async def asyncio_detailed(
      Gated on `email_marketing.view`. The mailbox's warm-up state (`off`, `running`, or `paused` after an
     auto-pause, `paused_code` says why), the ramp day and today's target (2 a day on the first day, 2
     more each day, up to `ceiling`), how many of the org's other warming mailboxes it mails (`partners`,
-    the pool never crosses organisations), the last 7 days' counts and a 14-day chart (`docs/1052`
-    §11.8).
+    the pool never crosses organisations), the last 7 days' counts and a 14-day chart.
 
     Args:
         mailbox_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -199,13 +196,12 @@ async def asyncio(
      Gated on `email_marketing.view`. The mailbox's warm-up state (`off`, `running`, or `paused` after an
     auto-pause, `paused_code` says why), the ramp day and today's target (2 a day on the first day, 2
     more each day, up to `ceiling`), how many of the org's other warming mailboxes it mails (`partners`,
-    the pool never crosses organisations), the last 7 days' counts and a 14-day chart (`docs/1052`
-    §11.8).
+    the pool never crosses organisations), the last 7 days' counts and a 14-day chart.
 
     Args:
         mailbox_id (UUID):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -81,14 +81,14 @@ def sync_detailed(
 ) -> Response[EmailMarketingColdOverview | Error]:
     """Whether Cold Outreach is open to the organisation.
 
-     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing
-    (`docs/1052` §11, ADR 0043): cold mail leaves only through mailboxes the customer connects, never
-    through our sending pools. `open` is `false` until the mode is switched on for the organisation.
-    `cap_ceiling` is the highest daily send cap a mailbox may be set to.
+     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing (ADR
+    0043): cold mail leaves only through mailboxes the customer connects, never through our sending
+    pools. `open` is `false` until the mode is switched on for the organisation. `cap_ceiling` is the
+    highest daily send cap a mailbox may be set to.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -116,14 +116,14 @@ def sync(
 ) -> EmailMarketingColdOverview | Error | None:
     """Whether Cold Outreach is open to the organisation.
 
-     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing
-    (`docs/1052` §11, ADR 0043): cold mail leaves only through mailboxes the customer connects, never
-    through our sending pools. `open` is `false` until the mode is switched on for the organisation.
-    `cap_ceiling` is the highest daily send cap a mailbox may be set to.
+     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing (ADR
+    0043): cold mail leaves only through mailboxes the customer connects, never through our sending
+    pools. `open` is `false` until the mode is switched on for the organisation. `cap_ceiling` is the
+    highest daily send cap a mailbox may be set to.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -146,14 +146,14 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingColdOverview | Error]:
     """Whether Cold Outreach is open to the organisation.
 
-     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing
-    (`docs/1052` §11, ADR 0043): cold mail leaves only through mailboxes the customer connects, never
-    through our sending pools. `open` is `false` until the mode is switched on for the organisation.
-    `cap_ceiling` is the highest daily send cap a mailbox may be set to.
+     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing (ADR
+    0043): cold mail leaves only through mailboxes the customer connects, never through our sending
+    pools. `open` is `false` until the mode is switched on for the organisation. `cap_ceiling` is the
+    highest daily send cap a mailbox may be set to.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,14 +179,14 @@ async def asyncio(
 ) -> EmailMarketingColdOverview | Error | None:
     """Whether Cold Outreach is open to the organisation.
 
-     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing
-    (`docs/1052` §11, ADR 0043): cold mail leaves only through mailboxes the customer connects, never
-    through our sending pools. `open` is `false` until the mode is switched on for the organisation.
-    `cap_ceiling` is the highest daily send cap a mailbox may be set to.
+     Gated on `email_marketing.view`. Cold Outreach is a separate mode from opted-in marketing (ADR
+    0043): cold mail leaves only through mailboxes the customer connects, never through our sending
+    pools. `open` is `false` until the mode is switched on for the organisation. `cap_ceiling` is the
+    highest daily send cap a mailbox may be set to.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

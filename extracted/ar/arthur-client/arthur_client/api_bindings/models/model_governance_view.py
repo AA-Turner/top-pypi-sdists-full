@@ -20,6 +20,8 @@ import json
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.dashboard_type import DashboardType
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.model_metrics_schedule import ModelMetricsSchedule
 from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from arthur_client.api_bindings.models.user import User
@@ -41,9 +43,11 @@ class ModelGovernanceView(BaseModel):
     workspace_name: StrictStr = Field(description="Name of the workspace containing the parent project.")
     last_updated_by_user: Optional[User] = None
     schedule: Optional[ModelMetricsSchedule] = None
-    model_problem_types: List[ModelProblemType] = Field(description="Unique model problem types of associated datasets.")
+    model_problem_types: List[ModelProblemType] = Field(description="Deprecated: use dataset_kinds and dashboard_types. Unique model problem types of associated datasets.")
+    dataset_kinds: List[DatasetKind] = Field(description="Unique kinds of the model's datasets.")
+    dashboard_types: List[DashboardType] = Field(description="Dashboard types the model's datasets offer.")
     agent_id: Optional[StrictStr] = None
-    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "name", "description", "project_id", "project_name", "workspace_id", "workspace_name", "last_updated_by_user", "schedule", "model_problem_types", "agent_id"]
+    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "name", "description", "project_id", "project_name", "workspace_id", "workspace_name", "last_updated_by_user", "schedule", "model_problem_types", "dataset_kinds", "dashboard_types", "agent_id"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -134,6 +138,8 @@ class ModelGovernanceView(BaseModel):
             "last_updated_by_user": User.from_dict(obj["last_updated_by_user"]) if obj.get("last_updated_by_user") is not None else None,
             "schedule": ModelMetricsSchedule.from_dict(obj["schedule"]) if obj.get("schedule") is not None else None,
             "model_problem_types": obj.get("model_problem_types"),
+            "dataset_kinds": obj.get("dataset_kinds"),
+            "dashboard_types": obj.get("dashboard_types"),
             "agent_id": obj.get("agent_id")
         })
         return _obj

@@ -11,10 +11,11 @@ import subprocess
 from pathlib import Path
 from typing import ClassVar, Self
 from collections.abc import Iterable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
-from pydantic import Field, TypeAdapter, computed_field, model_validator
+from pydantic import Field, computed_field, model_validator
 
+from .base_types import _HOST_BIN_PATH_ADAPTER, _INSTALL_ARGS_ADAPTER
 from .base_types import (
     BinName,
     BinProviderName,
@@ -421,7 +422,26 @@ class PuppeteerProvider(BinProvider):
             return arg_str.split("@", 1)[0]
         return bin_name
 
+    SUPPORTED_BROWSERS: ClassVar[tuple[str, ...]] = (
+        "chrome",
+        "chrome-beta",
+        "chrome-canary",
+        "chrome-dev",
+        "chrome-headless-shell",
+        "chromedriver",
+        "chromium",
+        "firefox",
+        "firefox-beta",
+        "firefox-nightly",
+    )
+
     def default_install_args_handler(self, bin_name: BinName, **context) -> InstallArgs:
+        # Reject unrelated packages before setup can bootstrap the installer.
+        # Use the existing handler surface so explicit package aliases and
+        # custom install_args handlers retain their normal override semantics.
+        browser = str(bin_name).split("@", 1)[0]
+        if browser != self.INSTALLER_BIN and browser not in self.SUPPORTED_BROWSERS:
+            raise ValueError(f"{self.name} does not install {browser!r}")
         if str(bin_name) in ("chrome", "chromium"):
             install_args = ["chromium@latest"]
             if (
@@ -431,7 +451,7 @@ class PuppeteerProvider(BinProvider):
             ):
                 install_args.append("--install-deps")
             return tuple(install_args)
-        return TypeAdapter(InstallArgs).validate_python(
+        return _INSTALL_ARGS_ADAPTER.validate_python(
             super().default_install_args_handler(bin_name, **context)
             or [str(bin_name)],
         )
@@ -458,6 +478,11 @@ class PuppeteerProvider(BinProvider):
         self,
         no_cache: bool = False,
     ) -> list[tuple[str, str, Path]]:
+        # The CLI cannot find an installed browser in a missing managed cache.
+        # Avoid starting Node just to discover this; retain the CLI as the
+        # authority for build selection whenever the cache exists.
+        if self.install_root is not None and not (self.install_root / "cache").is_dir():
+            return []
         try:
             installer_bin = self.INSTALLER_BINARY(no_cache=no_cache).loaded_abspath
         except Exception:
@@ -646,7 +671,7 @@ class PuppeteerProvider(BinProvider):
                 installer_binary = self.INSTALLER_BINARY(no_cache=no_cache)
                 abspath = installer_binary.loaded_abspath if installer_binary else None
                 if abspath:
-                    return TypeAdapter(HostBinPath).validate_python(abspath)
+                    return _HOST_BIN_PATH_ADAPTER.validate_python(abspath)
             except Exception:
                 return None
             return None
@@ -707,6 +732,44 @@ class PuppeteerProvider(BinProvider):
             abspath=abspath,
             timeout=timeout,
         )
+
+    @contextmanager
+    def _cleanup_interrupted_browser_install(self, browser_name: str):
+        if self.install_root is None:
+            yield
+            return
+        browser_cache = self.install_root / "cache" / browser_name
+        # Keep the existing installation lock until cleanup ends: another
+        # provider instance must not start using this attempt's partial files.
+        with self.mutation_lock(installation=True):
+            previous = set(browser_cache.glob("*"))
+            try:
+                yield
+            except BaseException:
+                # exec has stopped its process group before propagating an
+                # interruption. Never delete preexisting builds or a completed
+                # browser when a later dependency-install step fails.
+                try:
+                    created = set(browser_cache.glob("*")) - previous
+                    incomplete = set()
+                    for name, _version, executable in self._list_installed_browsers():
+                        if name == browser_name and not os.access(executable, os.X_OK):
+                            for entry in created:
+                                if entry in executable.parents:
+                                    incomplete.add(entry)
+                    for entry in created:
+                        if entry.is_file() and entry.suffix == ".zip":
+                            entry.unlink()
+                        elif entry in incomplete and entry.is_dir():
+                            shutil.rmtree(entry)
+                except Exception as error:
+                    # A cleanup error must not replace the original timeout or
+                    # interruption; the next install still diagnoses leftovers.
+                    logger.warning(
+                        "Could not clean interrupted browser install: %s",
+                        error,
+                    )
+                raise
 
     def _cleanup_partial_browser_cache(
         self,
@@ -909,18 +972,6 @@ class PuppeteerProvider(BinProvider):
         """
         from .binary import Binary
 
-        supported = (
-            "chrome",
-            "chrome-beta",
-            "chrome-canary",
-            "chrome-dev",
-            "chrome-headless-shell",
-            "chromedriver",
-            "chromium",
-            "firefox",
-            "firefox-beta",
-            "firefox-nightly",
-        )
         return [
             Binary(
                 name=browser,
@@ -928,7 +979,7 @@ class PuppeteerProvider(BinProvider):
                 binproviders=[self],
                 overrides={self.name: {"install_args": [browser]}},
             )
-            for browser in supported
+            for browser in self.SUPPORTED_BROWSERS
             if str(bin_name) in browser
         ]
 
@@ -971,7 +1022,10 @@ class PuppeteerProvider(BinProvider):
             apt_binary = EnvProvider().load("apt-get")
             if apt_binary and apt_binary.loaded_abspath:
                 apt = AptProvider()
-        with apt.apt_lock() if apt is not None else nullcontext():
+        with (
+            self._cleanup_interrupted_browser_install(browser_name),
+            apt.apt_lock() if apt is not None else nullcontext(),
+        ):
             if apt is not None and not apt.apt_lists_recent():
                 assert apt_binary and apt_binary.loaded_abspath
                 update = apt.exec(

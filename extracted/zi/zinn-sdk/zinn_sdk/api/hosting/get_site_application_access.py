@@ -82,15 +82,14 @@ def sync_detailed(
     headless CMS we installed for them: the application's name, where to sign in and the administrator
     username, plus whether a password can be revealed.
 
-    ⛔ **This read never carries the password and is not audit-logged** (docs/72 D52510). It is safe to
-    call to render a "Sign in to Moodle" style button. The password is returned only by
-    `revealSiteApplicationPassword`, which is the one audited call. `can_reveal` is `false` when there
-    is nothing to reveal: either the deployment has no master key configured, or the customer changed
-    the password themselves (`is_custom`), and the screen must say which rather than offer a reveal that
-    produces a blank.
+    ⛔ **This read never carries the password and is not audit-logged**. It is safe to call to render a
+    "Sign in to Moodle" style button. The password is returned only by `revealSiteApplicationPassword`,
+    which is the one audited call. `can_reveal` is `false` when there is nothing to reveal: either the
+    deployment has no master key configured, or the customer changed the password themselves
+    (`is_custom`), and the screen must say which rather than offer a reveal that produces a blank.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -123,15 +122,14 @@ def sync(
     headless CMS we installed for them: the application's name, where to sign in and the administrator
     username, plus whether a password can be revealed.
 
-    ⛔ **This read never carries the password and is not audit-logged** (docs/72 D52510). It is safe to
-    call to render a "Sign in to Moodle" style button. The password is returned only by
-    `revealSiteApplicationPassword`, which is the one audited call. `can_reveal` is `false` when there
-    is nothing to reveal: either the deployment has no master key configured, or the customer changed
-    the password themselves (`is_custom`), and the screen must say which rather than offer a reveal that
-    produces a blank.
+    ⛔ **This read never carries the password and is not audit-logged**. It is safe to call to render a
+    "Sign in to Moodle" style button. The password is returned only by `revealSiteApplicationPassword`,
+    which is the one audited call. `can_reveal` is `false` when there is nothing to reveal: either the
+    deployment has no master key configured, or the customer changed the password themselves
+    (`is_custom`), and the screen must say which rather than offer a reveal that produces a blank.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -159,15 +157,14 @@ async def asyncio_detailed(
     headless CMS we installed for them: the application's name, where to sign in and the administrator
     username, plus whether a password can be revealed.
 
-    ⛔ **This read never carries the password and is not audit-logged** (docs/72 D52510). It is safe to
-    call to render a "Sign in to Moodle" style button. The password is returned only by
-    `revealSiteApplicationPassword`, which is the one audited call. `can_reveal` is `false` when there
-    is nothing to reveal: either the deployment has no master key configured, or the customer changed
-    the password themselves (`is_custom`), and the screen must say which rather than offer a reveal that
-    produces a blank.
+    ⛔ **This read never carries the password and is not audit-logged**. It is safe to call to render a
+    "Sign in to Moodle" style button. The password is returned only by `revealSiteApplicationPassword`,
+    which is the one audited call. `can_reveal` is `false` when there is nothing to reveal: either the
+    deployment has no master key configured, or the customer changed the password themselves
+    (`is_custom`), and the screen must say which rather than offer a reveal that produces a blank.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -198,15 +195,14 @@ async def asyncio(
     headless CMS we installed for them: the application's name, where to sign in and the administrator
     username, plus whether a password can be revealed.
 
-    ⛔ **This read never carries the password and is not audit-logged** (docs/72 D52510). It is safe to
-    call to render a "Sign in to Moodle" style button. The password is returned only by
-    `revealSiteApplicationPassword`, which is the one audited call. `can_reveal` is `false` when there
-    is nothing to reveal: either the deployment has no master key configured, or the customer changed
-    the password themselves (`is_custom`), and the screen must say which rather than offer a reveal that
-    produces a blank.
+    ⛔ **This read never carries the password and is not audit-logged**. It is safe to call to render a
+    "Sign in to Moodle" style button. The password is returned only by `revealSiteApplicationPassword`,
+    which is the one audited call. `can_reveal` is `false` when there is nothing to reveal: either the
+    deployment has no master key configured, or the customer changed the password themselves
+    (`is_custom`), and the screen must say which rather than offer a reveal that produces a blank.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -16,7 +16,7 @@ class SiteTransferProposal:
     """What a sender is proposing, before they commit to it.
 
     Attributes:
-        target_org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         include_domain (bool | Unset): Whether the domain registration, its DNS zone and records, and its mail travel
             with the site. `false` moves the site alone and the receiver points a domain of their own at it. Default: True.

@@ -103,12 +103,12 @@ def sync_detailed(
 ) -> Response[Any | Error | JsonRpcResponse | list[JsonRpcResponse]]:
     """The Zinn® Ads MCP endpoint — the same protocol, serving only the Zinn® Ads tools.
 
-     The "Zinn® Ads" listing in the Claude and ChatGPT directories (docs/925 §1b). Same JSON-RPC 2.0
-    protocol as `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other
-    tool answers *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated
-    **only** by an OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for
-    `/v1/mcp`, or a pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at
-    `/v1/mcp`. The consent screen for this resource offers only the Zinn® Ads permissions.
+     The "Zinn® Ads" listing in the Claude and ChatGPT directories. Same JSON-RPC 2.0 protocol as
+    `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other tool answers
+    *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated **only** by an
+    OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for `/v1/mcp`, or a
+    pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at `/v1/mcp`. The
+    consent screen for this resource offers only the Zinn® Ads permissions.
 
     Args:
         body (JsonRpcRequest | list[JsonRpcRequest]):
@@ -139,12 +139,12 @@ def sync(
 ) -> Any | Error | JsonRpcResponse | list[JsonRpcResponse] | None:
     """The Zinn® Ads MCP endpoint — the same protocol, serving only the Zinn® Ads tools.
 
-     The "Zinn® Ads" listing in the Claude and ChatGPT directories (docs/925 §1b). Same JSON-RPC 2.0
-    protocol as `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other
-    tool answers *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated
-    **only** by an OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for
-    `/v1/mcp`, or a pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at
-    `/v1/mcp`. The consent screen for this resource offers only the Zinn® Ads permissions.
+     The "Zinn® Ads" listing in the Claude and ChatGPT directories. Same JSON-RPC 2.0 protocol as
+    `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other tool answers
+    *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated **only** by an
+    OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for `/v1/mcp`, or a
+    pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at `/v1/mcp`. The
+    consent screen for this resource offers only the Zinn® Ads permissions.
 
     Args:
         body (JsonRpcRequest | list[JsonRpcRequest]):
@@ -170,12 +170,12 @@ async def asyncio_detailed(
 ) -> Response[Any | Error | JsonRpcResponse | list[JsonRpcResponse]]:
     """The Zinn® Ads MCP endpoint — the same protocol, serving only the Zinn® Ads tools.
 
-     The "Zinn® Ads" listing in the Claude and ChatGPT directories (docs/925 §1b). Same JSON-RPC 2.0
-    protocol as `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other
-    tool answers *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated
-    **only** by an OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for
-    `/v1/mcp`, or a pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at
-    `/v1/mcp`. The consent screen for this resource offers only the Zinn® Ads permissions.
+     The "Zinn® Ads" listing in the Claude and ChatGPT directories. Same JSON-RPC 2.0 protocol as
+    `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other tool answers
+    *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated **only** by an
+    OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for `/v1/mcp`, or a
+    pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at `/v1/mcp`. The
+    consent screen for this resource offers only the Zinn® Ads permissions.
 
     Args:
         body (JsonRpcRequest | list[JsonRpcRequest]):
@@ -204,12 +204,12 @@ async def asyncio(
 ) -> Any | Error | JsonRpcResponse | list[JsonRpcResponse] | None:
     """The Zinn® Ads MCP endpoint — the same protocol, serving only the Zinn® Ads tools.
 
-     The "Zinn® Ads" listing in the Claude and ChatGPT directories (docs/925 §1b). Same JSON-RPC 2.0
-    protocol as `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other
-    tool answers *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated
-    **only** by an OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for
-    `/v1/mcp`, or a pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at
-    `/v1/mcp`. The consent screen for this resource offers only the Zinn® Ads permissions.
+     The "Zinn® Ads" listing in the Claude and ChatGPT directories. Same JSON-RPC 2.0 protocol as
+    `/v1/mcp`, but `tools/list` and `tools/call` cover only the `ads_*` tools (any other tool answers
+    *unknown tool*), and `resources/list` and `prompts/list` are empty. Authenticated **only** by an
+    OAuth access token issued for this URL (RFC 8707 `resource`): a token issued for `/v1/mcp`, or a
+    pasted `zmcp_…` token, is refused with `401`, and a token issued here is refused at `/v1/mcp`. The
+    consent screen for this resource offers only the Zinn® Ads permissions.
 
     Args:
         body (JsonRpcRequest | list[JsonRpcRequest]):

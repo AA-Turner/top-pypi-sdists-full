@@ -110,13 +110,13 @@ def sync_detailed(
     it deliberately. Every other refusal is `422` as well, with nothing charged and nothing changed: an
     incompatible package type, usage above what the smaller plan allows, a card decline.
 
-    ⛔⛔ **Two usage refusals, checked in this order** (#2089). First, **this site's** vendor-live counts
-    against the target package type — databases, FTP accounts, subdomains — so a customer is told about
-    the thing they can fix on the screen in front of them. Then **the whole account** against the plan
-    being applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the
-    same `check_downgrade` the staff tariff endpoint uses. Until #2089 this endpoint ran only the first
-    of those and the staff endpoint only the second, so the owner's ruling held on the path he does not
-    use and failed on the one his customers do.
+    ⛔⛔ **Two usage refusals, checked in this order**. First, **this site's** vendor-live counts against
+    the target package type — databases, FTP accounts, subdomains — so a customer is told about the
+    thing they can fix on the screen in front of them. Then **the whole account** against the plan being
+    applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
+    `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
+    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
+    failed on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -127,13 +127,13 @@ def sync_detailed(
     the button is pressed, so this refusal should be unreachable from the UI. It is still enforced here:
     the picker is an affordance, not the control.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). The money path is identical on
-    both — prorate, order, charge, credit, supersede — and only the middle step differs: on managed
-    hosting the vendor package moves to another template, on the fleet the box is told the plan's new
-    disk and file allowances. ⛔ On the fleet that happens **after** the subscription is superseded,
-    because the numbers to apply are read from the governing subscription; a failure there leaves the
-    customer out of sync (their site's Storage card says the new allowance is still being applied) and
-    never out of pocket.
+    Serves **our own fleet as well as the managed shared range**. The money path is identical on both —
+    prorate, order, charge, credit, supersede — and only the middle step differs: on managed hosting the
+    vendor package moves to another template, on the fleet the box is told the plan's new disk and file
+    allowances. ⛔ On the fleet that happens **after** the subscription is superseded, because the
+    numbers to apply are read from the governing subscription; a failure there leaves the customer out
+    of sync (their site's Storage card says the new allowance is still being applied) and never out of
+    pocket.
 
     `404` for a site whose platform has no plan to change — a **VPS** or **cloud server** (the billed
     unit is the machine) or an **edge host** (no account at all) — or for a site that is not the
@@ -141,7 +141,7 @@ def sync_detailed(
     that gates paying is the key that gates committing to a payment.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChangeSitePlanRequest): The plan to move to, and the figure the customer was shown.
 
@@ -185,13 +185,13 @@ def sync(
     it deliberately. Every other refusal is `422` as well, with nothing charged and nothing changed: an
     incompatible package type, usage above what the smaller plan allows, a card decline.
 
-    ⛔⛔ **Two usage refusals, checked in this order** (#2089). First, **this site's** vendor-live counts
-    against the target package type — databases, FTP accounts, subdomains — so a customer is told about
-    the thing they can fix on the screen in front of them. Then **the whole account** against the plan
-    being applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the
-    same `check_downgrade` the staff tariff endpoint uses. Until #2089 this endpoint ran only the first
-    of those and the staff endpoint only the second, so the owner's ruling held on the path he does not
-    use and failed on the one his customers do.
+    ⛔⛔ **Two usage refusals, checked in this order**. First, **this site's** vendor-live counts against
+    the target package type — databases, FTP accounts, subdomains — so a customer is told about the
+    thing they can fix on the screen in front of them. Then **the whole account** against the plan being
+    applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
+    `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
+    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
+    failed on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -202,13 +202,13 @@ def sync(
     the button is pressed, so this refusal should be unreachable from the UI. It is still enforced here:
     the picker is an affordance, not the control.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). The money path is identical on
-    both — prorate, order, charge, credit, supersede — and only the middle step differs: on managed
-    hosting the vendor package moves to another template, on the fleet the box is told the plan's new
-    disk and file allowances. ⛔ On the fleet that happens **after** the subscription is superseded,
-    because the numbers to apply are read from the governing subscription; a failure there leaves the
-    customer out of sync (their site's Storage card says the new allowance is still being applied) and
-    never out of pocket.
+    Serves **our own fleet as well as the managed shared range**. The money path is identical on both —
+    prorate, order, charge, credit, supersede — and only the middle step differs: on managed hosting the
+    vendor package moves to another template, on the fleet the box is told the plan's new disk and file
+    allowances. ⛔ On the fleet that happens **after** the subscription is superseded, because the
+    numbers to apply are read from the governing subscription; a failure there leaves the customer out
+    of sync (their site's Storage card says the new allowance is still being applied) and never out of
+    pocket.
 
     `404` for a site whose platform has no plan to change — a **VPS** or **cloud server** (the billed
     unit is the machine) or an **edge host** (no account at all) — or for a site that is not the
@@ -216,7 +216,7 @@ def sync(
     that gates paying is the key that gates committing to a payment.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChangeSitePlanRequest): The plan to move to, and the figure the customer was shown.
 
@@ -255,13 +255,13 @@ async def asyncio_detailed(
     it deliberately. Every other refusal is `422` as well, with nothing charged and nothing changed: an
     incompatible package type, usage above what the smaller plan allows, a card decline.
 
-    ⛔⛔ **Two usage refusals, checked in this order** (#2089). First, **this site's** vendor-live counts
-    against the target package type — databases, FTP accounts, subdomains — so a customer is told about
-    the thing they can fix on the screen in front of them. Then **the whole account** against the plan
-    being applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the
-    same `check_downgrade` the staff tariff endpoint uses. Until #2089 this endpoint ran only the first
-    of those and the staff endpoint only the second, so the owner's ruling held on the path he does not
-    use and failed on the one his customers do.
+    ⛔⛔ **Two usage refusals, checked in this order**. First, **this site's** vendor-live counts against
+    the target package type — databases, FTP accounts, subdomains — so a customer is told about the
+    thing they can fix on the screen in front of them. Then **the whole account** against the plan being
+    applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
+    `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
+    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
+    failed on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -272,13 +272,13 @@ async def asyncio_detailed(
     the button is pressed, so this refusal should be unreachable from the UI. It is still enforced here:
     the picker is an affordance, not the control.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). The money path is identical on
-    both — prorate, order, charge, credit, supersede — and only the middle step differs: on managed
-    hosting the vendor package moves to another template, on the fleet the box is told the plan's new
-    disk and file allowances. ⛔ On the fleet that happens **after** the subscription is superseded,
-    because the numbers to apply are read from the governing subscription; a failure there leaves the
-    customer out of sync (their site's Storage card says the new allowance is still being applied) and
-    never out of pocket.
+    Serves **our own fleet as well as the managed shared range**. The money path is identical on both —
+    prorate, order, charge, credit, supersede — and only the middle step differs: on managed hosting the
+    vendor package moves to another template, on the fleet the box is told the plan's new disk and file
+    allowances. ⛔ On the fleet that happens **after** the subscription is superseded, because the
+    numbers to apply are read from the governing subscription; a failure there leaves the customer out
+    of sync (their site's Storage card says the new allowance is still being applied) and never out of
+    pocket.
 
     `404` for a site whose platform has no plan to change — a **VPS** or **cloud server** (the billed
     unit is the machine) or an **edge host** (no account at all) — or for a site that is not the
@@ -286,7 +286,7 @@ async def asyncio_detailed(
     that gates paying is the key that gates committing to a payment.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChangeSitePlanRequest): The plan to move to, and the figure the customer was shown.
 
@@ -328,13 +328,13 @@ async def asyncio(
     it deliberately. Every other refusal is `422` as well, with nothing charged and nothing changed: an
     incompatible package type, usage above what the smaller plan allows, a card decline.
 
-    ⛔⛔ **Two usage refusals, checked in this order** (#2089). First, **this site's** vendor-live counts
-    against the target package type — databases, FTP accounts, subdomains — so a customer is told about
-    the thing they can fix on the screen in front of them. Then **the whole account** against the plan
-    being applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the
-    same `check_downgrade` the staff tariff endpoint uses. Until #2089 this endpoint ran only the first
-    of those and the staff endpoint only the second, so the owner's ruling held on the path he does not
-    use and failed on the one his customers do.
+    ⛔⛔ **Two usage refusals, checked in this order**. First, **this site's** vendor-live counts against
+    the target package type — databases, FTP accounts, subdomains — so a customer is told about the
+    thing they can fix on the screen in front of them. Then **the whole account** against the plan being
+    applied: sites, mailboxes, mailbox storage and disk, anywhere in the org's subtree, from the same
+    `check_downgrade` the staff tariff endpoint uses. Until this endpoint ran only the first of those
+    and the staff endpoint only the second, so the owner's ruling held on the path he does not use and
+    failed on the one his customers do.
 
     ⛔ **There is no override here.** The staff tariff endpoint has an audited `override_over_limit`
     because staff sometimes genuinely need to move an over-limit account; a customer overriding their
@@ -345,13 +345,13 @@ async def asyncio(
     the button is pressed, so this refusal should be unreachable from the UI. It is still enforced here:
     the picker is an affordance, not the control.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). The money path is identical on
-    both — prorate, order, charge, credit, supersede — and only the middle step differs: on managed
-    hosting the vendor package moves to another template, on the fleet the box is told the plan's new
-    disk and file allowances. ⛔ On the fleet that happens **after** the subscription is superseded,
-    because the numbers to apply are read from the governing subscription; a failure there leaves the
-    customer out of sync (their site's Storage card says the new allowance is still being applied) and
-    never out of pocket.
+    Serves **our own fleet as well as the managed shared range**. The money path is identical on both —
+    prorate, order, charge, credit, supersede — and only the middle step differs: on managed hosting the
+    vendor package moves to another template, on the fleet the box is told the plan's new disk and file
+    allowances. ⛔ On the fleet that happens **after** the subscription is superseded, because the
+    numbers to apply are read from the governing subscription; a failure there leaves the customer out
+    of sync (their site's Storage card says the new allowance is still being applied) and never out of
+    pocket.
 
     `404` for a site whose platform has no plan to change — a **VPS** or **cloud server** (the billed
     unit is the machine) or an **edge host** (no account at all) — or for a site that is not the
@@ -359,7 +359,7 @@ async def asyncio(
     that gates paying is the key that gates committing to a payment.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChangeSitePlanRequest): The plan to move to, and the figure the customer was shown.
 

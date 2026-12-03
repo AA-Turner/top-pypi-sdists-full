@@ -143,14 +143,29 @@ MAX_ROLE_CHARS = 64
 MAX_NAME_CHARS = 256
 MAX_FILE_PATH_CHARS = 1024
 MAX_TOOL_ERROR_CHARS = 1024
+#: The contract's cap on `TurnFailure.detail`; a longer one would cost the whole sample.
+MAX_FAILURE_DETAIL_CHARS = 1024
 
 
 def fit_turns(turns: list) -> list:
     """``turns`` (copies) in the contract's shape where a framework's own shape differs: OpenAI tool calls
     (`{type, function: {name, arguments}}`, arguments a dict or text) made flat `MessageToolCall`s, ids and names cut
     to 256 characters, a role to 64, a reasoning that is not text dropped. A cut is a plain prefix, so a call's id and
-    the tool message naming it are cut alike. Before this a raw OpenAI message cost its whole sample (A3)."""
-    return [_fit_turn(turn) for turn in turns]
+    the tool message naming it are cut alike. Before this a raw OpenAI message cost its whole sample (A3). A typed turn
+    (or a typed message, call or failure inside one) becomes plain data first, so the scrubber reads every field of it."""
+    return [_fit_turn(_to_plain(turn)) for turn in turns]
+
+
+def _to_plain(value: Any) -> Any:
+    """`value` with every pydantic model in it dumped to JSON data; dicts copied, tuples and lists made lists (the
+    scrubber walks lists), anything else kept."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json", exclude_none=True)
+    if isinstance(value, Mapping):
+        return {key: _to_plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_plain(item) for item in value]
+    return value
 
 
 def _fit_turn(turn: Any) -> Any:
@@ -199,6 +214,11 @@ def to_message_tool_call(item: Any) -> dict | None:
     call: dict[str, Any] = {"name": name[:MAX_NAME_CHARS], "arguments": arguments}
     if has_id:
         call["id"] = call_id[:MAX_NAME_CHARS]
+    provider_id = _get_field(item, "provider_id")
+    if isinstance(provider_id, str) and provider_id:  # the sender's own id, when it differs from `id`
+        call["provider_id"] = provider_id[:MAX_NAME_CHARS]
+    if isinstance(arguments_type := _get_field(item, "arguments_type"), str):
+        call["arguments_type"] = arguments_type
     return call
 
 
@@ -273,7 +293,7 @@ def _get_field(target: Any, name: str) -> Any:
 
 
 def scrub_part(part: dict, scrub) -> dict:
-    """Logs, the error line, the failure reason and every turn's message text, reasoning, tool-call arguments and tool-run errors through
+    """Logs, the error line, the failure reason and every turn's message text, reasoning, tool-call arguments, tool-run errors and failure detail through
     the scrubber (``scrub``: str -> str), before anything is journaled: tool output can carry keys. The turns
     are copied first: the caller's own objects are never rewritten. A scrubbed tail is cut to
     4 KiB again (a redaction marker can be longer than the key it replaced)."""
@@ -303,6 +323,9 @@ def _scrub_turn(turn: Any, scrub) -> Any:
             else run
             for run in runs
         ]
+    failure = copied.get("failure")
+    if isinstance(failure, Mapping) and isinstance(failure.get("detail"), str):
+        copied["failure"] = {**failure, "detail": " ".join(scrub(failure["detail"]).split())[:MAX_FAILURE_DETAIL_CHARS]}
     return copied
 
 

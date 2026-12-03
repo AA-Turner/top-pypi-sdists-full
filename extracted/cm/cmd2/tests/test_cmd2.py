@@ -595,6 +595,20 @@ def test_run_script_with_invalid_file(base_app, request) -> None:
     assert base_app.last_result is False
 
 
+def test_run_script_with_directory_of_no_size(base_app, tmp_path, monkeypatch) -> None:
+    """A directory which reports a size of zero is still not an empty script.
+
+    Windows reported that size in CI for the directory these tests are in, and run_script said nothing.
+    """
+    monkeypatch.setattr(os.path, "getsize", lambda path: 0)
+
+    _out, err = run_cmd(base_app, f"run_script {su.quote(str(tmp_path))}")
+
+    assert "Problem accessing script from " in err[0]
+    assert "is a directory" in err[0]
+    assert base_app.last_result is False
+
+
 def test_run_script_with_empty_file(base_app, request) -> None:
     test_dir = os.path.dirname(request.module.__file__)
     filename = os.path.join(test_dir, "scripts", "empty.txt")
@@ -2916,6 +2930,22 @@ def test_read_raw_input_tty(base_app: cmd2.Cmd) -> None:
         assert result == "foo"
 
 
+@pytest.mark.skipif(
+    sys.platform.startswith("win"),
+    reason="Don't have a real Windows console with how we are currently running tests in GitHub Actions",
+)
+def test_read_raw_input_tty_strips_trailing_newlines(base_app: cmd2.Cmd) -> None:
+    """Test trailing newlines are removed from what a terminal session returns."""
+    with create_pipe_input() as pipe_input:
+        # This session has none of cmd2's key bindings, so prompt-toolkit inserts a paste into the
+        # buffer with its newline.
+        session: PromptSession[str] = PromptSession(input=pipe_input, output=DummyOutput())
+        pipe_input.send_text("\x1b[200~foo\n\x1b[201~\r")
+
+        result = base_app._read_raw_input("prompt> ", session)
+        assert result == "foo"
+
+
 def test_read_raw_input_interactive_pipe(capsys) -> None:
     prompt = "prompt> "
     app = cmd2.Cmd(stdin=io.StringIO("input from pipe\n"))
@@ -3090,6 +3120,56 @@ def test_read_secret(base_app, monkeypatch):
         args, kwargs = mock_reader.call_args
         assert args[0] == "Secret: "
         assert kwargs["is_password"] is True
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win"),
+    reason="Don't have a real Windows console with how we are currently running tests in GitHub Actions",
+)
+@pytest.mark.parametrize(
+    ("pasted", "expected"),
+    [
+        pytest.param("my_secret\n", "my_secret", id="LF"),
+        pytest.param("my_secret\r", "my_secret", id="CR"),
+        pytest.param("my_secret\r\n", "my_secret", id="CRLF"),
+        pytest.param("my_secret\n\n", "my_secret", id="several trailing newlines"),
+        pytest.param("\nmy_secret\n", "my_secret", id="leading newline"),
+        pytest.param("line1\nline2\r\nline3\n", "line1\nline2\nline3", id="several lines"),
+        pytest.param("\n", "", id="only a newline"),
+    ],
+)
+def test_read_secret_bracketed_paste(base_app, pasted: str, expected: str) -> None:
+    """Test a paste which ends in a newline is submitted whole, and none of it reaches the next prompt."""
+    with create_pipe_input() as pipe_input:
+        base_app.main_session = PromptSession(
+            input=pipe_input,
+            output=DummyOutput(),
+        )
+
+        # Send the answer to the next prompt along with the paste. If the paste doesn't submit the
+        # secret, that answer ends up in the secret instead of the prompt waiting for an Enter.
+        pipe_input.send_text(f"\x1b[200~{pasted}\x1b[201~next\r")
+        assert base_app.read_secret("Secret: ") == expected
+
+        # Nothing which was pasted is left over as input to the prompt which runs next.
+        assert base_app.read_input("Next: ") == "next"
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win"),
+    reason="Don't have a real Windows console with how we are currently running tests in GitHub Actions",
+)
+def test_read_secret_bracketed_paste_without_trailing_newline(base_app) -> None:
+    """Test a paste which doesn't end in a newline is inserted and waits for Enter."""
+    with create_pipe_input() as pipe_input:
+        base_app.main_session = PromptSession(
+            input=pipe_input,
+            output=DummyOutput(),
+        )
+
+        # The newline inside the paste is kept and doesn't submit. The typed text and Enter do.
+        pipe_input.send_text("\x1b[200~line1\nli\x1b[201~ne2\r")
+        assert base_app.read_secret("Secret: ") == "line1\nline2"
 
 
 def test_read_secret_eof(base_app, monkeypatch):
@@ -4155,6 +4235,49 @@ def test_ppaged_pages_utf8_in_a_utf8_console(outsim_app, monkeypatch) -> None:
     paged = popen_mock.return_value.communicate.call_args.args[0]
     assert "box ─ smile \U0001f642".encode() in paged
     assert events == ["utf-8 console", "pager started", "pager exited", "restored"]
+
+
+@pytest.mark.parametrize(
+    ("legacy_windows", "allow_style", "expect_ansi"),
+    [
+        (True, ru.AllowStyle.TERMINAL, False),
+        (False, ru.AllowStyle.TERMINAL, True),
+        (False, ru.AllowStyle.NEVER, False),
+        (True, ru.AllowStyle.ALWAYS, False),
+    ],
+)
+def test_ppaged_strips_style_only_on_legacy_windows(
+    outsim_app,
+    monkeypatch,
+    legacy_windows: bool,
+    allow_style: ru.AllowStyle,
+    expect_ansi: bool,
+) -> None:
+    """An external pager on a legacy Windows console cannot interpret ANSI style sequences."""
+    stdin_mock = mock.MagicMock()
+    stdin_mock.isatty.return_value = True
+    monkeypatch.setattr(outsim_app, "stdin", stdin_mock)
+    stdout_mock = mock.MagicMock()
+    stdout_mock.isatty.return_value = True
+    monkeypatch.setattr(outsim_app, "stdout", stdout_mock)
+    if not sys.platform.startswith("win") and os.environ.get("TERM") is None:
+        monkeypatch.setenv("TERM", "simulated")
+    monkeypatch.setattr("rich.console.detect_legacy_windows", lambda: legacy_windows)
+    monkeypatch.setattr(ru, "ALLOW_STYLE", allow_style)
+
+    popen_mock = mock.MagicMock(name="Popen")
+    monkeypatch.setattr("subprocess.Popen", popen_mock)
+
+    outsim_app.ppaged(
+        su.stylize("row 0", Color.GREEN),
+        "plain",
+        Text("bold red", style="bold red"),
+    )
+    paged = popen_mock.return_value.communicate.call_args.args[0]
+    if expect_ansi:
+        assert paged == b"\x1b[32mrow 0\x1b[0m plain \x1b[1;31mbold red\x1b[0m\n"
+    else:
+        assert paged == b"row 0 plain bold red\n"
 
 
 class FakeTerminal(io.TextIOWrapper):

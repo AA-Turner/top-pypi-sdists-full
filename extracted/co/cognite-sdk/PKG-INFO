@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cognite-sdk
-Version: 8.26.0
+Version: 8.27.0
 Summary: Cognite Python SDK
 Author: Erlend Vollset, Håkon Treider, Anders Albert
 Author-email: Erlend Vollset <erlend.vollset@cognite.com>, Håkon Treider <hakon.treider@cognite.com>, Anders Albert <anders.albert@cognite.com>
@@ -13,7 +13,6 @@ Requires-Dist: packaging>=20
 Requires-Dist: pip>=20
 Requires-Dist: typing-extensions>=4.5.0
 Requires-Dist: tzdata>=2024.1 ; sys_platform == 'emscripten' or sys_platform == 'win32'
-Requires-Dist: numpy>=1.25,<2.3 ; python_full_version == '3.10.*' and extra == 'all'
 Requires-Dist: numpy>=1.25,<2.5 ; python_full_version == '3.11.*' and extra == 'all'
 Requires-Dist: numpy>=1.26 ; python_full_version >= '3.12' and extra == 'all'
 Requires-Dist: sympy ; extra == 'all'
@@ -24,13 +23,12 @@ Requires-Dist: pyyaml>=6,<7 ; extra == 'all'
 Requires-Dist: geopandas>=0.14 ; extra == 'geo'
 Requires-Dist: shapely>=1.7.0 ; extra == 'geo'
 Requires-Dist: pandas>=2.1 ; extra == 'geo'
-Requires-Dist: numpy>=1.25,<2.3 ; python_full_version == '3.10.*' and extra == 'numpy'
 Requires-Dist: numpy>=1.25,<2.5 ; python_full_version == '3.11.*' and extra == 'numpy'
 Requires-Dist: numpy>=1.26 ; python_full_version >= '3.12' and extra == 'numpy'
 Requires-Dist: pandas>=2.1 ; extra == 'pandas'
 Requires-Dist: sympy ; extra == 'sympy'
 Requires-Dist: pyyaml>=6,<7 ; extra == 'yaml'
-Requires-Python: >=3.10, <4
+Requires-Python: >=3.11, <4
 Project-URL: Documentation, https://cognite-sdk-python.readthedocs-hosted.com
 Provides-Extra: all
 Provides-Extra: geo

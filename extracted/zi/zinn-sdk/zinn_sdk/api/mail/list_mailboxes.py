@@ -93,12 +93,11 @@ def sync_detailed(
     """List a domain's mailboxes.
 
      The mailboxes on this email service, cursor-paginated. Served from our own records rather than from
-    the backend, so a listing never puts an external call in a hot path (CLAUDE.md §2.16). Requires
-    `mail.view`.
+    the backend, so a listing never puts an external call in a hot path. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         q (str | Unset):
@@ -136,12 +135,11 @@ def sync(
     """List a domain's mailboxes.
 
      The mailboxes on this email service, cursor-paginated. Served from our own records rather than from
-    the backend, so a listing never puts an external call in a hot path (CLAUDE.md §2.16). Requires
-    `mail.view`.
+    the backend, so a listing never puts an external call in a hot path. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         q (str | Unset):
@@ -174,12 +172,11 @@ async def asyncio_detailed(
     """List a domain's mailboxes.
 
      The mailboxes on this email service, cursor-paginated. Served from our own records rather than from
-    the backend, so a listing never puts an external call in a hot path (CLAUDE.md §2.16). Requires
-    `mail.view`.
+    the backend, so a listing never puts an external call in a hot path. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         q (str | Unset):
@@ -215,12 +212,11 @@ async def asyncio(
     """List a domain's mailboxes.
 
      The mailboxes on this email service, cursor-paginated. Served from our own records rather than from
-    the backend, so a listing never puts an external call in a hot path (CLAUDE.md §2.16). Requires
-    `mail.view`.
+    the backend, so a listing never puts an external call in a hot path. Requires `mail.view`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
         q (str | Unset):

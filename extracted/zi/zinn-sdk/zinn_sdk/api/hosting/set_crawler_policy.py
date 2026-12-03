@@ -97,11 +97,11 @@ def sync_detailed(
     key is a `422`; a search engine has no key, so it can never be blocked. Publishes
     `site.crawler_policy_changed` so the server-level rules are re-written. The response answers at once
     with `enforcement.reason: pending` on a platform that can carry the rules; a background workflow
-    writes the server and records the outcome, which the GET then returns (D30500). Requires
+    writes the server and records the outcome, which the GET then returns. Requires
     `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerPolicyWrite):
 
@@ -137,11 +137,11 @@ def sync(
     key is a `422`; a search engine has no key, so it can never be blocked. Publishes
     `site.crawler_policy_changed` so the server-level rules are re-written. The response answers at once
     with `enforcement.reason: pending` on a platform that can carry the rules; a background workflow
-    writes the server and records the outcome, which the GET then returns (D30500). Requires
+    writes the server and records the outcome, which the GET then returns. Requires
     `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerPolicyWrite):
 
@@ -172,11 +172,11 @@ async def asyncio_detailed(
     key is a `422`; a search engine has no key, so it can never be blocked. Publishes
     `site.crawler_policy_changed` so the server-level rules are re-written. The response answers at once
     with `enforcement.reason: pending` on a platform that can carry the rules; a background workflow
-    writes the server and records the outcome, which the GET then returns (D30500). Requires
+    writes the server and records the outcome, which the GET then returns. Requires
     `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerPolicyWrite):
 
@@ -210,11 +210,11 @@ async def asyncio(
     key is a `422`; a search engine has no key, so it can never be blocked. Publishes
     `site.crawler_policy_changed` so the server-level rules are re-written. The response answers at once
     with `enforcement.reason: pending` on a platform that can carry the rules; a background workflow
-    writes the server and records the outcome, which the GET then returns (D30500). Requires
+    writes the server and records the outcome, which the GET then returns. Requires
     `sites.crawler.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CrawlerPolicyWrite):
 

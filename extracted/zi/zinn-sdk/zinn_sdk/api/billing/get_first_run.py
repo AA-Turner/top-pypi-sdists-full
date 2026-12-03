@@ -15,6 +15,7 @@ def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
     product: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -25,6 +26,8 @@ def _get_kwargs(
     params["org_id"] = json_org_id
 
     params["product"] = product
+
+    params["locale"] = locale
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -80,22 +83,24 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | FirstRunList]:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     s1014 FIRSTRUN (docs/1080). ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x
-    and then ending up lost in the app dashboard"*. One row per held product — each live free trial,
-    live plan subscription and add-on purchase — with what "set up" means for it (`kind`), the screen
-    that does it (`next_path`, with the plan and line already chosen), an equal "Build it with AI"
-    alternative where one exists, the guide, and whether the first success moment has happened, decided
-    from account state on every call (`engine.billing.first_run`). Undone rows first, trials first.
-    `product` (an app sign-up `?product=` key) adds the product the person signed up for when they hold
-    nothing yet. `reminders` says whether the Overview home card and the trial banner may show for this
-    organization (BRIEF 28: internal organizations only until switched on).
+     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
+    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
+    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
+    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
+    the guide, and whether the first success moment has happened, decided from account state on every
+    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
+    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
+    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
+    internal organizations only until switched on).
 
     Args:
         org_id (UUID | Unset):
         product (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,6 +113,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         product=product,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -122,22 +128,24 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | FirstRunList | None:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     s1014 FIRSTRUN (docs/1080). ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x
-    and then ending up lost in the app dashboard"*. One row per held product — each live free trial,
-    live plan subscription and add-on purchase — with what "set up" means for it (`kind`), the screen
-    that does it (`next_path`, with the plan and line already chosen), an equal "Build it with AI"
-    alternative where one exists, the guide, and whether the first success moment has happened, decided
-    from account state on every call (`engine.billing.first_run`). Undone rows first, trials first.
-    `product` (an app sign-up `?product=` key) adds the product the person signed up for when they hold
-    nothing yet. `reminders` says whether the Overview home card and the trial banner may show for this
-    organization (BRIEF 28: internal organizations only until switched on).
+     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
+    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
+    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
+    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
+    the guide, and whether the first success moment has happened, decided from account state on every
+    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
+    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
+    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
+    internal organizations only until switched on).
 
     Args:
         org_id (UUID | Unset):
         product (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,6 +159,7 @@ def sync(
         client=client,
         org_id=org_id,
         product=product,
+        locale=locale,
     ).parsed
 
 
@@ -159,22 +168,24 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | FirstRunList]:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     s1014 FIRSTRUN (docs/1080). ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x
-    and then ending up lost in the app dashboard"*. One row per held product — each live free trial,
-    live plan subscription and add-on purchase — with what "set up" means for it (`kind`), the screen
-    that does it (`next_path`, with the plan and line already chosen), an equal "Build it with AI"
-    alternative where one exists, the guide, and whether the first success moment has happened, decided
-    from account state on every call (`engine.billing.first_run`). Undone rows first, trials first.
-    `product` (an app sign-up `?product=` key) adds the product the person signed up for when they hold
-    nothing yet. `reminders` says whether the Overview home card and the trial banner may show for this
-    organization (BRIEF 28: internal organizations only until switched on).
+     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
+    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
+    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
+    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
+    the guide, and whether the first success moment has happened, decided from account state on every
+    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
+    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
+    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
+    internal organizations only until switched on).
 
     Args:
         org_id (UUID | Unset):
         product (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -187,6 +198,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         product=product,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -199,22 +211,24 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     product: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
 ) -> Error | FirstRunList | None:
     """Every product this organization holds, with its one next step and whether it is done.
 
-     s1014 FIRSTRUN (docs/1080). ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x
-    and then ending up lost in the app dashboard"*. One row per held product — each live free trial,
-    live plan subscription and add-on purchase — with what "set up" means for it (`kind`), the screen
-    that does it (`next_path`, with the plan and line already chosen), an equal "Build it with AI"
-    alternative where one exists, the guide, and whether the first success moment has happened, decided
-    from account state on every call (`engine.billing.first_run`). Undone rows first, trials first.
-    `product` (an app sign-up `?product=` key) adds the product the person signed up for when they hold
-    nothing yet. `reminders` says whether the Overview home card and the trial banner may show for this
-    organization (BRIEF 28: internal organizations only until switched on).
+     ⚖️ Owner 2026-10-18: *"Nothing worse than someone taking a trial for x and then ending up lost in
+    the app dashboard"*. One row per held product — each live free trial, live plan subscription and
+    add-on purchase — with what "set up" means for it (`kind`), the screen that does it (`next_path`,
+    with the plan and line already chosen), an equal "Build it with AI" alternative where one exists,
+    the guide, and whether the first success moment has happened, decided from account state on every
+    call (`engine.billing.first_run`). Undone rows first, trials first. `product` (an app sign-up
+    `?product=` key) adds the product the person signed up for when they hold nothing yet. `reminders`
+    says whether the Overview home card and the trial banner may show for this organization (BRIEF 28:
+    internal organizations only until switched on).
 
     Args:
         org_id (UUID | Unset):
         product (str | Unset):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -229,5 +243,6 @@ async def asyncio(
             client=client,
             org_id=org_id,
             product=product,
+            locale=locale,
         )
     ).parsed

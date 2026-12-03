@@ -138,6 +138,20 @@ definition = "Reading the one-sided power spectrum (8,193 bins) out of a 16,384-
 domain = "call"
 count = 1
 
+["c:correlation::same_code_phase (one call, not inlinable)"]
+name = "Same-signal key, one call"
+unit = "call"
+definition = "One dp_correlator_same_code_phase() call: whether two code phases on a 1,023-chip code are one signal, the key the receiver's pick asks per peak of a dwell and the pool's duplicate test per pair of holders; its own translation unit, so the time includes the call a C caller cannot inline."
+domain = "call"
+count = 1
+
+["c:estimation::timing_mcrb (one call, not inlinable)"]
+name = "Timing MCRB, one call"
+unit = "call"
+definition = "One dp_timing_mcrb() call: the modified Cramér-Rao bound on symbol timing for a pulse, its samples a symbol, Es/N0 and the symbols observed, alternating the rectangle and the root-raised cosine with pow() in the call; its own translation unit, so the time includes the call a C caller cannot inline."
+domain = "call"
+count = 1
+
 ["c:spectral::kaiser_window[4096]"]
 name = "Kaiser window design, 4,096 points"
 unit = "bin"
@@ -1755,4 +1769,16 @@ samples = 1
 name = "Costas carrier loop, third order, from Python"
 unit = "sample"
 definition = "Costas.steps on 65,536 samples of a BPSK carrier with the loop switched to third order (set_order), per input sample."
+samples = 1
+
+["c:timing_est::estimate"]
+name = "Feedforward symbol-timing estimate"
+unit = "sample"
+definition = "One SymbolTimingEstimator estimate over a 65,536-sample block at 4 samples per symbol: each sample's power rotated onto the symbol clock and summed; per input sample."
+samples = 1
+
+["py:timing_est::test_bench_estimate_64k"]
+name = "Feedforward symbol-timing estimate, from Python"
+unit = "sample"
+definition = "SymbolTimingEstimator.estimate on a 65,536-sample block at 4 samples per symbol, per input sample."
 samples = 1

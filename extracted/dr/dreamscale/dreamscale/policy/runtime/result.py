@@ -33,6 +33,8 @@ def result_from_chunk(
     else:
         data_plane_rtt_ms = _finite_ms(data_plane_rtt_ms)
     worker_queue_ms = _runtime_server_ms(chunk, "gpu_queue_ms")
+    if worker_queue_ms is None:
+        worker_queue_ms = _runtime_server_ms(chunk, "executor_queue_ms")
     worker_postprocess_ms = None
     if (
         server_total_ms is not None

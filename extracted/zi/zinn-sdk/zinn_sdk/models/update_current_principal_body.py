@@ -15,9 +15,8 @@ T = TypeVar("T", bound="UpdateCurrentPrincipalBody")
 class UpdateCurrentPrincipalBody:
     """
     Attributes:
-        locale (str | Unset): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
-        currency (str | Unset): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example:
-            USD.
+        locale (str | Unset): BCP-47 / ISO locale code from the language registry. Example: en.
+        currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Example: USD.
         analytics_opted_out (bool | Unset): Ask not to have your use of the app measured, or ask to be measured again.
             ⚖️ Owner ruling 2026-08-24 — product analytics in the signed-in app runs on legitimate interest with this
             switch, not behind a cookie banner.

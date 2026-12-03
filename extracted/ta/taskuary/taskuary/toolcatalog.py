@@ -440,7 +440,7 @@ CHIP_TOOL = {'defer': 'task.defer', 'continue': 'agent.continue', 'test_connecti
              'remove': 'task.not_a_task', 'retriage': 'message.retriage', 'share': 'task.share'}
 # ...and the buttons that are the page's alone: each answers the screen it is on, never a sentence (a test holds every
 # button in buttons.json to one of the three)
-PAGE_ONLY = {'new_task': "the page's own New task - the model makes one with task.create_from_text", 'fix': "wears the failure's own fix", 'try_again': 'repeats the press it stands under', 'trust_start': "a refused start's own way on - the owner's word on a stranger, never the model's", 'walk_here': 'the walk handed to a phone chat, brought back to the desk',
+PAGE_ONLY = {'browser_back': "the browser view's own history - the agent drives its tab with the browser tool", 'browser_forward': "the browser view's own history - the agent drives its tab with the browser tool", 'browser_reload': "the browser view's own reload - the agent drives its tab with the browser tool", 'new_task': "the page's own New task - the model makes one with task.create_from_text", 'fix': "wears the failure's own fix", 'try_again': 'repeats the press it stands under', 'trust_start': "a refused start's own way on - the owner's word on a stranger, never the model's", 'walk_here': 'the walk handed to a phone chat, brought back to the desk',
              'review_changes': "opens the agent's diff", 'back': "the walk's step up the list - the row above the one on the table; button.light back brings it up",
              'new_task': 'the model makes one with task.create_from_text; naming the button too pushed the index over its cap',
              'report_bug': 'a failure the app cannot fix opens the bug report, which the owner reads before it goes',
@@ -486,7 +486,7 @@ WHERE = (
     ('reports and workflows', 'reports.list', {}),
     ('the agents, which brain does what', 'agents.list', {}),
     ('the repositories a coding agent works in', 'repos.list', {}),
-    ("the owner's meetings", 'calendar.read', {'from': 'tomorrow'}),
+    ("the owner's meetings", 'calendar.read', {'since': 'tomorrow'}),
     ('what is failing, or failed', 'errors.list', {}),
     ('a part of Taskuary NOT WORKING - a connection, a sync', 'app.health', {'name': 'whatsapp'}),
     ('what you remember of the owner', 'memory.list', {}),
@@ -575,6 +575,10 @@ READS = {
     'asks.list':        ("what the owner asked you to do (the work they handed over in this chat, on the phone or with New) and where "
                          'each stands - `status`: open (the default) | all; `limit`. YOUR OPEN ASKS in the turn already shows the newest'),
     'message.read':     'one message in full - who, when, its task and the whole text. `mid`: the m-number timeline.search printed',
+    # ...AND THE MAILBOX ITSELF, by the one read every road takes (mailboxread; the owner, 2026-12-02: "one mailbox read tool ... for every agent")
+    'mailbox.read':     ("the connected mailboxes themselves, not the saved history - `folder`: inbox | sent | all | a folder's name (none: inbox and "
+                         "sent); `since`/`until`: YYYY-MM-DD; `who`: the other side; `words`; `page`: the token the last answer gave. A page at a "
+                         "time, newest first, with each folder's count and whether more remain"),
     'sender.read':      ('one person at a glance - how often they write, their recent messages, their open tasks, when you last '
                          'wrote back and what the owner told you to remember about them. `who`: a name or an address'),
     # ...and the owner's docs your instructions do NOT carry, by name (2026-11-02): SOUL, JOB, COUNSEL and LEARNED ride every turn, but
@@ -594,7 +598,8 @@ READS = {
     'pipe.read':        ('every row on the work rail WITH WHAT IT SAYS - sender, subject, lane, age and the sender\'s own words (quoted '
                          'history cut) - in one call, however many rows. `section`: task | later | reports | ideas | fyi (or a lane; '
                          'none for all); `who`: a sender - "summarize my FYI", "what\'s in reports", "anything from Erin on the rail"'),
-    'calendar.read':   ('the owner\'s meetings - `from`: today (the default) | tomorrow | YYYY-MM-DD; `days`: how many (7 by default). '
+    'calendar.read':   ('the owner\'s meetings, past or ahead - `since` and `until`: today (since\'s default) | tomorrow | yesterday | YYYY-MM-DD; '
+                         'until is two weeks on by default. '
                          'Reads the calendar live, so it takes a moment'),
     'activity.list':    ('what happened, from the audit trail: counts by kind and the latest entries. `days` (1 by default); '
                          '`who`: you | agents | all'),
@@ -682,7 +687,7 @@ def valid(kind: str, params: dict) -> str:
         need = {'app.find': ('query',), 'task.read': ('ref', 'id'), 'report.read': ('title', 'source_id'), 'timeline.search': (),
                 'reports.list': (), 'settings.list': (), 'setting.read': ('key', 'label'),
                 'connections.list': (), 'connection.read': ('name', 'connector_id'), 'agents.list': (),
-                'knowledge.search': ('query',), 'tasks.list': (), 'asks.list': (), 'message.read': ('mid', 'id'),
+                'knowledge.search': ('query',), 'tasks.list': (), 'asks.list': (), 'message.read': ('mid', 'id'), 'mailbox.read': (),
                 'sender.read': ('who', 'sender'), 'docs.search': ('query', 'section'), 'agents.now': (), 'approvals.list': (), 'pipe.list': (), 'pipe.read': (),
                 'calendar.read': (), 'activity.list': (), 'errors.list': (), 'memory.list': (), 'memory.about': ('who',), 'rules.list': (), 'missed.check': (), 'app.health': (),
                 'repos.list': (), 'tools.list': (), 'tools.describe': ('kind',), 'deleted.list': (), 'outputs.find': ()}[kind]

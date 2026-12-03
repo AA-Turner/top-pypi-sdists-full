@@ -106,8 +106,8 @@ def sync_detailed(
     was issued with, because it is referenced by a digest of the exact image.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBrandLogoBody):
 
     Raises:
@@ -153,8 +153,8 @@ def sync(
     was issued with, because it is referenced by a digest of the exact image.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBrandLogoBody):
 
     Raises:
@@ -195,8 +195,8 @@ async def asyncio_detailed(
     was issued with, because it is referenced by a digest of the exact image.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBrandLogoBody):
 
     Raises:
@@ -240,8 +240,8 @@ async def asyncio(
     was issued with, because it is referenced by a digest of the exact image.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBrandLogoBody):
 
     Raises:

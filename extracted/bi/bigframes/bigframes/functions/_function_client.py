@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import textwrap
@@ -58,6 +59,10 @@ _VPC_EGRESS_SETTINGS_MAP = types.MappingProxyType(
 
 # BQ managed functions (@udf) currently only support Python 3.11.
 _MANAGED_FUNC_PYTHON_VERSION = "python-3.11"
+
+# Label key used to distinguish client-side retries of our own create_function()
+# RPC (b/437124912) from pre-existing Cloud Functions created by another actor.
+_DEPLOY_NONCE_LABEL_KEY = "bigframes-deploy-nonce"
 
 
 class FunctionClient:
@@ -127,21 +132,54 @@ class FunctionClient:
         )
         logger.info(f"Created bigframes function {query_job.ddl_target_routine}")
 
-    def _format_function_options(self, function_options: dict) -> str:
-        def format_val(val):
-            if isinstance(val, str):
-                return f"'{val}'"
-            if isinstance(val, (list, tuple)):
-                return str(list(val))
-            return str(val)
+    def _format_function_options(self, function_options: dict[str, Any]) -> str:
+        # Deferred import to avoid circular dependency
+        from bigframes.core.compile.sqlglot import sql as sg_sql
 
         return ", ".join(
             [
-                f"{key}={format_val(val)}"
+                f"{key}={sg_sql.to_sql(sg_sql.literal(val))}"
                 for key, val in function_options.items()
                 if val is not None
             ]
         )
+
+    def _compile_remote_function_ddl(
+        self,
+        routine_ref: bigquery.RoutineReference,
+        udf_def: udf_def.RemoteFunctionConfig,
+    ) -> str:
+        # Deferred import to avoid circular dependency
+        from bigframes.core.compile.sqlglot import sql as sg_sql
+
+        remote_function_options = {
+            "endpoint": udf_def.endpoint,
+            "max_batching_rows": udf_def.max_batching_rows,
+        }
+        if udf_def.bq_metadata:
+            # We are using the description field to store this structured
+            # bigframes specific metadata for the lack of a better option
+            remote_function_options["description"] = udf_def.bq_metadata
+
+        remote_function_options_str = self._format_function_options(
+            remote_function_options
+        )
+        _validate_routine_name(routine_ref.routine_id)
+        bq_function_id = sg_sql.to_sql(
+            sg_sql.qualified_identifier(
+                routine_ref.project, routine_ref.dataset_id, routine_ref.routine_id
+            )
+        )
+        bq_connection_id = sg_sql.to_sql(
+            sg_sql.qualified_identifier(
+                routine_ref.project, self._bq_location, udf_def.connection_id
+            )
+        )
+        return f"""
+            CREATE OR REPLACE FUNCTION {bq_function_id}({udf_def.signature.to_sql_input_signature()})
+            RETURNS {udf_def.signature.with_devirtualize().output.sql_type}
+            REMOTE WITH CONNECTION {bq_connection_id}
+            OPTIONS ({remote_function_options_str})"""
 
     def create_bq_remote_function(
         self,
@@ -152,6 +190,7 @@ class FunctionClient:
     ):
         """Create a BigQuery remote function given the artifacts of a user defined
         function and the http endpoint of a corresponding cloud function."""
+        _validate_routine_name(routine_ref.routine_id)
 
         if maybe_reuse:
             existing_rf_spec = self.get_remote_function_specs(routine_ref)
@@ -162,35 +201,7 @@ class FunctionClient:
         if try_create_connection:
             self._create_bq_connection(udf_def.connection_id, routine_ref.project)
 
-        # Create BQ function
-        # https://cloud.google.com/bigquery/docs/reference/standard-sql/remote-functions#create_a_remote_function_2
-
-        remote_function_options = {
-            "endpoint": udf_def.endpoint,
-            "max_batching_rows": udf_def.max_batching_rows,
-        }
-
-        if udf_def.bq_metadata:
-            # We are using the description field to store this structured
-            # bigframes specific metadata for the lack of a better option
-            remote_function_options["description"] = udf_def.bq_metadata
-
-        remote_function_options_str = self._format_function_options(
-            remote_function_options
-        )
-
-        import bigframes.core.sql
-        import bigframes.core.utils
-
-        # removes anything that isn't letter, number or underscore
-        _validate_routine_name(routine_ref.routine_id)
-        bq_function_name_escaped = bigframes.core.sql.identifier(routine_ref.routine_id)
-        create_function_ddl = f"""
-            CREATE OR REPLACE FUNCTION `{routine_ref.project}.{routine_ref.dataset_id}`.{bq_function_name_escaped}({udf_def.signature.to_sql_input_signature()})
-            RETURNS {udf_def.signature.with_devirtualize().output.sql_type}
-            REMOTE WITH CONNECTION `{routine_ref.project}.{self._bq_location}.{udf_def.connection_id}`
-            OPTIONS ({remote_function_options_str})"""
-
+        create_function_ddl = self._compile_remote_function_ddl(routine_ref, udf_def)
         logger.info(f"Creating BQ remote function: {create_function_ddl}")
 
         self._ensure_dataset_exists(
@@ -198,29 +209,9 @@ class FunctionClient:
         )
         self._create_bq_function(create_function_ddl)
 
-    def provision_bq_managed_function(
-        self,
-        routine_ref: bigquery.RoutineReference,
-        config: udf_def.ManagedFunctionConfig,
-    ):
-        """Create a BigQuery managed function."""
-
-        # TODO(b/406283812): Expose the capability to pass down
-        # capture_references=True in the public udf API.
-        if (
-            config.capture_references
-            and (python_version := _utils.get_python_version())
-            != _MANAGED_FUNC_PYTHON_VERSION
-        ):
-            raise bf_formatting.create_exception_with_feedback_link(
-                NotImplementedError,
-                f"Capturing references for udf is currently supported only in Python version {_MANAGED_FUNC_PYTHON_VERSION}, you are running {python_version}.",
-            )
-
-        # Create BQ managed function.
-        bq_function_args = config.signature.to_sql_input_signature()
-        bq_function_return_type = config.signature.with_devirtualize().output.sql_type
-
+    def _build_managed_function_options(
+        self, config: udf_def.ManagedFunctionConfig
+    ) -> dict[str, Any]:
         managed_function_options: dict[str, Any] = {
             "runtime_version": _MANAGED_FUNC_PYTHON_VERSION,
             "entry_point": "bigframes_handler",
@@ -242,46 +233,73 @@ class FunctionClient:
         )
         if packages:
             managed_function_options["packages"] = packages
+        return managed_function_options
+
+    def _compile_managed_function_ddl(
+        self,
+        routine_ref: bigquery.RoutineReference,
+        config: udf_def.ManagedFunctionConfig,
+    ) -> str:
+        # Deferred import to avoid circular dependency
+        from bigframes.core.compile.sqlglot import sql as sg_sql
+
+        _validate_routine_name(routine_ref.routine_id)
+        bq_function_args = config.signature.to_sql_input_signature()
+        bq_function_return_type = config.signature.with_devirtualize().output.sql_type
         managed_function_options_str = self._format_function_options(
-            managed_function_options
+            self._build_managed_function_options(config)
         )
-
-        persistent_func_id = (
-            f"`{routine_ref.project}.{routine_ref.dataset_id}.{routine_ref.routine_id}`"
+        persistent_func_id = sg_sql.to_sql(
+            sg_sql.qualified_identifier(
+                routine_ref.project, routine_ref.dataset_id, routine_ref.routine_id
+            )
         )
-
         with_connection_clause = (
-            (
-                f"WITH CONNECTION `{routine_ref.project}.{self._bq_location}.{config.bq_connection_id}`"
+            "WITH CONNECTION "
+            + sg_sql.to_sql(
+                sg_sql.qualified_identifier(
+                    routine_ref.project, self._bq_location, config.bq_connection_id
+                )
             )
             if config.bq_connection_id
             else ""
         )
-
-        # Generate the complete Python code block for the managed Python UDF,
-        # including the user's function, necessary imports, and the BigQuery
-        # handler wrapper.
         python_code_block = bff_template.generate_managed_function_code(
             config.code, config.signature, config.capture_references
         )
+        python_code_literal = sg_sql.to_sql(sg_sql.literal(python_code_block))
 
-        create_function_ddl = (
-            textwrap.dedent(
-                f"""
+        return textwrap.dedent(
+            f"""
                 CREATE OR REPLACE FUNCTION {persistent_func_id}({bq_function_args})
                 RETURNS {bq_function_return_type}
                 LANGUAGE python
                 {with_connection_clause}
                 OPTIONS ({managed_function_options_str})
-                AS r'''
-                __UDF_PLACE_HOLDER__
-                '''
+                AS {python_code_literal}
             """
-            )
-            .strip()
-            .replace("__UDF_PLACE_HOLDER__", python_code_block)
-        )
+        ).strip()
 
+    def provision_bq_managed_function(
+        self,
+        routine_ref: bigquery.RoutineReference,
+        config: udf_def.ManagedFunctionConfig,
+    ):
+        """Create a BigQuery managed function."""
+
+        # TODO(b/406283812): Expose the capability to pass down
+        # capture_references=True in the public udf API.
+        if (
+            config.capture_references
+            and (python_version := _utils.get_python_version())
+            != _MANAGED_FUNC_PYTHON_VERSION
+        ):
+            raise bf_formatting.create_exception_with_feedback_link(
+                NotImplementedError,
+                f"Capturing references for udf is currently supported only in Python version {_MANAGED_FUNC_PYTHON_VERSION}, you are running {python_version}.",
+            )
+
+        create_function_ddl = self._compile_managed_function_ddl(routine_ref, config)
         self._ensure_dataset_exists(
             bigquery.DatasetReference(routine_ref.project, routine_ref.dataset_id)
         )
@@ -299,17 +317,103 @@ class FunctionClient:
             self._gcp_project_id, self._cf_location, name
         )
 
-    def get_cloud_function_endpoint(self, name) -> str | None:
-        """Get the http endpoint of a cloud function if it exists."""
+    def _canonical_cloud_build_service_account(
+        self, cloud_build_service_account: str
+    ) -> str:
+        return (
+            cloud_build_service_account
+            if "/" in cloud_build_service_account
+            else f"projects/{self._gcp_project_id}/serviceAccounts/{cloud_build_service_account}"
+        )
+
+    def _matches_cloud_function_config(
+        self,
+        existing: functions_v2.Function,
+        config: udf_def.CloudRunFunctionConfig,
+    ) -> bool:
+        """Verify security-critical and runtime fields on an existing Cloud Function."""
+        service_config = existing.service_config
+        build_config = existing.build_config
+
+        expected_runtime = _utils.get_python_version(is_compat=True)
+        if build_config.runtime != expected_runtime:
+            return False
+
+        if config.ingress_settings in _INGRESS_SETTINGS_MAP:
+            if (
+                service_config.ingress_settings
+                != _INGRESS_SETTINGS_MAP[config.ingress_settings]
+            ):
+                return False
+
+        if config.cloud_run_service_account is not None:
+            if service_config.service_account_email != config.cloud_run_service_account:
+                return False
+
+        if (existing.kms_key_name or None) != (config.kms_key_name or None):
+            return False
+
+        if config.docker_repository is not None:
+            if build_config.docker_repository != config.docker_repository:
+                return False
+
+        if config.cloud_build_service_account is not None:
+            expected_build_sa = self._canonical_cloud_build_service_account(
+                config.cloud_build_service_account
+            )
+            if build_config.service_account != expected_build_sa:
+                return False
+
+        if config.vpc_connector is not None:
+            if service_config.vpc_connector != config.vpc_connector:
+                return False
+            egress_setting = (
+                config.vpc_connector_egress_settings or "private-ranges-only"
+            )
+            if egress_setting in _VPC_EGRESS_SETTINGS_MAP:
+                if (
+                    service_config.vpc_connector_egress_settings
+                    != _VPC_EGRESS_SETTINGS_MAP[egress_setting]
+                ):
+                    return False
+        elif service_config.vpc_connector:
+            return False
+
+        return True
+
+    def get_cloud_function_endpoint(
+        self,
+        name: str,
+        *,
+        expected_config: udf_def.CloudRunFunctionConfig | None = None,
+    ) -> str | None:
+        """Get the http endpoint of a cloud function if it exists.
+
+        When ``expected_config`` is provided, verifies that the existing Cloud
+        Function matches security-critical configuration before reusing it, and
+        waits for URL propagation if the function already exists with an empty
+        URI.
+        """
         fully_qualified_name = self.get_cloud_function_fully_qualified_name(name)
         try:
             response = self._cloud_functions_client.get_function(
                 name=fully_qualified_name
             )
-            return response.service_config.uri
         except google.api_core.exceptions.NotFound:
-            pass
-        return None
+            return None
+
+        if expected_config is not None:
+            if not self._matches_cloud_function_config(response, expected_config):
+                raise bf_formatting.create_exception_with_feedback_link(
+                    ValueError,
+                    f"Existing cloud function '{name}' does not match the "
+                    "requested configuration. Pass reuse=False to deploy a new "
+                    "cloud function.",
+                )
+            if not response.service_config.uri:
+                return self._get_cloud_function_endpoint_with_retry(name)
+
+        return response.service_config.uri
 
     def _generate_cloud_function_code(
         self,
@@ -322,6 +426,7 @@ class FunctionClient:
 
         # requirements.txt
         if code_def.package_requirements:
+            _utils._validate_package_requirements(code_def.package_requirements)
             requirements_txt = os.path.join(directory, "requirements.txt")
             with open(requirements_txt, "w") as f:
                 f.write("\n".join(code_def.package_requirements))
@@ -352,6 +457,8 @@ class FunctionClient:
         self,
         name: str,
         func_def: udf_def.CloudRunFunctionConfig,
+        *,
+        maybe_reuse: bool = False,
     ) -> str:
         """Create a cloud function from the given user defined function."""
 
@@ -429,13 +536,10 @@ class FunctionClient:
                 function.build_config.docker_repository = config.docker_repository
 
             if config.cloud_build_service_account is not None:
-                canonical_cloud_build_service_account = (
-                    config.cloud_build_service_account
-                    if "/" in config.cloud_build_service_account
-                    else f"projects/{self._gcp_project_id}/serviceAccounts/{config.cloud_build_service_account}"
-                )
                 function.build_config.service_account = (
-                    canonical_cloud_build_service_account
+                    self._canonical_cloud_build_service_account(
+                        config.cloud_build_service_account
+                    )
                 )
 
             function.service_config = functions_v2.ServiceConfig()
@@ -503,6 +607,13 @@ class FunctionClient:
             )
             if config.kms_key_name:
                 function.kms_key_name = config.kms_key_name
+
+            # Tag this creation attempt with a per-call nonce so that if
+            # create_function() retries after succeeding on the server
+            # (b/437124912), we can verify the AlreadyExists resource is ours
+            # rather than a pre-existing function created by another actor.
+            deploy_nonce = secrets.token_hex(16)
+            function.labels = {_DEPLOY_NONCE_LABEL_KEY: deploy_nonce}
             create_function_request.function = function
 
             # Create the cloud function and wait for it to be ready to use
@@ -518,15 +629,23 @@ class FunctionClient:
                 # Cleanup
                 os.remove(archive_path)
             except google.api_core.exceptions.AlreadyExists:
-                # b/437124912: The most likely scenario is that
-                # `create_function` had a retry due to a network issue. The
-                # retried request then fails because the first call actually
-                # succeeded, but we didn't get the successful response back.
-                #
-                # Since the function name was randomly chosen to avoid
-                # conflicts, we know the AlreadyExist can only happen because
-                # we created it. This error is safe to ignore.
-                pass
+                existing = self._cloud_functions_client.get_function(
+                    name=self.get_cloud_function_fully_qualified_name(name)
+                )
+                existing_labels = existing.labels or {}
+                is_own_retry = (
+                    existing_labels.get(_DEPLOY_NONCE_LABEL_KEY) == deploy_nonce
+                )
+                if is_own_retry:
+                    # b/437124912: Client retry after attempt #1 succeeded.
+                    endpoint = existing.service_config.uri
+                elif maybe_reuse and self._matches_cloud_function_config(
+                    existing, config
+                ):
+                    # Concurrent reuse=True deployment with matching config.
+                    endpoint = existing.service_config.uri
+                else:
+                    raise
 
         # Fetch the endpoint with retries if it wasn't returned by the operation
         if not endpoint:
@@ -576,7 +695,7 @@ def _validate_routine_name(name: str) -> None:
     """Validate that the given name is a valid BigQuery routine name."""
     # Routine IDs can contain only letters (a-z, A-Z), numbers (0-9), or underscores (_)
     # must also start with a letter or underscore only
-    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", name):
         raise ValueError(
             "Routine ID can contain only letters (a-z, A-Z), numbers (0-9), or underscores (_)"
         )

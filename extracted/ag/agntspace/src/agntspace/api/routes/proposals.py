@@ -1155,6 +1155,15 @@ def _load_capability_proposals(vault_dir: Path, kind: str) -> list[dict[str, Any
             "/api/shared-slugs/proposals/{id}/approve",
             "/api/shared-slugs/proposals/{id}/reject",
         ),
+        # 2026-11-24: a base's library holds the same file more than once.
+        # One card per base; approve keeps one copy of each and moves the
+        # spare ones to the base's archive folder.
+        "library-duplicates": (
+            "library_duplicates",
+            "/proposals?kind=library_duplicates",
+            "/api/library-duplicates/proposals/{id}/approve",
+            "/api/library-duplicates/proposals/{id}/reject",
+        ),
         # 2026-07-29 — wiki pages whose TITLE is a description rather than a
         # name ("Implied role from the image"), so no source can ever fill
         # them and they are re-offered to the compile pass forever. Approve is
@@ -2077,6 +2086,7 @@ async def aggregate_pending_proposals(
         ("duplicate_article", lambda: _load_capability_proposals(vault_dir, "duplicate-article")),
         # 2026-11-23 — two subject articles under one slug → fold in or separate
         ("shared_slug", lambda: _load_capability_proposals(vault_dir, "shared-slug")),
+        ("library_duplicates", lambda: _load_capability_proposals(vault_dir, "library-duplicates")),
         ("pseudo_entity_stub", lambda: _load_capability_proposals(vault_dir, "pseudo-entity-stub")),
         # 2026-07-27 — date-bound open loops → calendar-entry proposals
         ("calendar_promotion", lambda: _load_capability_proposals(vault_dir, "calendar-promotion")),

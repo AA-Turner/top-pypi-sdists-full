@@ -49,16 +49,15 @@ class PartnerSiteMove:
         updated_at (datetime.datetime):
         live_at (datetime.datetime | None):
         step (PartnerSiteMoveStep | Unset): Where the move is, finer than `status` — show it with `progress` and
-            `elapsed_seconds` so a long import never looks crashed. There is no size limit and no clock on a move's size
-            (D28455), so a large move is simply long. **`waiting_for_space`**: the server is short of disk for this archive;
-            the move re-checks every 10 minutes by itself (`progress.unit` `mb_free`: `done` = free MB on the server,
-            `total` = MB it needs) and continues — never a refusal, `status` stays `importing`. **Is it advancing?** While
-            `status` is `importing` the platform re-reads the server every ~10 s and writes `updated_at` each time it gets
-            an answer: `progress.done` rises during `downloading` (`bytes`) and `importing_files` (`files`);
-            `importing_database` has no counter (only `step_started_at` and `updated_at`). **A real stall** is `updated_at`
-            not moving for 15 minutes while `status` is `importing` (we have lost the server), or `progress.done` not moving
-            for 60 minutes in `downloading`/`importing_files`. A long `importing_database` or a `waiting_for_space` is not a
-            stall.
+            `elapsed_seconds` so a long import never looks crashed. There is no size limit and no clock on a move's size, so
+            a large move is simply long. **`waiting_for_space`**: the server is short of disk for this archive; the move re-
+            checks every 10 minutes by itself (`progress.unit` `mb_free`: `done` = free MB on the server, `total` = MB it
+            needs) and continues — never a refusal, `status` stays `importing`. **Is it advancing?** While `status` is
+            `importing` the platform re-reads the server every ~10 s and writes `updated_at` each time it gets an answer:
+            `progress.done` rises during `downloading` (`bytes`) and `importing_files` (`files`); `importing_database` has
+            no counter (only `step_started_at` and `updated_at`). **A real stall** is `updated_at` not moving for 15 minutes
+            while `status` is `importing` (we have lost the server), or `progress.done` not moving for 60 minutes in
+            `downloading`/`importing_files`. A long `importing_database` or a `waiting_for_space` is not a stall.
         progress (PartnerSiteMoveProgress | Unset): Measured on the hosting box while it applies the archive. `null`
             means not known yet — never zero.
         started_at (datetime.datetime | Unset):
@@ -73,13 +72,13 @@ class PartnerSiteMove:
         waiting_since (datetime.datetime | None | Unset):
         reminders_sent (int | Unset):
         extra_disk_mb (int | Unset): Free disk space (MB) this move gave the site on top of its plan so the move could
-            land whatever its size (D28455). `0` when the plan's own space was enough. Always present.
-        extra_disk_expires_at (datetime.datetime | None | Unset): When `extra_disk_mb` ends: **7 days after `live_at`**
-            (D28457). `null` while the move is still running (the extra is open-ended until it goes live) or when there is
-            no extra. Nothing is deleted then: the site's disk ceiling returns to the plan's, and the ordinary quota
-            warnings, and a freeze on writes if the site stays over, take over. The customer is told at go-live and again 48
-            hours before — show the date beside the move so they can upgrade or clean up in time. A retried move re-opens it
-            until its new go-live.
+            land whatever its size. `0` when the plan's own space was enough. Always present.
+        extra_disk_expires_at (datetime.datetime | None | Unset): When `extra_disk_mb` ends: **7 days after `live_at`**.
+            `null` while the move is still running (the extra is open-ended until it goes live) or when there is no extra.
+            Nothing is deleted then: the site's disk ceiling returns to the plan's, and the ordinary quota warnings, and a
+            freeze on writes if the site stays over, take over. The customer is told at go-live and again 48 hours before —
+            show the date beside the move so they can upgrade or clean up in time. A retried move re-opens it until its new
+            go-live.
     """
 
     id: UUID

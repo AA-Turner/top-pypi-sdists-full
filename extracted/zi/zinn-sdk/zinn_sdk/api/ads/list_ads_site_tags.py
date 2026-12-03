@@ -74,11 +74,11 @@ def sync_detailed(
 ) -> Response[AdsSiteTagList | Error]:
     """Install on any site — the organisation's site tags with their install code.
 
-     Gated on `ads.view` (docs/1006 §84, za-128). One row per non-WordPress site: the network tag ids
-    (Google Ads `AW-…`, GA4 `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per
-    outcome kind and the consent default. `install` holds the universal snippet, the Shopify custom-
-    pixel code and the GTM container path, all generated from the same row. `suggested_hosts` are sites
-    already named as an ad account's tracking site that have no tag yet.
+     Gated on `ads.view`. One row per non-WordPress site: the network tag ids (Google Ads `AW-…`, GA4
+    `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per outcome kind and the consent
+    default. `install` holds the universal snippet, the Shopify custom-pixel code and the GTM container
+    path, all generated from the same row. `suggested_hosts` are sites already named as an ad account's
+    tracking site that have no tag yet.
 
     Args:
         org_id (UUID | Unset):
@@ -109,11 +109,11 @@ def sync(
 ) -> AdsSiteTagList | Error | None:
     """Install on any site — the organisation's site tags with their install code.
 
-     Gated on `ads.view` (docs/1006 §84, za-128). One row per non-WordPress site: the network tag ids
-    (Google Ads `AW-…`, GA4 `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per
-    outcome kind and the consent default. `install` holds the universal snippet, the Shopify custom-
-    pixel code and the GTM container path, all generated from the same row. `suggested_hosts` are sites
-    already named as an ad account's tracking site that have no tag yet.
+     Gated on `ads.view`. One row per non-WordPress site: the network tag ids (Google Ads `AW-…`, GA4
+    `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per outcome kind and the consent
+    default. `install` holds the universal snippet, the Shopify custom-pixel code and the GTM container
+    path, all generated from the same row. `suggested_hosts` are sites already named as an ad account's
+    tracking site that have no tag yet.
 
     Args:
         org_id (UUID | Unset):
@@ -139,11 +139,11 @@ async def asyncio_detailed(
 ) -> Response[AdsSiteTagList | Error]:
     """Install on any site — the organisation's site tags with their install code.
 
-     Gated on `ads.view` (docs/1006 §84, za-128). One row per non-WordPress site: the network tag ids
-    (Google Ads `AW-…`, GA4 `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per
-    outcome kind and the consent default. `install` holds the universal snippet, the Shopify custom-
-    pixel code and the GTM container path, all generated from the same row. `suggested_hosts` are sites
-    already named as an ad account's tracking site that have no tag yet.
+     Gated on `ads.view`. One row per non-WordPress site: the network tag ids (Google Ads `AW-…`, GA4
+    `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per outcome kind and the consent
+    default. `install` holds the universal snippet, the Shopify custom-pixel code and the GTM container
+    path, all generated from the same row. `suggested_hosts` are sites already named as an ad account's
+    tracking site that have no tag yet.
 
     Args:
         org_id (UUID | Unset):
@@ -172,11 +172,11 @@ async def asyncio(
 ) -> AdsSiteTagList | Error | None:
     """Install on any site — the organisation's site tags with their install code.
 
-     Gated on `ads.view` (docs/1006 §84, za-128). One row per non-WordPress site: the network tag ids
-    (Google Ads `AW-…`, GA4 `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per
-    outcome kind and the consent default. `install` holds the universal snippet, the Shopify custom-
-    pixel code and the GTM container path, all generated from the same row. `suggested_hosts` are sites
-    already named as an ad account's tracking site that have no tag yet.
+     Gated on `ads.view`. One row per non-WordPress site: the network tag ids (Google Ads `AW-…`, GA4
+    `G-…`, Microsoft UET, Meta pixel), the Google Ads conversion label per outcome kind and the consent
+    default. `install` holds the universal snippet, the Shopify custom-pixel code and the GTM container
+    path, all generated from the same row. `suggested_hosts` are sites already named as an ad account's
+    tracking site that have no tag yet.
 
     Args:
         org_id (UUID | Unset):

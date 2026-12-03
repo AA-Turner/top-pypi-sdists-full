@@ -23,15 +23,13 @@ T = TypeVar("T", bound="MarketplacePayoutStatement")
 @_attrs_define
 class MarketplacePayoutStatement:
     """One payout's statement, which is also the self-billed invoice Zinn Digital® raises on the seller's behalf under the
-    self-billing agreement (docs/78 §11.4, §13.2; docs/82 §8). The dashboard renders it in the seller's own locale —
-    `vat_treatment` is a CODE it words.
+    self-billing agreement. The dashboard renders it in the seller's own locale — `vat_treatment` is a CODE it words.
 
         Attributes:
-            payout_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            payout_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             statement_number (str):
             issued_at (datetime.datetime):
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             supplier (MarketplacePayoutStatementSupplier): The seller — the supplier on a self-billed invoice.
             customer (MarketplacePayoutStatementCustomer): Our issuing legal entity — the customer on a self-billed invoice.
             vat_treatment (MarketplacePayoutStatementVatTreatment):

@@ -109,8 +109,13 @@ def sync_detailed(
     `sites.view` **and** `sites.restart`, which is already the "make this thing stop and start again"
     authority.
 
+    ⛔ **`422` (`refusal.compute.trafficCapStart`) for `start` or `reboot` on a machine the traffic cap
+    powered off**: it would run straight back past its line and be stopped again. Buying extra traffic
+    starts it; so does the confirmed monthly reset (two valid readings under the line). `stop` is always
+    allowed.
+
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputePowerRequest): What to do to the machine.
 
@@ -155,8 +160,13 @@ def sync(
     `sites.view` **and** `sites.restart`, which is already the "make this thing stop and start again"
     authority.
 
+    ⛔ **`422` (`refusal.compute.trafficCapStart`) for `start` or `reboot` on a machine the traffic cap
+    powered off**: it would run straight back past its line and be stopped again. Buying extra traffic
+    starts it; so does the confirmed monthly reset (two valid readings under the line). `stop` is always
+    allowed.
+
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputePowerRequest): What to do to the machine.
 
@@ -196,8 +206,13 @@ async def asyncio_detailed(
     `sites.view` **and** `sites.restart`, which is already the "make this thing stop and start again"
     authority.
 
+    ⛔ **`422` (`refusal.compute.trafficCapStart`) for `start` or `reboot` on a machine the traffic cap
+    powered off**: it would run straight back past its line and be stopped again. Buying extra traffic
+    starts it; so does the confirmed monthly reset (two valid readings under the line). `stop` is always
+    allowed.
+
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputePowerRequest): What to do to the machine.
 
@@ -240,8 +255,13 @@ async def asyncio(
     `sites.view` **and** `sites.restart`, which is already the "make this thing stop and start again"
     authority.
 
+    ⛔ **`422` (`refusal.compute.trafficCapStart`) for `start` or `reboot` on a machine the traffic cap
+    powered off**: it would run straight back past its line and be stopped again. Buying extra traffic
+    starts it; so does the confirmed monthly reset (two valid readings under the line). `stop` is always
+    allowed.
+
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputePowerRequest): What to do to the machine.
 

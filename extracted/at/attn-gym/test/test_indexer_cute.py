@@ -1,4 +1,4 @@
-"""Tests for the CuTeDSL (SM100/SM103) indexer backend.
+"""Tests for the CuTeDSL (SM100 family) indexer backend.
 
 Validates that the cute backend produces the same Top-K index sets as the
 eager reference, that FP64 scores at kernel-selected positions are at or
@@ -11,6 +11,7 @@ import math
 import pytest
 import torch
 
+from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.sparse.indexer import lightning_indexer
 from attn_gym.sparse.indexer.ops import _indexer_op
 from attn_gym.testing.indexer import (
@@ -23,8 +24,8 @@ from attn_gym.testing.indexer import (
 def _skip_no_supported_gpu():
     if not torch.cuda.is_available():
         pytest.skip("CUDA required for CuTe backend")
-    if torch.cuda.get_device_capability() not in ((10, 0), (10, 3)):
-        pytest.skip("SM100 or SM103 required for CuTe backend")
+    if not cuda_runs_sm100_kernels():
+        pytest.skip("SM100-family GPU required for CuTe backend")
 
 
 def _validate_indices(
@@ -370,7 +371,7 @@ def test_cute_artifact_reused_across_batch_and_tokens(monkeypatch, tmp_path):
 
     monkeypatch.setenv("WARPDRIVE_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("CUTE_DSL_NO_CACHE", raising=False)
-    compilers = (impl._compile_scores, impl._compile_topk)
+    compilers = (impl._compile_scores, impl._compile_topk_kernel)
     for compiler in compilers:
         compiler.cache_clear()
     torch.manual_seed(2026)
@@ -389,7 +390,6 @@ def test_cute_artifact_reused_across_batch_and_tokens(monkeypatch, tmp_path):
                 assert compiler.cache_info().misses == 1
                 assert compiler.cache_info().currsize == 1
         assert impl._compile_scores.is_cached(torch.bfloat16, 64, 128, True, 1, False, True, False)
-        assert impl._compile_topk.is_cached(16, True, 1, False, False, False)
         for compiler in compilers:
             assert compiler.cache_info().hits == 3
             compiler.cache_clear()

@@ -19,7 +19,7 @@ T = TypeVar("T", bound="SiteOwnVps")
 
 @_attrs_define
 class SiteOwnVps:
-    """A website's move onto the customer's own server (docs/88 §11): the offer, and the latest move. See `getSiteOwnVps`.
+    """A website's move onto the customer's own server: the offer, and the latest move. See `getSiteOwnVps`.
 
     Attributes:
         site_id (UUID):

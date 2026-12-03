@@ -1,9 +1,0 @@
-from enum import StrEnum
-
-
-class SeoClientOrderInputContactMethod(StrEnum):
-    EMAIL = "email"
-    TELEGRAM = "telegram"
-
-    def __str__(self) -> str:
-        return str(self.value)

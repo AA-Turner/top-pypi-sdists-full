@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TJobObjectInputEntityTypeType0(str, Enum):
+class TJobObjectInputEntityTypeType0(StrEnum):
     DATASET = "dataset"
     JOB = "job"
     JOB_RUN = "job-run"

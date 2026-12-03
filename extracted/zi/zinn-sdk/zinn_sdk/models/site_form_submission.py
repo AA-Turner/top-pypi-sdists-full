@@ -6,6 +6,7 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.site_form_submission_zinn_optin import SiteFormSubmissionZinnOptin
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="SiteFormSubmission")
@@ -26,6 +27,10 @@ class SiteFormSubmission:
             field_locale (str | Unset): Language of the two e-mails.
             field_website (str | Unset): Honeypot — leave empty.
             cf_turnstile_response (str | Unset):
+            zinn_optin (SiteFormSubmissionZinnOptin | Unset): The visitor opt-in box, sent only when ticked. Never required;
+                it never changes whether the form is mailed.
+            zinn_optin_v (str | Unset): The wording version the box showed.
+            zinn_optin_locale (str | Unset): The wording's locale.
     """
 
     field_to: str
@@ -37,6 +42,9 @@ class SiteFormSubmission:
     field_locale: str | Unset = UNSET
     field_website: str | Unset = UNSET
     cf_turnstile_response: str | Unset = UNSET
+    zinn_optin: SiteFormSubmissionZinnOptin | Unset = UNSET
+    zinn_optin_v: str | Unset = UNSET
+    zinn_optin_locale: str | Unset = UNSET
     additional_properties: dict[str, list[str] | str] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +65,14 @@ class SiteFormSubmission:
         field_website = self.field_website
 
         cf_turnstile_response = self.cf_turnstile_response
+
+        zinn_optin: str | Unset = UNSET
+        if not isinstance(self.zinn_optin, Unset):
+            zinn_optin = self.zinn_optin.value
+
+        zinn_optin_v = self.zinn_optin_v
+
+        zinn_optin_locale = self.zinn_optin_locale
 
         field_dict: dict[str, Any] = {}
         for prop_name, prop in self.additional_properties.items():
@@ -86,6 +102,12 @@ class SiteFormSubmission:
             field_dict["_website"] = field_website
         if cf_turnstile_response is not UNSET:
             field_dict["cf-turnstile-response"] = cf_turnstile_response
+        if zinn_optin is not UNSET:
+            field_dict["zinn_optin"] = zinn_optin
+        if zinn_optin_v is not UNSET:
+            field_dict["zinn_optin_v"] = zinn_optin_v
+        if zinn_optin_locale is not UNSET:
+            field_dict["zinn_optin_locale"] = zinn_optin_locale
 
         return field_dict
 
@@ -110,6 +132,17 @@ class SiteFormSubmission:
 
         cf_turnstile_response = d.pop("cf-turnstile-response", UNSET)
 
+        _zinn_optin = d.pop("zinn_optin", UNSET)
+        zinn_optin: SiteFormSubmissionZinnOptin | Unset
+        if isinstance(_zinn_optin, Unset):
+            zinn_optin = UNSET
+        else:
+            zinn_optin = SiteFormSubmissionZinnOptin(_zinn_optin)
+
+        zinn_optin_v = d.pop("zinn_optin_v", UNSET)
+
+        zinn_optin_locale = d.pop("zinn_optin_locale", UNSET)
+
         site_form_submission = cls(
             field_to=field_to,
             field_email=field_email,
@@ -120,6 +153,9 @@ class SiteFormSubmission:
             field_locale=field_locale,
             field_website=field_website,
             cf_turnstile_response=cf_turnstile_response,
+            zinn_optin=zinn_optin,
+            zinn_optin_v=zinn_optin_v,
+            zinn_optin_locale=zinn_optin_locale,
         )
 
         additional_properties = {}

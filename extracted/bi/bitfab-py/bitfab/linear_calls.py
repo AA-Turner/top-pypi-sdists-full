@@ -49,7 +49,11 @@ _lock = threading.Lock()
 
 def linear_sandbox_on() -> bool:
     session = current_session()
-    return session is not None and session.find_named(LINEAR_SANDBOX_NAME) is not None
+    if session is not None and session.find_named(LINEAR_SANDBOX_NAME) is not None:
+        return True
+    if service_calls.lost_replay_context():
+        raise service_calls.held_back_without_replay_context("A Linear call")
+    return False
 
 
 def _is_linear_host(host: str | None) -> bool:

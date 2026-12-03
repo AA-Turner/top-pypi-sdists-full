@@ -16,7 +16,7 @@ class PermissionCheck:
     """
     Attributes:
         key (str): The machine identifier for the permission. The client owns the human-readable label and the vendor's
-            own name for the grant (i18n — CLAUDE.md §2.7).
+            own name for the grant (i18n).
         state (PermissionState): The verdict for one permission. Three values, and the third is load-bearing: `unknown`
             is what an honest check returns when it could not reach the question — no zone on the account yet, the vendor
             down or rate-limiting, or a well-formed request refused on its content. ⛔ Collapsing it into either neighbour is

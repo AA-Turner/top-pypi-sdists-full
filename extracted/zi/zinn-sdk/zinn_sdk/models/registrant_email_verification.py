@@ -18,8 +18,7 @@ class RegistrantEmailVerification:
     """One domain whose registrant email address the registrar has not confirmed.
 
     Attributes:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str):
         email (str): The address the registrar sent its confirmation link to.
         state (RegistrantEmailVerificationState): `suspended`: the deadline passed and the registry has suspended the

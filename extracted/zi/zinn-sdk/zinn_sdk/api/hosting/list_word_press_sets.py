@@ -82,10 +82,9 @@ def sync_detailed(
     """List the caller's saved WordPress plugin/theme sets.
 
      A set is a named list of WordPress.org plugin slugs plus an optional theme that a customer saves
-    once and installs on any number of their sites (Softaculous / Plesk "sets" parity, docs/1135 §Sets).
-    Applying a set is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never
-    a cheaper door than picking the same plugins by hand. Postgres only, no vendor call. Requires
-    `sites.view`.
+    once and installs on any number of their sites (Softaculous / Plesk "sets" parity). Applying a set
+    is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never a cheaper door
+    than picking the same plugins by hand. Postgres only, no vendor call. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -117,10 +116,9 @@ def sync(
     """List the caller's saved WordPress plugin/theme sets.
 
      A set is a named list of WordPress.org plugin slugs plus an optional theme that a customer saves
-    once and installs on any number of their sites (Softaculous / Plesk "sets" parity, docs/1135 §Sets).
-    Applying a set is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never
-    a cheaper door than picking the same plugins by hand. Postgres only, no vendor call. Requires
-    `sites.view`.
+    once and installs on any number of their sites (Softaculous / Plesk "sets" parity). Applying a set
+    is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never a cheaper door
+    than picking the same plugins by hand. Postgres only, no vendor call. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -147,10 +145,9 @@ async def asyncio_detailed(
     """List the caller's saved WordPress plugin/theme sets.
 
      A set is a named list of WordPress.org plugin slugs plus an optional theme that a customer saves
-    once and installs on any number of their sites (Softaculous / Plesk "sets" parity, docs/1135 §Sets).
-    Applying a set is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never
-    a cheaper door than picking the same plugins by hand. Postgres only, no vendor call. Requires
-    `sites.view`.
+    once and installs on any number of their sites (Softaculous / Plesk "sets" parity). Applying a set
+    is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never a cheaper door
+    than picking the same plugins by hand. Postgres only, no vendor call. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -180,10 +177,9 @@ async def asyncio(
     """List the caller's saved WordPress plugin/theme sets.
 
      A set is a named list of WordPress.org plugin slugs plus an optional theme that a customer saves
-    once and installs on any number of their sites (Softaculous / Plesk "sets" parity, docs/1135 §Sets).
-    Applying a set is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never
-    a cheaper door than picking the same plugins by hand. Postgres only, no vendor call. Requires
-    `sites.view`.
+    once and installs on any number of their sites (Softaculous / Plesk "sets" parity). Applying a set
+    is the existing bulk-job flow (`plugin_install`, `theme_install`), so a set is never a cheaper door
+    than picking the same plugins by hand. Postgres only, no vendor call. Requires `sites.view`.
 
     Args:
         org_id (UUID | Unset):

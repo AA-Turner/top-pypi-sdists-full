@@ -27,13 +27,12 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from ..agent import Agent
 from ..approvals import Verdict
 from ..exceptions import RunCancelled
-from ..handoff import Handoff
 from ..messages import ToolCall, user
 from ..plugins.subagents import (
     ChildSpec,
@@ -51,6 +50,7 @@ from ..workspace.remote import RemoteWorkspace
 from ..workspace.workspace import WorkspaceSessionBinding
 from .workspaces import workspace_config
 from .notify import notify_chat
+from .originals import FileOriginals
 from .run_deps import RunTrigger, build_run_deps
 from .sse import SessionCreatedData
 from .waiting import RESUMABLE, find_waiting, stop_waiting
@@ -114,7 +114,7 @@ async def _task_chat(deps: "RouterDeps", spec: ChildSpec) -> "ChatMeta":
 
 
 # What a fork may not call on top of what the core refuses it (the Subagents
-# tools, every handoff): what default_app's fresh child is built without.
+# tools): what default_app's fresh child is built without.
 # start_session above all: it would open a chat with no limits at all.
 _FORK_DENIED = frozenset(
     {
@@ -147,6 +147,29 @@ def _served(
         if isinstance(plugin, Subagents) and spec.agent.name in plugin._catalog:
             return plugin._catalog[spec.agent.name]
     return None
+
+
+def _own_clone(
+    deps: "RouterDeps", key: str | None, spec: ChildSpec
+) -> "Agent[Any] | None":
+    """A fresh self-clone (``Subagents()`` with no catalog), made again from
+    the agent served as ``key``, on the model its spawn chose. ``None`` for
+    any other child."""
+    served = deps.agents.get(key or "")
+    if (
+        served is None
+        or spec.context != "fresh"
+        or spec.agent.name != f"{served.name}-sub"
+        or not any(isinstance(p, Subagents) and not p._catalog for p in served.plugins)
+    ):
+        return None
+    # The core's self-clone drops every plugin; a task's writes keep their
+    # originals all the same.
+    kept = [p for p in served.plugins if isinstance(p, FileOriginals)]
+    child = served.clone(name=spec.agent.name, plugins=kept)
+    if spec.model is not None and deps.config_runtime is None:
+        child = child.clone(model=spec.model)
+    return child
 
 
 def is_fork_run(source: str) -> bool:
@@ -248,22 +271,33 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             picked = deps.run_model(row.model if row is not None else None)
         # What the task chat records, by id even for the default (which may
         # change meanwhile), so every leg and resume of the task runs there:
-        # a fork's model always, a fresh task's when the spawn chose one.
-        pinned = picked if fork or chosen else None
+        # a fork's model always, a fresh task's when the spawn chose one —
+        # and a remade self-clone's, which no longer carries its chat's.
+        remade = (
+            _own_clone(deps, agent_key, spec)
+            if deps.workspace_switch is not None
+            else None
+        )
+        inherits = remade is not None and runtime is not None
+        pinned = picked if fork or chosen or inherits else None
         model = task.model if task is not None else pinned
         if fork or chosen or model is not None:
             # The supervisor puts that model on the served agent a fork is,
             # or the catalog child a fresh task was cloned from, as on a
-            # resume: a pick of the default leaves an agent as it is, and
-            # the clone may be on the parent chat's model, or carry a
-            # profile id as its model (still, when the task chat's own pick
-            # was cleared since).
+            # resume: the clone may be on the parent chat's model, or carry
+            # a profile id as its model (still, when the task chat's own
+            # pick was cleared since).
             child = _served(deps, agent_key, spec) or child
             if runtime is None and spec.model is not None:
                 # No configured models to pick from: the chosen one, as the
-                # core puts it on.
+                # core puts it on. Nothing records it: a resume of the task
+                # runs the registered agent's own model.
                 child = child.clone(model=spec.model)
         if deps.workspace_switch is not None:
+            # A self-clone was made from the spawning run's agent, which the
+            # switch's project hook had already been through; the task's run
+            # goes through it too. Made from the served agent, it is once.
+            child = remade or child
             # A self-cloned child carries the parent chat's session
             # binding. With per-chat modes that session's policy changes
             # when the parent switches, so the task gets a session of its
@@ -475,7 +509,6 @@ def subagent_runner(deps: "RouterDeps") -> RunChildFn:
             return RunResult(
                 output=ctrl.final_output,
                 entries=[],
-                final_agent=spec.agent,
                 usage=ctrl.usage,
                 turns=ctrl.turns,
             )
@@ -492,10 +525,13 @@ def _wire(deps: "RouterDeps") -> int:
     A plugin still entirely on core defaults (``deliver`` **and**
     ``run_child`` both ``None``) gets the pair set together: supervised
     children + inject-or-start delivery. A plugin with either seam already
-    set is considered hand-wired and left untouched.
+    set is considered hand-wired and left untouched. Under ``default_app``
+    (a config runtime: the models on offer are its profile ids) the pair
+    comes with ``current_model``, unless one is set already.
     """
     deliver = subagent_deliver(deps)
     run_child = subagent_runner(deps)
+    current = _run_model(deps) if deps.config_runtime is not None else None
     wired: set[int] = set()
     for agent in _reachable(deps.agents.values()):
         for plugin in agent.plugins:
@@ -507,13 +543,27 @@ def _wire(deps: "RouterDeps") -> int:
             ):
                 plugin.deliver = deliver
                 plugin.run_child = run_child
+                if plugin.current_model is None:
+                    plugin.current_model = current
                 wired.add(id(plugin))
     return len(wired)
 
 
+def _run_model(deps: "RouterDeps") -> Callable[[RunContext[Any]], str | None]:
+    """The profile id a run is on: its controller's, which ``start`` and
+    ``start_resume`` set before they register it, and the run begins only
+    after that."""
+
+    def current_model(ctx: RunContext[Any]) -> str | None:
+        ctrl = deps.supervisor.get(ctx.session_id) if ctx.session_id else None
+        return ctrl.chat_model if ctrl is not None else None
+
+    return current_model
+
+
 def _reachable(roots: "Iterable[Agent[Any]]") -> list["Agent[Any]"]:
-    """Every agent a served agent's run can reach: itself, its handoff
-    targets, and its Subagents' children — transitively.
+    """Every agent a served agent's run can reach: itself and its
+    Subagents' children — transitively.
 
     A Subagents plugin on any of them would otherwise spawn through the
     core's in-process path, outside this app: its tasks would neither show
@@ -526,8 +576,6 @@ def _reachable(roots: "Iterable[Agent[Any]]") -> list["Agent[Any]"]:
         if id(agent) in seen:
             continue
         seen[id(agent)] = agent
-        for h in agent.handoffs:
-            stack.append(h.target if isinstance(h, Handoff) else h)
         for plugin in agent.plugins:
             if isinstance(plugin, Subagents):
                 stack.extend(plugin._catalog.values())

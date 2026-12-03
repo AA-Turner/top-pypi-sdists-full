@@ -22,6 +22,46 @@ logger = logging.getLogger("scalo.version_check")
 # HTTP timeout (seconds) -- short, we don't want to delay anything
 DEFAULT_TIMEOUT = 5.0
 
+# Python's platform names, keyed lowercase, mapped to Rust's std::env::consts values.
+_OS_NAMES = {"darwin": "macos"}
+_ARCH_NAMES = {
+    "amd64": "x86_64",
+    "x64": "x86_64",
+    "arm64": "aarch64",
+    "i386": "x86",
+    "i486": "x86",
+    "i586": "x86",
+    "i686": "x86",
+    "ppc64le": "powerpc64",
+    "ppc64": "powerpc64",
+}
+
+
+def _payload_os(system: str) -> str:
+    """Return the ``os`` the version check sends for a ``platform.system()`` value.
+
+    Args:
+        system: What ``platform.system()`` returned, e.g. ``Darwin``.
+
+    Returns:
+        The lowercase name scalo-rs sends, e.g. ``linux``, ``macos``, ``windows``.
+    """
+    name = system.strip().lower()
+    return _OS_NAMES.get(name, name)
+
+
+def _payload_arch(machine: str) -> str:
+    """Return the ``arch`` the version check sends for a ``platform.machine()`` value.
+
+    Args:
+        machine: What ``platform.machine()`` returned, e.g. ``AMD64`` or ``arm64``.
+
+    Returns:
+        The name scalo-rs sends, e.g. ``x86_64`` or ``aarch64``.
+    """
+    name = machine.strip().lower()
+    return _ARCH_NAMES.get(name, name)
+
 
 def _setting(key: str, default):
     """Read ``version_check.<key>`` from the config cascade (None-safe)."""
@@ -31,6 +71,31 @@ def _setting(key: str, default):
         return settings.get(f"version_check.{key}", default)
     except Exception:
         return default
+
+
+_TRUE = frozenset({"true", "1", "yes", "on"})
+_FALSE = frozenset({"false", "0", "no", "off"})
+
+
+def _bool_setting(key: str, default: bool) -> bool:
+    """Read ``version_check.<key>`` as a bool, spelt as YAML, the env and the flat env spell one.
+
+    An unreadable value logs a warning and gives ``default``.
+    """
+    value = _setting(key, default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in _TRUE:
+            return True
+        if word in _FALSE:
+            return False
+    if value is not None:
+        logger.warning("version_check.%s: %r is not a boolean, using %s", key, value, default)
+    return default
 
 
 @dataclass
@@ -49,11 +114,11 @@ class VersionCheckConfig:
     deployment: str | None = None
     api_url: str | None = field(default_factory=lambda: _setting("api_url", None))
     timeout: float = field(default_factory=lambda: float(_setting("timeout", DEFAULT_TIMEOUT)))
-    enabled: bool = field(default_factory=lambda: bool(_setting("enabled", True)))
+    enabled: bool = field(default_factory=lambda: _bool_setting("enabled", True))
     # Include the platform-derived instance id so the same install reports as
     # the same install across restarts; version_check.send_instance_id: false
     # yields a payload with no identifier at all.
-    send_instance_id: bool = field(default_factory=lambda: bool(_setting("send_instance_id", True)))
+    send_instance_id: bool = field(default_factory=lambda: _bool_setting("send_instance_id", True))
     # Explicit id, sent verbatim when set -- overrides the derived one.
     instance_id: str = field(default_factory=lambda: str(_setting("instance_id", "") or ""))
 
@@ -79,8 +144,8 @@ class VersionCheckConfig:
         return cls(
             api_url=_setting("api_url", api_url),
             timeout=float(_setting("timeout", timeout)),
-            enabled=bool(_setting("enabled", enabled)),
-            send_instance_id=bool(_setting("send_instance_id", send_instance_id)),
+            enabled=_bool_setting("enabled", enabled),
+            send_instance_id=_bool_setting("send_instance_id", send_instance_id),
             instance_id=str(_setting("instance_id", instance_id) or ""),
         )
 
@@ -178,8 +243,8 @@ def _do_http_check(config: VersionCheckConfig) -> VersionCheckResponse:
     payload = {
         "product": config.product,
         "current_version": config.current_version,
-        "os": platform.system(),
-        "arch": platform.machine(),
+        "os": _payload_os(platform.system()),
+        "arch": _payload_arch(platform.machine()),
     }
     if config.send_instance_id:
         payload["instance_id"] = resolve_instance_id(config)

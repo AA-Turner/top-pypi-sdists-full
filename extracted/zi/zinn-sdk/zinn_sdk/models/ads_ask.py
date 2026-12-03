@@ -21,7 +21,7 @@ T = TypeVar("T", bound="AdsAsk")
 
 @_attrs_define
 class AdsAsk:
-    """One "Ask your ads" question and its checked answer (za-N7, docs/1006 §ASKADS).
+    """One "Ask your ads" question and its checked answer (za-N7).
 
     Attributes:
         id (UUID):

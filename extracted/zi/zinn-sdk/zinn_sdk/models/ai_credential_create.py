@@ -21,7 +21,7 @@ class AiCredentialCreate:
             owner's 2026-08-20 instruction naming Grok alongside Claude and ChatGPT.
         api_key (str): The key itself. Written straight to Vault and never returned.
         label (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
     """
 

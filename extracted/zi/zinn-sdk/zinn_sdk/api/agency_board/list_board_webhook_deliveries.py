@@ -107,10 +107,10 @@ def sync_detailed(
     me" are different questions and only the second one is ever actually asked.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02
-            §8). Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (BoardWebhookDeliveryStatus | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
@@ -153,10 +153,10 @@ def sync(
     me" are different questions and only the second one is ever actually asked.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02
-            §8). Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (BoardWebhookDeliveryStatus | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
@@ -194,10 +194,10 @@ async def asyncio_detailed(
     me" are different questions and only the second one is ever actually asked.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02
-            §8). Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (BoardWebhookDeliveryStatus | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
@@ -238,10 +238,10 @@ async def asyncio(
     me" are different questions and only the second one is ever actually asked.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02
-            §8). Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (BoardWebhookDeliveryStatus | Unset):
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):

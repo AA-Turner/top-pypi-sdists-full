@@ -294,7 +294,7 @@ _EV_LIMIT_DOC = """Most events in one answer (1-500); the token budget may cut i
 EPISODES_DESCRIPTION = """An RL run in the Episodes page's words (episode > rollout > branch > turn): why rollouts failed, what runs now, whether the capture is complete. A branch's id is the `id` on its `branches` row; a running rollout's, the `attempt_id` `live` prints. Read-only: stop or rerun a rollout with `probe episodes cancel|retry RUN ROLLOUT`.
 
 ### VIEWS (`view`):
-- `list` (`run`; `step`, `split`, `group_by`, `order`): one step's episodes as the Episodes tab lists them; every split unless `split`.
+- `list` (`run`; `step`, `filter`, `task`, `group_by`, `order`): one step's episodes; `step_tasks`: its task rows, by `filter` if given.
 - `episode` (`run`; `episode` = its key, or `branch` = any of its branches): its rollouts, branches and turns, an outline (`text`); read turns whole with `branch` + `turns`.
 - `failures` (`run`, `step`): why its rollouts failed: each reason (the trainer's label) counted `by_grade` (graded: a 0 is a score; ungraded: a placeholder) and stop reason; tasks still or newly failing, or fixed.
 - `branches` (`run`; `step`, `result`, `reward`, `where`, `grep`): branch rows, text cut at 4 KiB. With `branch`: `branch` one whole (`turns`: some), `verdict` why its rollout passed or failed, `logs`, `tokens` (`start`, `end`), `hardware`.
@@ -322,7 +322,7 @@ _SM_TEXT_DOC = """episode: cut each message's text to this many characters (defa
 
 _SM_ROLLOUT_DOC = """live_turns: a running rollout's `attempt_id` (from view=live)."""
 
-_SM_TASK_DOC = """A task instance id (from view=tasks)."""
+_SM_TASK_DOC = """A task instance id (from view=tasks); list: a `task_key` (from step_tasks or `selection.page_view`), only its episodes; step_tasks: its row as `selected_task` when it matches; episode: ignored, as the rest of the page's query."""
 
 _SM_STEP_DOC = """list: the step (default the latest); episode: the list's step, to number it alike; failures: the step; branches: the consuming step."""
 
@@ -330,7 +330,23 @@ _SM_FILTER_DOC = """branches: only branches with this result (passed, failed, er
 
 _SM_GROUP_BY_DOC = """list: `episode` (default), `environment` or `recent_rollouts`."""
 
-_SM_ORDER_DOC = """list: `recent`, newest episodes first."""
+_SM_ORDER_DOC = """list: `recent`, newest episodes first; refused with `filter`, `task`, `search` or `sort`."""
+
+_SM_EPISODE_FILTER_DOC = """list, step_tasks: only episodes in this filter, `states.<state>` (`states.cancelled`, `states.error`, ...) or `outcomes.passed|failed|no_verdict|no_score`; step_tasks lists only tasks with such episodes, ranked by them (a row's `count`, `states` and `outcomes` are the task's, before `search`; `matching_tasks` and `matching_episodes` are the page's; `summary` is the whole step's, never the filter's). Copy it from `selection.page_view.query` when the dashboard sends one, as every argument there."""
+
+_SM_SEARCH_DOC = """list, step_tasks: the Episodes tab's search (`selection.page_view.query.search`). list: `total_count` counts the episodes in `split`, `filter` and `task` before it, `matched_count` after."""
+
+_SM_TASK_SEARCH_DOC = """step_tasks (list ignores it): the task-name search over the ranked tasks (`selection.page_view.query.task_search`)."""
+
+_SM_MIXED_ONLY_DOC = """step_tasks (list ignores it): only tasks with both passed and failed episodes."""
+
+_SM_SNAPSHOT_DOC = """list, step_tasks, episode: the evidence snapshot the page read (`selection.page_view.query.snapshot`), so the rows and an episode opened from them match it; other views (verdict too) read now and refuse it. "Samples changed" means the run moved on: read again without it and `cursor` but with the same `step`, and say the values may be newer than the page."""
+
+_SM_SORT_DOC = """list, step_tasks: the column the page sorts by (`selection.page_view.query.sort` when the page sends one); list: episode, task, part, env, try, rollouts, status, reward, created (default once `direction` or `then_by` is given; with none of them and no `filter`, `task` or `search`, list keeps episode-number order), duration, tokens, turns, branches, stop_reason; step_tasks: mixed (default), count (default with `filter`), rate, name, task, scoredSteps."""
+
+_SM_DIRECTION_DOC = """list, step_tasks: `sort`'s direction (default descending)."""
+
+_SM_THEN_BY_DOC = """list, step_tasks: tie-breakers after `sort`, `column:direction` comma-separated, e.g. `reward:ascending,created:descending`; never the sort column again."""
 
 _SM_RANGE_DOC = """tokens: the first token, and one past the last."""
 
@@ -338,7 +354,7 @@ _SM_WHERE_DOC = """Filters like `scenario.set=P2` or `result=error` (all must ho
 
 _SM_INCLUDE_DOC = """Reads count what the model trained on by default; add what that leaves out: `dropped` (dropped groups), `rewound`. Not failures."""
 
-_SM_SPLIT_DOC = """`train` (default), `eval` (the eval passes) or `sft`; failures: train or eval."""
+_SM_SPLIT_DOC = """`train` (default), `eval` (the eval passes) or `sft`; list, step_tasks: every split unless given; failures: train or eval."""
 
 _SM_GREP_DOC = """branches: text in the response, turns or log tail (any case)."""
 
@@ -358,7 +374,7 @@ _SM_HUNG_AFTER_DOC = """live: no progress this long reads hung, e.g. `5m` (defau
 
 _SM_AFTER_DOC = """live_turns: the last seq you read (`next_after`)."""
 
-_SM_LIMIT_DOC = """Rows per answer for list (at most 500), branches, tasks, live and live_turns."""
+_SM_LIMIT_DOC = """Rows per answer for list and step_tasks (at most 500), branches, tasks, live and live_turns."""
 
 COMPUTE_DESCRIPTION = """The team's GPUs in the Compute page's words: clusters, nodes (machines), GPUs, jobs and the job queue. Read-only: to register GPUs or set up a job queue, follow the `compute-setup` skill (`probe compute connect`).
 

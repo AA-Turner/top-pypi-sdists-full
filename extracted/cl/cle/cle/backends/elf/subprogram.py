@@ -29,9 +29,12 @@ class LexicalBlock:
         ranges: list[tuple[int, int]] | None = None,
         source_file: str | None = None,
         source_line: int | None = None,
+        source_column: int | None = None,
+        name: str | None = None,
     ) -> None:
         self.source_file = source_file
         self.source_line = source_line
+        self.source_column = source_column
 
         if low_pc is None and high_pc is None:
             if ranges is not None:
@@ -45,6 +48,7 @@ class LexicalBlock:
         self.low_pc = low_pc
         self.high_pc = high_pc
         self.child_blocks: list[LexicalBlock] = []
+        self.name = name
 
     def rebase(self, delta: int):
         self.low_pc += delta
@@ -77,11 +81,11 @@ class Subprogram(LexicalBlock):
         ranges: list[tuple[int, int]] | None = None,
         source_file: str | None = None,
         source_line: int | None = None,
+        source_column: int | None = None,
     ) -> None:
         # pass self as the super_block of this subprogram
         self.subprogram = self
-        super().__init__(low_pc, high_pc, ranges, source_file, source_line)
-        self.name = name
+        super().__init__(low_pc, high_pc, ranges, source_file, source_line, source_column, name)
         self.local_variables: list[Variable] = []
         self.inlined_functions: list[InlinedFunction] = []
 

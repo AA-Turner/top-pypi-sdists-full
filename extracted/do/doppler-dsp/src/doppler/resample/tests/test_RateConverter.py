@@ -6,7 +6,12 @@ import math
 import numpy as np
 import pytest
 
-from doppler.resample import MatchedRateConverter, RateConverter, rate_convert
+from doppler.resample import (
+    CIC,
+    MatchedRateConverter,
+    RateConverter,
+    rate_convert,
+)
 from doppler.wfm import rrc_h
 
 
@@ -659,6 +664,10 @@ def test_set_rate_keeps_the_pulse():
 # ------------------------------------------------------------------ #
 
 
+# The bound a planned CIC brings, as that CIC is built: 4.0.
+_CIC_FULL_SCALE = CIC(R=16).full_scale
+
+
 @pytest.mark.parametrize(
     "rate,has_cic",
     [
@@ -678,14 +687,14 @@ def test_input_bound_applies_exactly_when_a_cic_is_planned(rate, has_cic):
 
     # Drive it 4x past the bound and see whether the gain holds.
     y = RateConverter(rate=rate).execute(
-        np.full(8192, 8.0, dtype=np.complex64)
+        np.full(8192, 4.0 * _CIC_FULL_SCALE, dtype=np.complex64)
     )
-    gain = float(y[-1].real) / 8.0
+    gain = float(y[-1].real) / (4.0 * _CIC_FULL_SCALE)
     if has_cic:
-        # Clipped at the boundary, which is CIC_PAPR_HEADROOM (2.0, 6 dB
-        # above unity) rather than 1.0 -- that headroom is the whole point
-        # of the encode scale being 32768/CIC_PAPR_HEADROOM.
-        assert float(y[-1].real) == pytest.approx(2.0, rel=1e-2)
+        # Clipped at the boundary, which is the CIC's full scale (4.0 as
+        # built, 12 dB above unity) rather than 1.0 -- that headroom is
+        # where a signal's peaks go.
+        assert float(y[-1].real) == pytest.approx(_CIC_FULL_SCALE, rel=1e-2)
         assert gain == pytest.approx(0.25, rel=1e-2)
     else:
         assert gain == pytest.approx(1.0, rel=1e-2)
@@ -698,8 +707,8 @@ def test_input_bound_is_silent_not_an_error():
         np.full(8192, 50.0, dtype=np.complex64)
     )
     assert np.all(np.isfinite(y))
-    # Saturates at the CIC_PAPR_HEADROOM bound (2.0), not at unity.
-    assert abs(float(y[-1].real) - 2.0) < 0.01
+    # Saturates at the CIC's full scale, not at unity.
+    assert abs(float(y[-1].real) - _CIC_FULL_SCALE) < 0.01
 
 
 def test_clipped_reports_the_bound_the_cascade_hides():
@@ -710,7 +719,7 @@ def test_clipped_reports_the_bound_the_cascade_hides():
     assert rc.clipped is False
     rc.execute(np.full(4096, 0.5, dtype=np.complex64))
     assert rc.clipped is False
-    rc.execute(np.full(4096, 4.0, dtype=np.complex64))
+    rc.execute(np.full(4096, 2.0 * _CIC_FULL_SCALE, dtype=np.complex64))
     assert rc.clipped is True
     rc.execute(np.full(4096, 0.5, dtype=np.complex64))
     assert rc.clipped is True  # sticky
@@ -733,5 +742,91 @@ def test_matched_cascade_surfaces_clipping_too():
     x, _ = _rrc_bpsk(17.333333333, 0.0)
     rc.execute(x)
     assert rc.clipped is False
-    rc.execute((x * 8).astype(np.complex64))
+    rc.execute((x * 4 * _CIC_FULL_SCALE).astype(np.complex64))
     assert rc.clipped is True
+
+
+def test_the_cic_word_is_the_converters_to_set():
+    # The word reaches the CIC the plan builds and the one a re-plan
+    # builds, and a plan with no CIC has no bound and no step. The C test
+    # (test_cic_word) holds the stages; this is the binding.
+    rc = RateConverter(rate=0.01)
+    assert any("CIC" in s for s in rc.stages)
+    assert (rc.cic_precision, rc.cic_headroom_bits) == (64, 2)
+    assert rc.full_scale == 4.0 and 0.0 < rc.step < 1e-9
+    rc.cic_precision = 16
+    assert (rc.full_scale, rc.step) == (2.0, 2.0 / 2**15)
+    rc.cic_headroom_bits = 4
+    assert rc.full_scale == 16.0
+    rc.rate = 0.005  # a re-plan builds its CIC the same way
+    assert rc.full_scale == 16.0 and rc.cic_precision == 16
+    with pytest.raises(ValueError, match="cic_precision is 16, 32 or 64"):
+        rc.cic_precision = 24
+    with pytest.raises(ValueError, match="cic_headroom_bits is outside"):
+        rc.cic_headroom_bits = 15
+
+    free = RateConverter(rate=0.5)
+    assert not any("CIC" in s for s in free.stages)
+    assert np.isinf(free.full_scale) and free.step == 0.0
+    free.cic_precision = 16  # kept for a plan that has a CIC
+    free.rate = 0.01
+    assert free.full_scale == 2.0
+
+
+def test_matched_rectangle_survives_a_rate_change():
+    """Setting ``rate`` on a matched rectangle on its optimum arms
+    (``arms="symbol"``) re-plans it, tables and all: the old arms'
+    ``ml_c``/``ml_dh`` are freed once, with the old stages. A re-plan that
+    carried them into the rebuild freed them twice, and the interpreter
+    aborted ("double free or corruption"). After the change it still
+    converts at the new rate: a constant input settles to a steady,
+    finite output, one output for each 8 inputs."""
+    mf = MatchedRateConverter(
+        rate=0.99, pulse="iandd", pulse_sps=3.663, arms="symbol"
+    )
+    mf.rate = 0.5
+    mf.rate = 0.125
+    assert mf.rate == 0.125
+    y = mf.execute(np.ones(8192, dtype=np.complex64))
+    assert len(y) == pytest.approx(8192 / 8, abs=4)
+    assert np.all(np.isfinite(y))
+    assert np.ptp(np.abs(y[64:])) < 1e-4
+    del mf
+
+
+def test_matched_arms_choose_the_bank():
+    """``arms`` picks the bank: leaving it out builds the sampled arms
+    (``"sampled"``, the same output byte for byte), ``"symbol"`` builds a
+    different bank (the rectangle's optimum arms), and a name that is
+    none of the three is refused. Each name reaches its own kind: white
+    noise of unit power leaves ``"unit_noise"`` arms at unit power and
+    ``"symbol"`` arms at about 1 / 3.7 (1 / (q'q) here), so the two names
+    swapped, or mapped to the wrong ``RC_ARM_*`` value, go red. The
+    optimum arms' own claims are pinned in C
+    (test_RateConverter_core.c)."""
+    sps = 3.7
+    x = np.zeros(4000, dtype=np.complex64)
+    x[1000 : 1000 + 4] = [1.0, 1.0, 1.0, 0.7]  # a lone symbol, 3.7 long
+    default = MatchedRateConverter(rate=1 / sps, pulse="iandd", pulse_sps=1)
+    sampled = MatchedRateConverter(
+        rate=1 / sps, pulse="iandd", pulse_sps=1, arms="sampled"
+    )
+    symbol = MatchedRateConverter(
+        rate=1 / sps, pulse="iandd", pulse_sps=1, arms="symbol"
+    )
+    yd, ys, yo = (c.execute(x) for c in (default, sampled, symbol))
+    assert yd.tobytes() == ys.tobytes()
+    assert not np.array_equal(ys, yo)
+    rng = np.random.default_rng(3421)
+    w = rng.standard_normal(1 << 16) + 1j * rng.standard_normal(1 << 16)
+    w = (w / np.sqrt(2)).astype(np.complex64)
+    power = {}
+    for arms in ("unit_noise", "symbol"):
+        c = MatchedRateConverter(
+            rate=0.99, compensate=0, pulse="iandd", pulse_sps=4, arms=arms
+        )
+        power[arms] = float(np.mean(np.abs(c.execute(w)[64:]) ** 2))
+    assert power["unit_noise"] == pytest.approx(1.0, abs=0.02)
+    assert power["symbol"] < 0.5
+    with pytest.raises(ValueError, match="arms must be one of"):
+        MatchedRateConverter(pulse="iandd", pulse_sps=4, arms="optimum")

@@ -77,8 +77,8 @@ def sync_detailed(
 ) -> Response[Error | StoreConnectAuthorized]:
     """A member approves a store's Zinn® Order Updates connection (the consent screen's Allow).
 
-     docs/1297 §5. Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps
-    a single-use grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
+     Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps a single-use
+    grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
     `code_challenge` (S256 only). ⛔ `return_url` must be the SAME ORIGIN as `site_url`; the dashboard
     sends the browser to `redirect_to` with `code` and the plugin's `state`. Audit action
     `store_connect.authorized`.
@@ -112,8 +112,8 @@ def sync(
 ) -> Error | StoreConnectAuthorized | None:
     """A member approves a store's Zinn® Order Updates connection (the consent screen's Allow).
 
-     docs/1297 §5. Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps
-    a single-use grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
+     Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps a single-use
+    grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
     `code_challenge` (S256 only). ⛔ `return_url` must be the SAME ORIGIN as `site_url`; the dashboard
     sends the browser to `redirect_to` with `code` and the plugin's `state`. Audit action
     `store_connect.authorized`.
@@ -142,8 +142,8 @@ async def asyncio_detailed(
 ) -> Response[Error | StoreConnectAuthorized]:
     """A member approves a store's Zinn® Order Updates connection (the consent screen's Allow).
 
-     docs/1297 §5. Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps
-    a single-use grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
+     Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps a single-use
+    grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
     `code_challenge` (S256 only). ⛔ `return_url` must be the SAME ORIGIN as `site_url`; the dashboard
     sends the browser to `redirect_to` with `code` and the plugin's `state`. Audit action
     `store_connect.authorized`.
@@ -175,8 +175,8 @@ async def asyncio(
 ) -> Error | StoreConnectAuthorized | None:
     """A member approves a store's Zinn® Order Updates connection (the consent screen's Allow).
 
-     docs/1297 §5. Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps
-    a single-use grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
+     Needs `email_marketing.manage` in `org_id` (or the only org the member manages). Keeps a single-use
+    grant for ten minutes holding the SHA-256 of a one-time `code` and the plugin's PKCE
     `code_challenge` (S256 only). ⛔ `return_url` must be the SAME ORIGIN as `site_url`; the dashboard
     sends the browser to `redirect_to` with `code` and the plugin's `state`. Audit action
     `store_connect.authorized`.

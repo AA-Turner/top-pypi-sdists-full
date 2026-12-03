@@ -78,7 +78,7 @@ def sync_detailed(
 ) -> Response[AdsHistoryImport | Error]:
     """One history import — its progress, its evidence and the starting values it seeded.
 
-     Gated on `ads.view` (za-159, docs/1006 §80).
+     Gated on `ads.view`.
 
     Args:
         import_id (UUID):
@@ -109,7 +109,7 @@ def sync(
 ) -> AdsHistoryImport | Error | None:
     """One history import — its progress, its evidence and the starting values it seeded.
 
-     Gated on `ads.view` (za-159, docs/1006 §80).
+     Gated on `ads.view`.
 
     Args:
         import_id (UUID):
@@ -135,7 +135,7 @@ async def asyncio_detailed(
 ) -> Response[AdsHistoryImport | Error]:
     """One history import — its progress, its evidence and the starting values it seeded.
 
-     Gated on `ads.view` (za-159, docs/1006 §80).
+     Gated on `ads.view`.
 
     Args:
         import_id (UUID):
@@ -164,7 +164,7 @@ async def asyncio(
 ) -> AdsHistoryImport | Error | None:
     """One history import — its progress, its evidence and the starting values it seeded.
 
-     Gated on `ads.view` (za-159, docs/1006 §80).
+     Gated on `ads.view`.
 
     Args:
         import_id (UUID):

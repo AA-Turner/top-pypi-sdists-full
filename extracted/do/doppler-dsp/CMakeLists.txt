@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(doppler VERSION 0.87.0 LANGUAGES C)
+project(doppler VERSION 0.88.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -595,8 +595,6 @@ target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:awgn_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:awgn_core>)
 add_subdirectory(native/src/lo)
 add_subdirectory(native/src/nco)
-target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:nco_core>)
-target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:nco_core>)
 add_subdirectory(native/src/hbdecim_q15)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:hbdecim_q15_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:hbdecim_q15_core>)
@@ -632,6 +630,12 @@ add_subdirectory(native/src/boxcar)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:boxcar_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:boxcar_core>)
 add_subdirectory(native/src/fir)
+add_subdirectory(native/src/ppe)
+add_subdirectory(native/src/timing_est)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:nco_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:nco_core>)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:timing_est_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:timing_est_core>)
 add_subdirectory(native/src/dsss_burst_receiver)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dsss_burst_receiver_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dsss_burst_receiver_core>)
@@ -645,6 +649,8 @@ target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:state_filter_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:state_filter_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:doppler_channel_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:doppler_channel_core>)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:correlation_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:correlation_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:async_dsss_receiver_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:async_dsss_receiver_core>)
 add_subdirectory(native/src/dsss_receiver)
@@ -655,6 +661,8 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:snr_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dsss_receiver_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dsss_receiver_core>)
 add_subdirectory(native/src/burst_demod)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ppe_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ppe_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:wfm_frame_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:wfm_frame_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:gold_core>)
@@ -663,9 +671,6 @@ target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:mpsk_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:mpsk_core>)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:burst_demod_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:burst_demod_core>)
-add_subdirectory(native/src/ppe)
-target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:ppe_core>)
-target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:ppe_core>)
 add_subdirectory(native/src/burst_despreader)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:burst_despreader_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:burst_despreader_core>)
@@ -878,6 +883,9 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:impairment_core>)
 add_subdirectory(native/src/filter)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:filter_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:filter_core>)
+add_subdirectory(native/src/estimation)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:estimation_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:estimation_core>)
 add_subdirectory(native/src/dsss)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dsss_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dsss_core>)
@@ -888,8 +896,6 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:delay_core>)
 add_subdirectory(native/src/ddc)
 add_subdirectory(native/src/cvt)
 add_subdirectory(native/src/correlation)
-target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:correlation_core>)
-target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:correlation_core>)
 add_subdirectory(native/src/coding)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:coding_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:coding_core>)
@@ -1211,12 +1217,25 @@ target_include_directories(test_dp_mf
 target_compile_options(test_dp_mf PRIVATE -O2)
 add_test(NAME test_dp_mf COMMAND test_dp_mf)
 
+# native/tests/dp_round_test.h is the rounding bound three tests hold two
+# readings of one polyphase arm to (doppler#3462): its arithmetic and its
+# wrong-arm refusal are what make those tests mean anything.
+add_executable(test_dp_round native/tests/test_dp_round.c)
+target_link_libraries(test_dp_round PRIVATE ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_round
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_dp_round COMMAND test_dp_round)
+
 # native/tests/dp_dsss_test.h's captures take their noise from the shipped
 # awgn (doppler#689: a hand sigma/sqrt(2) on dp_cgauss had every capture
 # 3.01 dB quieter than its label). The self-test asserts the label's power,
 # so a per-rail reading turns it red.
 add_executable(test_dp_dsss native/tests/test_dp_dsss.c)
-target_link_libraries(test_dp_dsss PRIVATE awgn_core ${DP_MATH_LIBRARY})
+# dp_dsss_sync_ber() is the BER meter's sync and score (dp_ber_test.h).
+target_link_libraries(test_dp_dsss PRIVATE awgn_core ber_core ber_meter_core
+                                           detection_core snr_core
+                                           ${DP_MATH_LIBRARY})
 target_include_directories(test_dp_dsss
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                                    ${CMAKE_SOURCE_DIR}/native/tests)
@@ -1235,6 +1254,25 @@ target_include_directories(test_dp_air
                                    ${CMAKE_SOURCE_DIR}/native/tests)
 target_compile_options(test_dp_air PRIVATE -O2)
 add_test(NAME test_dp_air COMMAND test_dp_air)
+
+# native/tests/dp_edge_test.h: the DSSS symbol clock's edges in integers,
+# against Python's IEEE division.
+add_executable(test_dp_edge native/tests/test_dp_edge.c)
+target_link_libraries(test_dp_edge PRIVATE ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_edge PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                                ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_dp_edge COMMAND test_dp_edge)
+
+# native/tests/dp_s415_test.h's realistic draw at the 415.1-B-1 point
+# (#3359): one test per claim the draw decides, over the scene above.
+add_executable(test_dp_s415_draw native/tests/test_dp_s415_draw.c)
+target_link_libraries(test_dp_s415_draw PRIVATE doppler_lib_static
+                                                ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_s415_draw
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_compile_options(test_dp_s415_draw PRIVATE -O2)
+add_test(NAME test_dp_s415_draw COMMAND test_dp_s415_draw)
 
 # native/tests/dp_state_test.h is 12 lines and 31 test files call it -- the
 # highest leverage per line in the family, and the only evidence most

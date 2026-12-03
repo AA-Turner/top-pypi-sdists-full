@@ -103,7 +103,7 @@ def sync_detailed(
     Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeNamedFirewallFollowerRequest):
 
@@ -140,7 +140,7 @@ def sync(
     Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeNamedFirewallFollowerRequest):
 
@@ -172,7 +172,7 @@ async def asyncio_detailed(
     Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeNamedFirewallFollowerRequest):
 
@@ -207,7 +207,7 @@ async def asyncio(
     Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeNamedFirewallFollowerRequest):
 

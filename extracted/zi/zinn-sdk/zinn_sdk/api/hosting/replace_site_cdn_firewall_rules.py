@@ -115,7 +115,7 @@ def sync_detailed(
     `UNSUPPORTED_BY_PROVIDER`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnFirewallRulesUpdate): The complete ordered rule set. The write is convergent:
             the provider is made to match exactly, including removing what is gone, so a client that
@@ -161,7 +161,7 @@ def sync(
     `UNSUPPORTED_BY_PROVIDER`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnFirewallRulesUpdate): The complete ordered rule set. The write is convergent:
             the provider is made to match exactly, including removing what is gone, so a client that
@@ -202,7 +202,7 @@ async def asyncio_detailed(
     `UNSUPPORTED_BY_PROVIDER`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnFirewallRulesUpdate): The complete ordered rule set. The write is convergent:
             the provider is made to match exactly, including removing what is gone, so a client that
@@ -246,7 +246,7 @@ async def asyncio(
     `UNSUPPORTED_BY_PROVIDER`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnFirewallRulesUpdate): The complete ordered rule set. The write is convergent:
             the provider is made to match exactly, including removing what is gone, so a client that

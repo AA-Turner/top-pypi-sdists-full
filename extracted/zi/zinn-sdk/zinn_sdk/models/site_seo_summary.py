@@ -43,9 +43,9 @@ class SiteSeoSummary:
                 one is old.
 
                 ⛔⛤ Authority is re-measured every 30 days, and this field used to be computed from the 24-hour cache TTL, so
-                every healthy site reported `true` for 29 days in every 30 and the whole column read as broken (W39-N, D18960).
-                A reading 12 days into a 30-day cadence is the product working. Clients should show the age and
-                `seo_next_due_at` always, and the stale treatment only on this flag. Default: False.
+                every healthy site reported `true` for 29 days in every 30 and the whole column read as broken. A reading 12
+                days into a 30-day cadence is the product working. Clients should show the age and `seo_next_due_at` always, and
+                the stale treatment only on this flag. Default: False.
             index_checked_at (datetime.datetime | None | Unset): When the index reading was taken; null unless `index_state`
                 is a reading.
             seo_measured_at (datetime.datetime | None | Unset): When the authority reading was taken; null unless there is

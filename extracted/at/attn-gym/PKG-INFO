@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: attn_gym
-Version: 0.0.20
+Version: 0.0.21
 Summary: Helpful tools and examples for working with flex-attention
 Author-email: Driss Guessous <drisspguessous@gmail.com>
 License-File: LICENSE
@@ -12,11 +12,6 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Requires-Python: >=3.10
 Requires-Dist: torch
-Provides-Extra: cudnn
-Requires-Dist: apache-tvm-ffi>=0.1.11; extra == 'cudnn'
-Requires-Dist: cuda-python>=13.0; (sys_platform == 'linux') and extra == 'cudnn'
-Requires-Dist: nvidia-cutlass-dsl[cu13]>=4.7.0; (sys_platform == 'linux') and extra == 'cudnn'
-Requires-Dist: packaging; extra == 'cudnn'
 Provides-Extra: dev
 Requires-Dist: jsonargparse[signatures]; extra == 'dev'
 Requires-Dist: prek; extra == 'dev'
@@ -31,11 +26,12 @@ Requires-Dist: mkdocs-redirects; extra == 'docs'
 Requires-Dist: mkdocstrings[python]; extra == 'docs'
 Provides-Extra: linear
 Requires-Dist: apache-tvm-ffi>=0.1.11; extra == 'linear'
-Requires-Dist: nvidia-cutlass-dsl[cu13]>=4.6.2; (sys_platform == 'linux') and extra == 'linear'
+Requires-Dist: nvidia-cutlass-dsl[cu13]<4.9,>=4.6.2; (sys_platform == 'linux') and extra == 'linear'
 Requires-Dist: packaging; extra == 'linear'
 Provides-Extra: tests
 Requires-Dist: flash-attn-4[cu13]>=4.0.0b39; (sys_platform == 'linux' and platform_machine == 'x86_64') and extra == 'tests'
 Requires-Dist: jsonargparse[signatures]; extra == 'tests'
+Requires-Dist: nvidia-cutlass-dsl[cu13]<4.9,>=4.6.2; (sys_platform == 'linux') and extra == 'tests'
 Requires-Dist: perfetto; extra == 'tests'
 Requires-Dist: pytest-xdist; extra == 'tests'
 Requires-Dist: pytest<9.2; extra == 'tests'
@@ -148,5 +144,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more details.
 
 ## ⚖️ License
 
-Attention Gym-authored code is released under the BSD 3-Clause License. Vendored third-party
-components retain the licenses and notices included alongside their source.
+Attention Gym-authored code is released under the BSD 3-Clause License. Code derived from
+third-party projects retains the licenses and notices included alongside its source, such as the
+cuDNN-frontend-derived kernels described in
+[`attn_gym/linear/_delta_rule/warpdrive/LICENSING.md`](attn_gym/linear/_delta_rule/warpdrive/LICENSING.md).

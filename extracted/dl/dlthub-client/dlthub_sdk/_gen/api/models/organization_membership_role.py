@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class OrganizationMembershipRole(str, Enum):
+class OrganizationMembershipRole(StrEnum):
     COLLABORATOR = "collaborator"
     MEMBER = "member"
     OWNER = "owner"

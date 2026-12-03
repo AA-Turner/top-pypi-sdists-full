@@ -83,10 +83,10 @@ def sync_detailed(
     /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
-    **live** listing; the basket must be in the package's currency (the marketplace is USD-native,
-    docs/82 §2), and one package may appear once. A package that is off sale, a test listing, or a
-    currency mismatch is a `422` the visitor can act on. At checkout the line is re-validated with the
-    buyer's new org, which is also where a seller buying their own listing is refused.
+    **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
+    one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
+    `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
+    is also where a seller buying their own listing is refused.
 
     Args:
         token (str):
@@ -125,10 +125,10 @@ def sync(
     /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
-    **live** listing; the basket must be in the package's currency (the marketplace is USD-native,
-    docs/82 §2), and one package may appear once. A package that is off sale, a test listing, or a
-    currency mismatch is a `422` the visitor can act on. At checkout the line is re-validated with the
-    buyer's new org, which is also where a seller buying their own listing is refused.
+    **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
+    one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
+    `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
+    is also where a seller buying their own listing is refused.
 
     Args:
         token (str):
@@ -162,10 +162,10 @@ async def asyncio_detailed(
     /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
-    **live** listing; the basket must be in the package's currency (the marketplace is USD-native,
-    docs/82 §2), and one package may appear once. A package that is off sale, a test listing, or a
-    currency mismatch is a `422` the visitor can act on. At checkout the line is re-validated with the
-    buyer's new org, which is also where a seller buying their own listing is refused.
+    **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
+    one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
+    `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
+    is also where a seller buying their own listing is refused.
 
     Args:
         token (str):
@@ -202,10 +202,10 @@ async def asyncio(
     /v1/carts/{cartId}/lines` with `kind=marketplace_package`.
 
     Only `listing_package_id` is read. The price, currency and listing come from the package on a
-    **live** listing; the basket must be in the package's currency (the marketplace is USD-native,
-    docs/82 §2), and one package may appear once. A package that is off sale, a test listing, or a
-    currency mismatch is a `422` the visitor can act on. At checkout the line is re-validated with the
-    buyer's new org, which is also where a seller buying their own listing is refused.
+    **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
+    one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
+    `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
+    is also where a seller buying their own listing is refused.
 
     Args:
         token (str):

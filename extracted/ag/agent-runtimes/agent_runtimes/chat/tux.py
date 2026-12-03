@@ -36,7 +36,7 @@ from .banner import (
     TOKENS_UP,
     drawn_cells,
 )
-from .commands import SlashCommand, build_registry
+from .commands import SlashCommandSpec, build_registry
 from .execution import TuxExecutionGateway
 from .markdown_stream import MarkdownStream
 
@@ -225,7 +225,7 @@ class CliTux:
         self.command_registry: SlashCommandRegistry = build_registry(
             self, eggs=eggs, jupyter_url=jupyter_url
         )
-        self.commands: dict[str, SlashCommand] = self.command_registry.as_mapping()
+        self.commands: dict[str, SlashCommandSpec] = self.command_registry.as_mapping()
         # Whether the session's agent decides, as its runtime said it: the
         # runtime and agent it was read for, and its decisions or None
         # (`commands.decisions.refresh`). /decisions is offered only then.
@@ -901,7 +901,7 @@ class CliTux:
         person at the terminal is asked, and the decision goes to ai-agents,
         which tells the run; ``agent --prompt`` lines ask nothing: the approval
         is said with the commands that decide it, and waited for, and its
-        decision is said when it comes — from ``agent tool-approvals``, the
+        decision is said when it comes — from ``agent approvals``, the
         approvals page of datalayer.ai, or anyone the approval waits on.
         """
         from agent_runtimes.commands.tool_approvals import (
@@ -965,8 +965,8 @@ class CliTux:
                         self._say_approval_waiting(
                             approval,
                             decide_with=(
-                                f"Approve: agent tool-approvals approve {approval_id}   "
-                                f"Reject: agent tool-approvals reject {approval_id}"
+                                f"Approve: agent approvals approve {approval_id}   "
+                                f"Reject: agent approvals reject {approval_id}"
                             ),
                         )
                 for approval_id in [
@@ -1119,7 +1119,7 @@ class CliTux:
             client = self._agui_client
             if is_session_agui_url(self.agent_url):
                 # The thread is a session of the agent from this message on:
-                # what `/pause`, `/swap`, `/clone` and `/export` act on.
+                # what `/pause`, `/swap` and the `/sessions` family act on.
                 self.session.session_uid = client.thread_id
                 self.session.conversation_id = client.thread_id
 

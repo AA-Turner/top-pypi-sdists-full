@@ -68,15 +68,14 @@ def sync_detailed(
 ) -> Response[Error | TaxQuote]:
     """What these net prices look like to a signed-out visitor, after VAT.
 
-     The anonymous half of `quoteTaxDisplay` (#1482). Same answer, one difference that matters: there is
-    no organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
+     The anonymous half of `quoteTaxDisplay`. Same answer, one difference that matters: there is no
+    organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
     number they typed**.
 
     ⛔ **This route accepts no buyer-validation flag, deliberately.** Reverse charge turns on a VIES-
-    validated number and the seller carries the liability for granting it wrongly (`docs/34` §2.3), so a
-    client-supplied validation claim would be a request to zero-rate a sale on the buyer's own say-so.
-    Treating everyone as a consumer is also the safe direction: it over-states rather than under-states
-    the tax due.
+    validated number and the seller carries the liability for granting it wrongly, so a client-supplied
+    validation claim would be a request to zero-rate a sale on the buyer's own say-so. Treating everyone
+    as a consumer is also the safe direction: it over-states rather than under-states the tax due.
 
     A visitor may send the `vat_number` they typed at checkout. The server asks the registry itself and
     prices on that answer, returned as `vat_check` with a signed `pin`. `POST /v1/public/checkout` takes
@@ -93,13 +92,13 @@ def sync_detailed(
     quotes.
 
     Args:
-        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display
-            (#1482). ⛔ Nothing here re-prices: the amounts come from the catalogue and come back
-            rated, so this cannot become a second source of prices. Send exactly one of `items`
-            (display-only previews: bounded, never charged) or `cart_id` (signed-in route only: the
-            server re-prices the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds
-            the lines itself, so a checkout figure never rests on client amounts). Both together, or
-            neither, is a 422.
+        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display. ⛔
+            Nothing here re-prices: the amounts come from the catalogue and come back rated, so this
+            cannot become a second source of prices. Send exactly one of `items` (display-only
+            previews: bounded, never charged) or `cart_id` (signed-in route only: the server re-prices
+            the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds the lines
+            itself, so a checkout figure never rests on client amounts). Both together, or neither, is
+            a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -127,15 +126,14 @@ def sync(
 ) -> Error | TaxQuote | None:
     """What these net prices look like to a signed-out visitor, after VAT.
 
-     The anonymous half of `quoteTaxDisplay` (#1482). Same answer, one difference that matters: there is
-    no organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
+     The anonymous half of `quoteTaxDisplay`. Same answer, one difference that matters: there is no
+    organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
     number they typed**.
 
     ⛔ **This route accepts no buyer-validation flag, deliberately.** Reverse charge turns on a VIES-
-    validated number and the seller carries the liability for granting it wrongly (`docs/34` §2.3), so a
-    client-supplied validation claim would be a request to zero-rate a sale on the buyer's own say-so.
-    Treating everyone as a consumer is also the safe direction: it over-states rather than under-states
-    the tax due.
+    validated number and the seller carries the liability for granting it wrongly, so a client-supplied
+    validation claim would be a request to zero-rate a sale on the buyer's own say-so. Treating everyone
+    as a consumer is also the safe direction: it over-states rather than under-states the tax due.
 
     A visitor may send the `vat_number` they typed at checkout. The server asks the registry itself and
     prices on that answer, returned as `vat_check` with a signed `pin`. `POST /v1/public/checkout` takes
@@ -152,13 +150,13 @@ def sync(
     quotes.
 
     Args:
-        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display
-            (#1482). ⛔ Nothing here re-prices: the amounts come from the catalogue and come back
-            rated, so this cannot become a second source of prices. Send exactly one of `items`
-            (display-only previews: bounded, never charged) or `cart_id` (signed-in route only: the
-            server re-prices the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds
-            the lines itself, so a checkout figure never rests on client amounts). Both together, or
-            neither, is a 422.
+        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display. ⛔
+            Nothing here re-prices: the amounts come from the catalogue and come back rated, so this
+            cannot become a second source of prices. Send exactly one of `items` (display-only
+            previews: bounded, never charged) or `cart_id` (signed-in route only: the server re-prices
+            the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds the lines
+            itself, so a checkout figure never rests on client amounts). Both together, or neither, is
+            a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,15 +179,14 @@ async def asyncio_detailed(
 ) -> Response[Error | TaxQuote]:
     """What these net prices look like to a signed-out visitor, after VAT.
 
-     The anonymous half of `quoteTaxDisplay` (#1482). Same answer, one difference that matters: there is
-    no organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
+     The anonymous half of `quoteTaxDisplay`. Same answer, one difference that matters: there is no
+    organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
     number they typed**.
 
     ⛔ **This route accepts no buyer-validation flag, deliberately.** Reverse charge turns on a VIES-
-    validated number and the seller carries the liability for granting it wrongly (`docs/34` §2.3), so a
-    client-supplied validation claim would be a request to zero-rate a sale on the buyer's own say-so.
-    Treating everyone as a consumer is also the safe direction: it over-states rather than under-states
-    the tax due.
+    validated number and the seller carries the liability for granting it wrongly, so a client-supplied
+    validation claim would be a request to zero-rate a sale on the buyer's own say-so. Treating everyone
+    as a consumer is also the safe direction: it over-states rather than under-states the tax due.
 
     A visitor may send the `vat_number` they typed at checkout. The server asks the registry itself and
     prices on that answer, returned as `vat_check` with a signed `pin`. `POST /v1/public/checkout` takes
@@ -206,13 +203,13 @@ async def asyncio_detailed(
     quotes.
 
     Args:
-        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display
-            (#1482). ⛔ Nothing here re-prices: the amounts come from the catalogue and come back
-            rated, so this cannot become a second source of prices. Send exactly one of `items`
-            (display-only previews: bounded, never charged) or `cart_id` (signed-in route only: the
-            server re-prices the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds
-            the lines itself, so a checkout figure never rests on client amounts). Both together, or
-            neither, is a 422.
+        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display. ⛔
+            Nothing here re-prices: the amounts come from the catalogue and come back rated, so this
+            cannot become a second source of prices. Send exactly one of `items` (display-only
+            previews: bounded, never charged) or `cart_id` (signed-in route only: the server re-prices
+            the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds the lines
+            itself, so a checkout figure never rests on client amounts). Both together, or neither, is
+            a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -238,15 +235,14 @@ async def asyncio(
 ) -> Error | TaxQuote | None:
     """What these net prices look like to a signed-out visitor, after VAT.
 
-     The anonymous half of `quoteTaxDisplay` (#1482). Same answer, one difference that matters: there is
-    no organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
+     The anonymous half of `quoteTaxDisplay`. Same answer, one difference that matters: there is no
+    organisation, so a visitor is treated as a consumer **unless the server itself confirms the VAT
     number they typed**.
 
     ⛔ **This route accepts no buyer-validation flag, deliberately.** Reverse charge turns on a VIES-
-    validated number and the seller carries the liability for granting it wrongly (`docs/34` §2.3), so a
-    client-supplied validation claim would be a request to zero-rate a sale on the buyer's own say-so.
-    Treating everyone as a consumer is also the safe direction: it over-states rather than under-states
-    the tax due.
+    validated number and the seller carries the liability for granting it wrongly, so a client-supplied
+    validation claim would be a request to zero-rate a sale on the buyer's own say-so. Treating everyone
+    as a consumer is also the safe direction: it over-states rather than under-states the tax due.
 
     A visitor may send the `vat_number` they typed at checkout. The server asks the registry itself and
     prices on that answer, returned as `vat_check` with a signed `pin`. `POST /v1/public/checkout` takes
@@ -263,13 +259,13 @@ async def asyncio(
     quotes.
 
     Args:
-        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display
-            (#1482). ⛔ Nothing here re-prices: the amounts come from the catalogue and come back
-            rated, so this cannot become a second source of prices. Send exactly one of `items`
-            (display-only previews: bounded, never charged) or `cart_id` (signed-in route only: the
-            server re-prices the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds
-            the lines itself, so a checkout figure never rests on client amounts). Both together, or
-            neither, is a 422.
+        body (TaxQuoteRequest): Net amounts the caller already holds, to be rated for display. ⛔
+            Nothing here re-prices: the amounts come from the catalogue and come back rated, so this
+            cannot become a second source of prices. Send exactly one of `items` (display-only
+            previews: bounded, never charged) or `cart_id` (signed-in route only: the server re-prices
+            the caller's own cart exactly as `GET /v1/carts/{cartId}` does and builds the lines
+            itself, so a checkout figure never rests on client amounts). Both together, or neither, is
+            a 422.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

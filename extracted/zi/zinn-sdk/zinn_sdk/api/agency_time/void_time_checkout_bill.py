@@ -90,7 +90,7 @@ def sync_detailed(
 
      The pay link stops working at once and the time the bill carried is released immediately, so it can
     be billed again. A paid bill cannot be voided. Requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):
@@ -126,7 +126,7 @@ def sync(
 
      The pay link stops working at once and the time the bill carried is released immediately, so it can
     be billed again. A paid bill cannot be voided. Requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):
@@ -157,7 +157,7 @@ async def asyncio_detailed(
 
      The pay link stops working at once and the time the bill carried is released immediately, so it can
     be billed again. A paid bill cannot be voided. Requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):
@@ -191,7 +191,7 @@ async def asyncio(
 
      The pay link stops working at once and the time the bill carried is released immediately, so it can
     be billed again. A paid bill cannot be voided. Requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):

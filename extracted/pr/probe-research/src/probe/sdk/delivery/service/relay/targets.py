@@ -169,11 +169,12 @@ class AllowedTargets:
 
 def get_configured_apis() -> list[str]:
     """The API addresses this service's own CLI config names (every context's `base_url`), the hosted
-    API, and the API of the SDK that started a delivery service (`STARTER_API_ENV`). Never a fenced
-    caller's: its `PROBE_BASE_URL` or config could name any address."""
-    from probe.sdk.settings.settings import CONTEXTS_KEY, DEFAULT_BASE_URL, load_file
+    API under every name, and the API of the SDK that started a delivery service (`STARTER_API_ENV`).
+    Never a fenced caller's: its `PROBE_BASE_URL` or config could name any address."""
+    from probe.sdk.settings.hosted import HOSTED_API_URLS
+    from probe.sdk.settings.settings import CONTEXTS_KEY, load_file
 
-    found = [DEFAULT_BASE_URL]
+    found = list(HOSTED_API_URLS)
     starter = os.environ.get(STARTER_API_ENV)
     if starter:
         found.append(starter)

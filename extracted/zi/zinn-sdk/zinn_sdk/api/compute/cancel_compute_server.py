@@ -124,7 +124,7 @@ def sync_detailed(
     needed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
             checked server-side. Required only while live sites are on the server; without it (or with
@@ -177,7 +177,7 @@ def sync(
     needed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
             checked server-side. Required only while live sites are on the server; without it (or with
@@ -225,7 +225,7 @@ async def asyncio_detailed(
     needed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
             checked server-side. Required only while live sites are on the server; without it (or with
@@ -276,7 +276,7 @@ async def asyncio(
     needed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCancelRequest | Unset): P3-003. `confirm` is the server's exact `name`,
             checked server-side. Required only while live sites are on the server; without it (or with

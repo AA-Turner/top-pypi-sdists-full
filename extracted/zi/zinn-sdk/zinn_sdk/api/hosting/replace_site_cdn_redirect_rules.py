@@ -117,7 +117,7 @@ def sync_detailed(
     `site.cdn.redirect_rules_updated`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnRedirectRulesUpdate): The complete ordered list; an empty list removes every
             redirect.
@@ -164,7 +164,7 @@ def sync(
     `site.cdn.redirect_rules_updated`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnRedirectRulesUpdate): The complete ordered list; an empty list removes every
             redirect.
@@ -206,7 +206,7 @@ async def asyncio_detailed(
     `site.cdn.redirect_rules_updated`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnRedirectRulesUpdate): The complete ordered list; an empty list removes every
             redirect.
@@ -251,7 +251,7 @@ async def asyncio(
     `site.cdn.redirect_rules_updated`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnRedirectRulesUpdate): The complete ordered list; an empty list removes every
             redirect.

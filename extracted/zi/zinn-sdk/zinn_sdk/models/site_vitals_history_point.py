@@ -15,7 +15,7 @@ T = TypeVar("T", bound="SiteVitalsHistoryPoint")
 
 @_attrs_define
 class SiteVitalsHistoryPoint:
-    """One measurement on a site's speed trend line (docs/85 §4.1).
+    """One measurement on a site's speed trend line.
 
     Attributes:
         measured_at (datetime.datetime):

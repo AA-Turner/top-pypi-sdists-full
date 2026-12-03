@@ -73,11 +73,11 @@ def sync_detailed(
 ) -> Response[Error | PrivacyRequestList]:
     """List this organization's personal-data exports.
 
-     GDPR Art. 15/20 (`docs/1100`). The newest 20 exports, newest first. Requires `org.delete` on that
-    org — the customer `owner` — because an export is the whole account.
+     GDPR Art. 15/20. The newest 20 exports, newest first. Requires `org.delete` on that org — the
+    customer `owner` — because an export is the whole account.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -106,11 +106,11 @@ def sync(
 ) -> Error | PrivacyRequestList | None:
     """List this organization's personal-data exports.
 
-     GDPR Art. 15/20 (`docs/1100`). The newest 20 exports, newest first. Requires `org.delete` on that
-    org — the customer `owner` — because an export is the whole account.
+     GDPR Art. 15/20. The newest 20 exports, newest first. Requires `org.delete` on that org — the
+    customer `owner` — because an export is the whole account.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -134,11 +134,11 @@ async def asyncio_detailed(
 ) -> Response[Error | PrivacyRequestList]:
     """List this organization's personal-data exports.
 
-     GDPR Art. 15/20 (`docs/1100`). The newest 20 exports, newest first. Requires `org.delete` on that
-    org — the customer `owner` — because an export is the whole account.
+     GDPR Art. 15/20. The newest 20 exports, newest first. Requires `org.delete` on that org — the
+    customer `owner` — because an export is the whole account.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -165,11 +165,11 @@ async def asyncio(
 ) -> Error | PrivacyRequestList | None:
     """List this organization's personal-data exports.
 
-     GDPR Art. 15/20 (`docs/1100`). The newest 20 exports, newest first. Requires `org.delete` on that
-    org — the customer `owner` — because an export is the whole account.
+     GDPR Art. 15/20. The newest 20 exports, newest first. Requires `org.delete` on that org — the
+    customer `owner` — because an export is the whole account.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

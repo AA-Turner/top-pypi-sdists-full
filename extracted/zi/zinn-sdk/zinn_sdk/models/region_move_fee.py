@@ -14,10 +14,9 @@ T = TypeVar("T", bound="RegionMoveFee")
 
 @_attrs_define
 class RegionMoveFee:
-    """What the NEXT move of this site costs (P4-037, `docs/88` §1c), shown before the click. One move per site every 12
-    months is free; then the `region_move` price row (USD 19.99, converted to the account currency), NET of tax. A
-    reseller's client is never charged: the reseller pays at wholesale on its statement (`payer: reseller`, no amount
-    shown).
+    """What the NEXT move of this site costs (P4-037), shown before the click. One move per site every 12 months is free;
+    then the `region_move` price row (USD 19.99, converted to the account currency), NET of tax. A reseller's client is
+    never charged: the reseller pays at wholesale on its statement (`payer: reseller`, no amount shown).
 
         Attributes:
             free (bool):

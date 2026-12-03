@@ -18,12 +18,12 @@ T = TypeVar("T", bound="MarketplaceLinkGuarantee")
 
 @_attrs_define
 class MarketplaceLinkGuarantee:
-    """The page a guaranteed link sale is watched on, and what the last read found (owner [A282]/[A283], docs/78 §9b). Read
-    once a day; two failed reads 6 hours apart put the seller on a 14-day clock (`replace_by`).
+    """The page a guaranteed link sale is watched on, and what the last read found (owner [A282]/[A283]). Read once a day;
+    two failed reads 6 hours apart put the seller on a 14-day clock (`replace_by`).
 
         Attributes:
-            state (MarketplaceLinkGuaranteeState): `credited` (S3, docs/78 §9c): the 14 days passed with no replacement; the
-                buyer was given the price back as Zinn® credit and it was taken from the seller's next earnings.
+            state (MarketplaceLinkGuaranteeState): `credited` (S3): the 14 days passed with no replacement; the buyer was
+                given the price back as Zinn® credit and it was taken from the seller's next earnings.
             live_url (str):
             target_url (str):
             replacements (int):

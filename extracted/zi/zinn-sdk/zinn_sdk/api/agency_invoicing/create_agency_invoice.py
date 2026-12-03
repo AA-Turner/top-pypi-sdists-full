@@ -103,8 +103,8 @@ def sync_detailed(
     computed from the lines. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoiceCreate): ⚖️ Both doors the owner asked for: name a saved `client_id`,
             or send a `client` object to create one inline — a client typed during invoicing is SAVED,
             so next time it can simply be selected.
@@ -142,8 +142,8 @@ def sync(
     computed from the lines. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoiceCreate): ⚖️ Both doors the owner asked for: name a saved `client_id`,
             or send a `client` object to create one inline — a client typed during invoicing is SAVED,
             so next time it can simply be selected.
@@ -176,8 +176,8 @@ async def asyncio_detailed(
     computed from the lines. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoiceCreate): ⚖️ Both doors the owner asked for: name a saved `client_id`,
             or send a `client` object to create one inline — a client typed during invoicing is SAVED,
             so next time it can simply be selected.
@@ -213,8 +213,8 @@ async def asyncio(
     computed from the lines. Requires `agency.invoicing.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyInvoiceCreate): ⚖️ Both doors the owner asked for: name a saved `client_id`,
             or send a `client` object to create one inline — a client typed during invoicing is SAVED,
             so next time it can simply be selected.

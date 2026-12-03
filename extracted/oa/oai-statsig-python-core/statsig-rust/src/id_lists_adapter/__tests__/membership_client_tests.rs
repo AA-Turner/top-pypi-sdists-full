@@ -20,11 +20,14 @@ fn network_and_endpoint(proxy: &MockServer) -> (NetworkClient, String) {
 }
 
 #[test]
-fn uses_the_manifest_gateway_prefix_or_trusted_openai_default() {
-    assert_eq!(
-        membership_url(SDK_KEY, None).unwrap().as_str(),
-        "https://statsigcdn.openai.com/v1/id_list_membership"
-    );
+fn only_uses_an_explicit_sdk_gateway_for_raw_membership_ids() {
+    for url in [
+        None,
+        Some("https://statsigcdn.openai.com/v1/get_id_lists"),
+        Some("https://STATSIGCDN.openai.com.:443"),
+    ] {
+        assert!(membership_url(SDK_KEY, url).is_none());
+    }
     for (manifest, expected) in [
         ("/v1/get_id_lists?x=1#old", "/v1/id_list_membership"),
         (

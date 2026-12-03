@@ -70,17 +70,16 @@ def sync_detailed(
     — the same gate `createMarketplaceListing` applies, so the chooser and the create call can never
     disagree about who may sell.
 
-    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (docs/78 §6 ruling 7
-    — those skip review and carry no commission row, so offering one to a third party would publish
-    straight to the storefront with no queue). `createMarketplaceListing` already refuses them with
-    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the #2872 defect in
+    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (ruling 7 — those
+    skip review and carry no commission row, so offering one to a third party would publish straight to
+    the storefront with no queue). `createMarketplaceListing` already refuses them with
+    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the defect in
     another costume.
 
-    ⭐ This endpoint existed nowhere until #2606. The only list of listing types was
-    `/v1/admin/marketplace/listing-types`, which a vendor cannot call — so the seller form had no way to
-    populate a picker, and the create control was simply never built. Measured in a browser on
-    2026-08-19 as an approved vendor: `/sell` rendered its heading and "You have not listed anything
-    yet." with **no button, link or input** on the page.
+    ⭐ This endpoint existed nowhere. The only list of listing types was the staff-only one, which a
+    vendor cannot call — so the seller form had no way to populate a picker, and the create control was
+    simply never built. Measured in a browser on 2026-08-19 as an approved vendor: `/sell` rendered its
+    heading and "You have not listed anything yet." with **no button, link or input** on the page.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -109,17 +108,16 @@ def sync(
     — the same gate `createMarketplaceListing` applies, so the chooser and the create call can never
     disagree about who may sell.
 
-    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (docs/78 §6 ruling 7
-    — those skip review and carry no commission row, so offering one to a third party would publish
-    straight to the storefront with no queue). `createMarketplaceListing` already refuses them with
-    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the #2872 defect in
+    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (ruling 7 — those
+    skip review and carry no commission row, so offering one to a third party would publish straight to
+    the storefront with no queue). `createMarketplaceListing` already refuses them with
+    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the defect in
     another costume.
 
-    ⭐ This endpoint existed nowhere until #2606. The only list of listing types was
-    `/v1/admin/marketplace/listing-types`, which a vendor cannot call — so the seller form had no way to
-    populate a picker, and the create control was simply never built. Measured in a browser on
-    2026-08-19 as an approved vendor: `/sell` rendered its heading and "You have not listed anything
-    yet." with **no button, link or input** on the page.
+    ⭐ This endpoint existed nowhere. The only list of listing types was the staff-only one, which a
+    vendor cannot call — so the seller form had no way to populate a picker, and the create control was
+    simply never built. Measured in a browser on 2026-08-19 as an approved vendor: `/sell` rendered its
+    heading and "You have not listed anything yet." with **no button, link or input** on the page.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -144,17 +142,16 @@ async def asyncio_detailed(
     — the same gate `createMarketplaceListing` applies, so the chooser and the create call can never
     disagree about who may sell.
 
-    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (docs/78 §6 ruling 7
-    — those skip review and carry no commission row, so offering one to a third party would publish
-    straight to the storefront with no queue). `createMarketplaceListing` already refuses them with
-    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the #2872 defect in
+    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (ruling 7 — those
+    skip review and carry no commission row, so offering one to a third party would publish straight to
+    the storefront with no queue). `createMarketplaceListing` already refuses them with
+    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the defect in
     another costume.
 
-    ⭐ This endpoint existed nowhere until #2606. The only list of listing types was
-    `/v1/admin/marketplace/listing-types`, which a vendor cannot call — so the seller form had no way to
-    populate a picker, and the create control was simply never built. Measured in a browser on
-    2026-08-19 as an approved vendor: `/sell` rendered its heading and "You have not listed anything
-    yet." with **no button, link or input** on the page.
+    ⭐ This endpoint existed nowhere. The only list of listing types was the staff-only one, which a
+    vendor cannot call — so the seller form had no way to populate a picker, and the create control was
+    simply never built. Measured in a browser on 2026-08-19 as an approved vendor: `/sell` rendered its
+    heading and "You have not listed anything yet." with **no button, link or input** on the page.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,17 +178,16 @@ async def asyncio(
     — the same gate `createMarketplaceListing` applies, so the chooser and the create call can never
     disagree about who may sell.
 
-    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (docs/78 §6 ruling 7
-    — those skip review and carry no commission row, so offering one to a third party would publish
-    straight to the storefront with no queue). `createMarketplaceListing` already refuses them with
-    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the #2872 defect in
+    ⛔ Excludes archived types, types with no vertical, and `first_party_only` types (ruling 7 — those
+    skip review and carry no commission row, so offering one to a third party would publish straight to
+    the storefront with no queue). `createMarketplaceListing` already refuses them with
+    `FIRST_PARTY_ONLY`, and a chooser that offers a choice the next call rejects is the defect in
     another costume.
 
-    ⭐ This endpoint existed nowhere until #2606. The only list of listing types was
-    `/v1/admin/marketplace/listing-types`, which a vendor cannot call — so the seller form had no way to
-    populate a picker, and the create control was simply never built. Measured in a browser on
-    2026-08-19 as an approved vendor: `/sell` rendered its heading and "You have not listed anything
-    yet." with **no button, link or input** on the page.
+    ⭐ This endpoint existed nowhere. The only list of listing types was the staff-only one, which a
+    vendor cannot call — so the seller form had no way to populate a picker, and the create control was
+    simply never built. Measured in a browser on 2026-08-19 as an approved vendor: `/sell` rendered its
+    heading and "You have not listed anything yet." with **no button, link or input** on the page.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

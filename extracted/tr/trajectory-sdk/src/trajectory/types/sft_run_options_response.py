@@ -14,6 +14,8 @@ SftTrainingOptionKey: TypeAlias = Literal[
   "learning_rate",
   "num_steps",
   "batch_size",
+  "train_on_prior_turns",
+  "loss_normalization",
   "max_tokens_per_turn",
 ]
 

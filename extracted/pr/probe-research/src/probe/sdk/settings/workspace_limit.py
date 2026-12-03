@@ -4,7 +4,7 @@ NOT AUTH. No token, scope, credential or role changes. The computer stores
 "limit to workspace W" beside its filing pin (``contexts.<ctx>.workspace``, see
 `probe.sdk.settings.settings`) and sends it on every API request it makes; the API narrows
 that request's READS to W in one place. It only ever narrows, never widens, and
-anyone on the computer can change it (`probe workspace limit`, the desktop app).
+anyone on the computer can change it (`probe workspace limit`).
 
     contexts.<ctx>.workspace = {"id": W, "project": ..., "limit": true,
                                 "team_items": "show" | "hide", "name": ..., "slug": ...}
@@ -359,7 +359,9 @@ def headers_for(
     if limit is None:
         return {}
     own = str(getattr(settings, "base_url", "") or "").rstrip("/")
-    if base_url is not None and str(base_url).rstrip("/") != own:
+    from .hosted import is_same_service
+
+    if base_url is not None and not is_same_service(str(base_url), own):
         return {}
     key = bearer or getattr(settings, "token", None) or getattr(settings, "mcp_token", None) or ""
     ident = resolve_id(
@@ -419,8 +421,8 @@ def forwarded_scope(headers: Mapping[str, str] | None) -> Iterator[None]:
 
 @contextmanager
 def without_limit() -> Iterator[None]:
-    """Requests in the block carry no limit: the workspace list a picker shows (the
-    desktop app's `workspaces`, `probe workspace limit` resolving its argument), and an
+    """Requests in the block carry no limit: the workspace list a picker shows
+    (`probe workspace limit` resolving its argument), and an
     environment slug's own lookup."""
     token = _suppressed.set(True)
     try:

@@ -67,7 +67,7 @@ fn evaluate_layer_raw(
         &SpecType::Layer,
         Some(true),
         None,
-        false,
+        super::LazyIdListLoadStatus::Ready,
     )
 }
 

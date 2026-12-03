@@ -14,9 +14,8 @@ T = TypeVar("T", bound="EmailMarketingSenderRequest")
 
 @_attrs_define
 class EmailMarketingSenderRequest:
-    """A request to register this organisation's own SMS sender name in a country that needs one (`docs/1052` §3.5d).
-    `pending` until our team has the carrier's answer, which can take a few days; `approved` opens the country for this
-    organisation alone.
+    """A request to register this organisation's own SMS sender name in a country that needs one. `pending` until our team
+    has the carrier's answer, which can take a few days; `approved` opens the country for this organisation alone.
 
         Attributes:
             id (UUID):

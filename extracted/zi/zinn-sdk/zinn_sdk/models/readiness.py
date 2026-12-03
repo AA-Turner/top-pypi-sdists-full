@@ -25,7 +25,7 @@ class Readiness:
         version (str | Unset):
         database (ReadinessDatabase | Unset): With `status=ready`: the database has not answered this instance's latest
             check, but it answered within the readiness grace (45 s), so the instance stays in service through a shared blip
-            such as a switchover (D50901).
+            such as a switchover.
     """
 
     status: ReadinessStatus

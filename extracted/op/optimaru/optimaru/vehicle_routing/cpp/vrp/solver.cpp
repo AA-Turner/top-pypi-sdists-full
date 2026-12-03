@@ -134,7 +134,7 @@ void checkProfileVisits(const VehicleRoutePlan& plan) {
 
 void checkSchedulesAndLoads(VehicleRoutePlan& plan) {
     plan.oneWindowEach = !plan.hasTimeWindows();
-    plan.pickups = plan.hasPickups();
+    plan.loadProfiles = plan.hasLoadProfiles();
     for (Visit& visit : plan.visits) {
         const std::vector<TimeWindow>& windows = visit.timeWindows;
         for (std::size_t k = 0; k < windows.size(); ++k) {
@@ -181,6 +181,18 @@ void checkSchedulesAndLoads(VehicleRoutePlan& plan) {
         }
     }
     for (const Visit& visit : plan.visits) {
+        if (visit.reload) {
+            const bool loaded =
+                    visit.demand != 0 || std::any_of(visit.demands.begin(), visit.demands.end(),
+                                                     [](int d) { return d != 0; });
+            if (loaded || visit.groupIndex >= 0 || !visit.afterVisitIndices.empty() ||
+                visit.pickupVisitIndex >= 0) {
+                throw std::invalid_argument(
+                        "visit " + visit.id +
+                        ": a reload stop has no demand, no demands, no group, no visits it "
+                        "comes after and no pickup");
+            }
+        }
         if (visit.demands.size() > dimensions) {
             throw std::invalid_argument("visit " + visit.id + " lists " +
                                         std::to_string(visit.demands.size()) +
@@ -386,11 +398,9 @@ void Solver::solve(VehicleRoutePlan& plan) {
     // nothing below places or moves a group or reads one of them.
     // Start with an empty pool so the construction heuristic sees every
     // unrouted visit as uninitialized and places it by cheapest insertion.
-    // The pool is one of the candidate lists, so "leave this visit
-    // unassigned" is simply the placement the CH picks when every route would
-    // break a hard constraint — hard dominates medium, so it only wins when
-    // routing genuinely cannot work. Clearing here also makes solve() robust
-    // to a caller-supplied plan whose pool disagrees with its routes.
+    // Leaving a visit unassigned costs medium, so the heuristic prefers the
+    // pool when every route would violate a hard constraint. Clearing the
+    // pool also lets the heuristic rebuild it from the supplied routes.
     plan.unassignedVisitIndices.clear();
 
     if (plan.vehicles.empty() || plan.visits.empty()) {

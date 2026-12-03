@@ -84,14 +84,14 @@ def sync_detailed(
     switched that language on for visitors. ⛔ `translated` and `served` are separate numbers on purpose:
     every tier translates every language, so a locale can be 100% translated and reach nobody because
     its owner has not enabled it. Merging them would report either a coverage figure nobody is served
-    by, or a delivery figure that understates what is ready — the two mistakes `docs/28` was rewritten
-    to stop making.
+    by, or a delivery figure that understates what is ready — the two mistakes was rewritten to stop
+    making.
 
     Readable whether or not the account is in good standing: a customer behind on an invoice may still
     see what they have already paid for. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -131,14 +131,14 @@ def sync(
     switched that language on for visitors. ⛔ `translated` and `served` are separate numbers on purpose:
     every tier translates every language, so a locale can be 100% translated and reach nobody because
     its owner has not enabled it. Merging them would report either a coverage figure nobody is served
-    by, or a delivery figure that understates what is ready — the two mistakes `docs/28` was rewritten
-    to stop making.
+    by, or a delivery figure that understates what is ready — the two mistakes was rewritten to stop
+    making.
 
     Readable whether or not the account is in good standing: a customer behind on an invoice may still
     see what they have already paid for. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -173,14 +173,14 @@ async def asyncio_detailed(
     switched that language on for visitors. ⛔ `translated` and `served` are separate numbers on purpose:
     every tier translates every language, so a locale can be 100% translated and reach nobody because
     its owner has not enabled it. Merging them would report either a coverage figure nobody is served
-    by, or a delivery figure that understates what is ready — the two mistakes `docs/28` was rewritten
-    to stop making.
+    by, or a delivery figure that understates what is ready — the two mistakes was rewritten to stop
+    making.
 
     Readable whether or not the account is in good standing: a customer behind on an invoice may still
     see what they have already paid for. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -218,14 +218,14 @@ async def asyncio(
     switched that language on for visitors. ⛔ `translated` and `served` are separate numbers on purpose:
     every tier translates every language, so a locale can be 100% translated and reach nobody because
     its owner has not enabled it. Merging them would report either a coverage figure nobody is served
-    by, or a delivery figure that understates what is ready — the two mistakes `docs/28` was rewritten
-    to stop making.
+    by, or a delivery figure that understates what is ready — the two mistakes was rewritten to stop
+    making.
 
     Readable whether or not the account is in good standing: a customer behind on an invoice may still
     see what they have already paid for. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

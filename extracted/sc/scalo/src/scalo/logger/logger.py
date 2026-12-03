@@ -20,6 +20,7 @@ ENV overrides:
     LOG_LEVEL=DEBUG
     LOG_FORMAT=json       # json, text, auto
     LOG_COLOR=false       # also NO_COLOR=1
+    LOG_THROTTLE_ENABLED=1  # Token bucket throttle, sized by LOG_THROTTLE_BURST and LOG_THROTTLE_RATE
     AUTO_LOGGER_CONFIG=1  # Run setup() on import, without span export
     NO_LOGGER_CONFIG=1    # Veto AUTO_LOGGER_CONFIG
 
@@ -33,15 +34,22 @@ import logging
 import os
 import sys
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextvars import ContextVar
 from datetime import UTC
+from pathlib import Path
 from typing import Any
 
-from loguru import logger as _logger
-
 from scalo._env_compat import control_flag, control_var
+from scalo._loguru import logger as _logger
+from scalo.logger.filters import (
+    RateLimitFilter,
+    ThrottleConfig,
+    ThrottleFilter,
+    credential_scrubber,
+    credential_terms,
+)
 
-from .filters import RateLimitFilter, credential_scrubber, credential_terms
 from .scrub import LayeredScrubber
 from .scrub import Scrubber as _Scrubber
 from .scrub_resolver import resolve_scrubber
@@ -60,25 +68,6 @@ def _get_logging_config():
 
 # Standard logger instance
 logger = _logger
-
-
-def _drop_default_diagnose() -> None:
-    """Rebuild loguru's import-time stderr sink with ``diagnose=False``, unless ``LOGURU_DIAGNOSE`` chose otherwise.
-
-    That sink prints whatever is logged before :func:`setup` runs, and loguru's
-    default renders every local variable of a logged traceback, secrets included.
-    An app that already removed it gets nothing back.
-    """
-    if "LOGURU_DIAGNOSE" in os.environ:
-        return
-    try:
-        logger.remove(0)
-    except ValueError:
-        return
-    logger.add(sys.stderr, diagnose=False)
-
-
-_drop_default_diagnose()
 
 # Solarized color palette (https://ethanschoonover.com/solarized/)
 SOLARIZED = {
@@ -244,6 +233,36 @@ _LEVEL_NAME_TO_GATE = {
 }
 
 
+_LEVEL_ALIASES = {
+    "WARN": "WARNING",
+    "FATAL": "CRITICAL",
+    "1": "ERROR",
+    "2": "WARNING",
+    "3": "INFO",
+    "4": "DEBUG",
+    "5": "TRACE",
+}
+_LEVEL_NAMES = frozenset({"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"})
+
+
+def parse_level(name: str | None) -> str | None:
+    """Return the loguru level an operator's level name means, or None when it is blank.
+
+    Takes any case and surrounding spaces, ``warn`` and ``fatal``, and ``1`` (ERROR)
+    to ``5`` (TRACE), the names scalo-rs reads.
+
+    Raises:
+        ValueError: ``name`` is no level.
+    """
+    if name is None or not name.strip():
+        return None
+    key = name.strip().upper()
+    level = _LEVEL_ALIASES.get(key, key)
+    if level not in _LEVEL_NAMES:
+        raise ValueError(f"unknown log level {name!r}: use trace, debug, info, warn, error, critical or 1-5")
+    return level
+
+
 def _scrub_level_enabled(level_name: str, log_levels) -> bool:
     """Return True if scrubbing is enabled for this loguru level."""
     attr = _LEVEL_NAME_TO_GATE.get(level_name.upper(), "info")
@@ -261,14 +280,17 @@ class _Fields(dict):
     Attributes:
         exception_text: The record's traceback, formatted and scrubbed; empty when none was logged.
         scrubbed_by: Identity of the scrubber that produced it, so a second sink skips the work.
+        spans: The :func:`span` blocks open where the record was logged, outermost first, as
+            (name, scrubbed fields) pairs.
     """
 
-    __slots__ = ("exception_text", "scrubbed_by")
+    __slots__ = ("exception_text", "scrubbed_by", "spans")
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.exception_text = ""
         self.scrubbed_by = 0
+        self.spans: tuple[tuple[str, Any], ...] = ()
 
     def __format__(self, spec: str) -> str:
         if spec == "fields":
@@ -325,27 +347,103 @@ def _utc_rfc3339(moment) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _json_line(record) -> str:
-    """Render one record as a flat JSON object followed by a newline.
+def _tracing_level(number: int) -> str:
+    """Return tracing's level name for a loguru level number: SUCCESS reads INFO, CRITICAL reads ERROR."""
+    for ceiling, name in ((10, "TRACE"), (20, "DEBUG"), (30, "INFO"), (40, "WARN")):
+        if number < ceiling:
+            return name
+    return "ERROR"
 
-    Keys: ``timestamp``, ``level``, ``target`` (the logger name), ``function``,
-    ``line_number``, ``message`` and ``fields`` (an object, empty when the
-    record has none), plus ``exception`` when a traceback was logged.
+
+def _json_line(record, root: Mapping[str, str]) -> str:
+    """Render one record as scalo-rs's JSON log line, followed by a newline.
+
+    Keys, in order: ``timestamp``, ``level`` (tracing's names), ``fields`` (the
+    message, the record's fields, then ``exception`` when a traceback was
+    logged), ``target``, ``filename``, ``line_number``, ``span`` and ``spans``
+    inside a :func:`span`, then ``root``: ``service``, ``version`` and the pod keys.
+    tests/fixtures/json_log_line_parity.json pins it against scalo-rs.
     """
     extra = record["extra"]
-    entry = {
-        "timestamp": _utc_rfc3339(record["time"]),
-        "level": record["level"].name,
-        "target": record["name"],
-        "function": record["function"],
-        "line_number": record["line"],
-        "message": record["message"],
-        "fields": extra,
-    }
+    fields = {"message": record["message"]}
+    fields.update((key, value) for key, value in extra.items() if key != "message")
     exception_text = getattr(extra, "exception_text", "")
     if exception_text:
-        entry["exception"] = exception_text
-    return json.dumps(entry, default=str, ensure_ascii=False).translate(_LINE_BREAK_ESCAPES) + "\n"
+        fields["exception"] = exception_text
+    entry: dict[str, Any] = {
+        "timestamp": _utc_rfc3339(record["time"]),
+        "level": _tracing_level(record["level"].no),
+        "fields": fields,
+        "target": record["name"],
+        "filename": record["file"].path,
+        "line_number": record["line"],
+    }
+    spans = [{**span_fields, "name": name} for name, span_fields in getattr(extra, "spans", ())]
+    if spans:
+        entry["span"] = spans[-1]
+        entry["spans"] = spans
+    entry.update(root)
+    text = json.dumps(entry, default=str, ensure_ascii=False, separators=(",", ":"))
+    return text.translate(_LINE_BREAK_ESCAPES) + "\n"
+
+
+_SERVICE_ACCOUNT_NAMESPACE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+
+def _pod_fields() -> dict[str, str]:
+    """Return the pod keys scalo-rs's runtime context adds to a JSON line, those with a value, in its order."""
+    from ..config.config import detect_environment
+
+    pod_name = os.environ.get("POD_NAME")
+    if pod_name is None and detect_environment() != "bare_metal":
+        pod_name = os.environ.get("HOSTNAME")
+    namespace = os.environ.get("POD_NAMESPACE")
+    if namespace is None:
+        with contextlib.suppress(OSError):
+            namespace = Path(_SERVICE_ACCOUNT_NAMESPACE).read_text("utf-8").strip()
+    found = (("pod_name", pod_name), ("namespace", namespace), ("node_name", os.environ.get("NODE_NAME")))
+    return {key: value for key, value in found if value is not None}
+
+
+_LOG_SPANS: ContextVar[tuple[tuple[str, dict[str, Any]], ...]] = ContextVar("scalo_log_spans", default=())
+
+
+@contextlib.contextmanager
+def span(name: str, **fields: Any) -> Generator[None]:
+    """Run the block inside a named span, as scalo-rs's tracing spans do.
+
+    A JSON line logged inside it carries ``span`` (the innermost span's fields
+    and name) and ``spans`` (every open span, outermost first), scrubbed as
+    record fields are. With the tracing extra installed it also opens an
+    OpenTelemetry span of that name, the fields as attributes, credential
+    names masked.
+
+    Args:
+        name: The span's name.
+        **fields: Fields every line inside the span carries.
+    """
+    token = _LOG_SPANS.set((*_LOG_SPANS.get(), (name, dict(fields))))
+    try:
+        with _otel_span(name, fields):
+            yield
+    finally:
+        _LOG_SPANS.reset(token)
+
+
+def _otel_span(name: str, fields: Mapping[str, Any]) -> contextlib.AbstractContextManager[Any]:
+    """Return the OpenTelemetry span for :func:`span`, or a no-op when the tracing extra is missing."""
+    try:
+        from opentelemetry import trace
+    except ImportError:
+        return contextlib.nullcontext()
+    masked, _report = credential_scrubber(credential_terms(), ("field",)).scrub_value(
+        dict(fields), default=str, max_depth=_MAX_FIELD_DEPTH, max_strings=_FIELD_SCRUB_BUDGET
+    )
+    attributes = {
+        key: value if isinstance(value, str | bool | int | float) else json.dumps(value, default=str)
+        for key, value in (masked if isinstance(masked, dict) else {}).items()
+    }
+    return trace.get_tracer("scalo").start_as_current_span(name, attributes=attributes)
 
 
 def _fixed_format(template: str) -> Callable[[Mapping[str, object]], str]:
@@ -369,12 +467,13 @@ class _JsonSink:
     record's fields, so the handler's own format text is empty and unused.
     """
 
-    def __init__(self, stream) -> None:
+    def __init__(self, stream, root: Mapping[str, str]) -> None:
         self._stream = stream
+        self._root = dict(root)
 
     def write(self, message) -> None:
         """Write the record carried by ``message`` as one JSON line."""
-        self._stream.write(_json_line(message.record))
+        self._stream.write(_json_line(message.record, self._root))
 
     def flush(self) -> None:
         """Flush the underlying stream."""
@@ -387,7 +486,7 @@ def _add_emoji_to_record(
     allow_all: bool = False,
     mask_sensitive: bool = True,
     masking_level: str = "simple",
-    rate_limit_filter: RateLimitFilter | None = None,
+    rate_limit_filter: ThrottleFilter | None = None,
     scrubber: _Scrubber | None = None,
 ):
     """Create a filter function that adds emojis or converts them to text.
@@ -399,7 +498,7 @@ def _add_emoji_to_record(
         mask_sensitive: With no ``scrubber``, False builds one that scrubs no text.
         masking_level: With no ``scrubber``, the legacy selector ``setup()`` maps
             to a :class:`ScrubConfig`: ``"simple"`` leaves PII out.
-        rate_limit_filter: Optional RateLimitFilter instance for suppressing repeated messages
+        rate_limit_filter: The log throttle, shared by every sink, or None for none.
         scrubber: The :class:`Scrubber` to run. Its ``config.log_levels``, when it
             has one, says which levels have their text scrubbed.
 
@@ -484,12 +583,19 @@ def _add_emoji_to_record(
         except Exception as exc:
             fields.clear()
             fields["<fields not logged>"] = type(exc).__name__
+        # The span stack is the caller's context, gone by the time an enqueued sink writes.
+        try:
+            fields.spans = tuple(
+                (name, _scrub_fields(span_fields, level_name)) for name, span_fields in _LOG_SPANS.get()
+            )
+        except Exception as exc:
+            fields.spans = (("<spans not logged>", {"error": type(exc).__name__}),)
         fields.scrubbed_by = scrubbed_by
         record["extra"] = fields
 
     def filter_func(record):
         """Scrub the record, then add emoji to it or convert emojis to text."""
-        # Rate limiting keys on the message as the caller wrote it.
+        # Throttling keys on the message and fields as the caller wrote them.
         if rate_limit_filter is not None and not rate_limit_filter(record):
             return False
 
@@ -576,7 +682,7 @@ def _get_log_format(
     # File logging: Plain ASCII only (CHARS-POLICY.md requirement)
     if is_file:
         return _fixed_format(
-            "{time:YYYY-MM-DDTHH:mm:ss.SSSZZ} [{level: <8}] {name}:{function}:{line} - {message}" + tail
+            "{time:YYYY-MM-DDTHH:mm:ss.SSS[Z]!UTC} [{level: <8}] {name}:{function}:{line} - {message}" + tail
         )
 
     # CI mode: Simple format without ANSI colors for GitHub Actions/GitLab CI
@@ -587,7 +693,7 @@ def _get_log_format(
     # Console logging with colors
     if color_scheme == "solarized":
         return _fixed_format(
-            f"<fg {SOLARIZED['green']}>{{time:YYYY-MM-DDTHH:mm:ss.SSSZZ}}</fg {SOLARIZED['green']}> | "
+            f"<fg {SOLARIZED['green']}>{{time:YYYY-MM-DDTHH:mm:ss.SSS[Z]!UTC}}</fg {SOLARIZED['green']}> | "
             f"<level>{{level: <8}}</level> | "
             f"<fg {SOLARIZED['cyan']}>{{name}}</fg {SOLARIZED['cyan']}>:"
             f"<fg {SOLARIZED['cyan']}>{{function}}</fg {SOLARIZED['cyan']}>:"
@@ -595,7 +701,7 @@ def _get_log_format(
             f"<level>{{message}}</level>" + tail
         )
     return _fixed_format(
-        "<green>{time:YYYY-MM-DDTHH:mm:ss.SSSZZ}</green> | "
+        "<green>{time:YYYY-MM-DDTHH:mm:ss.SSS[Z]!UTC}</green> | "
         "<level>{level: <8}</level> | "
         "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - "
         "<level>{message}</level>" + tail
@@ -758,6 +864,32 @@ def _unrecognised_format(log_format, config) -> str | None:
     return None
 
 
+def _resolve_throttle(throttle: ThrottleConfig | None, rate_limit_sec: float | None) -> ThrottleConfig:
+    """Return ``throttle``, else the token bucket nearest ``rate_limit_sec``'s window, else ``LOG_THROTTLE_*``."""
+    if throttle is not None:
+        return throttle
+    if rate_limit_sec is not None:
+        if rate_limit_sec > 0:
+            return ThrottleConfig(enabled=True, burst=1.0, rate=1.0 / rate_limit_sec)
+        return ThrottleConfig()
+    return ThrottleConfig.from_env()
+
+
+_rate_limit_sec_warned = False
+
+
+def _warn_rate_limit_sec() -> None:
+    """Log, once a process, that ``setup(rate_limit_sec=)`` is deprecated."""
+    global _rate_limit_sec_warned
+    if _rate_limit_sec_warned:
+        return
+    _rate_limit_sec_warned = True
+    logger.warning(
+        "setup(rate_limit_sec=) is deprecated and goes in the next release: "
+        "pass throttle=ThrottleConfig(...) or set LOG_THROTTLE_ENABLED, LOG_THROTTLE_BURST and LOG_THROTTLE_RATE"
+    )
+
+
 def setup(
     settings=None,
     color_scheme="solarized",
@@ -776,6 +908,8 @@ def setup(
     otel_tracing=True,
     service_name=None,
     intercept_stdlib=None,
+    throttle=None,
+    service_version=None,
 ):
     """Set up standard logging with RFC 3339 compliance and CHARS-POLICY.md enforcement.
 
@@ -798,14 +932,16 @@ def setup(
             - "simple": secrets and credential names, no PII
             - "advanced": every layer, as the defaults
             - "advanced-ner": deprecated, warns and acts as ``"advanced"``
-        rate_limit_sec: Rate limit period in seconds for repeated messages
-            - None (default): no rate limiting; ``logging.rate_limit_sec`` does not reach ``setup()``
-            - 0: Disable rate limiting
-            - 30: Suppress identical messages within 30 seconds (recommended)
-        rate_limit_similar: Normalise numbers/UUIDs/IPs for similar message matching
-            - False (default): Only suppress exact duplicate messages
-            - True: Treat messages differing only in numbers/IDs as similar
-              e.g., "Failed order 123" and "Failed order 456" are grouped together
+        rate_limit_sec: Deprecated, use ``throttle``. Logs one warning a
+            process and goes in the next release.
+            - None (default): ``throttle``, then ``LOG_THROTTLE_*``, decide
+            - 0: no throttle
+            - N: ``ThrottleConfig(enabled=True, burst=1, rate=1 / N)``, one
+              line a signature every N seconds
+        rate_limit_similar: Match throttle signatures on the message with its
+            numbers, UUIDs, timestamps and IPs as placeholders
+            - False (default): the message as written
+            - True: "Failed order 1234" and "Failed order 5678" share a bucket
         ci_mode: CI mode for GitHub Actions / GitLab CI compatible output
             - None (default): Auto-detect from environment (GITHUB_ACTIONS, CI, etc.)
             - True: Force CI mode - use workflow commands (::error::, ::warning::, etc.)
@@ -844,9 +980,11 @@ def setup(
             that must not start an exporter thread. Switching it off in config
             (``otel_tracing.enabled: false`` or a blank endpoint) is the normal
             way to opt out; this argument is for callers that cannot reach it.
-        service_name: ``service.name`` for the span resource. Without it the
-            attribute is left unset rather than defaulted, because a package-name
-            default would report every service in the fleet as "scalo".
+        service_name: ``service.name`` for the span resource, and ``service`` on
+            each JSON line. Without it both are left unset rather than defaulted,
+            because a package-name default would report every service in the
+            fleet as "scalo".
+        service_version: ``version`` on each JSON line, unset when None.
         intercept_stdlib: Route stdlib ``logging`` records through these sinks.
             - None (default): Read from config (``logging.intercept_stdlib``,
               default True)
@@ -857,6 +995,11 @@ def setup(
               and scrubbing as a loguru call.
             - False: stdlib logging is left alone, and a handler a previous
               call installed is removed.
+        throttle: A :class:`ThrottleConfig` for the console and file sinks.
+            - None (default): ``rate_limit_sec`` when given, else
+              ``LOG_THROTTLE_ENABLED``, ``LOG_THROTTLE_BURST`` and
+              ``LOG_THROTTLE_RATE``, off unless ``LOG_THROTTLE_ENABLED`` is
+              ``1`` or ``true``
 
     The stdlib ``boto3``, ``botocore``, ``s3transfer``, ``urllib3``, ``httpx``
     and ``httpcore`` loggers are raised to WARNING whatever ``level`` is,
@@ -897,7 +1040,11 @@ def setup(
 
     # A caller-resolved level outranks the config it was resolved from: it has
     # already folded in --verbose/--quiet and the CLI flag.
-    resolved_level = level or config.get("level", "INFO")
+    if isinstance(level, int):
+        resolved_level = level
+    else:
+        from_config = config.get("level")
+        resolved_level = parse_level(level) or parse_level(None if from_config is None else str(from_config)) or "INFO"
 
     # Fire-and-forget mode by default -- sinks run on a background thread, so
     # logger.info() returns in ~us even with slow disk/network sinks. Override
@@ -940,17 +1087,10 @@ def setup(
     if masking_level is None:
         masking_level = config.get("masking_level", "advanced-ner")
 
-    # Rate limiting is off unless the caller passes rate_limit_sec.
-    if rate_limit_sec is None:
-        rate_limit_sec = config.get("rate_limit_sec", 0)
-
-    # Create rate limit filter if enabled (shared across all handlers)
+    throttle_config = _resolve_throttle(throttle, rate_limit_sec)
     rate_limit_filter = None
-    if rate_limit_sec and rate_limit_sec > 0:
-        rate_limit_filter = RateLimitFilter(
-            period_sec=rate_limit_sec,
-            normalise_numbers=rate_limit_similar,
-        )
+    if throttle_config.enabled:
+        rate_limit_filter = ThrottleFilter(throttle_config, normalise_numbers=rate_limit_similar)
 
     # Configure color scheme (skip if CI mode - no colors)
     if not ci_mode and color_scheme == "solarized":
@@ -966,9 +1106,11 @@ def setup(
     # Add console handler
     if config.get("console", True):
         if resolved_format == "json":
-            # One flat JSON object per line; emojis become ASCII tokens for the aggregator.
+            # One JSON object per line, scalo-rs's layout; emojis become ASCII tokens for the aggregator.
+            root = {"service": service_name, "version": service_version}
+            root = {key: value for key, value in root.items() if value is not None} | _pod_fields()
             logger.add(
-                _JsonSink(sys.stderr),
+                _JsonSink(sys.stderr, root),
                 level=resolved_level,
                 format=_fixed_format(""),
                 colorize=False,
@@ -1081,6 +1223,9 @@ def setup(
             accepted="json, text, console, pretty, human, auto",
         )
 
+    if rate_limit_sec is not None:
+        _warn_rate_limit_sec()
+
     # Span export last, so whatever it reports goes through the sinks just built.
     # Telemetry failures degrade telemetry and never stop a service starting, so
     # this cannot raise past here.
@@ -1155,12 +1300,14 @@ __all__ = [
     "EMOJI_TO_TEXT",
     "LOG_LEVEL_EMOJIS",
     "RateLimitFilter",
+    "ThrottleConfig",
     "debug",
     "emojis_to_text",
     "error",
     "info",
     "log",
     "logger",
+    "parse_level",
     "setup",
     "strip_emojis",
     "success",

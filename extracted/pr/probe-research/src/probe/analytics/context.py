@@ -5,9 +5,7 @@ import os
 import re
 import uuid
 from probe.analytics import core as core
-from probe.analytics.analytics import (
-    DESKTOP_SURFACE, TelemetryContext, current, is_desktop_launched, null_context,
-)
+from probe.analytics.analytics import TelemetryContext, current, null_context
 from probe.analytics.generated import ProductSurface
 from probe.analytics.outcomes import InvokedBy, Via
 from probe.analytics import sender  # call through the module: one binding for tests to patch
@@ -32,8 +30,7 @@ def origin_stamp() -> dict | None:
     context = current()
     if not context.enabled:
         return None
-    return {"session_id": context.session_id, "via": str(context.via), "invoked_by": str(context.invoked_by),
-            **({"surface": context.surface} if context.surface == DESKTOP_SURFACE else {})}
+    return {"session_id": context.session_id, "via": str(context.via), "invoked_by": str(context.invoked_by)}
 
 
 def job_context(origin: object) -> TelemetryContext:
@@ -62,8 +59,6 @@ def job_context(origin: object) -> TelemetryContext:
     invoked_by = origin.get("invoked_by")
     if invoked_by in tuple(InvokedBy):
         context.invoked_by = str(invoked_by)
-    if origin.get("surface") == DESKTOP_SURFACE:
-        context.surface = DESKTOP_SURFACE
     return context
 
 
@@ -104,8 +99,7 @@ def detached_context(base_url: str | None, *, via: str, surface: ProductSurface)
         via=via,
         invoked_by=InvokedBy.AUTOMATION,
         enabled=is_enabled,
-        # The app's launch wins here too, as in `TelemetryContext.start` (S4).
-        surface=DESKTOP_SURFACE if is_desktop_launched(via) else str(surface),
+        surface=str(surface),
     )
     if is_enabled:
         try:

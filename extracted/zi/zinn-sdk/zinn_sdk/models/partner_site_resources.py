@@ -24,10 +24,10 @@ class PartnerSiteResources:
     Attributes:
         site_id (UUID):
         plan_tier (str):
-        limits_reason (PartnerSiteResourcesLimitsReason): Which rule set this site's CPU and memory (`docs/866` §3):
-            `plan` — the plan's rung; `box_floor` — the server it runs on has a higher minimum than the plan's rung;
-            `app_size` — an application plan's process size is above the rung, so it is used; `app_size_below_rung` — that
-            size is below the rung, and the rung is kept.
+        limits_reason (PartnerSiteResourcesLimitsReason): Which rule set this site's CPU and memory: `plan` — the plan's
+            rung; `box_floor` — the server it runs on has a higher minimum than the plan's rung; `app_size` — an application
+            plan's process size is above the rung, so it is used; `app_size_below_rung` — that size is below the rung, and
+            the rung is kept.
         tier (str):
         boost_level (int):
         limits (PartnerSiteResourcesLimits):

@@ -25,7 +25,7 @@ class RefundEligibility:
         policy_class (RefundPolicyClass): How the refund policy classified a request (captured at request time).
         requires_approval (bool):
         auto_approved (bool): Eligible and needs no human — the money-back path issues immediately.
-        amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        amount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         reason (str): A customer-safe explanation of the decision.
         reason_code (RefundEligibilityReasonCode): Which refund rule decided (owner ruling 2026-11-28). `domains_final`:
             domain registrations are never refunded. `being_completed`: a held or still-delivering order is not refundable.

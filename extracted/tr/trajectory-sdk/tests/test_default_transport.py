@@ -11,6 +11,8 @@ import truststore
 
 from trajectory import APITimeoutError, Client
 from trajectory._base_client import _DefaultHttpxClient
+from trajectory.lib.auth.credentials import AuthError
+from trajectory.lib.auth.device import DeviceAuth
 
 
 class RecordingSocket:
@@ -105,6 +107,27 @@ def network(monkeypatch: pytest.MonkeyPatch) -> RecordingNetwork:
       lambda context, sock, **kwargs: result.wrap_tls(context, sock, **kwargs),
     )
   return result
+
+
+def test_device_auth_detects_certificate_failure_through_httpcore_mapping(
+  network: RecordingNetwork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  def fail_tls(context: ssl.SSLContext, sock: RecordingSocket, **kwargs: Any) -> RecordingSocket:
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    raise ssl.SSLCertVerificationError(1, "private-proxy certificate details")
+
+  monkeypatch.setattr(network, "wrap_tls", fail_tls)
+  device = DeviceAuth("https://api.example.com")
+  try:
+    with pytest.raises(AuthError, match="TLS certificate verification failed") as error:
+      device.login(no_browser=True)
+  finally:
+    device.close()
+  assert error.value.code == "auth_connection_failed"
+  assert "private-proxy" not in str(error.value)
+  assert len(network.addresses) == 1
+  assert not network.sockets[0].sent
 
 
 @pytest.mark.parametrize(

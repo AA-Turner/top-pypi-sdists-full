@@ -192,6 +192,8 @@ DOMAIN_VERBS: dict[str, str] = {
     "and compare names the scoring of candidates over a valset",
     "redeploy": "creates a new version of a program from an existing one's source on another DSPy minor; "
     "create would hide that it copies the version and moves no tag",
+    "deploy": "creates the version that runs one candidate of a run from the program the run started from; "
+    "create would hide that it uploads nothing and answers the version the candidate already has",
     "move": "puts orgs on another version of their plan; the version and its values stay as they are",
     "acknowledge": "records which admin has read a submission and keeps the submission; update would hide who read it",
     "install": "writes files on the local machine and creates no server record",
@@ -217,6 +219,7 @@ RELATION_NOUNS: dict[str, str] = {
     "traces": "the traces recorded for a program",
     "iterations": "the iterations of an optimization run",
     "candidates": "the candidate programs an optimization run produced",
+    "candidate": "one candidate of an optimization run, with its instructions against a base",
     "compiled-program": "a run's optimized instructions and demos",
     "failing-examples": "datapoints failing across a program's optimizations",
     "dataset-analysis": "a run's always-fail / inconsistent example classification",

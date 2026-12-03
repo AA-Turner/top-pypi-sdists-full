@@ -9,15 +9,17 @@ from typing import Any, Optional
 import dlt
 import marimo as mo
 import pyarrow.compute as pc
-from dlt.destinations.exceptions import DatabaseUndefinedRelation
+from dlt.common.destination.exceptions import DestinationUndefinedEntity
 
 from dlthub import data_quality as dq
+from dlthub.data_quality._pipeline import DataQualityResultsOutdated, get_results_dataset
 from dlthub.data_quality.storage import (
     TABLE_NAME_COL,
     QUALIFIED_CHECK_NAME_COL,
     ROW_COUNT_COL,
     CHECK_SUCCESS_COUNT_COL,
     CHECK_SUCCESS_RATE_COL,
+    get_declared_column_names,
 )
 
 
@@ -53,10 +55,14 @@ def create_data_quality_controls(
 
     dataset = pipeline.dataset()
     try:
-        checks_table = dq.read_check(dataset).arrow()
+        checks = dq.read_check(dataset)
+        checks_table = checks.arrow()
     # maybe this is not the best mechanism
-    except DatabaseUndefinedRelation:
+    except (DestinationUndefinedEntity, DataQualityResultsOutdated):
         return None, None, None, None
+    checks_table = checks_table.rename_columns(
+        get_declared_column_names(checks.dataset.schema.naming, checks_table.column_names)
+    )
 
     if checks_table.num_rows == 0:
         return None, None, None, checks_table
@@ -167,16 +173,27 @@ def data_quality_widget(
 
     try:
         if checks_arrow is None or checks_arrow.num_rows == 0:
-            _result.append(
-                mo.callout(
-                    "**No checks found:** Checks have not been executed yet for this dataset.",
-                    kind="info",
-                )
+            no_checks = mo.callout(
+                "**No checks found:** Checks have not been executed yet for this dataset.",
+                kind="info",
             )
+            if checks_arrow is None:
+                # results of an older version are read after a run upgrades them
+                try:
+                    get_results_dataset(dlt_pipeline.dataset())
+                except DataQualityResultsOutdated as ex:
+                    no_checks = mo.callout(mo.md(str(ex)), kind="warn")
+            _result.append(no_checks)
             return mo.vstack(_result) if _result else None
 
-        # Convert to list of dictionaries using PyArrow
-        records = checks_arrow.to_pylist()
+        # results are ordered by load id descending, keep the latest run of each check
+        records = []
+        seen_checks = set()
+        for record in checks_arrow.to_pylist():
+            check_key = (record.get(TABLE_NAME_COL), record.get(QUALIFIED_CHECK_NAME_COL))
+            if check_key not in seen_checks:
+                seen_checks.add(check_key)
+                records.append(record)
 
         if not records:
             _result.append(
@@ -192,8 +209,8 @@ def data_quality_widget(
             qualified_name = record.get(QUALIFIED_CHECK_NAME_COL, "")
             column, check_name = _split_check_name(qualified_name)
 
-            row_count = record.get(ROW_COUNT_COL, 0)
-            success_count = record.get(CHECK_SUCCESS_COUNT_COL, 0)
+            row_count = record.get(ROW_COUNT_COL) or 0
+            success_count = record.get(CHECK_SUCCESS_COUNT_COL) or 0
 
             # Add computed columns
             new_record = {

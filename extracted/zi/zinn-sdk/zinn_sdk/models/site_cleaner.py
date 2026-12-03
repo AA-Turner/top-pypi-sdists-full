@@ -20,7 +20,7 @@ T = TypeVar("T", bound="SiteCleaner")
 
 @_attrs_define
 class SiteCleaner:
-    """The Site Cleaner for one site (s1014 B01, docs/1081 §7).
+    """The Site Cleaner for one site.
 
     Attributes:
         site_id (UUID):

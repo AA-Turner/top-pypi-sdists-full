@@ -194,7 +194,11 @@ Intake (github-issue-triage's triage_state.py):
                   STALE_HANDOFF issues, a person's item whose sub-issue parent closed (#1313),
                   are an ISSUES row of their own, `STALE_HANDOFF #N ...`, its fix "close it or
                   say why it still waits on the maintainer: /shipmill:github-issue-triage
-                  <repo>"; an agent's row
+                  <repo>"; an agent's row. With [agents], triage_state.py runs with
+                  --parked-days, the config's [agents] parked_days (default 7, 0 never; a
+                  value not an integer from 0 to 90 exits 2 naming the key), so an issue
+                  triaged with nothing pending on which nothing happened that long is in
+                  ISSUES as PARKED_DUE #N, which tier 6 hands (spec 092)
   ISSUES_OPEN     the other open issues, by state: in progress, blocked, triaged, or
                   postponed, less the ones NEEDS_DECISION and UNTRUSTED list (reported,
                   never an action by itself). A person's item waiting on its assignees
@@ -329,6 +333,11 @@ Intake (github-issue-triage's triage_state.py):
                   --projects alone, so no plan, goal, or retro is read, unless the item is
                   labelled goal-plan, goal-proposal, or opportunity, or --trusted-only is
                   given (#1831)
+  OPPORTUNITY_STATE  in an --item read only (#2009), from the same run: each accepted
+                  opportunity's state by the goal its accept names (ACCEPTED_INTO with its
+                  goal id, GOAL_PROPOSED with its proposal's number, GOAL_PROPOSAL_DUE,
+                  NEEDS_GOAL), its opener trusted as the PLANS row trusts it (D-16); `shipmill
+                  status --item` reads an accepted opportunity's condition from it
   SPEC_DUE        from the same intake_state.py run (spec 074): `ACCEPTED #N ...`, every
                   opportunity the maintainer accepted that triage hasn't taken, oldest first;
                   the session runs github-issue-triage's spec gate on each. An agent's row at
@@ -677,7 +686,11 @@ triage_state.py --label needs-decision --label decided, less a DECIDED read from
 tier 6 runs triage_state.py on every open issue, and gives its DECIDED read from a relay with
 the label off, then fetches the landing branch and gives SPEC_UNSPLIT (spec 053), read on
 every tier 6 read, not on a sweep: a spec merging or an issue changing is a change the gate's
-check sees; tiers 5 and 7 run their sections whole. --sweep prints the timed sections' rows, read whole: BOT_STALLED,
+check sees; tiers 5 and 7 run their sections whole. With --trusted-only, tiers 4 and 6 read
+the plan issues with intake_state.py --no-goal-triggers, never the goal report, which the
+sweep alone builds, with --stale-report: a failed gather reads the report the last good sweep
+kept and passes on its `goal report stale:` line (#2021, D-125). --sweep prints the timed
+sections' rows, read whole: BOT_STALLED,
 UPGRADE_PENDING, UPSTREAM_DUE, DIRECTION_PENDING, PLANS, DIRECTION_DUE, SPEC_DUE, and
 FEEDBACK_DUE (FEEDBACK_DUE only under intake = "propose"). --known FILE (with --tier)
 holds what the gate's change check read already: GitHub's default branch, whether a hold is
@@ -805,6 +818,10 @@ HORIZON = re.compile(r"[\w.+-]+")
 GOAL_STATE = "GOAL_STATE"
 PLAN_STATE = "PLAN_STATE"
 PROJECT_STATE = "PROJECT_STATE"
+# #2009: an accepted opportunity's state by the goal its accept names (spec 106), in an --item
+# read only, so `shipmill status --item` reads ACCEPTED_INTO and GOAL_PROPOSED, no PLANS action
+OPPORTUNITY_STATE = "OPPORTUNITY_STATE"
+OPPORTUNITY_ITEM_STATES = ("ACCEPTED_INTO", "GOAL_PROPOSAL_DUE", "GOAL_PROPOSED", "NEEDS_GOAL")
 # Spec 110: intake_state.py's --plans --goals "goal-report" lines, one per goal of the direction
 # from spec 027's report, the full report's GOALS row (report-only) and the DIRECTION_DUE action
 GOALS = "GOALS"
@@ -863,6 +880,7 @@ TRIAGE_ACTION = {
     STALE_HANDOFF,  # #1313: a person's item whose parent closed, an ISSUES row of its own with its fix
     "AGENT_DRAFT",  # D-67 (#914): this script's AGENT_DRAFT row hands the draft itself, so it is in ISSUES_OPEN
     "DECLINE_RECHECK",  # spec 111: a closed Won't fix whose non-goal is gone, an issue triage owes (tier 6)
+    "PARKED_DUE",  # spec 092: TRIAGED with nothing new for [agents] parked_days, back to triage (tier 6)
 }
 VETOED = "VETOED"  # triage_state.py's state and this script's row for an unanswered veto (spec 030)
 BASE_RED = "BASE_RED"  # spec 079: the default branch read anything but GREEN by base_red.py
@@ -4067,17 +4085,20 @@ def triage_command(
     home: str | None = None,
     roles: Sequence[str] = (),
     labels: Sequence[str] = (),
+    parked: int = 0,
 ) -> list[str]:
     """triage_state.py's command line: with the config's [product] home as --home (spec 038),
     each of roles, a --role flag's NAME=FILLER[,FILLER...] value, as its own --role (spec
-    036), and each of labels as a --label, which reads only the open issues carrying one
-    (spec 046)"""
+    036), each of labels as a --label, which reads only the open issues carrying one
+    (spec 046), and parked, the config's [agents] parked_days, as --parked-days when not 0
+    (spec 092)"""
     cmd = [sys.executable, str(TRIAGE_STATE), repo, "--json"]
     cmd += ["--bot-login", bot_login] if bot_login is not None else []
     cmd += ["--trusted-only"] if trusted_only else []
     cmd += ["--home", home] if home is not None else []
     cmd += [item for value in roles for item in ("--role", value)]
     cmd += [item for label in labels for item in ("--label", label)]
+    cmd += ["--parked-days", str(parked)] if parked else []
     return cmd
 
 
@@ -4088,9 +4109,10 @@ def triage_run(
     home: str | None = None,
     roles: Sequence[str] = (),
     labels: Sequence[str] = (),
+    parked: int = 0,
 ) -> tuple[int, str]:
     """triage_state.py's exit code (0 or 1) and its --json lines"""
-    cmd = triage_command(repo, bot_login, trusted_only, home, roles, labels)
+    cmd = triage_command(repo, bot_login, trusted_only, home, roles, labels, parked)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode not in (0, 1):
         sys.stderr.write(f"error: triage_state.py: {proc.stderr.strip()}\n")
@@ -4353,6 +4375,8 @@ def plan_wip(table: dict[str, str] | None, policy: Path) -> int | None:
     return int(value)
 
 
+GOAL_REPORT_KEPT = "goal-report.json"  # #2021: the sweep's last good goal report, beside sweep.json
+STALE_REPORT = "goal report stale:"  # #2021: intake_state.py's line for a sweep's kept report
 ALL_GOALS = "all"  # --plans --goals --projects: the goals whole, their triggers and report among them
 GOAL_PROPOSALS = "proposals"  # --no-goal-triggers too: the goal proposals' states alone (#1866)
 NO_GOALS = "none"  # --plans --projects --no-goal-triggers: no goal's row (#1866)
@@ -4388,6 +4412,7 @@ def intake_run(
     roles: Sequence[str] = (),
     projects_only: bool = False,
     goals: str = ALL_GOALS,
+    stale: Path | None = None,
 ) -> str:
     """intake_state.py --json's lines, run once per repo in the checkout, where it reads the
     config (spec 074). With plans (a checkout with docs/product.md, spec 028) it runs with
@@ -4398,7 +4423,9 @@ def intake_run(
     projects_only beside plans, --projects alone, still with --tool and the roles: an --item
     read of an item no plan or goal row can name (#1831). With goals GOAL_PROPOSALS, also
     --no-goal-triggers, and with NO_GOALS, --plans --projects --no-goal-triggers (intake_goals,
-    #1866). A failure
+    #1866). With stale beside ALL_GOALS (the sweep's read, #2021), also --stale-report stale:
+    a gather that fails reads the goal report the last good sweep kept in that file, and intake_state.py's
+    `goal report stale:` stderr line is passed on to this watch's stderr. A failure
     (exit 2) stops the watch, save the pinned shipmill's "no version" error, which it has
     retried already: that raises PypiWait (#597)"""
     if goals not in (ALL_GOALS, GOAL_PROPOSALS, NO_GOALS):
@@ -4409,6 +4436,8 @@ def intake_run(
         NO_GOALS: ["--plans", "--projects", "--no-goal-triggers"],
     }[goals]
     flags = (["--projects"] if projects_only else read) if plans else []
+    kept = plans and stale is not None and not projects_only and goals == ALL_GOALS
+    flags += ["--stale-report", str(stale)] if kept else []
     cmd = [sys.executable, str(INTAKE_STATE), repo, *flags, "--json"]
     if plans:
         cmd += ["--tool", tool] if tool is not None else []
@@ -4421,6 +4450,9 @@ def intake_run(
     if proc.returncode not in (0, 1):  # 1 is "something needs action", not a failure
         ran = "intake_state.py --plans" if plans else "intake_state.py"
         raise Refused(f"error: {ran} failed with exit {proc.returncode}: {proc.stderr.strip()}")
+    for line in proc.stderr.splitlines():  # #2021: a stale goal report is said, never silent
+        if line.startswith(STALE_REPORT):
+            sys.stderr.write(line + "\n")
     return proc.stdout
 
 
@@ -4654,13 +4686,22 @@ def item_states(text: str, repo: str, bot_login: str | None = None, trusted_only
       PROJECT_STATE  `#N <STATE> holder=<h>[ check=#C][ held=label|check][ checked]` per head
                      (` checked` marks a closing head whose check issue is closed), then
                      `active K of N` under [agents] projects and `overdue <owner/repo>#P` per
-                     overdue plan of the product it read (its own, and those PLAN_WAITS names)"""
+                     overdue plan of the product it read (its own, and those PLAN_WAITS names)
+      OPPORTUNITY_STATE  `#N ACCEPTED_INTO goal=G-<n>`, `#N GOAL_PROPOSED proposal=#P`,
+                     `#N GOAL_PROPOSAL_DUE`, and `#N NEEDS_GOAL` per accepted opportunity, its
+                     opener trusted as the PLANS row trusts it (#2009)"""
     goals: list[str] = []
     plans: list[str] = []
     heads: list[str] = []
     overdue: list[str] = []
+    opportunities: list[str] = []
     for line in text.splitlines():
         found = goal_line(line)
+        if found is not None and found["kind"] == "opportunity":
+            trusted = not trusted_only or opener_trusted(found, bot_login)  # D-16, as plans_rows trusts it
+            if found["state"] in OPPORTUNITY_ITEM_STATES and trusted:
+                opportunities.append(opportunity_part(line, found))
+            continue
         if found is not None and found["kind"] == "goal-state":
             holder = found["holder"] or "none"
             if found["state"] == "GOAL_PROPOSED":
@@ -4710,8 +4751,25 @@ def item_states(text: str, repo: str, bot_login: str | None = None, trusted_only
     for ref in sorted(overdue):  # one plan once, whatever its case: the spelling read first
         once.setdefault(ref.lower(), ref)
     heads += [f"overdue {ref}" for ref in sorted(once.values(), key=str.lower)]
-    found_rows = [(GOAL_STATE, goals), (PLAN_STATE, plans), (PROJECT_STATE, heads)]
+    found_rows = [(GOAL_STATE, goals), (PLAN_STATE, plans), (PROJECT_STATE, heads), (OPPORTUNITY_STATE, opportunities)]
     return [Row(state, repo, "; ".join(parts)) for state, parts in found_rows if parts]
+
+
+def opportunity_part(line: str, row: dict[str, Any]) -> str:
+    """#2009: an accepted opportunity's OPPORTUNITY_STATE part, the goal id or the proposal's
+    number its note names, checked (D-16); a note that names neither is refused"""
+    part = f"#{row['number']} {row['state']}"
+    note = str(row.get("note") or "")
+    if row["state"] == "ACCEPTED_INTO":
+        if GOAL_ID.fullmatch(note) is None:
+            raise Refused(f"error: intake_state.py printed a malformed opportunity row: {line[:200]!r}")
+        return f"{part} goal={note}"
+    if row["state"] == "GOAL_PROPOSED":
+        proposal = NOTE_NUMBER.search(note)
+        if proposal is None:
+            raise Refused(f"error: intake_state.py printed a malformed opportunity row: {line[:200]!r}")
+        return f"{part} proposal=#{proposal.group(1)}"
+    return part
 
 
 # -- each goal's measure reading and the direction proposals (spec 110) ----------------------
@@ -5936,6 +5994,26 @@ def retry_hours(repo_dir: Path) -> int:
     return int(value)
 
 
+PARKED_DAYS = 7  # shipmill's [agents] parked_days default (spec 092, D-117)
+MAX_PARKED_DAYS = 90  # and its ceiling
+
+
+def parked_days(table: dict[str, str] | None) -> int:
+    """The config's [agents] parked_days, as shipmill reads it (spec 092): its default with an
+    [agents] table without the key (D-117), 0 without the table, which runs no gate; a value
+    not a whole number from 0 to 90 is refused naming the key"""
+    if table is None:
+        return 0
+    value = table.get("parked_days")
+    if value is None:
+        return PARKED_DAYS
+    if not re.fullmatch(r"[0-9]+", value) or int(value) > MAX_PARKED_DAYS:
+        raise Refused(
+            f"error: {POLICY}: [agents] parked_days must be an integer from 0 to {MAX_PARKED_DAYS}, got {value}"
+        )
+    return int(value)
+
+
 def paused_rows(pauses: Path, token: Path, retry: int, now: dt.datetime, named: bool = False) -> list[Row]:
     """Spec 089 (S-089-13): GATE_PAUSED while a pause holds for the credential the gate's
     sessions use, its subject the cause and its detail `until <when>`: a limit's resetsAt, or
@@ -5968,7 +6046,7 @@ def paused_rows(pauses: Path, token: Path, retry: int, now: dt.datetime, named: 
 
 HOST_PAUSES = Path("shipmill") / "host"  # shipmill's host_pause.host_dir, under $XDG_STATE_HOME
 HOST_CAUSES = ("github_limit", "disk")  # shipmill's host_pause.CAUSES
-HOST_KEYS = frozenset({"cause", "session", "at", "resets_at", "lifted"})  # host_pause.KEYS
+HOST_KEYS = frozenset({"cause", "session", "at", "resets_at", "lifted", "bucket"})  # host_pause.KEYS
 GITHUB_WINDOW_HOURS = 1  # shipmill's host_pause.GITHUB_WINDOW
 DISK_FLOOR_GIB = 2  # shipmill's host_pause.DISK_FLOOR, in GiB
 
@@ -5986,7 +6064,11 @@ def host_record(path: Path, cause: str) -> dict[str, object] | None:
         raise Refused(f"error: {path}: expected cause, session, at, and resets_at and lifted or not")
     if data["cause"] != cause or not isinstance(data["session"], str):
         raise Refused(f"error: {path}: cause must be {cause}, and session a string")
-    found: dict[str, object] = {"cause": cause, "session": data["session"]}
+    bucket = path.stem if cause == "github_limit" else None  # spec 114: a github_limit pause is its bucket's
+    if data.get("bucket") != bucket:
+        wanted = f"bucket must be {bucket}" if bucket else f"a {cause} pause has no bucket"
+        raise Refused(f"error: {path}: {wanted}")
+    found: dict[str, object] = {"cause": cause, "session": data["session"], "bucket": bucket}
     for key in ("at", "resets_at", "lifted"):
         if key in data:
             when = moment_of(data[key])
@@ -5999,11 +6081,14 @@ def host_record(path: Path, cause: str) -> dict[str, object] | None:
 def host_paused_rows(folder: Path) -> list[Row]:
     """Spec 095 (S-095-8): GATE_PAUSED while the host's pause holds, its subject the cause:
     github_limit until gh api rate_limit shows room, or by the clock at its reset or GitHub's
-    hour after it began; disk until the gate's checkout has the floor free, its fix freeing
-    space. A lifted pause, no row. Reported, never an agent's"""
+    hour after it began, one row per bucket whose pause holds, naming it (spec 114, S-114-10);
+    disk until the gate's checkout has the floor free, its fix freeing space. A lifted pause, no
+    row. Reported, never an agent's"""
     rows = []
-    for cause in HOST_CAUSES:
-        found = host_record(folder / f"{cause}.json", cause)
+    limits = folder / "github_limit"
+    paths = [("github_limit", p) for p in sorted(limits.glob("*.json"))] if limits.is_dir() else []
+    for cause, path in [*paths, ("disk", folder / "disk.json")]:
+        found = host_record(path, cause)
         if found is None or "lifted" in found:
             continue
         session, at = found["session"], found["at"]
@@ -6014,7 +6099,7 @@ def host_paused_rows(folder: Path) -> list[Row]:
             lifts = resets if isinstance(resets, dt.datetime) else at + dt.timedelta(hours=GITHUB_WINDOW_HOURS)
             detail = (
                 f"until gh api rate_limit shows room, {lifts:%Y-%m-%d %H:%M} UTC by the clock: "
-                f"GitHub's rate limit stopped session {session}"
+                f"GitHub's rate limit stopped session {session} on {found['bucket']}"
             )
             rows.append(Row("GATE_PAUSED", cause, detail))
         else:
@@ -7143,15 +7228,21 @@ def fetched_tags(repo: str, repo_dir: Path, text: str | None, known: Known | Non
     return version_tags(repo_dir)
 
 
-def plan_trust(args: argparse.Namespace, repo_dir: Path, table: dict[str, str] | None) -> frozenset[int] | None:
+def plan_trust(
+    args: argparse.Namespace, repo_dir: Path, table: dict[str, str] | None, execute: Spawn = spawn
+) -> frozenset[int] | None:
     """With --trusted-only, the open plan issues the --bot-login didn't open (spec 028), which
     no issue row holds; None while PyPI doesn't serve the plans' pinned shipmill, when no issue
-    may be read at all (D-16), as the full report reads none then"""
+    may be read at all (D-16), as the full report reads none then. It reads the plan rows
+    alone, without the goal triggers (NO_GOALS), so tiers 4 and 6 never build the goal
+    report: the sweep does, for tier 7 (#2021)"""
     if not args.trusted_only or not (repo_dir / DIRECTION).is_file():
         return frozenset()
     try:
         wip = plan_wip(table, POLICY)
-        lines = intake_run(args.repo, repo_dir, True, args.tool, args.bot_login, wip, roles=args.role)
+        lines = intake_run(
+            args.repo, repo_dir, True, args.tool, args.bot_login, wip, roles=args.role, goals=NO_GOALS, execute=execute
+        )
     except PypiWait:
         return None
     return plans_rows(lines, args.repo, args.bot_login, True).untrusted
@@ -7340,7 +7431,9 @@ def issue_rows(args: argparse.Namespace, repo_dir: Path, text: str | None, known
     if untrusted is None:
         return []
     home = None if text is None else triage_home(text, POLICY, args.repo)
-    code, triage = triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role)
+    # spec 092: a TRIAGED issue with nothing new for [agents] parked_days reads PARKED_DUE
+    parked = parked_days(table)
+    code, triage = triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role, parked=parked)
     owned = Upgrades([], [], frozenset(i.number for i in upgrade_issues(args.repo, text)))
     directions = triage_directions(triage) if table is not None else frozenset()
 
@@ -7970,7 +8063,10 @@ def report_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime, host
     try:  # one intake_state.py run per repo, its plans only with goals (spec 074)
         wip = plan_wip(table, POLICY) if planned else None
         roles = args.role if planned else ()
-        lines = intake_run(args.repo, repo_dir, planned, args.tool, args.bot_login, wip, roles=roles)
+        # #2021: the sweep reads the goal report the last good sweep kept when its gather fails
+        state = gate_state(repo_dir) if args.sweep else None
+        stale = None if state is None else state / GOAL_REPORT_KEPT
+        lines = intake_run(args.repo, repo_dir, planned, args.tool, args.bot_login, wip, roles=roles, stale=stale)
         plans = plans_rows(lines, args.repo, args.bot_login, args.trusted_only) if planned else plans
         waiting = plans_waiting(lines, args.repo, args.bot_login, args.trusted_only) if planned else []
         waiting += plans_filed(lines, args.repo, args.bot_login, args.trusted_only) if planned else []  # #1724
@@ -7989,7 +8085,8 @@ def report_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime, host
         rows.append(pypi_wait_row(unplanned.version, "plans, feedback, issues, and pull requests"))
     else:
         rows += [] if unplanned is None else [pypi_wait_row(unplanned.version, "plans and feedback")]
-        code, triage = triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role)
+        parked = parked_days(table)  # spec 092: as tier 6 reads them, so the report shows what the gate hands
+        code, triage = triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role, parked=parked)
         # the open direction issues, from triage_state.py's lines: no gh call of their own (spec 034)
         directions = triage_directions(triage) if table is not None else frozenset()
         default = view["defaultBranchRef"]["name"]
@@ -8073,6 +8170,8 @@ def item_row(row: Row, number: int | str) -> bool:
         return any(part.startswith(f"#{number} ") for part in row.detail.split("; "))
     if row.state == PLAN_FILED:  # #1724: names an accepted plan, read for the items it waits on
         return any(part.startswith(f"#{number}(") for part in row.detail.split("; "))
+    if row.state == OPPORTUNITY_STATE:  # #2009: names an accepted opportunity, read for its goal
+        return any(part.startswith(f"#{number} ") for part in row.detail.split("; "))
     return names_item(row, number) and (row.state in GATE_WAITS or bool(row.json()["agent"]))
 
 
@@ -8158,7 +8257,7 @@ def item_rows(args: argparse.Namespace, repo_dir: Path, now: dt.datetime) -> lis
 
     def triage() -> tuple[int, str]:
         home = None if policy is None or text is None else triage_home(text, policy, args.repo)
-        return triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role)
+        return triage_run(args.repo, args.bot_login, args.trusted_only, home, args.role, parked=parked_days(table))
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         # with --trusted-only, PyPI's wait for the plans' shipmill leaves the issues and the pull

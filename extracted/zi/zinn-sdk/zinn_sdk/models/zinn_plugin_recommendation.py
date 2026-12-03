@@ -16,7 +16,8 @@ class ZinnPluginRecommendation:
     Attributes:
         category (ZinnPluginRecommendationCategory):
         plugin (str): The Zinn® plugin's slug (what `installSiteZinnPlugin` takes). Example: zinn-seo.
-        replaces (list[str]): The third-party plugin folders found on the site that it replaces.
+        replaces (list[str]): The third-party plugin folders found on the site that it replaces. Empty on a Footprint-
+            Free site: ours are offered there even with nothing to replace (owner 2026-11-30).
         installed (bool): The Zinn® plugin is already on the site; the advice is only to remove the duplicate, and there
             is nothing to install.
     """

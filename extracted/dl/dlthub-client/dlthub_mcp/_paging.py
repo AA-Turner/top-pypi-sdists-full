@@ -1,11 +1,11 @@
-"""The bounds every listing tool pages within.
+"""The page bounds of every listing tool.
 
-Shared so one call cannot flood the agent, whichever listing it reached for.
+They are shared, so that no listing returns too many rows to the agent.
 """
 
 from __future__ import annotations
 
-#: Rows per page when the caller does not say, and the ceiling it may ask for.
+#: Default number of rows per page, and the maximum.
 PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 
@@ -23,7 +23,7 @@ def page(limit: int) -> int:
 
 
 def skip(offset: int) -> int:
-    """Clamp a requested offset, since the platform has no use for a negative one.
+    """Clamp a requested offset, because a negative offset has no meaning.
 
     Args:
         offset: What the caller asked for.

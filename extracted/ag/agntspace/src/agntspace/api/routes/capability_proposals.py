@@ -905,6 +905,86 @@ async def reject_shared_slug_proposal_route(request: Request, proposal_id: str) 
     return {"rejected": proposal_id}
 
 
+# ── Library-duplicates routes ─────────────────────────────────────────
+#
+# 2026-11-24. One card per base whose library holds a file more than once.
+
+
+@router.get("/library-duplicates/proposals")
+async def list_library_duplicates_proposals(request: Request) -> dict:
+    """Every pending library-duplicates proposal, newest first."""
+    from agntspace.automation.capability_proposals import list_pending
+
+    root = _vault_root(request)
+    if root is None:
+        return {"proposals": [], "total": 0}
+    items = [p.to_dict() for p in list_pending(root, "library-duplicates")]
+    return {"proposals": items, "total": len(items)}
+
+
+@router.post("/library-duplicates/proposals/{proposal_id}/approve")
+async def approve_library_duplicates_proposal_route(request: Request, proposal_id: str) -> dict[str, Any]:
+    """Keep one copy of each file the base holds more than once: point the
+    wiki pages and records that link a spare copy at the copy that stays,
+    then move the spare copies to the base's archive folder."""
+    from agntspace.automation.capability_proposals import get_proposal, reject_proposal
+    from agntspace.infra.sync_offload import run_sync_service
+
+    root = _vault_root(request)
+    if root is None:
+        raise HTTPException(status_code=503, detail="vault unavailable")
+    proposal = get_proposal(root, "library-duplicates", proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="proposal not found")
+    kb_service = getattr(request.app.state, "kb_service", None)
+    if kb_service is None:
+        raise HTTPException(status_code=503, detail="knowledge base service unavailable")
+    slug = str(proposal.target)
+    result = await run_sync_service(kb_service.fold_library_duplicates, slug)
+    reject_proposal(root, "library-duplicates", proposal_id)
+    if result["groups"] == 0:
+        # Nothing is held twice any more: the card described a past state.
+        raise HTTPException(status_code=409, detail={
+            "reason": "no_duplicates_left",
+            "message": f'The library of "{slug}" no longer holds any file more than once. The card was cleared.',
+        })
+    await _emit_activity(
+        request,
+        category="knowledge",
+        action="library_duplicates_folded",
+        summary=(
+            f"Moved {result['moved']} spare library copies in \"{slug}\" to the archive "
+            f"({result['pages_repointed']} page links changed, "
+            f"{result['kept_because_referenced']} copies kept because something still links them)"
+        ),
+        details={"proposal_id": proposal_id, **{k: v for k, v in result.items() if k != "moved_paths"}},
+        importance="medium",
+    )
+    return {"folded": True, **result}
+
+
+@router.post("/library-duplicates/proposals/{proposal_id}/reject")
+async def reject_library_duplicates_proposal_route(request: Request, proposal_id: str) -> dict[str, Any]:
+    """Dismiss the card; it returns at the next scan while copies remain."""
+    from agntspace.automation.capability_proposals import get_proposal, reject_proposal
+
+    root = _vault_root(request)
+    if root is None:
+        raise HTTPException(status_code=503, detail="vault unavailable")
+    proposal = get_proposal(root, "library-duplicates", proposal_id)
+    if proposal is None or not reject_proposal(root, "library-duplicates", proposal_id):
+        raise HTTPException(status_code=404, detail="proposal not found")
+    await _emit_activity(
+        request,
+        category="user",
+        action="library_duplicates_proposal_dismissed",
+        summary=f"Dismissed library duplicate-files card: {proposal.target}",
+        details={"proposal_id": proposal_id, "target": proposal.target},
+        importance="low",
+    )
+    return {"rejected": proposal_id}
+
+
 # ── Ontology-predicate routes ─────────────────────────────────────────
 #
 # Rule 21 slice 2 (2026-07-25). Predicates the extractor keeps producing that

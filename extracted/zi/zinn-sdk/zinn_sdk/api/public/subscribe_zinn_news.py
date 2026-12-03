@@ -72,11 +72,11 @@ def sync_detailed(
 ) -> Response[Error | SubscribeZinnNewsResponse202]:
     """Ask for Zinn® news by e-mail (double opt-in; sends one confirmation e-mail).
 
-     s1014 DOUBLEOPTIN, docs/1052 §7j. Records the consent request (time, IP, user agent, page, the
-    wording version shown, language) and e-mails ONE confirmation link that works for 7 days. ⛔ No
-    oracle: `202` with the same body for a new, pending, confirmed, throttled or suppressed address.
-    Human check (`newsletter` surface), a per-client budget, a honeypot (`website_confirm`) and a per-
-    address resend limit. `422` for an unknown source or wording.
+     Records the consent request (time, IP, user agent, page, the wording version shown, language) and
+    e-mails ONE confirmation link that works for 7 days. ⛔ No oracle: `202` with the same body for a
+    new, pending, confirmed, throttled or suppressed address. Human check (`newsletter` surface), a per-
+    client budget, a honeypot (`website_confirm`) and a per-address resend limit. `422` for an unknown
+    source or wording.
 
     Args:
         body (PublicNewsSubscribe):
@@ -107,11 +107,11 @@ def sync(
 ) -> Error | SubscribeZinnNewsResponse202 | None:
     """Ask for Zinn® news by e-mail (double opt-in; sends one confirmation e-mail).
 
-     s1014 DOUBLEOPTIN, docs/1052 §7j. Records the consent request (time, IP, user agent, page, the
-    wording version shown, language) and e-mails ONE confirmation link that works for 7 days. ⛔ No
-    oracle: `202` with the same body for a new, pending, confirmed, throttled or suppressed address.
-    Human check (`newsletter` surface), a per-client budget, a honeypot (`website_confirm`) and a per-
-    address resend limit. `422` for an unknown source or wording.
+     Records the consent request (time, IP, user agent, page, the wording version shown, language) and
+    e-mails ONE confirmation link that works for 7 days. ⛔ No oracle: `202` with the same body for a
+    new, pending, confirmed, throttled or suppressed address. Human check (`newsletter` surface), a per-
+    client budget, a honeypot (`website_confirm`) and a per-address resend limit. `422` for an unknown
+    source or wording.
 
     Args:
         body (PublicNewsSubscribe):
@@ -137,11 +137,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SubscribeZinnNewsResponse202]:
     """Ask for Zinn® news by e-mail (double opt-in; sends one confirmation e-mail).
 
-     s1014 DOUBLEOPTIN, docs/1052 §7j. Records the consent request (time, IP, user agent, page, the
-    wording version shown, language) and e-mails ONE confirmation link that works for 7 days. ⛔ No
-    oracle: `202` with the same body for a new, pending, confirmed, throttled or suppressed address.
-    Human check (`newsletter` surface), a per-client budget, a honeypot (`website_confirm`) and a per-
-    address resend limit. `422` for an unknown source or wording.
+     Records the consent request (time, IP, user agent, page, the wording version shown, language) and
+    e-mails ONE confirmation link that works for 7 days. ⛔ No oracle: `202` with the same body for a
+    new, pending, confirmed, throttled or suppressed address. Human check (`newsletter` surface), a per-
+    client budget, a honeypot (`website_confirm`) and a per-address resend limit. `422` for an unknown
+    source or wording.
 
     Args:
         body (PublicNewsSubscribe):
@@ -170,11 +170,11 @@ async def asyncio(
 ) -> Error | SubscribeZinnNewsResponse202 | None:
     """Ask for Zinn® news by e-mail (double opt-in; sends one confirmation e-mail).
 
-     s1014 DOUBLEOPTIN, docs/1052 §7j. Records the consent request (time, IP, user agent, page, the
-    wording version shown, language) and e-mails ONE confirmation link that works for 7 days. ⛔ No
-    oracle: `202` with the same body for a new, pending, confirmed, throttled or suppressed address.
-    Human check (`newsletter` surface), a per-client budget, a honeypot (`website_confirm`) and a per-
-    address resend limit. `422` for an unknown source or wording.
+     Records the consent request (time, IP, user agent, page, the wording version shown, language) and
+    e-mails ONE confirmation link that works for 7 days. ⛔ No oracle: `202` with the same body for a
+    new, pending, confirmed, throttled or suppressed address. Human check (`newsletter` surface), a per-
+    client budget, a honeypot (`website_confirm`) and a per-address resend limit. `422` for an unknown
+    source or wording.
 
     Args:
         body (PublicNewsSubscribe):

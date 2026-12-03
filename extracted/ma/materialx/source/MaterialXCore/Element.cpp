@@ -359,6 +359,11 @@ ConstDocumentPtr Element::getDocument() const
     return getRoot()->asA<Document>();
 }
 
+bool Element::belongsToContentDocument() const
+{
+    return getActiveSourceUri() == getDocument()->getSourceUri();
+}
+
 bool Element::hasInheritedBase(ConstElementPtr base) const
 {
     for (ConstElementPtr elem : traverseInheritance())
@@ -373,6 +378,10 @@ bool Element::hasInheritedBase(ConstElementPtr base) const
 
 bool Element::hasInheritanceCycle() const
 {
+    if (!hasInheritString())
+    {
+        return false;
+    }
     try
     {
         for (ConstElementPtr elem : traverseInheritance()) { }

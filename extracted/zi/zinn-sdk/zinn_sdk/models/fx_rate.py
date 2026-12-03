@@ -15,12 +15,12 @@ T = TypeVar("T", bound="FxRate")
 
 @_attrs_define
 class FxRate:
-    """One currency's current exchange rate vs the USD base (docs/29 §1). Platform reference data — the rate the stored
-    per-currency prices were derived from.
+    """One currency's current exchange rate vs the USD base. Platform reference data — the rate the stored per-currency
+    prices were derived from.
 
         Attributes:
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
-            base (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
+            base (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             rate_vs_usd (str): How many units of `currency` one unit of `base` buys — a **string** decimal, never a JSON
                 float, so no floating-point value represents the rate (§2.8). Example: 0.9200000000.
             fetched_at (datetime.datetime): When the feed produced this rate — the "as of" a price locks against.
@@ -28,14 +28,13 @@ class FxRate:
                 registry, **not** the feed. Drives integer minor-unit maths (§2.8) on both sides: a client that hardcodes `/100`
                 over-states a JPY price 100×. (ISO also defines 3-digit currencies — BHD/KWD/OMR/… — and two 4-digit index
                 units, hence the range; none are enabled for sale today.) Example: 2.
-            rounding (FxRateRounding): The charm-rounding rule to apply to a converted price so it stays stable and "nice"
-                (docs/29 §2). Mirrors `engine.registries.currency.RoundingRule` exactly — one spelling, both sides (docs/45
-                §3.1).
+            rounding (FxRateRounding): The charm-rounding rule to apply to a converted price so it stays stable and "nice".
+                Mirrors `engine.registries.currency.RoundingRule` exactly — one spelling, both sides.
 
                 This is the rule the engine applies when converting a USD base price **into** `currency`, which is not always
                 the same as that currency's catalogue charm-rounding style: for the base currency itself the engine applies
-                none, so USD publishes `exact` here while its registry entry stays `charm_99` for domain/TLD sell pricing. See
-                docs/45 §3.1-a.
+                none, so USD publishes `exact` here while its registry entry stays `charm_99` for domain/TLD sell pricing.
+                See.1-a.
 
                 **The exact algorithm, because a client that guesses it will disagree with the engine on real prices.** Given a
                 USD base amount in minor units `usd_minor`, compute `major = (usd_minor / 100) * rate_vs_usd` as an exact

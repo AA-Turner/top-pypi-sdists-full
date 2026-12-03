@@ -23,9 +23,9 @@ CONTENT_SCAN_MAX_BYTES = _secret_gate.ScanPolicy().max_bytes
 #: A file whose scan runs past its budget, or a large (> FULL_SCAN_MAX_BYTES)
 #: non-source file reached after the snapshot's budget is spent, is WITHHELD
 #: with reason ``scan_budget``: recorded, never uploaded unscanned. Small files
-#: and source files are always scanned; a small non-source file reached after
-#: the snapshot's budget is spent gets the vendor-shaped rules only (5,000 small
-#: data files cost +6.4 s with every rule; T51). The file budget holds too:
+#: and source files are always scanned with every rule, past the snapshot's
+#: budget too (#2000: a vendor-only pass there let generic keys up; 5,000 small
+#: data files cost +6.4 s with every rule, T51). The file budget holds too:
 #: a big file's clock is read between chunks, a small file's between the
 #: scanner's hits (``credential_rules``' ``deadline``; one regex pass cannot be
 #: interrupted, so a small file can run a little past it). Override with the
@@ -204,7 +204,7 @@ def _read_for_capture(
         started = time.monotonic()
         try:
             rules |= set(credential_rules(
-                small, name, deadline=started + file_budget, is_vendor_only=not source and total_left <= 0
+                small, name, deadline=started + file_budget
             ))
         except _ScanOutOfTime:
             out_of_budget = True

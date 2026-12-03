@@ -36,7 +36,7 @@ class DebugRunFeedback(object):
         'run_id': 'str',
         'rating': 'DebugRunFeedbackRating',
         'reasons': 'list[DebugRunFeedbackReason]',
-        'actual_cause': 'str',
+        'comment': 'str',
         'reference': 'str',
         'created_at': 'datetime',
         'updated_at': 'datetime'
@@ -46,13 +46,13 @@ class DebugRunFeedback(object):
         'run_id': 'run_id',
         'rating': 'rating',
         'reasons': 'reasons',
-        'actual_cause': 'actual_cause',
+        'comment': 'comment',
         'reference': 'reference',
         'created_at': 'created_at',
         'updated_at': 'updated_at'
     }
 
-    def __init__(self, run_id=None, rating=None, reasons=None, actual_cause=None, reference=None, created_at=None, updated_at=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, run_id=None, rating=None, reasons=None, comment=None, reference=None, created_at=None, updated_at=None, local_vars_configuration=None):  # noqa: E501
         """DebugRunFeedback - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -61,7 +61,7 @@ class DebugRunFeedback(object):
         self._run_id = None
         self._rating = None
         self._reasons = None
-        self._actual_cause = None
+        self._comment = None
         self._reference = None
         self._created_at = None
         self._updated_at = None
@@ -71,8 +71,8 @@ class DebugRunFeedback(object):
         self.rating = rating
         if reasons is not None:
             self.reasons = reasons
-        if actual_cause is not None:
-            self.actual_cause = actual_cause
+        if comment is not None:
+            self.comment = comment
         if reference is not None:
             self.reference = reference
         self.created_at = created_at
@@ -152,27 +152,27 @@ class DebugRunFeedback(object):
         self._reasons = reasons
 
     @property
-    def actual_cause(self):
-        """Gets the actual_cause of this DebugRunFeedback.  # noqa: E501
+    def comment(self):
+        """Gets the comment of this DebugRunFeedback.  # noqa: E501
 
-        What the cause turned out to be.  # noqa: E501
+        Free text about the analysis.  # noqa: E501
 
-        :return: The actual_cause of this DebugRunFeedback.  # noqa: E501
+        :return: The comment of this DebugRunFeedback.  # noqa: E501
         :rtype: str
         """
-        return self._actual_cause
+        return self._comment
 
-    @actual_cause.setter
-    def actual_cause(self, actual_cause):
-        """Sets the actual_cause of this DebugRunFeedback.
+    @comment.setter
+    def comment(self, comment):
+        """Sets the comment of this DebugRunFeedback.
 
-        What the cause turned out to be.  # noqa: E501
+        Free text about the analysis.  # noqa: E501
 
-        :param actual_cause: The actual_cause of this DebugRunFeedback.  # noqa: E501
+        :param comment: The comment of this DebugRunFeedback.  # noqa: E501
         :type: str
         """
 
-        self._actual_cause = actual_cause
+        self._comment = comment
 
     @property
     def reference(self):

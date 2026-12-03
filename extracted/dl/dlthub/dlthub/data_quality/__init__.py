@@ -47,28 +47,31 @@
 from __future__ import annotations
 
 from dlthub.data_quality import checks, storage, metrics
-from dlthub.data_quality.checks._runner import (
-    prepare_checks,
-    run_checks,
-    CheckSuite,
-    data_quality_checks,
-)
+from dlthub.data_quality._info import DataQualityChecksFailed, DataQualityInfo
+from dlthub.data_quality._pipeline import DataQualityResultsOutdated
+from dlthub.data_quality._runner import data_quality_source, run
+from dlthub.data_quality.checks._runner import run_checks, CheckSuite, data_quality_checks
 from dlthub.data_quality.checks._definitions import with_checks
 from dlthub.data_quality.checks._reader import read_check
 from dlthub.data_quality.metrics._runner import data_quality_metrics, run_metrics
-from dlthub.data_quality.metrics._reader import read_metric
+from dlthub.data_quality.metrics._reader import read_metric, read_metrics
 from dlthub.data_quality.metrics._definitions import with_metrics
 
 
 __all__ = (
+    "run",
+    "DataQualityInfo",
+    "DataQualityChecksFailed",
+    "DataQualityResultsOutdated",
+    "data_quality_source",
     "checks",
     "metrics",
     "storage",
-    "prepare_checks",
     "run_checks",
     "run_metrics",
     "CheckSuite",
     "read_metric",
+    "read_metrics",
     "read_check",
     "data_quality_metrics",
     "with_metrics",

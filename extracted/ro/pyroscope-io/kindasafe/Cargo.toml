@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "kindasafe",
+    "kindasafe_init",
+]
+resolver = "3"

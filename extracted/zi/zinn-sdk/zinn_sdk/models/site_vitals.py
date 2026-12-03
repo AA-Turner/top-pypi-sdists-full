@@ -20,8 +20,8 @@ T = TypeVar("T", bound="SiteVitals")
 
 @_attrs_define
 class SiteVitals:
-    """One site's newest homepage Core Web Vitals reading (#626). See `getSiteVitals` for why `source` must be rendered and
-    why collection is asynchronous.
+    """One site's newest homepage Core Web Vitals reading. See `getSiteVitals` for why `source` must be rendered and why
+    collection is asynchronous.
 
     Metrics are `null` and bands are `unknown` when unmeasured — never `0` and never `good`. `unknown` is a first-class
     value: a site nobody has measured must render differently from a site measured and found good.
@@ -46,9 +46,9 @@ class SiteVitals:
             fcp_ms (int | None): First Contentful Paint — a diagnostic, not a Core Web Vital.
             performance_score (int | None): Lighthouse performance score, 0–100. Always `null` on a `field` reading — the
                 Chrome UX Report computes no score, and inventing one would present a number Google never produced.
-            accessibility_score (int | None): Lighthouse accessibility score, 0–100 (docs/85 §2.1). Lighthouse computes all
-                four of its categories from a **single** page load, so this costs about a second on a 10–30 s run — before W11F
-                it was computed and discarded.
+            accessibility_score (int | None): Lighthouse accessibility score, 0–100. Lighthouse computes all four of its
+                categories from a **single** page load, so this costs about a second on a 10–30 s run — before W11F it was
+                computed and discarded.
 
                 `null` on a `field` reading, and on any `lab` reading taken before this shipped. Never `0` for "not measured": 0
                 is a real and very bad score.
@@ -59,7 +59,7 @@ class SiteVitals:
 
                 **Ids only.** Lighthouse also ships stack-specific remediation *text*; that is untranslated vendor English and
                 never reaches a customer surface. The value here is the **detection**, which is the only thing in the system
-                that knows what a `one_click` site actually runs (docs/85 §5).
+                that knows what a `one_click` site actually runs.
             band (VitalsBand): A Core Web Vitals verdict against Google's published p75 thresholds.
 
                 The overall `band` is the **worst** of the three measured metrics, because that is how Google assesses a page:

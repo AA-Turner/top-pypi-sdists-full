@@ -18,8 +18,7 @@ class UploadMarketplaceListingImageBody:
     """
     Attributes:
         file (File): JPEG, PNG or WebP. Decided by decoding, not by this declaration.
-        alt (str | Unset): Alt text — an accessibility requirement and a localised SEO surface (CLAUDE.md §2.19), not an
-            afterthought.
+        alt (str | Unset): Alt text — an accessibility requirement and a localised SEO surface, not an afterthought.
     """
 
     file: File

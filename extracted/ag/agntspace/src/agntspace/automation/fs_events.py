@@ -90,16 +90,24 @@ _SKIP_DIR_NAMES = {  # arch:deterministic — structural vault internals and uni
 class _WakeupHandler(FileSystemEventHandler):
     """Translate filesystem events into wake-up signals on the main loop."""
 
+    # The watched folder; None judges the whole path. A class default, so an
+    # instance built without __init__ (some tests do) behaves as before.
+    _root: Path | None = None
+
     def __init__(
         self,
         loop: asyncio.AbstractEventLoop,
         drain_event: asyncio.Event,
         stats: dict,
+        root: Path | None = None,
     ) -> None:
         super().__init__()
         self._loop = loop
         self._drain_event = drain_event
         self._stats = stats
+        # The watched folder. The skip rules below apply to the folders
+        # BELOW it, never to the ones it sits in.
+        self._root = root
 
     def _should_wake(self, src_path: str) -> bool:
         """Filter out events we know are noise.
@@ -114,8 +122,18 @@ class _WakeupHandler(FileSystemEventHandler):
         if not src_path:
             return False
         p = Path(src_path)
-        # Skip events inside known agent/OS/system dirs
-        for part in p.parts:
+        # Skip events inside known agent/OS/system dirs. Only the part of
+        # the path below the watched folder counts: until 2026-11-24 every
+        # part of the absolute path was tested, so a vault kept under a
+        # dot-folder (or under a folder named like a skipped one) got no
+        # event at all and was left to the slower polling scan.
+        parts = p.parts
+        if self._root is not None:
+            try:
+                parts = p.relative_to(self._root).parts
+            except ValueError:
+                parts = p.parts
+        for part in parts:
             # `agntspace-` prefix = structural sibling, mirroring the
             # watcher's scan-time rule (see raw_watcher._scan_dir_recursive).
             if part in _SKIP_DIR_NAMES or part.startswith(".") or part.startswith("agntspace-"):
@@ -238,7 +256,7 @@ class FileSystemEventBridge:
                 log.error("fs_events: watcher has no _event_drain — cannot wire up")
                 return False
 
-            self._handler = _WakeupHandler(loop, drain_event, self._stats)
+            self._handler = _WakeupHandler(loop, drain_event, self._stats, self._root_dir)
             try:
                 self._observer = Observer()
                 self._observer.schedule(

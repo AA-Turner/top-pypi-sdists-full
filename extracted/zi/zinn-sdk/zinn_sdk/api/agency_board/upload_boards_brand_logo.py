@@ -105,8 +105,8 @@ def sync_detailed(
     white-label — both correct for a reseller panel mark and both wrong here.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBoardsBrandLogoBody):
 
     Raises:
@@ -147,8 +147,8 @@ def sync(
     white-label — both correct for a reseller panel mark and both wrong here.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBoardsBrandLogoBody):
 
     Raises:
@@ -184,8 +184,8 @@ async def asyncio_detailed(
     white-label — both correct for a reseller panel mark and both wrong here.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBoardsBrandLogoBody):
 
     Raises:
@@ -224,8 +224,8 @@ async def asyncio(
     white-label — both correct for a reseller panel mark and both wrong here.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadBoardsBrandLogoBody):
 
     Raises:

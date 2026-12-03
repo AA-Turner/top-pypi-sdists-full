@@ -19,6 +19,7 @@ import pandas as pd
 from pyproj import CRS
 
 from pyramids import _io
+from pyramids.base._cf_history import CFHistoryMixin, stamps_history
 from pyramids.base._compute_backend import require_backend_method
 from pyramids.base._domain import INHERIT_NO_DATA, free_no_data, is_stored_no_data
 from pyramids.base._errors import (
@@ -35,7 +36,33 @@ from pyramids.base._plot_backends import (
     render_via_backend,
 )
 from pyramids.base._raster_meta import RasterMeta
-from pyramids.base._reductions import validate_min_count
+from pyramids.base._reductions import (
+    cumprod_axis,
+    cumsum_axis,
+    diff_axis,
+    gaps_as_nan,
+    interpolated,
+    pushed,
+    rolling_axis,
+    rolling_exp_axis,
+    shifted,
+    validate_min_count,
+    weighted_statistic,
+)
+from pyramids.base._timeseries import (
+    anomaly_axis,
+    argextremum_axis,
+    cumulative_integrate_axis,
+    curvefit_axis,
+    differentiate_axis,
+    harmonic_axis,
+    integrate_axis,
+    interp_axis,
+    mann_kendall_axis,
+    polyfit_axis,
+    rank_axis,
+    theil_sen_axis,
+)
 from pyramids.base._utils import (
     DEFAULT_RESAMPLING,
     _is_identity_packing,
@@ -245,6 +272,11 @@ class _GroupedCollection:
             dict: Mapping of ``{label: ndarray}`` with one reduced array per group.
         """
         return self._reduce_per_label("var", skipna=skipna)
+
+
+#: The error for a ``times`` argument carrying an unparseable / ``NaT`` entry, shared by
+#: ``reduce_time``, ``mann_kendall`` and ``harmonic`` so the three agree verbatim.
+_UNPARSEABLE_TIMES_MSG = "times contains unparseable / NaT entries; every timestep must have a valid timestamp."
 
 
 def _coerce_time_index(time_list: list[Any]) -> pd.DatetimeIndex:
@@ -777,10 +809,6 @@ class _ColIO(_CollectionEngine):
         """Release the stack's GDAL handles. See :meth:`DatasetCollection.close`."""
         return self._dc.close(*args, **kwargs)
 
-    def open_multi_dataset(self, *args: Any, **kwargs: Any) -> Any:
-        """Open the stack's datasets. See :meth:`DatasetCollection.open_multi_dataset`."""
-        return self._dc.open_multi_dataset(*args, **kwargs)
-
 
 class _ColGlyph(_CollectionEngine):
     """Visualization of the stack (via cleopatra). Accessed as ``dc.glyph``."""
@@ -865,7 +893,7 @@ class _ColSeries(_CollectionEngine):
         return self._dc.groupby(*args, **kwargs)
 
 
-class DatasetCollection:
+class DatasetCollection(CFHistoryMixin):
     """Time-stacked collection of co-registered rasters.
 
     Holds N rasters that share a spatial template (rows, columns,
@@ -991,7 +1019,7 @@ class DatasetCollection:
                 :class:`~pyramids.dataset.Dataset` on first access.
             time: Optional per-timestep time coordinate, length
                 ``time_length`` (e.g. the dates parsed from the file
-                names by :meth:`read_multiple_files`). Exposed via the
+                names by :meth:`from_files`). Exposed via the
                 :attr:`time` property and used by :meth:`plot` as the
                 default animation frame labels. ``None`` (the default)
                 leaves the collection without a time axis, so ``plot``
@@ -1017,6 +1045,11 @@ class DatasetCollection:
                 workers. `None`/empty means no extra config.
         """
         self._base = src
+        # CF `history` provenance chain (#1706): a collection starts with an empty chain
+        # (it is built from rasters, not read from a CF file); mutating ops append lines
+        # and the cube writer stamps them onto the written NetCDF. A result an op builds
+        # inherits this chain via `CFHistoryMixin._inherit_cf_history`.
+        self._init_cf_history()
         # Materialised before anything reads it: the credential gate below
         # iterates `files`, and a generator consumed there left the collection
         # silently empty. `is not None` rather than truthiness, so a container
@@ -1368,7 +1401,7 @@ class DatasetCollection:
     def time(self) -> list | None:
         """Per-timestep time coordinate, or ``None`` when unset.
 
-        Populated by :meth:`read_multiple_files` from the dates parsed out of
+        Populated by :meth:`from_files` from the dates parsed out of
         the file names, or assigned directly (any sequence of length
         :attr:`time_length` — dates, years, labels). :meth:`plot` uses it as the
         default animation frame labels, so an animated collection is labelled by
@@ -1731,10 +1764,7 @@ class DatasetCollection:
 
         index = _coerce_time_index(time_list)
         if index.isna().any():
-            raise ValueError(
-                "times contains unparseable / NaT entries; every timestep must "
-                "have a valid timestamp."
-            )
+            raise ValueError(_UNPARSEABLE_TIMES_MSG)
         # When an anchor is requested on a tz-aware index we bucket on a UTC-naive
         # copy of the index — and a matching UTC-naive origin — for all frequencies,
         # then map each window label back to the index timezone. This is motivated
@@ -1777,6 +1807,1154 @@ class DatasetCollection:
             dataset = self._mem_dataset_from_array(np.asarray(reduced[label]))
             result.append((label, dataset))
         return result
+
+    def mann_kendall(self, times: Sequence, *, alpha: float = 0.05) -> Dataset:
+        """Per-pixel Mann-Kendall trend test over the whole stack, grid-attached.
+
+        The standard non-parametric trend test paired with Sen's slope for climate /
+        hydrology / remote-sensing trend mapping. Runs
+        :func:`~pyramids.base._timeseries.mann_kendall_axis` over the time axis of :attr:`data`
+        and surfaces the existing ``reduce_time(op="sens_slope")`` magnitude in one grid-attached
+        :class:`~pyramids.dataset.Dataset`.
+
+        Gaps (``NaN`` and the collection's declared sentinel) are excluded per pixel; a pixel
+        with fewer than 4 valid steps comes back ``NaN`` on every band. The whole stack is read
+        into memory and reduced with numpy — no ``[lazy]`` extra is needed.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`, anything
+                :func:`pandas.to_datetime` accepts. Only Sen's slope uses their spacing; the
+                Mann-Kendall statistic depends on the value order alone.
+            alpha: Two-sided significance level deciding the ``direction`` band.
+
+        Returns:
+            Dataset: A grid-attached dataset whose bands are, in order, ``tau``, ``p_value``,
+            ``direction`` (``-1`` / ``0`` / ``+1`` for a significant decrease / no significant
+            trend / significant increase at ``alpha``), ``sens_slope`` (value-units per day).
+            A multi-band stack yields these four per input band, band-major.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, or ``times`` has an
+                unparseable / ``NaT`` entry.
+
+        Examples:
+            - A strictly increasing stack is a significant upward trend:
+                ```python
+                >>> coll.mann_kendall(times)  # doctest: +SKIP
+                ```
+        """
+        # Validate times before the expensive per-pixel pass, matching harmonic's order.
+        day_offsets = self._time_offsets(times)
+        cube = self._stacked_cube()
+        ndv = self._cube_nodata()
+        tau, p_value, _s, direction = mann_kendall_axis(
+            cube, axis=0, nodata=ndv, alpha=alpha
+        )
+        sens = theil_sen_axis(cube, day_offsets, axis=0, nodata=ndv)
+        return self._wrap_reduced(np.stack([tau, p_value, direction, sens], axis=0))
+
+    def harmonic(
+        self,
+        times: Sequence,
+        *,
+        n_harmonics: int = 2,
+        period: float = 365.25,
+    ) -> Dataset:
+        """Per-pixel harmonic (seasonal) decomposition over the stack, grid-attached.
+
+        Fits ``mean + linear trend + K`` harmonics per pixel through
+        :func:`~pyramids.base._timeseries.harmonic_axis` and returns their amplitude / phase
+        plus the residual spread in one grid-attached :class:`~pyramids.dataset.Dataset`.
+        Underlies phenology (green-up timing), de-seasonalising and seasonal gap-filling.
+
+        The whole stack is read into memory and fitted with numpy — no ``[lazy]`` extra is
+        needed. Gaps (``NaN`` and the declared sentinel) are excluded per pixel; a pixel with
+        fewer than ``2*n_harmonics + 2`` valid steps comes back ``NaN`` on every band.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`, anything
+                :func:`pandas.to_datetime` accepts; converted to day offsets so ``period`` is
+                read in days.
+            n_harmonics: Number of harmonics ``K`` (``>= 1``).
+            period: The fundamental period in days (``365.25`` = the annual cycle).
+
+        Returns:
+            Dataset: A grid-attached dataset of ``2*n_harmonics + 1`` bands in order
+            ``amp_1, phase_1, …, amp_K, phase_K, resid_sigma`` — amplitudes in the data's units,
+            phases in radians (``amp_k·cos(2πk t/period − phase_k)``), ``resid_sigma`` the RMS
+            residual. A multi-band stack yields these per input band, band-major.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, or ``n_harmonics`` is below 1.
+
+        Examples:
+            - Fit the annual and semiannual cycle per pixel:
+                ```python
+                >>> coll.harmonic(times, n_harmonics=2)  # doctest: +SKIP
+                ```
+        """
+        day_offsets = self._time_offsets(times)
+        bands = harmonic_axis(
+            self._stacked_cube(),
+            day_offsets,
+            axis=0,
+            n_harmonics=n_harmonics,
+            period=period,
+            nodata=self._cube_nodata(),
+        )
+        return self._wrap_reduced(bands)
+
+    def anomaly(
+        self,
+        times: Sequence,
+        *,
+        climatology: str = "month",
+        z: bool = True,
+    ) -> DatasetCollection:
+        """Per-pixel anomaly / z-score against a per-calendar-group climatology.
+
+        How unusual each step is versus the normal for its calendar period — the standard
+        drought / heatwave / departure map. Runs
+        :func:`~pyramids.base._timeseries.anomaly_axis` per pixel and, because the operation
+        **keeps the time axis**, returns a new :class:`DatasetCollection` of the same length
+        (hence a method, not a windowed :meth:`reduce_time` op).
+
+        The whole stack is read into memory and reduced with numpy — no ``[lazy]`` extra is
+        needed. Gaps (``NaN`` and the declared sentinel) stay gaps; under ``z=True`` a calendar
+        group with fewer than two valid samples, or zero spread, yields ``NaN`` for its steps.
+        The grouping reads the calendar off ``times`` directly, so a ``cftime`` model calendar
+        (e.g. ``360_day``) groups day-of-year correctly.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`. Datetime-like
+                (``datetime64``, :class:`pandas.Timestamp`, or ``cftime``); the calendar fields
+                drive the grouping, so unlike the other methods these are **not** reduced to day
+                offsets.
+            climatology: ``"month"`` (group by calendar month) or ``"doy"`` (day-of-year).
+            z: Standardise by each group's standard deviation (a z-score) when ``True``;
+                otherwise the plain anomaly ``x − mu``.
+
+        Returns:
+            DatasetCollection: A collection of the same length, each timestep the anomaly of the
+            input step, carrying the collection's geotransform / CRS and a ``NaN`` no-data value
+            (anomalies are signed floats whose gaps are ``NaN``).
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`; ``climatology`` is
+                neither ``"month"`` nor ``"doy"``; or an entry of ``times`` cannot be parsed as
+                a date (the calendar grouping parses ``times`` directly, so — unlike
+                :meth:`mann_kendall` / :meth:`harmonic` — an unparseable entry surfaces as
+                numpy's own parse ``ValueError`` rather than the "unparseable / NaT" message).
+
+        Examples:
+            - Monthly standardised anomalies over a scene stack:
+                ```python
+                >>> coll.anomaly(times, climatology="month", z=True)  # doctest: +SKIP
+                ```
+        """
+        time_list = self._check_times_length(times)
+        result = anomaly_axis(
+            self._stacked_cube(),
+            time_list,
+            axis=0,
+            climatology=climatology,
+            z=z,
+            nodata=self._cube_nodata(),
+        )
+        return self._wrap_same_length(result)
+
+    def polyfit(self, times: Sequence, deg: int) -> Dataset:
+        """Per-pixel least-squares polynomial fit over the stack, grid-attached.
+
+        Fits a degree-``deg`` polynomial through each pixel's time series with
+        :func:`~pyramids.base._timeseries.polyfit_axis` — the collection sibling of
+        :meth:`NetCDF.polyfit <pyramids.netcdf.NetCDF.polyfit>` — and returns its coefficients
+        as a grid-attached :class:`~pyramids.dataset.Dataset`. A linear fit (``deg=1``) is the
+        plain trend map; higher degrees capture curvature.
+
+        The whole stack is read into memory and fitted with numpy — no ``[lazy]`` extra is
+        needed. Gaps (``NaN`` and the declared sentinel) are excluded per pixel; a pixel with
+        fewer than ``deg + 1`` valid steps comes back ``NaN`` on every coefficient.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`, anything
+                :func:`pandas.to_datetime` accepts; converted to day offsets, so the slope of a
+                ``deg=1`` fit is per day.
+            deg: Polynomial degree (``>= 0``). ``1`` is a linear trend.
+
+        Returns:
+            Dataset: A grid-attached dataset of ``deg + 1`` coefficient bands, **highest power
+            first** — the order :func:`numpy.polyfit` returns, so ``polyfit(times, 1)`` gives
+            ``[slope, intercept]``. A multi-band stack yields these per input band, band-major.
+            Floats declaring ``NaN`` no-data.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, ``deg`` is negative, or the stack is shorter than
+                ``deg + 1`` steps.
+
+        Examples:
+            - A linear trend map, slope first:
+                ```python
+                >>> coll.polyfit(times, 1)  # doctest: +SKIP
+                ```
+        """
+        day_offsets = self._time_offsets(times)
+        bands = polyfit_axis(
+            self._stacked_cube(), day_offsets, deg, axis=0, nodata=self._cube_nodata()
+        )
+        return self._wrap_reduced(bands)
+
+    def rank(self, *, pct: bool = False) -> DatasetCollection:
+        """Per-pixel rank of each step over the whole stack, a same-length collection.
+
+        Ranks every pixel's value against its own time series with
+        :func:`~pyramids.base._timeseries.rank_axis` — the collection sibling of
+        :meth:`NetCDF.rank <pyramids.netcdf.NetCDF.rank>`. Because the operation **keeps the
+        time axis** (each step gets a rank), it returns a new :class:`DatasetCollection` of the
+        same length rather than a single grid.
+
+        The whole stack is read into memory and reduced with numpy — no ``[lazy]`` extra is
+        needed. Ranks run from ``1``, tied values share their mean rank, and gaps (``NaN`` and
+        the declared sentinel) are excluded rather than ranked — a gap stays ``NaN``.
+
+        Args:
+            pct: Divide each rank by the count of valid steps in its pixel, giving values in
+                ``(0, 1]`` instead of ``1..n``.
+
+        Returns:
+            DatasetCollection: A collection of the same length, each step the rank of the input
+            step, carrying the collection's geotransform / CRS and a ``NaN`` no-data value.
+
+        Examples:
+            - The rank series of each pixel over time:
+                ```python
+                >>> coll.rank()  # doctest: +SKIP
+                ```
+        """
+        ranks = rank_axis(
+            self._stacked_cube(), axis=0, nodata=self._cube_nodata(), pct=pct
+        )
+        return self._wrap_same_length(ranks)
+
+    def diff(self, n: int = 1, *, times: Sequence | None = None) -> DatasetCollection:
+        """Per-pixel discrete difference along time — the collection shortens by ``n``.
+
+        The step-to-step change over the stack (``x[t] - x[t-1]`` for ``n=1``), via
+        :func:`~pyramids.base._reductions.diff_axis` — the collection sibling of
+        :meth:`NetCDF.diff <pyramids.netcdf.NetCDF.diff>`. The returned collection has ``n``
+        fewer steps, each labelled with the **later** step of the pair it was built from
+        (``times[n:]``), matching xarray's ``diff`` labelling.
+
+        The whole stack is read into memory and differenced with numpy — no ``[lazy]`` extra is
+        needed. A difference that touches a gap (``NaN`` or the declared sentinel) is a gap.
+
+        Args:
+            n: The order — how many times the difference is taken (``>= 0``). ``0`` returns the
+                stack unchanged.
+            times: Optional per-timestep timestamps, length :attr:`time_length`. When given, the
+                result carries ``times[n:]`` as its time axis; otherwise :attr:`time` is sliced
+                the same way (or stays ``None``).
+
+        Returns:
+            DatasetCollection: A collection of ``time_length - n`` steps carrying the base
+            geotransform / CRS and a ``NaN`` no-data value.
+
+        Raises:
+            ValueError: ``n`` is negative, ``n >= time_length`` (nothing would remain), or
+                ``times`` is given with the wrong length.
+
+        Examples:
+            - The year-on-year change of each pixel:
+                ```python
+                >>> coll.diff(1)  # doctest: +SKIP
+                ```
+        """
+        labels = self._check_times_length(times) if times is not None else self.time
+        diffs = diff_axis(self._stacked_cube(), n, axis=0, nodata=self._cube_nodata())
+        sliced = list(labels)[n:] if labels is not None else None
+        return self._wrap_series(diffs, time=sliced)
+
+    def cumsum(self, *, skipna: bool = True) -> DatasetCollection:
+        """Per-pixel running total along time, a same-length collection.
+
+        The cumulative sum of each pixel's series through
+        :func:`~pyramids.base._reductions.cumsum_axis` — the collection sibling of
+        :meth:`NetCDF.cumsum <pyramids.netcdf.NetCDF.cumsum>`. Because the running total **keeps
+        the time axis**, the result is a :class:`DatasetCollection` of the same length.
+
+        The whole stack is read into memory and totalled with numpy — no ``[lazy]`` extra is
+        needed.
+
+        Args:
+            skipna: Skip gaps (``True``, the default): a gap adds nothing and holds the total so
+                far, and a step before a pixel's first valid cell stays ``NaN`` rather than
+                becoming ``0``. ``False`` adds the stored values as numpy does, gaps included.
+
+        Returns:
+            DatasetCollection: A same-length collection carrying the base geotransform / CRS; a
+            ``NaN`` no-data value when ``skipna`` is ``True`` (its gaps are ``NaN``).
+
+        Examples:
+            - The accumulated total of each pixel over time:
+                ```python
+                >>> coll.cumsum()  # doctest: +SKIP
+                ```
+        """
+        totals = cumsum_axis(
+            self._stacked_cube(), axis=0, nodata=self._cube_nodata(), skipna=skipna
+        )
+        return self._wrap_same_length(totals)
+
+    def ffill(self, *, limit: int | None = None) -> DatasetCollection:
+        """Carry each pixel's last valid value forward into the gaps after it, along time.
+
+        Forward gap-fill through :func:`~pyramids.base._reductions.pushed` — the collection
+        sibling of :meth:`NetCDF.ffill <pyramids.netcdf.NetCDF.ffill>`. The stack keeps its
+        length; only gaps change, and only those with a valid step before them — a gap before a
+        pixel's first valid step has nothing to take and stays a gap.
+
+        The whole stack is read into memory and filled with numpy — no ``[lazy]`` extra is
+        needed.
+
+        Args:
+            limit: How many consecutive gaps one valid step may fill, or ``None`` for no limit.
+                A run longer than ``limit`` keeps the gaps beyond it.
+
+        Returns:
+            DatasetCollection: A same-length collection carrying the base geotransform / CRS and
+            a ``NaN`` no-data value (a gap the fill could not reach is still ``NaN``).
+
+        Examples:
+            - Carry the last observation forward over missing steps:
+                ```python
+                >>> coll.ffill()  # doctest: +SKIP
+                ```
+        """
+        data = gaps_as_nan(self._stacked_cube(), self._cube_nodata())
+        filled = pushed(data, axis=0, limit=limit, backward=False)
+        return self._wrap_same_length(filled)
+
+    def bfill(self, *, limit: int | None = None) -> DatasetCollection:
+        """Carry each pixel's next valid value backward into the gaps before it, along time.
+
+        Backward gap-fill through :func:`~pyramids.base._reductions.pushed` — the collection
+        sibling of :meth:`NetCDF.bfill <pyramids.netcdf.NetCDF.bfill>`. The mirror of
+        :meth:`ffill`: a gap after a pixel's last valid step has nothing to take and stays a gap.
+
+        Args:
+            limit: How many consecutive gaps one valid step may fill, or ``None`` for no limit.
+
+        Returns:
+            DatasetCollection: A same-length collection carrying the base geotransform / CRS and
+            a ``NaN`` no-data value.
+
+        Examples:
+            - Carry the next observation backward over missing steps:
+                ```python
+                >>> coll.bfill()  # doctest: +SKIP
+                ```
+        """
+        data = gaps_as_nan(self._stacked_cube(), self._cube_nodata())
+        filled = pushed(data, axis=0, limit=limit, backward=True)
+        return self._wrap_same_length(filled)
+
+    def interpolate_na(
+        self, times: Sequence, *, method: str = "linear", limit: int | None = None
+    ) -> DatasetCollection:
+        """Fill each pixel's interior gaps by interpolating along time, a same-length collection.
+
+        Interpolates every interior gap from the valid steps around it through
+        :func:`~pyramids.base._reductions.interpolated` — the collection sibling of
+        :meth:`NetCDF.interpolate_na <pyramids.netcdf.NetCDF.interpolate_na>`. Leading and
+        trailing gaps (nothing to bracket them) stay gaps, as does any run longer than ``limit``.
+        The spacing of ``times`` is what the interpolation is measured along, so uneven steps
+        interpolate correctly.
+
+        The whole stack is read into memory and filled with numpy — no ``[lazy]`` extra is
+        needed.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`, anything
+                :func:`pandas.to_datetime` accepts; converted to day offsets as the distance the
+                interpolation is measured along.
+            method: ``"linear"`` / ``"nearest"`` (filled from the two bracketing steps) or
+                ``"slinear"`` / ``"quadratic"`` / ``"cubic"`` (a fitted curve per pixel).
+            limit: How many consecutive gaps a run may fill, or ``None`` for no limit.
+
+        Returns:
+            DatasetCollection: A same-length collection carrying the base geotransform / CRS and
+            a ``NaN`` no-data value (the gaps interpolation could not reach are still ``NaN``).
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, or ``method`` is not a supported interpolation.
+
+        Examples:
+            - Linearly fill interior gaps in each pixel's series:
+                ```python
+                >>> coll.interpolate_na(times)  # doctest: +SKIP
+                ```
+        """
+        positions = self._time_offsets(times)
+        data = gaps_as_nan(self._stacked_cube(), self._cube_nodata())
+        filled = interpolated(
+            data, axis=0, positions=positions, method=method, limit=limit
+        )
+        return self._wrap_same_length(filled)
+
+    def rolling(
+        self,
+        window: int,
+        how: str = "mean",
+        *,
+        center: bool = False,
+        min_periods: int | None = None,
+        q: float | None = None,
+    ) -> DatasetCollection:
+        """Per-pixel moving-window statistic along time, a same-length collection.
+
+        Each step becomes the ``how`` statistic of the window of steps it owns, through
+        :func:`~pyramids.base._reductions.rolling_axis` — the collection sibling of
+        :meth:`NetCDF.rolling <pyramids.netcdf.NetCDF.rolling>`. The window is counted in steps
+        (not time distance), ends at its step (or is centred on it), and is cut at the edges, so
+        the first steps own fewer cells. Because the operation **keeps the time axis**, the
+        result is a :class:`DatasetCollection` of the same length.
+
+        The whole stack is read into memory and reduced with numpy — no ``[lazy]`` extra is
+        needed. Gaps (``NaN`` and the declared sentinel) are skipped; a step whose window holds
+        fewer than ``min_periods`` valid cells is ``NaN``.
+
+        Args:
+            window: Steps per window (a positive integer).
+            how: The per-window statistic — ``mean`` (default), ``sum``, ``min``, ``max``,
+                ``std``, ``var``, ``median``, ``prod`` or ``quantile``.
+            center: Centre each window on its step rather than ending it there.
+            min_periods: Valid cells a window needs before its step holds a value; defaults to
+                ``window`` (so an edge window with any gap is ``NaN``).
+            q: The quantile in ``[0, 1]`` for ``how="quantile"``.
+
+        Returns:
+            DatasetCollection: A same-length collection carrying the base geotransform / CRS and
+            a ``NaN`` no-data value (short / too-gappy windows are ``NaN``).
+
+        Raises:
+            ValueError: ``window`` or ``min_periods`` is not a valid positive window size.
+            KeyError: ``how`` is not a supported statistic.
+
+        Examples:
+            - A trailing 3-step moving mean:
+                ```python
+                >>> coll.rolling(3)  # doctest: +SKIP
+                ```
+        """
+        rolled = rolling_axis(
+            self._stacked_cube(),
+            window,
+            how,
+            axis=0,
+            center=center,
+            min_periods=min_periods,
+            nodata=self._cube_nodata(),
+            q=q,
+        )
+        return self._wrap_same_length(rolled)
+
+    def differentiate(self, times: Sequence) -> DatasetCollection:
+        """Per-pixel time derivative over the stack, a same-length collection.
+
+        The instantaneous rate of change of each pixel's series through
+        :func:`~pyramids.base._timeseries.differentiate_axis` — the collection sibling of
+        :meth:`NetCDF.differentiate <pyramids.netcdf.NetCDF.differentiate>`. Uses the spacing of
+        ``times`` (via :func:`numpy.gradient`), so an uneven cadence gives the right rate, and
+        the result keeps the time axis.
+
+        The whole stack is read into memory and differentiated with numpy — no ``[lazy]`` extra
+        is needed. A step that reads a gap (``NaN`` or the declared sentinel) comes back ``NaN``.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`, anything
+                :func:`pandas.to_datetime` accepts; converted to day offsets, so the rate is per
+                day.
+
+        Returns:
+            DatasetCollection: A same-length collection of per-pixel rates, carrying the base
+            geotransform / CRS and a ``NaN`` no-data value.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, or the stack has fewer than two steps.
+
+        Examples:
+            - The rate of change of each pixel over time:
+                ```python
+                >>> coll.differentiate(times)  # doctest: +SKIP
+                ```
+        """
+        offsets = self._time_offsets(times)
+        rate = differentiate_axis(
+            self._stacked_cube(), offsets, axis=0, nodata=self._cube_nodata()
+        )
+        return self._wrap_same_length(rate)
+
+    def integrate(self, times: Sequence) -> Dataset:
+        """Per-pixel definite integral over the whole stack, grid-attached.
+
+        The trapezoidal area under each pixel's series through
+        :func:`~pyramids.base._timeseries.integrate_axis` — the collection sibling of
+        :meth:`NetCDF.integrate <pyramids.netcdf.NetCDF.integrate>`. The time axis is consumed,
+        so the result is a single grid-attached :class:`~pyramids.dataset.Dataset`.
+
+        The whole stack is read into memory and integrated with numpy — no ``[lazy]`` extra is
+        needed. A pixel whose series holds a gap comes back ``NaN`` (the integral spans a hole).
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`; converted to day
+                offsets, so the integral is in value-days.
+
+        Returns:
+            Dataset: One grid of the per-pixel integral, carrying the base geotransform / CRS and
+            a ``NaN`` no-data value. A multi-band stack integrates each band.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, or the stack has fewer than two steps.
+
+        Examples:
+            - The accumulated value under each pixel's curve:
+                ```python
+                >>> coll.integrate(times)  # doctest: +SKIP
+                ```
+        """
+        offsets = self._time_offsets(times)
+        area = integrate_axis(
+            self._stacked_cube(), offsets, axis=0, nodata=self._cube_nodata()
+        )
+        return Dataset.from_array(
+            np.asarray(area), no_data_value=np.nan, geo_ref=self._base_geo_ref()
+        )
+
+    def cumulative_integrate(self, times: Sequence) -> DatasetCollection:
+        """Per-pixel running integral over the stack, a same-length collection.
+
+        The running trapezoidal area of each pixel's series through
+        :func:`~pyramids.base._timeseries.cumulative_integrate_axis` — the collection sibling of
+        :meth:`NetCDF.cumulative_integrate <pyramids.netcdf.NetCDF.cumulative_integrate>`. The
+        first step is ``0`` (nothing accumulated yet) and the operation keeps the time axis, so
+        the result is a same-length :class:`DatasetCollection`.
+
+        The whole stack is read into memory and integrated with numpy — no ``[lazy]`` extra is
+        needed. From the first step that reads a gap onward the running integral is ``NaN``.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`; converted to day offsets.
+
+        Returns:
+            DatasetCollection: A same-length collection of the running integral, carrying the
+            base geotransform / CRS and a ``NaN`` no-data value.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, or the stack has fewer than two steps.
+
+        Examples:
+            - The accumulated-so-far value at each step:
+                ```python
+                >>> coll.cumulative_integrate(times)  # doctest: +SKIP
+                ```
+        """
+        offsets = self._time_offsets(times)
+        running = cumulative_integrate_axis(
+            self._stacked_cube(), offsets, axis=0, nodata=self._cube_nodata()
+        )
+        return self._wrap_same_length(running)
+
+    def curvefit(self, times: Sequence, func: Any, p0: Any = None) -> Dataset:
+        """Per-pixel least-squares fit of an arbitrary model over the stack, grid-attached.
+
+        :meth:`polyfit`'s general case through
+        :func:`~pyramids.base._timeseries.curvefit_axis` — the collection sibling of
+        :meth:`NetCDF.curvefit <pyramids.netcdf.NetCDF.curvefit>`. Each pixel is fitted in turn
+        (there is no closed form), and the fitted parameters land on a band axis, so the result
+        is one grid-attached :class:`~pyramids.dataset.Dataset` of ``n_params`` bands in ``p0``
+        order.
+
+        The whole stack is read into memory and fitted with numpy / scipy — no ``[lazy]`` extra
+        is needed. A pixel whose fit does not converge, or with fewer valid steps than
+        parameters, comes back ``NaN`` on every band rather than failing the whole call.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`; converted to day offsets
+                as the model's ``x``.
+            func: The model ``f(x, *params)``.
+            p0: Initial parameter guess, or ``None`` (then the parameter count is read from
+                ``func``'s signature).
+
+        Returns:
+            Dataset: A grid-attached dataset of ``n_params`` coefficient bands, carrying the base
+            geotransform / CRS and a ``NaN`` no-data value. A multi-band stack yields these per
+            input band, band-major.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, ``times`` has an
+                unparseable / ``NaT`` entry, or the parameter count cannot be determined from
+                ``func`` without ``p0``.
+
+        Examples:
+            - Fit a custom model per pixel:
+                ```python
+                >>> coll.curvefit(times, lambda x, a, b: a * x + b, p0=[1.0, 0.0])  # doctest: +SKIP
+                ```
+        """
+        offsets = self._time_offsets(times)
+        bands = curvefit_axis(
+            self._stacked_cube(), offsets, func, p0, axis=0, nodata=self._cube_nodata()
+        )
+        return self._wrap_reduced(bands)
+
+    def interp(self, times: Sequence, new_times: Sequence) -> DatasetCollection:
+        """Resample the stack onto ``new_times`` by per-pixel linear interpolation.
+
+        Puts each pixel's series onto new timestamps through
+        :func:`~pyramids.base._timeseries.interp_axis` — the collection sibling of
+        :meth:`NetCDF.interp <pyramids.netcdf.NetCDF.interp>`. **Linear and non-extrapolating**: a
+        target outside the span of ``times`` comes back ``NaN``. Gaps (``NaN`` and the declared
+        sentinel) are masked first, so a target next to a gap is ``NaN`` too rather than blended
+        with the gap. The result is a new :class:`DatasetCollection` of ``len(new_times)`` steps
+        labelled with ``new_times``.
+
+        The whole stack is read into memory and interpolated with numpy / scipy — no ``[lazy]``
+        extra is needed.
+
+        Args:
+            times: The stack's current per-timestep timestamps, length :attr:`time_length`.
+            new_times: The timestamps to interpolate onto (any length). Put on the same numeric
+                scale as ``times``, so two datetime axes line up even when their units differ.
+
+        Returns:
+            DatasetCollection: A collection of ``len(new_times)`` resampled steps, carrying the
+            base geotransform / CRS, a ``NaN`` no-data value, and ``new_times`` as its time axis.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`; ``times`` or
+                ``new_times`` has an unparseable / ``NaT`` entry; ``new_times`` is empty; or the
+                stack has fewer than two steps to interpolate between.
+
+        Examples:
+            - Resample a monthly stack onto a regular 10-day cadence:
+                ```python
+                >>> coll.interp(times, new_times)  # doctest: +SKIP
+                ```
+        """
+        time_list = self._check_times_length(times)
+        index = _coerce_time_index(time_list)
+        if index.isna().any():
+            raise ValueError(_UNPARSEABLE_TIMES_MSG)
+        target = list(new_times)
+        if not target:
+            raise ValueError(
+                "interp: new_times is empty; pass at least one target timestamp."
+            )
+        if _coerce_time_index(target).isna().any():
+            raise ValueError(_UNPARSEABLE_TIMES_MSG)
+        # Mask the declared sentinel to NaN first, as every peer method does (and the NetCDF
+        # `interp` sibling): otherwise `interp_axis` blends a `-9999` into the output as if it
+        # were a measurement. A masked step is a gap, so `interp_axis` propagates NaN around it
+        # rather than interpolating across it.
+        data = gaps_as_nan(self._stacked_cube(), self._cube_nodata())
+        resampled = interp_axis(data, time_list, target, axis=0)
+        return self._wrap_series(resampled, time=target)
+
+    def interp_like(
+        self, times: Sequence, other: DatasetCollection
+    ) -> DatasetCollection:
+        """Resample the stack onto another collection's time axis (linear).
+
+        :meth:`interp` with ``new_times`` taken from ``other``'s :attr:`time` — the collection
+        sibling of :meth:`NetCDF.interp_like <pyramids.netcdf.NetCDF.interp_like>`. Useful to put
+        two collections on a common time axis before combining them.
+
+        Args:
+            times: The stack's current per-timestep timestamps, length :attr:`time_length`.
+            other: The collection whose :attr:`time` axis to interpolate onto; it must carry one.
+
+        Returns:
+            DatasetCollection: A collection on ``other``'s time axis (see :meth:`interp`).
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, the stack has fewer
+                than two steps, or ``other`` carries no :attr:`time` axis.
+
+        Examples:
+            - Align this collection's cadence to another's:
+                ```python
+                >>> coll.interp_like(times, other)  # doctest: +SKIP
+                ```
+        """
+        if other.time is None:
+            raise ValueError(
+                "interp_like: `other` carries no time axis to interpolate onto; set its "
+                "`time` or use interp(times, new_times) with explicit timestamps."
+            )
+        return self.interp(times, other.time)
+
+    def shift(
+        self, periods: int = 1, *, fill_value: float = np.nan
+    ) -> DatasetCollection:
+        """Move each pixel's values along time, a same-length collection.
+
+        Shifts every pixel's series ``periods`` steps through
+        :func:`~pyramids.base._reductions.shifted` — the collection sibling of
+        :meth:`NetCDF.shift <pyramids.netcdf.NetCDF.shift>`. The stack keeps its length and its
+        time axis; the vacated steps at the start (positive ``periods``) or end (negative) hold
+        ``fill_value``.
+
+        The whole stack is read into memory and shifted with numpy — no ``[lazy]`` extra is
+        needed.
+
+        Args:
+            periods: Steps to move; positive moves values later (vacates the start), negative
+                earlier (vacates the end).
+            fill_value: What the vacated steps hold; ``NaN`` by default (the result declares NaN
+                no-data).
+
+        Returns:
+            DatasetCollection: A same-length collection of the shifted values, carrying the base
+            geotransform / CRS and a ``NaN`` no-data value.
+
+        Examples:
+            - Compare each step with the previous one via ``coll - coll.shift(1)``:
+                ```python
+                >>> coll.shift(1)  # doctest: +SKIP
+                ```
+        """
+        shifted_cube = shifted(
+            gaps_as_nan(self._stacked_cube(), self._cube_nodata()),
+            axis=0,
+            periods=periods,
+            fill=fill_value,
+        )
+        return self._wrap_same_length(shifted_cube)
+
+    def cumprod(self, *, skipna: bool = True) -> DatasetCollection:
+        """Per-pixel running product along time, a same-length collection.
+
+        The cumulative product of each pixel's series through
+        :func:`~pyramids.base._reductions.cumprod_axis` — the collection sibling of
+        :meth:`NetCDF.cumprod <pyramids.netcdf.NetCDF.cumprod>` and the multiplicative twin of
+        :meth:`cumsum`. Keeps the time axis.
+
+        The whole stack is read into memory and multiplied with numpy — no ``[lazy]`` extra is
+        needed.
+
+        Args:
+            skipna: Skip gaps (``True``, the default): a gap multiplies by nothing and holds the
+                product so far, and a step before a pixel's first valid cell stays ``NaN`` rather
+                than becoming ``1``. ``False`` multiplies the stored values as numpy does.
+
+        Returns:
+            DatasetCollection: A same-length collection carrying the base geotransform / CRS; a
+            ``NaN`` no-data value when ``skipna`` is ``True``.
+
+        Examples:
+            - The accumulated product of each pixel over time:
+                ```python
+                >>> coll.cumprod()  # doctest: +SKIP
+                ```
+        """
+        product = cumprod_axis(
+            self._stacked_cube(), axis=0, nodata=self._cube_nodata(), skipna=skipna
+        )
+        return self._wrap_same_length(product)
+
+    def weighted(self, weights: Sequence, how: str = "mean") -> Dataset:
+        """Per-pixel weighted reduction over the whole stack, grid-attached.
+
+        Reduces each pixel's series with per-timestep ``weights`` through
+        :func:`~pyramids.base._reductions.weighted_statistic` — the collection sibling of
+        :meth:`NetCDF.weighted <pyramids.netcdf.NetCDF.weighted>`. The time axis is consumed, so
+        the result is one grid-attached :class:`~pyramids.dataset.Dataset` (e.g. a weighted mean
+        for unequal time spacing).
+
+        The whole stack is read into memory and reduced with numpy — no ``[lazy]`` extra is
+        needed. Gaps are excluded (they leave both weighted sums), so a weighted mean is the mean
+        of the steps a pixel actually has.
+
+        Args:
+            weights: One weight per timestep, length :attr:`time_length`.
+            how: The weighted statistic — ``"mean"`` (default), ``"sum"``, ``"std"``, ``"var"``,
+                or ``"sum_of_weights"``.
+
+        Returns:
+            Dataset: One grid of the weighted statistic, carrying the base geotransform / CRS and
+            a ``NaN`` no-data value. A multi-band stack reduces each band.
+
+        Raises:
+            ValueError: ``len(weights)`` does not match :attr:`time_length`.
+
+        Examples:
+            - A time-spacing-weighted mean:
+                ```python
+                >>> coll.weighted(weights)  # doctest: +SKIP
+                ```
+        """
+        allowed = ("mean", "sum", "std", "var", "sum_of_weights")
+        if how not in allowed:
+            raise ValueError(f"weighted: how must be one of {allowed}, got {how!r}.")
+        weight_array = np.asarray(weights, dtype="float64")
+        if weight_array.shape != (self._time_length,):
+            raise ValueError(
+                f"weights has {weight_array.shape} entries but the collection has "
+                f"{self._time_length} timesteps; pass one weight per timestep."
+            )
+        cube = self._stacked_cube()
+        spread = weight_array.reshape((self._time_length,) + (1,) * (cube.ndim - 1))
+        result = weighted_statistic(
+            cube, spread, axes=(0,), how=how, ndv=self._cube_nodata(), skipna=True
+        )
+        # `weighted_statistic` keeps the reduced time axis as length 1; drop it to one grid.
+        return Dataset.from_array(
+            np.asarray(result)[0], no_data_value=np.nan, geo_ref=self._base_geo_ref()
+        )
+
+    def pad(
+        self,
+        before: int = 0,
+        after: int = 0,
+        *,
+        constant_values: float = np.nan,
+    ) -> DatasetCollection:
+        """Pad the time axis with constant steps, a longer collection.
+
+        Adds ``before`` steps at the start and ``after`` at the end, each filled with
+        ``constant_values`` — the collection sibling of
+        :meth:`NetCDF.pad <pyramids.netcdf.NetCDF.pad>`. The padded steps have no timestamp, so
+        the returned collection carries **no** time axis (``time=None``); re-stamp it with
+        :attr:`time` if the caller knows the new coordinates.
+
+        Args:
+            before: Steps to add before the first timestep.
+            after: Steps to add after the last timestep.
+            constant_values: What the padded steps hold; ``NaN`` by default (the result declares
+                NaN no-data).
+
+        Returns:
+            DatasetCollection: A collection of ``time_length + before + after`` steps, carrying
+            the base geotransform / CRS, a ``NaN`` no-data value and no time axis.
+
+        Examples:
+            - Pad a stack so a rolling window has edge context:
+                ```python
+                >>> coll.pad(before=1, after=1)  # doctest: +SKIP
+                ```
+        """
+        cube = gaps_as_nan(self._stacked_cube(), self._cube_nodata())
+        pad_width = [(before, after)] + [(0, 0)] * (cube.ndim - 1)
+        padded = np.pad(
+            cube, pad_width, mode="constant", constant_values=constant_values
+        )
+        return self._wrap_series(padded, time=None)
+
+    def dropna(self, *, how: str = "any") -> DatasetCollection:
+        """Drop the timesteps whose grid is missing, a shorter collection.
+
+        Removes timesteps along the stack through a per-step gap test — the collection sibling of
+        :meth:`NetCDF.dropna <pyramids.netcdf.NetCDF.dropna>`. The surviving steps keep their
+        place and their :attr:`time` label.
+
+        Args:
+            how: ``"any"`` (default) drops a step whose grid holds **any** gap; ``"all"`` drops
+                only a step whose grid is **entirely** gap.
+
+        Returns:
+            DatasetCollection: A collection of the surviving steps, carrying the base geotransform
+            / CRS and a ``NaN`` no-data value; :attr:`time` is sliced to the kept steps (or stays
+            ``None``).
+
+        Raises:
+            ValueError: ``how`` is neither ``"any"`` nor ``"all"``, or every step was dropped.
+
+        Examples:
+            - Drop fully-missing scenes from a stack:
+                ```python
+                >>> coll.dropna(how="all")  # doctest: +SKIP
+                ```
+        """
+        if how not in ("any", "all"):
+            raise ValueError(f"dropna: how must be 'any' or 'all', got {how!r}.")
+        cube = self._stacked_cube()
+        gaps = np.isnan(gaps_as_nan(cube, self._cube_nodata()))
+        per_step = gaps.reshape(self._time_length, -1)
+        drop = per_step.any(axis=1) if how == "any" else per_step.all(axis=1)
+        keep = ~drop
+        if not keep.any():
+            raise ValueError(
+                f"dropna(how={how!r}) would drop every timestep — nothing would remain."
+            )
+        kept = cube[keep]
+        time = (
+            [stamp for stamp, k in zip(self.time, keep) if k]
+            if self.time is not None
+            else None
+        )
+        return self._wrap_series(kept, time=time)
+
+    def _argextremum(self, extreme: str, times: Sequence | None) -> Dataset:
+        """Shared body of :meth:`argmax` / :meth:`argmin` / :meth:`idxmax` / :meth:`idxmin`.
+
+        Finds the per-pixel extremum position with
+        :func:`~pyramids.base._timeseries.argextremum_axis`. ``times is None`` answers the step
+        **index** (``arg*``, int grid declaring ``-1`` for an all-gap pixel); a ``times`` answers
+        the **day offset** at the extremum (``idx*``, float grid declaring ``NaN``).
+        """
+        positions, missing = argextremum_axis(
+            self._stacked_cube(),
+            axis=0,
+            extreme=extreme,
+            nodata=self._cube_nodata(),
+            skipna=True,
+        )
+        if times is None:
+            grid = np.where(missing, -1, positions).astype("int64")
+            return Dataset.from_array(
+                grid, no_data_value=-1, geo_ref=self._base_geo_ref()
+            )
+        offsets = self._time_offsets(times)
+        grid = np.where(missing, np.nan, offsets[positions])
+        return Dataset.from_array(
+            np.asarray(grid, dtype="float64"),
+            no_data_value=np.nan,
+            geo_ref=self._base_geo_ref(),
+        )
+
+    def argmax(self) -> Dataset:
+        """Per-pixel step index of the maximum over the stack, grid-attached.
+
+        The collection sibling of :meth:`NetCDF.argmax <pyramids.netcdf.NetCDF.argmax>`: the
+        integer step at which each pixel is largest, gaps excluded. Needs no timestamps (the
+        answer is a position); use :meth:`idxmax` for the timestamp.
+
+        Returns:
+            Dataset: An ``int64`` grid of step indices, carrying the base geotransform / CRS and
+            declaring ``-1`` (the value of an all-gap pixel, which has no maximum).
+
+        Examples:
+            - Which step each pixel peaks at:
+                ```python
+                >>> coll.argmax()  # doctest: +SKIP
+                ```
+        """
+        return self._argextremum("max", None)
+
+    def argmin(self) -> Dataset:
+        """Per-pixel step index of the minimum over the stack, grid-attached.
+
+        The collection sibling of :meth:`NetCDF.argmin <pyramids.netcdf.NetCDF.argmin>`; the
+        minimum counterpart of :meth:`argmax`.
+
+        Returns:
+            Dataset: An ``int64`` grid of step indices declaring ``-1`` for an all-gap pixel.
+        """
+        return self._argextremum("min", None)
+
+    def idxmax(self, times: Sequence) -> Dataset:
+        """Per-pixel day offset at which the maximum occurs, grid-attached.
+
+        The collection sibling of :meth:`NetCDF.idxmax <pyramids.netcdf.NetCDF.idxmax>` and the
+        standard phenology map ("when does each pixel peak"). Reports the day offset from
+        ``times[0]`` at each pixel's maximum, gaps excluded.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`; the result is the day
+                offset of the peak.
+
+        Returns:
+            Dataset: A float grid of day offsets, carrying the base geotransform / CRS and
+            declaring ``NaN`` for an all-gap pixel (which has no maximum).
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, or ``times`` has an
+                unparseable / ``NaT`` entry.
+
+        Examples:
+            - The green-up timing map of a stack:
+                ```python
+                >>> coll.idxmax(times)  # doctest: +SKIP
+                ```
+        """
+        return self._argextremum("max", times)
+
+    def idxmin(self, times: Sequence) -> Dataset:
+        """Per-pixel day offset at which the minimum occurs, grid-attached.
+
+        The collection sibling of :meth:`NetCDF.idxmin <pyramids.netcdf.NetCDF.idxmin>`; the
+        minimum counterpart of :meth:`idxmax`.
+
+        Args:
+            times: Per-timestep timestamps, length :attr:`time_length`.
+
+        Returns:
+            Dataset: A float grid of day offsets declaring ``NaN`` for an all-gap pixel.
+
+        Raises:
+            ValueError: ``len(times)`` does not match :attr:`time_length`, or ``times`` has an
+                unparseable / ``NaT`` entry.
+        """
+        return self._argextremum("min", times)
+
+    def rolling_exp(self, alpha: float, how: str = "mean") -> DatasetCollection:
+        """Per-pixel exponentially-weighted moving reduction along time, a same-length collection.
+
+        Smooths each pixel's series with an EWM through
+        :func:`~pyramids.base._reductions.rolling_exp_axis` — the collection sibling of
+        :meth:`NetCDF.rolling_exp <pyramids.netcdf.NetCDF.rolling_exp>` and :meth:`rolling`'s
+        infinite-window counterpart. Every earlier step is weighted, decaying geometrically
+        (pandas' adjusted EWM), so unlike :meth:`rolling` it never fully forgets and loses no
+        edge steps. Keeps the time axis.
+
+        The whole stack is read into memory and smoothed with pandas — no ``[lazy]`` extra is
+        needed. A gap contributes nothing and the decay carries through it, but the gap step
+        itself stays ``NaN`` (an unobserved scene is not fabricated); ``std`` / ``var`` are
+        ``NaN`` at the first step.
+
+        Args:
+            alpha: The smoothing factor, ``0 < alpha <= 1``; larger forgets faster.
+            how: The reduction — ``"mean"`` (default), ``"sum"``, ``"std"`` or ``"var"``.
+
+        Returns:
+            DatasetCollection: A same-length collection of the smoothed values, carrying the base
+            geotransform / CRS and a ``NaN`` no-data value.
+
+        Raises:
+            ValueError: ``alpha`` is not in ``(0, 1]``.
+
+        Examples:
+            - Exponentially smooth a noisy stack:
+                ```python
+                >>> coll.rolling_exp(0.5)  # doctest: +SKIP
+                ```
+        """
+        if not 0 < alpha <= 1:
+            raise ValueError(f"rolling_exp: alpha must be in (0, 1], got {alpha}.")
+        allowed = ("mean", "sum", "std", "var")
+        if how not in allowed:
+            raise ValueError(f"rolling_exp: how must be one of {allowed}, got {how!r}.")
+        smoothed = rolling_exp_axis(
+            self._stacked_cube(), alpha, how, axis=0, nodata=self._cube_nodata()
+        )
+        return self._wrap_same_length(smoothed)
+
+    def _check_times_length(self, times: Sequence) -> list[Any]:
+        """``times`` as a list, after checking it has one entry per timestep.
+
+        The length guard every per-pixel analytic shares. :meth:`anomaly` stops here because it
+        reads the calendar off ``times`` directly; the fitting methods go on through
+        :meth:`_time_offsets`.
+        """
+        time_list = list(times)
+        if len(time_list) != self._time_length:
+            raise ValueError(
+                f"times has {len(time_list)} entries but the collection has "
+                f"{self._time_length} timesteps."
+            )
+        return time_list
+
+    def _time_offsets(self, times: Sequence) -> np.typing.NDArray:
+        """Day offsets from the first timestamp, after the length + NaT guards.
+
+        The coordinate the fitting / trend kernels want: :meth:`_check_times_length`, then a
+        parse that rejects a ``NaT`` entry (:data:`_UNPARSEABLE_TIMES_MSG`), then the elapsed
+        days from ``times[0]`` as float64. Validated before the expensive per-pixel pass.
+        """
+        index = _coerce_time_index(self._check_times_length(times))
+        if index.isna().any():
+            raise ValueError(_UNPARSEABLE_TIMES_MSG)
+        return np.asarray((index - index[0]) / np.timedelta64(1, "D"), dtype="float64")
+
+    def _wrap_reduced(self, bands: np.typing.NDArray) -> Dataset:
+        """A stat-major kernel result as one grid-attached :class:`~pyramids.dataset.Dataset`.
+
+        The shared tail of the axis-collapsing analytics (:meth:`mann_kendall`,
+        :meth:`harmonic`, :meth:`polyfit`): a single-band stack's ``(stat, rows, cols)`` is
+        already band order, while a multi-band stack's ``(stat, band, rows, cols)`` is reordered
+        **band-major** — all stats of band 0, then band 1, … — by moving the band axis outermost
+        before flattening it with the stat axis. The kernels write gaps as ``NaN``, so the result
+        declares ``NaN`` no-data, not the base's numeric sentinel (which never appears in a
+        statistic / coefficient / amplitude band).
+        """
+        arr = (
+            bands
+            if bands.ndim == 3
+            else np.moveaxis(bands, 0, 1).reshape(-1, *bands.shape[2:])
+        )
+        return Dataset.from_array(
+            arr, no_data_value=np.nan, geo_ref=self._base_geo_ref()
+        )
+
+    def _wrap_series(
+        self, cube: np.typing.NDArray, *, time: Sequence | None
+    ) -> DatasetCollection:
+        """A time-major kernel result as a :class:`DatasetCollection` of ``cube``'s own length.
+
+        Each step of a ``(steps, [band,] rows, cols)`` cube becomes one scene, carrying the base
+        geotransform / CRS and a ``NaN`` no-data value; the returned collection's length is read
+        from the cube, so a length-changing op (:meth:`diff`) passes a shorter cube and the
+        matching ``time``.
+        """
+        geo_ref = self._base_geo_ref()
+        length = int(cube.shape[0])
+        scenes = [
+            Dataset.from_array(
+                np.asarray(cube[step]), no_data_value=np.nan, geo_ref=geo_ref
+            )
+            for step in range(length)
+        ]
+        return DatasetCollection(scenes[0], length, datasets=scenes, time=time)
+
+    def _wrap_same_length(self, cube: np.typing.NDArray) -> DatasetCollection:
+        """A time-major kernel result as a same-length :class:`DatasetCollection`.
+
+        The shared tail of the axis-preserving analytics (:meth:`anomaly`, :meth:`rank`,
+        :meth:`cumsum`): each step of a ``(time, [band,] rows, cols)`` cube becomes one scene and
+        the collection keeps :attr:`time`.
+        """
+        return self._wrap_series(cube, time=self.time)
+
+    def _base_geo_ref(self) -> GeoReference:
+        """The base template's geotransform + CRS as a :class:`GeoReference`.
+
+        Shared by the per-pixel analytics (:meth:`mann_kendall`, :meth:`harmonic`,
+        :meth:`anomaly`) when wrapping their float results, which declare ``NaN`` no-data.
+        """
+        return GeoReference(
+            geo=self._base.geotransform,
+            epsg=crs_spec(self._base.epsg, self._base.crs),
+        )
+
+    def _stacked_cube(self) -> np.typing.NDArray:
+        """The whole stack read eagerly into one ``(time, [band,] rows, cols)`` numpy cube.
+
+        Reads each timestep's array through its :class:`~pyramids.dataset.Dataset` (plain GDAL
+        I/O, no dask), so the per-pixel temporal analytics (:meth:`mann_kendall`,
+        :meth:`harmonic`, :meth:`anomaly`) run without the ``[lazy]`` backend that
+        :attr:`data` requires. The band axis is present only for a multi-band stack.
+        """
+        return np.stack(
+            [np.asarray(ds.io.read_array()) for ds in self.datasets], axis=0
+        )
+
+    def _cube_nodata(self) -> Any:
+        """The collection's declared no-data value for :meth:`_stacked_cube`, ``None`` if NaN.
+
+        The analytics already treat ``NaN`` as a gap through ``numpy``'s finiteness checks, so a
+        ``NaN`` sentinel needs no separate masking and is reported as ``None``; a numeric
+        sentinel (e.g. ``-9999``) is returned so the kernels exclude it.
+        """
+        ndv = self._base.no_data_value[0]
+        if ndv is None or (isinstance(ndv, float) and np.isnan(ndv)):
+            return None
+        return ndv
 
     def _reduce(self, op_name: str, *, skipna: bool) -> np.typing.NDArray:
         """Shared reduction dispatcher over the time axis."""
@@ -2242,7 +3420,7 @@ class DatasetCollection:
                 time axis values (e.g. ``pd.date_range(...)``). ``None``
                 (default) falls back to the collection's own :attr:`time`
                 axis when it has one (a dated stack read by
-                :meth:`read_multiple_files`), otherwise emits a 0..T-1
+                :meth:`from_files`), otherwise emits a 0..T-1
                 integer index with a ``note`` attr explaining it is
                 positional, not calendar.
             var_per_band: When ``True`` (default), each band becomes its
@@ -2680,8 +3858,9 @@ class DatasetCollection:
         glob: str = _DEFAULT_GLOB,
         date_format: str | None = None,
         date_regex: str = r"\d{4}.\d{2}.\d{2}",
-        start: datetime | None = None,
-        end: datetime | None = None,
+        order_regex: str | None = None,
+        start: datetime | int | None = None,
+        end: datetime | int | None = None,
         meta: RasterMeta | None = None,
         gdal_env: dict[str, str] | None = None,
         open_options: dict[str, str] | list[str] | tuple[str, ...] | None = None,
@@ -2724,8 +3903,15 @@ class DatasetCollection:
             date_regex: Where the date sits in each file name. Default
                 ``r"\d{4}.\d{2}.\d{2}"`` matches ``1979.01.02`` / ``1979-01-02`` /
                 ``1979_01_02`` (``.`` is any separator). Only used with ``date_format``.
-            start: Inclusive lower bound on the parsed date to keep a subset. Needs
-                ``date_format``.
+            order_regex: Numeric-order mode (mutually exclusive with ``date_format``).
+                When given, an **integer** is parsed from each file *name* with this
+                regex, the timesteps are sorted ascending by it, and those integers
+                become the collection's axis — the faithful equivalent of the deprecated
+                ``read_multiple_files(date=False, with_order=True)``. ``None`` (default)
+                leaves numeric ordering off.
+            start: Inclusive lower bound to keep a subset — a :class:`~datetime.datetime`
+                with ``date_format``, or an ``int`` with ``order_regex``. Needs one of
+                those two; a bare ``start`` / ``end`` with neither raises.
             end: Inclusive upper bound; see ``start``.
             meta: Optional pre-computed :class:`RasterMeta`; derived from the first
                 file when omitted.
@@ -2748,8 +3934,9 @@ class DatasetCollection:
         Raises:
             FileNotFoundError: ``files`` is a folder that does not exist or matched no
                 file, or ``start`` / ``end`` exclude every file.
-            ValueError: ``files`` is an empty list; ``start`` / ``end`` given without
-                ``date_format``; or ``date_regex`` matches no date in a file name.
+            ValueError: ``files`` is an empty list; ``date_format`` and ``order_regex``
+                are both given; ``start`` / ``end`` given with neither; or the
+                ``date_regex`` / ``order_regex`` matches no key in a file name.
             AlignmentError: ``validate=True`` and a file's header does not match.
 
         Examples:
@@ -2789,28 +3976,27 @@ class DatasetCollection:
             {"GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR"} if scan_safe else {}
         )
         effective_env.update(gdal_env or {})
-        time_axis: list[datetime] | None = None
+        if date_format is not None and order_regex is not None:
+            raise ValueError(
+                "from_files received both date_format and order_regex; they are "
+                "mutually exclusive — date_format sorts by a parsed date, order_regex "
+                "sorts by a parsed integer."
+            )
+        time_axis: list[datetime] | list[int] | None = None
         if date_format is not None:
-            dates = [
+            keys: list[Any] = [
                 cls._parse_date(Path(f).name, date_regex, date_format) for f in resolved
             ]
-            order = sorted(range(len(resolved)), key=dates.__getitem__)
-            resolved = [resolved[i] for i in order]
-            dates = [dates[i] for i in order]
-            if start is not None or end is not None:
-                kept = [
-                    (f, d)
-                    for f, d in zip(resolved, dates)
-                    if (start is None or d >= start) and (end is None or d <= end)
-                ]
-                if not kept:
-                    raise FileNotFoundError(_EMPTY_RANGE_MSG)
-                resolved = [f for f, _ in kept]
-                dates = [d for _, d in kept]
-            time_axis = dates
+            resolved, time_axis = cls._sort_and_range_filter(resolved, keys, start, end)
+        elif order_regex is not None:
+            # Numeric-order mode: order by an integer parsed from each file name — the
+            # faithful equivalent of the deprecated read_multiple_files(date=False).
+            keys = [cls._parse_number(Path(f).name, order_regex) for f in resolved]
+            resolved, time_axis = cls._sort_and_range_filter(resolved, keys, start, end)
         elif start is not None or end is not None:
             raise ValueError(
-                "start/end filtering needs date_format to parse the file-name dates"
+                "start/end filtering needs date_format or order_regex to parse the "
+                "file-name key"
             )
         return cls._build(
             resolved,
@@ -2929,11 +4115,52 @@ class DatasetCollection:
 
     @staticmethod
     def _parse_number(name: str, regex: str) -> int:
-        """Return the integer in ``name`` — the ``regex`` match (legacy numeric order)."""
+        """Return the integer in ``name`` — the ``regex`` match (from_files ``order_regex``)."""
         match = re.search(regex, name)
         if match is None:
             raise ValueError(f"regex {regex!r} matched no number in {name!r}")
         return int(match.group())
+
+    @staticmethod
+    def _sort_and_range_filter(
+        files: list[str],
+        keys: list[Any],
+        start: Any,
+        end: Any,
+    ) -> tuple[list[str], list[Any]]:
+        """Sort ``files`` by ``keys`` ascending, then keep the inclusive ``[start, end]`` range.
+
+        Shared by :meth:`from_files`' date (``date_format``) and numeric (``order_regex``)
+        ordering: ``keys`` are the per-file sort keys (``datetime`` for dates, ``int`` for the
+        order mode) and ``start`` / ``end`` are inclusive bounds of the same type — either may
+        be ``None`` for an open bound.
+
+        Args:
+            files: The resolved file paths, parallel to ``keys``.
+            keys: One sort key per file.
+            start: Inclusive lower bound, or ``None``.
+            end: Inclusive upper bound, or ``None``.
+
+        Returns:
+            tuple: ``(files, keys)`` sorted ascending by key and filtered to the range.
+
+        Raises:
+            FileNotFoundError: a ``start`` / ``end`` range that excludes every file.
+        """
+        order = sorted(range(len(files)), key=keys.__getitem__)
+        files = [files[i] for i in order]
+        keys = [keys[i] for i in order]
+        if start is not None or end is not None:
+            kept = [
+                (f, k)
+                for f, k in zip(files, keys)
+                if (start is None or k >= start) and (end is None or k <= end)
+            ]
+            if not kept:
+                raise FileNotFoundError(_EMPTY_RANGE_MSG)
+            files = [f for f, _ in kept]
+            keys = [k for _, k in kept]
+        return files, keys
 
     @staticmethod
     def _validate_headers(
@@ -3096,7 +4323,7 @@ class DatasetCollection:
         fmt: str = "%Y-%m-%d",
         glob: str = _DEFAULT_GLOB,
     ) -> DatasetCollection:
-        r"""Deprecated — use :meth:`from_files`.
+        r"""Deprecated (to be removed in 0.90.0) — use :meth:`from_files`.
 
         A thin, behaviour-preserving shim. The old date knobs map onto
         :meth:`from_files`' ``date_format`` / ``date_regex`` / ``start`` / ``end``;
@@ -3127,8 +4354,8 @@ class DatasetCollection:
                 ``start`` / ``end`` range that excludes every file.
         """
         warnings.warn(
-            "DatasetCollection.read_multiple_files is deprecated; use "
-            "from_files(path, glob=..., date_format=...) instead.",
+            "DatasetCollection.read_multiple_files is deprecated and will be removed in "
+            "0.90.0; use from_files(path, glob=..., date_format=...) instead.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -3252,27 +4479,6 @@ class DatasetCollection:
         self._datasets = new_datasets
         self._time_length = val.shape[0]
         self._files = None
-
-    def open_multi_dataset(self, band: int = 0) -> None:
-        """Deprecated no-op (legacy API).
-
-        The eager ``_values`` cube this method used to populate is
-        gone. Per-timestep ``Dataset`` handles open lazily via
-        :attr:`datasets` on first access; the legacy ``values`` /
-        ``__getitem__`` / ``head`` / ``first`` views materialise on
-        demand from those handles. There is nothing for this method
-        to do.
-
-        Kept as a callable shim so legacy code that does
-        ``dc.open_multi_dataset()`` before reading ``.values`` still
-        runs without modification. New code should not call it.
-
-        Args:
-            band: Ignored. The full per-timestep band selection
-                happens inside :meth:`Dataset.read_array(band=...)`.
-        """
-        del band  # unused
-        return None
 
     def __getitem__(self, key: int | slice) -> np.typing.NDArray:
         """Return one or more timestep arrays, indexed along the time axis.
@@ -3730,7 +4936,7 @@ class DatasetCollection:
             animation_axis_values (sequence, optional):
                 Per-frame labels for the animation, one per timestep. Defaults to the
                 collection's ``time`` axis when set (e.g. dates parsed by
-                ``read_multiple_files``), else ``range(time_length)`` (index labels).
+                ``from_files``), else ``range(time_length)`` (index labels).
                 Pass a sequence to override (e.g. ``range(2000, 2024)``); it must carry
                 exactly one label per timestep or a :class:`ValueError` is raised.
                 Default ``None``.
@@ -3783,7 +4989,7 @@ class DatasetCollection:
 
                 ```python
                 >>> from pyramids.dataset import DatasetCollection
-                >>> cube = DatasetCollection.read_multiple_files(  # doctest: +SKIP
+                >>> cube = DatasetCollection.from_files(  # doctest: +SKIP
                 ...     "tests/data/geotiff/rhine"
                 ... )
                 >>> glyph = cube.plot(band=0)  # doctest: +SKIP
@@ -3798,7 +5004,7 @@ class DatasetCollection:
 
                 ```python
                 >>> from pyramids.dataset import DatasetCollection
-                >>> cube = DatasetCollection.read_multiple_files(  # doctest: +SKIP
+                >>> cube = DatasetCollection.from_files(  # doctest: +SKIP
                 ...     "tests/data/geotiff/sentinel"
                 ... )
                 >>> glyph = cube.plot(  # doctest: +SKIP
@@ -3852,7 +5058,7 @@ class DatasetCollection:
         )
         # Frame labels for the animation. Default to the collection's time axis
         # when it has one (e.g. dates parsed from the file names by
-        # read_multiple_files), else a plain index axis. An explicit
+        # from_files), else a plain index axis. An explicit
         # ``animation_axis_values`` in ``**kwargs`` overrides both — popped once
         # here so it can't collide with the value the render_array call sites
         # below pass positionally. (issue #693)
@@ -3963,7 +5169,12 @@ class DatasetCollection:
         path: str | Path | list[str | Path],
         driver: str = "geotiff",
         band: int = 0,
-    ):
+        *,
+        pattern: str | None = None,
+        name: str = "slice",
+        overwrite: bool = True,
+        **driver_options: Any,
+    ) -> list[Path]:
         """Write every timestep of the collection to disk, one file per step.
 
         Each timestep is streamed straight to its output file via
@@ -3986,32 +5197,62 @@ class DatasetCollection:
                 explicit list of one path per timestep.
             driver (str):
                 Output driver, given either as a catalog key (`"geotiff"`
-                (default), `"ascii"`) or as the GDAL short name for the same
-                entry (`"GTiff"`, `"AAIGrid"`) — the two spellings are
-                accepted interchangeably, as :meth:`Dataset.to_file` already
-                does. It must be a driver the catalog associates with a file
-                extension, since that extension is what names the per-timestep
-                files; a key with none (e.g. `"cog"`) is refused rather than
-                producing files literally called `0.None`.
-
-                Its only effect is that extension, so it applies when `path`
-                is a directory. With an explicit list of paths each file's own
-                extension decides its format (a list of `.asc` paths writes
-                ASCII even at the default `driver="geotiff"`), and a driver the
-                catalog lists no extension for is accepted there, where it has
-                nothing to name.
+                (default), `"ascii"`, `"cog"`) or as the GDAL short name for the
+                same entry (`"GTiff"`, `"AAIGrid"`, `"COG"`) — the two spellings
+                are accepted interchangeably, as :meth:`Dataset.to_file` already
+                does. Both `"cog"` and `"COG"` route each slice through the COG
+                writer (:meth:`pyramids.dataset.engines.COG.to_cog`), naming the
+                files `.tif` (a COG is a GeoTIFF) — making `"cog"` a first-class
+                driver here like `driver="COG"` on the scalar `ds.io.to_file`
+                (the collection resolves the catalog key first, so it accepts
+                the lower-case spelling too). For the
+                directory form, every other driver must have a catalog file
+                extension (it names the per-timestep files); an extension-less
+                non-COG driver is refused rather than producing files called
+                `0.None`. With an explicit list of paths each file's own
+                extension decides its format, and an extension-less driver is
+                accepted there, where it has nothing to name.
             band (int):
                 Band index to write; used only by single-band drivers such as
                 ``"ascii"`` and ignored by GeoTIFF (which writes every band).
+                Must be 0 with `driver="cog"` (a COG writes all bands).
                 Default is 0.
+            pattern (str, optional, keyword-only):
+                Filename template for the **directory** form, with `{name}` and
+                `{i}` (zero-paddable, e.g. `{i:04d}`) placeholders — e.g.
+                `"{name}_{i:04d}.tif"`. `None` (default) keeps the legacy
+                `"{i}.{ext}"` naming. The `{t}` placeholder is reserved and
+                raises :class:`ValueError`. The name carries the output
+                extension, and for a **non-COG** driver that extension decides
+                the written format (the `driver` then only selects the default
+                extension used when `pattern is None`); a non-COG pattern must
+                therefore carry a usable extension. For `driver="cog"` the
+                extension must be `.tif`/`.tiff`. Ignored (with `name`) when
+                `path` is an explicit list of paths.
+            name (str, optional, keyword-only):
+                Replacement for `{name}` in `pattern`. Default `"slice"`. Has no
+                effect when `pattern is None` (the legacy `"{i}.{ext}"` naming
+                carries no `{name}`) or when `path` is an explicit list.
+            overwrite (bool, optional, keyword-only):
+                When `False`, refuse to replace an existing target
+                (:class:`FileExistsError`). Default `True` (always replace).
+            **driver_options:
+                Extra options forwarded to the COG writer; valid only with
+                `driver="cog"` (passing them with any other driver raises
+                :class:`TypeError`).
+
+        Returns:
+            list[Path]: The written file paths, in timestep order.
 
         Raises:
             ValueError: ``path`` is a list whose length differs from
-                :attr:`time_length`.
+                :attr:`time_length`; `driver="cog"` with a non-zero `band`;
+                or a `{t}` placeholder in `pattern`.
+            TypeError: `**driver_options` were passed with a non-COG driver.
             DriverNotExistError: `driver` is neither a catalog key nor a GDAL
                 short name in the catalog; or `path` is a directory and
-                `driver` is a known driver the catalog lists no extension for,
-                leaving nothing to build file names from.
+                `driver` is a known, non-COG driver the catalog lists no
+                extension for, leaving nothing to build file names from.
 
         Examples:
             - Save to a directory — one file per timestep:
@@ -4026,7 +5267,9 @@ class DatasetCollection:
               ... )
               >>> collection = DatasetCollection.from_dataset(src, 3)
               >>> out_dir = tempfile.mkdtemp()
-              >>> collection.to_file(out_dir)
+              >>> paths = collection.to_file(out_dir)
+              >>> len(paths)
+              3
               >>> sorted(os.listdir(out_dir))
               ['0.tif', '1.tif', '2.tif']
 
@@ -4044,7 +5287,7 @@ class DatasetCollection:
               >>> collection = DatasetCollection.from_dataset(src, 2)
               >>> out_dir = tempfile.mkdtemp()
               >>> paths = [os.path.join(out_dir, f"slice_{i}.tif") for i in range(2)]
-              >>> collection.to_file(paths)
+              >>> written = collection.to_file(paths)
               >>> arr = Dataset.read_file(paths[0]).read_array()
               >>> float(arr.max())
               7.0
@@ -4062,30 +5305,166 @@ class DatasetCollection:
               ... )
               >>> collection = DatasetCollection.from_dataset(src, 2)
               >>> out_dir = tempfile.mkdtemp()
-              >>> collection.to_file(out_dir, driver="GTiff")
+              >>> paths = collection.to_file(out_dir, driver="GTiff")
               >>> sorted(os.listdir(out_dir))
+              ['0.tif', '1.tif']
+
+              ```
+            - Write each timestep as a Cloud Optimized GeoTIFF with ``driver="cog"``:
+
+              ```python
+              >>> import tempfile
+              >>> import numpy as np
+              >>> from pyramids.dataset import Dataset, DatasetCollection, GeoReference
+              >>> src = Dataset.from_array(
+              ...     np.ones((3, 3), dtype="float32"),
+              ...     geo_ref=GeoReference(top_left_corner=(0, 3), cell_size=1.0, epsg=4326),
+              ... )
+              >>> collection = DatasetCollection.from_dataset(src, 2)
+              >>> paths = collection.to_file(tempfile.mkdtemp(), driver="cog")
+              >>> [p.name for p in paths]
               ['0.tif', '1.tif']
 
               ```
 
         See Also:
-            DatasetCollection.to_cog_stack: Write each timestep as a Cloud
-            Optimized GeoTIFF.
+            DatasetCollection.to_cog_stack: Deprecated; use ``to_file(..., driver="cog")``.
         """
-        # Accept a GDAL short name ("GTiff") as well as a catalog key
-        # ("geotiff"), which is what `Dataset.to_file` already does -- this
-        # sibling crashed with an unhandled AttributeError on the former,
-        # because `get_driver` returned None and was then dereferenced. A key
-        # with no extension (e.g. "cog") is refused rather than building
-        # filenames literally named "0.None".
+        # Accept a GDAL short name ("GTiff") as well as a catalog key ("geotiff"), as the
+        # scalar writer does; "cog"/"COG" resolve to the COG route via `_resolve_stack_targets`.
         driver = CATALOG.resolve_key(driver)
+        is_cog = driver == "cog"
+        if is_cog and band != 0:
+            # Mirror the scalar Dataset.to_file(driver="COG") wording for a consistent
+            # cross-surface contract.
+            raise ValueError(
+                "driver='cog' does not support the 'band' argument — a COG always writes all "
+                f"source bands; band must be 0, got band={band}."
+            )
+        if driver_options and not is_cog:
+            raise TypeError(
+                f"to_file() got unexpected keyword arguments {sorted(driver_options)}; "
+                "extra driver options apply only to driver='cog'."
+            )
+        targets = self._resolve_stack_targets(
+            path, driver, is_cog=is_cog, pattern=pattern, name=name
+        )
 
+        # Stream each timestep straight to disk via the shared per-timestep loop. For the COG
+        # driver route each slice through the COG writer (matching the scalar
+        # `Dataset.to_file(driver="COG")`); every other driver writes via `Dataset.to_file`,
+        # whose GDAL CreateCopy makes no extra full copy and infers the format from the
+        # per-path extension. reopen=False keeps iloc(i)'s borrowed handle unmutated. The
+        # written paths are the useful result for a stack, so return them (a strict superset
+        # of the old `None`).
+        if is_cog:
+
+            def _writer(slice_ds: Any, target: Path) -> Any:
+                return slice_ds.cog.to_cog(target, **driver_options)
+
+        else:
+
+            def _writer(slice_ds: Any, target: Path) -> Any:
+                return slice_ds.io.to_file(target, band=band, reopen=False)
+
+        return self._write_stack(targets, _writer, overwrite=overwrite)
+
+    def _resolve_stack_targets(
+        self,
+        path: str | Path | list[str | Path],
+        driver: str,
+        *,
+        is_cog: bool,
+        pattern: str | None,
+        name: str,
+    ) -> list[str]:
+        """Resolve the one-per-timestep output paths for :meth:`to_file`.
+
+        Builds the target list from either a directory (deriving `<i>.<ext>` names, or a
+        `pattern` template) or an explicit per-timestep list, creating the output directory,
+        and validates that COG targets carry a `.tif`/`.tiff` extension. Factored out of
+        `to_file` to keep that method's branching (and cognitive complexity) low.
+
+        Args:
+            path: A directory, or an explicit list of one path per timestep.
+            driver: The already-resolved catalog key.
+            is_cog: Whether the COG route was selected.
+            pattern: Directory-form filename template, or `None` for `<i>.<ext>` naming.
+            name: Replacement for `{name}` in `pattern`.
+
+        Returns:
+            list[str]: One output path per timestep, in order.
+
+        Raises:
+            ValueError: `path` is a list whose length differs from `time_length`; a `{t}`
+                placeholder in `pattern`; or a COG target not ending in `.tif`/`.tiff`.
+            DriverNotExistError: directory form with no `pattern` and a non-COG driver whose
+                catalog entry has no file extension.
+        """
         if isinstance(path, (str, Path)):
-            # Only this branch derives file names from the driver, so only this
-            # branch needs an extension. Checking it earlier refused a driver
-            # like "cog" even when the caller had supplied explicit paths --
-            # while advising them to "pass an explicit list of paths", which is
-            # exactly what they had done.
+            targets = self._directory_target_names(
+                Path(path), driver, is_cog=is_cog, pattern=pattern, name=name
+            )
+        else:
+            if len(path) != self.time_length:
+                raise ValueError(
+                    f"Length of the given paths: {len(path)} does not equal number of rasters in the data cube: {self.time_length}"
+                )
+            targets = [str(Path(p)) for p in path]
+            parent = Path(targets[0]).parent
+            if not parent.exists():
+                parent.mkdir(parents=True, exist_ok=True)
+
+        # A COG is a GeoTIFF and the COG writer ignores the target's extension, so refuse a
+        # non-.tif/.tiff target rather than silently writing COG bytes into a mislabeled file
+        # (e.g. a `.asc` path or a `{i}.dat` pattern), across both the directory and list forms.
+        if is_cog:
+            mislabeled = [
+                t for t in targets if Path(t).suffix.lower() not in (".tif", ".tiff")
+            ]
+            if mislabeled:
+                raise ValueError(
+                    "driver='cog' writes Cloud-Optimized GeoTIFFs, so every target must end "
+                    f"in .tif or .tiff; got {mislabeled}. Use a .tif path/pattern or a "
+                    "different driver."
+                )
+        return targets
+
+    def _directory_target_names(
+        self,
+        out_dir: Path,
+        driver: str,
+        *,
+        is_cog: bool,
+        pattern: str | None,
+        name: str,
+    ) -> list[str]:
+        """Build the directory-form per-timestep file names, creating the directory.
+
+        With a `pattern` the names come entirely from it (the output extension then decides
+        the written format for a non-COG driver). Without one, names are `<i>.<ext>`: a COG
+        is a GeoTIFF (`.tif`); every other driver needs its catalog extension, and an
+        extension-less non-COG driver is refused (it cannot name `0.None`).
+
+        Raises:
+            ValueError: a `{t}` placeholder in `pattern`.
+            DriverNotExistError: no `pattern` and a non-COG driver with no catalog extension.
+        """
+        if pattern is not None and "{t}" in pattern:
+            raise ValueError(
+                "{t} placeholder not yet supported; DatasetCollection has no time-axis "
+                "coord. Use {i} for integer index."
+            )
+        if not out_dir.exists():
+            out_dir.mkdir(parents=True, exist_ok=True)
+        if pattern is not None:
+            return [
+                str(out_dir / pattern.format(name=name, i=i))
+                for i in range(self.time_length)
+            ]
+        if is_cog:
+            ext: str | None = "tif"
+        else:
             ext = CATALOG.get_extension(driver)
             if ext is None:
                 raise DriverNotExistError(
@@ -4094,35 +5473,7 @@ class DatasetCollection:
                     "an explicit list of paths instead, or use a driver with a known "
                     "extension."
                 )
-            path = Path(path)
-            if not path.exists():
-                path.mkdir(parents=True, exist_ok=True)
-            path = [str(path / f"{i}.{ext}") for i in range(self.time_length)]
-        else:
-            if len(path) != self.time_length:
-                raise ValueError(
-                    f"Length of the given paths: {len(path)} does not equal number of rasters in the data cube: {self.time_length}"
-                )
-            path_list = [Path(p) for p in path]
-            parent = path_list[0].parent
-            if not parent.exists():
-                parent.mkdir(parents=True, exist_ok=True)
-
-        # Stream each timestep straight to disk via the shared per-timestep loop. The
-        # slice's Dataset.to_file writes via GDAL CreateCopy (no extra full copy — a
-        # file-backed slice reads block-by-block, an in-memory slice is copied once),
-        # reopen=False keeps iloc(i)'s borrowed handle unmutated, and no driver= is passed
-        # so each write infers the format from its path's extension (the directory branch
-        # already builds those with `driver`'s extension; an explicit path list keeps its
-        # per-path extension semantics). overwrite=True preserves to_file's always-replace
-        # behaviour; the returned paths are unused (to_file returns None).
-        self._write_stack(
-            path,
-            lambda slice_ds, target: slice_ds.io.to_file(
-                target, band=band, reopen=False
-            ),
-            overwrite=True,
-        )
+        return [str(out_dir / f"{i}.{ext}") for i in range(self.time_length)]
 
     def to_cog_stack(
         self,
@@ -4134,6 +5485,10 @@ class DatasetCollection:
         **cog_kwargs: Any,
     ) -> list[Path]:
         """Export each time slice of the collection as an individual COG.
+
+        .. deprecated::
+            Use :meth:`to_file` with ``driver="cog"`` instead; this method now forwards to it
+            and will be removed in a future release.
 
         Args:
             directory: Output directory; created if missing.
@@ -4155,8 +5510,6 @@ class DatasetCollection:
             List of written file paths, in temporal (index) order.
 
         Raises:
-            DatasetNotFoundError: :meth:`open_multi_dataset` has not been
-                called, so per-slice arrays are not loaded.
             ValueError: `{t}` placeholder used but no time coord is
                 available.
             FileExistsError: `overwrite=False` and a target path exists.
@@ -4190,26 +5543,33 @@ class DatasetCollection:
 
                 ```
         """
-        # Check the backing attribute directly rather than going through
-        # the `values` property: the property getter raises AttributeError
-        # on unpopulated collections, which hasattr catches silently, but
-        # a future refactor that changes the exception type would break
+        warnings.warn(
+            "DatasetCollection.to_cog_stack is deprecated and will be removed in a future "
+            "release; use to_file(directory, driver='cog', pattern=..., name=..., "
+            "overwrite=...) instead — to_file now accepts the COG driver like "
+            "ds.io.to_file(driver='COG'). Note: to_file requires every COG target to end "
+            "in .tif/.tiff (a COG is a GeoTIFF), so a non-.tif pattern that this method "
+            "previously accepted now raises ValueError.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        # Guard the reserved {t} placeholder before forwarding so the message is identical
+        # whether to_cog_stack or to_file raises it.
         if "{t}" in pattern:
             raise ValueError(
                 "{t} placeholder not yet supported; DatasetCollection has "
                 "no time-axis coord. Use {i} for integer index."
             )
-
-        out_dir = Path(directory)
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        targets = [
-            out_dir / pattern.format(name=name, i=i) for i in range(self.time_length)
-        ]
-        return self._write_stack(
-            targets,
-            lambda slice_ds, target: slice_ds.cog.to_cog(target, **cog_kwargs),
+        # Forward with to_cog_stack's own defaults (pattern="{name}_{i:04d}.tif",
+        # overwrite=False) passed explicitly, so its exact filenames and collision-safety are
+        # reproduced through the unified writer.
+        return self.to_file(
+            directory,
+            driver="cog",
+            pattern=pattern,
+            name=name,
             overwrite=overwrite,
+            **cog_kwargs,
         )
 
     def _write_stack(
@@ -4453,6 +5813,9 @@ class DatasetCollection:
             _named_op("crop", mask, touch=touch), inplace=inplace, compute=compute
         )
 
+    @stamps_history(
+        lambda self, a, k: f"align(method={k.get('method', DEFAULT_RESAMPLING)!r})"
+    )
     def align(
         self,
         alignment_src: Dataset,
@@ -4783,6 +6146,11 @@ class DatasetCollection:
                 bbox_crs=bbox_crs,
             )
 
+    @stamps_history(
+        lambda self, a, k: (
+            f"apply(ufunc={getattr(a[0], '__name__', repr(a[0])) if a else '?'})"
+        )
+    )
     def apply(
         self, ufunc: Callable, *, inplace: bool = False, compute: bool = True
     ) -> DatasetCollection | None | Delayed:
@@ -4855,7 +6223,7 @@ class DatasetCollection:
         .. deprecated::
             Superseded by :meth:`Dataset.zonal_stats`, which accepts a categorical raster as its zones. Call
             ``ds.zonal_stats(classes_map, raw_values=True)`` per dataset instead. This alias still returns the
-            merged ``dict[class, list]`` and will be removed in a future release.
+            merged ``dict[class, list]`` and will be removed in 0.90.0.
 
         Args:
             classes_map (Dataset):
@@ -4868,7 +6236,7 @@ class DatasetCollection:
                 Each class value mapped to the list of values across the collection that fall inside it.
         """
         warnings.warn(
-            "`overlay` is deprecated and will be removed in a future release; use "
+            "`overlay` is deprecated and will be removed in 0.90.0; use "
             "`Dataset.zonal_stats(classes_map, raw_values=True)` per dataset.",
             DeprecationWarning,
             stacklevel=2,
@@ -4886,3 +6254,38 @@ class DatasetCollection:
                     values.setdefault(class_i, []).extend(list(vals))
 
         return values
+
+
+# CF `history` provenance (#1706): stamp every data-transforming cube op that returns a
+# `DatasetCollection`, so a processing chain records itself and `to_netcdf` writes the log.
+# `align` / `apply` carry richer labels via inline `@stamps_history(...)` decorators on their
+# definitions; the rest record their method name. Pure structural / metadata ops
+# (`rename_*`, `set_global_attribute`, ...) and constructors (`from_*`) are intentionally
+# excluded — CF `history` is a data-processing log, and a relabel must round-trip verbatim.
+for _cf_history_op in (
+    "anomaly",
+    "bfill",
+    "crop",
+    "cumprod",
+    "cumsum",
+    "cumulative_integrate",
+    "diff",
+    "differentiate",
+    "dropna",
+    "ffill",
+    "interp",
+    "interp_like",
+    "interpolate_na",
+    "pad",
+    "rank",
+    "rolling",
+    "rolling_exp",
+    "shift",
+    "to_crs",
+):
+    setattr(
+        DatasetCollection,
+        _cf_history_op,
+        stamps_history()(getattr(DatasetCollection, _cf_history_op)),
+    )
+del _cf_history_op

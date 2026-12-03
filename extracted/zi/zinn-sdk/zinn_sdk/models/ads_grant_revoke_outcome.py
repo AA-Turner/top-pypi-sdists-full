@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsGrantRevokeOutcome")
 
 @_attrs_define
 class AdsGrantRevokeOutcome:
-    """za-97: what Disconnect did with the person's grant at the network (docs/1006 §Connect).
+    """za-97: what Disconnect did with the person's grant at the network.
 
     Attributes:
         network (str): The platform (`google`, `microsoft`, `meta`, `x`, `pinterest`).

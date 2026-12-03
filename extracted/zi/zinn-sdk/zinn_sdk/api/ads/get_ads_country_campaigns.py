@@ -78,20 +78,19 @@ def sync_detailed(
 ) -> Response[Error | GetAdsCountryCampaignsResponse200]:
     """A customer's country campaigns, and the converting countries without one (za-75).
 
-     Gated on `ads.view`. Read from the reading the connection's daily job keeps (docs/1006 COUNTRYCAMP),
-    never a network call in the request; READ ONLY — the build (za-105), the split (za-179) and the
-    budget raise (za-144) keep their own gates. `campaigns`: every enabled campaign whose only location
-    is one country, with its 7-day budget, share of impressions lost to budget, spend, conversions and
-    cost per conversion, who built it (`autopilot` — an applied new-country or country-split change,
-    `change_id` — or `you`), and what happened about its budget (`budget_flag`, za-142: `raised`,
-    `suggested`, `ceiling`, `recent`, `flagged`); `held_by_budget` from 50% lost to budget. `countries`:
-    every country that converted in the last 30 days inside campaigns that are not its own, against the
-    customer's trigger (`trigger`, set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed`
-    (a change waits for approval), `ready` (meets the trigger; the next audit proposes it), `watching`
-    (not yet), `monthly_limit`, `excluded` (the account excludes the country) or `off` (new-country
-    campaigns or the Campaigns mode are off). `state` is `held`, `ready`, `ok` or `none` (no reading
-    yet, or nothing to watch). Money in micros of the account currency. The house account answers
-    `state: none`.
+     Gated on `ads.view`. Read from the reading the connection's daily job keeps, never a network call in
+    the request; READ ONLY — the build (za-105), the split (za-179) and the budget raise (za-144) keep
+    their own gates. `campaigns`: every enabled campaign whose only location is one country, with its
+    7-day budget, share of impressions lost to budget, spend, conversions and cost per conversion, who
+    built it (`autopilot` — an applied new-country or country-split change, `change_id` — or `you`), and
+    what happened about its budget (`budget_flag`, za-142: `raised`, `suggested`, `ceiling`, `recent`,
+    `flagged`); `held_by_budget` from 50% lost to budget. `countries`: every country that converted in
+    the last 30 days inside campaigns that are not its own, against the customer's trigger (`trigger`,
+    set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed` (a change waits for approval),
+    `ready` (meets the trigger; the next audit proposes it), `watching` (not yet), `monthly_limit`,
+    `excluded` (the account excludes the country) or `off` (new-country campaigns or the Campaigns mode
+    are off). `state` is `held`, `ready`, `ok` or `none` (no reading yet, or nothing to watch). Money in
+    micros of the account currency. The house account answers `state: none`.
 
     Args:
         connection_id (UUID):
@@ -122,20 +121,19 @@ def sync(
 ) -> Error | GetAdsCountryCampaignsResponse200 | None:
     """A customer's country campaigns, and the converting countries without one (za-75).
 
-     Gated on `ads.view`. Read from the reading the connection's daily job keeps (docs/1006 COUNTRYCAMP),
-    never a network call in the request; READ ONLY — the build (za-105), the split (za-179) and the
-    budget raise (za-144) keep their own gates. `campaigns`: every enabled campaign whose only location
-    is one country, with its 7-day budget, share of impressions lost to budget, spend, conversions and
-    cost per conversion, who built it (`autopilot` — an applied new-country or country-split change,
-    `change_id` — or `you`), and what happened about its budget (`budget_flag`, za-142: `raised`,
-    `suggested`, `ceiling`, `recent`, `flagged`); `held_by_budget` from 50% lost to budget. `countries`:
-    every country that converted in the last 30 days inside campaigns that are not its own, against the
-    customer's trigger (`trigger`, set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed`
-    (a change waits for approval), `ready` (meets the trigger; the next audit proposes it), `watching`
-    (not yet), `monthly_limit`, `excluded` (the account excludes the country) or `off` (new-country
-    campaigns or the Campaigns mode are off). `state` is `held`, `ready`, `ok` or `none` (no reading
-    yet, or nothing to watch). Money in micros of the account currency. The house account answers
-    `state: none`.
+     Gated on `ads.view`. Read from the reading the connection's daily job keeps, never a network call in
+    the request; READ ONLY — the build (za-105), the split (za-179) and the budget raise (za-144) keep
+    their own gates. `campaigns`: every enabled campaign whose only location is one country, with its
+    7-day budget, share of impressions lost to budget, spend, conversions and cost per conversion, who
+    built it (`autopilot` — an applied new-country or country-split change, `change_id` — or `you`), and
+    what happened about its budget (`budget_flag`, za-142: `raised`, `suggested`, `ceiling`, `recent`,
+    `flagged`); `held_by_budget` from 50% lost to budget. `countries`: every country that converted in
+    the last 30 days inside campaigns that are not its own, against the customer's trigger (`trigger`,
+    set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed` (a change waits for approval),
+    `ready` (meets the trigger; the next audit proposes it), `watching` (not yet), `monthly_limit`,
+    `excluded` (the account excludes the country) or `off` (new-country campaigns or the Campaigns mode
+    are off). `state` is `held`, `ready`, `ok` or `none` (no reading yet, or nothing to watch). Money in
+    micros of the account currency. The house account answers `state: none`.
 
     Args:
         connection_id (UUID):
@@ -161,20 +159,19 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsCountryCampaignsResponse200]:
     """A customer's country campaigns, and the converting countries without one (za-75).
 
-     Gated on `ads.view`. Read from the reading the connection's daily job keeps (docs/1006 COUNTRYCAMP),
-    never a network call in the request; READ ONLY — the build (za-105), the split (za-179) and the
-    budget raise (za-144) keep their own gates. `campaigns`: every enabled campaign whose only location
-    is one country, with its 7-day budget, share of impressions lost to budget, spend, conversions and
-    cost per conversion, who built it (`autopilot` — an applied new-country or country-split change,
-    `change_id` — or `you`), and what happened about its budget (`budget_flag`, za-142: `raised`,
-    `suggested`, `ceiling`, `recent`, `flagged`); `held_by_budget` from 50% lost to budget. `countries`:
-    every country that converted in the last 30 days inside campaigns that are not its own, against the
-    customer's trigger (`trigger`, set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed`
-    (a change waits for approval), `ready` (meets the trigger; the next audit proposes it), `watching`
-    (not yet), `monthly_limit`, `excluded` (the account excludes the country) or `off` (new-country
-    campaigns or the Campaigns mode are off). `state` is `held`, `ready`, `ok` or `none` (no reading
-    yet, or nothing to watch). Money in micros of the account currency. The house account answers
-    `state: none`.
+     Gated on `ads.view`. Read from the reading the connection's daily job keeps, never a network call in
+    the request; READ ONLY — the build (za-105), the split (za-179) and the budget raise (za-144) keep
+    their own gates. `campaigns`: every enabled campaign whose only location is one country, with its
+    7-day budget, share of impressions lost to budget, spend, conversions and cost per conversion, who
+    built it (`autopilot` — an applied new-country or country-split change, `change_id` — or `you`), and
+    what happened about its budget (`budget_flag`, za-142: `raised`, `suggested`, `ceiling`, `recent`,
+    `flagged`); `held_by_budget` from 50% lost to budget. `countries`: every country that converted in
+    the last 30 days inside campaigns that are not its own, against the customer's trigger (`trigger`,
+    set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed` (a change waits for approval),
+    `ready` (meets the trigger; the next audit proposes it), `watching` (not yet), `monthly_limit`,
+    `excluded` (the account excludes the country) or `off` (new-country campaigns or the Campaigns mode
+    are off). `state` is `held`, `ready`, `ok` or `none` (no reading yet, or nothing to watch). Money in
+    micros of the account currency. The house account answers `state: none`.
 
     Args:
         connection_id (UUID):
@@ -203,20 +200,19 @@ async def asyncio(
 ) -> Error | GetAdsCountryCampaignsResponse200 | None:
     """A customer's country campaigns, and the converting countries without one (za-75).
 
-     Gated on `ads.view`. Read from the reading the connection's daily job keeps (docs/1006 COUNTRYCAMP),
-    never a network call in the request; READ ONLY — the build (za-105), the split (za-179) and the
-    budget raise (za-144) keep their own gates. `campaigns`: every enabled campaign whose only location
-    is one country, with its 7-day budget, share of impressions lost to budget, spend, conversions and
-    cost per conversion, who built it (`autopilot` — an applied new-country or country-split change,
-    `change_id` — or `you`), and what happened about its budget (`budget_flag`, za-142: `raised`,
-    `suggested`, `ceiling`, `recent`, `flagged`); `held_by_budget` from 50% lost to budget. `countries`:
-    every country that converted in the last 30 days inside campaigns that are not its own, against the
-    customer's trigger (`trigger`, set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed`
-    (a change waits for approval), `ready` (meets the trigger; the next audit proposes it), `watching`
-    (not yet), `monthly_limit`, `excluded` (the account excludes the country) or `off` (new-country
-    campaigns or the Campaigns mode are off). `state` is `held`, `ready`, `ok` or `none` (no reading
-    yet, or nothing to watch). Money in micros of the account currency. The house account answers
-    `state: none`.
+     Gated on `ads.view`. Read from the reading the connection's daily job keeps, never a network call in
+    the request; READ ONLY — the build (za-105), the split (za-179) and the budget raise (za-144) keep
+    their own gates. `campaigns`: every enabled campaign whose only location is one country, with its
+    7-day budget, share of impressions lost to budget, spend, conversions and cost per conversion, who
+    built it (`autopilot` — an applied new-country or country-split change, `change_id` — or `you`), and
+    what happened about its budget (`budget_flag`, za-142: `raised`, `suggested`, `ceiling`, `recent`,
+    `flagged`); `held_by_budget` from 50% lost to budget. `countries`: every country that converted in
+    the last 30 days inside campaigns that are not its own, against the customer's trigger (`trigger`,
+    set with `PATCH /v1/ads/connections/{id}`): `standing` is `proposed` (a change waits for approval),
+    `ready` (meets the trigger; the next audit proposes it), `watching` (not yet), `monthly_limit`,
+    `excluded` (the account excludes the country) or `off` (new-country campaigns or the Campaigns mode
+    are off). `state` is `held`, `ready`, `ok` or `none` (no reading yet, or nothing to watch). Money in
+    micros of the account currency. The house account answers `state: none`.
 
     Args:
         connection_id (UUID):

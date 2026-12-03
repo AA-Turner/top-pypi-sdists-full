@@ -1107,10 +1107,6 @@ class OptimizationTracker:
 
         All values are sanitized to ensure JSON serializability.
         """
-        duration_ms = 0
-        if self.start_time and self.end_time:
-            duration_ms = int((self.end_time - self.start_time).total_seconds() * 1000)
-
         data = {
             "optimization_run_id": str(self.optimization_run_id),
             "optimizer_type": self.optimizer_type,
@@ -1122,7 +1118,6 @@ class OptimizationTracker:
             "component_signature_hash": self.component_signature_hash,
             "start_time": stamp(self.start_time) if self.start_time else None,
             "end_time": stamp(self.end_time) if self.end_time else None,
-            "duration_ms": duration_ms,
             "status": self.status,
             "error_message": self.error_message,
             "total_iterations": len(self.iterations),
@@ -1141,6 +1136,9 @@ class OptimizationTracker:
             "project": self.project_tags[0] if self.project_tags else None,
             "project_tags": self.project_tags if self.project_tags else [],
         }
+
+        if self.end_time is not None:
+            data["duration_ms"] = int((self.end_time - self.start_time).total_seconds() * 1000)
 
         # A streamed record's rows are on serve already, and the record states how many,
         # and which attempt wrote them. Otherwise the rows travel here.

@@ -823,6 +823,18 @@ MpskReceiverR_getprop_locked (MpskReceiverRObject *self,
   return PyLong_FromLong ((long)dp_mpsk_receiver_get_locked (self->handle));
 }
 static PyObject *
+MpskReceiverR_getprop_sync_locked (MpskReceiverRObject *self,
+                                   void                *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyLong_FromLong (
+      (long)dp_mpsk_receiver_get_sync_locked (self->handle));
+}
+static PyObject *
 MpskReceiverR_getprop_lock_time (MpskReceiverRObject *self,
                                  void                *Py_UNUSED (closure))
 {
@@ -833,6 +845,17 @@ MpskReceiverR_getprop_lock_time (MpskReceiverRObject *self,
     }
   return PyLong_FromLongLong (
       (long long)dp_mpsk_receiver_get_lock_time (self->handle));
+}
+static PyObject *
+MpskReceiverR_getprop_settle_time (MpskReceiverRObject *self,
+                                   void                *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (dp_mpsk_receiver_get_settle_time (self->handle));
 }
 static PyObject *
 MpskReceiverR_getprop_timing_rate (MpskReceiverRObject *self,
@@ -972,6 +995,13 @@ static PyGetSetDef MpskReceiverR_getset[] = {
     "a wrong reading costs them that window and costs the demodulator "
     "nothing. `lock_time` dates its first declaration.\n",
     NULL },
+  { "sync_locked", (getter)MpskReceiverR_getprop_sync_locked, NULL,
+    "Binary timing (sync) lock flag from the hysteretic (verify-counted) "
+    "detector on `sync.lock`: the decision `sync_lock_thresh` and "
+    "`sync_lock_drop_thresh` describe, beside `locked`, the carrier's. An "
+    "INDICATOR only, like `locked`: it steers no loop and gates no output. 0 "
+    "after create and reset.\n",
+    NULL },
   { "lock_time", (getter)MpskReceiverR_getprop_lock_time, NULL,
     "Symbols from reset to the FIRST carrier-lock declaration, or -1 if the "
     "receiver has not locked yet -- the acquisition time as a number, rather "
@@ -984,6 +1014,10 @@ static PyGetSetDef MpskReceiverR_getset[] = {
     "re-acquire does not restamp it, because the question this answers is "
     "'how long did this receiver take to lock', not 'when did it last hold'. "
     "`reset()` clears it to -1.\n",
+    NULL },
+  { "settle_time", (getter)MpskReceiverR_getprop_settle_time, NULL,
+    "Symbols emitted before both loops have settled: where a steady-state "
+    "measurement of the output may start.\n",
     NULL },
   { "timing_rate", (getter)MpskReceiverR_getprop_timing_rate, NULL,
     "Smoothed tracked samples per symbol — departs from the nominal `sps` by "
@@ -999,10 +1033,10 @@ static PyGetSetDef MpskReceiverR_getset[] = {
     "Terminal outputs per symbol (the old `n`, now the cascade's).\n", NULL },
   { "clipped", (getter)MpskReceiverR_getprop_clipped, NULL,
     "Has the cascade's CIC stage clipped its input since the last reset? A "
-    "CIC bounds its input to |Re|, |Im| <= 2.0 and clips silently past that "
-    "-- the output stays finite and plausible, merely distorted, at a cost of "
-    "~25 dB of EVM that no lock metric reveals. Always 0 for a plan with no "
-    "CIC stage.\n",
+    "CIC bounds its input to its full scale (|Re|, |Im| under 4.0 as built) "
+    "and clips silently at and past that -- the output stays finite and "
+    "plausible, merely distorted, at a cost of ~25 dB of EVM that no lock "
+    "metric reveals. Always 0 for a plan with no CIC stage.\n",
     NULL },
   { NULL, NULL, NULL, NULL, NULL }
 };
@@ -1430,22 +1464,19 @@ static PyTypeObject MpskReceiverRObjType = {
     "    spanning it, and a smaller m_out samples that same integral more\n"
     "    coarsely. Measured on the complex face at its default sps=8 against "
     "the\n"
-    "    coherent bound EVM_dB = -(Es/N0)_dB: at 18 dB Es/N0, m_out=8 lands "
-    "0.41\n"
-    "    dB off the bound where m_out=4 loses 3.11 dB; at 14 dB it is 0.25 "
-    "dB\n"
-    "    against 1.71 dB -- the gap widens as noise stops hiding it. Because\n"
-    "    `sps` must clear `2 * m_out` here, this default is also what puts "
+    "    coherent bound EVM_dB = -(Es/N0)_dB: at 18 dB Es/N0, m_out=8 is on "
     "the\n"
-    "    `sps` default at 32. **Never pair 2 with pulse=\"iandd\"**: the "
-    "matched\n"
-    "    filter degenerates to a two-tap sum, the eye barely opens (measured\n"
-    "    lock statistic -0.34 at 2 against +0.95 at 4 on the same NRZ "
-    "stream)\n"
-    "    and acquisition itself fails about half the time. Replaces the old "
-    "`n`\n"
-    "    (NDA arm dumps per symbol): the cascade's own outputs now feed the\n"
-    "    carrier discriminator, so there is no separate arm to size.\n"
+    "    bound to 0.05 dB where m_out=4 is 0.8 dB off it. Because `sps` must\n"
+    "    clear `2 * m_out` here, this default is also what puts the `sps`\n"
+    "    default at 32. **Never pair 2 with pulse=\"iandd\"**: the matched "
+    "filter\n"
+    "    degenerates to a two-tap sum, the eye barely opens (measured lock\n"
+    "    statistic -0.34 at 2 against +0.95 at 4 on the same NRZ stream) and\n"
+    "    acquisition itself fails about half the time. Replaces the old `n` "
+    "(NDA\n"
+    "    arm dumps per symbol): the cascade's own outputs now feed the "
+    "carrier\n"
+    "    discriminator, so there is no separate arm to size.\n"
     "pulse : Literal[\"iandd\", \"rrc\"], default \"iandd\"\n"
     "    The matched-filter shape.\n"
     "    One of ``\"iandd\"``, ``\"rrc\"``.\n"

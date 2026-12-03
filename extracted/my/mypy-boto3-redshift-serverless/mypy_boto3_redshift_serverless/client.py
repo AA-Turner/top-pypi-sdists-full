@@ -53,6 +53,8 @@ from .type_defs import (
     CreateNamespaceResponseTypeDef,
     CreateReservationRequestTypeDef,
     CreateReservationResponseTypeDef,
+    CreateRoleAssociationRequestTypeDef,
+    CreateRoleAssociationResponseTypeDef,
     CreateScheduledActionRequestTypeDef,
     CreateScheduledActionResponseTypeDef,
     CreateSnapshotCopyConfigurationRequestTypeDef,
@@ -69,6 +71,8 @@ from .type_defs import (
     DeleteNamespaceRequestTypeDef,
     DeleteNamespaceResponseTypeDef,
     DeleteResourcePolicyRequestTypeDef,
+    DeleteRoleAssociationRequestTypeDef,
+    DeleteRoleAssociationResponseTypeDef,
     DeleteScheduledActionRequestTypeDef,
     DeleteScheduledActionResponseTypeDef,
     DeleteSnapshotCopyConfigurationRequestTypeDef,
@@ -85,6 +89,7 @@ from .type_defs import (
     GetCustomDomainAssociationResponseTypeDef,
     GetEndpointAccessRequestTypeDef,
     GetEndpointAccessResponseTypeDef,
+    GetExpressConfigurationResponseTypeDef,
     GetIdentityCenterAuthTokenRequestTypeDef,
     GetIdentityCenterAuthTokenResponseTypeDef,
     GetNamespaceRequestTypeDef,
@@ -123,6 +128,8 @@ from .type_defs import (
     ListReservationOfferingsResponseTypeDef,
     ListReservationsRequestTypeDef,
     ListReservationsResponseTypeDef,
+    ListRoleAssociationsRequestTypeDef,
+    ListRoleAssociationsResponseTypeDef,
     ListScheduledActionsRequestTypeDef,
     ListScheduledActionsResponseTypeDef,
     ListSnapshotCopyConfigurationsRequestTypeDef,
@@ -155,6 +162,8 @@ from .type_defs import (
     UpdateCustomDomainAssociationResponseTypeDef,
     UpdateEndpointAccessRequestTypeDef,
     UpdateEndpointAccessResponseTypeDef,
+    UpdateExpressConfigurationRequestTypeDef,
+    UpdateExpressConfigurationResponseTypeDef,
     UpdateLakehouseConfigurationRequestTypeDef,
     UpdateLakehouseConfigurationResponseTypeDef,
     UpdateNamespaceRequestTypeDef,
@@ -283,6 +292,17 @@ class RedshiftServerlessClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#create_reservation)
         """
 
+    def create_role_association(
+        self, **kwargs: Unpack[CreateRoleAssociationRequestTypeDef]
+    ) -> CreateRoleAssociationResponseTypeDef:
+        """
+        Associates an IAM principal with an Amazon Redshift system-defined role on
+        Amazon Redshift Serverless with express configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/create_role_association.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#create_role_association)
+        """
+
     def create_scheduled_action(
         self, **kwargs: Unpack[CreateScheduledActionRequestTypeDef]
     ) -> CreateScheduledActionResponseTypeDef:
@@ -374,6 +394,18 @@ class RedshiftServerlessClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#delete_resource_policy)
         """
 
+    def delete_role_association(
+        self, **kwargs: Unpack[DeleteRoleAssociationRequestTypeDef]
+    ) -> DeleteRoleAssociationResponseTypeDef:
+        """
+        Removes the association, if it exists, between an IAM principal and an Amazon
+        Redshift system-defined role on Amazon Redshift Serverless with express
+        configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/delete_role_association.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#delete_role_association)
+        """
+
     def delete_scheduled_action(
         self, **kwargs: Unpack[DeleteScheduledActionRequestTypeDef]
     ) -> DeleteScheduledActionResponseTypeDef:
@@ -453,6 +485,15 @@ class RedshiftServerlessClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/get_endpoint_access.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#get_endpoint_access)
+        """
+
+    def get_express_configuration(self) -> GetExpressConfigurationResponseTypeDef:
+        """
+        Returns the configuration of Amazon Redshift Serverless with express
+        configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/get_express_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#get_express_configuration)
         """
 
     def get_identity_center_auth_token(
@@ -646,6 +687,17 @@ class RedshiftServerlessClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#list_reservations)
         """
 
+    def list_role_associations(
+        self, **kwargs: Unpack[ListRoleAssociationsRequestTypeDef]
+    ) -> ListRoleAssociationsResponseTypeDef:
+        """
+        Returns the role associations on Amazon Redshift Serverless with express
+        configuration, grouped by role type.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/list_role_associations.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#list_role_associations)
+        """
+
     def list_scheduled_actions(
         self, **kwargs: Unpack[ListScheduledActionsRequestTypeDef]
     ) -> ListScheduledActionsResponseTypeDef:
@@ -810,6 +862,17 @@ class RedshiftServerlessClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/update_endpoint_access.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#update_endpoint_access)
+        """
+
+    def update_express_configuration(
+        self, **kwargs: Unpack[UpdateExpressConfigurationRequestTypeDef]
+    ) -> UpdateExpressConfigurationResponseTypeDef:
+        """
+        Updates the configuration of Amazon Redshift Serverless with express
+        configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift-serverless/client/update_express_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_redshift_serverless/client/#update_express_configuration)
         """
 
     def update_lakehouse_configuration(

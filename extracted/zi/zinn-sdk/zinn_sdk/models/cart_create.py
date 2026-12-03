@@ -21,8 +21,8 @@ class CartCreate:
         currency (None | str | Unset): The currency to open the basket in — what the customer will be **billed** in.
             Omit it and the engine uses the `X-Zinn-Currency` header the dashboard already sends, falling back to the base
             currency. A currency we do not offer, or one no payment gateway can charge, is a `422` rather than a silent
-            substitution (docs/44 §3): a basket that quietly changes currency is a customer agreeing to one number and being
-            charged another.
+            substitution: a basket that quietly changes currency is a customer agreeing to one number and being charged
+            another.
     """
 
     org_id: None | Unset | UUID = UNSET

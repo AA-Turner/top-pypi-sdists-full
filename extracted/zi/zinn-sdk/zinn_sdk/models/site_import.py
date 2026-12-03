@@ -20,8 +20,7 @@ T = TypeVar("T", bound="SiteImport")
 class SiteImport:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         source (SiteImportSource): Where the content comes from. ⛔ Deliberately not the same enum as a site's `source`:
             that one records what a site was built from, for ever, while this selects a fetch strategy and grows a value
             each time another migration source is supported.

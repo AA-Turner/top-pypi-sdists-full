@@ -86,11 +86,11 @@ def sync_detailed(
 ) -> Response[Error | ListConnectedServersResponse200]:
     """The org's connected servers (connect your own server) and the next one's price.
 
-     PANEL-L2 (docs/1270). A server the customer runs elsewhere and links with one install line. The
-    first connected server is free; each further one is billed monthly (`next.amount_minor`, integer
-    minor units). `offered_os` and `offered_modes` are what the wizard may offer (only what is built).
-    `panel_consent_version` is the consent text version `POST …/panel` accepts today, so the dashboard
-    never hardcodes it. Needs `sites.view`.
+     A server the customer runs elsewhere and links with one install line. The first connected server is
+    free; each further one is billed monthly (`next.amount_minor`, integer minor units). `offered_os`
+    and `offered_modes` are what the wizard may offer (only what is built). `panel_consent_version` is
+    the consent text version `POST …/panel` accepts today, so the dashboard never hardcodes it. Needs
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -121,11 +121,11 @@ def sync(
 ) -> Error | ListConnectedServersResponse200 | None:
     """The org's connected servers (connect your own server) and the next one's price.
 
-     PANEL-L2 (docs/1270). A server the customer runs elsewhere and links with one install line. The
-    first connected server is free; each further one is billed monthly (`next.amount_minor`, integer
-    minor units). `offered_os` and `offered_modes` are what the wizard may offer (only what is built).
-    `panel_consent_version` is the consent text version `POST …/panel` accepts today, so the dashboard
-    never hardcodes it. Needs `sites.view`.
+     A server the customer runs elsewhere and links with one install line. The first connected server is
+    free; each further one is billed monthly (`next.amount_minor`, integer minor units). `offered_os`
+    and `offered_modes` are what the wizard may offer (only what is built). `panel_consent_version` is
+    the consent text version `POST …/panel` accepts today, so the dashboard never hardcodes it. Needs
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -151,11 +151,11 @@ async def asyncio_detailed(
 ) -> Response[Error | ListConnectedServersResponse200]:
     """The org's connected servers (connect your own server) and the next one's price.
 
-     PANEL-L2 (docs/1270). A server the customer runs elsewhere and links with one install line. The
-    first connected server is free; each further one is billed monthly (`next.amount_minor`, integer
-    minor units). `offered_os` and `offered_modes` are what the wizard may offer (only what is built).
-    `panel_consent_version` is the consent text version `POST …/panel` accepts today, so the dashboard
-    never hardcodes it. Needs `sites.view`.
+     A server the customer runs elsewhere and links with one install line. The first connected server is
+    free; each further one is billed monthly (`next.amount_minor`, integer minor units). `offered_os`
+    and `offered_modes` are what the wizard may offer (only what is built). `panel_consent_version` is
+    the consent text version `POST …/panel` accepts today, so the dashboard never hardcodes it. Needs
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -184,11 +184,11 @@ async def asyncio(
 ) -> Error | ListConnectedServersResponse200 | None:
     """The org's connected servers (connect your own server) and the next one's price.
 
-     PANEL-L2 (docs/1270). A server the customer runs elsewhere and links with one install line. The
-    first connected server is free; each further one is billed monthly (`next.amount_minor`, integer
-    minor units). `offered_os` and `offered_modes` are what the wizard may offer (only what is built).
-    `panel_consent_version` is the consent text version `POST …/panel` accepts today, so the dashboard
-    never hardcodes it. Needs `sites.view`.
+     A server the customer runs elsewhere and links with one install line. The first connected server is
+    free; each further one is billed monthly (`next.amount_minor`, integer minor units). `offered_os`
+    and `offered_modes` are what the wizard may offer (only what is built). `panel_consent_version` is
+    the consent text version `POST …/panel` accepts today, so the dashboard never hardcodes it. Needs
+    `sites.view`.
 
     Args:
         org_id (UUID | Unset):

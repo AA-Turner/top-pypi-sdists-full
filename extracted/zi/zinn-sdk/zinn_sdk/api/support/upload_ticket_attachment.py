@@ -104,9 +104,9 @@ def sync_detailed(
     25 MB. Requires `tickets.reply`.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        message_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        message_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadTicketAttachmentBody):
 
@@ -148,9 +148,9 @@ def sync(
     25 MB. Requires `tickets.reply`.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        message_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        message_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadTicketAttachmentBody):
 
@@ -187,9 +187,9 @@ async def asyncio_detailed(
     25 MB. Requires `tickets.reply`.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        message_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        message_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadTicketAttachmentBody):
 
@@ -229,9 +229,9 @@ async def asyncio(
     25 MB. Requires `tickets.reply`.
 
     Args:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        message_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        message_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (UploadTicketAttachmentBody):
 

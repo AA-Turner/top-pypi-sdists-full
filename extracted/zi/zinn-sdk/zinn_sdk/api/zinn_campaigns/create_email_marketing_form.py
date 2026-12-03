@@ -100,8 +100,8 @@ def sync_detailed(
     their consent. `redirect_url` must be https.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingFormWrite): On create `list_id`, `title`, `consent_text` and
             `sender_name` are required.
 
@@ -138,8 +138,8 @@ def sync(
     their consent. `redirect_url` must be https.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingFormWrite): On create `list_id`, `title`, `consent_text` and
             `sender_name` are required.
 
@@ -171,8 +171,8 @@ async def asyncio_detailed(
     their consent. `redirect_url` must be https.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingFormWrite): On create `list_id`, `title`, `consent_text` and
             `sender_name` are required.
 
@@ -207,8 +207,8 @@ async def asyncio(
     their consent. `redirect_url` must be https.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingFormWrite): On create `list_id`, `title`, `consent_text` and
             `sender_name` are required.
 

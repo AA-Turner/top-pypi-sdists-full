@@ -781,6 +781,18 @@ BpskReceiver_getprop_locked (BpskReceiverObject *self,
   return PyLong_FromLong ((long)dp_mpsk_receiver_get_locked (self->handle));
 }
 static PyObject *
+BpskReceiver_getprop_sync_locked (BpskReceiverObject *self,
+                                  void               *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyLong_FromLong (
+      (long)dp_mpsk_receiver_get_sync_locked (self->handle));
+}
+static PyObject *
 BpskReceiver_getprop_lock_time (BpskReceiverObject *self,
                                 void               *Py_UNUSED (closure))
 {
@@ -791,6 +803,17 @@ BpskReceiver_getprop_lock_time (BpskReceiverObject *self,
     }
   return PyLong_FromLongLong (
       (long long)dp_mpsk_receiver_get_lock_time (self->handle));
+}
+static PyObject *
+BpskReceiver_getprop_settle_time (BpskReceiverObject *self,
+                                  void               *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (dp_mpsk_receiver_get_settle_time (self->handle));
 }
 static PyObject *
 BpskReceiver_getprop_timing_rate (BpskReceiverObject *self,
@@ -929,6 +952,13 @@ static PyGetSetDef BpskReceiver_getset[] = {
     "a wrong reading costs them that window and costs the demodulator "
     "nothing. `lock_time` dates its first declaration.\n",
     NULL },
+  { "sync_locked", (getter)BpskReceiver_getprop_sync_locked, NULL,
+    "Binary timing (sync) lock flag from the hysteretic (verify-counted) "
+    "detector on `sync.lock`: the decision `sync_lock_thresh` and "
+    "`sync_lock_drop_thresh` describe, beside `locked`, the carrier's. An "
+    "INDICATOR only, like `locked`: it steers no loop and gates no output. 0 "
+    "after create and reset.\n",
+    NULL },
   { "lock_time", (getter)BpskReceiver_getprop_lock_time, NULL,
     "Symbols from reset to the FIRST carrier-lock declaration, or -1 if the "
     "receiver has not locked yet -- the acquisition time as a number, rather "
@@ -941,6 +971,10 @@ static PyGetSetDef BpskReceiver_getset[] = {
     "re-acquire does not restamp it, because the question this answers is "
     "'how long did this receiver take to lock', not 'when did it last hold'. "
     "`reset()` clears it to -1.\n",
+    NULL },
+  { "settle_time", (getter)BpskReceiver_getprop_settle_time, NULL,
+    "Symbols emitted before both loops have settled: where a steady-state "
+    "measurement of the output may start.\n",
     NULL },
   { "timing_rate", (getter)BpskReceiver_getprop_timing_rate, NULL,
     "Smoothed tracked samples per symbol — departs from the nominal `sps` by "
@@ -956,10 +990,10 @@ static PyGetSetDef BpskReceiver_getset[] = {
     "Terminal outputs per symbol (the old `n`, now the cascade's).\n", NULL },
   { "clipped", (getter)BpskReceiver_getprop_clipped, NULL,
     "Has the cascade's CIC stage clipped its input since the last reset? A "
-    "CIC bounds its input to |Re|, |Im| <= 2.0 and clips silently past that "
-    "-- the output stays finite and plausible, merely distorted, at a cost of "
-    "~25 dB of EVM that no lock metric reveals. Always 0 for a plan with no "
-    "CIC stage.\n",
+    "CIC bounds its input to its full scale (|Re|, |Im| under 4.0 as built) "
+    "and clips silently at and past that -- the output stays finite and "
+    "plausible, merely distorted, at a cost of ~25 dB of EVM that no lock "
+    "metric reveals. Always 0 for a plan with no CIC stage.\n",
     NULL },
   { NULL, NULL, NULL, NULL, NULL }
 };

@@ -61,7 +61,7 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutReadiness]:
     """Whether money may leave the platform to this seller, and why not.
 
-     docs/82 §7a: *"the vendor is told exactly why and what to do."*
+     *"the vendor is told exactly why and what to do."*
 
     ⭐ The same computation the payout runner performs, rendered for the seller. One producer, two
     audiences — a screen that re-derived the reasons would drift from the gate, and the drift would show
@@ -93,7 +93,7 @@ def sync(
 ) -> Error | MarketplacePayoutReadiness | None:
     """Whether money may leave the platform to this seller, and why not.
 
-     docs/82 §7a: *"the vendor is told exactly why and what to do."*
+     *"the vendor is told exactly why and what to do."*
 
     ⭐ The same computation the payout runner performs, rendered for the seller. One producer, two
     audiences — a screen that re-derived the reasons would drift from the gate, and the drift would show
@@ -121,7 +121,7 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutReadiness]:
     """Whether money may leave the platform to this seller, and why not.
 
-     docs/82 §7a: *"the vendor is told exactly why and what to do."*
+     *"the vendor is told exactly why and what to do."*
 
     ⭐ The same computation the payout runner performs, rendered for the seller. One producer, two
     audiences — a screen that re-derived the reasons would drift from the gate, and the drift would show
@@ -151,7 +151,7 @@ async def asyncio(
 ) -> Error | MarketplacePayoutReadiness | None:
     """Whether money may leave the platform to this seller, and why not.
 
-     docs/82 §7a: *"the vendor is told exactly why and what to do."*
+     *"the vendor is told exactly why and what to do."*
 
     ⭐ The same computation the payout runner performs, rendered for the seller. One producer, two
     audiences — a screen that re-derived the reasons would drift from the gate, and the drift would show

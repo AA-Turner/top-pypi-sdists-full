@@ -48,8 +48,7 @@ class CdnEdge:
             credential — because there is no credential. Collapsing the two would put a purge button on a screen that can
             never purge.
 
-            ⭐ It is the *"any CDN, no driver"* escape hatch `docs/19` §5.5 spec'd: a customer on a ninth vendor is never
-            turned away.
+            ⭐ It is the *"any CDN, no driver"* escape hatch spec'd: a customer on a ninth vendor is never turned away.
 
             `premium` is the **platform-managed** tier: it is what a Footprint-Free site is provisioned onto and it is
             included in that line's price. `enterprise` — "Enterprise edge" — is the **metered** upsell, charged per
@@ -76,11 +75,10 @@ class CdnEdge:
         premium_held (bool | Unset): DAY-0029: whether this site holds a live Premium CDN (`cdn_premium`) purchase. The
             picker offers the Premium tier only when it is true, because `PUT /v1/sites/{id}/cdn` refuses `tier=premium`
             with `PURCHASE_REQUIRED` otherwise. Absent is read as false.
-        fronted (bool | None | Unset): s1014 L04 (D42744). For a CNAME pull CDN, whether the domain's PUBLIC apex
-            resolves to the edge (`true`), resolves elsewhere — straight at the server, so visitors are not going through
-            the CDN (`false`) — or could not be judged (`null`: a lookup failed, no edge hostname, or a zone-owning CDN,
-            judged elsewhere). `serving` is what was asked for; this is what visitors reach. Cached up to five minutes.
-            Example: True.
+        fronted (bool | None | Unset): For a CNAME pull CDN, whether the domain's PUBLIC apex resolves to the edge
+            (`true`), resolves elsewhere — straight at the server, so visitors are not going through the CDN (`false`) — or
+            could not be judged (`null`: a lookup failed, no edge hostname, or a zone-owning CDN, judged elsewhere).
+            `serving` is what was asked for; this is what visitors reach. Cached up to five minutes. Example: True.
         fronted_reason (str | Unset): `points_to_origin` · `unresolved` · empty.
     """
 

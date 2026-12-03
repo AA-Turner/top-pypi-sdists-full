@@ -78,7 +78,7 @@ def sync_detailed(
      Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
     the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
     (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified (docs/83 §1f).
+    its consent screen is verified.
 
     Args:
         listing_id (UUID):
@@ -112,7 +112,7 @@ def sync(
      Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
     the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
     (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified (docs/83 §1f).
+    its consent screen is verified.
 
     Args:
         listing_id (UUID):
@@ -141,7 +141,7 @@ async def asyncio_detailed(
      Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
     the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
     (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified (docs/83 §1f).
+    its consent screen is verified.
 
     Args:
         listing_id (UUID):
@@ -173,7 +173,7 @@ async def asyncio(
      Returns Google's consent URL (scope `analytics.readonly`, offline access) with a signed state naming
     the listing, your organisation and you; it expires in ten minutes. The listing must be for a site
     (it has a domain to match). ⚠️ Google allows 100 users of an unverified app's sensitive scope until
-    its consent screen is verified (docs/83 §1f).
+    its consent screen is verified.
 
     Args:
         listing_id (UUID):

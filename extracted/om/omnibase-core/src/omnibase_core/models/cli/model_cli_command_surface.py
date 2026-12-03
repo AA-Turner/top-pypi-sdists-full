@@ -15,11 +15,11 @@ another distribution registered after this table was written) is treated as
 INTERNAL: hidden from the default view, listed and resolvable with the operator
 switch on. Fail closed, so a customer never sees a group nobody classified.
 
-Seeded from the operator's customer-command-list proposal of 2026-11-23: 14
-customer groups, 33 internal groups, and 16 unclear groups that are INTERNAL only
-because the operator has not decided them yet (see
-:data:`UNCLEAR_PENDING_OPERATOR_DECISION`). The mechanism does not decide the
-list; changing a group's surface is a one-line edit to the table below.
+The operator's 2026-11-23 proposal seeded 14 customer groups. Sign-in
+commands and update (OMN-25070), tenant (OMN-26782), and setup, tui, models,
+delegation, plugins and stack (OMN-26615) bring the customer total to 25.
+The 33 internal and 11 undecided groups are INTERNAL, including every
+group in :data:`UNCLEAR_PENDING_OPERATOR_DECISION`.
 
 Operator switch: ``ONEX_CLI_SHOW_ALL_COMMANDS`` set to ``1``, ``true``, ``yes``
 or ``on`` lists and resolves every group.
@@ -27,6 +27,7 @@ or ``on`` lists and resolves every group.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any, Protocol
 
@@ -48,7 +49,7 @@ _TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 _C = EnumCliCommandSurface.CUSTOMER
 _I = EnumCliCommandSurface.INTERNAL
 
-# The 16 groups the operator has not decided. INTERNAL until they do.
+# The 11 groups the operator has not decided. INTERNAL until they do.
 UNCLEAR_PENDING_OPERATOR_DECISION: frozenset[str] = frozenset(
     {
         "contract",
@@ -62,11 +63,6 @@ UNCLEAR_PENDING_OPERATOR_DECISION: frozenset[str] = frozenset(
         "auth",
         "profile",
         "market",
-        "tui",
-        "models",
-        "setup",
-        "delegation",
-        "plugins",
     }
 )
 
@@ -82,6 +78,10 @@ _CUSTOMER_GROUPS: list[str] = [
     "delegate",
     "node",
     "skill",
+    # A person's sign-in (OMN-25070).
+    "login",
+    "logout",
+    "settings",
     # omnimarket
     "metering",
     "cloud",
@@ -91,6 +91,14 @@ _CUSTOMER_GROUPS: list[str] = [
     # OMN-26782: omnimarket's tenant group (create a tenant, mint and revoke gateway
     # keys). Undeclared it was INTERNAL and answered "No such command 'tenant'".
     "tenant",
+    # Customer extensions classified in OMN-26615.
+    "setup",
+    "tui",
+    "models",
+    "delegation",
+    "plugins",
+    "stack",
+    "update",
 ]
 
 _INTERNAL_GROUPS: list[str] = [
@@ -135,9 +143,18 @@ _INTERNAL_GROUPS: list[str] = [
     "trajectory-eval",
 ]
 
+#: CUSTOMER groups that also carry operator commands (OMN-25070 amendment 3),
+#: each with the subcommands a customer may use. A listed group is CUSTOMER for
+#: its own no-subcommand view; any subcommand not allowed here, including one
+#: another package adds later, is operator-only. ``onex settings`` alone shows
+#: the signed-in account, and all its subcommands manage the central store.
+CUSTOMER_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "settings": frozenset(),
+}
+
 CLI_COMMAND_SURFACES: dict[str, EnumCliCommandSurface] = {
-    **dict.fromkeys(_CUSTOMER_GROUPS, _C),  # 15
-    **dict.fromkeys(sorted(UNCLEAR_PENDING_OPERATOR_DECISION), _I),  # 16, undecided
+    **dict.fromkeys(_CUSTOMER_GROUPS, _C),  # 25
+    **dict.fromkeys(sorted(UNCLEAR_PENDING_OPERATOR_DECISION), _I),  # 11, undecided
     **dict.fromkeys(_INTERNAL_GROUPS, _I),  # 33
 }
 
@@ -159,7 +176,7 @@ def customer_command_names() -> frozenset[str]:
 
 
 def internal_command_names() -> frozenset[str]:
-    """Every group declared INTERNAL (the unclear 16 included)."""
+    """Every group declared INTERNAL (the unclear 11 included)."""
     return frozenset(
         name for name, surface in CLI_COMMAND_SURFACES.items() if surface is _I
     )
@@ -194,6 +211,40 @@ def command_is_visible(
     if context_meta is not None and context_meta.get(bare_onex_meta_key):
         return True
     return declared_surface(command_name) is _C or operator_switch_on()
+
+
+def subcommand_is_visible(group_name: str, subcommand_name: str) -> bool:
+    """Whether a group's help lists this subcommand: in a group that carries
+    operator commands only an allowed one, unless the operator switch is on."""
+    allowed = CUSTOMER_SUBCOMMANDS.get(group_name)
+    if allowed is None or subcommand_name in allowed:
+        return True
+    return operator_switch_on()
+
+
+def customer_view(
+    group_name: str, command: click.Command | None
+) -> click.Command | None:
+    """The command as this caller may use it (OMN-25070 amendment 3).
+
+    A group with operator-only subcommands is returned as a copy without them,
+    so a customer's help never lists them and ``get_command`` never resolves
+    them ("No such command"); with the operator switch on, or for any other
+    command, the command itself. The registered group is never changed. The
+    copy filters the group's ``commands``, which is where a plain
+    ``click.Group`` keeps them.
+    """
+    if command is None or not isinstance(command, click.Group):
+        return command
+    if group_name not in CUSTOMER_SUBCOMMANDS or operator_switch_on():
+        return command
+    view = copy.copy(command)
+    view.commands = {
+        name: sub
+        for name, sub in command.commands.items()
+        if subcommand_is_visible(group_name, name)
+    }
+    return view
 
 
 class _ExtensionHost(Protocol):
@@ -241,16 +292,19 @@ def reply_to_hidden_command(
 
 
 __all__ = [
+    "CUSTOMER_SUBCOMMANDS",
     "bare_onex_meta_key",
     "CLI_COMMAND_SURFACES",
     "EnumCliCommandSurface",
     "OPERATOR_SWITCH_ENV",
     "UNCLEAR_PENDING_OPERATOR_DECISION",
     "command_is_visible",
+    "customer_view",
     "customer_command_names",
     "declared_surface",
     "internal_command_names",
     "operator_switch_on",
     "reply_to_hidden_command",
+    "subcommand_is_visible",
     "undeclared_command_names",
 ]

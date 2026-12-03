@@ -1,15 +1,13 @@
-"""A grep-shaped search over a run's log lines.
+"""A grep-like search over the log lines of a job run.
 
-No external process: the CLI supports Windows, where there is no ``grep``, and
-shelling out nothing removes the command-injection surface rather than trying
-to sanitise it. The options are the flags a caller would reach for, taken as
-typed arguments — an MCP caller reads a schema, so an unsupported option cannot
-be expressed and there is nothing to refuse.
+No ``grep`` process runs. Windows has no ``grep``, and no subprocess means no
+command injection. The options are typed arguments, so an MCP caller cannot send an
+unsupported option.
 
-``regex`` rather than ``re``, for its ``timeout``. The pattern is agent-written
-and a backtracking one cannot be interrupted out of ``re``: signals reach only
-the main thread, and an MCP server runs its sync tools off it. Unbounded, one
-such pattern wedges the whole server rather than the single call.
+``regex`` is used instead of ``re`` for its ``timeout``. ``re`` cannot stop a
+backtracking pattern, because signals reach only the main thread, and an MCP server
+runs sync tools in other threads. Without a timeout, one such pattern blocks the
+whole server.
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ from typing import Iterable
 # Other libraries
 import regex
 
-#: Matches returned when the caller does not say, and the ceiling it may ask for.
+#: Default number of matches, and the maximum.
 MAX_MATCHES = 200
 MAX_MATCHES_CAP = 2_000
 #: Context lines either side of a match, and the longest pattern accepted.
@@ -34,8 +32,8 @@ SEARCH_TIMEOUT = 5.0
 #: Handed to `regex` once the budget is gone, so it gives up rather than reading
 #: a non-positive timeout as no timeout at all.
 _SPENT = 0.001
-#: A POSIX class. `regex` honours it, but the pattern is documented as a Python
-#: regular expression, so it stays refused rather than working by engine luck.
+#: A POSIX class. `regex` supports it, but the docs name the pattern a Python
+#: regular expression, so the search refuses it.
 _POSIX_CLASS = regex.compile(r"\[:[a-z]+:\]")
 
 
@@ -62,10 +60,10 @@ class LogMatch:
 
 @dataclass(frozen=True)
 class LogSearchResult:
-    """What a search over one run's log found.
+    """What a search over the log of one job run found.
 
     Attributes:
-        run_id: The run that was searched.
+        run_id: The job run that the search read.
         pattern: The pattern it was searched for.
         matches: The matches, capped at what the caller allowed.
         match_count: How many lines matched in total. Exact even when
@@ -112,9 +110,9 @@ def _compile(
         raise LogSearchError(f"pattern is longer than {MAX_PATTERN_LENGTH} characters")
     if not fixed and _POSIX_CLASS.search(pattern):
         raise LogSearchError(
-            "invalid pattern: POSIX classes such as [[:digit:]] are not supported. "
-            "The pattern is a Python regular expression, so use \\d, \\w or \\s, "
-            "or pass fixed=True to search for the text literally."
+            "invalid pattern: POSIX classes such as [[:digit:]] are not supported in"
+            " a Python regular expression. Use \\d, \\w or \\s instead. To search for"
+            " the literal text, pass fixed=True."
         )
     body = regex.escape(pattern) if fixed else pattern
     if line_regexp:
@@ -142,10 +140,10 @@ def search(
     after: int = 0,
     max_matches: int = MAX_MATCHES,
 ) -> LogSearchResult:
-    """Search a run's log, line by line.
+    """Search the log of a job run, line by line.
 
     Args:
-        run_id: The run the lines came from, echoed back on the result.
+        run_id: The job run that the lines came from, echoed back on the result.
         lines: Every line of the log, oldest first.
         pattern: A Python regular expression, or a literal when ``fixed``.
         ignore_case: Match regardless of case.
@@ -192,9 +190,9 @@ def search(
         except TimeoutError as e:
             raise LogSearchError(
                 f"the search gave up after {SEARCH_TIMEOUT:g}s at line "
-                f"{position + 1} of {len(body)}. The pattern is too slow on this "
-                "log — anchor it, drop a nested repetition such as (a+)+, or pass "
-                "fixed=True to search for the text literally."
+                f"{position + 1} of {len(body)}, because the pattern is too slow. "
+                "Anchor the pattern, or remove a nested repetition such as (a+)+. "
+                "To search for the literal text, pass fixed=True."
             ) from e
         if (hit is not None) is invert:
             continue

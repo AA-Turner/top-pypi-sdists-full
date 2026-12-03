@@ -60,6 +60,27 @@ def _services(request: Request):  # noqa: ANN202
     return accounts, siwc
 
 
+def _codex_credential_ready(request: Request) -> bool:
+    """Fail closed when a copied account row outlives its local SIWC token."""
+    credential_store = getattr(request.app.state, "credential_store", None)
+    get_credential = getattr(credential_store, "get", None)
+    if not callable(get_credential):
+        return False
+    try:
+        refresh = getattr(credential_store, "refresh_if_changed", None)
+        if callable(refresh):
+            refresh()
+        credential = get_credential(CODEX_CREDENTIAL_SERVICE) or {}
+    except Exception:  # noqa: BLE001 - unavailable credential storage must fail closed
+        return False
+    return (
+        isinstance(credential, dict)
+        and credential.get("auth_mode") == "siwc"
+        and bool(credential.get("access_token"))
+        and not bool(credential.get("api_key"))
+    )
+
+
 def _claude_probe_script(request: Request):  # noqa: ANN202
     qualifier = getattr(request.app.state, "claude_code_isolation_qualifier", None)
     return getattr(qualifier, "probe_script", None)
@@ -125,19 +146,7 @@ async def runtime_accounts(request: Request) -> dict:
     accounts, _siwc = _services(request)
     account = await accounts.get("codex")
     claude_account = await accounts.get("claude_code")
-    credential_store = getattr(request.app.state, "credential_store", None)
-    get_credential = getattr(credential_store, "get", None)
-    credential_ready = False
-    if callable(get_credential):
-        refresh = getattr(credential_store, "refresh_if_changed", None)
-        if callable(refresh):
-            refresh()
-        credential = get_credential(CODEX_CREDENTIAL_SERVICE) or {}
-        credential_ready = (
-            credential.get("auth_mode") == "siwc"
-            and bool(credential.get("access_token"))
-            and not bool(credential.get("api_key"))
-        )
+    credential_ready = _codex_credential_ready(request)
     settings = getattr(request.app.state, "settings", None)
     read_qualified = bool(
         account is not None
@@ -359,6 +368,8 @@ async def qualify_codex_isolation(request: Request) -> dict:
     except ExecutionUnavailable as exc:
         raise HTTPException(status_code=409, detail={"code": exc.reason_code}) from exc
     try:
+        if not _codex_credential_ready(request):
+            raise HTTPException(status_code=409, detail={"code": "auth_required"})
         result = await qualifier.qualify()
         activated = await _activate_enabled_runtimes(request)
         return {"accepted": result.accepted, "runtime_version": result.runtime_version,
@@ -382,6 +393,8 @@ async def qualify_codex_edit_isolation(request: Request) -> dict:
     except ExecutionUnavailable as exc:
         raise HTTPException(status_code=409, detail={"code": exc.reason_code}) from exc
     try:
+        if not _codex_credential_ready(request):
+            raise HTTPException(status_code=409, detail={"code": "auth_required"})
         result = await qualifier.qualify_edit()
         activated = await _activate_enabled_runtimes(request)
         return {

@@ -19,15 +19,13 @@ T = TypeVar("T", bound="MarketplacePayout")
 class MarketplacePayout:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         state (MarketplacePayoutState): ⛔ `held` is not a failure and must not be retried blindly — it is the AML gate
-            (docs/82 §7a: the payout is held, never the sale), a ceiling, or a missing verified destination. Each carries a
+            (: the payout is held, never the sale), a ceiling, or a missing verified destination. Each carries a
             `hold_reason`, and each is cleared by a human doing something rather than by the next run trying again harder.
         amount_minor (int): The FULL amount owed. ⛔ A payout over a ceiling is HELD at its full value, never silently
-            paid smaller — a truncating ceiling leaves the seller short, the ledger saying paid, and nothing raising
-            (docs/82 §10c #8).
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            paid smaller — a truncating ceiling leaves the seller short, the ledger saying paid, and nothing raising (#8).
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         created_at (datetime.datetime):
         rail (None | str | Unset):
         rail_name (None | str | Unset):
@@ -40,8 +38,8 @@ class MarketplacePayout:
             none). 0 when there is no fee.
         net_minor (int | Unset): What reaches the seller — `amount_minor - fee_minor`.
         statement_number (None | str | Unset): The self-billed invoice number (`ZD-SBI-YYYY-NNNNNN`) — the payout
-            statement IS the seller's invoice to us (docs/78 §11.4, §13.2). Set once the payout is paid; then `GET
-            …/payouts/{payout_id}/statement` returns the document.
+            statement IS the seller's invoice to us. Set once the payout is paid; then `GET …/payouts/{payout_id}/statement`
+            returns the document.
         sent_at (datetime.datetime | None | Unset): When the provider ACCEPTED the transfer. A `sent` payout has left
             our balance and is still moving (PayPal, crypto e-mail payout); it becomes `paid` when the provider confirms, or
             `failed` (and the balance comes back) if it is refused or returned.

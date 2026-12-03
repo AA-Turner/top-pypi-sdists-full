@@ -34,6 +34,8 @@ from .native_output import configure as configure_output_policy
 MAX_PARAMETER_BYTES = 65536
 MAX_INFERENCE_CALLS = 256
 MAX_CONCURRENCY = 32
+STATELESS = "stateless"
+SESSION_AWARE = "session_aware"
 
 BENCHMARKS = (
     (
@@ -442,6 +444,12 @@ def plan(manifest, *, policy=None):
             raise ValueError("capture_recipe must be boolean")
         if t.get("capture_recipe") and t["kind"] != "mom":
             raise ValueError("Recipe capture is only available for MoM targets")
+        session_mode = t.get("session_mode", STATELESS)
+        if not isinstance(session_mode, str) or session_mode not in {
+            STATELESS,
+            SESSION_AWARE,
+        }:
+            raise ValueError("session_mode must be stateless or session_aware")
         u = urlparse(t.get("base_url", ""))
         if (
             u.scheme not in {"http", "https"}
@@ -480,7 +488,8 @@ def plan(manifest, *, policy=None):
                 t["kind"] == "single" and t["model"] not in t["prices"]
             ):
                 raise ValueError(
-                    "require_priced needs known prices for every target; use explicit capability_only to omit cost claims"
+                    f"Target {t['id']} has no prices, so the USD budget cannot be applied. "
+                    "Run quality only (cost_policy: capability_only), or add prices to the target."
                 )
             if t["kind"] == "mom" and (
                 not isinstance(t.get("max_inference_calls"), int)

@@ -1,20 +1,16 @@
 [project]
 name = "py_svg_hush"
-version = "0.3.0"
+version = "0.4.0"
 authors = [
     {name = "Joshua Munn", email = "public@elysee-munn.family"},
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
-    "Programming Language :: Python :: Implementation :: PyPy",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 license = {file = "LICENSE.txt"}
 
@@ -26,14 +22,13 @@ changelog = "https://github.com/jams2/py-svg-hush/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
-    "maturin==1.11.5",
+    "maturin==1.16.0",
     "ruff==0.11.0",
-    "pytest==8.3.3",
-    "pip>=24.2",		# maturin needs this for dev builds.
+    "pytest==9.2.0",
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py313"  # ruff 0.11 has no py314 target yet
 line-length = 88
 src = ["src", "tests"]
 
@@ -61,3 +56,7 @@ minversion = 7.0
 [build-system]
 requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
+
+# Read by `maturin generate-ci` (see scripts/regenerate_ci.py and docs/ci-patch.md).
+[tool.maturin.generate-ci.github]
+pytest = true

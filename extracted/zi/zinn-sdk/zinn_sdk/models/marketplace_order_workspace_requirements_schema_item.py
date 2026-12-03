@@ -16,9 +16,9 @@ T = TypeVar("T", bound="MarketplaceOrderWorkspaceRequirementsSchemaItem")
 class MarketplaceOrderWorkspaceRequirementsSchemaItem:
     """
     Attributes:
-        text_class (UserTextClass | Unset): docs/1067, ADR 0039. `verbatim`: published or identifying text (anchor
-            texts, URLs, keywords, brand names, domains), never translated anywhere. `communication`: text for a person to
-            read, translated per reader with the original shown. `structured`: numbers, choices, dates and money, never
+        text_class (UserTextClass | Unset): ADR 0039. `verbatim`: published or identifying text (anchor texts, URLs,
+            keywords, brand names, domains), never translated anywhere. `communication`: text for a person to read,
+            translated per reader with the original shown. `structured`: numbers, choices, dates and money, never
             translated.
     """
 

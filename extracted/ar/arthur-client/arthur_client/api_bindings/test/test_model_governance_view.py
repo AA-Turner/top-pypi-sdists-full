@@ -65,6 +65,12 @@ class TestModelGovernanceView(unittest.TestCase):
                 model_problem_types = [
                     'regression'
                     ],
+                dataset_kinds = [
+                    'tabular'
+                    ],
+                dashboard_types = [
+                    'regression'
+                    ],
                 agent_id = ''
             )
         else:
@@ -79,6 +85,12 @@ class TestModelGovernanceView(unittest.TestCase):
                 workspace_id = '',
                 workspace_name = '',
                 model_problem_types = [
+                    'regression'
+                    ],
+                dataset_kinds = [
+                    'tabular'
+                    ],
+                dashboard_types = [
                     'regression'
                     ],
         )

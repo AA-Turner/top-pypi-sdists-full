@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.716.0
-Summary: Probe: experiment tracking for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
+Version: 0.736.0
+Summary: Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
 Project-URL: Repository, https://github.com/prbe-ai/probe
@@ -36,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<2,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.716.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.736.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.14,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -45,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.716.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.736.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.716.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.736.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -76,7 +76,8 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.26,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.716.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.736.0; extra == 'harbor'
+Requires-Dist: semver>=3.1.3; (python_version >= '3.12') and extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
 Provides-Extra: lightning
@@ -91,8 +92,9 @@ Description-Content-Type: text/markdown
 
 # Probe
 
-Experiment tracking for ML teams and the coding agents that run their experiments: Claude Code,
-Codex, Cursor, pi and Kimi Code. Keep working the way you do. From now on:
+Probe is an agent-native Weights & Biases alternative that helps AI researchers move faster. It
+works with the coding agents that run your experiments: Claude Code, Codex, Cursor, pi and Kimi
+Code. Keep working the way you do. From now on:
 
 - You'll always know how any result was made.
 - Your agent won't repeat what your team already tried.
@@ -120,8 +122,8 @@ and `probe import review --wandb-project ENTITY/PROJECT` brings existing runs ov
 
 ## The package
 
-CLI + SDK client for **Probe**, experiment tracking for ML teams and their coding agents. It is a
-thin client over the v3 ingestion contract (`CONTRACT.md` in the Probe backend).
+CLI + SDK client for **Probe**, an agent-native Weights & Biases alternative for ML teams and their
+coding agents. It is a thin client over the v3 ingestion contract (`CONTRACT.md` in the Probe backend).
 Implemented experiment calls map onto real endpoints.
 
 ## Two client surfaces
@@ -182,9 +184,9 @@ Set up and sign in with the Probe wizard — it is the only setup path:
 npx probe-research   # browser device flow (RFC 8628 + PKCE); nothing to paste
 ```
 
-On a machine with no browser (a remote GPU box, a self-hosted server), use the wizard's
+On a machine with no browser (a remote GPU box or a headless server), use the wizard's
 sign-in-only mode with a token: `probe wizard --action login --token probe_pat_xxxxxxxx`
-(add `--base-url …` for a self-hosted server; verified via `GET /v1/me`). Both write
+(add `--base-url …` to set the API address; verified via `GET /v1/me`). Both write
 `~/.config/probe/config.json`. CI needs no setup: set `PROBE_TOKEN`.
 
 ## Import existing work
@@ -538,12 +540,11 @@ point in any of those visible documents.
 ### The Probe service (`probe service`)
 
 One small process per user per machine (`python -m probe.service`, standard
-library only) that agent sessions, the desktop app and the CLI talk to over
+library only) that agent sessions and the CLI talk to over
 `~/.local/state/probe/service/service.sock` (JSON-RPC 2.0 lines; the contract is
 `probe.foundation.service_api.wire`). It is never a login item: the first session that needs
 it starts it, and it exits a few seconds after the last running agent (whatever its
-Probe state, including an agent process whose hooks it ran) and the last open app
-window are gone.
+Probe state, including an agent process whose hooks it ran) is gone.
 
 Off by default in its first release. Turn it on for a machine with
 `PROBE_SERVICE=on` in the environment, or `"service": "on"` at the top level of
@@ -555,11 +556,10 @@ and its running agent holds it, but nothing records it.
 While it is on, the service is also the machine's only automatic updater (when
 automatic updates are on in the wizard): every 6 hours, and when the CLI or the
 plugin's session start asks, it updates the CLI's install and every agent's
-plugins in one `probe wizard` Update, then the desktop app through the app's own
-updater, and restarts itself on a new CLI. It updates only when nothing is
+plugins in one `probe wizard` Update, and restarts itself on a new CLI. It updates only when nothing is
 running that it could break -- a daemon recording a session, a training run, a
 wizard -- and otherwise tries again later; `probe doctor` and `probe service
-status` say why. The desktop app runs its setup actions through it too.
+status` say why.
 
 ```bash
 probe service status --json   # service.status, or {"running": false} (exit 1)

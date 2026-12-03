@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListJobsSortType0Item(str, Enum):
+class ListJobsSortType0Item(StrEnum):
     CREATED_AT = "created_at"
     LAST_RUN_AT = "last_run_at"
     LAST_RUN_ENDED_AT = "last_run_ended_at"

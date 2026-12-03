@@ -93,11 +93,10 @@ def sync_detailed(
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
     `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button (`POST /v1/admin/quotes/{id}/not-spam`); no
-    one is mailed and its attachments are not stored. A message that reads like a customer asking about
-    our service (hosting their own sites, a price, a migration) is never refused. A message in any
-    language is judged: one that is not English is read in English first by the support translator
-    (failing open when no translator answers).
+    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
+    stored. A message that reads like a customer asking about our service (hosting their own sites, a
+    price, a migration) is never refused. A message in any language is judged: one that is not English
+    is read in English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan
@@ -156,11 +155,10 @@ def sync(
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
     `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button (`POST /v1/admin/quotes/{id}/not-spam`); no
-    one is mailed and its attachments are not stored. A message that reads like a customer asking about
-    our service (hosting their own sites, a price, a migration) is never refused. A message in any
-    language is judged: one that is not English is read in English first by the support translator
-    (failing open when no translator answers).
+    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
+    stored. A message that reads like a customer asking about our service (hosting their own sites, a
+    price, a migration) is never refused. A message in any language is judged: one that is not English
+    is read in English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan
@@ -214,11 +212,10 @@ async def asyncio_detailed(
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
     `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button (`POST /v1/admin/quotes/{id}/not-spam`); no
-    one is mailed and its attachments are not stored. A message that reads like a customer asking about
-    our service (hosting their own sites, a price, a migration) is never refused. A message in any
-    language is judged: one that is not English is read in English first by the support translator
-    (failing open when no translator answers).
+    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
+    stored. A message that reads like a customer asking about our service (hosting their own sites, a
+    price, a migration) is never refused. A message in any language is judged: one that is not English
+    is read in English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan
@@ -275,11 +272,10 @@ async def asyncio(
     An unsolicited sales pitch (link selling, guest posts, outsourced development, lead generation, an
     offer to acquire our business or partner with us, or a sender already held as one) is refused with
     `422` and the refusal key `refusal.publicQuote.salesPitchNotWelcome` (owner, 2026-11-04). The row is
-    kept under the staff Spam view with its Release button (`POST /v1/admin/quotes/{id}/not-spam`); no
-    one is mailed and its attachments are not stored. A message that reads like a customer asking about
-    our service (hosting their own sites, a price, a migration) is never refused. A message in any
-    language is judged: one that is not English is read in English first by the support translator
-    (failing open when no translator answers).
+    kept under the staff Spam view with its Release button; no one is mailed and its attachments are not
+    stored. A message that reads like a customer asking about our service (hosting their own sites, a
+    price, a migration) is never refused. A message in any language is judged: one that is not English
+    is read in English first by the support translator (failing open when no translator answers).
 
     ⛔ `multipart/form-data` accepts attachments (a brief, a spec, a screenshot of the error). They are
     magic-byte verified against an allow-list and are **not servable to anybody** until a malware scan

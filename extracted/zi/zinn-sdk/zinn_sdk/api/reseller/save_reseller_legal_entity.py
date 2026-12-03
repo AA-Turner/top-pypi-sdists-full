@@ -118,8 +118,8 @@ def sync_detailed(
     Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerLegalEntity): The reseller's own issuing company. ⛔ There is deliberately no
             field for "is this the platform default" or "whose entity is this" — both are set by the
             engine, and a reseller row that claimed to be the platform default would stop every Zinn®
@@ -161,8 +161,8 @@ def sync(
     Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerLegalEntity): The reseller's own issuing company. ⛔ There is deliberately no
             field for "is this the platform default" or "whose entity is this" — both are set by the
             engine, and a reseller row that claimed to be the platform default would stop every Zinn®
@@ -199,8 +199,8 @@ async def asyncio_detailed(
     Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerLegalEntity): The reseller's own issuing company. ⛔ There is deliberately no
             field for "is this the platform default" or "whose entity is this" — both are set by the
             engine, and a reseller row that claimed to be the platform default would stop every Zinn®
@@ -240,8 +240,8 @@ async def asyncio(
     Requires `reseller.manage`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerLegalEntity): The reseller's own issuing company. ⛔ There is deliberately no
             field for "is this the platform default" or "whose entity is this" — both are set by the
             engine, and a reseller row that claimed to be the platform default would stop every Zinn®

@@ -8,7 +8,6 @@ from __future__ import annotations
 import ast
 import json
 import re
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -118,8 +117,8 @@ def _resolve_python_inline(raw: Optional[str]) -> Optional[str]:
 def _normalize_logs_text(value: Any) -> str:
     """Normalize logs payloads into readable plain text.
 
-    Handles legacy payloads where logs are serialized as Python bytes repr,
-    e.g. `b"..."`, and strips ANSI terminal escape sequences.
+    Reads logs serialized as a Python bytes repr, e.g. `b"..."`, and strips
+    ANSI terminal escape sequences.
     """
 
     if value is None:
@@ -157,7 +156,6 @@ def _format_scope_label(kind: str, handle: str, uid: str, fallback_kind: str) ->
     return ""
 
 
-@clusters_app.command(name="list")
 @clusters_app.command(name="ls")
 def clusters_list(
     namespace: str = typer.Option(
@@ -362,10 +360,6 @@ def jobs_submit(
     if entrypoint:
         payload["entrypoint"] = entrypoint
     if resolved_python_inline:
-        # Backward compatibility: older ray addon APIs require `entrypoint`.
-        # Keep sending a concrete entrypoint while also passing python_inline
-        # for newer servers that natively support it.
-        payload["entrypoint"] = f"python -c {shlex.quote(resolved_python_inline)}"
         payload["python_inline"] = resolved_python_inline
     if job_name:
         payload["job_name"] = job_name
@@ -388,7 +382,6 @@ def jobs_submit(
         )
 
 
-@jobs_app.command(name="list")
 @jobs_app.command(name="ls")
 def jobs_list(
     namespace: str = typer.Option(

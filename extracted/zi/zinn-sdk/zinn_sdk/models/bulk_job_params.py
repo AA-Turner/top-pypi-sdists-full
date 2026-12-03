@@ -42,7 +42,7 @@ class BulkJobParams:
             activate (bool | Unset): Activate after installing. `false` is what a staged rollout of something risky wants —
                 put the files on every site, switch it on later. Deliberately not the default: "installed but dormant" is the
                 surprising outcome, so it is asked for. Default: True.
-            blueprint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            blueprint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             path (str | Unset): `find_file` and `delete_file` only. One exact path inside each site's document root (`wp-
                 content/uploads/old.php`); a leading `/` means the same. Refused, never sanitised: wildcards, `..`, a part

@@ -9,6 +9,7 @@ import json
 import math
 import time
 import types
+import weakref
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -437,10 +438,108 @@ class Env:
         """Release resources owned by a per-trajectory environment factory."""
 
 
+_BYTE_BOUNDED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The most input characters one token covers in the tokenizers of supported
+# models (GLM-5.3's longest token is 512 spaces, Qwen3.6's 128). A text longer
+# than `limit` such tokens cannot fit, so elide_middle tokenizes only its head
+# and tail. A tokenizer that drops input characters (whitespace splitting,
+# control-character stripping) can break this: such a text is then elided
+# though it would fit, still within the limit.
+_MAX_TOKEN_CHARS = 512
+
+
+def _byte_level_bpe(tokenizer) -> bool:
+    """Whether ``encode`` returns at most one id per UTF-8 byte of its text.
+
+    Holds for a Hugging Face fast tokenizer that maps text straight to bytes
+    (no normalizer, one byte-level pre-tokenization step without a prefix
+    space) and merges them with BPE without byte fallback: every id spans at
+    least one byte, and so does every added token it matches. A normalizer
+    (NFC can lengthen text), a Metaspace prefix, byte fallback (which splits
+    a byte-level symbol missing from the vocabulary into its UTF-8 bytes), a
+    post-processor that repeats the sequence, padding or an overridden encode
+    is not assumed to keep the bound.
+    """
+    from tokenizers.models import BPE
+    from transformers import TokenizersBackend
+
+    cls = type(tokenizer)
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    if (
+        not isinstance(tokenizer, TokenizersBackend)
+        or cls.encode is not TokenizersBackend.encode
+        or cls._encode_plus is not TokenizersBackend._encode_plus
+        or backend is None
+        or backend.padding is not None
+        or not isinstance(backend.model, BPE)
+        or backend.model.byte_fallback
+        or backend.pre_tokenizer is None
+    ):
+        return False
+    post = backend.post_processor
+    if post is not None and not _adds_no_ids(json.loads(post.__getstate__())):
+        return False
+    normalizer = backend.normalizer
+    if normalizer is not None and json.loads(normalizer.__getstate__()) != {
+        "type": "Sequence",
+        "normalizers": [],
+    }:
+        return False
+    state = json.loads(backend.pre_tokenizer.__getstate__())
+    steps = state["pretokenizers"] if state["type"] == "Sequence" else [state]
+    # Exactly one byte-level step: a second would re-encode the first's
+    # output, turning one byte into several symbols.
+    return sum(step["type"] == "ByteLevel" for step in steps) == 1 and all(
+        step["type"] == "Split"
+        or (step["type"] == "ByteLevel" and not step["add_prefix_space"])
+        for step in steps
+    )
+
+
+def _adds_no_ids(processor) -> bool:
+    """Whether a post-processor leaves a single sequence's ids as they are
+    when special tokens are not added."""
+    kind = processor["type"]
+    if kind == "Sequence":
+        return all(_adds_no_ids(step) for step in processor["processors"])
+    if kind == "TemplateProcessing":
+        # Without special tokens only the sequence pieces remain: "$A $A"
+        # would repeat the text.
+        return sum("Sequence" in piece for piece in processor["single"]) == 1
+    return kind in {"ByteLevel", "BertProcessing", "RobertaProcessing"}
+
+
+def _ids_within_bytes(tokenizer) -> bool:
+    try:
+        return _BYTE_BOUNDED[tokenizer]
+    except KeyError:
+        bounded = _BYTE_BOUNDED[tokenizer] = _byte_level_bpe(tokenizer)
+        return bounded
+    except TypeError:  # Not weakly referenceable: decide each time.
+        return _byte_level_bpe(tokenizer)
+
+
 def elide_middle(text, tokenizer, limit):
-    ids = tokenizer.encode(text, add_special_tokens=False)
-    if len(ids) <= limit:
-        return text, False
+    # A text no longer in bytes than the limit fits without tokenizing it.
+    if len(text) <= limit and _ids_within_bytes(tokenizer):
+        try:
+            if len(text.encode()) <= limit:
+                return text, False
+        except UnicodeEncodeError:
+            pass  # Let the tokenizer decide what a lone surrogate means.
+    # A text longer than `limit` tokens can span cannot fit. Its head and tail
+    # come from slices that hold that many characters between them, so a tool
+    # output of any size costs time and memory in proportion to the limit.
+    span = limit * _MAX_TOKEN_CHARS
+    if len(text) > span:
+        half = span // 2
+        head_ids = tokenizer.encode(text[:half], add_special_tokens=False)
+        tail_ids = tokenizer.encode(text[len(text) - half :], add_special_tokens=False)
+    else:
+        ids = tokenizer.encode(text, add_special_tokens=False)
+        if len(ids) <= limit:
+            return text, False
+        head_ids = tail_ids = ids
     # The marker itself counts against the limit. Tiny caps omit it.
     marker = tokenizer.encode("\n[tool output elided]\n", add_special_tokens=False)
     if len(marker) >= limit:
@@ -448,7 +547,9 @@ def elide_middle(text, tokenizer, limit):
     keep = limit - len(marker)
     head = (keep + 1) // 2
     tail = keep - head
-    result = tokenizer.decode(ids[:head] + marker + (ids[-tail:] if tail else []))
+    result = tokenizer.decode(
+        head_ids[:head] + marker + (tail_ids[-tail:] if tail else [])
+    )
     # Decoding environment text is allowed; ensure retokenization still fits.
     while len(tokenizer.encode(result, add_special_tokens=False)) > limit and result:
         result = result[:-1]

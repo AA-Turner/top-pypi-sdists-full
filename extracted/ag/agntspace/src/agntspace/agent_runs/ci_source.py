@@ -49,6 +49,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from agntspace.agent_runs.ci_store import RETENTION_DAYS
 from agntspace.agent_runs.kpis import DAY_LEARNING, TREND_DAYS, learning_snapshot, stored_day
@@ -106,7 +107,12 @@ GH_TOKEN_RETRY_S = 600
 # distribution that holds runner services (Windows), or the machine's own
 # runner services (Linux systemd, macOS launchd, Windows services).
 AUTO_DISTRO = "auto"
-MAX_REPOS = 5
+# arch:deterministic — repositories followed at once. 5 dropped the owner's sixth
+# runner repository (2026-11-30) and left its runner unreadable. Measured at 5
+# repositories: about 400 charged GitHub calls an hour of 5,000 (unchanged lists
+# come back as free 304s), so 8 stays well inside the budget; polling also slows
+# when the budget runs low (_stretch).
+MAX_REPOS = 8
 # arch:deterministic — repeat mistakes: failures regrouped this often (s), lessons re-listed this often (s)
 REPEATS_EVERY_S = 120
 LESSONS_EVERY_S = 600
@@ -929,16 +935,138 @@ def parse_local(out: str) -> dict:
         elif section == "HOST":
             local["host"] = line[:100]
         elif section == "slot" and slot is not None:
-            m = re.match(r"^(\S+ \S+?Z): (.*)$", line)
-            slot["events"].append({"at": m.group(1).replace(" ", "T"), "text": m.group(2)} if m else {"at": None, "text": line})
+            slot["events"].append(_log_event(line))
     for s in local["slots"]:
-        last = next((e for e in reversed(s["events"]) if re.search(r"Running job|completed with result", e["text"])), None)
-        s["current"] = (
-            {"job": last["text"].removeprefix("Running job: "), "since": last["at"]}
-            if last and last["text"].startswith("Running job: ") else None
-        )
-        s["events"] = s["events"][-3:]
+        _finish_slot(s)
     return local
+
+
+# The runner console lines a slot's state is read from.
+_RUNNER_EVENT = re.compile(r"Running job|completed with result|Listening for Jobs|Exiting")
+
+
+def _log_event(line: str) -> dict:
+    """One runner console line, ``2026-11-30 10:00:05Z: Running job: build``."""
+    m = re.match(r"^(\S+ \S+?Z): (.*)$", line)
+    return {"at": m.group(1).replace(" ", "T"), "text": m.group(2)} if m else {"at": None, "text": line}
+
+
+def _finish_slot(s: dict) -> None:
+    """The job a slot's log says it holds (``current``), and its last three events."""
+    last = next((e for e in reversed(s["events"]) if re.search(r"Running job|completed with result", e["text"])), None)
+    s["current"] = (
+        {"job": last["text"].removeprefix("Running job: "), "since": last["at"]}
+        if last and last["text"].startswith("Running job: ") else None
+    )
+    s["events"] = s["events"][-3:]
+
+
+# How much of a machine-agent runner's console log is read: its last events, not its history.
+_MACHINE_LOG_TAIL = 65536
+
+
+def _listener_commands() -> list[str] | None:
+    """Command lines of this computer's processes on Linux and macOS, or None where not read.
+
+    The fallback for a runner whose machine agent predates the process-id
+    file (an agent started before an update keeps running the old code).
+    """
+    if sys.platform == "win32":
+        return None
+    import subprocess
+
+    try:
+        out = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.splitlines() if out.returncode == 0 else None
+
+
+def machine_agent_slots(base: Path | None, *, alive: Callable[[int], bool | None] | None = None,
+                        commands: Callable[[], list[str] | None] = _listener_commands) -> list[dict]:
+    """Slots for the runners this computer's machine agent runs, read from their folders.
+
+    A computer joined to another AgntSpace as a machine runs its runners as
+    the machine agent's own child processes (``machines/runners.py``), not as
+    systemd or launchd services, so the service probes never see them. Each
+    folder holds the runner's registration (``.runner``), the agent's record
+    of it (``META_FILE``), its console log and, while it runs, the launcher's
+    process id. A runner is ``active`` when that process is alive,
+    ``inactive`` when it is not; ``unknown`` when neither the id nor the
+    process list could say.
+    """
+    from agntspace.infra.pids import pid_alive
+    from agntspace.machines.runners import LOG_FILE, META_FILE, PID_FILE
+
+    if base is None or not base.is_dir():
+        return []
+    alive = alive or pid_alive
+    listed: list[str] | None = None
+    listed_read = False
+    slots: list[dict] = []
+    for folder in sorted(base.iterdir()):
+        try:
+            meta = json.loads((folder / META_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        name, url = _runner_file(folder)
+        name = name or folder.name
+        state = "unknown"
+        try:
+            pid = int((folder / PID_FILE).read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pid = None
+        if pid is not None:
+            answer = alive(pid)
+            state = "unknown" if answer is None else ("active" if answer else "inactive")
+        else:
+            if not listed_read:
+                listed, listed_read = commands(), True
+            if listed is not None:
+                listener = str(folder / "bin" / "Runner.Listener")
+                state = "active" if any(listener in c for c in listed) else "inactive"
+        events: list[dict] = []
+        try:
+            with open(folder / LOG_FILE, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - _MACHINE_LOG_TAIL))
+                tail = f.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            tail = []
+        for line in tail:
+            line = line.strip()
+            if line and _RUNNER_EVENT.search(line):
+                events.append(_log_event(line))
+        slot = {
+            "unit": f"machine-agent/{folder.name}", "slot": "", "active": state, "events": events[-8:],
+            "memory_bytes": None, "memory_max_bytes": None, "name": name, "url": url or None,
+            "repo": repo_of_url(url or None) or (str(meta.get("repo") or "") or None), "source": "machine-agent",
+        }
+        _finish_slot(slot)
+        slots.append(slot)
+    return slots
+
+
+def _own_machine_runners_dir() -> Path | None:
+    """The machine agent's runner folder, or None when its runners are drawn elsewhere.
+
+    A computer that joined its own AgntSpace (the one-click path joins over
+    loopback) already lists those runners under its machines, so they are
+    not drawn a second time as this computer's slots.
+    """
+    from agntspace.machines import local as machine_local
+
+    try:
+        state = machine_local.load_state()
+    except Exception:  # noqa: BLE001 — a damaged machine.json must not stop the runner read
+        state = None
+    if state is not None:
+        host = (urlsplit(str(state.hub_url)).hostname or "").lower()
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return None
+    return machine_local.runners_dir()
 
 
 def _decode(raw: bytes) -> str:
@@ -989,7 +1117,10 @@ class CiSource:
         graphql_json: Callable[[str], Awaitable[Any]] | None = None,
         local_checks: Callable[[str, str], Awaitable[list[dict]]] | None = None,
         on_learning: Callable[[str, list[dict], list[dict]], Awaitable[None]] | None = None,
+        machine_runners_dir: Callable[[], Path | None] | None = None,
     ) -> None:
+        # Where this computer's machine agent keeps its runners (None: not drawn here).
+        self._machine_runners_dir = machine_runners_dir or _own_machine_runners_dir
         # Told (repository, every repeat failure matched against the lessons, lesson classes) after each
         # read, so what is missing can be proposed; None where nothing proposes.
         self._on_learning = on_learning
@@ -2201,11 +2332,33 @@ class CiSource:
                 self.local = await self._probe_here(MAC_SCRIPT, "macos")
             else:
                 self.local = await self._probe_here(LOCAL_SCRIPT, "linux")
+            self.local = await self._with_machine_agent_runners(self.local)
             self.local_error = None
             self._local_at = self._now().isoformat()
         except Exception as exc:  # noqa: BLE001
             # The previous read stays, and snapshot() marks it not current.
             self.local_error = str(exc)[:300]
+
+    async def _with_machine_agent_runners(self, local: dict | None) -> dict | None:
+        """``local`` plus the runners this computer's machine agent runs.
+
+        Those runners are the agent's child processes, so the service probes
+        above never list them; a computer joined to another AgntSpace drew no
+        runners on its own Overview (owner, 2026-11-30). A slot a probe
+        already listed by name is not added twice.
+        """
+        try:
+            extra = await asyncio.to_thread(machine_agent_slots, self._machine_runners_dir())
+        except Exception:  # noqa: BLE001 — the service probe's read stands without them
+            log.warning("could not read the machine agent's runners", exc_info=True)
+            return local
+        if not extra:
+            return local
+        kind = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+        local = dict(local or {"kind": kind, "distro": "", "state": "Running", "slots": []})
+        known = {str(s.get("name") or "") for s in local.get("slots") or []}
+        local["slots"] = [*(local.get("slots") or []), *(s for s in extra if s["name"] not in known)]
+        return local
 
     async def _probe_here(self, script: str, kind: str) -> dict:
         """Runner services on this machine itself (Linux systemd, macOS launchd)."""

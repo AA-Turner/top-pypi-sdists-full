@@ -21,13 +21,16 @@
 #include "doppler/detection/detection_core.h"
 #include "doppler/lockdet/lockdet_core.h"
 #include "doppler/ratesync/ratesync_core.h"
+#include "doppler/ratesync/ratesync_private.h"
 #include "dp_test.h"
 
 #include "dp_sym_test.h" /* EVM / M2M4 / settling — the shared primitives */
 #include "dp_tx_test.h"  /* the shaped symbol stream — the shared stimulus */
+#include "ratesync_settle_test.h" /* settle_time, measured; the sweep's too */
 
 #include "doppler/dp_complex.h"
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +49,7 @@
  * supply: a unit-amplitude symbol stream drives the loop at exactly the
  * bandwidth `bn` names, and anything smaller under-drives it by A^2. The
  * stream peaks at 1.582x its symbol amplitude — a pulse property — which the
- * CIC's input encoding budgets for explicitly (CIC_PAPR_HEADROOM), so this
+ * CIC's input word budgets for explicitly (its headroom), so this
  * does not have to be backed off to avoid clipping the way it used to.
  * `clipped == 0` is asserted below and is the live check on that. */
 static dp_tx_cfg_t
@@ -859,7 +862,7 @@ test_ctrl_scale_is_the_terminal_rate (void)
       ratesync_loop_t l;
       dp_ratesync_loop_init (&l, sps, 2, 0.01, 0.707, RATESYNC_TED_GARDNER);
       dp_ratesync_loop_bind_cascade (&l, rc);
-      if (wrong) /* the cascade rate, m/sps — 32x too small */
+      if (wrong) /* the cascade rate, m/sps — 32x too under4 */
         dp_ratesync_loop_set_cascade (&l, 2.0 / sps, l.prime_taps);
       size_t ns = 0;
       for (size_t k = 0; k < n; k++)
@@ -948,16 +951,20 @@ test_clipped_reports_overdrive (void)
       }
 }
 
-/* ── §14 — use m >= 4 with RATESYNC_PULSE_IANDD ──────────────────────────
+/* ── §14 — the rectangle locks at m = 2 as it does at m = 4 ──────────────
  *
- * C39: "at m = 2 its matched filter is a two-tap sum and the eye barely
- * opens". A guidance sentence with a measurement behind it and no test: the
- * only thing that would catch the rectangle's m = 2 case regressing further,
- * or the guidance becoming unnecessary, is this. */
+ * C39: "m = 2 is enough for either pulse". The header used to say the
+ * opposite ("use m >= 4 with RATESYNC_PULSE_IANDD ... the eye barely
+ * opens"), and this test used to pin that: lock statistic under the 0.311
+ * declare threshold at m = 2. That was the matched bank's dead zone, not the
+ * rectangle (doppler#3362): its arms were the rectangle sampled on the
+ * input grid, so the loop could not see a timing error inside one input
+ * interval. With arms that follow the fraction both counts lock, and on the
+ * sampled arms the m = 2 half of this goes red again (measured: 0.955 now,
+ * under 0.311 then). */
 static void
-test_iandd_needs_m4 (void)
+test_iandd_locks_at_m2 (void)
 {
-  double lock[5] = { 0 };
   for (size_t m = 2; m <= 4; m += 2)
     {
       size_t          n = 0;
@@ -977,27 +984,38 @@ test_iandd_needs_m4 (void)
       if (s)
         {
           (void)dp_ratesync_steps (s, x, n, y, n);
-          lock[m] = dp_ratesync_get_lock_stat (s);
-          if (m == 4)
-            {
-              DP_CHECK (lock[m] > 0.55);
-              DP_CHECK (dp_ratesync_get_locked (s) == 1);
-            }
-          else
-            {
-              /* Below the 0.311 declare threshold: the eye never opens, and
-                 the detector correctly declines to call it a lock. */
-              DP_CHECK (lock[m] < 0.311);
-              DP_CHECK (dp_ratesync_get_locked (s) == 0);
-            }
+          double lock = dp_ratesync_get_lock_stat (s);
+          DP_CHECK (lock > 0.55);
+          DP_CHECK (dp_ratesync_get_locked (s) == 1);
+          if (!(lock > 0.55))
+            DP_TEST_ERR ("  IANDD: lock_stat %.3f at m=%zu\n", lock, m);
           dp_ratesync_destroy (s);
         }
       free (x);
       free (y);
     }
-  DP_CHECK (lock[4] - lock[2] > 0.4); /* the gap is the reason for the rule */
-  if (!(lock[4] - lock[2] > 0.4))
-    DP_TEST_ERR ("  IANDD: lock_stat m=2 %.3f, m=4 %.3f\n", lock[2], lock[4]);
+
+  /* And at 2 INPUT samples a symbol, where the dead zone was half a symbol
+     wide and the loop did not hold lock at all. */
+  size_t               n = 0;
+  float _Complex      *x = _tx_nrz (2.0, &n);
+  float _Complex      *y = calloc (n ? n : 1, sizeof *y);
+  dp_ratesync_state_t *s
+      = dp_ratesync_create (2.0, RATESYNC_PULSE_IANDD, 0.0, 1, 2, 1024, 0.01,
+                            0.707, RATESYNC_TED_GARDNER);
+  DP_CHECK (x && y && s);
+  if (x && y && s)
+    {
+      (void)dp_ratesync_steps (s, x, n, y, n);
+      double lock = dp_ratesync_get_lock_stat (s);
+      DP_CHECK (lock > 0.55);
+      DP_CHECK (dp_ratesync_get_locked (s) == 1);
+      if (!(lock > 0.55))
+        DP_TEST_ERR ("  IANDD: lock_stat %.3f at sps=2, m=2\n", lock);
+    }
+  dp_ratesync_destroy (s);
+  free (x);
+  free (y);
 }
 
 /* ── §15 — the loop's own state triplet ──────────────────────────────────
@@ -1464,10 +1482,1013 @@ test_lock_time_hysteresis (void)
   dp_ratesync_destroy (s);
 }
 
-int
-main (void)
+/* settle_time is the loop filter's figure at the loop's own bn and zeta,
+   and follows a retune. Sabotage, each red here: the getter reading a
+   literal damping, and one reading a literal bandwidth. */
+static void
+test_settle_time (void)
 {
+  dp_ratesync_state_t *s
+      = dp_ratesync_create (8.0, RATESYNC_PULSE_RRC, _BETA, _SPAN, 2, 1024,
+                            0.01, 0.707, RATESYNC_TED_GARDNER);
+  DP_CHECK (s != NULL);
+  if (!s)
+    return;
+  DP_CHECK (
+      dp_ratesync_get_settle_time (s)
+      == dp_loop_filter_settle_time (0.01, 0.707, DP_LOOP_FILTER_SETTLE_EPS));
+  DP_CHECK_NEAR (dp_ratesync_get_settle_time (s), 259.49, 0.01);
+  DP_CHECK (dp_ratesync_configure (s, 0.004, 1.0) == DP_OK);
+  DP_CHECK (
+      dp_ratesync_get_settle_time (s)
+      == dp_loop_filter_settle_time (0.004, 1.0, DP_LOOP_FILTER_SETTLE_EPS));
+  DP_CHECK (dp_ratesync_get_settle_time (s)
+            == dp_ratesync_loop_settle_time (&s->loop));
+  /* A loop that does not steer never settles. */
+  DP_CHECK (dp_ratesync_set_bn (s, 0.0) == DP_OK);
+  DP_CHECK (isinf (dp_ratesync_get_settle_time (s)));
+  dp_ratesync_destroy (s);
+}
+
+/* settle_time held against the object itself, where the header claims it:
+   RRC, Gardner, a starting error of 0.25 symbol or less. At every symbol
+   from ceil(settle_time) the mean error over data patterns is at or under
+   2% of the start, plus RS_SETTLE_K standard errors of that mean
+   (ratesync_settle_test.h says what is measured and why it is a mean).
+
+   Why five standard errors. The bound is checked at every symbol from
+   settle_time (260) to 449, 190 of them, on each of five rows: 950
+   comparisons. For a loop that meets the claim, the mean passes its bound
+   by k standard errors at one comparison with the one-sided probability
+   of a t with 99 degrees of freedom, since the standard error is itself
+   estimated from the 100 patterns:
+
+       k    per comparison    expected false fails in 950    at least one
+       3    1.7e-3            1.6                            80%
+       4    6.1e-5            0.058                          at most 6%
+       5    1.2e-6            1.2e-3                         at most 0.12%
+
+   The last column at 3 takes the comparisons as independent; neighboring
+   symbols are not, so it is an overestimate. The others are the union
+   bound, which holds whatever the correlation. All are the worst case, a
+   true residual right at 2%, and that case is real: the 0.25 symbol row
+   sits there, so 6% is not small enough.
+
+   Further starts and the rectangle are the sweep's,
+   native/validation/ratesync_settle.c.
+
+   Sabotage, on these data: the loop built at half its bandwidth or at 0.8
+   of it, red at every row; at 0.9 of it, red at two. */
+#define _SETTLE_SEEDS 100
+
+static void
+test_settle_time_from_an_offset (void)
+{
+  /* offsets whose start is 0.06 to 0.25 symbol, both signs */
+  static const double taus[] = { 0.25, 0.375, 0.4375, 0.625, 0.6875 };
+  for (size_t i = 0; i < sizeof taus / sizeof *taus; i++)
+    {
+      rs_settle_t r;
+      const int   ran = rs_settle_measure (RATESYNC_PULSE_RRC, 4.0, 2, taus[i],
+                                           _SETTLE_SEEDS, &r);
+      DP_CHECK (ran);
+      if (!ran)
+        return;
+      printf ("  settle: start %+.4f symbol, worst residual from symbol %d "
+              "%.1f%% of it, %d symbols over the bound\n",
+              r.start, r.from, 100.0 * r.worst / fabs (r.start), r.over);
+      DP_CHECK (r.from < RS_SETTLE_END);
+      /* inside the range the claim is made over, and a start at all */
+      DP_CHECK (fabs (r.start) > 0.05 && fabs (r.start) <= 0.25);
+      DP_CHECK (r.over == 0);
+    }
+}
+
+/* mean (|Re y|)^2 / mean (Re y ^2) over y[a..b): 1 when every symbol is
+   read at its full height, lower as the reading instant leaves the eye. */
+static double
+_eye (const float _Complex *y, size_t a, size_t b)
+{
+  double sa = 0.0, sp = 0.0;
+  for (size_t i = a; i < b; i++)
+    {
+      double v = (double)crealf (y[i]);
+      sa += fabs (v);
+      sp += v * v;
+    }
+  double n = (double)(b - a);
+  return (b > a && sp > 0.0) ? (sa / n) * (sa / n) / (sp / n) : 0.0;
+}
+
+/* Symbol periods the cascade's fill takes: its outputs are dropped, not
+   emitted, so a count of symbols is short by this. */
+static double
+_primed (const dp_ratesync_state_t *s)
+{
+  return (double)(s->loop.prime_taps + 1u) / (double)s->loop.m;
+}
+
+/* The seed: where the next output reads, the caller's call, and the call
+   after the rate has been steered.
+     Sabotages, each shown red: the whole inputs owed left out of
+   dp_resamp_get_ctrl_lead() -> (1), every plan under unity; the group
+   delay left out of the seed -> (2); the seed's control first order
+   (`r / m` for `r / (m + r)`) -> (2); its sign -> (2); the on-time outputs
+   picked one early -> (2); the next output placed by the count of outputs
+   and not by the accumulator -> (3), the second seed. */
+/* dp_ratesync_loop_seed_eye(), read back from the loop it seeds: the
+ * output count gives the seed's whole part and the control its fraction
+ * (dp_ratesync_loop_seed(): ctrl = (R + held) m / (m + r) - R), so the
+ * seed is recovered without restating the conversion. Expected: the eye's
+ * distance past t_next, wrapped into one symbol, in output periods at the
+ * rate the loop holds. Eyes at 0, +0.3, -0.49, +3.7 and -2.2 symbols from
+ * t_next, the held rate kept and set. Bound: the recovery divides by
+ * ctrl + R and multiplies by m, so rounding is a few ulps of m; 1e-9 of an
+ * output is far under that and far over it. */
+static void
+test_seed_eye_direct (void)
+{
+  const double         offs[5] = { 0.0, 0.3, -0.49, 3.7, -2.2 };
+  dp_ratesync_state_t *s
+      = dp_ratesync_create (8.0, RATESYNC_PULSE_IANDD, 0.35, 8, 8, 1024, 0.01,
+                            0.707, RATESYNC_TED_GARDNER);
+  DP_CHECK (s != NULL);
+  if (!s)
+    return;
+  ratesync_loop_t *l     = &s->loop;
+  double           worst = 0.0;
+  for (int set = 0; set <= 1; set++)
+    for (int i = 0; i < 5; i++)
+      {
+        const double rate   = set ? 0.01 : 0.0;
+        const double t_next = 1000.25;
+        dp_ratesync_reset (s);
+        const double per = s->decim / (l->term_rate * (1.0 + rate));
+        const double sym = per * (double)l->m;
+        const double eye = t_next + offs[i] * sym;
+        DP_CHECK (
+            dp_ratesync_loop_seed_eye (l, s->decim, t_next, eye, rate, set)
+            == DP_OK);
+        double want = fmod (offs[i] * (double)l->m, (double)l->m);
+        if (want < 0.0)
+          want += (double)l->m;
+        const double m    = (double)l->m;
+        const double held = l->lf.integ * l->term_rate;
+        const double r
+            = m * (l->term_rate + held) / (l->ctrl + l->term_rate) - m;
+        const size_t k   = (l->prime_left % l->m + l->m - l->out_count) % l->m;
+        const double got = (double)k + r;
+        const double err = fabs (got - want);
+        worst            = err > worst ? err : worst;
+        DP_CHECK (err < 1e-9);
+      }
+  printf ("  seed_eye: 10 eyes, seeds within %.1e of an output\n", worst);
+  /* refused, with nothing changed */
+  const double c0 = l->ctrl;
+  DP_CHECK (dp_ratesync_loop_seed_eye (l, s->decim, 0.0, NAN, 0.0, 0)
+            == DP_ERR_INVALID);
+  DP_CHECK (dp_ratesync_loop_seed_eye (l, s->decim, 0.0, 1.0, 0.6, 1)
+            == DP_ERR_INVALID);
+  DP_CHECK (l->ctrl == c0);
+  dp_ratesync_destroy (s);
+}
+
+/* The built-in acquisition places the strobe where the eye is: a
+ * noiseless, alternating NRZ (on dp_tx's own sample-to-symbol mapping,
+ * so its eye is dp_tx_center()'s) has a pure symbol-rate line, so the
+ * estimate's own error is far under a sample. The block's origin is one
+ * input, 1 / sps = 0.125 symbol here; a bound of a quarter of it, 0.031,
+ * separates an origin one input off by 0.094 either way, chosen before
+ * the run from that distance alone. `chunk` splits the stream into
+ * steps() calls of that many inputs, so an attempt spans several. */
+static void
+acq_placement (size_t chunk)
+{
+  dp_tx_cfg_t c     = dp_tx_defaults ();
+  c.pulse           = DP_TX_NRZ;
+  c.sps             = 8.0;
+  c.nsym            = 1200;
+  c.seed            = 3u;
+  size_t          n = 0;
+  float _Complex *x = dp_tx_make (&c, NULL, &n);
+  DP_CHECK (x != NULL);
+  if (!x)
+    return;
+  const double lead = (double)c.span * c.sps;
+  for (size_t i = 0; i < n; i++)
+    {
+      const double k = floor (((double)i - lead) / c.sps - c.tau);
+      if (k >= 0.0)
+        x[i] = fmod (k, 2.0) ? -1.0f : 1.0f;
+    }
+  const double         eye0 = dp_tx_center (&c, 0);
+  dp_ratesync_state_t *s
+      = dp_ratesync_create (8.0, RATESYNC_PULSE_IANDD, 0.35, 8, 8, 1024, 0.01,
+                            0.707, RATESYNC_TED_GARDNER);
+  DP_CHECK (s != NULL);
+  if (!s)
+    return;
+  DP_CHECK (dp_ratesync_configure_acquisition (s, 64, 0.05) == DP_OK);
+  ratesync_loop_t *l   = &s->loop;
+  double           err = NAN;
+  float _Complex out[512];
+  /* the attempt through steps() calls of `chunk` inputs, until the seed
+     is behind the loop */
+  size_t i = 0;
+  while (i < n && !(l->state == RATESYNC_TRACKING && !l->seed_left))
+    {
+      const size_t k = chunk < n - i ? chunk : n - i;
+      (void)dp_ratesync_steps (s, x + i, k, out, 512);
+      i += k;
+    }
+  /* then one input a call, so the next strobe's read instant is known */
+  for (; i < n && isnan (err); i++)
+    {
+      const double next  = dp_ratesync_next_read (s);
+      const double per   = s->decim / (l->term_rate + l->ctrl);
+      const size_t ahead = (l->m - l->out_count % l->m) % l->m;
+      if (dp_ratesync_steps (s, x + i, 1, out, 512))
+        {
+          const double d = (next + (double)ahead * per - eye0) / c.sps;
+          err            = d - floor (d + 0.5);
+        }
+    }
+  printf ("  acquisition, chunks of %zu: first tracked strobe %+.4f symbol "
+          "from the eye (bound 0.031)\n",
+          chunk, err);
+  DP_CHECK (fabs (err) < 0.25 / 8.0);
+  free (x);
+  dp_ratesync_destroy (s);
+}
+
+static void
+test_acquisition_places_the_strobe (void)
+{
+  acq_placement (1);
+  acq_placement (37);   /* a 64-symbol block spans 14 calls */
+  acq_placement (1000); /* and one call spans the whole attempt */
+}
+
+static void
+test_seed (void)
+{
+  static const struct
+  {
+    double sps;
+    size_t m;
+  } plan[]
+      = { { 4.0, 2 }, { 5.0, 2 }, { 8.0, 4 }, { 17.333, 4 }, { 67.3, 2 } };
+  static const double taus[]
+      = { 0.0, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87 };
+
+  /* (1) Unsteered, the accumulator and the count of outputs say the same
+     thing at every input: decim * (term_in + lead) is outputs / rate. */
+  for (size_t pi = 0; pi < sizeof plan / sizeof *plan; pi++)
+    {
+      const double         sps = plan[pi].sps;
+      dp_ratesync_state_t *s   = dp_ratesync_create (
+          sps, RATESYNC_PULSE_RRC, _BETA, _SPAN, plan[pi].m, 1024, 0.0, 0.707,
+          RATESYNC_TED_GARDNER);
+      size_t          n = 0;
+      float _Complex *x = _tx (sps, 0.3, &n);
+      DP_CHECK (s != NULL && x != NULL);
+      if (!s || !x)
+        {
+          dp_ratesync_destroy (s);
+          free (x);
+          continue;
+        }
+      double worst = 0.0;
+      size_t lim   = n < 6000 ? n : 6000;
+      for (size_t i = 0; i < lim; i++)
+        {
+          float _Complex y;
+          (void)ratesync_step (s, x[i], &y);
+          double outs = (double)(s->loop.out_count + s->loop.prime_taps + 1u
+                                 - s->loop.prime_left);
+          double here = s->decim
+                        * ((double)s->term_in
+                           + dp_resamp_get_ctrl_lead (s->loop.term));
+          double d    = fabs (here - outs * sps / (double)plan[pi].m);
+          if (d > worst)
+            worst = d;
+        }
+      printf ("  seed: sps %.3f m %zu, next output placed within %.2e "
+              "inputs of outputs / rate\n",
+              sps, plan[pi].m, worst);
+      DP_CHECK (s->in_count == lim);
+      DP_CHECK (worst < 1e-4);
+      dp_ratesync_destroy (s);
+      free (x);
+    }
+
+  /* (2) The caller's seed, on a loop that does not steer (bn = 0), so
+     where the symbols are read is the seed's doing alone. Seeded, the eye
+     is open at every offset; unseeded, the same stream is read wherever
+     the count happens to fall, and at some offset that is not the eye. */
+  for (size_t pi = 0; pi < sizeof plan / sizeof *plan; pi++)
+    {
+      const double sps        = plan[pi].sps;
+      double       worst_seed = 1.0, worst_none = 1.0;
+      for (size_t ti = 0; ti < sizeof taus / sizeof *taus; ti++)
+        for (int seeded = 0; seeded < 2; seeded++)
+          {
+            dp_ratesync_state_t *s = dp_ratesync_create (
+                sps, RATESYNC_PULSE_RRC, _BETA, _SPAN, plan[pi].m, 1024, 0.0,
+                0.707, RATESYNC_TED_GARDNER);
+            size_t          n = 0;
+            float _Complex *x = _tx (sps, taus[ti], &n);
+            float _Complex *y = malloc ((n + 8) * sizeof *y);
+            DP_CHECK (s != NULL && x != NULL && y != NULL);
+            if (!s || !x || !y)
+              {
+                dp_ratesync_destroy (s);
+                free (x);
+                free (y);
+                continue;
+              }
+            /* symbol k's center, on the input's timeline */
+            const double eye = ((double)_SPAN + taus[ti]) * sps;
+            /* at half the offsets the seed comes before the first
+               input, while the cascade has still to fill */
+            const size_t at = (ti & 1u) ? 0u : (size_t)(300.0 * sps);
+            size_t       ny = 0, y_at = 0;
+            for (size_t i = 0; i < n; i++)
+              {
+                if (i == at)
+                  {
+                    y_at = ny;
+                    if (seeded)
+                      DP_CHECK (dp_ratesync_seed (s, eye, 0.0) == DP_OK);
+                  }
+                ny += (size_t)ratesync_step (s, x[i], &y[ny]);
+              }
+            /* one symbol a symbol period, seed or no seed */
+            DP_CHECK (fabs ((double)ny + _primed (s) - (double)n / sps) < 4.0);
+            double e = _eye (y, y_at + 4, ny - 4);
+            if (seeded)
+              {
+                DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_TRACKING);
+                if (e < worst_seed)
+                  worst_seed = e;
+              }
+            else if (e < worst_none)
+              worst_none = e;
+            dp_ratesync_destroy (s);
+            free (x);
+            free (y);
+          }
+      printf ("  seed: sps %.3f m %zu, worst eye over %zu offsets: seeded "
+              "%.3f, unseeded %.3f\n",
+              sps, plan[pi].m, sizeof taus / sizeof *taus, worst_seed,
+              worst_none);
+      DP_CHECK (worst_seed > 0.97);
+      DP_CHECK (worst_none < 0.90);
+    }
+
+  /* (3) After the rate has been steered. Symbols 0.2% long; the first
+     seed gives the loop that rate, which it holds (bn = 0), and a second
+     seed 1200 symbols on names an eye center of the same stream. The
+     outputs' count no longer says where an output reads; the eye has to
+     stay open through both. */
+  {
+    const double         sps = 8.0, stretch = 1.002;
+    dp_ratesync_state_t *s
+        = dp_ratesync_create (sps, RATESYNC_PULSE_RRC, _BETA, _SPAN, 2, 1024,
+                              0.0, 0.707, RATESYNC_TED_GARDNER);
+    dp_tx_cfg_t c     = _tx_cfg (sps, 0.37);
+    c.rate            = stretch;
+    size_t          n = 0;
+    float _Complex *x = dp_tx_make (&c, NULL, &n);
+    float _Complex *y = malloc ((n + 8) * sizeof *y);
+    DP_CHECK (s != NULL && x != NULL && y != NULL);
+    if (s && x && y)
+      {
+        const double sym  = sps * stretch;
+        const double eye  = (double)_SPAN * sym + 0.37 * sps;
+        const double rate = 1.0 / stretch - 1.0;
+        const size_t at1 = (size_t)(300.0 * sym), at2 = (size_t)(1500.0 * sym);
+        size_t       ny = 0, y1 = 0, y2 = 0;
+        for (size_t i = 0; i < n; i++)
+          {
+            if (i == at1)
+              {
+                y1 = ny;
+                DP_CHECK (dp_ratesync_seed (s, eye, rate) == DP_OK);
+              }
+            if (i == at2)
+              {
+                y2 = ny;
+                /* an eye center 2000 symbols on: any one will do */
+                DP_CHECK (dp_ratesync_seed (s, eye + 2000.0 * sym, rate)
+                          == DP_OK);
+              }
+            ny += (size_t)ratesync_step (s, x[i], &y[ny]);
+          }
+        double e1 = _eye (y, y1 + 4, y2), e2 = _eye (y, y2 + 4, ny - 4);
+        printf ("  seed: symbols 0.2%% long, eye %.3f after the first seed, "
+                "%.3f after the second\n",
+                e1, e2);
+        DP_CHECK (e1 > 0.97);
+        DP_CHECK (e2 > 0.97);
+        DP_CHECK (s->loop.lf.integ == rate);
+      }
+    dp_ratesync_destroy (s);
+    free (x);
+    free (y);
+  }
+
+  /* Refusals change nothing: an eye that is not a number, a rate of half
+     a symbol a symbol. */
+  {
+    dp_ratesync_state_t *s
+        = dp_ratesync_create (8.0, RATESYNC_PULSE_RRC, _BETA, _SPAN, 2, 1024,
+                              0.01, 0.707, RATESYNC_TED_GARDNER);
+    DP_CHECK (s != NULL);
+    if (s)
+      {
+        size_t          n = 0;
+        float _Complex *x = _tx (8.0, 0.0, &n);
+        float _Complex y;
+        for (size_t i = 0; x && i < 2000; i++)
+          (void)ratesync_step (s, x[i], &y);
+        size_t nb = dp_ratesync_state_bytes (s);
+        char  *b0 = malloc (nb), *b1 = malloc (nb);
+        DP_CHECK (b0 != NULL && b1 != NULL);
+        if (b0 && b1)
+          {
+            dp_ratesync_get_state (s, b0);
+            DP_CHECK (dp_ratesync_seed (s, NAN, 0.0) == DP_ERR_INVALID);
+            DP_CHECK (dp_ratesync_seed (s, INFINITY, 0.0) == DP_ERR_INVALID);
+            DP_CHECK (dp_ratesync_seed (s, 3.0, 0.5) == DP_ERR_INVALID);
+            DP_CHECK (dp_ratesync_seed (s, 3.0, NAN) == DP_ERR_INVALID);
+            dp_ratesync_get_state (s, b1);
+            DP_CHECK (memcmp (b0, b1, nb) == 0);
+            DP_CHECK (dp_ratesync_seed (s, 3.0, 0.0) == DP_OK);
+          }
+        free (b0);
+        free (b1);
+        free (x);
+      }
+    dp_ratesync_destroy (s);
+  }
+}
+
+/* A rectangle stream in three parts: `a` symbols of signal, `gap` symbols
+   of nothing, `b` symbols of signal whose symbol edges sit `shift` samples
+   off the first part's. Symbols `stretch` of nominal long. */
+static float _Complex *
+_tx_gap (double sps, double stretch, size_t a, size_t gap, size_t b,
+         size_t shift, size_t *n_out)
+{
+  dp_tx_cfg_t c     = _tx_cfg (sps, 0.0);
+  c.pulse           = DP_TX_NRZ;
+  c.rate            = stretch;
+  c.nsym            = a + gap + b + 8;
+  size_t          n = 0;
+  float _Complex *x = dp_tx_make (&c, NULL, &n);
+  if (!x)
+    return NULL;
+  const double    sym = sps * stretch;
+  size_t          g0  = (size_t)((double)(a + _SPAN) * sym);
+  size_t          g1  = g0 + (size_t)((double)gap * sym);
+  float _Complex *o   = calloc (n, sizeof *o);
+  if (o)
+    {
+      for (size_t i = 0; i < g0 && i < n; i++)
+        o[i] = x[i];
+      for (size_t i = g1; i + shift < n; i++)
+        o[i] = x[i + shift];
+      *n_out = n - shift;
+    }
+  free (x);
+  return o;
+}
+
+/* The three states. Sabotages, each shown red: a loop whose owner does
+   not acquire leaving tracking -> the first block; the estimator not
+   reset at a new acquisition -> the reacquisition's eye; presence not
+   read -> the coast; the coast's rate zeroed -> the held rate; the rate
+   kept when acquiring -> the zero rate; the miss run not counted -> the
+   never-declared return; the acquisition left out of settle_time. */
+static void
+test_lifecycle (void)
+{
+  const double sps = 8.0;
+  const size_t L   = 128;
+
+  /* No acquisition: tracking from reset to the end, through a loss of
+     signal, and `valid` is the lock flag. */
+  {
+    dp_ratesync_state_t *s
+        = dp_ratesync_create (sps, RATESYNC_PULSE_IANDD, _BETA, _SPAN, 4, 1024,
+                              0.01, 0.707, RATESYNC_TED_GARDNER);
+    size_t          n = 0;
+    float _Complex *x = _tx_gap (sps, 1.0, 1200, 1200, 400, 0, &n);
+    DP_CHECK (s != NULL && x != NULL);
+    int was_valid = 0, dropped = 0;
+    for (size_t i = 0; s && x && i < n; i++)
+      {
+        float _Complex y;
+        (void)ratesync_step (s, x[i], &y);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_TRACKING);
+        DP_CHECK (dp_ratesync_get_valid (s) == dp_ratesync_get_locked (s));
+        /* and nothing of the machine has run: no decision was read, no
+           acquisition started, no seed made */
+        DP_CHECK (!s->loop.had_lock && !s->acq_run && !s->loop.seed_left);
+        if (dp_ratesync_get_valid (s))
+          was_valid = 1;
+        else if (was_valid)
+          dropped = 1;
+      }
+    DP_CHECK (was_valid && dropped);
+    dp_ratesync_destroy (s);
+    free (x);
+  }
+
+  /* The domain of the setting. */
+  {
+    dp_ratesync_state_t *s
+        = dp_ratesync_create (sps, RATESYNC_PULSE_IANDD, _BETA, _SPAN, 4, 1024,
+                              0.01, 0.707, RATESYNC_TED_GARDNER);
+    dp_ratesync_state_t *under4
+        = dp_ratesync_create (3.0, RATESYNC_PULSE_RRC, _BETA, _SPAN, 2, 1024,
+                              0.01, 0.707, RATESYNC_TED_GARDNER);
+    DP_CHECK (s != NULL && under4 != NULL);
+    if (s && under4)
+      {
+        DP_CHECK (under4->est == NULL && s->est != NULL);
+        DP_CHECK (dp_ratesync_configure_acquisition (under4, L, 0.05)
+                  == DP_ERR_INVALID);
+        DP_CHECK (dp_ratesync_configure_acquisition (under4, 0, 0.05)
+                  == DP_OK);
+        DP_CHECK (dp_ratesync_configure_acquisition (s, L, 0.0)
+                  == DP_ERR_INVALID);
+        DP_CHECK (dp_ratesync_configure_acquisition (s, L, 1.0)
+                  == DP_ERR_INVALID);
+        DP_CHECK (dp_ratesync_configure_acquisition (s, L, NAN)
+                  == DP_ERR_INVALID);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_TRACKING);
+        const double t0 = dp_ratesync_get_settle_time (s);
+        DP_CHECK (dp_ratesync_configure_acquisition (s, L, 0.05) == DP_OK);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_ACQUIRING);
+        /* one attempt ahead of the loop */
+        DP_CHECK (dp_ratesync_get_settle_time (s)
+                  == t0
+                         + ((double)s->est->lead / TIMING_EST_MATCHED_SPS
+                            + (double)L + 2.0));
+        DP_CHECK (s->est->lead > 0);
+        dp_ratesync_reset (s);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_ACQUIRING);
+        DP_CHECK (dp_ratesync_configure_acquisition (s, 0, 0.0) == DP_OK);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_TRACKING);
+        DP_CHECK (dp_ratesync_get_settle_time (s) == t0);
+      }
+    dp_ratesync_destroy (s);
+    dp_ratesync_destroy (under4);
+  }
+
+  /* Signal, nothing, signal again with its symbol edges 3 samples off and
+     its symbols 0.1% long; `present` is the owner's presence input. */
+  for (int present = 0; present < 3; present++)
+    {
+      const double         stretch = 1.001;
+      dp_ratesync_state_t *s
+          = dp_ratesync_create (sps, RATESYNC_PULSE_IANDD, _BETA, _SPAN, 4,
+                                1024, 0.01, 0.707, RATESYNC_TED_GARDNER);
+      size_t          n = 0;
+      float _Complex *x = _tx_gap (sps, stretch, 1500, 1200, 1500, 3, &n);
+      float _Complex *y = malloc ((n + 8) * sizeof *y);
+      DP_CHECK (s != NULL && x != NULL && y != NULL);
+      if (!s || !x || !y)
+        {
+          dp_ratesync_destroy (s);
+          free (x);
+          free (y);
+          continue;
+        }
+      DP_CHECK (dp_ratesync_configure_acquisition (s, L, 0.05) == DP_OK);
+      DP_CHECK (dp_ratesync_get_presence (s) == 0);
+      dp_ratesync_set_presence (s, present != 0);
+      DP_CHECK (dp_ratesync_get_presence (s) == (present != 0));
+
+      const double sym  = sps * stretch;
+      const size_t g0   = (size_t)((double)(1500 + _SPAN) * sym);
+      const size_t g1   = g0 + (size_t)(1200.0 * sym);
+      const double want = 1.0 / stretch - 1.0; /* the loop's rate state */
+      size_t       ny = 0, first_track = 0, first_valid = 0, left = 0;
+      size_t       back = 0, valid2 = 0, y_back = 0;
+      int          left_to      = -1;
+      double       rate_at_drop = 0.0, rate_after = 0.0, rate_seeded = 0.0;
+      int          prev = dp_ratesync_get_lifecycle (s);
+      for (size_t i = 0; i < n; i++)
+        {
+          /* case 2: presence drops in the middle of the coast */
+          if (present == 2 && i == g0 + (size_t)(1000.0 * sym))
+            {
+              DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_COASTING);
+              dp_ratesync_set_presence (s, 0);
+              DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_ACQUIRING);
+              DP_CHECK (s->loop.lf.integ == 0.0);
+              DP_CHECK (dp_ratesync_get_ctrl (s) == 0.0);
+            }
+          const double integ_before = s->loop.lf.integ;
+          ny += (size_t)ratesync_step (s, x[i], &y[ny]);
+          int now = dp_ratesync_get_lifecycle (s);
+          if (now != prev)
+            {
+              if (prev == RATESYNC_ACQUIRING && !first_track)
+                first_track = ny;
+              else if (prev == RATESYNC_TRACKING && !left)
+                {
+                  left         = i;
+                  left_to      = now;
+                  rate_at_drop = integ_before;
+                  rate_after   = s->loop.lf.integ;
+                  DP_CHECK (dp_ratesync_get_ctrl (s)
+                            == s->loop.lf.integ * s->loop.term_rate);
+                }
+              else if (now == RATESYNC_TRACKING && left && !back)
+                {
+                  back        = i;
+                  y_back      = ny;
+                  rate_seeded = s->loop.lf.integ;
+                }
+              prev = now;
+            }
+          if (dp_ratesync_get_valid (s))
+            {
+              if (!first_valid)
+                first_valid = ny;
+              if (back && !valid2)
+                valid2 = ny;
+            }
+          /* valid is never up outside tracking */
+          DP_CHECK (!dp_ratesync_get_valid (s) || now == RATESYNC_TRACKING);
+        }
+      printf ("  lifecycle (presence %d): tracking at symbol %zu, valid at "
+              "%zu, left tracking at input %zu for state %d (gap %zu..%zu), "
+              "back at input %zu, valid again %zu symbols on; rate %.6f at "
+              "the drop, %.6f after, %.6f at the reseed (signal's %.6f)\n",
+              present, first_track, first_valid, left, left_to, g0, g1, back,
+              valid2 - y_back, rate_at_drop, rate_after, rate_seeded, want);
+      /* acquired by count: the estimator's lead-in, one block, the seed */
+      DP_CHECK (first_track > L
+                && (double)first_track
+                       < (double)s->est->lead / TIMING_EST_MATCHED_SPS
+                             + (double)L + 8.0);
+      DP_CHECK (first_valid > first_track);
+      /* the lock drops n_down decisions into the gap, not before */
+      DP_CHECK (left > g0 && left < g1);
+      DP_CHECK (left_to == (present ? RATESYNC_COASTING : RATESYNC_ACQUIRING));
+      DP_CHECK (fabs (rate_at_drop) < 5e-3);
+      if (present)
+        DP_CHECK (rate_after == rate_at_drop); /* held */
+      else
+        DP_CHECK (rate_after == 0.0);
+      /* signal again: reseeded within one block of its return */
+      DP_CHECK (back > g1 && (double)(back - g1) < ((double)L + 40.0) * sym);
+      if (present == 1)
+        DP_CHECK (rate_seeded == rate_at_drop); /* the held rate, kept */
+      else
+        DP_CHECK (rate_seeded == 0.0);
+      DP_CHECK (valid2 > y_back);
+      /* one symbol a symbol period, in every state */
+      DP_CHECK (fabs ((double)ny + _primed (s) - (double)n / sym) < 4.0);
+      /* and the reacquired stream is read in its eye from the seed on,
+         before the loop could have pulled it there: the 60 symbols after
+         the seed's two */
+      DP_CHECK (_eye (y, y_back + 4, y_back + 64) > 0.97);
+      DP_CHECK (_eye (y, y_back + 8, ny - 4) > 0.97);
+      dp_ratesync_destroy (s);
+      free (x);
+      free (y);
+    }
+
+  /* A seed on nothing: tracking that never declares goes back to acquiring
+     after n_down decisions that were not hits, and not one sooner. */
+  {
+    dp_ratesync_state_t *s
+        = dp_ratesync_create (sps, RATESYNC_PULSE_IANDD, _BETA, _SPAN, 4, 1024,
+                              0.01, 0.707, RATESYNC_TED_GARDNER);
+    DP_CHECK (s != NULL);
+    if (s)
+      {
+        DP_CHECK (dp_ratesync_configure_acquisition (s, L, 0.05) == DP_OK);
+        float _Complex y;
+        for (size_t i = 0; i < 400; i++)
+          (void)ratesync_step (s, 0.0f, &y);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_ACQUIRING);
+        DP_CHECK (dp_ratesync_seed (s, 0.0, 0.0) == DP_OK);
+        DP_CHECK (dp_ratesync_get_lifecycle (s) == RATESYNC_TRACKING);
+        size_t syms = 0, went = 0;
+        for (size_t i = 0; i < (size_t)(1200.0 * sps) && !went; i++)
+          {
+            syms += (size_t)ratesync_step (s, 0.0f, &y);
+            if (dp_ratesync_get_lifecycle (s) == RATESYNC_ACQUIRING)
+              went = syms;
+          }
+        const size_t decisions = s->loop.lock.n_down * s->loop.avgs;
+        printf ("  lifecycle: a seed on nothing returns to acquiring %zu "
+                "symbols on (%u decisions of %zu)\n",
+                went, s->loop.lock.n_down, s->loop.avgs);
+        /* the seed's two open symbols, then the decisions */
+        DP_CHECK (went >= decisions && went <= decisions + 4);
+      }
+    dp_ratesync_destroy (s);
+  }
+
+  /* State: a split in the middle of an acquisition and in the middle of a
+     coast resumes bit for bit on an object that was never configured; and
+     blobs this object does not reach are refused, changing nothing. */
+  {
+    size_t          n = 0;
+    float _Complex *x = _tx_gap (sps, 1.001, 1500, 1200, 600, 3, &n);
+    DP_CHECK (x != NULL);
+    static const size_t cuts[] = { 517, 19000, 0 };
+    for (size_t ci = 0; x && cuts[ci]; ci++)
+      {
+        dp_ratesync_state_t *a
+            = dp_ratesync_create (sps, RATESYNC_PULSE_IANDD, _BETA, _SPAN, 4,
+                                  1024, 0.01, 0.707, RATESYNC_TED_GARDNER);
+        dp_ratesync_state_t *b
+            = dp_ratesync_create (sps, RATESYNC_PULSE_IANDD, _BETA, _SPAN, 4,
+                                  1024, 0.01, 0.707, RATESYNC_TED_GARDNER);
+        DP_CHECK (a != NULL && b != NULL);
+        if (a && b)
+          {
+            DP_CHECK (dp_ratesync_configure_acquisition (a, L, 0.05) == DP_OK);
+            dp_ratesync_set_presence (a, 1);
+            float _Complex ya = 0.0f, yb = 0.0f;
+            for (size_t i = 0; i < cuts[ci]; i++)
+              (void)ratesync_step (a, x[i], &ya);
+            DP_CHECK (dp_ratesync_get_lifecycle (a)
+                      == (ci == 0 ? RATESYNC_ACQUIRING : RATESYNC_COASTING));
+            size_t nb   = dp_ratesync_state_bytes (a);
+            char  *blob = malloc (nb), *keep = malloc (nb);
+            DP_CHECK (blob != NULL && keep != NULL
+                      && nb == dp_ratesync_state_bytes (b));
+            if (blob && keep)
+              {
+                dp_ratesync_get_state (a, blob);
+                /* refusals first, on the untouched twin */
+                dp_ratesync_get_state (b, keep);
+                {
+                  dp_ratesync_state_t bad = *a;
+                  char               *bb  = malloc (nb);
+                  DP_CHECK (bb != NULL);
+                  if (bb)
+                    {
+                      bad.loop.state = 7; /* no such state */
+                      dp_ratesync_get_state (&bad, bb);
+                      DP_CHECK (dp_ratesync_set_state (b, bb)
+                                == DP_ERR_INVALID);
+                      bad             = *a;
+                      bad.acq_quality = 2.0; /* outside the setting */
+                      dp_ratesync_get_state (&bad, bb);
+                      DP_CHECK (dp_ratesync_set_state (b, bb)
+                                == DP_ERR_INVALID);
+                      bad             = *a;
+                      bad.acq_symbols = 0; /* not tracking, no acquisition */
+                      bad.acq_run     = 0;
+                      dp_ratesync_get_state (&bad, bb);
+                      DP_CHECK (dp_ratesync_set_state (b, bb)
+                                == DP_ERR_INVALID);
+                      bad         = *a;
+                      bad.term_in = bad.in_count + 1u;
+                      dp_ratesync_get_state (&bad, bb);
+                      DP_CHECK (dp_ratesync_set_state (b, bb)
+                                == DP_ERR_INVALID);
+                      bad                = *a;
+                      bad.loop.seed_left = 2u * bad.loop.m + 1u;
+                      dp_ratesync_get_state (&bad, bb);
+                      DP_CHECK (dp_ratesync_set_state (b, bb)
+                                == DP_ERR_INVALID);
+                      /* The case the restore of the loop exists for: the
+                         LAST child refuses, the estimator, after the
+                         cascade and the loop have both taken the blob.
+                         `b` is fresh and `a` is far along, so a loop left
+                         holding the blob's state would not match `keep`.
+                         Sabotage, shown red here: the loop not put back. */
+                      memcpy (bb, blob, nb);
+                      bb[nb - dp_timing_est_state_bytes (a->est)] ^= 0x5a;
+                      DP_CHECK (dp_ratesync_set_state (b, bb)
+                                == DP_ERR_INVALID);
+                      dp_ratesync_get_state (b, bb);
+                      DP_CHECK (memcmp (bb, keep, nb) == 0);
+                      DP_CHECK (b->loop.acquires == 0);
+                    }
+                  free (bb);
+                }
+                DP_CHECK (dp_ratesync_set_state (b, blob) == DP_OK);
+                DP_CHECK (b->acq_symbols == L && b->loop.acquires == 1);
+                int same = 1;
+                for (size_t i = cuts[ci]; i < n; i++)
+                  {
+                    int ra = ratesync_step (a, x[i], &ya);
+                    int rb = ratesync_step (b, x[i], &yb);
+                    if (ra != rb || (ra && memcmp (&ya, &yb, sizeof ya) != 0)
+                        || dp_ratesync_get_lifecycle (a)
+                               != dp_ratesync_get_lifecycle (b))
+                      same = 0;
+                  }
+                DP_CHECK (same);
+                DP_CHECK (dp_ratesync_get_lifecycle (a) == RATESYNC_TRACKING);
+              }
+            free (blob);
+            free (keep);
+          }
+        dp_ratesync_destroy (a);
+        dp_ratesync_destroy (b);
+      }
+    free (x);
+  }
+}
+
+/* One strobe per input (doppler#3289). The converter holds the steered rate
+ * at ratesync_rate_bound(m): at or under m (two strobes need m + 1 outputs
+ * from one input), at or under the call's fold (nothing spills into the
+ * converter's debt), and a power of two (only there is the bound exact: the
+ * terminal stage steps by floor(2^32/delta)). Both sides of the edge, at
+ * m 2 (bound 2) and m 6 (bound 4): forced to the bound, an input yields
+ * exactly the bound and never more; forced past it, the same (clamped); at
+ * no input does an output wait as debt, and none holds two strobes.
+ * Sabotages: the bound left unset -> at m 2, an input yields 3 and holds two
+ * strobes; the bound set to m, as first written -> at m 6, outputs spill
+ * into the debt (ctrl_ahead), red. */
+static void
+test_a_forced_control_never_shares_an_input (void)
+{
+  const size_t ms[2]   = { 2, 6 };
+  const double over[2] = { 0.0, 0.5 }; /* steered rate bound + over */
+  for (size_t q = 0; q < 2; q++)
+    for (size_t v = 0; v < 2; v++)
+      {
+        const size_t         m = ms[q];
+        size_t               n = 0;
+        float _Complex      *x = _tx (8.0, 0.0, &n);
+        dp_ratesync_state_t *s
+            = dp_ratesync_create (8.0, RATESYNC_PULSE_RRC, _BETA, _SPAN, m,
+                                  1024, 0.01, 0.707, RATESYNC_TED_GARDNER);
+        DP_CHECK (x && s);
+        if (!x || !s)
+          {
+            free (x);
+            dp_ratesync_destroy (s);
+            return;
+          }
+        const double b = ratesync_rate_bound (m);
+        /* only a transient meets the bound: the nominal rate is under it
+           (measured: at most 0.71 of it, every even m, sps m..512,
+           doppler#3408; a Debug create asserts it) */
+        DP_CHECK (s->loop.term_rate < b);
+        const resamp_state_t *term
+            = (const resamp_state_t *)s->mf->stage_ptrs[s->mf->n_stages - 1];
+        const double ctrl = b + over[v] - s->loop.term_rate;
+        size_t       most = 0, shared = 0, owed = 0;
+        for (size_t i = 0; i < n; i++)
+          {
+            s->loop.ctrl    = ctrl; /* forced: the loop's own is overwritten */
+            const size_t o0 = s->loop.out_count;
+            float _Complex y;
+            (void)ratesync_step (s, x[i], &y);
+            const size_t o1 = s->loop.out_count, outs = o1 - o0;
+            size_t       strobes = 0;
+            for (size_t k = o0; k < o1; k++)
+              strobes += k % m == 0;
+            most = outs > most ? outs : most;
+            shared += strobes > 1;
+            owed += term->ctrl_ahead > 0;
+          }
+        DP_CHECK_MSG ((double)most == b,
+                      "the bound is reached, and never passed");
+        DP_CHECK_MSG (shared == 0, "no input holds two strobes");
+        DP_CHECK_MSG (owed == 0, "no output waits as the converter's debt");
+        if ((double)most != b || shared || owed)
+          DP_TEST_ERR ("  m %zu, bound %.0f + %.1f: up to %zu outputs an "
+                       "input, %zu inputs held two strobes, %zu owed\n",
+                       m, b, over[v], most, shared, owed);
+        dp_ratesync_destroy (s);
+        free (x);
+      }
+}
+
+/* The bound is never reached while tracking (doppler#3289): on a clean
+ * stream at a clock offset, the steered rate stays under m once locked, so
+ * the clamp costs tracking nothing. */
+static void
+test_tracking_stays_under_the_rate_bound (void)
+{
+  const size_t         m = 2;
+  size_t               n = 0;
+  float _Complex      *x = _tx (4.0, 0.37, &n);
+  dp_ratesync_state_t *s
+      = dp_ratesync_create (4.0, RATESYNC_PULSE_RRC, _BETA, _SPAN, m, 1024,
+                            0.01, 0.707, RATESYNC_TED_GARDNER);
+  DP_CHECK (x && s);
+  if (!x || !s)
+    {
+      free (x);
+      dp_ratesync_destroy (s);
+      return;
+    }
+  double worst = 0.0;
+  for (size_t i = 0; i < n; i++)
+    {
+      float _Complex y;
+      (void)ratesync_step (s, x[i], &y);
+      const double steered = s->loop.term_rate + s->loop.ctrl;
+      worst                = steered > worst ? steered : worst;
+    }
+  DP_CHECK_MSG (worst < (double)m, "tracking never reaches the rate bound");
+  if (!(worst < (double)m))
+    DP_TEST_ERR ("  steered rate reached %.4f against m %zu\n", worst, m);
+  dp_ratesync_destroy (s);
+  free (x);
+}
+
+/* The bound's premise is asserted at create (doppler#3408): the nominal
+ * terminal rate is under the converter's steered-rate bound, so only a
+ * transient meets the clamp. No geometry RateSync or MpskReceiver accepts
+ * breaks it -- both refuse an interpolating terminal stage, and
+ * test_a_forced_control_never_shares_an_input pins `term_rate < bound` at
+ * ones they do -- so the failing case is forced: the cascade RateSync would
+ * build at sps = m / 2, which its create refuses, bounded as RateSync bounds
+ * it and bound to the loop through the one site both owners share.
+ *
+ * abort() raises SIGABRT; catching it and leaving with status 0 is the pass
+ * (test_clib_common's section 9). Returning from the binding at all is the
+ * failure. Run as `test_ratesync_core --abort rate-bound-premise` by its own
+ * ctest (ratesync_extra.cmake). A build without assertions (NDEBUG) has
+ * nothing to fire, so it reports SKIPPED (exit 77), never passed.
+ * Sabotage: the assert removed -> "the binding returned", red. */
+#ifndef NDEBUG
+/* Only a build with assertions installs it (below). */
+static void
+_on_abort (int sig)
+{
+  (void)sig;
+  _Exit (0);
+}
+#endif
+
+static int
+_abort_mode (const char *which)
+{
+  if (strcmp (which, "rate-bound-premise") != 0)
+    return 2;
+  const size_t              m   = 2;
+  const double              sps = 1.0; /* under m: create refuses it */
+  dp_RateConverter_state_t *rc  = dp_RateConverter_create_matched (
+      (double)m / sps, 1, RATESYNC_PULSE_RRC, _BETA, _SPAN, (double)m, 1024);
+  if (!rc || rc->n_stages < 1
+      || rc->stage_types[rc->n_stages - 1] != RC_STAGE_RESAMP)
+    {
+      DP_TEST_ERR ("FAIL: the forced cascade has no terminal resampler\n");
+      dp_RateConverter_destroy (rc);
+      return 1;
+    }
+  rc->ctrl_rate_max = ratesync_rate_bound (m);
+  const double term = dp_resamp_get_rate (
+      (const resamp_state_t *)rc->stage_ptrs[rc->n_stages - 1]);
+  /* the premise of the case itself: the geometry does break the bound's */
+  if (!(term >= rc->ctrl_rate_max))
+    {
+      DP_TEST_ERR ("FAIL: the forced geometry's terminal rate %.4f is under "
+                   "the bound %.0f: it tests nothing\n",
+                   term, rc->ctrl_rate_max);
+      dp_RateConverter_destroy (rc);
+      return 1;
+    }
+#ifdef NDEBUG
+  dp_RateConverter_destroy (rc);
+  DP_TEST_ERR ("SKIP: NDEBUG -- no assertion to fire\n");
+  return 77;
+#else
+#ifdef _MSC_VER
+  _set_abort_behavior (0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+  (void)signal (SIGABRT, _on_abort);
+  ratesync_loop_t l;
+  dp_ratesync_loop_init (&l, sps, m, 0.01, 0.707, RATESYNC_TED_GARDNER);
+  dp_ratesync_loop_bind_cascade (&l, rc);
+  dp_RateConverter_destroy (rc);
+  DP_TEST_ERR ("FAIL: the binding returned with the terminal rate %.4f at "
+               "or over the bound %.0f\n",
+               term, ratesync_rate_bound (m));
+  return 1;
+#endif
+}
+
+int
+main (int argc, char **argv)
+{
+  if (argc == 3 && strcmp (argv[1], "--abort") == 0)
+    return _abort_mode (argv[2]);
+
   test_invalid_params ();
+  test_a_forced_control_never_shares_an_input ();
+  test_tracking_stays_under_the_rate_bound ();
   test_owns_a_matched_cascade ();
   test_locks_across_planned_cascades ();
   test_tracks_a_clock_offset ();
@@ -1481,7 +2502,7 @@ main (void)
   test_loop_without_the_object ();
   test_ctrl_scale_is_the_terminal_rate ();
   test_clipped_reports_overdrive ();
-  test_iandd_needs_m4 ();
+  test_iandd_locks_at_m2 ();
   test_loop_state_roundtrip ();
   test_telemetry_attach_is_atomic ();
   test_configure_semantics ();
@@ -1489,6 +2510,12 @@ main (void)
   test_sps_equals_m_boundary ();
   test_amplitude_law ();
   test_lock_time_hysteresis ();
+  test_settle_time ();
+  test_settle_time_from_an_offset ();
+  test_seed ();
+  test_seed_eye_direct ();
+  test_acquisition_places_the_strobe ();
+  test_lifecycle ();
 
   DP_TEST_END ("test_ratesync_core");
 }

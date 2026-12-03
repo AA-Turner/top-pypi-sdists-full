@@ -112,7 +112,7 @@ def sync_detailed(
     failure and the other rails; nothing was taken and the order is payable again.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConfirmOrderCardPaymentBody):
 
@@ -153,7 +153,7 @@ def sync(
     failure and the other rails; nothing was taken and the order is payable again.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConfirmOrderCardPaymentBody):
 
@@ -189,7 +189,7 @@ async def asyncio_detailed(
     failure and the other rails; nothing was taken and the order is payable again.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConfirmOrderCardPaymentBody):
 
@@ -228,7 +228,7 @@ async def asyncio(
     failure and the other rails; nothing was taken and the order is payable again.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConfirmOrderCardPaymentBody):
 

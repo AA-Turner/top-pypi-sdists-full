@@ -119,7 +119,7 @@ def sync_detailed(
     A zone that cannot be read is a refusal, never a pass. Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainEmailRoutingEnable | Unset):
 
@@ -166,7 +166,7 @@ def sync(
     A zone that cannot be read is a refusal, never a pass. Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainEmailRoutingEnable | Unset):
 
@@ -208,7 +208,7 @@ async def asyncio_detailed(
     A zone that cannot be read is a refusal, never a pass. Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainEmailRoutingEnable | Unset):
 
@@ -253,7 +253,7 @@ async def asyncio(
     A zone that cannot be read is a refusal, never a pass. Requires `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainEmailRoutingEnable | Unset):
 

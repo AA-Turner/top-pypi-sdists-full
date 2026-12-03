@@ -14,7 +14,8 @@ class SnowflakePlusClient(SnowflakeClient):
         load_table = super().prepare_load_table(table_name)
         config = cast(SnowflakePlusClientConfiguration, self.config)
         if config.iceberg_mode == "all" or (
-            config.iceberg_mode == "data_tables" and table_name not in self.schema.dlt_table_names()
+            config.iceberg_mode == "data_tables"
+            and not self.schema.is_dlt_built_in_table(table_name)
         ):
             load_table["table_format"] = "iceberg"
         return load_table

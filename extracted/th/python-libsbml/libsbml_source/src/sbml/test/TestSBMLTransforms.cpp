@@ -293,6 +293,16 @@ START_TEST(test_SBMLTransforms_evaluateAST)
   fail_unless(util_isEqual(SBMLTransforms::evaluateASTNode(node), temp));
 
   delete node;
+  node = SBML_parseFormula("log(2, 8)");
+  temp = 3;
+  fail_unless(util_isEqual(SBMLTransforms::evaluateASTNode(node), temp));
+  
+  delete node;
+  node = SBML_parseFormula("log(3, 81)");
+  temp = 4;
+  fail_unless(util_isEqual(SBMLTransforms::evaluateASTNode(node), temp));
+  
+  delete node;
   node = SBML_parseFormula("sin(2.0)");
   temp = sin(2.0);
   fail_unless(util_isEqual(SBMLTransforms::evaluateASTNode(node), temp));
@@ -1031,6 +1041,23 @@ START_TEST(test_SBMLTransforms_multipleMaps)
 }
 END_TEST
 
+START_TEST(test_SBMLTransforms_issue491)
+{
+
+
+  std::string filename(TestDataDirectory);
+  filename += "issue-491.xml";
+	auto* doc = readSBMLFromFile(filename.c_str());
+	auto properties = ConversionProperties();
+	properties.addOption("expandInitialAssignments", true);
+	int status = doc->convert(properties);
+	fail_unless(status == LIBSBML_OPERATION_SUCCESS);
+
+  delete doc;
+
+}
+END_TEST
+
 Suite *
 create_suite_SBMLTransforms (void)
 {
@@ -1050,6 +1077,7 @@ create_suite_SBMLTransforms (void)
   tcase_add_test(tcase, test_SBMLTransforms_L3V2AssignmentNoMath);
   tcase_add_test(tcase, test_SBMLTransforms_StoichiometryMath);
 	tcase_add_test(tcase, test_SBMLTransforms_multipleMaps);
+  tcase_add_test(tcase, test_SBMLTransforms_issue491);
 
 
   suite_add_tcase(suite, tcase);

@@ -20,12 +20,11 @@ class LinkTarget:
     """A domain the customer's sites link out to — one row of the report.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         host (str): The **normalised** identity: lower-cased, IDNA A-label, no leading `www.`, no trailing dot. Search
             matches on this, which is why variants cannot split.
         display_host (str): The spelling the site actually used. ⛔ Display only — the moment a query touches this the
-            variants split again (D1328).
+            variants split again.
         is_ip (bool): A bare IP. Real links, tracked, and never rolled up by search.
         own_site (LinkTargetSite | None): ⭐ Non-null when this target is one of the customer's **own** sites. The
             distinction between *my own network* and *a client's money site* is the reason a PBN operator uses this tool. On

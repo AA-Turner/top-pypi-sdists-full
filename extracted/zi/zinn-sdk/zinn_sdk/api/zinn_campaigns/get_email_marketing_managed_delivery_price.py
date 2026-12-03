@@ -76,7 +76,7 @@ def sync_detailed(
     a typed copy. `data_locations` lists only the locations whose delivery provider is configured today
     (`global` = the Telnyx route, `eu` = Amazon SES eu-west-1), so a page never offers the EU location
     before it exists. `dedicated_ip_price_usd_minor_per_month` is the `campaigns_dedicated_ip` Extra.
-    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). `docs/1052` §10 F47/F48.
+    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). F47/F48.
 
     Args:
         if_none_match (str | Unset):
@@ -113,7 +113,7 @@ def sync(
     a typed copy. `data_locations` lists only the locations whose delivery provider is configured today
     (`global` = the Telnyx route, `eu` = Amazon SES eu-west-1), so a page never offers the EU location
     before it exists. `dedicated_ip_price_usd_minor_per_month` is the `campaigns_dedicated_ip` Extra.
-    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). `docs/1052` §10 F47/F48.
+    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). F47/F48.
 
     Args:
         if_none_match (str | Unset):
@@ -145,7 +145,7 @@ async def asyncio_detailed(
     a typed copy. `data_locations` lists only the locations whose delivery provider is configured today
     (`global` = the Telnyx route, `eu` = Amazon SES eu-west-1), so a page never offers the EU location
     before it exists. `dedicated_ip_price_usd_minor_per_month` is the `campaigns_dedicated_ip` Extra.
-    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). `docs/1052` §10 F47/F48.
+    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). F47/F48.
 
     Args:
         if_none_match (str | Unset):
@@ -180,7 +180,7 @@ async def asyncio(
     a typed copy. `data_locations` lists only the locations whose delivery provider is configured today
     (`global` = the Telnyx route, `eu` = Amazon SES eu-west-1), so a page never offers the EU location
     before it exists. `dedicated_ip_price_usd_minor_per_month` is the `campaigns_dedicated_ip` Extra.
-    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). `docs/1052` §10 F47/F48.
+    Cacheable exactly like `listCatalogPlans` (strong `ETag` + `max-age=60`). F47/F48.
 
     Args:
         if_none_match (str | Unset):

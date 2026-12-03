@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class InstanceSize(str, Enum):
+class InstanceSize(StrEnum):
     LARGE = "large"
     MEDIUM = "medium"
     SMALL = "small"

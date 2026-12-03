@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AdsAutopilotDecisions")
 
 @_attrs_define
 class AdsAutopilotDecisions:
-    """The organisation's autopilot decisions (za-166, docs/1006 §77).
+    """The organisation's autopilot decisions.
 
     Attributes:
         pinned_campaigns (list[str]):

@@ -197,6 +197,12 @@ impl SpecsInfo {
 pub trait SpecsUpdateListener: Send + Sync {
     fn did_receive_specs_update(&self, update: SpecsUpdate) -> Result<(), StatsigErr>;
 
+    /// Whether this listener can handle an empty body with `has_updates: Some(false)`.
+    #[doc(hidden)]
+    fn supports_bodyless_no_update(&self) -> bool {
+        false
+    }
+
     /// Async adapters use this entry point when they have enough context to
     /// hydrate remote values. Existing/custom listeners keep their synchronous
     /// behavior through this default implementation.
@@ -205,6 +211,9 @@ pub trait SpecsUpdateListener: Send + Sync {
         mut update: SpecsUpdate,
         hydration: Option<SpecsUpdateHydration>,
     ) -> Result<(), StatsigErr> {
+        if update.has_updates == Some(false) && self.supports_bodyless_no_update() {
+            return self.did_receive_specs_update(update);
+        }
         if let Some(hydration) = hydration {
             hydration
                 .hydrator

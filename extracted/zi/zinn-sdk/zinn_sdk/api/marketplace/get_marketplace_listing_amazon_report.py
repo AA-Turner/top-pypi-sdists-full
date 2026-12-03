@@ -68,9 +68,9 @@ def sync_detailed(
 ) -> Response[Error | GetMarketplaceListingAmazonReportResponse200]:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     s1014 L69 (docs/1068 §4, owner Q7). `available` is false while the feature switch is off or the
-    listing is not an Amazon FBA business. `current` is the stamped figures (or null).
-    `supported_languages` lists the Seller Central languages the reader understands.
+     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+    `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
+    the reader understands.
 
     Args:
         listing_id (UUID):
@@ -101,9 +101,9 @@ def sync(
 ) -> Error | GetMarketplaceListingAmazonReportResponse200 | None:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     s1014 L69 (docs/1068 §4, owner Q7). `available` is false while the feature switch is off or the
-    listing is not an Amazon FBA business. `current` is the stamped figures (or null).
-    `supported_languages` lists the Seller Central languages the reader understands.
+     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+    `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
+    the reader understands.
 
     Args:
         listing_id (UUID):
@@ -129,9 +129,9 @@ async def asyncio_detailed(
 ) -> Response[Error | GetMarketplaceListingAmazonReportResponse200]:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     s1014 L69 (docs/1068 §4, owner Q7). `available` is false while the feature switch is off or the
-    listing is not an Amazon FBA business. `current` is the stamped figures (or null).
-    `supported_languages` lists the Seller Central languages the reader understands.
+     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+    `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
+    the reader understands.
 
     Args:
         listing_id (UUID):
@@ -160,9 +160,9 @@ async def asyncio(
 ) -> Error | GetMarketplaceListingAmazonReportResponse200 | None:
     """Whether your Amazon FBA listing can take an Amazon report, and what is stamped now.
 
-     s1014 L69 (docs/1068 §4, owner Q7). `available` is false while the feature switch is off or the
-    listing is not an Amazon FBA business. `current` is the stamped figures (or null).
-    `supported_languages` lists the Seller Central languages the reader understands.
+     `available` is false while the feature switch is off or the listing is not an Amazon FBA business.
+    `current` is the stamped figures (or null). `supported_languages` lists the Seller Central languages
+    the reader understands.
 
     Args:
         listing_id (UUID):

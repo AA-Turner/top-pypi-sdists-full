@@ -15,9 +15,12 @@
  */
 
 #include "doppler/RateConverter/RateConverter_core.h"
+#include "doppler/RateConverter/RateConverter_private.h"
 #include "doppler/cic/cic_core.h"
+#include "doppler/dp_thread.h"
 #include "doppler/fir/fir_core.h"
 #include "doppler/hbdecim/hbdecim_core.h"
+#include "dp_rc_phase_test.h"
 #include "dp_rng_test.h"
 #include "dp_test.h"
 
@@ -25,6 +28,7 @@
 #include "doppler/wfm/wfm_dsp.h"
 
 #include "doppler/dp_complex.h"
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -199,7 +203,7 @@ test_set_rate_refusal_changes_nothing (void)
  * last, so the sweep also covers an AGC that cannot be rebuilt: the whole
  * change is refused rather than the AGC dropped. */
 static void
-test_set_rate_rollback_on_a_failed_build (void)
+test_set_rate_rollback_on_a_failed_build (int pulse, int arms)
 {
 #ifndef RC_ALLOC_INJECT
   printf ("  SKIP set_rate rollback: no allocation injection on this "
@@ -215,10 +219,10 @@ test_set_rate_rollback_on_a_failed_build (void)
   DP_CHECK (in && ya && yb);
   for (int k = 0; k < N; k++)
     in[k] = CMPLXF ((float)cos (0.05 * k), (float)sin (0.03 * k));
-  dp_RateConverter_state_t *a = dp_RateConverter_create_matched (
-      0.5, 1, RC_PULSE_RRC, 0.35, 8, 2.0, 1024);
-  dp_RateConverter_state_t *b = dp_RateConverter_create_matched (
-      0.5, 1, RC_PULSE_RRC, 0.35, 8, 2.0, 1024);
+  dp_RateConverter_state_t *a = dp_RateConverter_create_matched_scaled (
+      0.5, 1, pulse, 0.35, 8, 2.0, 1024, arms);
+  dp_RateConverter_state_t *b = dp_RateConverter_create_matched_scaled (
+      0.5, 1, pulse, 0.35, 8, 2.0, 1024, arms);
   DP_CHECK (a && b);
   if (a && b && in && ya && yb)
     {
@@ -1549,6 +1553,1414 @@ test_matched_recovers_symbols (void)
     DP_TEST_ERR ("  matched EVM: halfband=%.1f dB  cic=%.1f dB\n", hb, cic);
 }
 
+static int
+_cmp_float (const void *a, const void *b)
+{
+  float x = *(const float *)a, y = *(const float *)b;
+  return (x > y) - (x < y);
+}
+
+/* The widest hole in a set of values once sorted. */
+static float
+_widest_gap (float *v, size_t n)
+{
+  qsort (v, n, sizeof *v, _cmp_float);
+  float g = 0.0f;
+  for (size_t i = 1; i < n; i++)
+    if (v[i] - v[i - 1] > g)
+      g = v[i] - v[i - 1];
+  return g;
+}
+
+/* The rectangle's arms follow the fraction of an input interval.
+ *
+ * A rectangle SAMPLED on the input grid has a tap either in the symbol or
+ * out of it, so arms a fraction of an input apart are the same taps and the
+ * output cannot move until the instant crosses a whole input: one input
+ * interval of dead zone, which a timing loop steering the bank cannot see
+ * into (doppler#3362: no lock at all at 2 samples a symbol).  The bank
+ * weighs each edge tap by the share of its input interval inside the symbol
+ * instead.
+ *
+ * Two properties, each red on the sampled rectangle:
+ *
+ *  1. Alternating symbols at 4 samples a symbol, converted at a rate just
+ *     under 1 so the sampling instant creeps through every fraction.  The
+ *     matched output is a triangle wave and the creep visits it densely.
+ *     Sampled arms can only return multiples of 1/2 here.
+ *  2. A constant input on a grid of 3.7 samples a symbol returns the
+ *     constant at every fraction: the default's sampled arms
+ *     (RC_ARM_SAMPLED) sum to one symbol of weight whatever the grid, and
+ *     carry no optimum tables.
+ *  3. On the optimum arms (RC_ARM_SYMBOL), a lone symbol on the same grid
+ *     returns itself, 1, at its eye, wherever its edges fall: each arm is
+ *     the optimum for its own edge position scaled so its symbol comes
+ *     back whole (h'q = 1, docs/design/ratesync-timing.md 9.1; #3366).
+ *     The sampled arms return 0.88 to 0.96 of it.
+ */
+static int
+test_rectangle_arms_follow_the_fraction (void)
+{
+  enum
+  {
+    N    = 4000,
+    SKIP = 64
+  };
+  float _Complex *in  = malloc (N * sizeof *in);
+  float _Complex *out = malloc (N * sizeof *out);
+  float          *v   = malloc (N * sizeof *v);
+  float          *q   = malloc (N * sizeof *q);
+  DP_REQUIRE (in && out && v && q);
+
+  /* 1. bank grid = pulse_sps / rate = 3.96 / 0.99 = 4 samples a symbol. */
+  for (size_t i = 0; i < N; i++)
+    in[i] = (i / 4u) % 2u ? -1.0f : 1.0f;
+  dp_RateConverter_state_t *rc = dp_RateConverter_create_matched (
+      0.99, 0, RC_PULSE_IANDD, 0.0, 1, 3.96, 1024);
+  DP_REQUIRE (rc != NULL);
+  size_t n = dp_RateConverter_execute (rc, in, N, out, N);
+  dp_RateConverter_destroy (rc);
+  DP_REQUIRE (n > 2000);
+  size_t m = 0;
+  for (size_t i = SKIP; i < n; i++, m++)
+    {
+      v[m] = crealf (out[i]);
+      q[m] = 0.5f * roundf (2.0f * v[m]); /* what sampled arms return */
+    }
+  float gap = _widest_gap (v, m);
+  DP_CHECK (v[0] < -0.99f && v[m - 1] > 0.99f); /* the whole triangle */
+  DP_CHECK (gap < 0.05f);
+  /* The control: the same values snapped to the sampled rectangle's levels
+     leave holes of a half, which the check above rejects. */
+  DP_CHECK (_widest_gap (q, m) > 0.45f);
+  if (!(gap < 0.05f))
+    DP_TEST_ERR ("  rectangle: widest gap in the output %.3f\n", (double)gap);
+
+  /* 2. bank grid = 3.663 / 0.99 = 3.7 samples a symbol. */
+  for (size_t i = 0; i < N; i++)
+    in[i] = 1.0f;
+  rc = dp_RateConverter_create_matched (0.99, 0, RC_PULSE_IANDD, 0.0, 1, 3.663,
+                                        1024);
+  DP_REQUIRE (rc != NULL);
+  DP_CHECK (rc->ml_c == NULL && rc->ml_dh == NULL);
+  n = dp_RateConverter_execute (rc, in, N, out, N);
+  dp_RateConverter_destroy (rc);
+  DP_REQUIRE (n > 2000);
+  float lo = 2.0f, hi = 0.0f;
+  for (size_t i = SKIP; i < n; i++)
+    {
+      float y = crealf (out[i]);
+      lo      = y < lo ? y : lo;
+      hi      = y > hi ? y : hi;
+    }
+  DP_CHECK (lo > 0.9999f && hi < 1.0001f);
+  if (!(lo > 0.9999f && hi < 1.0001f))
+    DP_TEST_ERR ("  rectangle: a constant came back as %.4f .. %.4f\n",
+                 (double)lo, (double)hi);
+
+  /* 3. The same grid on the optimum arms, nothing ahead of the bank. A
+     lone symbol of 3.7 input samples, each sample its average
+     over its own interval, centred where output k reads the input: k /
+     rate - group delay, in sample indices, and sample i's interval is
+     [i, i + 1), so the centre is half a sample on. 40 outputs, whose
+     instants take 40 fractions of an input. The bound is the bank's phase
+     resolution: the instant's fraction is truncated to one of 1024 arms,
+     and the response moves with the symbol's position at under 0.2 a
+     sample (measured 1.6e-04 worst). */
+  {
+    const double rate = 0.99, S = 3.663 / 0.99;
+    double       worst = 0.0;
+    for (size_t k = 400; k < 440; k++)
+      {
+        dp_RateConverter_state_t *r1 = dp_RateConverter_create_matched_scaled (
+            rate, 0, RC_PULSE_IANDD, 0.0, 1, 3.663, 1024, RC_ARM_SYMBOL);
+        DP_REQUIRE (r1 != NULL);
+        const double c
+            = (double)k / rate - dp_RateConverter_get_group_delay (r1) + 0.5;
+        const double lo = c - 0.5 * S, hi = c + 0.5 * S;
+        for (size_t i = 0; i < N; i++)
+          {
+            const double a0 = (double)i > lo ? (double)i : lo;
+            const double a1 = (double)i + 1.0 < hi ? (double)i + 1.0 : hi;
+            in[i]           = CMPLXF (a1 > a0 ? (float)(a1 - a0) : 0.0f, 0.0f);
+          }
+        n = dp_RateConverter_execute (r1, in, N, out, N);
+        dp_RateConverter_destroy (r1);
+        DP_REQUIRE (n > k);
+        const double d = fabs ((double)crealf (out[k]) - 1.0);
+        worst          = d > worst ? d : worst;
+      }
+    printf ("  rectangle: a lone symbol at its eye comes back as 1 to within "
+            "%.2e over 40 edge positions\n",
+            worst);
+    DP_CHECK (worst < 5e-4);
+  }
+
+  /* 4. The same grid's optimum arms scaled to unit noise instead
+     (RC_ARM_UNIT_NOISE): white input noise of unit power comes out at unit
+     power. With nothing ahead of the bank the noise reaching it is white,
+     so each arm passes sum h^2, which the scale makes 1; scaled to return
+     the symbol it is 1 / (q'q), about 1/3.7 here. 2^17 samples hold the
+     power to 1% (3 standard errors of a mean of exponentials averaged over
+     the arms' correlated outputs: under 0.5%). */
+  {
+    DP_CHECK (dp_RateConverter_create_matched_scaled (0.99, 0, RC_PULSE_IANDD,
+                                                      0.0, 1, 3.663, 1024, 3)
+              == NULL);
+    const size_t    M  = (size_t)1 << 17;
+    float _Complex *nz = malloc (M * sizeof *nz);
+    float _Complex *ny = malloc (M * sizeof *ny);
+    DP_REQUIRE (nz != NULL && ny != NULL);
+    uint32_t st = 0x5eedu;
+    for (size_t i = 0; i < M; i++)
+      nz[i] = dp_cgauss (&st);
+    dp_RateConverter_state_t *u = dp_RateConverter_create_matched_scaled (
+        0.99, 0, RC_PULSE_IANDD, 0.0, 1, 3.663, 1024, RC_ARM_UNIT_NOISE);
+    DP_REQUIRE (u != NULL);
+    const size_t m = dp_RateConverter_execute (u, nz, M, ny, M);
+    /* ml_c is the factor from THIS bank's y to the unit-noise arm, so 1 on
+       a bank that already is the unit-noise arm. */
+    int all_one = 1;
+    for (size_t a = 0; a < 1024; a++)
+      all_one &= u->ml_c[a] == 1.0;
+    DP_CHECK (all_one);
+    dp_RateConverter_destroy (u);
+    double p = 0.0;
+    for (size_t i = 64; i < m; i++)
+      p += (double)(crealf (ny[i]) * crealf (ny[i])
+                    + cimagf (ny[i]) * cimagf (ny[i]));
+    p /= (double)(m - 64);
+    printf ("  rectangle: unit-noise arms pass white noise at power %.4f\n",
+            p);
+    DP_CHECK (fabs (p - 1.0) < 0.01);
+
+    /* On a symbol-out bank, ml_c is that factor measured: at a whole
+       decimation (rate 1/4, so every output reads one arm) the unit-noise
+       and symbol-out converters' noise powers differ by c^2 at that arm,
+       and the measured c must be one of the stored ones. */
+    double                    pw[2] = { 0.0, 0.0 };
+    dp_RateConverter_state_t *sy    = NULL;
+    for (int k = 0; k < 2; k++)
+      {
+        dp_RateConverter_state_t *r = dp_RateConverter_create_matched_scaled (
+            0.25, 0, RC_PULSE_IANDD, 0.0, 1, 4.0, 1024,
+            k ? RC_ARM_SYMBOL : RC_ARM_UNIT_NOISE);
+        DP_REQUIRE (r != NULL);
+        const size_t mk = dp_RateConverter_execute (r, nz, M, ny, M);
+        for (size_t i = 64; i < mk; i++)
+          pw[k] += (double)(crealf (ny[i]) * crealf (ny[i])
+                            + cimagf (ny[i]) * cimagf (ny[i]));
+        pw[k] /= (double)(mk - 64);
+        if (k)
+          sy = r;
+        else
+          dp_RateConverter_destroy (r);
+      }
+    const double cm   = sqrt (pw[0] / pw[1]);
+    double       best = INFINITY;
+    for (size_t a = 0; a < 1024; a++)
+      best = fmin (best, fabs (sy->ml_c[a] - cm) / cm);
+    printf ("  rectangle: symbol-out ml_c is the measured factor %.4f to "
+            "within %.1e\n",
+            cm, best);
+    DP_CHECK (best < 1e-3);
+    dp_RateConverter_destroy (sy);
+    free (nz);
+    free (ny);
+  }
+
+  free (in);
+  free (out);
+  free (v);
+  free (q);
+  return 0;
+}
+
+/* The optimum arms place their symbol on the converter's input grid behind
+ * the stages ahead of the bank, and the group delay reads it there: a lone
+ * rectangle of 2 / rate input samples, placed where output k reads the
+ * input (k / rate - group delay, plus half an input sample for the
+ * interval convention), comes back as 1 at output k. At 2 samples a symbol
+ * out, sps 8 to 64 put a halfband and a CIC ahead of the bank (D up to 16)
+ * with every output on arm 0; sps 67.3 visits the arms, and the delay is
+ * the mean of their designed positions over the fractions visited. With
+ * the droop compensator on, so the arms carry it. Each output reads its own
+ * arm, its fraction truncated to 1/num_phases of a bank sample. On arm 0
+ * alone the bound is float rounding, 1e-5 (measured under 6e-8); visiting
+ * the arms adds one arm spacing in symbols at unit slope,
+ * 1 / (num_phases bank_sps): bound 4.7e-4 at sps 67.3, measured 2.2e-5.
+ * Two sabotages go red here:
+ * the +1/2 in rc_ml_pulse() taken as half an INPUT sample (it moves the
+ * symbol (D - 1) / 2 inputs, which only D > 1 shows), and the delay read
+ * from the arms' centroid (0.9988 at sps 64). */
+/* dp_RateConverter_output_model() is the converter: for symbols driven
+ * through the paired call, each output y and its derivative dy is the
+ * model's response to those symbols, and for white noise the outputs'
+ * covariance is the model's. The model is told where the converter put
+ * each output from the terminal stage's own phase word (ctrl_phase, read
+ * before a push that emits one output), so the two agree to float
+ * rounding on the rectangle (measured under 3e-7; bound 2e-6 of the
+ * row's largest |y| or |dy|), and so on the root-raised cosine, whose r(v)
+ * table is summed exactly where the nodes read hold a step of the pulse cut at
+ * the span and interpolated by a cubic elsewhere: a straight line across the
+ * steps read 7e-5 on y and 1e-3 on dy behind a CIC (measured), a cubic alone
+ * 6.5e-5, and the exact sum with the cubic 5e-7 and 6e-6. The
+ * transmitted pulse is the converter's own: the root-raised cosine cut at
+ * the span. One model call describes a run of OM_RUN consecutive outputs,
+ * whose places on the bank grid all follow from the first's. The noise
+ * covariance is held at lags 0, 1 and m outputs to four standard errors
+ * of its estimate. */
+#define OM_RUN 32
+#define OM_NS 128
+/* Two model reads of the same arguments agree within the tolerances this
+   test already holds the model to: y and dy within the converter check's
+   float-accumulation bound at unit amplitude (om_case_beta's ytol for a
+   row on the bank, dytol for one on the derivative bank: 4 sqrt (nt)
+   FLT_EPSILON times that bank's largest absolute row sum), the covariance
+   within the carry case's 1e-9 of its own variance, es within om_es_case's
+   1e-4. Arms exactly. Not bytes: the reader and the one-call function share
+   one body, and a compiler may still build the two callers differently. */
+/* the worst |difference| / tolerance of om_model_close()'s last call, over
+   every value it compared */
+static double om_last_ratio;
+
+static int
+om_model_close (const resamp_state_t *rs, size_t n_out, size_t n_sym,
+                const int *deriv, const double *r1, const double *r2,
+                const double *c1, const double *c2, const uint32_t *a1,
+                const uint32_t *a2, double e1, double e2)
+{
+  double fy = 0.0, fd = 0.0;
+  for (size_t aa = 0; aa < rs->num_phases; aa++)
+    {
+      double sy = 0.0, sd = 0.0;
+      for (size_t t = 0; t < rs->num_taps; t++)
+        {
+          sy += fabs ((double)rs->bank[aa * rs->num_taps + t]);
+          sd += fabs ((double)rs->dbank[aa * rs->num_taps + t]);
+        }
+      fy = fmax (fy, sy);
+      fd = fmax (fd, sd);
+    }
+  const double acc = 4.0 * sqrt ((double)rs->num_taps) * FLT_EPSILON;
+  double       var = 0.0;
+  for (size_t i = 0; i < n_out; i++)
+    var = fmax (var, fabs (c2[i * n_out + i]));
+  int    ok    = 1;
+  double worst = 0.0;
+  for (size_t i = 0; i < n_out * n_sym; i++)
+    {
+      const double tol = acc * (deriv && deriv[i / n_sym] ? fd : fy);
+      ok               = ok && fabs (r1[i] - r2[i]) <= tol;
+      worst            = fmax (worst, fabs (r1[i] - r2[i]) / tol);
+    }
+  for (size_t i = 0; i < n_out * n_out; i++)
+    {
+      ok    = ok && fabs (c1[i] - c2[i]) <= 1e-9 * var;
+      worst = fmax (worst, fabs (c1[i] - c2[i]) / (1e-9 * var));
+    }
+  for (size_t i = 0; i < n_out; i++)
+    ok = ok && a1[i] == a2[i];
+  ok            = ok && fabs (e1 - e2) <= 1e-4 * fabs (e2);
+  worst         = fmax (worst, fabs (e1 - e2) / (1e-4 * fabs (e2)));
+  om_last_ratio = worst;
+  return ok;
+}
+
+/* The reader's first read against the one-call function, every output,
+   into buffers filled with a pattern first so a stale buffer cannot pass;
+   1 when they agree as om_model_close() holds them. */
+static int
+om_reader_is_the_call (const dp_RateConverter_state_t *rc,
+                       const dp_rc_reader_t *rd, size_t n_out,
+                       const double *at, const int *dv, double ph, int n0,
+                       size_t n_sym)
+{
+  const size_t nr = n_out * n_sym, nc = n_out * n_out;
+  double      *r1 = malloc (nr * sizeof *r1), *r2 = malloc (nr * sizeof *r2);
+  double      *c1 = malloc (nc * sizeof *c1), *c2 = malloc (nc * sizeof *c2);
+  uint32_t    *a1 = malloc (n_out * sizeof *a1),
+           *a2    = malloc (n_out * sizeof *a2);
+  double e1 = 0.0, e2 = 0.0;
+  int    same = r1 && r2 && c1 && c2 && a1 && a2;
+  if (same)
+    {
+      memset (r1, 0x5a, nr * sizeof *r1);
+      memset (r2, 0xa5, nr * sizeof *r2);
+      memset (c1, 0x5a, nc * sizeof *c1);
+      memset (c2, 0xa5, nc * sizeof *c2);
+      memset (a1, 0x5a, n_out * sizeof *a1);
+      memset (a2, 0xa5, n_out * sizeof *a2);
+      memset (&e1, 0x5a, sizeof e1);
+      memset (&e2, 0xa5, sizeof e2);
+      const int x1 = dp_RateConverter_output_model (rc, n_out, at, dv, ph, n0,
+                                                    n_sym, r1, c1, a1, &e1);
+      const int x2 = dp_rc_reader_output_model (rd, n_out, at, dv, ph, n0,
+                                                n_sym, r2, c2, a2, &e2);
+      same = x1 == DP_OK && x2 == DP_OK
+             && om_model_close (rc->stage_ptrs[rc->n_stages - 1], n_out, n_sym,
+                                dv, r1, r2, c1, c2, a1, a2, e1, e2);
+    }
+  free (r1);
+  free (r2);
+  free (c1);
+  free (c2);
+  free (a1);
+  free (a2);
+  return same;
+}
+
+static int
+om_case_beta (double S, double m, int pulse, double c0f, size_t np,
+              double beta)
+{
+  const double rate = m / S;
+  /* about 4000 outputs, whatever the plan */
+  const size_t              N  = (size_t)(4000.0 / rate) + 1024u;
+  dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+      rate, 1, pulse, beta, 8, m, np, RC_ARM_SYMBOL);
+  DP_REQUIRE (rc != NULL);
+  const resamp_state_t *rs  = rc->stage_ptrs[rc->n_stages - 1];
+  const double          gd  = dp_RateConverter_get_group_delay (rc);
+  const size_t          nsy = (size_t)((double)N / S) + 4u;
+  const size_t          ny  = (size_t)((double)N * rate) + 64u;
+  double               *a   = malloc (nsy * sizeof *a);
+  float _Complex       *x   = calloc (N, sizeof *x);
+  double               *yo  = malloc (ny * sizeof *yo);
+  double               *dyo = malloc (ny * sizeof *dyo);
+  double               *uo  = malloc (ny * sizeof *uo);
+  double *resp = malloc ((size_t)OM_RUN * 2u * OM_NS * sizeof *resp);
+  double *cov  = malloc ((size_t)OM_RUN * 2u * OM_RUN * 2u * sizeof *cov);
+  DP_REQUIRE (a && x && yo && dyo && uo && resp && cov);
+  uint32_t st = 0x3473u;
+  for (size_t j = 0; j < nsy; j++)
+    a[j] = dp_uni (&st) < 0.5 ? -1.0 : 1.0;
+  /* symbol j's center at c0 + j S in index coordinates: the rectangle is
+     each sample's average over [i, i + 1); the root-raised cosine its
+     point sample at the sample's center, cut at the span */
+  const double c0 = 0.5 * S + c0f;
+  for (size_t i = 0; i < N; i++)
+    {
+      double     v  = 0.0;
+      const long jc = (long)floor (((double)i - c0) / S);
+      for (long j = jc - 10; j <= jc + 10; j++)
+        {
+          if (j < 0 || (size_t)j >= nsy)
+            continue;
+          const double cj = c0 + (double)j * S;
+          if (pulse == RC_PULSE_IANDD)
+            {
+              const double lo = cj - 0.5 * S, hi = lo + S;
+              const double q0 = (double)i > lo ? (double)i : lo;
+              const double q1 = (double)i + 1.0 < hi ? (double)i + 1.0 : hi;
+              if (q1 > q0)
+                v += a[j] * (q1 - q0);
+            }
+          else
+            {
+              const double t = ((double)i + 0.5 - cj) / S;
+              if (fabs (t)
+                  <= 8.0 + 1e-9) /* inclusive, as the model and a FIR */
+                v += a[j] * wfm_rrc_h (t, beta);
+            }
+        }
+      x[i] = (float)v;
+    }
+  size_t k = 0;
+  for (size_t i = 0; i < N; i++)
+    {
+      float _Complex y[8], dy[8];
+      uint32_t     arm[8];
+      double       cu[8];
+      const double u0 = (double)rs->ctrl_phase / 4294967296.0;
+      const size_t n  = dp_RateConverter_execute_ctrl_push_pair (
+          rc, x[i], 0.0, y, dy, arm, cu, 8, NULL, NULL);
+      for (size_t o = 0; o < n && k < ny; o++, k++)
+        {
+          yo[k]  = (double)crealf (y[o]);
+          dyo[k] = (double)crealf (dy[o]);
+          uo[k]  = n == 1u ? u0 : -1.0; /* known only for a lone output */
+        }
+    }
+  double worst = 0.0, worstd = 0.0;
+  size_t held = 0;
+  /* Both pulses to rounding: the model sums r(v) exactly wherever the
+     nodes it reads hold a step of the cut pulse, and interpolates a cubic
+     elsewhere (rc_eye_pulse()). The bound is float accumulation over an
+     arm, its errors independent (Higham's probabilistic bound):
+     |dy| <= 4 sqrt (nt) FLT_EPSILON max_a sum_t |f_a[t]| max |x|, the
+     bank f for y and the derivative bank for dy, x the samples ahead of
+     the bank, whose stages have unit gain, so the stimulus's largest |x|.
+     Measured at 2 to 30% of it over ten stimulus offsets on every plan
+     here; the straight line across the cut's steps reads 2 to 10 times
+     it. */
+  double xmax = 0.0;
+  for (size_t i = 0; i < N; i++)
+    xmax = fmax (xmax, fabs ((double)crealf (x[i])));
+  double fy = 0.0, fd = 0.0;
+  for (size_t aa = 0; aa < rs->num_phases; aa++)
+    {
+      double sy = 0.0, sd = 0.0;
+      for (size_t t = 0; t < rs->num_taps; t++)
+        {
+          sy += fabs ((double)rs->bank[aa * rs->num_taps + t]);
+          sd += fabs ((double)rs->dbank[aa * rs->num_taps + t]);
+        }
+      fy = fmax (fy, sy);
+      fd = fmax (fd, sd);
+    }
+  const double acc  = 4.0 * sqrt ((double)rs->num_taps) * FLT_EPSILON * xmax;
+  const double ytol = acc * fy, dytol = acc * fd;
+  /* one reader for every run's model (#3514); its first read is held to
+     the one-call function (om_model_close) */
+  dp_rc_reader_t rd       = { 0 };
+  int            compared = 0;
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &rd) == DP_OK);
+  for (size_t k0 = 300; k0 + OM_RUN + 300 < k; k0 += 2 * OM_RUN)
+    {
+      if (uo[k0] < 0.0)
+        continue;
+      /* the run's outputs on the symbols' timeline, relative to symbol j0 */
+      /* the run's times are the converter's, not k / rate: a sample on
+         the root-raised cosine's cut falls by the phase word's drift
+         (dp_rc_phase_test.h) */
+      const double off = dp_rc_phase_offset (rs, k0, uo[k0], S, rc->bank_sps);
+      const double at0 = ((double)k0 / rate - off - gd + 0.5 - c0) / S;
+      /* the symbols every output of the run reads: an arm reaches up to
+         its taps times the decimation ahead of it plus the pulse's span,
+         30 symbols at sps 50.3, m 2 behind a CIC of 32, so the window is
+         centered on the run with OM_NS / 2 symbols each side */
+      const int j0 = (int)floor (at0) - OM_NS / 2 + OM_RUN / 4;
+      double    atv[2 * OM_RUN];
+      int       dv[2 * OM_RUN];
+      for (int r = 0; r < OM_RUN; r++)
+        {
+          atv[2 * r] = atv[2 * r + 1]
+              = (((double)(k0 + (size_t)r) / rate - off - gd + 0.5 - c0) / S)
+                - (double)j0;
+          dv[2 * r]     = 0;
+          dv[2 * r + 1] = 1;
+        }
+      double ph = fmod (uo[k0] - atv[0] * rc->bank_sps, 1.0);
+      ph        = ph < 0.0 ? ph + 1.0 : ph;
+      if (!compared)
+        {
+          DP_CHECK (om_reader_is_the_call (rc, &rd, 2 * OM_RUN, atv, dv, ph, 0,
+                                           OM_NS));
+          printf ("  output model reader: S %.2f, m %.0f: its read against "
+                  "the call, worst %.2e of the tolerance\n",
+                  S, m, om_last_ratio);
+          compared = 1;
+        }
+      DP_REQUIRE (dp_rc_reader_output_model (&rd, 2 * OM_RUN, atv, dv, ph, 0,
+                                             OM_NS, resp, cov, NULL, NULL)
+                  == DP_OK);
+      for (int r = 0; r < OM_RUN; r++)
+        {
+          double py = 0.0, pdy = 0.0;
+          for (int j = 0; j < OM_NS; j++)
+            if (j0 + j >= 0 && (size_t)(j0 + j) < nsy)
+              {
+                py += resp[(2 * r) * OM_NS + j] * a[j0 + j];
+                pdy += resp[(2 * r + 1) * OM_NS + j] * a[j0 + j];
+              }
+          worst  = fmax (worst, fabs (py - yo[k0 + (size_t)r]));
+          worstd = fmax (worstd, fabs (pdy - dyo[k0 + (size_t)r]));
+          held++;
+        }
+    }
+  dp_rc_reader_close (&rd);
+  printf ("  output model: S %.2f, m %.0f, %s%s: %zu outputs, y within %.2e "
+          "(bound %.1e), dy within %.2e (bound %.1e)\n",
+          S, m, pulse == RC_PULSE_RRC ? "rrc" : "rect",
+          beta != 0.35 ? " beta 0.2" : "", held, worst, ytol, worstd, dytol);
+  DP_CHECK (compared);
+  DP_CHECK (held > 500u);
+  DP_CHECK (worst < ytol);
+  DP_CHECK (worstd < dytol);
+  dp_RateConverter_destroy (rc);
+  free (a);
+  free (x);
+  free (yo);
+  free (dyo);
+  free (uo);
+  free (resp);
+  free (cov);
+  return 0;
+}
+
+/* The noise half: white complex noise of unit variance a sample in, and
+ * the outputs' covariance at lags 0, 1 and m against the model's for the
+ * same runs of outputs, each run from its first output's phase word. */
+
+static int
+om_case_np (double S, double m, int pulse, double c0f, size_t np)
+{
+  return om_case_beta (S, m, pulse, c0f, np, 0.35);
+}
+
+static int
+om_case (double S, double m, int pulse, double c0f)
+{
+  return om_case_np (S, m, pulse, c0f, 1024u);
+}
+
+static int
+om_noise_case (double S, double m, int pulse)
+{
+  enum
+  {
+    N = 1 << 20
+  };
+  const double              rate = m / S;
+  dp_RateConverter_state_t *rc   = dp_RateConverter_create_matched_scaled (
+      rate, 1, pulse, 0.35, 8, m, 1024, RC_ARM_SYMBOL);
+  DP_REQUIRE (rc != NULL);
+  const resamp_state_t *rs  = rc->stage_ptrs[rc->n_stages - 1];
+  const size_t          ny  = (size_t)((double)N * rate) + 64u;
+  float _Complex       *yo  = malloc (ny * sizeof *yo);
+  float _Complex       *dyo = malloc (ny * sizeof *dyo);
+  double               *uo  = malloc (ny * sizeof *uo);
+  DP_REQUIRE (yo && dyo && uo);
+  uint32_t st = 0x5eedu;
+  size_t   k  = 0;
+  for (size_t i = 0; i < N; i++)
+    {
+      float _Complex y[8], dy[8];
+      uint32_t     arm[8];
+      double       cu[8];
+      const double u0 = (double)rs->ctrl_phase / 4294967296.0;
+      const size_t n  = dp_RateConverter_execute_ctrl_push_pair (
+          rc, dp_cgauss (&st), 0.0, y, dy, arm, cu, 8, NULL, NULL);
+      for (size_t o = 0; o < n && k < ny; o++, k++)
+        {
+          yo[k]  = y[o];
+          dyo[k] = dy[o];
+          uo[k]  = n == 1u ? u0 : -1.0;
+        }
+    }
+  /* y with y at lags 0, 1 and m (m only where it is not 1), then y with
+     dy at lags +1, -1, +m and -m: the derivative arm is odd about its
+     center, so the cross-covariance changes sign with the lag's, and a
+     lag read the wrong way round is wrong by the whole of it */
+  dp_rc_reader_t rd       = { 0 };
+  int            compared = 0;
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &rd) == DP_OK);
+  static const int xd[7]   = { 0, 0, 0, 1, 1, 1, 1 };
+  const long       mi      = (long)m;
+  const long       lags[7] = { 0, 1, mi, 1, -1, mi, -mi };
+  for (int li = 0; li < 7; li++)
+    {
+      const long L = lags[li];
+      if (mi == 1 && (li == 2 || li >= 5))
+        continue; /* lag m is lag 1 */
+      const size_t AL = (size_t)(L < 0 ? -L : L);
+      double       me = 0.0, me2 = 0.0, mm = 0.0;
+      size_t       cnt = 0;
+      for (size_t i = 300 + AL; i + AL + 300 < k; i += 5)
+        {
+          const size_t jx        = (size_t)((long)i + L);
+          const float _Complex b = xd[li] ? dyo[jx] : yo[jx];
+          const double e         = (double)(crealf (yo[i]) * crealf (b)
+                                            + cimagf (yo[i]) * cimagf (b));
+          me += e;
+          me2 += e * e;
+          cnt++;
+        }
+      /* the model averaged over a sample of the same pairs */
+      size_t mc = 0;
+      for (size_t i = 300 + AL; i + AL + 300 < k; i += 997)
+        {
+          if (uo[i] < 0.0)
+            continue;
+          double atv[2] = { 0.0, (double)L / m }, resp[2], cov[4];
+          int    dv[2]  = { 0, xd[li] };
+          if (!compared)
+            {
+              DP_CHECK (
+                  om_reader_is_the_call (rc, &rd, 2, atv, dv, uo[i], 0, 1));
+              compared = 1;
+            }
+          DP_REQUIRE (dp_rc_reader_output_model (&rd, 2, atv, dv, uo[i], 0, 1,
+                                                 resp, cov, NULL, NULL)
+                      == DP_OK);
+          mm += cov[1];
+          mc++;
+        }
+      me /= (double)cnt;
+      mm /= (double)mc;
+      const double se = sqrt ((me2 / (double)cnt - me * me) / (double)cnt);
+      printf ("  output model noise: S %.2f, m %.0f, %s, %s lag %+ld: "
+              "measured %+.5f, model %+.5f (%.1f se)\n",
+              S, m, pulse == RC_PULSE_RRC ? "rrc" : "rect",
+              xd[li] ? "y.dy" : "y.y ", L, me, mm, fabs (me - mm) / se);
+      DP_CHECK (fabs (me - mm) < 4.0 * se + 1e-6);
+    }
+  dp_rc_reader_close (&rd);
+  DP_CHECK (compared);
+  dp_RateConverter_destroy (rc);
+  free (yo);
+  free (dyo);
+  free (uo);
+  return 0;
+}
+
+/* `es`, the transmitted symbol's energy Es/N0 is referenced to: the
+ * rectangle's is exactly S (unit amplitude for S samples); the root-raised
+ * cosine's is the energy of the stimulus's own point samples of one symbol,
+ * averaged over 64 places of the symbol on the sample grid (one place
+ * alone depends on it at a small S, printed beside it). */
+static int
+om_es_case (double S, double m, int pulse)
+{
+  dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+      m / S, 1, pulse, 0.35, 8, m, 1024, RC_ARM_SYMBOL);
+  DP_REQUIRE (rc != NULL);
+  double at = 0.0, resp[1], cov[1], es = 0.0;
+  DP_REQUIRE (dp_RateConverter_output_model (rc, 1, &at, NULL, 0.0, 0, 1, resp,
+                                             cov, NULL, &es)
+              == DP_OK);
+  dp_RateConverter_destroy (rc);
+  double ref = S, one = S;
+  if (pulse == RC_PULSE_RRC)
+    {
+      ref = 0.0;
+      for (int k = 0; k < 64; k++)
+        {
+          const double c   = ((double)k + 0.5) / 64.0;
+          double       sum = 0.0;
+          for (long i = (long)floor (c - 8.0 * S) - 1;
+               i <= (long)ceil (c + 8.0 * S) + 1; i++)
+            {
+              const double t = ((double)i + 0.5 - c) / S;
+              if (fabs (t)
+                  <= 8.0 + 1e-9) /* inclusive, as the model and a FIR */
+                {
+                  const double h = wfm_rrc_h (t, 0.35);
+                  sum += h * h;
+                }
+            }
+          ref += sum / 64.0;
+          if (k == 0)
+            one = sum;
+        }
+    }
+  printf ("  output model es: S %.2f, %s: %.6f, the stimulus's symbol "
+          "%.6f (one place %.6f)\n",
+          S, pulse == RC_PULSE_RRC ? "rrc" : "rect", es, ref, one);
+  DP_CHECK (fabs (es - ref) <= 1e-4 * ref);
+  return 0;
+}
+
+/* The carry: a place a hair short of a whole window (1e-11 of a bank
+ * sample, under half a phase word, 1.2e-10) is the window, and must read
+ * as a place just past it does: the same arm (0), the same response, and
+ * the same noise covariance with a fixed output, whose window is the one
+ * place this shows. Dropping the carry leaves it in the window before,
+ * one bank sample early. */
+static int
+om_carry_case (void)
+{
+  dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+      2.0 / 40.0, 1, RC_PULSE_RRC, 0.35, 8, 2.0, 1024, RC_ARM_SYMBOL);
+  DP_REQUIRE (rc != NULL);
+  const double bs = rc->bank_sps, ph = 0.25;
+  double       short_[2] = { 0.0, (3.0 - 1e-11 - ph) / bs };
+  double       past_[2]  = { 0.0, (3.0 + 1e-9 - ph) / bs };
+  double       r1[2 * 24], r2[2 * 24], c1[4], c2[4];
+  uint32_t     a1[2], a2[2];
+  DP_REQUIRE (dp_RateConverter_output_model (rc, 2, short_, NULL, ph, -12, 24,
+                                             r1, c1, a1, NULL)
+              == DP_OK);
+  DP_REQUIRE (dp_RateConverter_output_model (rc, 2, past_, NULL, ph, -12, 24,
+                                             r2, c2, a2, NULL)
+              == DP_OK);
+  double dr = 0.0;
+  for (int j = 0; j < 24; j++)
+    dr = fmax (dr, fabs (r1[24 + j] - r2[24 + j]));
+  printf ("  output model carry: arms %u and %u, responses within %.1e, "
+          "covariance %.6f and %.6f\n",
+          a1[1], a2[1], dr, c1[1], c2[1]);
+  DP_CHECK (a1[1] == 0u && a2[1] == 0u);
+  DP_CHECK (dr < 1e-6);
+  DP_CHECK (fabs (c1[1] - c2[1]) <= 1e-9 * fabs (c2[0]));
+  dp_RateConverter_destroy (rc);
+  return 0;
+}
+
+/* The model's reader (#3514, RateConverter_private.h): one reader for a
+ * group of reads, the same bytes as the one-call function, and never an
+ * answer from a converter that has changed since it opened. Cheap on
+ * purpose: model calls over a few symbols, no data-eye search. */
+#define RD_NOUT 6
+#define RD_NSYM 24
+static void
+rd_args (double *at, int *dv)
+{
+  for (int r = 0; r < RD_NOUT; r++)
+    {
+      at[r] = (double)(r / 2) * 0.5 + 0.03;
+      dv[r] = r & 1;
+    }
+}
+
+/* two readers' reads of the same arguments, as om_model_close() holds them */
+static int
+rd_same (const dp_rc_reader_t *a, const dp_rc_reader_t *b)
+{
+  double   at[RD_NOUT], ra[RD_NOUT * RD_NSYM], rb[RD_NOUT * RD_NSYM];
+  double   ca[RD_NOUT * RD_NOUT], cb[RD_NOUT * RD_NOUT], ea, eb;
+  uint32_t aa[RD_NOUT], ab[RD_NOUT];
+  int      dv[RD_NOUT];
+  rd_args (at, dv);
+  memset (ra, 0x5a, sizeof ra);
+  memset (rb, 0xa5, sizeof rb);
+  memset (ca, 0x5a, sizeof ca);
+  memset (cb, 0xa5, sizeof cb);
+  memset (aa, 0x5a, sizeof aa);
+  memset (ab, 0xa5, sizeof ab);
+  memset (&ea, 0x5a, sizeof ea);
+  memset (&eb, 0xa5, sizeof eb);
+  return dp_rc_reader_output_model (a, RD_NOUT, at, dv, 0.31, -12, RD_NSYM, ra,
+                                    ca, aa, &ea)
+             == DP_OK
+         && dp_rc_reader_output_model (b, RD_NOUT, at, dv, 0.31, -12, RD_NSYM,
+                                       rb, cb, ab, &eb)
+                == DP_OK
+         && om_model_close (a->rs, RD_NOUT, RD_NSYM, dv, ra, rb, ca, cb, aa,
+                            ab, ea, eb);
+}
+
+/* a reader's read against the one-call function on its converter */
+static int
+rd_is_the_call (const dp_RateConverter_state_t *rc, const dp_rc_reader_t *rd)
+{
+  double at[RD_NOUT];
+  int    dv[RD_NOUT];
+  rd_args (at, dv);
+  return om_reader_is_the_call (rc, rd, RD_NOUT, at, dv, 0.31, -12, RD_NSYM);
+}
+
+static int
+rd_is_zero (const dp_rc_reader_t *r)
+{
+  static const dp_rc_reader_t z = { 0 };
+  return memcmp (r, &z, sizeof z) == 0;
+}
+
+typedef struct
+{
+  const dp_rc_reader_t *rd;
+  double                resp[RD_NOUT * RD_NSYM], cov[RD_NOUT * RD_NOUT];
+  int                   rc;
+} rd_job_t;
+
+DP_THREAD_FN (rd_worker, arg)
+{
+  rd_job_t *j = (rd_job_t *)arg;
+  double    at[RD_NOUT];
+  int       dv[RD_NOUT];
+  rd_args (at, dv);
+  for (int k = 0; k < 4; k++)
+    j->rc = dp_rc_reader_output_model (j->rd, RD_NOUT, at, dv, 0.31, -12,
+                                       RD_NSYM, j->resp, j->cov, NULL, NULL);
+  DP_THREAD_RETURN;
+}
+
+static int
+test_the_model_reader (void)
+{
+  /* what leaves a reader current: execute, reset, the CIC word, the AGC,
+     a refused set_state; what does not: a set_state that succeeds */
+  dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+      2.0 / 67.3, 1, RC_PULSE_RRC, 0.2, 8, 2.0, 1024, RC_ARM_SYMBOL);
+  DP_REQUIRE (rc != NULL);
+  dp_rc_reader_t rd = { 0 }, before = { 0 };
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &rd) == DP_OK);
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &before) == DP_OK);
+  float _Complex in[512], out[512];
+  for (int i = 0; i < 512; i++)
+    in[i] = CMPLXF ((float)cos (0.07 * i), (float)sin (0.05 * i));
+  (void)dp_RateConverter_execute (rc, in, 512, out, 512);
+  dp_RateConverter_reset (rc);
+  DP_CHECK (dp_RateConverter_set_cic_precision (rc, CIC_PRECISION_32)
+            == DP_OK);
+  DP_CHECK (dp_RateConverter_enable_agc (rc, 0.01, 0.05) == DP_OK);
+  DP_CHECK (rd_is_the_call (rc, &rd));
+  DP_CHECK (rd_same (&rd, &before));
+  /* a refused set_state: one that fails at the terminal stage after the
+     stages ahead of it took theirs, so the converter puts itself back */
+  const size_t nb   = dp_RateConverter_state_bytes (rc);
+  char        *blob = malloc (nb);
+  DP_REQUIRE (blob != NULL);
+  dp_RateConverter_get_state (rc, blob);
+  /* the terminal stage's sub-blob is the last before the AGC's */
+  DP_REQUIRE (rc->agc != NULL);
+  const size_t off
+      = nb - dp_agc_state_bytes (rc->agc)
+        - dp_resamp_state_bytes (rc->stage_ptrs[rc->n_stages - 1]);
+  DP_REQUIRE (rc->stage_types[rc->n_stages - 1] == RC_STAGE_RESAMP);
+  const size_t bad = (size_t)-1; /* delay_head past the ring */
+  memcpy (blob + off + sizeof (dp_state_hdr_t) + sizeof (uint32_t), &bad,
+          sizeof bad);
+  const uint64_t g0 = rc->reader_gen;
+  DP_CHECK (dp_RateConverter_set_state (rc, blob) == DP_ERR_INVALID);
+  DP_CHECK (rc->reader_gen == g0);
+  DP_CHECK (rd_is_the_call (rc, &rd));
+  /* one that succeeds: the reader is no longer current */
+  dp_RateConverter_get_state (rc, blob);
+  DP_CHECK (dp_RateConverter_set_state (rc, blob) == DP_OK);
+  DP_CHECK (rc->reader_gen != g0);
+  double at[RD_NOUT], resp[RD_NOUT * RD_NSYM], cov[RD_NOUT * RD_NOUT];
+  int    dv[RD_NOUT];
+  rd_args (at, dv);
+  DP_CHECK (dp_rc_reader_output_model (&rd, RD_NOUT, at, dv, 0.31, -12,
+                                       RD_NSYM, resp, cov, NULL, NULL)
+            == DP_ERR_INVALID);
+  free (blob);
+  dp_rc_reader_close (&rd);
+  dp_rc_reader_close (&before);
+
+  static const struct
+  {
+    int    pulse, arms;
+    double beta;
+  } kinds[] = { { RC_PULSE_RRC, RC_ARM_SYMBOL, 0.2 },
+                { RC_PULSE_RRC, RC_ARM_UNIT_NOISE, 0.35 },
+                { RC_PULSE_IANDD, RC_ARM_SYMBOL, 0.0 } };
+  for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++)
+    {
+      dp_RateConverter_state_t *a = dp_RateConverter_create_matched_scaled (
+          2.0 / 16.0, 1, kinds[k].pulse, kinds[k].beta, 8, 2.0, 1024,
+          kinds[k].arms);
+      dp_RateConverter_state_t *b = dp_RateConverter_create_matched_scaled (
+          2.0 / 67.3, 1, kinds[k].pulse, kinds[k].beta, 8, 2.0, 1024,
+          kinds[k].arms);
+      DP_REQUIRE (a && b && a->reader_gen == 1u);
+      dp_rc_reader_t ra = { 0 }, rb = { 0 };
+      DP_REQUIRE (dp_rc_reader_open (a, 1, &ra) == DP_OK);
+      DP_CHECK (rd_is_the_call (a, &ra));
+      /* a rebuild: the reader is no longer current, and says so */
+      dp_RateConverter_set_rate (a, 2.0 / 67.3);
+      DP_CHECK (a->reader_gen == 2u);
+      double at[RD_NOUT], resp[RD_NOUT * RD_NSYM], cov[RD_NOUT * RD_NOUT];
+      int    dv[RD_NOUT];
+      rd_args (at, dv);
+      memset (resp, 0x5a, sizeof resp);
+      DP_CHECK (dp_rc_reader_output_model (&ra, RD_NOUT, at, dv, 0.31, -12,
+                                           RD_NSYM, resp, cov, NULL, NULL)
+                == DP_ERR_INVALID);
+      /* nothing written on the refusal */
+      double pat[RD_NOUT * RD_NSYM];
+      memset (pat, 0x5a, sizeof pat);
+      DP_CHECK (memcmp (resp, pat, sizeof pat) == 0);
+      /* reopened, it reads as one built at the new rate, and is the call */
+      dp_rc_reader_close (&ra);
+      DP_REQUIRE (dp_rc_reader_open (a, 1, &ra) == DP_OK);
+      DP_REQUIRE (dp_rc_reader_open (b, 1, &rb) == DP_OK);
+      DP_CHECK (rd_same (&ra, &rb));
+      DP_CHECK (rd_is_the_call (a, &ra));
+      dp_rc_reader_close (&ra);
+      dp_rc_reader_close (&rb);
+      printf ("  model reader: pulse %d, arms %d: the call before and after "
+              "set_rate, stale between\n",
+              kinds[k].pulse, kinds[k].arms);
+      dp_RateConverter_destroy (a);
+      dp_RateConverter_destroy (b);
+    }
+
+  /* several threads read one open reader at once, each its own outputs */
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &rd) == DP_OK);
+  double want_r[RD_NOUT * RD_NSYM], want_c[RD_NOUT * RD_NOUT];
+  DP_REQUIRE (dp_RateConverter_output_model (rc, RD_NOUT, at, dv, 0.31, -12,
+                                             RD_NSYM, want_r, want_c, NULL,
+                                             NULL)
+              == DP_OK);
+  enum
+  {
+    NTH = 4
+  };
+  static rd_job_t jobs[NTH];
+  dp_thread_t     th[NTH];
+  for (int t = 0; t < NTH; t++)
+    {
+      memset (&jobs[t], 0, sizeof jobs[t]);
+      jobs[t].rd = &rd;
+      jobs[t].rc = -99;
+      DP_REQUIRE (dp_thread_create (&th[t], rd_worker, &jobs[t]) == 0);
+    }
+  int                   threads_ok      = 1;
+  static const uint32_t no_arm[RD_NOUT] = { 0 };
+  for (int t = 0; t < NTH; t++)
+    {
+      dp_thread_join (th[t]);
+      threads_ok = threads_ok && jobs[t].rc == DP_OK
+                   && om_model_close (rd.rs, RD_NOUT, RD_NSYM, dv,
+                                      jobs[t].resp, want_r, jobs[t].cov,
+                                      want_c, no_arm, no_arm, 1.0, 1.0);
+    }
+  DP_CHECK (threads_ok);
+  dp_rc_reader_close (&rd);
+
+  /* open and close: refusals hold nothing, an open reader is refused and
+     left as it was, close is safe twice and on a zeroed reader, a reader
+     opened without the noise table refuses the model */
+  dp_RateConverter_state_t *sampled = dp_RateConverter_create_matched_scaled (
+      2.0 / 16.0, 1, RC_PULSE_RRC, 0.35, 8, 2.0, 1024, RC_ARM_SAMPLED);
+  dp_RateConverter_state_t *rsamp = dp_RateConverter_create_matched_scaled (
+      2.0 / 16.0, 1, RC_PULSE_IANDD, 0.0, 1, 2.0, 1024, RC_ARM_SAMPLED);
+  dp_RateConverter_state_t *plain = dp_RateConverter_create (2.0 / 16.0, 1);
+  DP_REQUIRE (sampled && rsamp && plain);
+  const dp_RateConverter_state_t *none[3] = { sampled, rsamp, plain };
+  for (int i = 0; i < 3; i++)
+    {
+      DP_CHECK (dp_rc_reader_open (none[i], 1, &rd) == DP_ERR_INVALID);
+      DP_CHECK (rd_is_zero (&rd));
+    }
+  dp_rc_reader_close (&rd);
+  DP_CHECK (rd_is_zero (&rd));
+  DP_REQUIRE (dp_rc_reader_open (rc, 0, &rd) == DP_OK);
+  dp_rc_reader_t copy;
+  memcpy (&copy, &rd, sizeof copy);
+  DP_CHECK (dp_rc_reader_open (rc, 1, &rd) == DP_ERR_INVALID);
+  DP_CHECK (memcmp (&copy, &rd, sizeof copy) == 0);
+  DP_CHECK (dp_rc_reader_output_model (&rd, RD_NOUT, at, dv, 0.31, -12,
+                                       RD_NSYM, resp, cov, NULL, NULL)
+            == DP_ERR_INVALID);
+  dp_rc_reader_close (&rd);
+  dp_rc_reader_close (&rd);
+  DP_CHECK (rd_is_zero (&rd));
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &rd) == DP_OK);
+  DP_CHECK (rd_is_the_call (rc, &rd));
+  dp_rc_reader_close (&rd);
+
+#ifdef RC_ALLOC_INJECT
+  /* every allocation of open refused in turn: DP_ERR_MEMORY, nothing held */
+  size_t failed = 0, clean = 0;
+  for (long n = 0; n < 1000; n++)
+    {
+      rc_fail_at    = n;
+      const int x   = dp_rc_reader_open (rc, 1, &rd);
+      const int hit = rc_fail_at == -1;
+      rc_fail_at    = -1;
+      if (!hit)
+        {
+          DP_CHECK (x == DP_OK);
+          break;
+        }
+      failed++;
+      clean += x == DP_ERR_MEMORY && rd_is_zero (&rd);
+      dp_rc_reader_close (&rd);
+    }
+  dp_rc_reader_close (&rd);
+  printf ("  model reader: %zu refused allocations in open, %zu held "
+          "nothing\n",
+          failed, clean);
+  DP_CHECK (failed >= 3 && clean == failed);
+  /* a set_rate() refused at each allocation leaves the reader current and
+     its reads unchanged */
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &rd) == DP_OK);
+  DP_REQUIRE (dp_rc_reader_open (rc, 1, &before) == DP_OK);
+  size_t rfail = 0, held = 0;
+  for (long n = 0; n < 100000; n++)
+    {
+      rc_fail_at = n;
+      dp_RateConverter_set_rate (rc, 2.0 / 16.0);
+      const int hit = rc_fail_at == -1;
+      rc_fail_at    = -1;
+      if (!hit)
+        break;
+      rfail++;
+      held += rd_same (&rd, &before) && rd_is_the_call (rc, &rd);
+    }
+  printf ("  model reader: %zu refused set_rate allocations, the reader "
+          "current after %zu\n",
+          rfail, held);
+  DP_CHECK (rfail >= 3 && held == rfail);
+  DP_CHECK (dp_RateConverter_get_rate (rc) == 2.0 / 16.0);
+  DP_CHECK (dp_rc_reader_output_model (&rd, RD_NOUT, at, dv, 0.31, -12,
+                                       RD_NSYM, resp, cov, NULL, NULL)
+            == DP_ERR_INVALID);
+  dp_rc_reader_close (&rd);
+  dp_rc_reader_close (&before);
+#else
+  printf ("  SKIP model reader under refused allocations: no allocation "
+          "injection on this toolchain\n");
+#endif
+  dp_RateConverter_destroy (sampled);
+  dp_RateConverter_destroy (rsamp);
+  dp_RateConverter_destroy (plain);
+  dp_RateConverter_destroy (rc);
+  return 0;
+}
+
+static int
+test_output_model_is_the_converter (void)
+{
+  DP_REQUIRE (om_carry_case () == 0);
+  DP_REQUIRE (om_case (3.7, 1.0, RC_PULSE_IANDD, 0.0) == 0);
+  DP_REQUIRE (om_case (4.0, 2.0, RC_PULSE_IANDD, 0.0) == 0);
+  DP_REQUIRE (om_case (67.3, 2.0, RC_PULSE_IANDD, 0.3) == 0);
+  DP_REQUIRE (om_case (8.0, 2.0, RC_PULSE_RRC, 0.0) == 0);
+  DP_REQUIRE (om_case (67.3, 4.0, RC_PULSE_RRC, 0.2) == 0);
+  DP_REQUIRE (om_case (33.65, 2.0, RC_PULSE_RRC, 0.4) == 0);
+  /* where the arm-boundary snap and the inclusive cut are the case:
+     sps 40 lands outputs exactly on arm boundaries (29 of 1728 read the
+     lower arm before the snap, 2.8e-3 off), its c0 0.5 puts stimulus
+     samples exactly on the cut, and the compensator is folded in */
+  DP_REQUIRE (om_case (40.0, 2.0, RC_PULSE_RRC, 0.2) == 0);
+  DP_REQUIRE (om_case (40.0, 2.0, RC_PULSE_RRC, 0.5) == 0);
+  /* a stimulus sample exactly on the cut (c0 = 0.5 - (n + 0.5) S mod 1):
+     at sps 50.3, m 2 the converter's own times, not k / rate, decide its
+     side (0.15 read 6e-5 on k / rate) */
+  DP_REQUIRE (om_case (50.3, 2.0, RC_PULSE_RRC, 0.15) == 0);
+  DP_REQUIRE (om_case (50.3, 2.0, RC_PULSE_RRC, 0.25) == 0);
+  /* the arm the converter picks from its phase word, at a coarse grid
+     where a neighbor arm differs (a nudge toward the upper arm read 1e-2
+     here, ml-reviewer), and at sps 40, m 2, where 1/rate is exact in 32
+     bits and outputs land exactly on boundaries */
+  DP_REQUIRE (om_case_np (3.7, 1.0, RC_PULSE_IANDD, 0.0, 64u) == 0);
+  DP_REQUIRE (om_case_np (67.3, 2.0, RC_PULSE_IANDD, 0.3, 64u) == 0);
+  DP_REQUIRE (om_case_np (40.0, 2.0, RC_PULSE_RRC, 0.2, 64u) == 0);
+  DP_REQUIRE (om_case_np (33.65, 1.0, RC_PULSE_RRC, 0.2, 256u) == 0);
+  DP_REQUIRE (om_case (33.65, 1.0, RC_PULSE_RRC, 0.2) == 0);
+  /* a roll-off other than 0.35, which every case above uses: the pulse
+     the model reads is built from the converter's own beta (#3514) */
+  DP_REQUIRE (om_case_beta (16.0, 2.0, RC_PULSE_RRC, 0.1, 1024u, 0.2) == 0);
+  DP_REQUIRE (om_noise_case (67.3, 2.0, RC_PULSE_IANDD) == 0);
+  DP_REQUIRE (om_noise_case (8.0, 2.0, RC_PULSE_RRC) == 0);
+
+  DP_REQUIRE (om_es_case (67.3, 2.0, RC_PULSE_IANDD) == 0);
+  DP_REQUIRE (om_es_case (4.0, 2.0, RC_PULSE_RRC) == 0);
+  DP_REQUIRE (om_es_case (67.3, 2.0, RC_PULSE_RRC) == 0);
+  return 0;
+}
+
+static int
+test_rectangle_optimum_arms_behind_the_stages (void)
+{
+  enum
+  {
+    N = 1 << 14
+  };
+  static const double sps[] = { 8.0, 16.0, 32.0, 64.0, 67.3 };
+  float _Complex     *in    = malloc (N * sizeof *in);
+  float _Complex     *out   = malloc (N * sizeof *out);
+  DP_REQUIRE (in && out);
+  for (size_t r = 0; r < sizeof sps / sizeof *sps; r++)
+    {
+      const double rate = 2.0 / sps[r], S = sps[r];
+      double       worst = 0.0, bound = 0.0;
+      for (size_t k = 60; k < 80; k++)
+        {
+          dp_RateConverter_state_t *rc
+              = dp_RateConverter_create_matched_scaled (
+                  rate, 1, RC_PULSE_IANDD, 0.0, 1, 2.0, 1024, RC_ARM_SYMBOL);
+          DP_REQUIRE (rc != NULL);
+          bound = 1e-5 + (r < 4 ? 0.0 : 1.0 / (1024.0 * rc->bank_sps));
+          const double c
+              = (double)k / rate - dp_RateConverter_get_group_delay (rc) + 0.5;
+          const double lo = c - 0.5 * S, hi = c + 0.5 * S;
+          for (size_t i = 0; i < N; i++)
+            {
+              const double a0 = (double)i > lo ? (double)i : lo;
+              const double a1 = (double)i + 1.0 < hi ? (double)i + 1.0 : hi;
+              in[i] = CMPLXF (a1 > a0 ? (float)(a1 - a0) : 0.0f, 0.0f);
+            }
+          const size_t n = dp_RateConverter_execute (rc, in, N, out, N);
+          dp_RateConverter_destroy (rc);
+          DP_REQUIRE (n > k);
+          const double d = fabs ((double)crealf (out[k]) - 1.0);
+          worst          = d > worst ? d : worst;
+        }
+      printf ("  rectangle behind the stages: sps %.1f, a lone symbol comes "
+              "back as 1 to within %.2e (bound %.1e)\n",
+              sps[r], worst, bound);
+      DP_CHECK (worst < bound);
+    }
+  free (in);
+  free (out);
+  return 0;
+}
+
+/* Where a lone symbol's unit-noise power peaks through the converter
+ * itself, in symbols past the instant get_group_delay() names: what
+ * dp_RateConverter_get_lone_eye() says from the tables. The tables place
+ * the symbol by the arms' own design and never read the group delay's
+ * figure, so this is what holds the two together.
+ *
+ * Held +-1 rectangles of S input samples, each sample the waveform's average
+ * over [i, i + 1), one symbol in `lone`. Output j m + j0 is the on-time one
+ * of symbol j, and the symbols are placed `delta` symbols before it on the
+ * group delay. The whole record is repeated at EYE_PLACES places of the
+ * symbol on the converter's sample grid (the terminal phase started `u` of
+ * a terminal input later, the symbols moved u D input samples with it): one
+ * place, or the few a whole creep visits, moves an eye by hundredths of a
+ * symbol. Every `delta` uses the same symbols and places, so the curve is
+ * smooth. The eye is the vertex of a parabola over EYE_PTS deltas. */
+/* Places on the grid: one in each equal step, unevenly within it. What
+   moves the reading is where in its step each place falls (a symbol's sign
+   squares away, so no seed does): over 16 offsets of it the gap to the
+   tables spans -1.1e-4..+1.3e-4 symbol on 1024 arms at 96 places, and
+   -1.1e-4..+0.7e-4 on 64 arms at 192. */
+#define EYE_PLACES 96
+#define EYE_PLACES_FEW 192
+#define EYE_REPS 6 /* lone symbols a place                           */
+#define EYE_PTS 9
+#define EYE_STEP 0.01 /* symbols                              */
+/* about four times the worst of those */
+#define EYE_THROUGH_TOL 5e-4
+
+static int
+lone_eye_through (double S, size_t m, size_t np, int places, uint32_t seed,
+                  double *eye)
+{
+  dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+      (double)m / S, 1, RC_PULSE_IANDD, 0.0, 1, (double)m, np,
+      RC_ARM_UNIT_NOISE);
+  DP_REQUIRE (rc != NULL);
+  resamp_state_t *rs = (resamp_state_t *)rc->stage_ptrs[rc->n_stages - 1];
+  const double    gd = dp_RateConverter_get_group_delay (rc);
+  const double    D = (double)llround (S / dp_RateConverter_get_bank_sps (rc));
+  /* far enough apart that one symbol's response is over before the next */
+  const size_t lone = m == 1 ? 16 : 8;
+  const size_t nsym = lone * (EYE_REPS + 2);
+  const size_t j0   = (size_t)ceil ((double)m * (gd / S + 2.0));
+  double       v[EYE_PTS];
+  for (int i = 0; i < EYE_PTS; i++)
+    {
+      const double delta = (i - EYE_PTS / 2) * EYE_STEP;
+      uint32_t     st    = seed;
+      v[i]               = 0.0;
+      for (int iu = 0; iu < places; iu++)
+        {
+          /* one place in each of `places` equal steps, unevenly within its
+             step: even steps alone would put every place the same way into an
+             arm */
+          const double f   = (double)iu * 0.6180339887498949;
+          const double u   = ((double)iu + (f - floor (f))) / (double)places;
+          const double tau = (double)j0 * S / (double)m - gd + 0.5
+                             - (delta + 0.5) * S + u * D;
+          float        sign[EYE_REPS + 2];
+          for (size_t r = 0; r < EYE_REPS + 2; r++)
+            sign[r] = dp_uni (&st) < 0.5 ? -1.0f : 1.0f;
+          const size_t n_in = (size_t)(tau + (double)nsym * S) + 1u;
+          dp_RateConverter_reset (rc);
+          rs->ctrl_phase = (uint32_t)(u * 4294967296.0);
+          size_t k       = 0;
+          for (size_t n = 0; n < n_in; n++)
+            {
+              /* symbol j spans [tau + j S, tau + (j + 1) S) */
+              double       x = 0.0;
+              const double f = ((double)n - tau) / S;
+              for (long j = (long)floor (f); j <= (long)floor (f) + 1; j++)
+                {
+                  if (j < 0 || (size_t)j >= nsym
+                      || (size_t)j % lone != lone / 2)
+                    continue;
+                  const double lo = tau + (double)j * S, hi = lo + S;
+                  const double c0 = (double)n > lo ? (double)n : lo;
+                  const double c1
+                      = (double)n + 1.0 < hi ? (double)n + 1.0 : hi;
+                  if (c1 > c0)
+                    x += (double)sign[(size_t)j / lone] * (c1 - c0) / S;
+                }
+              float _Complex y[8];
+              const size_t got = dp_RateConverter_execute_ctrl_push (
+                  rc, (float)x, 0.0, y, 8);
+              for (size_t q = 0; q < got; q++, k++)
+                {
+                  if (k < j0 || (k - j0) % m)
+                    continue;
+                  const size_t j = (k - j0) / m;
+                  /* the first of each end is the cascade filling */
+                  if (j % lone == lone / 2 && j >= lone && j < nsym - lone)
+                    v[i] += (double)crealf (y[q]) * (double)crealf (y[q]);
+                }
+            }
+        }
+    }
+  dp_RateConverter_destroy (rc);
+  double s2 = 0.0, s4 = 0.0, y0 = 0.0, y1 = 0.0, y2 = 0.0;
+  for (int i = 0; i < EYE_PTS; i++)
+    {
+      const double x = (i - EYE_PTS / 2) * EYE_STEP;
+      s2 += x * x;
+      s4 += x * x * x * x;
+      y0 += v[i];
+      y1 += x * v[i];
+      y2 += x * x * v[i];
+    }
+  const double a = (EYE_PTS * y2 - s2 * y0) / (EYE_PTS * s4 - s2 * s2);
+  *eye           = -(y1 / s2) / (2.0 * a);
+  return 0;
+}
+
+/* The optimum arms' eyes sit where the converter says its group delay is
+ * (docs/design/ratesync-timing.md 9.1, #3359, #3459).
+ *
+ * (i) From the tables, with no signal run: a lone symbol's eye is within
+ * 0.002 symbol of that instant on 1024 arms, and random data's is too where
+ * two or more outputs a symbol keep the neighbors out of the arm.
+ * (ii) Through the converter: the lone eye measured there is the tables'
+ * own, which holds the group delay's figure. On 64 arms the eye is not near
+ * zero (the phase is truncated to an arm), and the two still agree. */
+static int
+test_rectangle_optimum_eye_is_the_designed_position (void)
+{
+  static const struct
+  {
+    double S;
+    size_t m, np;
+  } rows[] = {
+    { 3.7, 1, 1024 },   /* nothing ahead of the bank */
+    { 4.0, 2, 1024 },   /* a halfband, the e23b95bd4 seed row */
+    { 8.0, 2, 1024 },   /* a halfband and more */
+    { 20.7, 2, 1024 },  /* a CIC of 8, the compensator on */
+    { 64.0, 2, 1024 },  /* a CIC of 32, a whole decimation */
+    { 67.3, 2, 1024 },  /* a CIC of 32, every arm */
+    { 50.3, 2, 1024 },  /* a CIC of 32, 1.6 bank samples a symbol */
+    { 67.3, 4, 1024 },  /* m 4 */
+    { 33.65, 1, 1024 }, /* m 1, 1.05 bank samples a symbol */
+    { 16.0, 2, 64 },    /* few arms: half an arm is 0.0039 symbol */
+    { 33.65, 1, 64 },
+  };
+  for (size_t r = 0; r < sizeof rows / sizeof *rows; r++)
+    {
+      dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+          (double)rows[r].m / rows[r].S, 1, RC_PULSE_IANDD, 0.0, 1,
+          (double)rows[r].m, rows[r].np, RC_ARM_UNIT_NOISE);
+      DP_REQUIRE (rc != NULL);
+      const double lone = dp_RateConverter_get_lone_eye (rc);
+      const double data = dp_RateConverter_get_data_eye (rc);
+      dp_RateConverter_destroy (rc);
+      double through = 0.0;
+      DP_REQUIRE (
+          lone_eye_through (rows[r].S, rows[r].m, rows[r].np,
+
+                            rows[r].np < 1024 ? EYE_PLACES_FEW : EYE_PLACES,
+                            0x3359u, &through)
+          == 0);
+      printf ("  optimum eye: sps %.2f, m %zu, %4zu arms: lone %+.5f from "
+              "the tables, %+.5f through the converter; data %+.5f\n",
+              rows[r].S, rows[r].m, rows[r].np, lone, through, data);
+      DP_CHECK (fabs (through - lone) < EYE_THROUGH_TOL);
+      if (rows[r].np >= 1024)
+        {
+          DP_CHECK (fabs (lone) < 0.002);
+          if (rows[r].m > 1)
+            DP_CHECK (fabs (data) < 0.002);
+        }
+    }
+  return 0;
+}
+
+/* The eyes read from the tables (docs/design/ratesync-timing.md 9.1;
+ * validate_ratesync_arm_choice holds them to the eye measured through the
+ * converter). A lone symbol's is the designed position. Random data's is
+ * too where an arm's neighbors barely reach it, two outputs a symbol or
+ * more; at one output a symbol an arm spans about ten symbols and the
+ * data eye is 0.0078 later. A sum cut at three neighbors a side reads
+ * 0.0062 there, so the value below is also the case for the span. */
+static int
+test_eyes_from_the_tables (void)
+{
+  static const struct
+  {
+    double sps, m, data;
+  } rows[] = {
+    { 16.0, 2, 0.0 }, { 64.0, 2, 0.0 },  { 67.3, 4, 0.0 },
+    { 4.0, 2, 0.0 },  { 4.004, 2, 0.0 }, { 33.65, 1, 0.0078 },
+  };
+  for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
+    {
+      double got[2];
+      for (int k = 0; k < 2; k++)
+        {
+          dp_RateConverter_state_t *rc
+              = dp_RateConverter_create_matched_scaled (
+                  rows[i].m / rows[i].sps, 1, RC_PULSE_IANDD, 0.0, 1,
+                  rows[i].m, 1024, k ? RC_ARM_SYMBOL : RC_ARM_UNIT_NOISE);
+          DP_REQUIRE (rc != NULL);
+          got[k] = dp_RateConverter_get_data_eye (rc);
+          DP_CHECK_NEAR (got[k], rows[i].data, 5e-4);
+          DP_CHECK_NEAR (dp_RateConverter_get_lone_eye (rc), 0.0, 5e-4);
+          dp_RateConverter_destroy (rc);
+        }
+      /* the two kinds scale the same arms, and the eye reads them at unit
+         noise gain */
+      DP_CHECK_NEAR (got[0], got[1], 1e-6);
+    }
+  /* Few arms: the power is averaged across each arm's width, finely
+     enough to follow its kinks. Pinned as the eye's instant, in input samples:
+     where outputs land exactly on an arm boundary, as here, the group delay
+     and the eye each depend on the build's rounding (#3480), and the eye's
+     instant does not. Four points an arm put it 0.0095 input samples later. */
+  dp_RateConverter_state_t *few = dp_RateConverter_create_matched_scaled (
+      1.0 / 33.65, 1, RC_PULSE_IANDD, 0.0, 1, 1.0, 64, RC_ARM_UNIT_NOISE);
+  DP_REQUIRE (few != NULL);
+  DP_CHECK_NEAR (dp_RateConverter_get_group_delay (few)
+                     + dp_RateConverter_get_data_eye (few) * 33.65,
+                 192.338277, 3e-3);
+  dp_RateConverter_destroy (few);
+  return 0;
+}
+
+/* The root-raised cosine's eyes. Its group delay names the arms' centroid,
+ * not the pulse's center, so they are not zero; the neighbors barely move
+ * them (a matched pulse leaks little), so the case for the span is small
+ * and held tight: at span 4 a sum cut at three neighbors a side reads
+ * 1.2e-4 later. The values are the tables' own, which
+ * validate_ratesync_arm_choice holds to the converter's. */
+static int
+test_eyes_of_the_root_raised_cosine (void)
+{
+  static const struct
+  {
+    double sps, beta;
+    size_t m, span;
+    double data, lone;
+  } rows[] = {
+    { 16.0, 0.35, 2, 4, 0.02619, 0.02643 },
+    { 4.0, 0.35, 2, 8, -0.00193, -0.00194 },
+    { 67.3, 0.35, 4, 8, -0.01092, -0.01093 },
+  };
+  for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
+    {
+      dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+          (double)rows[i].m / rows[i].sps, 1, RC_PULSE_RRC, rows[i].beta,
+          rows[i].span, (double)rows[i].m, 1024, RC_ARM_UNIT_NOISE);
+      DP_REQUIRE (rc != NULL);
+      DP_CHECK_NEAR (dp_RateConverter_get_data_eye (rc), rows[i].data, 3e-5);
+      DP_CHECK_NEAR (dp_RateConverter_get_lone_eye (rc), rows[i].lone, 3e-5);
+      dp_RateConverter_destroy (rc);
+    }
+  return 0;
+}
+
+/* No optimum bank, no eye: NaN, never a number that reads as "at the
+   designed position". */
+static void
+test_eyes_refused_without_optimum_arms (void)
+{
+  dp_RateConverter_state_t *rc[3] = {
+    dp_RateConverter_create_matched (0.125, 1, RC_PULSE_IANDD, 0.0, 1, 2.0,
+                                     1024),
+    dp_RateConverter_create (0.125, 1),
+    dp_RateConverter_create_matched (0.125, 1, RC_PULSE_RRC, 0.35, 8, 2.0,
+                                     1024),
+  };
+  for (int i = 0; i < 3; i++)
+    {
+      DP_CHECK (rc[i] != NULL);
+      if (!rc[i])
+        continue;
+      DP_CHECK (isnan (dp_RateConverter_get_data_eye (rc[i])));
+      DP_CHECK (isnan (dp_RateConverter_get_lone_eye (rc[i])));
+      dp_RateConverter_destroy (rc[i]);
+    }
+}
+
 static void
 test_pre_terminal_tap_on_a_cascade_with_no_fractional_tail (void)
 {
@@ -1839,6 +3251,23 @@ test_matched_set_rate_keeps_pulse (void)
       DP_CHECK (strstr (buf, "FIR") == NULL);
       dp_RateConverter_destroy (m);
     }
+  /* The rectangle re-plans with its optimum arms' tables: rebuilt for the
+     new plan, and the old ones freed once, with the old stages. A copy
+     that carried the old tables into the rebuild freed them twice
+     (glibc: "double free or corruption", abort). */
+  dp_RateConverter_state_t *r = dp_RateConverter_create_matched_scaled (
+      0.99, 0, RC_PULSE_IANDD, 0.0, 1, 3.663, 1024, RC_ARM_SYMBOL);
+  DP_CHECK (r != NULL);
+  if (r)
+    {
+      const double *c0 = r->ml_c;
+      dp_RateConverter_set_rate (r, 0.5);
+      DP_CHECK (r->ml_c != NULL && r->ml_dh != NULL);
+      DP_CHECK (r->ml_c != c0);
+      dp_RateConverter_set_rate (r, 0.125);
+      DP_CHECK (r->ml_c != NULL && r->ml_dh != NULL);
+      dp_RateConverter_destroy (r);
+    }
 }
 
 /* A capped CIC must not cost the cascade its RATE.
@@ -1992,60 +3421,208 @@ count_lag_measured (double rate, int compensate, int matched, size_t n,
   return worst;
 }
 
+/* The miss, in input samples, between where a tone at `f` cycles an input
+ * sample says the converter's content sits and the delay `D` it reports. A
+ * complex tone comes out as exp (j 2 pi f (k / rate - D)), so the output's
+ * own phase gives D modulo 1 / f, and a passband gain error cannot move it
+ * (a ramp's level would). The outputs are rotated back by the predicted
+ * phase and summed over the middle half, clear of both ends: the sum's
+ * angle is the mean miss, which is what a group delay is, and one output's
+ * own scatter about it (a CIC's quantizer, a bank's arm) is not in it. */
+static double
+group_delay_miss (dp_RateConverter_state_t *rc, double rate, double D,
+                  double f)
+{
+  const size_t    n   = (size_t)(12000.0 / rate);
+  const size_t    cap = (size_t)((double)n * rate) + 64;
+  float _Complex *x   = malloc (n * sizeof *x);
+  float _Complex *y   = malloc (cap * sizeof *y);
+  DP_REQUIRE (x != NULL && y != NULL);
+  for (size_t i = 0; i < n; i++)
+    x[i] = 0.25f * cexpf ((float)(2.0 * M_PI * fmod (f * (double)i, 1.0)) * I);
+  dp_RateConverter_reset (rc);
+  const size_t m      = dp_RateConverter_execute (rc, x, n, y, cap);
+  double _Complex acc = 0.0;
+  DP_CHECK (m > 1000);
+  for (size_t k = m / 4; k < 3 * m / 4; k++)
+    acc += (double _Complex)y[k]
+           * cexp (-2.0 * M_PI * fmod (f * ((double)k / rate - D), 1.0) * I);
+  free (x);
+  free (y);
+  DP_CHECK (cabs (acc) > 0.0);
+  return fabs (carg (acc) / (2.0 * M_PI) / f);
+}
+
 /* dp_RateConverter_get_group_delay() against the delay a tone actually
- * sees. A complex tone at f cycles per input sample comes out as
- * exp(j 2 pi f (k / rate - D)), so the output's own phase gives D, and a
- * passband gain error cannot move it (a ramp's level would). At the two
- * 415.1-B-1 front-end ratios -- 11 MSa/s from twice 4.0913 and twice
- * 3.2147 Mcps, both resampler-only plans -- and a decimating resampler; a
- * plan with a halfband stage refuses (NaN), as any plan but one resampler
- * stage does. Sabotage: the delay read in output samples (2.8-3.9 samples
- * off), or zero, misses; the refusal dropped reads a number at 0.25. */
+ * sees, on every kind of plan the planner builds: one resampler (the two
+ * 415.1-B-1 front-end ratios, 11 MSa/s from twice 4.0913 and twice 3.2147
+ * Mcps, and a decimating one), one and two halfbands, a CIC alone and with
+ * its droop compensator, a CIC then a resampler that interpolates and one
+ * that decimates, and matched plans of each shape for both pulses, with
+ * the compensator folded into the bank and without. Two tones a row, 0.002
+ * and 0.0025 cycles an OUTPUT sample: one fixes the delay modulo 500
+ * outputs and the other modulo 400, so a figure wrong by a whole number of
+ * either still misses. Held to 0.005 of an output sample. The tones are
+ * that slow because the figure is the delay at low frequency and a
+ * truncated root-raised cosine's arms are not symmetric, so their delay
+ * moves with frequency: at 0.005 cycles an output it is up to 0.008
+ * outputs from the figure, and the plain and rectangle rows do not move.
+ * Sabotages, each shown red on the rows named:
+ *   the halfband's delay as num_taps / 2           -> every halfband row;
+ *   the CIC's delay as 0                           -> every CIC row;
+ *   the compensator's center dropped               -> the plain comp rows;
+ *   a later stage not scaled by the rate before it -> every row of two or
+ *                                                     more stages;
+ *   the matched terminal read as the plain one
+ *   (dp_resamp_get_execute_delay)                  -> every matched row;
+ *   the matched terminal's one input dropped       -> every matched row;
+ *   the bank's delay read from arm 0 alone         -> the matched rows
+ *                                                     whose terminal rate
+ *                                                     is not 1 (five). */
 static int
 test_group_delay_is_the_signal_delay (void)
 {
-  const double rates[]
-      = { 11.0e6 / (2.0 * 4.0913e6), 11.0e6 / (2.0 * 3.2147e6), 0.83 };
-  const double    f = 0.005; /* cycles per input sample, deep in band */
-  const size_t    n = 40000;
-  float _Complex *x = malloc (n * sizeof *x);
-  float _Complex *y = malloc (3 * n * sizeof *y);
-  DP_REQUIRE (x != NULL && y != NULL);
-  for (size_t i = 0; i < n; i++)
-    x[i] = cexpf ((float)(2.0 * M_PI * f * (double)i) * I);
-  for (size_t r = 0; r < sizeof rates / sizeof *rates; r++)
+  static const struct
+  {
+    double rate;
+    int    compensate;
+    int    pulse; /* RC_PULSE_NONE: a plain plan */
+  } rows[] = {
+    { 11.0e6 / (2.0 * 4.0913e6), 0, RC_PULSE_NONE },
+    { 11.0e6 / (2.0 * 3.2147e6), 0, RC_PULSE_NONE },
+    { 0.83, 0, RC_PULSE_NONE },
+    { 0.5, 0, RC_PULSE_NONE },
+    { 0.25, 0, RC_PULSE_NONE },
+    { 0.125, 0, RC_PULSE_NONE },
+    { 0.125, 1, RC_PULSE_NONE },
+    { 1.0 / 12.0, 0, RC_PULSE_NONE },
+    { 1.0 / 12.0, 1, RC_PULSE_NONE },
+    { 0.0588235, 0, RC_PULSE_NONE },
+    { 0.028, 1, RC_PULSE_NONE },
+    { 0.0125, 0, RC_PULSE_NONE },
+    { 1.0, 0, RC_PULSE_RRC },
+    { 0.8, 0, RC_PULSE_RRC },
+    { 0.5, 0, RC_PULSE_RRC },
+    { 0.3, 0, RC_PULSE_RRC },
+    { 0.25, 0, RC_PULSE_RRC },
+    { 4.0 / 17.333, 1, RC_PULSE_RRC },
+    { 0.125, 1, RC_PULSE_RRC },
+    { 0.0625, 0, RC_PULSE_RRC },
+    { 0.0625, 1, RC_PULSE_RRC },
+    { 2.0 / 17.333, 1, RC_PULSE_RRC },
+    { 1.0, 1, RC_PULSE_IANDD },
+    { 0.5, 1, RC_PULSE_IANDD },
+    { 0.25, 1, RC_PULSE_IANDD },
+    { 4.0 / 17.333, 1, RC_PULSE_IANDD },
+    { 0.0625, 1, RC_PULSE_IANDD },
+    { 4.0 / 67.3, 1, RC_PULSE_IANDD },
+  };
+  for (size_t r = 0; r < sizeof rows / sizeof *rows; r++)
     {
-      dp_RateConverter_state_t *rc = dp_RateConverter_create (rates[r], 0);
+      const double              rate = rows[r].rate;
+      dp_RateConverter_state_t *rc
+          = rows[r].pulse == RC_PULSE_NONE
+                ? dp_RateConverter_create (rate, rows[r].compensate)
+                : dp_RateConverter_create_matched (rate, rows[r].compensate,
+                                                   rows[r].pulse, 0.35, 8, 4.0,
+                                                   1024);
       DP_REQUIRE (rc != NULL);
       const double D = dp_RateConverter_get_group_delay (rc);
       DP_CHECK (isfinite (D) && D > 0.0);
-      const size_t m     = dp_RateConverter_execute (rc, x, n, y, 3 * n);
-      double       worst = 0.0;
-      for (size_t k = m / 4; k < 3 * m / 4; k++)
-        {
-          /* The measured delay, unwrapped against the predicted one: the
-             tone's phase fixes it modulo 1/f = 200 samples. */
-          const double ph   = carg ((double _Complex)y[k]) / (2.0 * M_PI);
-          const double want = f * ((double)k / rates[r] - D);
-          double       d    = ph - want;
-          d -= round (d);
-          if (fabs (d / f) > worst)
-            worst = fabs (d / f);
-        }
-      printf ("  group delay at rate %.4f: %.3f input samples, worst "
-              "measured miss %.4f\n",
-              rates[r], D, worst);
-      DP_CHECK (worst < 0.01);
+      const double a = group_delay_miss (rc, rate, D, 0.002 * rate);
+      const double b = group_delay_miss (rc, rate, D, 0.0025 * rate);
+      printf ("  group delay at rate %.5f, comp %d, pulse %d, %d stage(s): "
+              "%.3f input samples, miss %.4f and %.4f outputs\n",
+              rate, rows[r].compensate, rows[r].pulse,
+              (int)dp_RateConverter_num_stages (rc), D, a * rate, b * rate);
+      DP_CHECK (a * rate < 0.005);
+      DP_CHECK (b * rate < 0.005);
       dp_RateConverter_destroy (rc);
     }
+  return 0;
+}
+
+/* dp_RateConverter_get_memory() against a converter fed two unit samples
+ * and then zeros (one on each of a halfband's two lines): every output
+ * from index ceil ((memory + 1) * rate) + 1 on, the memory past the second
+ * of them, is exactly zero (the impulse has left every delay line, and so has
+ * a CIC's startup burst, doppler#3365), and the last output that is not zero
+ * sits past 0.4 of the memory on the input's timeline, so the figure is the
+ * memory and not a loose ceiling over it. Each kind of plan the
+ * group-delay rows cover.
+ * Sabotages, each shown red on the rows named: the halfband as N - 1
+ * inputs -> the four rows with a halfband; the CIC's term as 1 -> three
+ * of the plain CIC rows; the compensator's taps dropped -> the three plain
+ * comp rows; the plain decimator's registers counted at the input rate ->
+ * the 0.51 row; a later stage not scaled -> seven rows of two or more
+ * stages; half the Resampler's taps -> thirteen rows. The CIC's term at
+ * half is NOT caught: the one output of slack is a whole ratio of inputs,
+ * so the row cannot tell CIC_N (R - 1) + 1 from half of it. */
+static int
+test_memory_is_when_the_start_has_left (void)
+{
+  static const struct
   {
-    dp_RateConverter_state_t *rc = dp_RateConverter_create (0.25, 0);
-    DP_REQUIRE (rc != NULL);
-    DP_CHECK (isnan (dp_RateConverter_get_group_delay (rc)));
-    dp_RateConverter_destroy (rc);
-  }
-  free (x);
-  free (y);
+    double rate;
+    int    compensate;
+    int    pulse;
+  } rows[] = {
+    { 1.7, 0, RC_PULSE_NONE },
+    { 0.83, 0, RC_PULSE_NONE },
+    { 0.51, 0, RC_PULSE_NONE },
+    { 0.5, 0, RC_PULSE_NONE },
+    { 0.25, 0, RC_PULSE_NONE },
+    { 0.125, 0, RC_PULSE_NONE },
+    { 0.125, 1, RC_PULSE_NONE },
+    { 1.0 / 12.0, 1, RC_PULSE_NONE },
+    { 0.0588235, 0, RC_PULSE_NONE },
+    { 0.028, 1, RC_PULSE_NONE },
+    { 1.0, 0, RC_PULSE_RRC },
+    { 0.8, 0, RC_PULSE_RRC },
+    { 0.25, 0, RC_PULSE_RRC },
+    { 4.0 / 17.333, 1, RC_PULSE_RRC },
+    { 0.0625, 1, RC_PULSE_RRC },
+    { 0.5, 1, RC_PULSE_IANDD },
+    { 4.0 / 17.333, 1, RC_PULSE_IANDD },
+    { 0.0625, 1, RC_PULSE_IANDD },
+    { 4.0 / 67.3, 1, RC_PULSE_IANDD },
+  };
+  for (size_t r = 0; r < sizeof rows / sizeof *rows; r++)
+    {
+      const double              rate = rows[r].rate;
+      dp_RateConverter_state_t *rc
+          = rows[r].pulse == RC_PULSE_NONE
+                ? dp_RateConverter_create (rate, rows[r].compensate)
+                : dp_RateConverter_create_matched (rate, rows[r].compensate,
+                                                   rows[r].pulse, 0.35, 8, 4.0,
+                                                   1024);
+      DP_REQUIRE (rc != NULL);
+      const double mem = dp_RateConverter_get_memory (rc);
+      DP_CHECK (isfinite (mem) && mem > 0.0);
+      /* the last input that is not zero is index 1 */
+      const size_t    clean = (size_t)ceil ((mem + 1.0) * rate) + 1;
+      const size_t    n     = (size_t)(3.0 * mem) + 64;
+      const size_t    cap   = (size_t)((double)n * rate) + 64;
+      float _Complex *x     = calloc (n, sizeof *x);
+      float _Complex *y     = malloc (cap * sizeof *y);
+      DP_REQUIRE (x != NULL && y != NULL);
+      x[0]              = 1.0f; /* one on each of a halfband's two lines */
+      x[1]              = 1.0f;
+      const size_t m    = dp_RateConverter_execute (rc, x, n, y, cap);
+      size_t       last = 0;
+      for (size_t k = 0; k < m; k++)
+        if (y[k] != 0.0f)
+          last = k;
+      printf ("  memory at rate %.5f, comp %d, pulse %d: %.1f inputs, clean "
+              "from output %zu, last nonzero %zu of %zu\n",
+              rate, rows[r].compensate, rows[r].pulse, mem, clean, last, m);
+      DP_CHECK (m > clean);
+      DP_CHECK (last < clean);
+      DP_CHECK ((double)(last + 1) / rate > 0.4 * mem);
+      free (x);
+      free (y);
+      dp_RateConverter_destroy (rc);
+    }
   return 0;
 }
 
@@ -2107,15 +3684,844 @@ test_count_lag_matches_the_count (void)
   return 0;
 }
 
+/* c is the factor from the bank's own output to the unit-noise arm, for
+   every pulse on either optimum kind: c y passes white input noise at unit
+   power. Whole decimations, so every output reads arm 0: nothing ahead of
+   the bank, and a CIC with its droop folded in. On the sampled arms
+   neither pulse has a table.
+
+   Sabotage, each shown red: the root-raised cosine given no tables; given
+   them on the sampled arms too; its c from the arm's own energy (R = I);
+   the rectangle at unit noise storing the symbol arm's sqrt(q'R^-1 q). */
+static int
+test_c_is_the_banks_own_unit_noise_factor (void)
+{
+  static const int    pulse[] = { RC_PULSE_IANDD, RC_PULSE_RRC };
+  static const int    arms[]  = { RC_ARM_SYMBOL, RC_ARM_UNIT_NOISE };
+  static const double rate[]  = { 1.0, 0.0625 };
+  /* the matched filter correlates its outputs over about the 4 samples of
+     a symbol, so 2^17 of them are some 2^15 independent powers: a standard
+     error of 0.55%, and 2% is over three */
+  const size_t no = (size_t)1 << 17;
+  for (size_t pi = 0; pi < 2; pi++)
+    {
+      dp_RateConverter_state_t *s = dp_RateConverter_create_matched (
+          0.0625, 1, pulse[pi], _MF_BETA, _MF_SPAN, 4.0, 1024);
+      DP_REQUIRE (s != NULL);
+      DP_CHECK (s->ml_c == NULL && s->ml_dh == NULL);
+      DP_CHECK (dp_RateConverter_has_derivative (s) == 0);
+      dp_RateConverter_destroy (s);
+    }
+  for (size_t pi = 0; pi < 2; pi++)
+    for (size_t si = 0; si < 2; si++)
+      for (size_t ri = 0; ri < 2; ri++)
+        {
+          dp_RateConverter_state_t *r
+              = dp_RateConverter_create_matched_scaled (rate[ri], 1, pulse[pi],
+                                                        _MF_BETA, _MF_SPAN,
+                                                        4.0, 1024, arms[si]);
+          const size_t    M = (size_t)((double)no / rate[ri]);
+          float _Complex *x = malloc (M * sizeof *x);
+          float _Complex *y = malloc ((no + 64) * sizeof *y);
+          DP_REQUIRE (r && x && y);
+          DP_REQUIRE (r->ml_c != NULL && r->ml_dh != NULL);
+          uint32_t st = 0x1234u;
+          for (size_t k = 0; k < M; k++)
+            x[k] = dp_cgauss (&st);
+          const size_t m = dp_RateConverter_execute (r, x, M, y, no + 64);
+          double       p = 0.0;
+          for (size_t k = 256; k < m; k++)
+            p += (double)(crealf (y[k]) * crealf (y[k])
+                          + cimagf (y[k]) * cimagf (y[k]));
+          p /= (double)(m - 256);
+          const double c    = r->ml_c[0];
+          const double unit = p * c * c;
+          printf ("  c: %s %s rate %g: c %.4f, c y passes white noise at "
+                  "power %.4f\n",
+                  pulse[pi] == RC_PULSE_RRC ? "rrc" : "rect",
+                  arms[si] == RC_ARM_UNIT_NOISE ? "unit-noise" : "symbol",
+                  rate[ri], c, unit);
+          DP_CHECK (fabs (unit - 1.0) < 0.02);
+          /* the sampled bank is not rescaled, so its factor is not 1 under
+             either kind; the rectangle's at unit noise is */
+          if (pulse[pi] == RC_PULSE_RRC)
+            DP_CHECK (fabs (c - 1.0) > 0.1);
+          else if (arms[si] == RC_ARM_UNIT_NOISE)
+            DP_CHECK (c == 1.0);
+          free (x);
+          free (y);
+          dp_RateConverter_destroy (r);
+        }
+  return 0;
+}
+
+/* The derivative arms of both pulses: dh, the unit-noise arm's derivative
+   in the timing, per symbol, on plans with nothing, two halfbands and a
+   CIC ahead of the bank.
+
+   tau's sign, for both: positive when the symbol arrives LATER than the
+   arm assumes. So dh' s is positive while the instant read is before the
+   symbol's center (it arrives later than the instant) and negative past
+   it.
+
+   The size is held to the bank's own rows: c b differenced across arms,
+   an arm being 1 / (np bank_sps) of a symbol. The root-raised cosine is
+   smooth, so adjacent arms; the rectangle's arm moves with an edge's share
+   of one input interval, so the 1/64 of a bank sample its dh is defined
+   over, 16 arms of 1024.
+
+   Sabotage, each shown red, for each pulse's builder: dh without the
+   samples-a-symbol factor; dh with its sign turned. And the rectangle's
+   arm differenced before it is scaled to unit noise; a sampled pulse's
+   noise gain barely moves from arm to arm, so that one is not seen on the
+   root-raised cosine. */
+static int
+test_derivative_arms (void)
+{
+  /* whole decimations, so every output reads arm 0 */
+  static const double rate[]  = { 1.0, 0.25, 0.0625 };
+  static const int    pulse[] = { RC_PULSE_RRC, RC_PULSE_IANDD };
+  for (size_t pi = 0; pi < 2; pi++)
+    {
+      const int    rrc  = pulse[pi] == RC_PULSE_RRC;
+      const char  *name = rrc ? "rrc" : "rect";
+      const size_t step = rrc ? 1u : 16u;
+      for (size_t i = 0; i < sizeof rate / sizeof *rate; i++)
+        {
+          dp_RateConverter_state_t *r
+              = dp_RateConverter_create_matched_scaled (
+                  rate[i], 1, pulse[pi], _MF_BETA, _MF_SPAN, 4.0, 1024,
+                  RC_ARM_SYMBOL);
+          DP_REQUIRE (r != NULL);
+          DP_REQUIRE (r->ml_c != NULL && r->ml_dh != NULL);
+          const resamp_state_t *rs
+              = (const resamp_state_t *)r->stage_ptrs[r->n_stages - 1];
+          const size_t nt = rs->num_taps, np = r->num_phases;
+          const double per   = (double)np * r->bank_sps / (2.0 * (double)step);
+          double       worst = 0.0, top = 0.0;
+          for (size_t a = step; a + step < np; a++)
+            for (size_t t = 0; t < nt; t++)
+              {
+                const size_t hi = a + step, lo = a - step;
+                const double dd
+                    = (r->ml_c[hi] * (double)rs->bank[hi * nt + t]
+                       - r->ml_c[lo] * (double)rs->bank[lo * nt + t])
+                      * per;
+                const double d = (double)r->ml_dh[a * nt + t];
+                if (fabs (dd - d) > worst)
+                  worst = fabs (dd - d);
+                if (fabs (d) > top)
+                  top = fabs (d);
+              }
+          printf ("  %s: rate %g, dh against the arms' central difference: "
+                  "%.2e of its largest tap\n",
+                  name, rate[i], worst / top);
+          /* the bank is single precision: 2^-24 of a tap, differenced over
+             two arms, is under 1e-3 of the derivative's largest */
+          DP_CHECK (top > 0.0 && worst < 1e-3 * top);
+          dp_RateConverter_destroy (r);
+        }
+
+      /* the sign: a lone symbol centered at c0, in input sample indices.
+         An output reads the input the group delay before it. */
+      const double              sps = 4.0, c0 = 200.0;
+      dp_RateConverter_state_t *r = dp_RateConverter_create_matched_scaled (
+          1.0, 0, pulse[pi], _MF_BETA, _MF_SPAN, sps, 1024, RC_ARM_SYMBOL);
+      DP_REQUIRE (r != NULL);
+      const resamp_state_t *rs
+          = (const resamp_state_t *)r->stage_ptrs[r->n_stages - 1];
+      const size_t nt    = rs->num_taps;
+      const double delay = dp_RateConverter_get_group_delay (r);
+      /* the rectangle's sample i is the symbol's share of [i, i + 1), so
+         its center in sample indices is half a sample earlier */
+      const double mid = rrc ? c0 : c0 - 0.5;
+      for (int side = -1; side <= 1; side += 2)
+        {
+          const size_t n  = (size_t)llround (mid + delay + side);
+          double       dy = 0.0;
+          /* the newest input output n reads, from the converter's own
+             response: nothing ahead of the bank, so tap t reads
+             newest - t */
+          double *h = malloc (dp_RateConverter_response_len (r) * sizeof *h);
+          int64_t newest = 0;
+          DP_REQUIRE (h != NULL);
+          DP_REQUIRE (dp_RateConverter_response (r, n, 1, h, &newest)
+                      == DP_OK);
+          free (h);
+          for (size_t t = 0; t < nt && (int64_t)t <= newest; t++)
+            {
+              const double i = (double)(newest - (int64_t)t);
+              double       x;
+              if (rrc)
+                x = wfm_rrc_h ((i - c0) / sps, _MF_BETA);
+              else
+                x = fmax (0.0, fmin (i + 1.0, c0 + 0.5 * sps)
+                                   - fmax (i, c0 - 0.5 * sps));
+              dy += (double)r->ml_dh[t] * x;
+            }
+          printf ("  %s: reading %+d samples from the center, dh' s %+.3f\n",
+                  name, side, dy);
+          DP_CHECK (side < 0 ? dy > 0.1 : dy < -0.1);
+        }
+      dp_RateConverter_destroy (r);
+    }
+  return 0;
+}
+
+/* The plan's response, derived: on every kind of matched plan the outputs
+   of a random input are the response's sums over that input. One stage,
+   halfbands, a CIC with its compensator folded into the bank, whole and
+   not whole decimations, one to four outputs a symbol, both pulses.
+     The input is under the CIC's clip and far above its step, and the
+   bound is what the response says it leaves out: single precision.
+     Sabotages, each shown red: the halfband's delay tap one input off; the
+   CIC with three boxcars for four; its output formed one input early; the
+   bank's taps read newest-last; the arm taken from the next output's
+   phase; the whole inputs of an output interval left out of the load. */
+static void
+test_response (void)
+{
+  static const struct
+  {
+    double sps, m;
+    int    pulse;
+  } plan[] = {
+    { 4.0, 4.0, RC_PULSE_IANDD },   { 4.0, 2.0, RC_PULSE_RRC },
+    { 5.0, 4.0, RC_PULSE_IANDD },   { 8.0, 4.0, RC_PULSE_IANDD },
+    { 8.0, 2.0, RC_PULSE_RRC },     { 17.333, 4.0, RC_PULSE_RRC },
+    { 32.0, 4.0, RC_PULSE_IANDD },  { 64.0, 4.0, RC_PULSE_RRC },
+    { 67.3, 4.0, RC_PULSE_IANDD },  { 67.3, 2.0, RC_PULSE_RRC },
+    { 300.0, 4.0, RC_PULSE_IANDD },
+  };
+  /* a plain plan has no matched terminal stage and no response here */
+  {
+    dp_RateConverter_state_t *rc = dp_RateConverter_create (0.3, 1);
+    DP_CHECK (rc != NULL);
+    if (rc)
+      {
+        double  h[4] = { 7.0, 7.0, 7.0, 7.0 };
+        int64_t nw   = -7;
+        DP_CHECK (dp_RateConverter_response_len (rc) == 0);
+        DP_CHECK (dp_RateConverter_response (rc, 0, 1, h, &nw)
+                  == DP_ERR_INVALID);
+        DP_CHECK (h[0] == 7.0 && nw == -7);
+      }
+    dp_RateConverter_destroy (rc);
+  }
+  /* the header's example, as written there */
+  {
+    dp_RateConverter_state_t *rc = dp_RateConverter_create_matched (
+        4.0 / 8.0, 1, RC_PULSE_IANDD, 0.35, 8, 4.0, 1024);
+    DP_CHECK (rc != NULL);
+    if (rc)
+      {
+        double  h[64];
+        int64_t nw = 0;
+        DP_CHECK (dp_RateConverter_response_len (rc) == 48);
+        DP_CHECK (dp_RateConverter_response (rc, 100, 1, h, &nw) == DP_OK);
+        printf ("  response: the header's example reads %zu %lld\n",
+                dp_RateConverter_response_len (rc), (long long)nw);
+        DP_CHECK (nw == 199);
+      }
+    dp_RateConverter_destroy (rc);
+  }
+  for (size_t pi = 0; pi < sizeof plan / sizeof *plan; pi++)
+    {
+      const double              sps = plan[pi].sps, rate = plan[pi].m / sps;
+      dp_RateConverter_state_t *rc = dp_RateConverter_create_matched (
+          rate, 1, plan[pi].pulse, 0.35, 8, plan[pi].m, 1024);
+      DP_CHECK (rc != NULL);
+      if (!rc)
+        continue;
+      int has_cic = 0;
+      for (int i = 0; i < rc->n_stages; i++)
+        has_cic |= rc->stage_types[i] == RC_STAGE_CIC;
+      const size_t len = dp_RateConverter_response_len (rc);
+      enum
+      {
+        NK = 97 /* outputs compared: not a multiple of any arm cycle */
+      };
+      /* past the plan's own start, and far enough in for a full response */
+      const uint64_t k0
+          = (uint64_t)ceil ((dp_RateConverter_get_memory (rc) + (double)len)
+                            * rate)
+            + 8u;
+      const size_t    n_in = (size_t)((double)(k0 + NK + 8u) / rate) + 16u;
+      float _Complex *x    = malloc (n_in * sizeof *x);
+      float _Complex *y    = malloc ((size_t)(k0 + NK + 64u) * sizeof *y);
+      double         *h    = malloc ((size_t)NK * len * sizeof *h);
+      int64_t         newest[NK];
+      DP_CHECK (len > 0 && x != NULL && y != NULL && h != NULL);
+      if (len && x && y && h)
+        {
+          uint32_t st = 0x5eedu + (uint32_t)pi;
+          for (size_t i = 0; i < n_in; i++)
+            {
+              const float re = (float)(dp_xs32 (&st) / 4294967296.0 - 0.5);
+              const float im = (float)(dp_xs32 (&st) / 4294967296.0 - 0.5);
+              x[i]           = CMPLXF (re, im);
+            }
+          size_t ny = 0;
+          float _Complex o[8];
+          for (size_t i = 0; i < n_in; i++)
+            {
+              size_t g
+                  = dp_RateConverter_execute_ctrl_push (rc, x[i], 0.0, o, 8);
+              for (size_t q = 0; q < g && ny < k0 + NK + 64u; q++)
+                y[ny++] = o[q];
+            }
+          DP_CHECK (ny >= k0 + NK);
+          DP_CHECK (dp_RateConverter_response (rc, k0, NK, h, newest)
+                    == DP_OK);
+          double worst = 0.0, pw = 0.0;
+          for (size_t k = 0; k < NK && ny >= k0 + NK; k++)
+            {
+              double re = 0.0, im = 0.0;
+              DP_CHECK (newest[k] >= (int64_t)len - 1
+                        && newest[k] < (int64_t)n_in);
+              if (newest[k] < (int64_t)len - 1 || newest[k] >= (int64_t)n_in)
+                continue;
+              for (size_t j = 0; j < len; j++)
+                {
+                  re += h[k * len + j]
+                        * (double)crealf (x[(size_t)newest[k] - j]);
+                  im += h[k * len + j]
+                        * (double)cimagf (x[(size_t)newest[k] - j]);
+                }
+              double dr = re - (double)crealf (y[k0 + k]);
+              double di = im - (double)cimagf (y[k0 + k]);
+              double d  = sqrt (dr * dr + di * di);
+              pw += re * re + im * im;
+              if (d > worst)
+                worst = d;
+            }
+          double rms = sqrt (pw / (double)NK);
+          printf ("  response: sps %.3f m %.0f pulse %d, %d stage(s)%s, %zu "
+                  "taps, output off by %.2e of rms %.3f\n",
+                  sps, plan[pi].m, plan[pi].pulse, rc->n_stages,
+                  has_cic ? " with a CIC" : "", len, worst, rms);
+          DP_CHECK (rms > 0.01);
+          /* Single precision over the taps, with a CIC or without: a
+             CIC's word is far finer than a float at this level. */
+          DP_CHECK (worst < 1e-6);
+        }
+      free (x);
+      free (y);
+      free (h);
+      dp_RateConverter_destroy (rc);
+    }
+}
+
+/* The word a converter gives its CIC stages: the setting reaches every
+   CIC the plan has and every CIC a re-plan builds, the bound and the step
+   read back through the converter, and both settings travel in the blob.
+     Sabotages, each shown red: the setting not applied to the stages; a
+   re-plan's CIC built at the default; the headroom not put back by a
+   precision; the two words left out of the blob; a plan with no CIC
+   answering a bound. */
+static void
+test_cic_word (void)
+{
+  dp_RateConverter_state_t *rc = dp_RateConverter_create (0.01, 0);
+  dp_RateConverter_state_t *hb = dp_RateConverter_create (0.5, 0);
+  DP_CHECK (rc != NULL && hb != NULL);
+  if (rc && hb)
+    {
+      /* as built */
+      DP_CHECK (dp_RateConverter_get_cic_precision (rc)
+                == CIC_PRECISION_DEFAULT);
+      DP_CHECK (dp_RateConverter_get_cic_headroom_bits (rc)
+                == CIC_HEADROOM_BITS_WIDE);
+      DP_CHECK (dp_RateConverter_get_full_scale (rc) == (double)CIC_PAPR_WIDE);
+      DP_CHECK (dp_RateConverter_get_step (rc) > 0.0
+                && dp_RateConverter_get_step (rc) < 1e-9);
+      /* no CIC: no bound and no step, and that is the answer */
+      DP_CHECK (isinf (dp_RateConverter_get_full_scale (hb)));
+      DP_CHECK (dp_RateConverter_get_step (hb) == 0.0);
+
+      /* one rule for a precision's headroom: a converter and a CIC built
+         or set to the same precision have the same word */
+      {
+        dp_cic_state_t *c = dp_cic_create (64);
+        DP_CHECK (c != NULL);
+        DP_CHECK (dp_RateConverter_get_cic_headroom_bits (rc)
+                      == dp_cic_get_headroom_bits (c)
+                  && dp_cic_get_headroom_bits (c)
+                         == dp_cic_precision_headroom (CIC_PRECISION_DEFAULT));
+        static const uint32_t ps[]
+            = { CIC_PRECISION_16, CIC_PRECISION_32, CIC_PRECISION_64 };
+        for (size_t k = 0; c && k < 3; k++)
+          {
+            DP_CHECK (dp_RateConverter_set_cic_precision (rc, ps[k]) == DP_OK);
+            DP_CHECK (dp_cic_set_precision (c, ps[k]) == DP_OK);
+            DP_CHECK (dp_RateConverter_get_cic_headroom_bits (rc)
+                          == dp_cic_get_headroom_bits (c)
+                      && dp_cic_get_headroom_bits (c)
+                             == dp_cic_precision_headroom (ps[k]));
+          }
+        dp_cic_destroy (c);
+        DP_CHECK (
+            dp_RateConverter_set_cic_precision (rc, CIC_PRECISION_DEFAULT)
+            == DP_OK);
+      }
+      /* the matched constructor builds its CIC by the same rule */
+      {
+        dp_RateConverter_state_t *mc = dp_RateConverter_create_matched (
+            2.0 / 64.0, 1, RC_PULSE_RRC, 0.35, 8, 2.0, 1024);
+        DP_CHECK (mc != NULL);
+        if (mc)
+          {
+            DP_CHECK (dp_RateConverter_get_cic_precision (mc)
+                      == CIC_PRECISION_DEFAULT);
+            DP_CHECK (dp_RateConverter_get_cic_headroom_bits (mc)
+                      == dp_cic_precision_headroom (CIC_PRECISION_DEFAULT));
+            DP_CHECK (dp_RateConverter_get_full_scale (mc)
+                      == dp_RateConverter_get_full_scale (rc));
+          }
+        dp_RateConverter_destroy (mc);
+      }
+      /* a precision reaches the stage, with its own headroom */
+      DP_CHECK (dp_RateConverter_set_cic_headroom_bits (rc, 5) == DP_OK);
+      DP_CHECK (dp_RateConverter_get_full_scale (rc) == 32.0);
+      DP_CHECK (dp_RateConverter_set_cic_precision (rc, CIC_PRECISION_16)
+                == DP_OK);
+      DP_CHECK (dp_RateConverter_get_cic_headroom_bits (rc)
+                == CIC_HEADROOM_BITS_16);
+      DP_CHECK (dp_RateConverter_get_full_scale (rc) == (double)CIC_PAPR_16);
+      DP_CHECK (dp_RateConverter_get_step (rc)
+                == (double)CIC_PAPR_16
+                       / ldexp (1.0, (int)CIC_PRECISION_16 - 1));
+
+      /* refusals change nothing */
+      DP_CHECK (dp_RateConverter_set_cic_precision (rc, 24) == DP_ERR_INVALID);
+      DP_CHECK (dp_RateConverter_set_cic_headroom_bits (
+                    rc, CIC_HEADROOM_BITS_MAX + 1u)
+                == DP_ERR_INVALID);
+      DP_CHECK (dp_RateConverter_get_cic_precision (rc) == CIC_PRECISION_16
+                && dp_RateConverter_get_cic_headroom_bits (rc)
+                       == CIC_HEADROOM_BITS_16);
+
+      /* a setting made on a plan with no CIC is the one a re-plan builds */
+      DP_CHECK (dp_RateConverter_set_cic_precision (hb, CIC_PRECISION_16)
+                == DP_OK);
+      DP_CHECK (isinf (dp_RateConverter_get_full_scale (hb)));
+      dp_RateConverter_set_rate (hb, 0.01);
+      DP_CHECK (dp_RateConverter_get_rate (hb) == 0.01);
+      DP_CHECK (dp_RateConverter_get_full_scale (hb) == (double)CIC_PAPR_16);
+
+      /* a setting starts the converter over */
+      enum
+      {
+        N = 4096
+      };
+      float _Complex *x = malloc (N * sizeof *x), *y = malloc (N * sizeof *y);
+      float _Complex *z = malloc (N * sizeof *z);
+      DP_CHECK (x && y && z);
+      if (x && y && z)
+        {
+          for (size_t i = 0; i < N; i++)
+            x[i] = CMPLXF (3.0f * (float)cos (0.01 * (double)i), 0.5f);
+          (void)dp_RateConverter_execute (rc, x, N, y, N);
+          DP_CHECK (dp_RateConverter_get_clipped (rc)); /* 3 of 2 */
+          DP_CHECK (dp_RateConverter_set_cic_precision (rc, CIC_PRECISION_64)
+                    == DP_OK);
+          DP_CHECK (!dp_RateConverter_get_clipped (rc));
+          /* every stage, not only the CIC: from here it is a converter
+             that was built this way and has seen nothing */
+          dp_RateConverter_state_t *fresh = dp_RateConverter_create (0.01, 0);
+          DP_CHECK (fresh != NULL && rc->n_stages > 1);
+          if (fresh)
+            {
+              size_t ka = dp_RateConverter_execute (rc, x, N / 2, y, N);
+              size_t kb = dp_RateConverter_execute (fresh, x, N / 2, z, N);
+              DP_CHECK (ka == kb && ka > 8
+                        && memcmp (y, z, ka * sizeof *y) == 0);
+            }
+          dp_RateConverter_destroy (fresh);
+          DP_CHECK (!dp_RateConverter_get_clipped (rc)); /* 3 of 4 */
+
+          /* both words travel: a twin built with nothing set resumes */
+          DP_CHECK (dp_RateConverter_set_cic_headroom_bits (rc, 3) == DP_OK);
+          (void)dp_RateConverter_execute (rc, x, N / 2, y, N);
+          dp_RateConverter_state_t *tw   = dp_RateConverter_create (0.01, 0);
+          size_t                    nb   = dp_RateConverter_state_bytes (rc);
+          char                     *blob = malloc (nb);
+          DP_CHECK (tw != NULL && blob != NULL
+                    && nb == dp_RateConverter_state_bytes (tw));
+          if (tw && blob)
+            {
+              dp_RateConverter_get_state (rc, blob);
+              DP_CHECK (dp_RateConverter_set_state (tw, blob) == DP_OK);
+              DP_CHECK (dp_RateConverter_get_cic_headroom_bits (tw) == 3
+                        && dp_RateConverter_get_full_scale (tw) == 8.0);
+              size_t ka
+                  = dp_RateConverter_execute (rc, x + N / 2, N / 2, y, N);
+              size_t kb
+                  = dp_RateConverter_execute (tw, x + N / 2, N / 2, z, N);
+              DP_CHECK (ka == kb && memcmp (y, z, ka * sizeof *y) == 0);
+              /* and the copy a re-plan builds from came with them */
+              dp_RateConverter_set_rate (tw, 0.005);
+              DP_CHECK (dp_RateConverter_get_rate (tw) == 0.005);
+              DP_CHECK (dp_RateConverter_get_full_scale (tw) == 8.0);
+              /* A blob whose own copy of the word is not its CIC's:
+                 refused, and nothing changes. Then one whose terminal
+                 stage refuses after the CIC stage has taken its part:
+                 refused, and the CIC stage is put back too. */
+              {
+                /* a twin at the blob's own rate, so the rate key is not
+                   what refuses */
+                dp_RateConverter_state_t *t2
+                    = dp_RateConverter_create (0.01, 0);
+                char *before = malloc (nb), *after = malloc (nb);
+                DP_CHECK (t2 && before && after
+                          && dp_RateConverter_state_bytes (t2) == nb);
+                if (t2 && before && after)
+                  {
+                    dp_RateConverter_get_state (t2, before);
+                    /* the CIC's word is the precision and headroom it was
+                       given; each field differs alone, so each half of the
+                       check is shown needed */
+                    const uint32_t prec
+                        = dp_RateConverter_get_cic_precision (rc);
+                    const uint32_t hb
+                        = dp_RateConverter_get_cic_headroom_bits (rc);
+                    const uint32_t other[2][2]
+                        = { { prec == CIC_PRECISION_32 ? CIC_PRECISION_64
+                                                       : CIC_PRECISION_32,
+                              hb },
+                            { prec, hb == 0u ? 1u : hb - 1u } };
+                    for (int k = 0; k < 2; k++)
+                      {
+                        dp_RateConverter_get_state (rc, blob);
+                        memcpy (blob + sizeof (dp_state_hdr_t)
+                                    + sizeof (double),
+                                other[k], sizeof other[k]);
+                        DP_CHECK (dp_RateConverter_set_state (t2, blob)
+                                  == DP_ERR_INVALID);
+                        dp_RateConverter_get_state (t2, after);
+                        DP_CHECK (memcmp (before, after, nb) == 0);
+                      }
+                    dp_RateConverter_get_state (rc, blob);
+                    const resamp_state_t *term
+                        = rc->stage_ptrs[rc->n_stages - 1];
+                    DP_CHECK (rc->stage_types[0] == RC_STAGE_CIC
+                              && rc->stage_types[rc->n_stages - 1]
+                                     == RC_STAGE_RESAMP);
+                    blob[nb - dp_resamp_state_bytes (term)] ^= 0x5a;
+                    DP_CHECK (dp_RateConverter_set_state (t2, blob)
+                              == DP_ERR_INVALID);
+                    dp_RateConverter_get_state (t2, after);
+                    DP_CHECK (memcmp (before, after, nb) == 0);
+                  }
+                free (before);
+                free (after);
+                dp_RateConverter_destroy (t2);
+              }
+              dp_RateConverter_get_state (rc, blob);
+              /* a word no CIC takes is refused */
+              uint32_t bad = 24;
+              memcpy (blob + sizeof (dp_state_hdr_t) + sizeof (double), &bad,
+                      sizeof bad);
+              DP_CHECK (dp_RateConverter_set_state (rc, blob)
+                        == DP_ERR_INVALID);
+            }
+          free (blob);
+          dp_RateConverter_destroy (tw);
+        }
+      free (x);
+      free (y);
+      free (z);
+    }
+  dp_RateConverter_destroy (rc);
+  dp_RateConverter_destroy (hb);
+}
+
+/* The paired output (docs/design/ratesync-timing.md §9.1, §9.6 step 3):
+ * dp_RateConverter_execute_ctrl_push_pair() on a matched converter.
+ *   R1 its `out` is the tap call's, bit for bit (Rejects: the pair path
+ *      steering the terminal stage differently);
+ *   R2 `cu` is the factor from THIS bank's y to the unit-noise arm, held to
+ *      an oracle that is not `ml_c`: 1 exactly on a converter built
+ *      RC_ARM_UNIT_NOISE, and on one built RC_ARM_SYMBOL the projection of
+ *      the unit-noise bank's arm onto the symbol bank's, from the two built
+ *      banks of one plan (Rejects: an arm off by one; `ml_c` stored as
+ *      sqrt(q'R^-1 q) under unit noise too, which `cu == ml_c[arm]` would
+ *      call right);
+ *   R3 the second bank the terminal stage reads is `ml_dh`, byte for byte
+ *      (Rejects: the table left unattached, or attached before A's arms are
+ *      final);
+ *   R5 after set_rate, the rebuilt terminal stage carries the new plan's
+ *      ml_dh, and the converter pairs bit for bit as one created at that
+ *      rate (Rejects: the second bank not re-attached on the rebuild);
+ *   R4 has_derivative is 0 on the sampled arms (the root-raised cosine's
+ *      here) and on a plain converter, and the pair there returns dy 0 and
+ *      cu 0 with `out` unchanged;
+ *   R6 it is 1 on the root-raised cosine's optimum arms, whose bank is not
+ *      rescaled under either kind: `cu` times the arm's own noise gain is
+ *      1, the gain taken from the converter's published response (the sum
+ *      of squares of the filter each output is), not from `ml_c`; `dy` is
+ *      live and the terminal's second bank is ml_dh (Rejects: `cu` 1 on a
+ *      unit-noise converter; `cu` from the arm's own energy, as if the
+ *      noise reaching the bank were white behind a CIC).
+ * On two plans: nothing ahead of the bank (rate 0.99), and a CIC ahead of
+ * it (rate 0.0625). Returns 0 ok. */
+static size_t
+pair_run (dp_RateConverter_state_t *rc, int paired, float _Complex *out,
+          float _Complex *dout, uint32_t *arm, double *cu, size_t cap)
+{
+  uint32_t st = 0x3359u;
+  size_t   n  = 0;
+  for (size_t i = 0; i < 20000 && n < cap; i++)
+    {
+      /* the shared harness's generator (dp_rng_test.h) */
+      const float  re   = (float)(dp_xs32 (&st) >> 8) / 16777216.0f - 0.5f;
+      const float  im   = (float)(dp_xs32 (&st) >> 8) / 16777216.0f - 0.5f;
+      const double ctrl = 0.002 * sin (0.001 * (double)i);
+      const float _Complex x = CMPLXF (re, im);
+      n += paired ? dp_RateConverter_execute_ctrl_push_pair (
+                        rc, x, ctrl, out + n, dout + n, arm + n, cu + n,
+                        cap - n, NULL, NULL)
+                  : dp_RateConverter_execute_ctrl_push_tap (
+                        rc, x, ctrl, out + n, cap - n, NULL, NULL);
+    }
+  return n;
+}
+
+static int
+test_paired_output (void)
+{
+  enum
+  {
+    CAP = 8192
+  };
+  static float _Complex o0[CAP], o1[CAP], d1[CAP];
+  static uint32_t     a1[CAP];
+  static double       c1[CAP];
+  static const double rates[2] = { 0.99, 0.0625 };
+  static const double psps[2]  = { 3.663, 4.0 };
+  for (int k = 0; k < 2; k++)
+    for (int sc = 0; sc < 2; sc++)
+      {
+        const int arm_scale         = sc ? RC_ARM_UNIT_NOISE : RC_ARM_SYMBOL;
+        dp_RateConverter_state_t *t = dp_RateConverter_create_matched_scaled (
+            rates[k], 1, RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, arm_scale);
+        dp_RateConverter_state_t *p = dp_RateConverter_create_matched_scaled (
+            rates[k], 1, RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, arm_scale);
+        DP_REQUIRE (t && p);
+        DP_CHECK (dp_RateConverter_has_derivative (p) == 1);
+        const size_t n0 = pair_run (t, 0, o0, NULL, NULL, NULL, CAP);
+        const size_t n1 = pair_run (p, 1, o1, d1, a1, c1, CAP);
+        DP_CHECK (n1 == n0 && n1 > 100);
+        /* R2's oracle is not ml_c: the two built banks of one plan. The
+           unit-noise arm is the symbol arm times c_u (h/c against h/e), so
+           c_u at arm a is the projection (u . s) / (s . s) of the
+           unit-noise converter's terminal arm onto the symbol one's. */
+        dp_RateConverter_state_t *os = dp_RateConverter_create_matched_scaled (
+            rates[k], 1, RC_PULSE_IANDD, 0.0, 1, psps[k], 1024, RC_ARM_SYMBOL);
+        dp_RateConverter_state_t *ou = dp_RateConverter_create_matched_scaled (
+            rates[k], 1, RC_PULSE_IANDD, 0.0, 1, psps[k], 1024,
+            RC_ARM_UNIT_NOISE);
+        DP_REQUIRE (os && ou);
+        const resamp_state_t *bs
+            = (const resamp_state_t *)os->stage_ptrs[os->n_stages - 1];
+        const resamp_state_t *bu
+            = (const resamp_state_t *)ou->stage_ptrs[ou->n_stages - 1];
+        DP_REQUIRE (bs->num_taps == bu->num_taps
+                    && bs->num_phases == bu->num_phases);
+        int r1 = 1, r2 = 1, live = 0;
+        for (size_t j = 0; j < n0 && j < n1; j++)
+          {
+            r1 &= memcmp (&o0[j], &o1[j], sizeof o0[j]) == 0;
+            const size_t a  = a1[j];
+            double       us = 0.0, ss = 0.0;
+            for (size_t t = 0; a < bs->num_phases && t < bs->num_taps; t++)
+              {
+                us += (double)bu->bank[a * bu->num_taps + t]
+                      * (double)bs->bank[a * bs->num_taps + t];
+                ss += (double)bs->bank[a * bs->num_taps + t]
+                      * (double)bs->bank[a * bs->num_taps + t];
+              }
+            const double want = sc ? 1.0 : us / ss;
+            r2 &= a < p->num_phases
+                  && (sc ? c1[j] == 1.0 : fabs (c1[j] - want) <= 1e-5 * want);
+            live |= crealf (d1[j]) != 0.0f || cimagf (d1[j]) != 0.0f;
+          }
+        dp_RateConverter_destroy (ou);
+        dp_RateConverter_destroy (os);
+        DP_CHECK_MSG (r1, "R1: the pair's out is the tap call's");
+        DP_CHECK_MSG (r2, "R2: cu is ml_c at the arm, or 1 on unit noise");
+        DP_CHECK_MSG (live, "the derivative bank returns a live dy");
+        /* R3 */
+        const resamp_state_t *term
+            = (const resamp_state_t *)p->stage_ptrs[p->n_stages - 1];
+        DP_CHECK_MSG (
+            term->dbank && p->ml_dh
+                && memcmp (term->dbank, p->ml_dh,
+                           term->num_phases * term->num_taps * sizeof (float))
+                       == 0,
+            "R3: the terminal stage's second bank is ml_dh");
+        dp_RateConverter_destroy (p);
+        dp_RateConverter_destroy (t);
+      }
+  /* R5: set_rate rebuilds the stages, and the rebuilt terminal stage carries
+     the NEW plan's derivative bank. A converter moved by set_rate pairs
+     exactly as one created at that rate: the same y, dy, arm and cu, bit for
+     bit, on the same stream. Rejects: the second bank left off (or left on
+     the old stage) after the rebuild. Run under make test-asan, where a dy
+     read through a freed bank is a report, not a number. */
+  for (int sc = 0; sc < 2; sc++)
+    {
+      const int arm_scale          = sc ? RC_ARM_UNIT_NOISE : RC_ARM_SYMBOL;
+      dp_RateConverter_state_t *mv = dp_RateConverter_create_matched_scaled (
+          rates[0], 1, RC_PULSE_IANDD, 0.0, 1, psps[1], 1024, arm_scale);
+      dp_RateConverter_state_t *fr = dp_RateConverter_create_matched_scaled (
+          rates[1], 1, RC_PULSE_IANDD, 0.0, 1, psps[1], 1024, arm_scale);
+      DP_REQUIRE (mv && fr);
+      /* the old plan's table, to show the re-plan moved bank_sps: a stale
+         bank equal to the new one would pass the comparison below */
+      const resamp_state_t *t0
+          = (const resamp_state_t *)mv->stage_ptrs[mv->n_stages - 1];
+      const size_t old_len = t0->num_phases * t0->num_taps;
+      const double old_sps = mv->bank_sps;
+      float       *old_dh  = malloc (old_len * sizeof *old_dh);
+      DP_REQUIRE (old_dh && mv->ml_dh);
+      memcpy (old_dh, mv->ml_dh, old_len * sizeof *old_dh);
+      dp_RateConverter_set_rate (mv, rates[1]);
+      DP_CHECK_MSG (mv->bank_sps != old_sps,
+                    "premise: the re-plan moves bank_sps");
+      DP_CHECK (dp_RateConverter_get_rate (mv) == rates[1]);
+      DP_CHECK (dp_RateConverter_has_derivative (mv) == 1);
+      const resamp_state_t *term
+          = (const resamp_state_t *)mv->stage_ptrs[mv->n_stages - 1];
+      DP_CHECK_MSG (
+          term->dbank && mv->ml_dh
+              && memcmp (term->dbank, mv->ml_dh,
+                         term->num_phases * term->num_taps * sizeof (float))
+                     == 0,
+          "R5: after set_rate the terminal's second bank is ml_dh");
+      DP_CHECK_MSG (
+          term->num_phases * term->num_taps != old_len
+              || memcmp (term->dbank, old_dh, old_len * sizeof (float)) != 0,
+          "premise: the new plan's ml_dh is not the old one");
+      free (old_dh);
+      static float _Complex o2[CAP], d2[CAP];
+      static uint32_t a2[CAP];
+      static double   c2[CAP];
+      const size_t    nf = pair_run (fr, 1, o1, d1, a1, c1, CAP);
+      const size_t    nm = pair_run (mv, 1, o2, d2, a2, c2, CAP);
+      int             r5 = nf == nm && nf > 100;
+      for (size_t j = 0; j < nf && j < nm; j++)
+        r5 &= memcmp (&o1[j], &o2[j], sizeof o1[j]) == 0
+              && memcmp (&d1[j], &d2[j], sizeof d1[j]) == 0 && a1[j] == a2[j]
+              && c1[j] == c2[j];
+      DP_CHECK_MSG (r5, "R5: after set_rate it pairs as one created there");
+      dp_RateConverter_destroy (fr);
+      dp_RateConverter_destroy (mv);
+    }
+
+  /* R4: the sampled arms, which have no tables, and a plain converter */
+  for (int k = 0; k < 2; k++)
+    {
+      dp_RateConverter_state_t *t
+          = k ? dp_RateConverter_create (0.37, 0)
+              : dp_RateConverter_create_matched (0.5, 0, RC_PULSE_RRC, 0.35, 8,
+                                                 2.0, 1024);
+      dp_RateConverter_state_t *p
+          = k ? dp_RateConverter_create (0.37, 0)
+              : dp_RateConverter_create_matched (0.5, 0, RC_PULSE_RRC, 0.35, 8,
+                                                 2.0, 1024);
+      DP_REQUIRE (t && p);
+      DP_CHECK (dp_RateConverter_has_derivative (p) == 0);
+      const size_t n0 = pair_run (t, 0, o0, NULL, NULL, NULL, CAP);
+      const size_t n1 = pair_run (p, 1, o1, d1, a1, c1, CAP);
+      DP_CHECK (n1 == n0 && n1 > 100);
+      int r4 = 1;
+      for (size_t j = 0; j < n0 && j < n1; j++)
+        r4 &= memcmp (&o0[j], &o1[j], sizeof o0[j]) == 0 && c1[j] == 0.0
+              && crealf (d1[j]) == 0.0f && cimagf (d1[j]) == 0.0f;
+      DP_CHECK_MSG (r4, "R4: no tables: out unchanged, dy and cu 0");
+      dp_RateConverter_destroy (p);
+      dp_RateConverter_destroy (t);
+    }
+  /* R6: the root-raised cosine's optimum arms, nothing ahead of the bank
+     and a CIC ahead of it, at rates whose outputs walk the arms.
+     Unsteered, so output j is the one dp_RateConverter_response()
+     describes. */
+  for (int k = 0; k < 2; k++)
+    for (int sc = 0; sc < 2; sc++)
+      {
+        enum
+        {
+          NO = 48
+        };
+        static const double       rrc_rate[2] = { 0.99, 0.0594 };
+        dp_RateConverter_state_t *p = dp_RateConverter_create_matched_scaled (
+            rrc_rate[k], 1, RC_PULSE_RRC, 0.35, 8, 4.0, 1024,
+            sc ? RC_ARM_UNIT_NOISE : RC_ARM_SYMBOL);
+        DP_REQUIRE (p != NULL);
+        DP_CHECK (dp_RateConverter_has_derivative (p) == 1);
+        const size_t len = dp_RateConverter_response_len (p);
+        double      *h   = malloc (len * sizeof *h);
+        int64_t      newest;
+        uint32_t     st = 0x3422u, arms = 0, first = 0;
+        size_t       n  = 0;
+        int          r6 = 1, live = 0;
+        DP_REQUIRE (len > 0 && h != NULL);
+        for (size_t i = 0; i < 100000 && n < NO; i++)
+          {
+            const float re = (float)(dp_xs32 (&st) >> 8) / 16777216.0f - 0.5f;
+            const float im = (float)(dp_xs32 (&st) >> 8) / 16777216.0f - 0.5f;
+            float _Complex y[4], dy[4];
+            uint32_t     a[4];
+            double       cu[4];
+            const size_t m = dp_RateConverter_execute_ctrl_push_pair (
+                p, CMPLXF (re, im), 0.0, y, dy, a, cu, 4, NULL, NULL);
+            for (size_t j = 0; j < m && n < NO; j++, n++)
+              {
+                DP_REQUIRE (dp_RateConverter_response (p, n, 1, h, &newest)
+                            == DP_OK);
+                double e = 0.0;
+                for (size_t t = 0; t < len; t++)
+                  e += h[t] * h[t];
+                r6 &= fabs (cu[j] * sqrt (e) - 1.0) < 1e-5;
+                live |= crealf (dy[j]) != 0.0f || cimagf (dy[j]) != 0.0f;
+                if (!n)
+                  first = a[j];
+                arms += a[j] != first;
+              }
+          }
+        DP_CHECK_MSG (n == NO && arms > 0, "premise: the outputs walk arms");
+        DP_CHECK_MSG (r6, "R6: cu times the arm's noise gain is 1");
+        DP_CHECK_MSG (live, "R6: the derivative bank returns a live dy");
+        const resamp_state_t *term
+            = (const resamp_state_t *)p->stage_ptrs[p->n_stages - 1];
+        DP_CHECK_MSG (
+            term->dbank && p->ml_dh
+                && memcmp (term->dbank, p->ml_dh,
+                           term->num_phases * term->num_taps * sizeof (float))
+                       == 0,
+            "R6: the terminal stage's second bank is ml_dh");
+        free (h);
+        dp_RateConverter_destroy (p);
+      }
+  return 0;
+}
+
 int
 main (void)
 {
   test_invalid_rate ();
+  DP_CHECK (test_paired_output () == 0);
   test_huge_block_refused ();
   DP_CHECK (test_count_lag_matches_the_count () == 0);
   DP_CHECK (test_group_delay_is_the_signal_delay () == 0);
+  DP_CHECK (test_memory_is_when_the_start_has_left () == 0);
   test_set_rate_refusal_changes_nothing ();
-  test_set_rate_rollback_on_a_failed_build ();
+  /* the rectangle's optimum arms too: they allocate on the rebuild's path */
+  test_set_rate_rollback_on_a_failed_build (RC_PULSE_RRC, RC_ARM_SAMPLED);
+  test_set_rate_rollback_on_a_failed_build (RC_PULSE_IANDD, RC_ARM_SYMBOL);
+  /* the root-raised cosine's tables allocate there too */
+  test_set_rate_rollback_on_a_failed_build (RC_PULSE_RRC, RC_ARM_SYMBOL);
   test_bank_shape_value_without_a_bank ();
   test_capped_cic_still_delivers_the_requested_rate ();
   test_cic_ratio_is_capped_at_both_layers ();
@@ -2141,6 +4547,14 @@ main (void)
   test_matched_bank_is_constant_in_input_rate ();
   test_matched_droop_folds_into_bank ();
   test_matched_recovers_symbols ();
+  DP_CHECK (test_rectangle_arms_follow_the_fraction () == 0);
+  DP_CHECK (test_rectangle_optimum_arms_behind_the_stages () == 0);
+  DP_CHECK (test_output_model_is_the_converter () == 0);
+  DP_CHECK (test_the_model_reader () == 0);
+  DP_CHECK (test_rectangle_optimum_eye_is_the_designed_position () == 0);
+  DP_CHECK (test_eyes_from_the_tables () == 0);
+  test_eyes_refused_without_optimum_arms ();
+  DP_CHECK (test_eyes_of_the_root_raised_cosine () == 0);
   test_matched_cascade_returns_the_symbol_amplitude ();
   test_matched_push_equals_block ();
   test_pre_terminal_tap_on_a_cascade_with_no_fractional_tail ();
@@ -2150,6 +4564,10 @@ main (void)
   test_agc_state_roundtrip_mid_convergence ();
   test_matched_state_roundtrip ();
   test_matched_set_rate_keeps_pulse ();
+  DP_CHECK (test_c_is_the_banks_own_unit_noise_factor () == 0);
+  DP_CHECK (test_derivative_arms () == 0);
+  test_response ();
+  test_cic_word ();
 
   DP_TEST_END ("test_RateConverter_core");
 }

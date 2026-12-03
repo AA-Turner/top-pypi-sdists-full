@@ -110,9 +110,8 @@ def sync_detailed(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsObjectiveTargets): A campaign objective and its targets (za-184, docs/1006 §43).
-            Only the fields the objective uses are kept. Money is integer micros of the account's
-            currency (§2.8).
+        body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
+            objective uses are kept. Money is integer micros of the account's currency (§2.8).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -158,9 +157,8 @@ def sync(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsObjectiveTargets): A campaign objective and its targets (za-184, docs/1006 §43).
-            Only the fields the objective uses are kept. Money is integer micros of the account's
-            currency (§2.8).
+        body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
+            objective uses are kept. Money is integer micros of the account's currency (§2.8).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -201,9 +199,8 @@ async def asyncio_detailed(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsObjectiveTargets): A campaign objective and its targets (za-184, docs/1006 §43).
-            Only the fields the objective uses are kept. Money is integer micros of the account's
-            currency (§2.8).
+        body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
+            objective uses are kept. Money is integer micros of the account's currency (§2.8).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -247,9 +244,8 @@ async def asyncio(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsObjectiveTargets): A campaign objective and its targets (za-184, docs/1006 §43).
-            Only the fields the objective uses are kept. Money is integer micros of the account's
-            currency (§2.8).
+        body (AdsObjectiveTargets): A campaign objective and its targets. Only the fields the
+            objective uses are kept. Money is integer micros of the account's currency (§2.8).
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -97,7 +97,7 @@ def sync_detailed(
     `sites.view` **and** `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         handle (str):
 
@@ -141,7 +141,7 @@ def sync(
     `sites.view` **and** `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         handle (str):
 
@@ -180,7 +180,7 @@ async def asyncio_detailed(
     `sites.view` **and** `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         handle (str):
 
@@ -222,7 +222,7 @@ async def asyncio(
     `sites.view` **and** `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         handle (str):
 

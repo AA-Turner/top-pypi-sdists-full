@@ -32,8 +32,8 @@ answered because the installation's owner opened it to visitors:
 a ``visitor`` caller, named by its pseudonymous id, for its one
 deployment (see :func:`is_host_visitor`).
 
-An address is no proof of anybody (decided 26 November 2026: on a person's
-own machine a page in their browser reaches the loopback too). The runtime's
+An address is no proof of anybody (on a person's own machine a page in
+their browser reaches the loopback too). The runtime's
 own routes take a token from the machine itself as from anywhere else
 (:func:`proves_the_runtime`), but for the few a skill's script calls from the
 sandbox, which holds none. Every call that cannot be verified is refused: a
@@ -240,8 +240,8 @@ Fetch = Callable[[str, str], Awaitable[int]]
 FetchLive = Callable[[str, str], Awaitable[Tuple[int, bool]]]
 
 #: Where a token exchanged from a task grant is verified. IAM's `whoami`
-#: refuses a narrowed token of that kind (decided 14 October 2026: a run's
-#: token reads no profile), and this route takes it, verifies it, and says
+#: refuses a narrowed token of that kind (a run's token reads no profile),
+#: and this route takes it, verifies it, and says
 #: whether its grant still stands.
 TASK_GRANT_LIVE = "/api/iam/v1/oauth/task-grants/live"
 
@@ -284,13 +284,13 @@ class CallerVerifier:
 
     async def verify(self, token: str, agentspec_uid: str = "") -> Caller:
         """The caller a token is, or `CallerRefused`."""
-        from agent_runtimes.agents.principal import a_deployment_is_served
         from agent_runtimes.agents.anonymous_shared import (
             NOT_HERE,
             ONLY_VISITORS,
-            is_anonymous_audience,
             anonymous_shared_runtime,
+            is_anonymous_audience,
         )
+        from agent_runtimes.agents.principal import a_deployment_is_served
 
         claims = _unverified_claims(token)
         if not claims:
@@ -299,8 +299,8 @@ class CallerVerifier:
         if not visitor and anonymous_shared_runtime():
             raise CallerRefused(403, ONLY_VISITORS)
         # A visitor is answered by the Anonymous Shared Runtime, and by the runtime a
-        # deployment with code of its own is kept on, which runs it for them
-        # (decided 14 October 2026): nowhere else.
+        # deployment with code of its own is kept on, which runs it for them:
+        # nowhere else.
         if visitor and not (anonymous_shared_runtime() or a_deployment_is_served()):
             raise CallerRefused(403, NOT_HERE)
         if visitor:
@@ -313,7 +313,10 @@ class CallerVerifier:
                 403,
                 "An embed token reaches an agent, and this runtime runs none.",
             )
-        key = (hashlib.sha256(token.encode()).hexdigest(), agentspec_uid if embed else "")
+        key = (
+            hashlib.sha256(token.encode()).hexdigest(),
+            agentspec_uid if embed else "",
+        )
         remembered = self._verified.get(key)
         if remembered and remembered[1] > self._clock():
             return remembered[0]
@@ -884,8 +887,8 @@ async def owner_by_deployment(
 
     A runtime launched for a deployment (`principal.launched_for`, by the
     proof its companion gave it) is its deployment's owner's as well as the
-    account it was assigned to (decided 26 November 2026: a deployment's owner
-    proves ownership the same way a person proves their own runtime's). Their
+    account it was assigned to: a deployment's owner proves ownership the same
+    way a person proves their own runtime's. Their
     token proves it two ways, each the platform's word, never the caller's:
 
     - a key IAM minted for the deployment's owner to run its runtime (the
@@ -1021,7 +1024,7 @@ def runtime_auth_headers() -> Dict[str, str]:
 #: The few that are its owner's otherwise; each guards itself too (a browser's
 #: page refused, `refuse_unless_a_skill`; on a runtime held to its
 #: agent's routes, only while code the agent was let run is running,
-#: `apps.anonymous_shared.OwnRoutesOnly` and `enforcement.code_is_running`).
+#: `agents.anonymous_shared.OwnRoutesOnly` and `enforcement.code_is_running`).
 SKILL_ROUTES: Tuple[Tuple[frozenset, "re.Pattern[str]"], ...] = (
     # The runtime's agents, to find its only one (the memory skills).
     (frozenset({"GET"}), re.compile(r"^/api/v1/runtime-agents/?$")),
@@ -1082,8 +1085,8 @@ async def proves_the_runtime(scope: Any, verifier: Optional[Any] = None) -> Proo
     """Whether an HTTP request or a websocket handshake proves the runtime is its caller's.
 
     A call presents a token (:func:`credential_of`), from the machine itself
-    as from anywhere else (decided 26 November 2026: on a person's own
-    machine a page in their browser reaches the loopback too): the runtime's
+    as from anywhere else (on a person's own machine a page in their browser
+    reaches the loopback too): the runtime's
     own Jupyter token, which the platform gives its owner with the runtime's
     record; the token of this process (:func:`runtime_token`), which a local
     runtime prints and its own calls to itself send; or a Datalayer token the
@@ -1278,7 +1281,10 @@ async def reads_the_sandbox_token(scope: Any) -> bool:
         return True
     if proof.reason != "loopback-no-credential":
         return False
-    from agent_runtimes.agents.anonymous_shared import ACCESS_MODE_SCOPE_KEY, access_mode
+    from agent_runtimes.agents.anonymous_shared import (
+        ACCESS_MODE_SCOPE_KEY,
+        access_mode,
+    )
 
     mode = scope.get(ACCESS_MODE_SCOPE_KEY)
     if mode is None:

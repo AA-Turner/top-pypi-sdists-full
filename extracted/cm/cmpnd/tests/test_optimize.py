@@ -23,7 +23,7 @@ from tests._fake_clock import FakeClock
 dspy = pytest.importorskip("dspy")
 
 import cmpnd  # noqa: E402
-from cmpnd import _http, execution, optimization, retry  # noqa: E402
+from cmpnd import _http, deployment, execution, optimization, retry  # noqa: E402
 
 # --- module-level metrics (module-level so their source is recoverable) ---
 
@@ -1379,6 +1379,15 @@ class TestContinueOptimization:
         assert json.loads(request.content) == {"auto": "light"}
         assert wire.sent("GET") == []
 
+    def test_a_continuation_posts_its_proposal_budget(self, wire):
+        """`max_proposals` counts the new run's proposals from zero, and may ride beside
+        `max_metric_calls`."""
+        cfg = cmpnd.configuration.Config(api_key="ct_client", endpoint="http://client.test")
+        for budget in ({"max_proposals": 5}, {"max_proposals": 5, "max_metric_calls": 300}):
+            wire.answer("POST", 201, self._ANSWER)
+            optimization.start_continuation("op_parent", cfg=cfg, **budget)
+            assert json.loads(wire.sent("POST")[-1].content) == budget
+
     def test_it_continues_from_an_optimization_result(self, wire):
         wire.answer("POST", 201, self._ANSWER)
         wire.answer("GET", 200, self._DONE)
@@ -1395,12 +1404,12 @@ class TestContinueOptimization:
         ids=["no budget", "two budgets"],
     )
     def test_it_needs_exactly_one_budget_before_any_request(self, mock_httpx, budget):
-        """A continuation takes no config, so its refusal names only the two parameters."""
+        """A continuation takes no config, so its refusal names only its parameters."""
         client = _client(mock_httpx)
         with pytest.raises(ValueError, match="budget") as refused:
             _sdk().continue_optimization("op_parent", **budget)
         message = str(refused.value)
-        assert "max_metric_calls" in message and "auto" in message
+        assert "max_metric_calls" in message and "auto" in message and "max_proposals" in message
         assert "config" not in message and "max_full_evals" not in message
         assert client.post.call_count == 0
 
@@ -1511,6 +1520,49 @@ class TestContinueOptimization:
         cfg = cmpnd.configuration.Config(api_key="ct_client", endpoint="http://client.test")
         assert optimization.start_continuation("op_parent", cfg=cfg, auto="light") == self._ANSWER
 
+    def test_a_continuation_posts_its_student_lm_overrides(self, wire):
+        """The overrides travel as the deploy body's `lm_overrides`, and serve's answer echoes them."""
+        overrides = {"reasoning_effort": "high", "max_tokens": 2000}
+        wire.answer("POST", 201, {**self._ANSWER, "lm_overrides": overrides})
+        wire.answer("GET", 200, self._DONE)
+
+        with _no_sleep():
+            _sdk().continue_optimization(
+                "op_parent",
+                lm_overrides=cmpnd.LMOverrides(reasoning_effort="high", max_tokens=2000),
+                auto="light",
+            )
+        (request,) = wire.sent("POST")
+        assert json.loads(request.content) == {"auto": "light", "lm_overrides": overrides}
+
+    def test_empty_lm_overrides_send_none(self, wire):
+        wire.answer("POST", 201, self._ANSWER)
+        cfg = cmpnd.configuration.Config(api_key="ct_client", endpoint="http://client.test")
+        optimization.start_continuation("op_parent", cfg=cfg, lm_overrides=cmpnd.LMOverrides(), auto="light")
+        assert json.loads(wire.sent("POST")[0].content) == {"auto": "light"}
+
+    def test_a_model_in_lm_overrides_is_refused_before_the_request(self, wire):
+        """A continuation names its student model in `model`, so serve would refuse it in the overrides."""
+        cfg = cmpnd.configuration.Config(api_key="ct_client", endpoint="http://client.test")
+        with pytest.raises(ValueError, match=r"model=.*openai/gpt-5"):
+            optimization.start_continuation(
+                "op_parent", cfg=cfg, lm_overrides=cmpnd.LMOverrides(model="openai/gpt-5"), auto="light"
+            )
+        assert wire.sent("POST") == []
+
+    def test_a_platform_that_ignores_lm_overrides_names_the_run_it_started(self, wire):
+        """An older serve ignores the field and starts the run on the parent's settings."""
+        wire.answer("POST", 201, self._ANSWER)
+
+        cfg = cmpnd.configuration.Config(api_key="ct_client", endpoint="http://client.test")
+        with pytest.raises(optimization.OptimizeError, match="predates") as raised:
+            optimization.start_continuation(
+                "op_parent", cfg=cfg, lm_overrides=cmpnd.LMOverrides(reasoning_effort="high"), auto="light"
+            )
+        assert raised.value.error_code == "lm_overrides_unsupported"
+        assert raised.value.optimization_id == "op_child"
+        assert "cmpnd optimizations cancel op_child" in str(raised.value)
+
     def test_a_reflection_provider_named_by_a_string_is_refused(self, mock_httpx):
         client = _client(mock_httpx)
         with pytest.raises(TypeError, match=r"reflection_provider=.*client\.get_provider"):
@@ -1594,6 +1646,74 @@ class TestContinueOptimization:
         assert result.optimization_run_id == "op_run"
 
 
+class TestDeployCandidate:
+    """``deploy_candidate`` asks the platform for the version that runs one candidate of a
+    run, and returns its answer. Nothing is uploaded, and a lost answer is not re-sent."""
+
+    _ANSWER = {
+        "deployment_id": "d_version",
+        "status": "pending",
+        "program_id": "p_program",
+        "compiled_from_run_id": "op_parent",
+        "compiled_from_candidate_id": "ca_candidate01",
+        "optimized_from_deployment_id": "d_start",
+        "created": True,
+    }
+
+    def test_it_posts_the_route_and_returns_the_answer(self, wire):
+        wire.answer("POST", 201, self._ANSWER)
+
+        assert _sdk().deploy_candidate("op_parent", "ca_candidate01") == self._ANSWER
+
+        (request,) = wire.sent("POST")
+        assert request.url.path == "/api/v1/optimizations/op_parent/candidates/ca_candidate01/deploy"
+        assert request.content == b""
+        assert request.headers["X-API-Key"] == "ct_test_key"
+
+    def test_the_post_waits_out_serves_kernel_load_wait(self, wire):
+        # Serve answers only after it ingests the version's source, which waits up to
+        # 3 minutes for a worker to load its kernel (deploymentsapi.kernelLoadWaitMax),
+        # so the POST reads as long as a deployment's source upload does.
+        wire.answer("POST", 201, self._ANSWER)
+
+        _sdk().deploy_candidate("op_parent", "ca_candidate01")
+
+        (request,) = wire.sent("POST")
+        timeout = request.extensions["timeout"]
+        assert timeout["read"] == deployment._UPLOAD_TIMEOUT_SECONDS
+        assert timeout["read"] > 180
+        assert timeout["connect"] == deployment._CONNECT_TIMEOUT_SECONDS
+
+    def test_an_existing_version_comes_back_with_created_false(self, wire):
+        wire.answer("POST", 200, {**self._ANSWER, "created": False})
+        assert _sdk().deploy_candidate("op_parent", "ca_candidate01")["created"] is False
+
+    def test_a_refusal_raises_with_its_code(self, wire):
+        wire.answer(
+            "POST",
+            409,
+            {"error": "optimization op_parent did not start from a deployment", "error_code": "no_deployment"},
+        )
+        with pytest.raises(optimization.OptimizeError, match="did not start from a deployment") as refused:
+            _sdk().deploy_candidate("op_parent", "ca_candidate01")
+        assert refused.value.error_code == "no_deployment"
+
+    def test_a_lost_answer_is_not_resent(self, monkeypatch):
+        sent: list[httpx.Request] = []
+
+        def drop(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            raise httpx.ReadTimeout("no answer", request=request)
+
+        stand_in = types.SimpleNamespace(
+            **{**vars(_http), "new_client": lambda **kw: _http.new_client(transport=httpx.MockTransport(drop), **kw)}
+        )
+        monkeypatch.setattr(optimization, "_http", stand_in)
+        with pytest.raises(optimization.OptimizeError):
+            _sdk().deploy_candidate("op_parent", "ca_candidate01")
+        assert len(sent) == 1
+
+
 class TestPauseResumeAndCancel:
     """A user's pause, resume and cancel each POST to the run's own route, and a resume
     waits for the run on the status route serve's answer names."""
@@ -1627,11 +1747,17 @@ class TestPauseResumeAndCancel:
         assert result.deployment_id == "d_result"
         assert result.optimization_run_id == "op_run"
 
-    def test_a_refused_resume_carries_serves_code_and_the_run(self, wire):
+    def test_a_refused_resume_keeps_serves_code_values_and_the_run(self, wire):
         wire.answer(
             "POST",
             409,
-            {"optimization_id": "op_run", "status": "completed", "code": "ended", "error": "already completed"},
+            {
+                "optimization_id": "op_run",
+                "status": "completed",
+                "code": "ended",
+                "error_code": "ended",
+                "error": "already completed",
+            },
         )
 
         with pytest.raises(cmpnd.OptimizeError) as exc:
@@ -1640,6 +1766,29 @@ class TestPauseResumeAndCancel:
         assert exc.value.error_code == "ended"
         assert exc.value.optimization_id == "op_run"
         assert exc.value.status_code == 409
+        assert exc.value.values == {"optimization_id": "op_run", "status": "completed", "code": "ended"}
+
+    def test_a_refused_status_poll_keeps_serves_values(self, wire):
+        wire.answer(
+            "POST",
+            202,
+            {"optimization_id": "op_run", "status": "queued", "deployment_id": "d_run", "optimizer": "gepa"},
+        )
+        wire.answer(
+            "GET",
+            403,
+            {
+                "error": "missing scope",
+                "error_code": "optimizations_read_required",
+                "required_scope": "optimizations:read",
+            },
+        )
+
+        with _fake_clock(), pytest.raises(cmpnd.OptimizeError) as exc:
+            _sdk().resume_optimization("op_run")
+
+        assert exc.value.status_code == 403
+        assert exc.value.values == {"required_scope": "optimizations:read"}
 
     def test_cancel_returns_what_the_run_kept(self, wire):
         kept = {"optimization_id": "op_run", "status": "cancelled", "best_score": 0.7, "continuable": False}
@@ -1648,3 +1797,83 @@ class TestPauseResumeAndCancel:
         assert _sdk().cancel_optimization("op_run") == kept
         (request,) = wire.sent("POST")
         assert request.url.path == "/api/v1/optimizations/op_run/cancel"
+
+
+class TestDeleteOptimization:
+    """A user's delete sends DELETE to the run's route, and a refusal keeps serve's
+    message, code and values."""
+
+    def test_delete_sends_the_runs_route(self, wire):
+        wire.answers.setdefault("DELETE", []).append(httpx.Response(204))
+
+        assert _sdk().delete_optimization(cmpnd.OptimizeError("failed", optimization_id="op_run")) is None
+
+        (request,) = wire.sent("DELETE")
+        assert request.url.path == "/api/v1/optimizations/op_run"
+        assert request.headers["X-API-Key"] == "ct_test_key"
+        assert request.content == b""
+
+    def test_a_bare_gateway_status_is_not_resent(self, wire):
+        # A 504 comes from a hop between us and serve, which may have committed the
+        # delete. A second delete of that run answers not found, so only serve's own
+        # `retryable` earns a re-send.
+        wire.answers.setdefault("DELETE", []).extend([httpx.Response(504, text="gateway timeout"), httpx.Response(204)])
+
+        with _fake_clock() as clock, pytest.raises(cmpnd.OptimizeError, match="504"):
+            _sdk().delete_optimization("op_run")
+
+        assert len(wire.sent("DELETE")) == 1
+        assert clock.sleeps == []
+
+    def test_a_run_in_progress_raises_serves_message_and_code(self, wire):
+        wire.answer(
+            "DELETE",
+            409,
+            {
+                "error": "optimization run is running; cancel it before you delete it",
+                "error_code": "optimization_in_progress",
+                "code": "optimization_in_progress",
+                "status": "running",
+                "optimization_id": "op_run",
+            },
+        )
+
+        with pytest.raises(cmpnd.OptimizeError, match="cancel it before you delete it") as exc:
+            _sdk().delete_optimization("op_run")
+
+        assert exc.value.status_code == 409
+        assert exc.value.error_code == "optimization_in_progress"
+        assert exc.value.optimization_id == "op_run"
+        assert exc.value.values["status"] == "running"
+
+    def test_an_unknown_run_raises_not_found(self, wire):
+        wire.answer(
+            "DELETE",
+            404,
+            {
+                "error": "optimization run not found",
+                "error_code": "optimization_not_found",
+                "optimization_id": "op_gone",
+            },
+        )
+
+        with pytest.raises(cmpnd.OptimizeError, match="optimization run not found") as exc:
+            _sdk().delete_optimization("op_gone")
+
+        assert exc.value.status_code == 404
+        assert exc.value.error_code == "optimization_not_found"
+
+    def test_a_lost_answer_is_not_resent(self, monkeypatch):
+        sent: list[httpx.Request] = []
+
+        def drop(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            raise httpx.ReadTimeout("no answer", request=request)
+
+        stand_in = types.SimpleNamespace(
+            **{**vars(_http), "new_client": lambda **kw: _http.new_client(transport=httpx.MockTransport(drop), **kw)}
+        )
+        monkeypatch.setattr(optimization, "_http", stand_in)
+        with pytest.raises(optimization.OptimizeError):
+            _sdk().delete_optimization("op_run")
+        assert len(sent) == 1

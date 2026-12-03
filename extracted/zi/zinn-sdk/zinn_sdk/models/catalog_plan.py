@@ -23,15 +23,14 @@ T = TypeVar("T", bound="CatalogPlan")
 class CatalogPlan:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         code (str):  Example: pbn_25.
         name (str):  Example: PBN 25.
         product_line (str): The `code` of the owning product line. Example: footprint_free.
         sort_order (int): Display order within the product line (ascending). Example: 4.
         entitlements (Entitlements): The effective grants for a plan — feature flags (`bool`), quotas (`int`) and tier
-            codes (`string`), keyed by the entitlement catalogue codes (docs/18). A free-form map by design: the key set is
-            the entitlement catalogue, which versions independently of this API.
+            codes (`string`), keyed by the entitlement catalogue codes. A free-form map by design: the key set is the
+            entitlement catalogue, which versions independently of this API.
 
             A quota value of `-1` is the canonical **unlimited** sentinel (no cap) — never the string `"unlimited"`;
             consumers treat any negative quota as unbounded. Trial-eligible plans also carry a derived `trial_days` quota
@@ -39,7 +38,7 @@ class CatalogPlan:
             as `0`. Example: {'footprint_free': True, 'max_sites': 25, 'backup_retention_days': 30, 'trial_days': 7}.
         prices (list[CatalogPrice]): The plan's list prices, one per (interval, currency). Empty when the caller asked
             for `price_format=map`; the same figures are then in `price_map`.
-        plan_version_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        plan_version_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plan_version (int): That version's ordinal, matching `SubscriptionPlanRef.version` — so a client can compare the
             plan a customer is on with the plan on offer without a second lookup. Example: 2.
@@ -47,9 +46,9 @@ class CatalogPlan:
             2026-10-26). Editorial, not a popularity figure. When no plan in a range shown together is marked, the public
             site badges the 2nd plan of a range of three or more.
         price_map (CatalogPlanPriceMap | Unset): Present only with `?price_format=map`: the same prices as `prices`
-            would carry, keyed `interval -> ISO currency -> amount_minor` (integer minor units, CLAUDE.md §2.8). Lossless:
-            one (interval, currency) pair is one entry. Example: {'monthly': {'USD': 3000, 'EUR': 2799}, 'annual': {'USD':
-            30000, 'EUR': 27990}}.
+            would carry, keyed `interval -> ISO currency -> amount_minor` (integer minor units). Lossless: one (interval,
+            currency) pair is one entry. Example: {'monthly': {'USD': 3000, 'EUR': 2799}, 'annual': {'USD': 30000, 'EUR':
+            27990}}.
         orderable (bool | Unset): Whether a NEW order of this plan can be built right now — the same answer the partner
             hosting-order endpoint refuses on (`plan_not_fulfillable`).
         database_mb_per_site (int | None | Unset): The database SIZE each site on this plan gets, in MB — the plan's own

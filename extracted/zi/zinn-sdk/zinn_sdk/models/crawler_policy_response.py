@@ -23,13 +23,12 @@ T = TypeVar("T", bound="CrawlerPolicyResponse")
 class CrawlerPolicyResponse:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         policy (CrawlerPolicy):
         available_crawlers (list[CrawlerCatalogEntry]):
         rendered (CrawlerPolicyRendered): The rendered rule artifacts for the worker / Zinn® plugin to write.
         enforcement (CrawlerEnforcement | Unset): Whether the stored crawler policy is actually a rule on a web server,
-            and if not why not (#1954, D8300).
+            and if not why not.
 
             ⛔ These are two different questions and collapsing them is the defect this schema exists to prevent. `supported`
             is a property of the site's PLATFORM and is answerable without contacting anything; `applied` is a claim only a

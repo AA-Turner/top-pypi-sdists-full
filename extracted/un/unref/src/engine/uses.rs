@@ -63,6 +63,14 @@ impl AllUses {
         &mut self.uses[*slot as usize]
     }
 
+    /// Get the modules that any code passes on as objects.
+    pub(super) fn escaped_modules(&self) -> FxHashSet<usize> {
+        self.uses
+            .iter()
+            .flat_map(|uses| uses.escaped.iter().copied())
+            .collect()
+    }
+
     /// Get the uses of a code, or None if it uses nothing.
     pub(super) fn get(&self, code: CodeId) -> Option<&Uses> {
         let slot = self.slots[code];
@@ -105,6 +113,8 @@ pub(super) fn find_uses(
         .collect();
     typed_dict_names.extend(aliases);
     let returns = Returns::new(project, &typed_dict_names);
+    let mut whole_reads = WholeReads::default();
+    let mut star_imported_names: FxHashMap<usize, Vec<(usize, Name)>> = FxHashMap::default();
     for (file, file_facts) in project.facts.iter().enumerate() {
         let references = &file_facts.references;
         let module = &project.names[file].name;
@@ -139,20 +149,16 @@ pub(super) fn find_uses(
                     .escaped
                     .extend(passed_modules(project, &parts).iter().copied());
             }
-            if read.reads_object || !read.attributes.is_empty() {
-                let objects = imported_objects(project, resolver, &parts.join("."));
-                if !read.attributes.is_empty() {
-                    // An imported module can be reached through a re-export. Its attributes
-                    // are names of the original module, just as they are for a direct import.
-                    owner_uses.names.extend(
-                        objects
-                            .iter()
-                            .map(|(file, parts)| (*file, parts[0].clone())),
-                    );
-                }
-                if read.reads_object {
-                    owner_uses.objects.extend(objects);
-                }
+            // The import alone does not use the name: a read of it does, in each module that it is
+            // imported through.
+            let objects = imported_objects(project, resolver, &parts.join("."));
+            owner_uses.names.extend(
+                objects
+                    .iter()
+                    .map(|(file, parts)| (*file, parts[0].clone())),
+            );
+            if read.reads_object {
+                owner_uses.objects.extend(objects);
             }
             if let Some(called) = &read.called {
                 owner_uses.add_member_of(classes, "", &parts, called);
@@ -184,12 +190,17 @@ pub(super) fn find_uses(
                 let owner_uses = uses.entry(project.code(file, import.owner));
                 if import.name == "*" {
                     owner_uses.stars.insert(imported);
-                } else {
-                    owner_uses.names.insert((imported, Name::new(&import.name)));
+                    let names = star_imported_names
+                        .entry(imported)
+                        .or_insert_with(|| imported_public_names(project, resolver, imported));
+                    owner_uses.names.extend(names.iter().cloned());
                 }
             }
         }
 
+        for owner in &references.passed_self {
+            uses.entry(project.code(file, *owner)).escaped.insert(file);
+        }
         for (owner, pattern) in &references.passed_patterns {
             let mut parts = pattern.parts.clone();
             if let Some(first) = project.names[file].resolve(Some(&parts[0]), pattern.level) {
@@ -240,6 +251,7 @@ pub(super) fn find_uses(
                 project,
                 classes,
                 &typed_dict_names,
+                &mut whole_reads,
                 file,
                 &read.value,
                 read.key.as_deref(),
@@ -250,6 +262,7 @@ pub(super) fn find_uses(
                     project,
                     classes,
                     &typed_dict_names,
+                    &mut whole_reads,
                     function_file,
                     written,
                     read.key.as_deref(),
@@ -305,6 +318,7 @@ pub(super) fn find_uses(
             project,
             classes,
             &typed_dict_names,
+            &mut whole_reads,
             *file,
             value,
             None,
@@ -387,17 +401,23 @@ impl<'a> Returns<'a> {
     }
 }
 
+/// The fields of each whole read, by its module, its value, its key and whether it is nested.
+type WholeReads<'a> = FxHashMap<(usize, &'a str, Option<&'a str>, bool), Vec<DefinitionId>>;
+
 /// Get the fields of the TypedDicts that a value read whole is the result of calling or is annotated
 /// with, as it is written in a module, or, for a key, those of the TypedDicts that the field of that
 /// name is annotated with. A function that reads a value whole, such as one that serializes it, reads
 /// the values of its fields whole too, as do nested reads.
-fn whole_read_fields(
-    project: &Project,
+///
+/// The fields of each read are kept, as a module reads the same value whole many times.
+fn whole_read_fields<'a>(
+    project: &'a Project,
     classes: &Classes,
     typed_dict_names: &FxHashSet<&str>,
+    found: &mut WholeReads<'a>,
     file: usize,
-    value: &str,
-    key: Option<&str>,
+    value: &'a str,
+    key: Option<&'a str>,
     nested: bool,
 ) -> Vec<DefinitionId> {
     // A TypedDict is called by its name, or by a name that it is imported as.
@@ -413,32 +433,42 @@ fn whole_read_fields(
     if !typed_dict_names.contains(last) && !imported.any(|name| typed_dict_names.contains(name)) {
         return Vec::new();
     }
+    if let Some(fields) = found.get(&(file, value, key, nested)) {
+        return fields.clone();
+    }
     let mut fields: Vec<DefinitionId> = classes
         .hierarchy
         .resolve(file, value)
         .iter()
         .flat_map(|dotted| classes.fields_of(dotted))
         .collect();
+    let mut followed = FxHashSet::default();
     if let Some(key) = key {
         fields.retain(|&field| project.definitions[field].name == key);
-        fields = field_type_fields(project, classes, &fields);
+        fields = field_type_fields(project, classes, &fields, &mut followed);
     } else if nested {
         let mut seen: FxHashSet<DefinitionId> = fields.iter().copied().collect();
         let mut next = fields.clone();
         while !next.is_empty() {
-            next = field_type_fields(project, classes, &next);
+            next = field_type_fields(project, classes, &next, &mut followed);
             next.retain(|&field| seen.insert(field));
             fields.extend(&next);
         }
     }
+    found.insert((file, value, key, nested), fields.clone());
     fields
 }
 
 /// Get the fields of the TypedDicts that some fields of TypedDicts are annotated with.
-fn field_type_fields(
-    project: &Project,
+///
+/// An annotation is followed once, as it is written in its module: many fields are annotated with the
+/// same union of many TypedDicts, as the ones of the schemas of Pydantic are, and each of them would
+/// give all the fields of the union again.
+fn field_type_fields<'a>(
+    project: &'a Project,
     classes: &Classes,
     fields: &[DefinitionId],
+    followed: &mut FxHashSet<(usize, &'a str)>,
 ) -> Vec<DefinitionId> {
     let mut found = Vec::new();
     for &field in fields {
@@ -451,6 +481,9 @@ fn field_type_fields(
             .into_iter()
             .flatten()
         {
+            if !followed.insert((file, written.as_str())) {
+                continue;
+            }
             for dotted in classes.hierarchy.resolve(file, written).iter() {
                 found.extend(classes.fields_of(dotted));
             }
@@ -503,6 +536,47 @@ fn passed_modules<'a>(project: &'a Project, parts: &[Name]) -> &'a [usize] {
         }
     }
     files
+}
+
+/// Find the names that a star import of a module uses through the imports of the module: the public
+/// names that it imports at its top level, in each module that they are imported through. A module
+/// with `__all__` star exports only the names in it, which it reads already.
+fn imported_public_names(
+    project: &Project,
+    resolver: &Resolver,
+    file: usize,
+) -> Vec<(usize, Name)> {
+    let references = &project.facts[file].references;
+    if references.has_all {
+        return Vec::new();
+    }
+    let module = &project.names[file].name;
+    references
+        .bindings
+        .keys()
+        .filter(|name| !name.starts_with('_'))
+        .flat_map(|name| imported_objects(project, resolver, &join(module, name)))
+        .map(|(file, parts)| (file, parts[0].clone()))
+        .collect()
+}
+
+/// Find the names that a module imports at its top level, each with the name of a module of the
+/// project that it stands for, by that module.
+pub(super) fn imported_names(
+    project: &Project,
+    resolver: &Resolver,
+    file: usize,
+) -> Vec<(Name, (usize, Name))> {
+    let module = &project.names[file].name;
+    let bindings = project.facts[file].references.bindings.keys();
+    bindings
+        .flat_map(|name| {
+            imported_objects(project, resolver, &join(module, name))
+                .into_iter()
+                .filter(|(_, parts)| parts.len() == 1)
+                .map(move |(origin, mut parts)| (Name::new(name), (origin, parts.remove(0))))
+        })
+        .collect()
 }
 
 /// Find the objects of the modules of the project that a dotted name stands for, through the modules

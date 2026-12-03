@@ -1,12 +1,16 @@
 [build-system]
-# The _proto stubs are committed, so the build needs nothing but hatchling.
-# scripts/gen_proto.py regenerates them; CI checks they are current.
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
+# maturin builds the wheel: the Python package under src/ plus its compiled
+# module, river_client._ext (the river-client-core crate in rust/), one wheel
+# per platform (abi3: every CPython >= 3.12). The _proto stubs are committed, so the build
+# runs no codegen; scripts/gen_proto.py regenerates them and CI checks them.
+requires = ["maturin>=1.9.4,<2.0"]
+build-backend = "maturin"
 
 [project]
 name = "river-client"
-dynamic = ["version"]
+# Always src/river_client/__init__.py's __version__ and the extension crate's
+# (rust/): test_the_package_version_is_the_extension_crates.
+version = "0.24.0"
 description = "Python client for River ML training API"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,7 +31,8 @@ classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
-    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
@@ -67,26 +72,38 @@ codegen = ["grpcio-tools==1.80.0"]
 [project.urls]
 Homepage = "https://river.ai"
 
-[tool.hatch.version]
-path = "src/river_client/__init__.py"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/river_client"]
-
-# Explicit allowlist: without one hatchling ships everything not gitignored,
-# leaking tests/, examples/ and integration-tests/. Every pattern is
-# rooted — hatchling matches gitignore-style, so a bare "README.md" would also
-# match examples/*/README.md at any depth. proto/ and scripts/ are deliberately
-# absent: the stubs are committed, so an sdist never runs codegen and shipping
-# them would only publish the server's HTTP routing annotations to no purpose.
-[tool.hatch.build.targets.sdist]
-include = [
-    "/src/river_client",
-    "/pyproject.toml",
-    "/README.md",
-    "/LICENSE",
+[tool.maturin]
+manifest-path = "rust/Cargo.toml"
+python-source = "src"
+module-name = "river_client._ext"
+features = ["abi3"]
+# The sdist is this directory's tracked files (git ls-files), so the crates in
+# rust/ build there as their own workspace: the monorepo's root Cargo.toml,
+# its [patch] entries and the crates its members use only for tests stay out.
+sdist-generator = "git"
+# The sdist is the package and the crates it builds from; the rest of this
+# directory stays out. proto/ goes in: the crates' build scripts may read it.
+exclude = [
+    "**/.gitignore",
+    "**/__pycache__/**",
+    { path = "tests/**", format = "sdist" },
+    { path = "examples/**", format = "sdist" },
+    { path = "integration-tests/**", format = "sdist" },
+    { path = "scripts/**", format = "sdist" },
+    { path = "docs/**", format = "sdist" },
+    { path = "**/BUILD.bazel", format = "sdist" },
+    { path = "AGENTS.md", format = "sdist" },
+    { path = "CLAUDE.md", format = "sdist" },
+    { path = "RELEASE_LEDGER.toml", format = "sdist" },
 ]
-exclude = ["**/.gitignore"]
+
+[tool.uv]
+# Rebuild the extension when its Rust sources change.
+cache-keys = [
+    {file = "pyproject.toml"},
+    {file = "rust/**/Cargo.toml"},
+    {file = "rust/**/*.rs"},
+]
 
 [tool.ruff]
 # The _proto stubs are protoc output, byte-compared against a fresh run by

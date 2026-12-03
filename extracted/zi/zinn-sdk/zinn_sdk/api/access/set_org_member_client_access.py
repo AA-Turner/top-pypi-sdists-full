@@ -108,9 +108,9 @@ def sync_detailed(
     member. Audit-logged as `member.client_access.changed`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberClientAccessChange):
 
@@ -151,9 +151,9 @@ def sync(
     member. Audit-logged as `member.client_access.changed`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberClientAccessChange):
 
@@ -189,9 +189,9 @@ async def asyncio_detailed(
     member. Audit-logged as `member.client_access.changed`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberClientAccessChange):
 
@@ -230,9 +230,9 @@ async def asyncio(
     member. Audit-logged as `member.client_access.changed`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MemberClientAccessChange):
 

@@ -31,6 +31,10 @@ class RoboflowError(Exception):
         self.status_code = status_code
 
 
+class TrainingExportPendingError(RoboflowError):
+    """The API is preparing an export and has not started a training run."""
+
+
 class ImageUploadError(RoboflowError):
     def __init__(self, message, status_code=None):
         self.message = message
@@ -256,7 +260,7 @@ def get_training(api_key: str, workspace_url: str, project_url: str, version: st
         url += f"&trainingId={quote(str(training_id), safe='')}"
     response = http.get(url)
     if not response.ok:
-        raise RoboflowError(response.text)
+        raise RoboflowError(response.text, status_code=response.status_code)
     return response.json()
 
 
@@ -296,6 +300,7 @@ def create_training_v2(
     model_type: Optional[str] = None,
     epochs: Optional[int] = None,
     train_recipe: Optional[Dict] = None,
+    ensure_export: bool = False,
 ):
     """Create a training on a version (DNA ``trainings.create``).
 
@@ -306,7 +311,9 @@ def create_training_v2(
     ``train_recipe`` submits a full recipe (camelCase ``trainRecipe`` body
     key) — typically the ``template`` from ``get_train_recipe`` with edited
     hyperparameters/online augmentation; the server dense-fills omitted
-    defaults. Only non-None arguments are sent.
+    defaults. Only non-None arguments are sent. With ``ensure_export``, the
+    server prepares the required dataset export when it is missing. It returns
+    a retryable conflict while the export is in progress.
     """
     url = f"{API_URL}/{workspace_url}/{project_url}/{version}/v2/trainings?api_key={api_key}"
     data: Dict[str, Union[str, int, Dict]] = {}
@@ -320,9 +327,22 @@ def create_training_v2(
         data["epochs"] = epochs
     if train_recipe is not None:
         data["trainRecipe"] = train_recipe
-    response = http.post(url, json=data)
+    if ensure_export:
+        data["ensureExport"] = True
+    response = http.post(url, json=data, **({"timeout": 60} if ensure_export else {}))
     if not response.ok:
-        raise RoboflowError(response.text)
+        if ensure_export and response.status_code == 409:
+            try:
+                error = response.json()
+            except ValueError:
+                error = None
+            if (
+                isinstance(error, dict)
+                and error.get("code") == "TRAINING_EXPORT_PENDING"
+                and error.get("retryable") is True
+            ):
+                raise TrainingExportPendingError(response.text, status_code=response.status_code)
+        raise RoboflowError(response.text, status_code=response.status_code)
     return response.json() if response.content else {"status": "training_started"}
 
 
@@ -1510,9 +1530,10 @@ def list_autolabel_models(api_key, workspace_url):
     """Fetch the foundation-model catalog for hosted auto-labeling.
 
     Calls ``GET /:workspace/autolabel/models``. Returns ``{models: [...]}``
-    where each entry carries ``id``, ``name``, ``guidance``, ``ontologyFormat``,
-    ``creditsPerImage``, ``isDefault`` and per-workspace ``available`` (with an
-    ``unavailableReason`` when the plan blocks a model).
+    where each entry carries ``id``, ``name``, ``labelType``, ``guidance``,
+    ``projectTypes``, ``ontologyFormat``, ``creditsPerImage``, ``isDefault``
+    and per-workspace ``available`` (with an ``unavailableReason`` when the
+    plan blocks a model); ``Workspace.autolabel_models`` lists every field.
     """
     response = http.get(
         f"{API_URL}/{workspace_url}/autolabel/models",
@@ -1569,12 +1590,13 @@ def start_autolabel_job(
     model_options=None,
     existing_annotations=None,
     keypoint_confidence_threshold=None,
+    size_filter=None,
 ):
     """Start a hosted auto-label job over a batch.
 
     Calls ``POST /:workspace/:project/autolabel``. ``model_type`` is sent
     as-is: a catalog id from ``list_autolabel_models`` (for example
-    ``gpt-6-astra-boxes`` or ``sam3-rle``) or ``custom_roboflow`` with the
+    ``gpt-6-2-sol-boxes`` or ``sam3-rle``) or ``custom_roboflow`` with the
     Roboflow model id in ``model_options["modelId"]``, or ``video-segment``
     to label a batch of videos in an action-recognition project (see
     ``Project.autolabel``). ``ontology`` is keyed by prompt:
@@ -1584,9 +1606,12 @@ def start_autolabel_job(
     ``confidence_thresholds`` is omitted and defaults ``num_images_to_label``
     to the whole batch. ``existing_annotations`` is ``"replace"`` (the server
     default), ``"preserve"`` or ``"merge"``; see ``Project.autolabel``.
-    ``keypoint_confidence_threshold`` (0-1, keypoint-detection projects only)
-    is the lowest confidence a predicted keypoint needs to be saved as
-    visible; the server default is 0.6. Returns
+    ``keypoint_confidence_threshold`` (0-1, keypoint-detection projects
+    labeled with a trained keypoint model) is the lowest confidence a
+    predicted keypoint needs to be saved as visible; the server default is
+    0.6. ``size_filter`` is sent as ``sizeFilter``: any of ``minWidth``,
+    ``maxWidth``, ``minHeight`` and ``maxHeight`` in image pixels, e.g.
+    ``{"minWidth": 20, "maxWidth": 400}``. Returns
     ``{jobId, annotationJobId, message}``.
 
     Raises:
@@ -1602,6 +1627,7 @@ def start_autolabel_job(
         "reviewerEmail": reviewer_email,
         "modelOptions": model_options,
         "keypointConfidenceThreshold": keypoint_confidence_threshold,
+        "sizeFilter": size_filter,
     }
     payload.update({key: value for key, value in optional.items() if value is not None})
     payload.update(existing_annotations_flags(existing_annotations))

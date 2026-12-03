@@ -88,8 +88,10 @@ def sync_detailed(
     not thereby learn what the account is about to be invoiced.
 
     **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular; the excess is billed per block of 10,000 page views and
-    shown here before the invoice is raised.
+    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
+    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
+    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
+    remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -101,8 +103,8 @@ def sync_detailed(
     and only one of them is safe to show a customer as a bill.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,8 +138,10 @@ def sync(
     not thereby learn what the account is about to be invoiced.
 
     **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular; the excess is billed per block of 10,000 page views and
-    shown here before the invoice is raised.
+    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
+    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
+    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
+    remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -149,8 +153,8 @@ def sync(
     and only one of them is safe to show a customer as a bill.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,8 +183,10 @@ async def asyncio_detailed(
     not thereby learn what the account is about to be invoiced.
 
     **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular; the excess is billed per block of 10,000 page views and
-    shown here before the invoice is raised.
+    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
+    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
+    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
+    remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -192,8 +198,8 @@ async def asyncio_detailed(
     and only one of them is safe to show a customer as a bill.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,8 +231,10 @@ async def asyncio(
     not thereby learn what the account is about to be invoiced.
 
     **Over the allowance, the site keeps serving** (owner ruling 2026-08-11). Nothing is throttled,
-    suspended or refused for being popular; the excess is billed per block of 10,000 page views and
-    shown here before the invoice is raised.
+    suspended or refused for being popular. **Since P1-124 (owner answers A194 and A288, 2026-11-16) the
+    excess is NOT billed in arrears**: it is measured (`overBy`, `overLimit`) and priced at nothing, so
+    `overageBlocks` is `0` and `overageAmountMinor` / `overageCurrency` are `null`. A plan change is the
+    remedy offered until a visits pack price is approved.
 
     **The first partial period is pro-rated.** Metering began on 2026-08-11 and nothing before it can be
     measured, so a period that started earlier has its allowance scaled to the part actually observed
@@ -238,8 +246,8 @@ async def asyncio(
     and only one of them is safe to show a customer as a bill.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -571,8 +571,8 @@ void MdlSyntax::makeValidName(string& name) const
 {
     Syntax::makeValidName(name);
 
-    // MDL variables are not allowed to begin with underscore.
-    if (!name.empty() && name[0] == '_')
+    // MDL identifiers must begin with a letter.
+    if (name.empty() || name[0] == '_' || (name[0] >= '0' && name[0] <= '9'))
     {
         name = "v" + name;
     }
@@ -630,7 +630,9 @@ StructTypeSyntaxPtr MdlSyntax::createStructSyntax(const string& structTypeName, 
 
 string MdlStructTypeSyntax::getValue(const Value& value, bool /* uniform */) const
 {
-    const AggregateValue& aggValue = static_cast<const AggregateValue&>(value);
+    // Throws ExceptionTypeError if the value is not an aggregate, e.g. when a
+    // TypeDef shadows a built-in type name and the port carries a TypedValue<T>.
+    const AggregateValue& aggValue = value.asA<AggregateValue>();
 
     string result = aggValue.getTypeString() + "(";
 

@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class AttentionReason(str, Enum):
+class AttentionReason(StrEnum):
     EMPTY_RUN = "empty_run"
     FAILED = "failed"
     LONG_RUNNING = "long_running"

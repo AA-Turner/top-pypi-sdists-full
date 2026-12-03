@@ -4517,6 +4517,69 @@ class TestReviewGate:
         entry = _q("orig", branch="worker/orig")
         assert mq.has_approved_review(entry, board) is True
 
+    # ── #4269: a scoped review bound to the root leg ────────────────────────
+
+    def test_has_approved_review_scoped_review_bound_to_root_leg_approves(
+        self,
+    ) -> None:
+        """#4269: `coord.review.dispatch_scoped_review` DISPATCHES a scoped
+        re-review with `review_of_assignment_id` still pinned to the #3310
+        claim key it supersedes (often the chain's root) — only
+        `review_scoped_work_id` names the work leg it actually reviewed.
+        `coord.auto_loop` later repoints `review_of_assignment_id` onto that
+        leg durably, but only once that tick has run.
+
+        Before `_review_covers_chain` also consulted `review_scoped_work_id`,
+        a gate entry keyed to the FIX leg (the same leg `coord gates`'s own
+        `_select_winning_work_assignment` would pick, with NO branch/id
+        bridge back to the root leg at all) read this review as refused
+        until that asynchronous repoint happened to land first — the exact
+        drive/`coord gates` disagreement #4269 traced live: the drive's own
+        synchronous merge attempt read `review_required` in that window,
+        while `coord gates`/a retry moments later read approved.
+
+        `has_approved_review` is the ONE function both `coord merge`'s gate
+        and `coord.gates.build_gate_report` (`coord gates`) call — proving
+        it returns `True` here proves the two can no longer disagree about
+        this shape (#2096).
+        """
+        root_work = self._work("root")
+        fix_work = Assignment(
+            machine_name="m1", repo_name="api", issue_number=1,
+            issue_title="[fix-1] t", assignment_id="fix1", type="work",
+            status="done", branch="worker/fix1",
+        )
+        scoped_review = Assignment(
+            machine_name="m2", repo_name="api", issue_number=1, issue_title="t",
+            assignment_id="rev-scoped", type="review", status="done",
+            review_of_assignment_id="root",  # #3310 claim key — not the fix leg
+            review_scoped_work_id="fix1",  # #4029 — the leg it actually reviewed
+            review_verdict="approve",
+        )
+        board = self._board(completed=[root_work, fix_work, scoped_review])
+        entry = _q("fix1", branch="worker/fix1")
+        assert mq.has_approved_review(entry, board) is True
+
+    def test_has_approved_review_scoped_work_id_must_still_match_the_chain(
+        self,
+    ) -> None:
+        """The #4269 fallback only ever substitutes for `review_of_
+        assignment_id` as an alternate id to match against the SAME
+        `branch_work_ids` set — it is not a blanket "any scoped review
+        counts" escape hatch. A scoped review naming a work leg that is
+        neither the entry itself nor connected to it by any chain must
+        still refuse."""
+        unrelated_review = Assignment(
+            machine_name="m2", repo_name="api", issue_number=1, issue_title="t",
+            assignment_id="rev-scoped", type="review", status="done",
+            review_of_assignment_id="root",
+            review_scoped_work_id="some-other-leg",
+            review_verdict="approve",
+        )
+        board = self._board(completed=[unrelated_review])
+        entry = _q("fix1", branch="worker/fix1")
+        assert mq.has_approved_review(entry, board) is False
+
     # ── #3707: ancillary-only rebase delta preserves approval ──────────────
 
     def test_has_approved_review_ancillary_only_delta_survives_rebase(self) -> None:
@@ -12609,6 +12672,104 @@ class TestProcessCiCheckShrinkageIgnoresSyntheticUnreadableStandIn:
         assert "merged" not in kinds
         assert items[0].error.startswith(mq.CI_PENDING_PREFIX)
         assert "cargo-test-gtk" in items[0].error
+
+
+class TestProcessCiCheckShrinkageIgnoresUnexpandedMatrixPlaceholder:
+    """#4277: a matrix job's check-run carries GitHub's literal, unexpanded
+    ``${{ matrix.name }}`` placeholder while queued, before the matrix
+    expands into real per-cell names. That placeholder is a REAL check (not
+    the #1525 stand-in — its conclusion is a genuine in-progress/queued
+    value, not the synthetic "unknown"), but it is observed exactly once
+    and then permanently replaced — never reported again — so memoizing it
+    into the #3263 shrinkage guard's seen-name set deadlocks the entry
+    forever, exactly like quadraui#3208/#3209."""
+
+    class _Gh(FakeGh):
+        def get_branch_commit_timestamp(self, repo: str, branch: str) -> float | None:
+            return 1000.0
+
+    class _Ci:
+        is_available = True
+
+        def __init__(self, checks):
+            self.checks = checks
+
+        def list_checks_for_pr(self, repo, number):
+            return self.checks
+
+    @staticmethod
+    def _c(name: str, conclusion: str | None, status: str = "completed") -> CheckRun:
+        return CheckRun(
+            name=name, status=status, conclusion=conclusion,
+            url=f"https://gh/runs/{name}", run_id=name,
+            started_at=1500.0, completed_at=None,
+        )
+
+    def test_placeholder_name_is_never_recorded_as_seen(self) -> None:
+        items = [_q("w1", pr=99)]
+        items[0].branch_head_sha = "sha1"
+        gh = self._Gh()
+        ci = self._Ci([
+            self._c("cargo-test", "success"),
+            self._c("linux smoke (${{ matrix.name }})", None, status="queued"),
+        ])
+
+        process(items, gh, ci_store=ci)
+
+        seen = json.loads(items[0].ci_seen_check_names_json)
+        assert set(seen) == {"cargo-test"}
+        assert not any("${{" in str(n) for n in seen)
+
+    def test_expansion_then_completion_merges_instead_of_waiting_forever(self) -> None:
+        """The acceptance scenario end to end: the placeholder is observed
+        while queued, then the matrix expands into real, completed sibling
+        names on the next read — the shrinkage guard must report nothing
+        missing and the entry must merge, not park as `checks_pending`
+        waiting for a name GitHub will never report again."""
+        items = [_q("w1", pr=99)]
+        items[0].branch_head_sha = "sha1"
+        gh = self._Gh()
+        ci = self._Ci([
+            self._c("cargo-test", "success"),
+            self._c("linux smoke (${{ matrix.name }})", None, status="queued"),
+        ])
+        first = process(items, gh, ci_store=ci)
+        assert "merged" not in [e.kind for e in first]
+        assert items[0].state == PENDING
+
+        ci.checks = [
+            self._c("cargo-test", "success"),
+            self._c("linux smoke (ubuntu-24.04 + gtk4)", "success"),
+            self._c("linux smoke (windows + msvc)", "success"),
+        ]
+        second = process(items, gh, ci_store=ci)
+        kinds = [e.kind for e in second]
+        assert "checks_pending" not in kinds
+        assert items[0].state == MERGED
+        assert "merged" in kinds
+
+    def test_a_genuinely_vanished_real_check_still_trips_the_guard(self) -> None:
+        """Regression guard: this fix must not blunt #3263 itself — a REAL,
+        already-expanded check name that actually vanishes still parks the
+        entry as pending."""
+        items = [_q("w1", pr=99)]
+        items[0].branch_head_sha = "sha1"
+        gh = self._Gh()
+        ci = self._Ci([
+            self._c("cargo-test", "success"),
+            self._c("linux smoke (ubuntu-24.04 + gtk4)", "failure"),
+        ])
+        first = process(items, gh, ci_store=ci)
+        assert "checks_failed" in [e.kind for e in first]
+        assert items[0].state == PENDING
+
+        ci.checks = [self._c("cargo-test", "success")]
+        second = process(items, gh, ci_store=ci)
+        kinds = [e.kind for e in second]
+        assert "checks_pending" in kinds
+        assert "merged" not in kinds
+        assert items[0].error.startswith(mq.CI_PENDING_PREFIX)
+        assert "linux smoke (ubuntu-24.04 + gtk4)" in items[0].error
 
 
 class TestProcessCiInfraAutoRerun:

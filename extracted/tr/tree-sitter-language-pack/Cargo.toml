@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/ts-pack-core-py"]
 
 [workspace.package]
-version = "1.28.0"
+version = "1.28.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/xberg-io/tree-sitter-language-pack"
@@ -24,7 +24,8 @@ dirs = "7"
 fd-lock = "4"
 libloading = "0.9"
 memchr = "2"
-rmcp = { version = "3.11", features = [
+rmcp = { version = "3.12", default-features = false, features = [
+    "base64",
     "server",
     "macros",
     "transport-io",

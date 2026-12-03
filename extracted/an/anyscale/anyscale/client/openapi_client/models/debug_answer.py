@@ -33,244 +33,244 @@ class DebugAnswer(object):
                             and the value is json key in definition.
     """
     openapi_types = {
-        'headline': 'str',
-        'what_happened': 'str',
-        'evidence': 'list[str]',
-        'who_acts': 'str',
-        'fix': 'DebugAnswerFix',
-        'also_do': 'list[str]',
-        'if_still_failing': 'list[str]',
-        'for_support': 'str'
+        'title': 'str',
+        'explanation': 'str',
+        'evidence_items': 'list[DebugEvidenceItem]',
+        'steps_intro': 'str',
+        'steps': 'list[DebugAnswerStep]',
+        'note': 'str',
+        'docs': 'list[DebugDocLink]',
+        'handoff_prompt': 'str'
     }
 
     attribute_map = {
-        'headline': 'headline',
-        'what_happened': 'what_happened',
-        'evidence': 'evidence',
-        'who_acts': 'who_acts',
-        'fix': 'fix',
-        'also_do': 'also_do',
-        'if_still_failing': 'if_still_failing',
-        'for_support': 'for_support'
+        'title': 'title',
+        'explanation': 'explanation',
+        'evidence_items': 'evidence_items',
+        'steps_intro': 'steps_intro',
+        'steps': 'steps',
+        'note': 'note',
+        'docs': 'docs',
+        'handoff_prompt': 'handoff_prompt'
     }
 
-    def __init__(self, headline=None, what_happened=None, evidence=None, who_acts=None, fix=None, also_do=None, if_still_failing=None, for_support=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, title=None, explanation=None, evidence_items=None, steps_intro=None, steps=None, note=None, docs=None, handoff_prompt=None, local_vars_configuration=None):  # noqa: E501
         """DebugAnswer - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
         self.local_vars_configuration = local_vars_configuration
 
-        self._headline = None
-        self._what_happened = None
-        self._evidence = None
-        self._who_acts = None
-        self._fix = None
-        self._also_do = None
-        self._if_still_failing = None
-        self._for_support = None
+        self._title = None
+        self._explanation = None
+        self._evidence_items = None
+        self._steps_intro = None
+        self._steps = None
+        self._note = None
+        self._docs = None
+        self._handoff_prompt = None
         self.discriminator = None
 
-        self.headline = headline
-        if what_happened is not None:
-            self.what_happened = what_happened
-        if evidence is not None:
-            self.evidence = evidence
-        if who_acts is not None:
-            self.who_acts = who_acts
-        if fix is not None:
-            self.fix = fix
-        if also_do is not None:
-            self.also_do = also_do
-        if if_still_failing is not None:
-            self.if_still_failing = if_still_failing
-        if for_support is not None:
-            self.for_support = for_support
+        self.title = title
+        if explanation is not None:
+            self.explanation = explanation
+        if evidence_items is not None:
+            self.evidence_items = evidence_items
+        if steps_intro is not None:
+            self.steps_intro = steps_intro
+        if steps is not None:
+            self.steps = steps
+        if note is not None:
+            self.note = note
+        if docs is not None:
+            self.docs = docs
+        if handoff_prompt is not None:
+            self.handoff_prompt = handoff_prompt
 
     @property
-    def headline(self):
-        """Gets the headline of this DebugAnswer.  # noqa: E501
+    def title(self):
+        """Gets the title of this DebugAnswer.  # noqa: E501
 
-        One sentence: what went wrong.  # noqa: E501
+        One line: what went wrong. Backticks mark code.  # noqa: E501
 
-        :return: The headline of this DebugAnswer.  # noqa: E501
+        :return: The title of this DebugAnswer.  # noqa: E501
         :rtype: str
         """
-        return self._headline
+        return self._title
 
-    @headline.setter
-    def headline(self, headline):
-        """Sets the headline of this DebugAnswer.
+    @title.setter
+    def title(self, title):
+        """Sets the title of this DebugAnswer.
 
-        One sentence: what went wrong.  # noqa: E501
+        One line: what went wrong. Backticks mark code.  # noqa: E501
 
-        :param headline: The headline of this DebugAnswer.  # noqa: E501
+        :param title: The title of this DebugAnswer.  # noqa: E501
         :type: str
         """
-        if self.local_vars_configuration.client_side_validation and headline is None:  # noqa: E501
-            raise ValueError("Invalid value for `headline`, must not be `None`")  # noqa: E501
+        if self.local_vars_configuration.client_side_validation and title is None:  # noqa: E501
+            raise ValueError("Invalid value for `title`, must not be `None`")  # noqa: E501
 
-        self._headline = headline
+        self._title = title
 
     @property
-    def what_happened(self):
-        """Gets the what_happened of this DebugAnswer.  # noqa: E501
+    def explanation(self):
+        """Gets the explanation of this DebugAnswer.  # noqa: E501
 
-        From the cause to the failure seen.  # noqa: E501
+        From the cause to the failure seen. Backticks mark code.  # noqa: E501
 
-        :return: The what_happened of this DebugAnswer.  # noqa: E501
+        :return: The explanation of this DebugAnswer.  # noqa: E501
         :rtype: str
         """
-        return self._what_happened
+        return self._explanation
 
-    @what_happened.setter
-    def what_happened(self, what_happened):
-        """Sets the what_happened of this DebugAnswer.
+    @explanation.setter
+    def explanation(self, explanation):
+        """Sets the explanation of this DebugAnswer.
 
-        From the cause to the failure seen.  # noqa: E501
+        From the cause to the failure seen. Backticks mark code.  # noqa: E501
 
-        :param what_happened: The what_happened of this DebugAnswer.  # noqa: E501
-        :type: str
-        """
-
-        self._what_happened = what_happened
-
-    @property
-    def evidence(self):
-        """Gets the evidence of this DebugAnswer.  # noqa: E501
-
-        2 to 4 plain observations.  # noqa: E501
-
-        :return: The evidence of this DebugAnswer.  # noqa: E501
-        :rtype: list[str]
-        """
-        return self._evidence
-
-    @evidence.setter
-    def evidence(self, evidence):
-        """Sets the evidence of this DebugAnswer.
-
-        2 to 4 plain observations.  # noqa: E501
-
-        :param evidence: The evidence of this DebugAnswer.  # noqa: E501
-        :type: list[str]
-        """
-
-        self._evidence = evidence
-
-    @property
-    def who_acts(self):
-        """Gets the who_acts of this DebugAnswer.  # noqa: E501
-
-        Who must act, when it is not the reader; null otherwise.  # noqa: E501
-
-        :return: The who_acts of this DebugAnswer.  # noqa: E501
-        :rtype: str
-        """
-        return self._who_acts
-
-    @who_acts.setter
-    def who_acts(self, who_acts):
-        """Sets the who_acts of this DebugAnswer.
-
-        Who must act, when it is not the reader; null otherwise.  # noqa: E501
-
-        :param who_acts: The who_acts of this DebugAnswer.  # noqa: E501
+        :param explanation: The explanation of this DebugAnswer.  # noqa: E501
         :type: str
         """
 
-        self._who_acts = who_acts
+        self._explanation = explanation
 
     @property
-    def fix(self):
-        """Gets the fix of this DebugAnswer.  # noqa: E501
+    def evidence_items(self):
+        """Gets the evidence_items of this DebugAnswer.  # noqa: E501
 
-        The primary fix; null when nothing is for the reader to change.  # noqa: E501
+        The evidence as cards, with the lines behind them.  # noqa: E501
 
-        :return: The fix of this DebugAnswer.  # noqa: E501
-        :rtype: DebugAnswerFix
+        :return: The evidence_items of this DebugAnswer.  # noqa: E501
+        :rtype: list[DebugEvidenceItem]
         """
-        return self._fix
+        return self._evidence_items
 
-    @fix.setter
-    def fix(self, fix):
-        """Sets the fix of this DebugAnswer.
+    @evidence_items.setter
+    def evidence_items(self, evidence_items):
+        """Sets the evidence_items of this DebugAnswer.
 
-        The primary fix; null when nothing is for the reader to change.  # noqa: E501
+        The evidence as cards, with the lines behind them.  # noqa: E501
 
-        :param fix: The fix of this DebugAnswer.  # noqa: E501
-        :type: DebugAnswerFix
+        :param evidence_items: The evidence_items of this DebugAnswer.  # noqa: E501
+        :type: list[DebugEvidenceItem]
         """
 
-        self._fix = fix
+        self._evidence_items = evidence_items
 
     @property
-    def also_do(self):
-        """Gets the also_do of this DebugAnswer.  # noqa: E501
+    def steps_intro(self):
+        """Gets the steps_intro of this DebugAnswer.  # noqa: E501
 
-        Other unconditional steps.  # noqa: E501
+        The sentence leading into the steps (who acts), when there is one.  # noqa: E501
 
-        :return: The also_do of this DebugAnswer.  # noqa: E501
-        :rtype: list[str]
-        """
-        return self._also_do
-
-    @also_do.setter
-    def also_do(self, also_do):
-        """Sets the also_do of this DebugAnswer.
-
-        Other unconditional steps.  # noqa: E501
-
-        :param also_do: The also_do of this DebugAnswer.  # noqa: E501
-        :type: list[str]
-        """
-
-        self._also_do = also_do
-
-    @property
-    def if_still_failing(self):
-        """Gets the if_still_failing of this DebugAnswer.  # noqa: E501
-
-        Conditional steps.  # noqa: E501
-
-        :return: The if_still_failing of this DebugAnswer.  # noqa: E501
-        :rtype: list[str]
-        """
-        return self._if_still_failing
-
-    @if_still_failing.setter
-    def if_still_failing(self, if_still_failing):
-        """Sets the if_still_failing of this DebugAnswer.
-
-        Conditional steps.  # noqa: E501
-
-        :param if_still_failing: The if_still_failing of this DebugAnswer.  # noqa: E501
-        :type: list[str]
-        """
-
-        self._if_still_failing = if_still_failing
-
-    @property
-    def for_support(self):
-        """Gets the for_support of this DebugAnswer.  # noqa: E501
-
-        A note to paste into a support ticket, when escalating.  # noqa: E501
-
-        :return: The for_support of this DebugAnswer.  # noqa: E501
+        :return: The steps_intro of this DebugAnswer.  # noqa: E501
         :rtype: str
         """
-        return self._for_support
+        return self._steps_intro
 
-    @for_support.setter
-    def for_support(self, for_support):
-        """Sets the for_support of this DebugAnswer.
+    @steps_intro.setter
+    def steps_intro(self, steps_intro):
+        """Sets the steps_intro of this DebugAnswer.
 
-        A note to paste into a support ticket, when escalating.  # noqa: E501
+        The sentence leading into the steps (who acts), when there is one.  # noqa: E501
 
-        :param for_support: The for_support of this DebugAnswer.  # noqa: E501
+        :param steps_intro: The steps_intro of this DebugAnswer.  # noqa: E501
         :type: str
         """
 
-        self._for_support = for_support
+        self._steps_intro = steps_intro
+
+    @property
+    def steps(self):
+        """Gets the steps of this DebugAnswer.  # noqa: E501
+
+        Every next step in order, typed, with actions.  # noqa: E501
+
+        :return: The steps of this DebugAnswer.  # noqa: E501
+        :rtype: list[DebugAnswerStep]
+        """
+        return self._steps
+
+    @steps.setter
+    def steps(self, steps):
+        """Sets the steps of this DebugAnswer.
+
+        Every next step in order, typed, with actions.  # noqa: E501
+
+        :param steps: The steps of this DebugAnswer.  # noqa: E501
+        :type: list[DebugAnswerStep]
+        """
+
+        self._steps = steps
+
+    @property
+    def note(self):
+        """Gets the note of this DebugAnswer.  # noqa: E501
+
+        A closing remark after the steps, whole.  # noqa: E501
+
+        :return: The note of this DebugAnswer.  # noqa: E501
+        :rtype: str
+        """
+        return self._note
+
+    @note.setter
+    def note(self, note):
+        """Sets the note of this DebugAnswer.
+
+        A closing remark after the steps, whole.  # noqa: E501
+
+        :param note: The note of this DebugAnswer.  # noqa: E501
+        :type: str
+        """
+
+        self._note = note
+
+    @property
+    def docs(self):
+        """Gets the docs of this DebugAnswer.  # noqa: E501
+
+        Documentation links.  # noqa: E501
+
+        :return: The docs of this DebugAnswer.  # noqa: E501
+        :rtype: list[DebugDocLink]
+        """
+        return self._docs
+
+    @docs.setter
+    def docs(self, docs):
+        """Sets the docs of this DebugAnswer.
+
+        Documentation links.  # noqa: E501
+
+        :param docs: The docs of this DebugAnswer.  # noqa: E501
+        :type: list[DebugDocLink]
+        """
+
+        self._docs = docs
+
+    @property
+    def handoff_prompt(self):
+        """Gets the handoff_prompt of this DebugAnswer.  # noqa: E501
+
+        The answer as a prompt for a coding assistant (Copy prompt).  # noqa: E501
+
+        :return: The handoff_prompt of this DebugAnswer.  # noqa: E501
+        :rtype: str
+        """
+        return self._handoff_prompt
+
+    @handoff_prompt.setter
+    def handoff_prompt(self, handoff_prompt):
+        """Sets the handoff_prompt of this DebugAnswer.
+
+        The answer as a prompt for a coding assistant (Copy prompt).  # noqa: E501
+
+        :param handoff_prompt: The handoff_prompt of this DebugAnswer.  # noqa: E501
+        :type: str
+        """
+
+        self._handoff_prompt = handoff_prompt
 
     def to_dict(self):
         """Returns the model properties as a dict"""

@@ -62,9 +62,10 @@ class CMapParser(BasicTypesParser):
 
     def cmap(self):
         """
-        >>> import pkg_resources
+        >>> from pathlib import Path
+        >>> samples_dir = Path(__file__).with_name('cmap-samples')
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-sample-missing-name.txt')
+        >>> fd = (samples_dir / 'cmap-sample-missing-name.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name is None
         True
@@ -73,14 +74,14 @@ class CMapParser(BasicTypesParser):
         >>> cmap.bf_ranges['01']
         ' '
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-empty-name.txt')
+        >>> fd = (samples_dir / 'cmap-empty-name.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name
         ''
         >>> len(cmap.bf_ranges.ranges)
         1
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-sample-3.txt')
+        >>> fd = (samples_dir / 'cmap-sample-3.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name
         'Adobe-Identity-UCS'
@@ -89,7 +90,7 @@ class CMapParser(BasicTypesParser):
         >>> cmap.codespace_ranges
         <CodespaceRanges:ranges=[<Range:0000-FFFF>]>
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-sample.txt')
+        >>> fd = (samples_dir / 'cmap-sample.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name
         '83pv-RKSJ-H'
@@ -104,14 +105,14 @@ class CMapParser(BasicTypesParser):
         >>> cmap.bf_ranges
         <MappedCodespaceRanges:ranges=[]>
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-sample-2.txt')
+        >>> fd = (samples_dir / 'cmap-sample-2.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name
         'Adobe-Identity-UCS'
         >>> len(cmap.bf_ranges.ranges)
         69
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-sample-bfrange-with-list.txt')
+        >>> fd = (samples_dir / 'cmap-sample-bfrange-with-list.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name
         'Adobe-Identity-UCS'
@@ -124,7 +125,7 @@ class CMapParser(BasicTypesParser):
         >>> cmap.bf_ranges['0045']
         '6'
 
-        >>> fd = pkg_resources.resource_stream('pdfreader.parsers', 'cmap-samples/cmap-sample-bfrange-with-list.txt')
+        >>> fd = (samples_dir / 'cmap-sample-bfrange-with-list.txt').open('rb')
         >>> cmap = CMapParser(fd).cmap()
         >>> cmap.name
         'Adobe-Identity-UCS'
@@ -160,48 +161,50 @@ class CMapParser(BasicTypesParser):
         # begincmap
         self.expected_token('begincmap')
         self.maybe_spaces_or_comments()
-        state = self.get_state() # save parser state
-
-        try:
-            cmapname = self.cmap_name()
-        except ParserException:
-            # see cmap-sample-4.txt (page 9 samples/tyler-or-inline-image.pdf) - missing /CMapName
-            log.debug("Missing /CMapName")
-            cmapname = None
-            self.set_state(state)
-
-        # Extarct Coderanges
-        self.set_state(state)
+        cmapname = None
         codespaceranges = CodespaceRanges()
-        while self.skip_until_token("begincodespacerange"):
-            codespaceranges.merge(self.codespacerange())
-
-        # Extarct CID mappings: range & chars
-        self.set_state(state)
         cidranges = MappedCodespaceRanges()
-        while self.skip_until_token("begincidrange"):
-            cidranges.merge(self.mapped_codespacerange("cid"))
-        self.set_state(state)
-        while self.skip_until_token("begincidchar"):
-            cidranges.merge(self.mapped_char("cid"))
-
-        # Extracts NotDef mappings: range & chars
-        self.set_state(state)
+        cidchars = MappedCodespaceRanges()
         notdefranges = MappedCodespaceRanges()
-        while self.skip_until_token("beginnotdefrange"):
-            notdefranges.merge(self.mapped_codespacerange("notdef"))
-        self.set_state(state)
-        while self.skip_until_token("beginnotdefchar"):
-            notdefranges.merge(self.mapped_char("notdef"))
-
-        # Extracts BF mappings: range & chars
-        self.set_state(state)
+        notdefchars = MappedCodespaceRanges()
         bfranges = MappedCodespaceRanges()
-        while self.skip_until_token("beginbfrange"):
-            bfranges.merge(self.mapped_codespacerange("bf"))
-        self.set_state(state)
-        while self.skip_until_token("beginbfchar"):
-            bfranges.merge(self.mapped_char("bf"))
+        bfchars = MappedCodespaceRanges()
+
+        section_parsers = {
+            "begincodespacerange": (codespaceranges, self._codespacerange),
+            "begincidrange": (cidranges, lambda: self._mapped_codespacerange("cid")),
+            "begincidchar": (cidchars, lambda: self._mapped_char("cid")),
+            "beginnotdefrange": (notdefranges, lambda: self._mapped_codespacerange("notdef")),
+            "beginnotdefchar": (notdefchars, lambda: self._mapped_char("notdef")),
+            "beginbfrange": (bfranges, lambda: self._mapped_codespacerange("bf")),
+            "beginbfchar": (bfchars, lambda: self._mapped_char("bf")),
+        }
+
+        while self.current is not None:
+            self.maybe_spaces_or_comments()
+            if self.current is None:
+                break
+
+            obj = self.object_or_token()
+            if isinstance(obj, Name) and obj == "CMapName":
+                self.maybe_spaces_or_comments()
+                if cmapname is None and self.current == b"/":
+                    cmapname = self.name()
+            elif isinstance(obj, Token):
+                if obj == "endcmap":
+                    break
+                section = section_parsers.get(obj)
+                if section is not None:
+                    ranges, parser = section
+                    ranges.merge(parser())
+
+        if cmapname is None:
+            # Some real-world CMaps omit /CMapName entirely.
+            log.debug("Missing /CMapName")
+
+        cidranges.merge(cidchars)
+        notdefranges.merge(notdefchars)
+        bfranges.merge(bfchars)
 
         return CMapResource(cmapname,
                             codespace_ranges=codespaceranges,
@@ -211,6 +214,9 @@ class CMapParser(BasicTypesParser):
 
     def codespacerange(self):
         self.expected_token("begincodespacerange")
+        return self._codespacerange()
+
+    def _codespacerange(self):
         self.maybe_spaces_or_comments()
         res = CodespaceRanges()
         while self.current == b"<":
@@ -224,6 +230,9 @@ class CMapParser(BasicTypesParser):
 
     def mapped_codespacerange(self, rangename):
         self.expected_token("begin{}range".format(rangename))
+        return self._mapped_codespacerange(rangename)
+
+    def _mapped_codespacerange(self, rangename):
         self.maybe_spaces_or_comments()
         res = MappedCodespaceRanges()
         while self.current == b"<":
@@ -247,6 +256,9 @@ class CMapParser(BasicTypesParser):
 
     def mapped_char(self, rangename):
         self.expected_token("begin{}char".format(rangename))
+        return self._mapped_char(rangename)
+
+    def _mapped_char(self, rangename):
         self.maybe_spaces_or_comments()
         res = MappedCodespaceRanges()
         while self.current == b"<":

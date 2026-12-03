@@ -74,15 +74,15 @@ def sync_detailed(
 ) -> Response[Error | SiteCleaner]:
     """Read a site's Site Cleaner state.
 
-     The Site Cleaner (`site_cleaner`, s1014 B01, docs/1081 §7) for this site: whether the add-on is on
-    sale to the organisation and active on the account (one subscription cleans every website), its
-    prices in the caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the
-    scheduled clean, the latest scan (the free preview, with every item that could go), the job in
-    flight and the recent jobs. `supported` is false for a site not hosted on our own servers or not
-    online. Buy it through `purchaseExtra`. Requires `sites.view`.
+     The Site Cleaner (`site_cleaner`, s1014 B01) for this site: whether the add-on is on sale to the
+    organisation and active on the account (one subscription cleans every website), its prices in the
+    caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the scheduled clean, the
+    latest scan (the free preview, with every item that could go), the job in flight and the recent
+    jobs. `supported` is false for a site not hosted on our own servers or not online. Buy it through
+    `purchaseExtra`. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -111,15 +111,15 @@ def sync(
 ) -> Error | SiteCleaner | None:
     """Read a site's Site Cleaner state.
 
-     The Site Cleaner (`site_cleaner`, s1014 B01, docs/1081 §7) for this site: whether the add-on is on
-    sale to the organisation and active on the account (one subscription cleans every website), its
-    prices in the caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the
-    scheduled clean, the latest scan (the free preview, with every item that could go), the job in
-    flight and the recent jobs. `supported` is false for a site not hosted on our own servers or not
-    online. Buy it through `purchaseExtra`. Requires `sites.view`.
+     The Site Cleaner (`site_cleaner`, s1014 B01) for this site: whether the add-on is on sale to the
+    organisation and active on the account (one subscription cleans every website), its prices in the
+    caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the scheduled clean, the
+    latest scan (the free preview, with every item that could go), the job in flight and the recent
+    jobs. `supported` is false for a site not hosted on our own servers or not online. Buy it through
+    `purchaseExtra`. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -143,15 +143,15 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteCleaner]:
     """Read a site's Site Cleaner state.
 
-     The Site Cleaner (`site_cleaner`, s1014 B01, docs/1081 §7) for this site: whether the add-on is on
-    sale to the organisation and active on the account (one subscription cleans every website), its
-    prices in the caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the
-    scheduled clean, the latest scan (the free preview, with every item that could go), the job in
-    flight and the recent jobs. `supported` is false for a site not hosted on our own servers or not
-    online. Buy it through `purchaseExtra`. Requires `sites.view`.
+     The Site Cleaner (`site_cleaner`, s1014 B01) for this site: whether the add-on is on sale to the
+    organisation and active on the account (one subscription cleans every website), its prices in the
+    caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the scheduled clean, the
+    latest scan (the free preview, with every item that could go), the job in flight and the recent
+    jobs. `supported` is false for a site not hosted on our own servers or not online. Buy it through
+    `purchaseExtra`. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -178,15 +178,15 @@ async def asyncio(
 ) -> Error | SiteCleaner | None:
     """Read a site's Site Cleaner state.
 
-     The Site Cleaner (`site_cleaner`, s1014 B01, docs/1081 §7) for this site: whether the add-on is on
-    sale to the organisation and active on the account (one subscription cleans every website), its
-    prices in the caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the
-    scheduled clean, the latest scan (the free preview, with every item that could go), the job in
-    flight and the recent jobs. `supported` is false for a site not hosted on our own servers or not
-    online. Buy it through `purchaseExtra`. Requires `sites.view`.
+     The Site Cleaner (`site_cleaner`, s1014 B01) for this site: whether the add-on is on sale to the
+    organisation and active on the account (one subscription cleans every website), its prices in the
+    caller's currency (`site_cleaner` monthly, `site_cleaner_yearly` yearly), the scheduled clean, the
+    latest scan (the free preview, with every item that could go), the job in flight and the recent
+    jobs. `supported` is false for a site not hosted on our own servers or not online. Buy it through
+    `purchaseExtra`. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

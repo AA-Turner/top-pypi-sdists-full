@@ -27,14 +27,14 @@ class SitePlanOption:
             plan_version_id (str): The priced version of the plan, and what `changeSitePlan` names. A plan code is not
                 enough: prices are versioned, and the customer agreed to a version.
             package_type (str): The vendor package type this plan resolves to, or `""` when it names none — which is **every
-                plan on our own fleet** (#2271), where there is no vendor template and the plan is its entitlement set. A client
-                must not read `""` as an error or as "unknown": it is the ordinary value on the platform that carries 79 of the
-                122 live plan versions.
+                plan on our own fleet**, where there is no vendor template and the plan is its entitlement set. A client must
+                not read `""` as an error or as "unknown": it is the ordinary value on the platform that carries 79 of the 122
+                live plan versions.
             package_type_label (str): The package type's own label, or `""` when the type is unknown to us.
             price_minor (int): The plan's period price in minor units. On the current plan (`direction` `same`) it is what
                 this subscription pays (its locked, discounted or comped price), never the catalogue list price, so it always
                 equals `current.price_minor`.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             interval (str): The billing interval the price is for. Example: month.
             direction (SitePlanOptionDirection): Where this plan sits relative to the site's current one. `same` is the plan
                 the site is already on: it is listed and marked, and never eligible, because a "change" to the same package type
@@ -46,12 +46,12 @@ class SitePlanOption:
                 the renewal first to move to this one). Empty when the option is eligible, and empty for the plan the site is
                 already on.
 
-                ⛔ `usage_exceeds` and `account_over_limit` are **two different refusals and are deliberately not merged**
-                (#2089). `usage_exceeds` is about **this site** and is read live from the vendor — too many databases, FTP
-                accounts or subdomains for the target package type. `account_over_limit` is about **the whole account** and is
-                read from stored rows — too many sites, mailboxes, mailbox storage or disk for the plan being applied, anywhere
-                in the org's subtree. The customer's next action differs: the first is fixed on this site's screen, the second
-                may mean deleting a different site entirely. Collapsing them would send somebody to look in the wrong place.
+                ⛔ `usage_exceeds` and `account_over_limit` are **two different refusals and are deliberately not merged**.
+                `usage_exceeds` is about **this site** and is read live from the vendor — too many databases, FTP accounts or
+                subdomains for the target package type. `account_over_limit` is about **the whole account** and is read from
+                stored rows — too many sites, mailboxes, mailbox storage or disk for the plan being applied, anywhere in the
+                org's subtree. The customer's next action differs: the first is fixed on this site's screen, the second may mean
+                deleting a different site entirely. Collapsing them would send somebody to look in the wrong place.
             blocked_detail (SitePlanOptionBlockedDetail): The numbers behind `usage_exceeds` **and** `account_over_limit`,
                 keyed by the limit's identifier, each with `in_use` and `allowed`. Empty for every other reason. It exists so
                 the screen can say *which* limit and by how much, rather than "you are using too much".

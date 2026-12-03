@@ -105,7 +105,7 @@ def sync_detailed(
     customer. Nothing is silently dropped. Requires `links.edit`.
 
     Args:
-        post_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        post_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GeneratePostImages): The image policy for one generation run — the same shape a
             recipe carries.
@@ -150,7 +150,7 @@ def sync(
     customer. Nothing is silently dropped. Requires `links.edit`.
 
     Args:
-        post_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        post_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GeneratePostImages): The image policy for one generation run — the same shape a
             recipe carries.
@@ -190,7 +190,7 @@ async def asyncio_detailed(
     customer. Nothing is silently dropped. Requires `links.edit`.
 
     Args:
-        post_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        post_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GeneratePostImages): The image policy for one generation run — the same shape a
             recipe carries.
@@ -233,7 +233,7 @@ async def asyncio(
     customer. Nothing is silently dropped. Requires `links.edit`.
 
     Args:
-        post_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        post_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GeneratePostImages): The image policy for one generation run — the same shape a
             recipe carries.

@@ -13,7 +13,6 @@ target_include_directories(
   ratesync_core PUBLIC ${CMAKE_SOURCE_DIR}/native/inc
                        ${CMAKE_SOURCE_DIR}/native/inc/doppler/ratesync)
 target_link_libraries(ratesync_core PUBLIC
-    ber_core
     RateConverter_core
     resamp_core
     hbdecim_core
@@ -28,6 +27,7 @@ target_link_libraries(ratesync_core PUBLIC
     nco_core
     farrow_core
     detection_core
+    timing_est_core
     pn_core)
 
 # The C unit test; `ctest` runs it.
@@ -50,6 +50,7 @@ target_link_libraries(test_ratesync_core
     nco_core
     farrow_core
     detection_core
+    timing_est_core
     pn_core
     ${JM_MATH_LIBRARY})
 target_include_directories(test_ratesync_core
@@ -77,6 +78,7 @@ target_link_libraries(bench_ratesync_core
     nco_core
     farrow_core
     detection_core
+    timing_est_core
     pn_core
     ${JM_MATH_LIBRARY})
 target_include_directories(

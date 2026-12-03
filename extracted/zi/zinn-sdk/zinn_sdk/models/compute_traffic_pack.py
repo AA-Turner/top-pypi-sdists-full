@@ -7,6 +7,7 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 
+from ..models.compute_traffic_pack_source import ComputeTrafficPackSource
 from ..models.compute_traffic_pack_status import ComputeTrafficPackStatus
 
 T = TypeVar("T", bound="ComputeTrafficPack")
@@ -16,8 +17,7 @@ T = TypeVar("T", bound="ComputeTrafficPack")
 class ComputeTrafficPack:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         period (str):
         tb (int):
         unit_price_minor (int):
@@ -27,6 +27,8 @@ class ComputeTrafficPack:
         order_id (None | UUID):
         created_at (datetime.datetime):
         activated_at (datetime.datetime | None):
+        source (ComputeTrafficPackSource): Who caused the pack: `customer` bought it, `staff` granted it free,
+            `auto_topup` bought it from Zinn® credit under the customer's opt-in.
     """
 
     id: UUID
@@ -39,6 +41,7 @@ class ComputeTrafficPack:
     order_id: None | UUID
     created_at: datetime.datetime
     activated_at: datetime.datetime | None
+    source: ComputeTrafficPackSource
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
@@ -69,6 +72,8 @@ class ComputeTrafficPack:
         else:
             activated_at = self.activated_at
 
+        source = self.source.value
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -83,6 +88,7 @@ class ComputeTrafficPack:
                 "order_id": order_id,
                 "created_at": created_at,
                 "activated_at": activated_at,
+                "source": source,
             }
         )
 
@@ -137,6 +143,8 @@ class ComputeTrafficPack:
 
         activated_at = _parse_activated_at(d.pop("activated_at"))
 
+        source = ComputeTrafficPackSource(d.pop("source"))
+
         compute_traffic_pack = cls(
             id=id,
             period=period,
@@ -148,6 +156,7 @@ class ComputeTrafficPack:
             order_id=order_id,
             created_at=created_at,
             activated_at=activated_at,
+            source=source,
         )
 
         return compute_traffic_pack

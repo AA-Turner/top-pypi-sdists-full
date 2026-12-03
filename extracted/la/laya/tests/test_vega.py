@@ -382,6 +382,54 @@ def test_vega_agent_is_exported_and_is_an_agent_subclass():
     assert "VegaAgent" in laya.__all__
 
 
+def _vegaml_that_must_not_load(monkeypatch):
+    # A refusal has to come before vegaml is even imported (it must not need vegaml installed, let alone a
+    # reader loaded), so the import fails here; getting past the refusal surfaces as the install hint.
+    monkeypatch.setitem(sys.modules, "vegaml", None)
+
+
+@pytest.mark.parametrize("option", [{"expected_sha256": {"model.safetensors": "0" * 64}}, {"fast": True}])
+def test_vega_refuses_a_classic_only_option_instead_of_dropping_it(monkeypatch, option):
+    # expected_sha256 dropped in silence would leave the caller believing a download was verified.
+    _vegaml_that_must_not_load(monkeypatch)
+    (name,) = option
+    with pytest.raises(ValueError, match=name):
+        laya.Agent(vegaml=True, **option)
+    with pytest.raises(ValueError, match=name):
+        laya.load(vegaml=True, **option)
+
+
+@pytest.mark.parametrize("name", laya.agent._CLASSIC_ONLY)
+def test_vega_refuses_each_classic_only_option_on_both_paths(monkeypatch, name):
+    # Driven by _CLASSIC_ONLY, so a name added there is held to the refusal without touching this test.
+    _vegaml_that_must_not_load(monkeypatch)
+    for build in (laya.Agent, laya.load):
+        with pytest.raises(ValueError, match=r"\(got %s\)" % name):
+            build(vegaml=True, **{name: object()})
+
+
+def test_vega_names_every_classic_only_option_it_refuses(monkeypatch):
+    _vegaml_that_must_not_load(monkeypatch)
+    for build in (laya.Agent, laya.load):
+        with pytest.raises(ValueError) as err:
+            build(vegaml=True, fast=True, expected_sha256={"model.safetensors": "0" * 64})
+        assert "fast" in str(err.value) and "expected_sha256" in str(err.value)
+
+
+def test_vega_takes_a_classic_option_left_at_its_default(monkeypatch):
+    _vegaml_that_must_not_load(monkeypatch)
+    defaults = {"fast": False, "expected_sha256": None, "compile_warmup": True, "compile_mode": "default"}
+    for build in (laya.Agent, laya.load):
+        with pytest.raises(ImportError, match=r"pip install -U laya"):
+            build(vegaml=True, **defaults)
+
+
+def test_without_the_argument_a_classic_only_option_still_picks_the_classic_encoder():
+    from laya.agent import wants_vega
+
+    assert not wants_vega((), {"expected_sha256": {"model.safetensors": "0" * 64}})
+
+
 # ----------------------------------------------------------------- the hook lifecycle
 def _hook_agent(monkeypatch, answer, calls):
     a = object.__new__(lv.VegaAgent)
@@ -1111,3 +1159,58 @@ def test_without_vegaml_the_default_falls_back_to_the_classic_encoder(monkeypatc
     monkeypatch.setattr(la, "_warned_no_vegaml", [])
     with pytest.warns(UserWarning, match="vegaml is not installed"):
         assert la.wants_vega((), {}) is False
+
+
+def test_load_forwards_every_hook_policy_to_vega(monkeypatch):
+    # `load()`'s vega branch forwarded `hooks` and the two callbacks but not the three policies,
+    # where the classic and ONNX branches below it forward all three. Measured on main, for
+    # `load(vegaml=True, hooks_raise=False, hooks_concurrent=False, hooks_timeout=2.5)`:
+    # `hooks_raise=True`, `hooks_timeout=None`, `_hooks_lock=None` -- a telemetry hook asked not
+    # to fail the request failed it, and a hook asked to run serialised ran concurrently.
+    # `hooks_concurrent` also had to start reaching the lock: `VegaAgent.__init__` swallowed it
+    # into `**ignored` and `predict` read the class default `None` inherited from `Agent`.
+    seen = {}
+    monkeypatch.setattr(lv.VegaAgent, "__init__",
+                        lambda self, *a, **k: seen.update(k))
+    laya.load(vegaml=True, hooks_raise=False, hooks_concurrent=False, hooks_timeout=2.5)
+    assert seen["hooks_raise"] is False
+    assert seen["hooks_concurrent"] is False
+    assert seen["hooks_timeout"] == 2.5
+
+
+def test_vega_agent_installs_the_hook_policies_it_is_given(monkeypatch):
+    import threading
+
+    stub = type("_Vegaml", (), {})()
+    stub.load = lambda *a, **k: type("_V", (), {"engine": type("_E", (), {"device": "cpu", "cfg": {}})(),
+                                                "heads": {}})()
+    monkeypatch.setitem(sys.modules, "vegaml", stub)
+    serial = lv.VegaAgent(vegaml=True, hooks_raise=False, hooks_concurrent=False, hooks_timeout=2.5)
+    assert serial.hooks_raise is False and serial.hooks_timeout == 2.5
+    assert serial.hooks_concurrent is False
+    assert isinstance(serial._hooks_lock, type(threading.RLock()))
+    concurrent = lv.VegaAgent(vegaml=True)
+    assert concurrent.hooks_raise is True and concurrent.hooks_timeout is None
+    assert concurrent.hooks_concurrent is True and concurrent._hooks_lock is None
+
+
+@pytest.mark.parametrize("option, value", [("compile_warmup", False), ("compile_cache", True),
+                                           ("compile_mode", "reduce-overhead")])
+def test_a_compile_option_keeps_load_on_the_classic_encoder(monkeypatch, option, value):
+    # `load()` decides the engine from its own arguments, and the three compile options are the
+    # `_CLASSIC_ONLY` ones whose default is not falsy. They were filtered by truthiness alone, so
+    # `load(compile_cache=True)` and `load(compile_warmup=False)` returned a VegaAgent -- which
+    # takes none of them -- while the same arguments to `laya.Agent(...)` selected the classic
+    # encoder. Measured before the fix: both came back as VegaAgent.
+    import laya.agent as la
+
+    _vegaml_present(monkeypatch)
+    monkeypatch.setattr(lv.VegaAgent, "__init__", lambda self, *a, **k: None)
+    built = []
+    monkeypatch.setattr(la, "Agent", lambda *a, **k: built.append(k) or "classic")
+    assert la.wants_vega((), {option: value}) is False, "Agent(...) already goes classic"
+    assert laya.load(**{option: value}) == "classic"
+    assert built[0][option] == value
+    # The untouched defaults still reach vega, `compile_mode`'s truthy "default" included.
+    assert isinstance(laya.load(), lv.VegaAgent)
+    assert isinstance(laya.load(compile_mode="default"), lv.VegaAgent)

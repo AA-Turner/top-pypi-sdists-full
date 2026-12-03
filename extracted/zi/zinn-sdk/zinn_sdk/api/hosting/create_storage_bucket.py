@@ -91,8 +91,8 @@ def sync_detailed(
 
     With `ownership: zinn` the organisation must hold a plan that includes object storage
     (`object_storage_gb` granted — `0` counts). Without one this answers `422` with `code:
-    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing (D26223).
-    `ownership: customer` is never refused for this.
+    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing. `ownership:
+    customer` is never refused for this.
 
     Args:
         body (StorageBucketWrite):
@@ -134,8 +134,8 @@ def sync(
 
     With `ownership: zinn` the organisation must hold a plan that includes object storage
     (`object_storage_gb` granted — `0` counts). Without one this answers `422` with `code:
-    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing (D26223).
-    `ownership: customer` is never refused for this.
+    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing. `ownership:
+    customer` is never refused for this.
 
     Args:
         body (StorageBucketWrite):
@@ -172,8 +172,8 @@ async def asyncio_detailed(
 
     With `ownership: zinn` the organisation must hold a plan that includes object storage
     (`object_storage_gb` granted — `0` counts). Without one this answers `422` with `code:
-    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing (D26223).
-    `ownership: customer` is never refused for this.
+    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing. `ownership:
+    customer` is never refused for this.
 
     Args:
         body (StorageBucketWrite):
@@ -213,8 +213,8 @@ async def asyncio(
 
     With `ownership: zinn` the organisation must hold a plan that includes object storage
     (`object_storage_gb` granted — `0` counts). Without one this answers `422` with `code:
-    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing (D26223).
-    `ownership: customer` is never refused for this.
+    FEATURE_NOT_INCLUDED` and `details[].message: object_storage_gb`, and creates nothing. `ownership:
+    customer` is never refused for this.
 
     Args:
         body (StorageBucketWrite):

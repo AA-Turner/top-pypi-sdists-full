@@ -81,14 +81,14 @@ def sync_detailed(
 ) -> Response[Error | TrialWinbackOfferEnvelope]:
     """The one-time 7-day extension this account may take on its ended free trial, or null.
 
-     s1014 L55 (docs/20 §5.6). ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER
-    PERSON, EVER, across every product line. `offer` is `null` unless all hold: the `trial_winback`
-    lifecycle sequence is switched on in admin; the account's latest trial ended (expired) within the
-    last 30 days; nobody on the account has taken the extension before (the person is a keyed hash of
-    their e-mail, so a second account does not get a second one); the account is in good standing for
-    marketing; no plan or running trial on that line; and neither the abuse guard (an active ban, or any
-    fingerprint matching one) nor the trial guard (a block or a flag for that line) objects — when
-    either cannot answer, there is no offer.
+     ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER PERSON, EVER, across every
+    product line. `offer` is `null` unless all hold: the `trial_winback` lifecycle sequence is switched
+    on in admin; the account's latest trial ended (expired) within the last 30 days; nobody on the
+    account has taken the extension before (the person is a keyed hash of their e-mail, so a second
+    account does not get a second one); the account is in good standing for marketing; no plan or
+    running trial on that line; and neither the abuse guard (an active ban, or any fingerprint matching
+    one) nor the trial guard (a block or a flag for that line) objects — when either cannot answer,
+    there is no offer.
 
     Args:
         org_id (UUID | Unset):
@@ -119,14 +119,14 @@ def sync(
 ) -> Error | TrialWinbackOfferEnvelope | None:
     """The one-time 7-day extension this account may take on its ended free trial, or null.
 
-     s1014 L55 (docs/20 §5.6). ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER
-    PERSON, EVER, across every product line. `offer` is `null` unless all hold: the `trial_winback`
-    lifecycle sequence is switched on in admin; the account's latest trial ended (expired) within the
-    last 30 days; nobody on the account has taken the extension before (the person is a keyed hash of
-    their e-mail, so a second account does not get a second one); the account is in good standing for
-    marketing; no plan or running trial on that line; and neither the abuse guard (an active ban, or any
-    fingerprint matching one) nor the trial guard (a block or a flag for that line) objects — when
-    either cannot answer, there is no offer.
+     ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER PERSON, EVER, across every
+    product line. `offer` is `null` unless all hold: the `trial_winback` lifecycle sequence is switched
+    on in admin; the account's latest trial ended (expired) within the last 30 days; nobody on the
+    account has taken the extension before (the person is a keyed hash of their e-mail, so a second
+    account does not get a second one); the account is in good standing for marketing; no plan or
+    running trial on that line; and neither the abuse guard (an active ban, or any fingerprint matching
+    one) nor the trial guard (a block or a flag for that line) objects — when either cannot answer,
+    there is no offer.
 
     Args:
         org_id (UUID | Unset):
@@ -152,14 +152,14 @@ async def asyncio_detailed(
 ) -> Response[Error | TrialWinbackOfferEnvelope]:
     """The one-time 7-day extension this account may take on its ended free trial, or null.
 
-     s1014 L55 (docs/20 §5.6). ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER
-    PERSON, EVER, across every product line. `offer` is `null` unless all hold: the `trial_winback`
-    lifecycle sequence is switched on in admin; the account's latest trial ended (expired) within the
-    last 30 days; nobody on the account has taken the extension before (the person is a keyed hash of
-    their e-mail, so a second account does not get a second one); the account is in good standing for
-    marketing; no plan or running trial on that line; and neither the abuse guard (an active ban, or any
-    fingerprint matching one) nor the trial guard (a block or a flag for that line) objects — when
-    either cannot answer, there is no offer.
+     ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER PERSON, EVER, across every
+    product line. `offer` is `null` unless all hold: the `trial_winback` lifecycle sequence is switched
+    on in admin; the account's latest trial ended (expired) within the last 30 days; nobody on the
+    account has taken the extension before (the person is a keyed hash of their e-mail, so a second
+    account does not get a second one); the account is in good standing for marketing; no plan or
+    running trial on that line; and neither the abuse guard (an active ban, or any fingerprint matching
+    one) nor the trial guard (a block or a flag for that line) objects — when either cannot answer,
+    there is no offer.
 
     Args:
         org_id (UUID | Unset):
@@ -188,14 +188,14 @@ async def asyncio(
 ) -> Error | TrialWinbackOfferEnvelope | None:
     """The one-time 7-day extension this account may take on its ended free trial, or null.
 
-     s1014 L55 (docs/20 §5.6). ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER
-    PERSON, EVER, across every product line. `offer` is `null` unless all hold: the `trial_winback`
-    lifecycle sequence is switched on in admin; the account's latest trial ended (expired) within the
-    last 30 days; nobody on the account has taken the extension before (the person is a keyed hash of
-    their e-mail, so a second account does not get a second one); the account is in good standing for
-    marketing; no plan or running trial on that line; and neither the abuse guard (an active ban, or any
-    fingerprint matching one) nor the trial guard (a block or a flag for that line) objects — when
-    either cannot answer, there is no offer.
+     ⚖️ Owner 2026-10-16: an ended free trial may take 7 more days, ONCE PER PERSON, EVER, across every
+    product line. `offer` is `null` unless all hold: the `trial_winback` lifecycle sequence is switched
+    on in admin; the account's latest trial ended (expired) within the last 30 days; nobody on the
+    account has taken the extension before (the person is a keyed hash of their e-mail, so a second
+    account does not get a second one); the account is in good standing for marketing; no plan or
+    running trial on that line; and neither the abuse guard (an active ban, or any fingerprint matching
+    one) nor the trial guard (a block or a flag for that line) objects — when either cannot answer,
+    there is no offer.
 
     Args:
         org_id (UUID | Unset):

@@ -17,8 +17,8 @@ T = TypeVar("T", bound="MailDeliverability")
 
 @_attrs_define
 class MailDeliverability:
-    """SPF/DKIM/DMARC as they stand for a domain that already has email (#2138). The three booleans are derived from the
-    same report as `would_delete`, so they cannot disagree with the record list beside them.
+    """SPF/DKIM/DMARC as they stand for a domain that already has email. The three booleans are derived from the same
+    report as `would_delete`, so they cannot disagree with the record list beside them.
 
         Attributes:
             domain (str):
@@ -33,8 +33,8 @@ class MailDeliverability:
             foreign_mx (list[str]): Apex MX targets that are not ours - the reason a fix is refused.
             foreign_spf_includes (list[str]):
             would_delete (list[str]): Records an apply would remove or replace, as `NAME TYPE VALUE`. Listed verbatim rather
-                than counted: a customer must not be able to destroy mail records without seeing which ones (#663). A published
-                record identical to one the apply would write is not listed - rewriting it with its own value changes nothing.
+                than counted: a customer must not be able to destroy mail records without seeing which ones. A published record
+                identical to one the apply would write is not listed - rewriting it with its own value changes nothing.
             zone_unreadable (bool):
             reason (str): Customer-grade English. Never a driver message.
             warnings (list[str]):

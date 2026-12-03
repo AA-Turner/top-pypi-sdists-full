@@ -104,18 +104,18 @@ def sync_detailed(
 ) -> Response[Error | SiteSmartUpdateList]:
     """Update plugins and themes on a staging copy first, then live only if nothing broke.
 
-     Queues a smart update (owner #1, docs/1135 §8): a fresh staging copy, a lab screenshot, the updates
-    applied to the copy, a second screenshot, a health check (WordPress loads with its plugins; the copy
-    answers without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less
-    than `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The
-    copy is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
+     Queues a smart update (owner #1): a fresh staging copy, a lab screenshot, the updates applied to the
+    copy, a second screenshot, a health check (WordPress loads with its plugins; the copy answers
+    without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less than
+    `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The copy
+    is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
 
     Refused `422` when the plan has no staging, the account is not in good standing, the site already
     has a staging copy (it would be overwritten) or there is nothing to update; `409` while a run is in
     flight; `503` when the queue is unreachable. Requires `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSmartUpdateRequest | Unset):
 
@@ -147,18 +147,18 @@ def sync(
 ) -> Error | SiteSmartUpdateList | None:
     """Update plugins and themes on a staging copy first, then live only if nothing broke.
 
-     Queues a smart update (owner #1, docs/1135 §8): a fresh staging copy, a lab screenshot, the updates
-    applied to the copy, a second screenshot, a health check (WordPress loads with its plugins; the copy
-    answers without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less
-    than `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The
-    copy is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
+     Queues a smart update (owner #1): a fresh staging copy, a lab screenshot, the updates applied to the
+    copy, a second screenshot, a health check (WordPress loads with its plugins; the copy answers
+    without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less than
+    `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The copy
+    is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
 
     Refused `422` when the plan has no staging, the account is not in good standing, the site already
     has a staging copy (it would be overwritten) or there is nothing to update; `409` while a run is in
     flight; `503` when the queue is unreachable. Requires `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSmartUpdateRequest | Unset):
 
@@ -185,18 +185,18 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSmartUpdateList]:
     """Update plugins and themes on a staging copy first, then live only if nothing broke.
 
-     Queues a smart update (owner #1, docs/1135 §8): a fresh staging copy, a lab screenshot, the updates
-    applied to the copy, a second screenshot, a health check (WordPress loads with its plugins; the copy
-    answers without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less
-    than `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The
-    copy is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
+     Queues a smart update (owner #1): a fresh staging copy, a lab screenshot, the updates applied to the
+    copy, a second screenshot, a health check (WordPress loads with its plugins; the copy answers
+    without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less than
+    `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The copy
+    is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
 
     Refused `422` when the plan has no staging, the account is not in good standing, the site already
     has a staging copy (it would be overwritten) or there is nothing to update; `409` while a run is in
     flight; `503` when the queue is unreachable. Requires `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSmartUpdateRequest | Unset):
 
@@ -226,18 +226,18 @@ async def asyncio(
 ) -> Error | SiteSmartUpdateList | None:
     """Update plugins and themes on a staging copy first, then live only if nothing broke.
 
-     Queues a smart update (owner #1, docs/1135 §8): a fresh staging copy, a lab screenshot, the updates
-    applied to the copy, a second screenshot, a health check (WordPress loads with its plugins; the copy
-    answers without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less
-    than `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The
-    copy is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
+     Queues a smart update (owner #1): a fresh staging copy, a lab screenshot, the updates applied to the
+    copy, a second screenshot, a health check (WordPress loads with its plugins; the copy answers
+    without a 5xx) and a pixel comparison. Live is updated only when the copy is clean and less than
+    `hold_at_permille` of the page changed; otherwise the run is `held` and live is untouched. The copy
+    is removed on every path. Omit `plugins`/`themes` to take everything with an update available.
 
     Refused `422` when the plan has no staging, the account is not in good standing, the site already
     has a staging copy (it would be overwritten) or there is nothing to update; `409` while a run is in
     flight; `503` when the queue is unreachable. Requires `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSmartUpdateRequest | Unset):
 

@@ -88,21 +88,17 @@ and section 4.6: "Private use subtags have no meaning outside the private
 agreement between the parties that intend to use or exchange language tags
 that employ them." So ``x-clade-abkh1242`` is not ``und`` and not ``x-foo``,
 and ``und-x-foo`` is not ``und``. Surrounding whitespace is ignored.
-
-Standardization, default regions and likely scripts come from
-:mod:`linguatag._bcp47`, and the distance from :mod:`linguatag._distance`.
-Both read the CLDR 49 and IANA data of this package, so the output does not
-depend on what else is installed.
 """
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
-from linguatag._bcp47 import LanguageTagError, is_region, is_script, maximize, parse
+from linguatag._bcp47 import LanguageTagError, _raw_registry, is_region, is_script, maximize, parse
 from linguatag._distance import is_paradigm, tag_distance
 from linguatag._lects import lect_score, region_free_lect, without_private_use
-from linguatag._regions import _with_likely_script, with_default_region
+from linguatag._macrolanguage import MACRO_MEMBER, _cldr_defaults, cited_default, macro_distance
+from linguatag._regions import _with_likely_script, likely_script, with_default_region
 from linguatag._standardize import (_preferred_values, _without_deprecated_language,
                                    _without_extlang, standardize_lang)
 
@@ -159,6 +155,8 @@ _ARABIC_FALLBACK_DISTANCE = 5
 _NOT_MANDARIN = frozenset(
     "cdo cjy cnp cpx csp czh czo gan hak hnm hsn luh mnp nan sjc wuu yue".split())
 _DIFFERENT_LANGUAGE_DISTANCE = 100
+# A member against its macrolanguage, and two members of one macrolanguage.
+_MACRO_MEMBER_DISTANCE = MACRO_MEMBER
 
 
 def _is_simplified(tag: str) -> bool:
@@ -272,6 +270,16 @@ def _language_distance(desired: str, supported: str) -> int:
     if a.lower() == b.lower():
         return 0
     distance = tag_distance(a, b)
+    if distance > DEFAULT_MAX_LANGUAGE_DISTANCE:
+        language_a, language_b = _language_subtag(a), _language_subtag(b)
+        macro = macro_distance(language_a, language_b)
+        if macro is not None:
+            # Script and region count as between two tags of one language. A
+            # member with no likely subtags (wry) states no script or region, so
+            # the smaller of the two directions charges only what both state.
+            subtags = min(tag_distance(language_b + a[len(language_a):], b),
+                          tag_distance(a, language_a + b[len(language_b):]))
+            distance = min(distance, macro + subtags)
     if _sinitic_against_mandarin(a, b):
         distance = max(distance, _DIFFERENT_LANGUAGE_DISTANCE)
     language = a.split("-")[0].lower()
@@ -357,9 +365,101 @@ def _is_other_code_of_language(target: str, candidate: str) -> bool:
             == _language_subtag(standardize_lang(target)))
 
 
+def _script_and_region(standard: str) -> Tuple[Optional[str], Optional[str]]:
+    """The script and region that a standardized tag states, read without
+    raising: subtags after a singleton are ignored."""
+    parts = standard.split("-")
+    end = next((i for i, part in enumerate(parts) if len(part) == 1), len(parts))
+    script = parts[1] if 1 < end and len(parts[1]) == 4 and parts[1].isalpha() else None
+    region = next((part for part in parts[1:min(end, 3)]
+                   if (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit())),
+                  None)
+    return script, region
+
+
+def _stated_or_likely_script(tag: str) -> Optional[str]:
+    """The script a tag states, else the likely script of its language and
+    region; subtags that are not a script or region do not matter."""
+    standard = standardize_lang(tag)
+    script, region = _script_and_region(standard)
+    if script is None:
+        script = likely_script("-".join(part for part in (standard.split("-")[0], region) if part))
+    return script.casefold() if script else None
+
+
+def _own_language(tag: str) -> str:
+    """The language subtag of ``tag`` for ``within_language``: the standardized
+    one, except that a member of a macrolanguage that CLDR folds into another
+    member of the same macrolanguage (``cnr`` into ``sr``) stays itself. A
+    deprecated code (``in``, ``ajp``) always folds."""
+    written = _language_subtag(tag)
+    folded = _language_subtag(standardize_lang(tag))
+    if written == folded:
+        return folded
+    record = _raw_registry("language").get(written, {})
+    macrolanguage = record.get("macrolanguage")
+    if (macrolanguage and "deprecated" not in record
+            and _raw_registry("language").get(folded, {}).get("macrolanguage") == macrolanguage):
+        return written
+    return folded
+
+
+def _closest_within_language(target: str, available: Sequence[str],
+                             max_distance: int, lects: Optional[str]) -> Optional[str]:
+    candidates = list(available)
+    target = target.strip()
+    standard = standardize_lang(target)
+    language = _own_language(target)
+    same = [c for c in candidates if _own_language(c.strip()) == language]
+    if not same:
+        return closest_lang(target, candidates, max_distance, lects)
+    wanted_script = _stated_or_likely_script(target)
+    in_script = [c for c in same if _stated_or_likely_script(c.strip()) == wanted_script]
+    if wanted_script and in_script:
+        same = in_script
+    elif (_script_and_region(target.replace("_", "-"))[0] or "z").casefold()[0] != "z":
+        return None
+    script, _ = _script_and_region(standard)
+    named = [_script_and_region(standardize_lang(c.strip())) for c in same]
+    parts = standard.split("-")
+    end = next((i for i, part in enumerate(parts) if len(part) == 1), len(parts))
+    if script is None and wanted_script and any(
+            (n[0] or "").casefold() == wanted_script for n in named):
+        script = wanted_script.title()
+        parts.insert(1, script)
+        end += 1
+    drop = set()
+    if script and not any((n[0] or "").casefold() == script.casefold() for n in named):
+        drop.add(script.casefold())
+
+    def without(names):
+        return "-".join(part for i, part in enumerate(parts)
+                        if i == 0 or i >= end or part.casefold() not in names)
+
+    reduced = without(drop)
+    for spelled in (without(set()), reduced):
+        for candidate in same:
+            if (standardize_lang(candidate.strip()).casefold() == spelled.casefold()
+                    and _within_limit(reduced, candidate.strip(), max_distance, lects)):
+                return candidate
+    best = closest_lang(target, same, max_distance, lects)
+    if best is not None and _within_limit(reduced, best.strip(), max_distance, lects):
+        return best
+    return None
+
+
+def _within_limit(target: str, tag: str, max_distance: int, lects: Optional[str]) -> bool:
+    if lang_distance(target, tag) > max_distance:
+        return False
+    if lects is not None:
+        lang_distance(target, tag, lects)
+    return True
+
+
 def closest_lang(target: str, available: Sequence[str],
                  max_distance: int = DEFAULT_MAX_LANGUAGE_DISTANCE,
-                 lects: Optional[str] = None) -> Optional[str]:
+                 lects: Optional[str] = None, *,
+                 within_language: bool = False) -> Optional[str]:
     """The entry of ``available`` closest to ``target``, verbatim, or ``None``.
 
     The smallest :func:`lang_distance` at or below ``max_distance`` wins.
@@ -367,18 +467,39 @@ def closest_lang(target: str, available: Sequence[str],
     that does not use another code of the same language, then to one with no
     deprecated subtag, then to a CLDR paradigm locale, then to the first
     candidate. ``available`` is iterated once. ``lects`` is as for
-    :func:`lang_distance`. Examples are in ``docs/matching.md``."""
+    :func:`lang_distance`. With ``within_language=True`` only the candidates
+    of the language of ``target`` compete, and a script or region that none of
+    them names is dropped from ``target``. Examples are in
+    ``docs/matching.md``."""
+    if within_language:
+        return _closest_within_language(target, available, max_distance, lects)
     target = target.strip()
     wanted = standardize_lang(target).casefold()
+    target_language = _language_subtag(target)
+    # Only a macrolanguage of default_members.json has a default member and an
+    # alias member (see docs/matching.md).
+    default = cited_default(target_language)
+    alias = _cldr_defaults().get(target_language) if default else None
     best: Optional[str] = None
     best_rank: Optional[tuple] = None
     for candidate in available:
         tag = candidate.strip()
         distance = lang_distance(target, tag)
+        language = _language_subtag(tag) if default else None
+        # CLDR folds the alias member into the macrolanguage at distance 0; the
+        # cited default member stands apart from it.
+        stands_apart = bool(default) and language == alias and alias != default
+        if stands_apart:
+            distance = max(distance, _MACRO_MEMBER_DISTANCE)
         if distance > max_distance:
             continue
+        by_lects = distance if lects is None else lang_distance(target, tag, lects)
+        if stands_apart:
+            by_lects = max(by_lects, _MACRO_MEMBER_DISTANCE)
         standard = standardize_lang(tag)
-        rank = (distance if lects is None else lang_distance(target, tag, lects),
+        rank = (by_lects,
+                bool(default) and language != target_language,
+                bool(default) and language != default,
                 standard.casefold() != wanted,
                 _is_other_code_of_language(target, tag),
                 _has_noncanonical_subtag(tag),

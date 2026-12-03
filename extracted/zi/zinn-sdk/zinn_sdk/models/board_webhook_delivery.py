@@ -22,9 +22,8 @@ T = TypeVar("T", bound="BoardWebhookDelivery")
 class BoardWebhookDelivery:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         event (str):
         delivery_key (str): Sent as `X-Zinn-Delivery`, so the receiver can dedupe too.
@@ -39,7 +38,7 @@ class BoardWebhookDelivery:
             endpoint.
         next_attempt_at (datetime.datetime | None | Unset):
         delivered_at (datetime.datetime | None | Unset):
-        replay_of_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        replay_of_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
     """
 

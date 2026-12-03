@@ -432,17 +432,13 @@ def find_go_entrypoint(workspace: str, framework: Optional[str] = None) -> Tuple
 
 
 def _go_anchor(source: str, framework: str) -> Optional[int]:
-    """Insertion point: immediately before the server starts listening.
+    """Insertion point: right after the router is constructed.
 
-    Mounting must happen after every route is registered, otherwise L1/L2 observe
-    discovers nothing. Fall back to the router-construction line if the entrypoint
-    starts the server indirectly.
+    Middleware is frozen at route registration (gin and chi both), so mounting
+    before ``r.Run`` was too late: routes were captured, but no request ever
+    produced an L4 trace. The adapters refresh their route table on the first
+    request, so the early anchor keeps both L1 routes and L4 traces.
     """
-    for marker in ("r.Run(", ".ListenAndServe(", "ListenAndServeTLS("):
-        idx = source.find(marker)
-        if idx != -1:
-            return source.rfind("\n", 0, idx) + 1
-
     _, _, anchor_a, anchor_b, _ = _GO_ADAPTERS[framework]
     for anchor in (anchor_a, anchor_b):
         if not anchor:
@@ -452,6 +448,11 @@ def _go_anchor(source: str, framework: str) -> Optional[int]:
             continue
         line_end = source.find("\n", idx)
         return line_end if line_end != -1 else len(source)
+
+    for marker in ("r.Run(", ".ListenAndServe(", "ListenAndServeTLS("):
+        idx = source.find(marker)
+        if idx != -1:
+            return source.rfind("\n", 0, idx) + 1
     return None
 
 
@@ -1982,12 +1983,12 @@ _SIDECARS = {
     "spring": (
         "java/src/dev/tokensafe/oumv/OumvSpring.java",
         "OumvSpring.java",
-        "be638a8886fa6ef4dbe061cf4bb1b18655dce53ca81cc593c2eab4e3098954bf",
+        "9881438e4507a57ac80e762dfccd01b1898b405739dd979afe9aa4f9b12324be",
     ),
     "php": (
         "php/bin/oumv-php",
         "oumv-php",
-        "78cbc1a38c6f4b56387ced827d6ec867d60c66c9d2ecf700204bc19630d7efcd",
+        "4fe78951db92f848c14558e231d21ed1b9333dffa28a6f6ff418a6b63c860fd8",
     ),
 }
 
@@ -2001,7 +2002,7 @@ _MIDDLEWARE = {
     "spring": (
         "java/src/dev/tokensafe/oumv/OumvSandboxFilter.java",
         "OumvSandboxFilter.java",
-        "79e44394cd27aeef06e8578053de14cec6bbffa7f9044a461b1e197d5027eff7",
+        "7df444e486cb70a9592f2f7c32527346e16c37621a41975badc9d4700c8c6cce",
     ),
     "php": (
         "php/laravel/OumvSandbox.php",

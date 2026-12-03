@@ -1,9 +1,10 @@
 Metadata-Version: 2.1
 Name: dbt
-Version: 2.0.13
+Version: 2.0.14
 Summary: Build analytics the way engineers build applications
 Requires-Python: >=3.10
 Requires-Dist: mashumaro[msgpack]>=3.14
+License: LicenseRef-Proprietary
 Classifier: Programming Language :: Rust
 Classifier: Development Status :: 4 - Beta
 Classifier: Operating System :: Microsoft :: Windows
@@ -12,6 +13,7 @@ Classifier: Operating System :: POSIX :: Linux
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Build Tools
 Project-URL: Homepage, https://getdbt.com
+Project-URL: License, https://www.getdbt.com/dbt-product-license-agreement
 Author-email: dbt Labs <info@dbtlabs.com>
 Description-Content-Type: text/markdown
 

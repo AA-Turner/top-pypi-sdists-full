@@ -102,7 +102,7 @@ def sync_detailed(
     filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
     `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
     48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication (docs/1309).
+    authentication.
 
     Args:
         language (str | Unset):
@@ -162,7 +162,7 @@ def sync(
     filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
     `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
     48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication (docs/1309).
+    authentication.
 
     Args:
         language (str | Unset):
@@ -217,7 +217,7 @@ async def asyncio_detailed(
     filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
     `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
     48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication (docs/1309).
+    authentication.
 
     Args:
         language (str | Unset):
@@ -275,7 +275,7 @@ async def asyncio(
     filter or sort reads the real domain, so it cannot be probed. Filters: `language`, `country`,
     `min_dr`, `max_price_minor`, `link_type`; `sort` `dr` (default), `price` or `newest`; `per_page` 24,
     48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes; no
-    authentication (docs/1309).
+    authentication.
 
     Args:
         language (str | Unset):

@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | PublicCart]:
     """Add one cloud machine to an anonymous cart.
 
-     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server` (#1741). Before it
-    existed a machine could not be bought without an account at all, so `/hosting/cloud` — ten
-    published, priced Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
+     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server`. Before it existed
+    a machine could not be bought without an account at all, so `/hosting/cloud` — ten published, priced
+    Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Everything answerable **without an org** is answered now: the size is one we
@@ -134,9 +134,9 @@ def sync(
 ) -> Error | PublicCart | None:
     """Add one cloud machine to an anonymous cart.
 
-     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server` (#1741). Before it
-    existed a machine could not be bought without an account at all, so `/hosting/cloud` — ten
-    published, priced Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
+     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server`. Before it existed
+    a machine could not be bought without an account at all, so `/hosting/cloud` — ten published, priced
+    Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Everything answerable **without an org** is answered now: the size is one we
@@ -185,9 +185,9 @@ async def asyncio_detailed(
 ) -> Response[Error | PublicCart]:
     """Add one cloud machine to an anonymous cart.
 
-     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server` (#1741). Before it
-    existed a machine could not be bought without an account at all, so `/hosting/cloud` — ten
-    published, priced Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
+     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server`. Before it existed
+    a machine could not be bought without an account at all, so `/hosting/cloud` — ten published, priced
+    Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Everything answerable **without an org** is answered now: the size is one we
@@ -239,9 +239,9 @@ async def asyncio(
 ) -> Error | PublicCart | None:
     """Add one cloud machine to an anonymous cart.
 
-     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server` (#1741). Before it
-    existed a machine could not be bought without an account at all, so `/hosting/cloud` — ten
-    published, priced Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
+     The anonymous half of `POST /v1/carts/{cartId}/lines` with `kind=compute_server`. Before it existed
+    a machine could not be bought without an account at all, so `/hosting/cloud` — ten published, priced
+    Zinn® Cloud tiers — sent every visitor to `/auth/register` first.
 
     The price is computed by the server from the catalogue in the cart's own currency; anything sent by
     the client is ignored. Everything answerable **without an org** is answered now: the size is one we

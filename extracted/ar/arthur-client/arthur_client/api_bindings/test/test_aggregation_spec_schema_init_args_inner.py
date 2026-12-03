@@ -39,6 +39,8 @@ class TestAggregationSpecSchemaInitArgsInner(unittest.TestCase):
                 friendly_name = '',
                 description = '',
                 parameter_type = 'column_list',
+                dataset_kind = 'tabular',
+                ml_task_type = 'regression',
                 model_problem_type = 'regression',
                 optional = True,
                 parameter_dtype = 'undefined',

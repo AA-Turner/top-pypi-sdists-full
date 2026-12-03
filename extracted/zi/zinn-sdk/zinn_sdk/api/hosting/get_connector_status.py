@@ -66,9 +66,8 @@ def sync_detailed(
     site would require possessing their token first.
 
     ⛔ A refused account and an outage are different answers with different remedies, so a refusal
-    carries `refused: true` and a `reason` written for the site owner (CLAUDE.md §2.57). The plugin
-    shows the reason and links to billing; it never reports a suspension as an outage or an outage as a
-    suspension.
+    carries `refused: true` and a `reason` written for the site owner. The plugin shows the reason and
+    links to billing; it never reports a suspension as an outage or an outage as a suspension.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -103,9 +102,8 @@ def sync(
     site would require possessing their token first.
 
     ⛔ A refused account and an outage are different answers with different remedies, so a refusal
-    carries `refused: true` and a `reason` written for the site owner (CLAUDE.md §2.57). The plugin
-    shows the reason and links to billing; it never reports a suspension as an outage or an outage as a
-    suspension.
+    carries `refused: true` and a `reason` written for the site owner. The plugin shows the reason and
+    links to billing; it never reports a suspension as an outage or an outage as a suspension.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,9 +134,8 @@ async def asyncio_detailed(
     site would require possessing their token first.
 
     ⛔ A refused account and an outage are different answers with different remedies, so a refusal
-    carries `refused: true` and a `reason` written for the site owner (CLAUDE.md §2.57). The plugin
-    shows the reason and links to billing; it never reports a suspension as an outage or an outage as a
-    suspension.
+    carries `refused: true` and a `reason` written for the site owner. The plugin shows the reason and
+    links to billing; it never reports a suspension as an outage or an outage as a suspension.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -171,9 +168,8 @@ async def asyncio(
     site would require possessing their token first.
 
     ⛔ A refused account and an outage are different answers with different remedies, so a refusal
-    carries `refused: true` and a `reason` written for the site owner (CLAUDE.md §2.57). The plugin
-    shows the reason and links to billing; it never reports a suspension as an outage or an outage as a
-    suspension.
+    carries `refused: true` and a `reason` written for the site owner. The plugin shows the reason and
+    links to billing; it never reports a suspension as an outage or an outage as a suspension.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

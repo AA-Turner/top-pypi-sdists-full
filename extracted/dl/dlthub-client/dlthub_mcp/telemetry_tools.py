@@ -1,4 +1,4 @@
-"""Read-only tools over what the platform observed of a workspace's pipelines."""
+"""Read-only tools over what the runtime recorded of the pipelines of a workspace."""
 
 from __future__ import annotations
 
@@ -8,10 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping, Optional
 
-# Other libraries
-from dlt.common.typing import Annotated
-
 # Current package
+from dlthub_dlt_shim import Annotated
+from dlthub_dlt_shim.mcp_context import TEnvironmentArgument, with_mcp_tool_telemetry
 from dlthub_mcp._access import CONTEXT_READ
 from dlthub_mcp._client import tool, tool_error, workspace
 from dlthub_mcp._paging import PAGE_SIZE, page, skip
@@ -24,14 +23,14 @@ from dlthub_sdk import (
 )
 from dlthub_sdk.domain.telemetry import FILTERABLE_STATUSES
 
-#: Days an activity listing covers when the caller does not say.
+#: Default number of days an activity listing covers.
 ACTIVITY_DAYS = 30
-#: Rows an activity listing returns when the caller does not say.
+#: Default number of rows an activity listing returns.
 ACTIVITY_PAGE_SIZE = 50
-#: Days a listing covers when the caller does not say, and the ceiling.
+#: Default number of days a listing covers, and the maximum.
 WINDOW_DAYS = 7
 MAX_WINDOW_DAYS = 365
-#: Characters of trace returned when the caller does not say, and the ceiling.
+#: Default number of trace characters returned, and the maximum.
 TRACE_CHARS = 20_000
 MAX_TRACE_CHARS = 200_000
 #: The dlt steps a trace can carry, in the order they run.
@@ -39,9 +38,9 @@ TRACE_STEPS = ("extract", "normalize", "load")
 #: What a step carries beyond its own outcome: metrics and load packages, whose
 #: flattened schema update is one object per column of every table.
 _STEP_BULK = "step_info"
-#: Resolved config. dlt blanks the value of a *secret-hinted* field only, and
-#: `PipelineTrace.asdict` never applies the entry's own value-dropping asdict, so
-#: a credential resolved into a plain string arrives with its value intact.
+#: Resolved config. dlt blanks only the values of fields with a secret hint.
+#: `PipelineTrace.asdict` does not drop entry values, so a credential resolved into
+#: a plain string keeps its value.
 _CONFIG = "resolved_config_values"
 #: The fields of a resolved config entry that carry the value itself.
 _CONFIG_VALUES = ("value", "default_value")
@@ -50,7 +49,7 @@ _STEP_LEAD = ("step", "step_exception", "exception_traces")
 
 
 def _window(days: int) -> tuple[datetime, datetime]:
-    """Turn a day count into the window the platform requires.
+    """Turn a day count into the window the runtime requires.
 
     Args:
         days: How far back to look.
@@ -63,7 +62,7 @@ def _window(days: int) -> tuple[datetime, datetime]:
 
 
 def _status(status: Optional[str]) -> Optional[PipelineRunStatus]:
-    """Read a status filter, refusing one the platform cannot filter on.
+    """Read a status filter, refusing one the runtime cannot filter on.
 
     Args:
         status: What the caller asked for.
@@ -80,7 +79,7 @@ def _status(status: Optional[str]) -> Optional[PipelineRunStatus]:
     wanted = PipelineRunStatus(status)
     if wanted not in FILTERABLE_STATUSES:
         raise tool_error(
-            f"{status!r} is not a status the platform filters on. "
+            f"{status!r} is not a status the runtime filters on. "
             f"Use one of: {', '.join(filterable)}."
         )
     return wanted
@@ -88,20 +87,18 @@ def _status(status: Optional[str]) -> Optional[PipelineRunStatus]:
 
 @dataclass(frozen=True)
 class PipelineRunTraceText:
-    """One pipeline run's dlt trace, as text an agent can read.
+    """The dlt trace of one pipeline run, as text an agent can read.
 
-    Served as text rather than as a structure: the platform stores the trace
-    verbatim and declares no shape for it, and truncating a nested object would
-    produce something that no longer parses.
+    Served as text, not as a structure. The runtime stores the trace verbatim and
+    declares no shape for it. A cut nested object no longer parses.
 
     Attributes:
         pipeline_run_id: The pipeline run it belongs to.
         detail: Which slice of the trace this is.
         step: The step it was narrowed to, or ``None`` for all of them.
         trace: The requested slice as indented JSON, cut to ``max_chars``.
-        truncated: Whether anything was cut. The steps are a list and a failing
-            step is usually the last, so a cut trace may be missing the very
-            exception you want — narrow ``step`` before raising ``max_chars``.
+        truncated: Whether ``max_chars`` cut the text. A failing step is usually
+            the last step, so a cut trace can miss its exception.
         total_chars: How long the requested slice is in full.
         omitted: What this slice left out, and how to ask for it. Empty for
             ``full``.
@@ -137,7 +134,7 @@ def _slice(
     """Cut a trace down to what was asked for.
 
     Args:
-        trace: The trace as the platform stored it.
+        trace: The trace as the runtime stored it.
         detail: ``summary``, ``config`` or ``full``.
         step: One dlt step, or ``None`` for all of them.
 
@@ -157,10 +154,9 @@ def _slice(
         if step is not None:
             dropped = len(steps) - len(wanted)
             if dropped:
-                omitted.append(f"{dropped} other step(s); pass step=None for all")
+                omitted.append(f"{dropped} other step(s). Pass step=None for all.")
         if detail != "full":
-            # Asked of the kept steps, not every step: a step nobody asked for
-            # would otherwise send the agent to fetch `full` for no gain.
+            # Checked on the kept steps only: an unrequested step needs no `full`.
             dropping = any(isinstance(s, dict) and s.get(_STEP_BULK) for s in wanted)
             wanted = [
                 {k: v for k, v in s.items() if k != _STEP_BULK}
@@ -169,13 +165,15 @@ def _slice(
                 for s in wanted
             ]
             if dropping:
-                omitted.append("per-step metrics and load packages; pass detail='full'")
+                omitted.append(
+                    "per-step metrics and load packages. Pass detail='full'."
+                )
         held["steps"] = wanted
 
     config = held.get(_CONFIG)
     if detail == "summary" and config:
         del held[_CONFIG]
-        omitted.append("resolved config; pass detail='config'")
+        omitted.append("resolved config. Pass detail='config'.")
     elif isinstance(config, list):
         held[_CONFIG] = [_without_values(entry) for entry in config]
 
@@ -229,22 +227,26 @@ class TelemetryStatusInfo:
     reporting: bool
 
 
+@with_mcp_tool_telemetry()
 @tool
-def dlthub_telemetry_status() -> Annotated[TelemetryStatusInfo, CONTEXT_READ]:
-    """When telemetry last recorded anything for this workspace.
+def dlthub_get_telemetry_status(
+    environment: TEnvironmentArgument = None,
+) -> Annotated[TelemetryStatusInfo, CONTEXT_READ]:
+    """Get when dltHub telemetry last recorded data for the workspace.
 
-    Reach for this before trusting a zero from any other telemetry answer: an
-    empty pipeline list means "nothing ran" only if telemetry is current. If
-    this is stale or has never reported, a zero says nothing about what the
-    workspace actually did, and reporting that distinction is more useful than
-    reporting the zero.
+    The result also says how stale this data is. While telemetry is stale or never
+    reported, the other telemetry tools return empty results or low numbers.
+
+    Args:
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The watermark, how old it is, and whether telemetry has ever reported.
+        The watermark and its age.
 
     Raises:
-        Exception: A ``ToolError`` when the caller may not read this
-            workspace's telemetry.
+        Exception: A ``ToolError`` when the caller cannot read the telemetry of
+            this workspace.
     """
     status = workspace().telemetry.status()
     updated_at = status.updated_at
@@ -259,9 +261,10 @@ def dlthub_telemetry_status() -> Annotated[TelemetryStatusInfo, CONTEXT_READ]:
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_list_pipeline_runs(
-    run_id: Optional[str] = None,
+    job_run_id: Optional[str] = None,
     pipeline_name: Optional[str] = None,
     status: Optional[Literal["succeeded", "failed"]] = None,
     dataset: Optional[str] = None,
@@ -270,45 +273,38 @@ def dlthub_list_pipeline_runs(
     days: int = WINDOW_DAYS,
     limit: int = PAGE_SIZE,
     offset: int = 0,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[list[PipelineRun[Sync]], CONTEXT_READ]:
-    """The dlt pipeline runs telemetry recorded, newest first.
+    """List the dlt pipeline runs that dltHub telemetry recorded, newest first.
 
-    **The only source of a pipeline run id**, which is what
-    ``dlthub_get_pipeline_run`` and ``dlthub_get_pipeline_run_trace`` need. A
-    pipeline run id is not a job run id and the two are not interchangeable.
-
-    Pass ``run_id`` to see what one job run executed — the usual way in when a
-    run failed. Omit it to ask across the workspace: which pipelines failed this
-    week, what wrote to a dataset, which runs loaded nothing.
-
-    Check ``dlthub_telemetry_status`` before trusting an empty result: telemetry
-    that is stale or silent returns nothing regardless of what actually ran.
+    Each pipeline run carries its ID, pipeline, status, row counts, timings and
+    failed step. This tool is the only source of pipeline run IDs, which are not
+    job run IDs. While telemetry is stale, recent pipeline runs are missing.
+    `dlthub_get_pipeline_run` returns the tables and load packages.
 
     Args:
-        run_id: A job run's uuid, from ``dlthub_list_runs``.
-        pipeline_name: Narrow to one dlt pipeline.
-        status: Narrow to one outcome. ``succeeded`` and ``failed`` are the only
-            two the platform filters on, so a run still going matches neither.
-        dataset: Narrow to runs that wrote to one dataset.
-        destination: Narrow to runs that wrote to one destination.
-        empty_only: Only runs that loaded nothing, which is how a silently
-            no-op pipeline shows up.
-        days: How far back to look, at most 365. Every read covers a window
-            because the platform requires one.
-        limit: How many runs to return, at most 100.
-        offset: How many to skip, for paging.
+        job_run_id: Only the pipeline runs of this job run, by its ID from
+            `dlthub_list_job_runs`.
+        pipeline_name: Only this pipeline.
+        status: Only pipeline runs with this status.
+        dataset: Only pipeline runs that wrote to this dataset.
+        destination: Only pipeline runs that wrote to this destination.
+        empty_only: Only pipeline runs that loaded no rows.
+        days: Days back, at most 365.
+        limit: Page size, at most 100.
+        offset: Rows to skip. A page shorter than `limit` is the last page.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        Pipeline runs with their id, pipeline, status, row counts, timings and
-        the step that broke when one did. Tables and load packages are read
-        only by ``dlthub_get_pipeline_run``.
+        The pipeline runs.
 
     Raises:
-        Exception: A ``ToolError`` for a status the platform cannot filter on.
+        Exception: A ``ToolError`` for a status the runtime cannot filter on.
     """
     since, until = _window(days)
     runs = workspace().telemetry.pipeline_runs.list(
-        job_run_id=run_id,
+        job_run_id=job_run_id,
         pipeline_name=pipeline_name,
         status=_status(status),
         dataset=dataset,
@@ -322,88 +318,64 @@ def dlthub_list_pipeline_runs(
     return list(runs)
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_get_pipeline_run(
-    pipeline_run_id: str,
+    pipeline_run_id: str, environment: TEnvironmentArgument = None
 ) -> Annotated[PipelineRun[Sync], CONTEXT_READ]:
-    """One pipeline run in full: the tables it wrote and the packages it loaded.
+    """Get one dlt pipeline run with its load packages and its tables.
 
-    Reach for this once a listing names a pipeline run worth understanding. It
-    adds what the listing withholds — rows per table, write dispositions, and
-    the load packages, which is where a partial failure shows up as some
-    packages complete and others not.
-
-    For *why* it failed rather than *what* it wrote, read
-    ``dlthub_get_pipeline_run_trace``.
+    Each table carries its rows and write disposition. A partial load shows as
+    incomplete load packages. `dlthub_get_pipeline_run_trace` returns the
+    exceptions.
 
     Args:
-        pipeline_run_id: The pipeline run's uuid, from
-            ``dlthub_list_pipeline_runs``. A job run id will not resolve.
+        pipeline_run_id: Pipeline run ID from `dlthub_list_pipeline_runs`.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The pipeline run, with its tables and load packages.
+        The pipeline run with its tables and load packages.
 
     Raises:
-        Exception: A ``ToolError`` when no such pipeline run exists, or the id
-            is not a uuid.
+        Exception: A ``ToolError`` when the pipeline run does not exist, or the
+            ID is not a UUID.
     """
     return workspace().telemetry.pipeline_runs.get(id=pipeline_run_id)
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_get_pipeline_run_trace(
     pipeline_run_id: str,
     detail: Literal["summary", "config", "full"] = "summary",
     step: Optional[Literal["extract", "normalize", "load"]] = None,
     max_chars: int = TRACE_CHARS,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[PipelineRunTraceText, CONTEXT_READ]:
-    """The dlt trace of one pipeline run — where the exception actually is.
+    """Get the dlt trace of a pipeline run as JSON text.
 
-    The end of the diagnosis chain and usually the answer. A trace holds one
-    entry per dlt step (``extract``, ``normalize``, ``load``) with its timings,
-    the exception that stopped it, and the exception chain beneath that. Reach
-    for it once ``dlthub_list_pipeline_runs`` shows a failure, rather than
-    inferring one from row counts.
-
-    **Start with the default.** ``summary`` carries every step, its timings, its
-    exception and the exception chain — the whole diagnosis — while dropping the
-    one part that makes a trace enormous: each step's metrics and load packages,
-    whose flattened schema update is a separate object for *every column of
-    every table*. A wide schema turns that into thousands of entries, and none
-    of them say why anything failed. Ask for ``full`` only when you actually
-    need per-table load detail, and prefer narrowing ``step`` first.
-
-    A cut trace keeps the diagnosis: the steps come first, each led by how it
-    ended, so truncation spends what is left on config and metrics rather than
-    on an exception. Narrowing ``step`` still beats raising ``max_chars`` when
-    ``truncated`` is True — with several steps the last one can still be cut,
-    and it is cheaper either way. ``omitted`` says what was left out and how to
-    ask for it.
+    The trace carries the timings of each step, the exception and its chain. The
+    tool never returns config values. The steps come first, and each step starts
+    with its exception. `omitted` lists what `detail` and `step` leave out.
 
     Args:
-        pipeline_run_id: The pipeline run's uuid, from
-            ``dlthub_list_pipeline_runs``. A job run id will not resolve.
-        detail: How much to return. ``summary`` is every step without its
-            metrics and load packages. ``config`` adds the resolved config
-            entries — their keys, sections and providers, never their values:
-            dlt blanks the value of a secret-hinted field and this strips the
-            rest, so a credential that reached the pipeline as a plain string
-            does not leak either. ``full`` adds each step's metrics and load
-            packages on top, and can be very large.
-        step: Narrow to one dlt step. Reach for this when a listing already
-            named the failing step — a ``load`` failure rarely needs the
-            ``extract`` metrics beside it.
-        max_chars: Ceiling on the text returned, at most 200000. A backstop,
-            not a strategy: narrow ``detail`` or ``step`` instead.
+        pipeline_run_id: Pipeline run ID from `dlthub_list_pipeline_runs`.
+        detail: `summary` returns the steps without metrics and load packages.
+            `config` adds the resolved config keys. `full` also adds the metrics
+            and load packages, which can be very large.
+        step: Only this step.
+        max_chars: Characters to return, at most 200000.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The requested slice as indented JSON, whether it was cut, how long the
-        slice is in full, and what was omitted.
+        The requested slice of the trace, cut to `max_chars`.
 
     Raises:
-        Exception: A ``ToolError`` when no such pipeline run exists, or it has
-            no stored trace — one the platform never linked to a job run has
-            none.
+        Exception: A ``ToolError`` when the pipeline run does not exist, or has
+            no stored trace. A pipeline run that the runtime never linked to a
+            job run has no stored trace.
     """
     held = workspace().telemetry.pipeline_runs.trace(id=pipeline_run_id)
     sliced, omitted = _slice(held.trace, detail, step)
@@ -420,6 +392,7 @@ def dlthub_get_pipeline_run_trace(
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_list_pipelines(
     pipeline_name: Optional[str] = None,
@@ -428,36 +401,31 @@ def dlthub_list_pipelines(
     days: int = WINDOW_DAYS,
     limit: int = ACTIVITY_PAGE_SIZE,
     offset: int = 0,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[list[PipelineActivity], CONTEXT_READ]:
-    """How each dlt pipeline has been doing — one row per pipeline, not per run.
+    """List the dlt pipelines that dltHub telemetry recorded, one row per pipeline.
 
-    Reach for this for the shape of a workspace rather than the detail of one
-    failure: which pipelines run here, how often, how much they move, and which
-    are unreliable. ``failed`` and ``success_rate`` over a window are what turn
-    "it failed once" into "it fails a third of the time", which
-    ``dlthub_list_pipeline_runs`` cannot tell you without paging every run.
-
-    Aggregated per pipeline, so it carries no pipeline run ids. Once a row looks
-    wrong, ``dlthub_list_pipeline_runs(pipeline_name=...)`` is how you get to
-    the individual runs and their ids.
-
-    Check ``dlthub_telemetry_status`` before trusting a low count: a stale
-    watermark looks exactly like a quiet week.
+    Each row carries the pipeline run count, failures, success rate, rows, bytes,
+    average duration and latest pipeline run in the window. The rows carry no
+    pipeline run IDs (`dlthub_list_pipeline_runs`). Low counts can mean that
+    telemetry is stale.
 
     Args:
-        pipeline_name: Narrow to one pipeline.
-        status: Narrow to pipelines whose most recent run ended this way.
-        destination: Narrow to pipelines most recently writing here.
-        days: How far back to aggregate, at most 365.
-        limit: How many pipelines to return, at most 100.
-        offset: How many to skip, for paging.
+        pipeline_name: Only this pipeline.
+        status: Only pipelines whose latest pipeline run has this status.
+        destination: Only pipelines whose latest pipeline run wrote to this
+            destination.
+        days: Days to aggregate, at most 365.
+        limit: Page size, at most 100.
+        offset: Rows to skip. A page shorter than `limit` is the last page.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        One row per pipeline — run counts, failures, success rate, rows and
-        bytes moved, average duration, and what its latest run did.
+        One row per pipeline.
 
     Raises:
-        Exception: A ``ToolError`` for a status the platform cannot filter on.
+        Exception: A ``ToolError`` for a status the runtime cannot filter on.
     """
     since, until = _window(days)
     return list(
@@ -473,6 +441,7 @@ def dlthub_list_pipelines(
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_list_datasets(
     dataset_name: Optional[str] = None,
@@ -481,36 +450,31 @@ def dlthub_list_datasets(
     days: int = ACTIVITY_DAYS,
     limit: int = ACTIVITY_PAGE_SIZE,
     offset: int = 0,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[list[DatasetActivity], CONTEXT_READ]:
-    """Where this workspace's data actually landed, one row per dataset.
+    """List the datasets that dlt pipelines wrote to, one row per dataset.
 
-    Reach for this to answer where data goes rather than what ran: which
-    datasets exist, how much is in them, and how recently anything wrote.
-
-    ``pipelines`` is the field worth reading twice — more than one means several
-    pipelines share the dataset, so a table that looks wrong may have been
-    written by a pipeline other than the one you are investigating. Chasing the
-    wrong pipeline is the mistake this prevents.
-
-    Aggregated per dataset, so it carries no pipeline run ids;
-    ``dlthub_list_pipeline_runs(dataset=...)`` is the way down to the runs.
-    Defaults to a longer window than the other listings, because a dataset that
-    has not been written to in a fortnight is still a fact worth having.
+    dltHub telemetry records the datasets. Each row carries the number of pipelines
+    that wrote to the dataset. More than one pipeline means a shared dataset. Each
+    row also carries pipeline runs, failures, rows, bytes, schema migrations and the
+    latest pipeline run in the window. The rows carry no pipeline run IDs.
 
     Args:
-        dataset_name: Narrow to one dataset.
-        status: Narrow to datasets whose most recent run ended this way.
-        destination: Narrow to datasets most recently written here.
-        days: How far back to aggregate, at most 365.
-        limit: How many datasets to return, at most 100.
-        offset: How many to skip, for paging.
+        dataset_name: Only this dataset.
+        status: Only datasets whose latest pipeline run has this status.
+        destination: Only datasets whose latest pipeline run wrote to this
+            destination.
+        days: Days to aggregate, at most 365.
+        limit: Page size, at most 100.
+        offset: Rows to skip. A page shorter than `limit` is the last page.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        One row per dataset — how many pipelines write there, run counts,
-        failures, rows and bytes landed, schema migrations, and what wrote last.
+        One row per dataset.
 
     Raises:
-        Exception: A ``ToolError`` for a status the platform cannot filter on.
+        Exception: A ``ToolError`` for a status the runtime cannot filter on.
     """
     since, until = _window(days)
     return list(
@@ -527,7 +491,7 @@ def dlthub_list_datasets(
 
 
 __tools__ = (
-    dlthub_telemetry_status,
+    dlthub_get_telemetry_status,
     dlthub_list_pipeline_runs,
     dlthub_get_pipeline_run,
     dlthub_get_pipeline_run_trace,

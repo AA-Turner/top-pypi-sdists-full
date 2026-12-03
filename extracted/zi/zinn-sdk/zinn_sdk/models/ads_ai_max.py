@@ -24,7 +24,7 @@ T = TypeVar("T", bound="AdsAiMax")
 
 @_attrs_define
 class AdsAiMax:
-    """The AI Max for Search guard on one connection (za-204, docs/1006 §97).
+    """The AI Max for Search guard on one connection.
 
     Attributes:
         as_of (datetime.datetime | None):

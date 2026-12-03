@@ -408,6 +408,11 @@ mpsk_rx_create_impl (int real, int m, double sps, size_t m_out, int pulse,
       free (rx);
       return NULL;
     }
+  /* One strobe per input (doppler#3289): the front end's steered rate is
+     held at ratesync_rate_bound(m_out), the derivation there. The nominal
+     rate is under it, which the binding below asserts (doppler#3408). */
+  (real ? rx->fe.r->rc : rx->fe.c->rc)->ctrl_rate_max
+      = ratesync_rate_bound (m_out);
   rx->centre_freq = init_norm_freq;
 
   /* A complex front end mixes at the input rate, so the LO sees `sps` samples
@@ -718,10 +723,24 @@ dp_mpsk_receiver_get_locked (const dp_mpsk_receiver_state_t *state)
   return state->l.car_lock.locked;
 }
 
+int
+dp_mpsk_receiver_get_sync_locked (const dp_mpsk_receiver_state_t *state)
+{
+  return state->l.timing.lock.locked;
+}
+
 int64_t
 dp_mpsk_receiver_get_lock_time (const dp_mpsk_receiver_state_t *state)
 {
   return state->l.lock_time;
+}
+
+double
+dp_mpsk_receiver_get_settle_time (const dp_mpsk_receiver_state_t *state)
+{
+  return dp_ratesync_loop_settle_time (&state->l.timing)
+         + dp_loop_filter_settle_time (state->l.bn_carrier, state->l.zeta,
+                                       DP_LOOP_FILTER_SETTLE_EPS);
 }
 
 double

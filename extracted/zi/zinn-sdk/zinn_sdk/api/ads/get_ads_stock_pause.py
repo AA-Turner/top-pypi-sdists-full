@@ -80,7 +80,7 @@ def sync_detailed(
 
      Gated on `ads.view`. The connection's out-of-stock pause settings (each with our Recommended value
     and its bounds) and every connected shop with its products and what each holds paused. Read from our
-    own rows — never a network call (docs/1006 §64b). The webhook secret is never in this response.
+    own rows — never a network call. The webhook secret is never in this response.
 
     Args:
         connection_id (UUID):
@@ -113,7 +113,7 @@ def sync(
 
      Gated on `ads.view`. The connection's out-of-stock pause settings (each with our Recommended value
     and its bounds) and every connected shop with its products and what each holds paused. Read from our
-    own rows — never a network call (docs/1006 §64b). The webhook secret is never in this response.
+    own rows — never a network call. The webhook secret is never in this response.
 
     Args:
         connection_id (UUID):
@@ -141,7 +141,7 @@ async def asyncio_detailed(
 
      Gated on `ads.view`. The connection's out-of-stock pause settings (each with our Recommended value
     and its bounds) and every connected shop with its products and what each holds paused. Read from our
-    own rows — never a network call (docs/1006 §64b). The webhook secret is never in this response.
+    own rows — never a network call. The webhook secret is never in this response.
 
     Args:
         connection_id (UUID):
@@ -172,7 +172,7 @@ async def asyncio(
 
      Gated on `ads.view`. The connection's out-of-stock pause settings (each with our Recommended value
     and its bounds) and every connected shop with its products and what each holds paused. Read from our
-    own rows — never a network call (docs/1006 §64b). The webhook secret is never in this response.
+    own rows — never a network call. The webhook secret is never in this response.
 
     Args:
         connection_id (UUID):

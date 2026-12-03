@@ -1,20 +1,37 @@
 import codecs
 import logging
 log = logging.getLogger(__name__)
-from importlib import resources
+try:
+    from importlib import resources
+    resources.files
+except (ImportError, AttributeError):
+    import importlib_resources as resources
 
 from io import BytesIO
+
+from ..cache import create_cache, mapping_cache_statistics
 
 from ..codecs.differences import DifferencesCodec
 from ..constants import DEFAULT_ENCODING, predefined_cmap_names
 from ..parsers.cmap import CMapParser
 from ..types.native import HexString, Name
 from . import register_pdf_encodings
+from .glyphs import (
+    GlyphDiagnostics, GlyphInfo, UnknownGlyphError, escaped_glyph_code,
+    font_key, font_metadata, normalize_unknown_glyph_policy,
+)
 
 register_pdf_encodings()
 
 
 class PredefinedCmaps(object):
+    """
+    Load and cache the predefined character maps bundled with the package.
+
+    >>> cmap = PredefinedCmaps.get('H')
+    >>> cmap is PredefinedCmaps.get('H')
+    True
+    """
     _cache = {}
 
     @staticmethod
@@ -48,13 +65,16 @@ def _guess_encoding_by_font_name(name):
     return encoding
 
 
-def _get_cmap_encoding(font):
+def _get_cmap_encoding(font, cmap_resolver=None):
     cmap = encoding = None
     explicit_cmap = font.get("ToUnicode")
     explicit_encoding = font.get('Encoding')
     is_predefined_cmap = isinstance(explicit_encoding, Name) and explicit_encoding in predefined_cmap_names
     if bool(explicit_cmap):
-        cmap = CMapParser(BytesIO(explicit_cmap.filtered)).cmap()
+        if cmap_resolver is None:
+            cmap = CMapParser(BytesIO(explicit_cmap.filtered)).cmap()
+        else:
+            cmap = cmap_resolver(explicit_cmap)
     elif is_predefined_cmap:
         # Get predefined cmap by name
         cmap = PredefinedCmaps.get(explicit_encoding)
@@ -69,13 +89,16 @@ def _get_cmap_encoding(font):
 
 
 class BaseDecoder(object):
-    def __init__(self, font):
-        self.cmap, self.encoding = _get_cmap_encoding(font)
+    def __init__(self, font, resolved=None):
+        self._font = font
+        if resolved is None:
+            resolved = _get_cmap_encoding(font)
+        self.cmap, self.encoding = resolved
 
-    def decode_string(self, s):
+    def decode_string(self, s, on_unmapped=None):
         raise NotImplementedError()
 
-    def decode_hexstring(self, s: HexString):
+    def decode_hexstring(self, s: HexString, on_unmapped=None):
         raise NotImplementedError()
 
 
@@ -108,53 +131,159 @@ class CMAPDecoder(BaseDecoder):
 
     """
 
-    @property
-    def _encoding_decoder(self):
+    def __init__(self, font, resolved=None, unicode_mapping=None):
+        supplied_mapping = resolved is not None
+        super(CMAPDecoder, self).__init__(font, resolved=resolved)
+        if unicode_mapping is None:
+            unicode_mapping = supplied_mapping or bool(font.get("ToUnicode"))
+        self._unicode_mapping = unicode_mapping
         if self.encoding:
-            res = EncodingDecoder(dict(Encoding=self.encoding))
+            self._encoding_decoder = EncodingDecoder(dict(Encoding=self.encoding))
         else:
-            res = default_decoder
-        return res
+            self._encoding_decoder = default_decoder
+        code_lengths = {2, 4}
+        mapped_lengths = getattr(self.cmap.bf_ranges, "code_lengths", None)
+        if isinstance(mapped_lengths, (list, tuple, set)):
+            mapped_lengths = set(
+                length for length in mapped_lengths
+                if length > 0 and length % 2 == 0
+            )
+        elif isinstance(self.cmap.bf_ranges, dict):
+            mapped_lengths = set(
+                len(code) for code in self.cmap.bf_ranges
+                if len(code) > 0 and len(code) % 2 == 0
+            )
+        else:
+            mapped_lengths = set()
+        code_lengths.update(mapped_lengths)
+        self._codespace_ranges = getattr(self.cmap, "codespace_ranges", None)
+        ranges = getattr(self._codespace_ranges, "ranges", None)
+        if isinstance(ranges, list):
+            code_lengths.update(len(item.begin) for item in ranges)
+        self._code_lengths = sorted(code_lengths)
+        self._source_code_lengths = sorted(set(
+            len(item.begin) for item in ranges
+        )) if isinstance(ranges, list) else []
+        self._mapped_code_lengths = sorted(mapped_lengths)
 
-    def decode_hexstring(self, s: HexString):
-        res, code = "", ""
-        codes = [s[i:i + 2] for i in range(0, len(s), 2)]
-
-        while codes:
-            code += codes.pop(0)
-            try:
-                ch = self.cmap.bf_ranges[code]
-            except KeyError:
-                if len(code) < 4:
+    def decode_hexstring(self, s: HexString, on_unmapped=None):
+        replacements = self._unmapped_replacements(s, on_unmapped)
+        result = []
+        offset = 0
+        while offset < len(s):
+            replacement = replacements.get(offset)
+            if replacement is not None:
+                code_length, value = replacement
+                result.append(value)
+                offset += code_length
+                continue
+            remaining = len(s) - offset
+            mapped = False
+            for code_length in self._code_lengths:
+                if code_length > remaining:
+                    break
+                code = s[offset:offset + code_length]
+                try:
+                    result.append(self.cmap.bf_ranges[code])
+                except KeyError:
                     continue
-                else:
-                    # leave as is
-                    if code[:2] == '00':
-                        ch = ''
-                    else:
-                        ch = self._encoding_decoder.decode_hexstring(HexString(code[:2]))
-                    codes = [HexString(code[2:])] + codes
-            res += ch
-            code = ""
+                offset += code_length
+                mapped = True
+                break
+            if mapped:
+                continue
 
-        if code:
-            hs = HexString(code)
-            res += self._encoding_decoder.decode_hexstring(hs)
-        return res
+            if remaining < 4:
+                result.append(
+                    self._encoding_decoder.decode_hexstring(HexString(s[offset:]))
+                )
+                break
 
-    def decode_string(self, s):
+            code = s[offset:offset + 2]
+            if code != "00":
+                result.append(
+                    self._encoding_decoder.decode_hexstring(HexString(code))
+                )
+            offset += 2
+
+        return "".join(result)
+
+    def _unmapped_replacements(self, s, callback):
+        if callback is None:
+            return {}
+        replacements = {}
+        offset = 0
+        while offset < len(s):
+            remaining = len(s) - offset
+            if self._unicode_mapping:
+                mapped_length = self._mapped_length(s, offset, remaining)
+                if mapped_length is not None:
+                    offset += mapped_length
+                    continue
+            code = self._source_code(s, offset)
+            if not code:
+                break
+            if self._unicode_mapping:
+                replacement = callback(
+                    bytes.fromhex(code), cid=None, gid=None
+                )
+                if replacement is not None:
+                    replacements[offset] = (len(code), replacement)
+            else:
+                cid = self._cid_for_code(code)
+                replacement = callback(
+                    bytes.fromhex(code), cid=cid, gid=None
+                )
+                if replacement is not None:
+                    replacements[offset] = (len(code), replacement)
+            offset += len(code)
+        return replacements
+
+    def _mapped_length(self, s, offset, remaining):
+        for code_length in self._code_lengths:
+            if code_length > remaining:
+                break
+            code = s[offset:offset + code_length]
+            if self.cmap.bf_ranges.get(code) is not None:
+                return code_length
+        return None
+
+    def _cid_for_code(self, code):
+        cid_ranges = getattr(self.cmap, "cid_ranges", None)
+        if cid_ranges is None:
+            return None
+        mapped = cid_ranges.get(code)
+        return ord(mapped) if mapped is not None and len(mapped) == 1 else None
+
+    def _source_code(self, s, offset):
+        remaining = len(s) - offset
+        if self._source_code_lengths:
+            for code_length in self._source_code_lengths:
+                if code_length > remaining:
+                    break
+                code = s[offset:offset + code_length]
+                if code in self._codespace_ranges:
+                    return code
+        elif len(self._mapped_code_lengths) == 1:
+            code_length = self._mapped_code_lengths[0]
+            if code_length <= remaining:
+                return s[offset:offset + code_length]
+        return s[offset:offset + min(2, remaining)]
+
+    def decode_string(self, s, on_unmapped=None):
         s_hex = HexString(s.hex().upper())
-        return self.decode_hexstring(s_hex)
+        return self.decode_hexstring(s_hex, on_unmapped=on_unmapped)
 
 
 class EncodingDecoder(BaseDecoder):
 
-    def decode_hexstring(self, s: HexString):
-        return self.decode_string(s.to_bytes())
+    def decode_hexstring(self, s: HexString, on_unmapped=None):
+        return self.decode_string(s.to_bytes(), on_unmapped=on_unmapped)
 
-    def decode_string(self, s):
+    def decode_string(self, s, on_unmapped=None):
         from ..types.objects import DictBasedObject
 
+        reliable_encoding = True
         if isinstance(self.encoding, str):
             # encoding name
             try:
@@ -162,6 +291,7 @@ class EncodingDecoder(BaseDecoder):
             except LookupError:
                 log.debug("Unsupported encoding {}. Using default {}".format(self.encoding, DEFAULT_ENCODING))
                 codec = codecs.lookup(DEFAULT_ENCODING)
+                reliable_encoding = False
         elif isinstance(self.encoding, DictBasedObject):
             # Encoding object - See PDF spec PDF32000_2008.pdf p.255 sec 9.6.1
             # Base encoding with differences
@@ -170,24 +300,257 @@ class EncodingDecoder(BaseDecoder):
         else:
             # This should never happen
             raise TypeError("Unexpected type. Probably a bug: {} type of {}".format(self.encoding, type(self.encoding)))
-        return codec.decode(s)[0]
+        if on_unmapped is None:
+            return codec.decode(s)[0]
+
+        result = []
+        for value in bytearray(s):
+            raw_code = bytes(bytearray((value,)))
+            decoded = codec.decode(raw_code)[0]
+            if reliable_encoding and decoded:
+                result.append(decoded)
+                continue
+            replacement = on_unmapped(raw_code, cid=None, gid=None)
+            result.append(decoded if replacement is None else replacement)
+        return "".join(result)
+
+
+class UnmappedSimpleFontDecoder(EncodingDecoder):
+    """Legacy fallback that reports spec-defined one-byte simple-font codes."""
+
+    def decode_string(self, s, on_unmapped=None):
+        if on_unmapped is None:
+            return super(UnmappedSimpleFontDecoder, self).decode_string(s)
+        result = []
+        for value in bytearray(s):
+            raw_code = bytes(bytearray((value,)))
+            replacement = on_unmapped(raw_code, cid=None, gid=None)
+            if replacement is None:
+                replacement = super(
+                    UnmappedSimpleFontDecoder, self
+                ).decode_string(raw_code)
+            result.append(replacement)
+        return "".join(result)
 
 
 default_decoder = EncodingDecoder(dict(Encoding="latin1"))
 
 
-def Decoder(font):
-    cmap, encoding = _get_cmap_encoding(font)
+class DecoderCache(object):
+    """Document-local cache of font decoders and parsed ``ToUnicode`` maps.
+
+    Cache entries use object identity because resource names are page-local and
+    different names can refer to the same underlying font object. Optional
+    mutable mappings make cache policy replaceable without changing decoder
+    construction or the public viewer API.
+
+    >>> cache = DecoderCache()
+    >>> font = dict(Encoding=Name("Identity-H"))
+    >>> cache.get_decoder(font) is cache.get_decoder(font)
+    True
+    >>> cache.get_decoder(font) is cache.get_decoder(dict(font))
+    False
+    """
+
+    def __init__(
+        self,
+        decoders=None,
+        cmaps=None,
+        collect_glyph_diagnostics=False,
+        glyph_diagnostics=None,
+        glyph_resolver=None,
+        unknown_glyph_policy="legacy",
+        unknown_glyph_replacement="\ufffd",
+        decoder_limit=None,
+        cmap_limit=None,
+    ):
+        self.decoders = create_cache(decoder_limit) \
+            if decoders is None else decoders
+        self.cmaps = create_cache(cmap_limit) if cmaps is None else cmaps
+        if glyph_resolver is not None and not callable(glyph_resolver):
+            raise TypeError("glyph_resolver must be callable or None")
+        if not isinstance(unknown_glyph_replacement, str):
+            raise TypeError("unknown_glyph_replacement must be a string")
+        self.glyph_resolver = glyph_resolver
+        self.unknown_glyph_policy = normalize_unknown_glyph_policy(
+            unknown_glyph_policy
+        )
+        self.unknown_glyph_replacement = unknown_glyph_replacement
+        self.glyph_diagnostics = glyph_diagnostics
+        if self.glyph_diagnostics is None:
+            self.glyph_diagnostics = GlyphDiagnostics(
+                enabled=(
+                    collect_glyph_diagnostics
+                    or self.unknown_glyph_policy == "diagnose"
+                )
+            )
+        elif self.unknown_glyph_policy == "diagnose":
+            self.glyph_diagnostics.enabled = True
+
+    @property
+    def handles_unmapped(self):
+        return (
+            self.custom_glyph_handling
+            or self.glyph_diagnostics.enabled
+        )
+
+    @property
+    def custom_glyph_handling(self):
+        return (
+            self.glyph_resolver is not None
+            or self.unknown_glyph_policy != "legacy"
+        )
+
+    def get_cmap(self, stream):
+        key = id(stream)
+        entry = self.cmaps.get(key)
+        if entry is not None and entry[0] is stream:
+            return entry[1]
+
+        cmap = CMapParser(BytesIO(stream.filtered)).cmap()
+        self.cmaps[key] = (stream, cmap)
+        return cmap
+
+    def get_decoder(self, font):
+        key = id(font)
+        entry = self.decoders.get(key)
+        if entry is not None and entry[0] is font:
+            return entry[1]
+
+        decoder = _build_decoder(font, cmap_resolver=self.get_cmap)
+        if decoder is default_decoder \
+                and self.handles_unmapped \
+                and font.get("Subtype") != "Type0":
+            decoder = UnmappedSimpleFontDecoder(
+                dict(Encoding="latin1")
+            )
+        self.decoders[key] = (font, decoder)
+        return decoder
+
+    def clear(self):
+        self.decoders.clear()
+        self.cmaps.clear()
+
+    def record_unmapped(
+        self,
+        font,
+        raw_code,
+        resource_name=None,
+        page_number=None,
+        reference=None,
+        cid=None,
+        gid=None,
+    ):
+        """Record an unresolved code without retaining the resolved font."""
+        if not self.glyph_diagnostics.enabled:
+            return None
+        info = self.glyph_info(
+            font,
+            raw_code,
+            resource_name=resource_name,
+            page_number=page_number,
+            reference=reference,
+            cid=cid,
+            gid=gid,
+        )
+        return self.glyph_diagnostics.record(info)
+
+    def glyph_info(
+        self,
+        font,
+        raw_code,
+        resource_name=None,
+        page_number=None,
+        reference=None,
+        cid=None,
+        gid=None,
+    ):
+        """Build structured context for an unresolved font code."""
+        font_name, font_subtype, font_encoding = font_metadata(font)
+        return GlyphInfo(
+            font_key(font, reference=reference),
+            raw_code,
+            font_name=font_name,
+            font_subtype=font_subtype,
+            font_encoding=font_encoding,
+            resource_name=resource_name,
+            page_number=page_number,
+            cid=cid,
+            gid=gid,
+        )
+
+    def resolve_unmapped(
+        self,
+        font,
+        raw_code,
+        resource_name=None,
+        page_number=None,
+        reference=None,
+        cid=None,
+        gid=None,
+    ):
+        """Resolve an unknown code or apply the configured output policy."""
+        info = self.glyph_info(
+            font,
+            raw_code,
+            resource_name=resource_name,
+            page_number=page_number,
+            reference=reference,
+            cid=cid,
+            gid=gid,
+        )
+        self.glyph_diagnostics.record(info)
+        if self.glyph_resolver is not None:
+            replacement = self.glyph_resolver(info)
+            if replacement is not None:
+                if not isinstance(replacement, str):
+                    raise TypeError(
+                        "glyph_resolver must return a string or None"
+                    )
+                return replacement
+        if self.unknown_glyph_policy == "replace":
+            return self.unknown_glyph_replacement
+        if self.unknown_glyph_policy == "escape":
+            return escaped_glyph_code(raw_code)
+        if self.unknown_glyph_policy == "raise":
+            raise UnknownGlyphError(info)
+        return None
+
+    @staticmethod
+    def _statistics(mapping):
+        return mapping_cache_statistics(mapping)
+
+    @property
+    def statistics(self):
+        return {
+            "decoders": self._statistics(self.decoders),
+            "cmaps": self._statistics(self.cmaps),
+        }
+
+
+def _build_decoder(font, cmap_resolver=None):
+    cmap, encoding = _get_cmap_encoding(font, cmap_resolver=cmap_resolver)
+    resolved = cmap, encoding
     if cmap:
-        decoder = CMAPDecoder(font)
+        decoder = CMAPDecoder(
+            font,
+            resolved=resolved,
+            unicode_mapping=bool(font.get("ToUnicode")),
+        )
     elif encoding:
-        decoder = EncodingDecoder(font)
+        decoder = EncodingDecoder(font, resolved=resolved)
     else:
         # Encoding can be defined as a part of PostScript Font program, which is not supported.
         # Anyway, let's try do decode somehow.
         log.debug("Can't build Decoder for font {}. Trying to use default.".format(font))
         decoder = default_decoder
     return decoder
+
+
+def Decoder(font, cache=None):
+    if cache is not None:
+        return cache.get_decoder(font)
+    return _build_decoder(font)
 
 
 if __name__ == "__main__":

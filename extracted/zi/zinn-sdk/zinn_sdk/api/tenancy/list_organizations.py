@@ -86,9 +86,9 @@ def sync_detailed(
     """List organizations in scope.
 
      Lists the organizations the principal can access, walking the tenancy tree. Cursor-paginated. RLS
-    guarantees no organization outside the principal's subtree is ever returned (CLAUDE.md §2.3). A
-    signed-in person who can read no organization — an invitee who has not accepted yet — receives an
-    empty list, never a 403.
+    guarantees no organization outside the principal's subtree is ever returned. A signed-in person who
+    can read no organization — an invitee who has not accepted yet — receives an empty list, never a
+    403.
 
     Args:
         cursor (str | Unset):
@@ -126,9 +126,9 @@ def sync(
     """List organizations in scope.
 
      Lists the organizations the principal can access, walking the tenancy tree. Cursor-paginated. RLS
-    guarantees no organization outside the principal's subtree is ever returned (CLAUDE.md §2.3). A
-    signed-in person who can read no organization — an invitee who has not accepted yet — receives an
-    empty list, never a 403.
+    guarantees no organization outside the principal's subtree is ever returned. A signed-in person who
+    can read no organization — an invitee who has not accepted yet — receives an empty list, never a
+    403.
 
     Args:
         cursor (str | Unset):
@@ -161,9 +161,9 @@ async def asyncio_detailed(
     """List organizations in scope.
 
      Lists the organizations the principal can access, walking the tenancy tree. Cursor-paginated. RLS
-    guarantees no organization outside the principal's subtree is ever returned (CLAUDE.md §2.3). A
-    signed-in person who can read no organization — an invitee who has not accepted yet — receives an
-    empty list, never a 403.
+    guarantees no organization outside the principal's subtree is ever returned. A signed-in person who
+    can read no organization — an invitee who has not accepted yet — receives an empty list, never a
+    403.
 
     Args:
         cursor (str | Unset):
@@ -199,9 +199,9 @@ async def asyncio(
     """List organizations in scope.
 
      Lists the organizations the principal can access, walking the tenancy tree. Cursor-paginated. RLS
-    guarantees no organization outside the principal's subtree is ever returned (CLAUDE.md §2.3). A
-    signed-in person who can read no organization — an invitee who has not accepted yet — receives an
-    empty list, never a 403.
+    guarantees no organization outside the principal's subtree is ever returned. A signed-in person who
+    can read no organization — an invitee who has not accepted yet — receives an empty list, never a
+    403.
 
     Args:
         cursor (str | Unset):

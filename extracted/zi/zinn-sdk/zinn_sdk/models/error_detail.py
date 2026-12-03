@@ -23,11 +23,11 @@ class ErrorDetail:
         field (str): JSON path to the offending field. Example: default_currency.
         code (str):  Example: INVALID.
         message (str | Unset):  Example: Must be a supported ISO 4217 currency code..
-        fresh_total_minor (int | Unset): Only on a `TOTAL_CHANGED` refusal from `POST /v1/public/checkout` (docs/1311):
-            the order total (tax included, minor units) the checkout WILL place or resume at. A resumed order is frozen, so
-            after a billing-country or price change the basket's re-quote never equals it; the page shows this figure and
-            sends it back as `expected_total_minor` on the next press. Equality is still required: a stale, lower or higher
-            figure is refused again and never paid. Example: 960.
+        fresh_total_minor (int | Unset): Only on a `TOTAL_CHANGED` refusal from `POST /v1/public/checkout`: the order
+            total (tax included, minor units) the checkout WILL place or resume at. A resumed order is frozen, so after a
+            billing-country or price change the basket's re-quote never equals it; the page shows this figure and sends it
+            back as `expected_total_minor` on the next press. Equality is still required: a stale, lower or higher figure is
+            refused again and never paid. Example: 960.
         provider (str | Unset): Only on an `EMAIL_MAILBOX_FULL` detail from `POST /v1/public/checkout` (MAILQUOTA): the
             mailbox provider whose inbox is full ("Gmail", "Outlook"), or empty when unknown. Example: Gmail.
         suggestion (str | Unset): Only on an `EMAIL_POSSIBLE_TYPO` detail of a `403 SIGNUP_EMAIL_REFUSED` (EMAILTYPO):
@@ -37,9 +37,8 @@ class ErrorDetail:
             /v1/subscriptions/{subscriptionId}/renew-now` for a trial with no paid plan (ONEPAY-A2): the dashboard-relative
             checkout for the trialled plan (`/checkout?plan=<code>&line=<line>`). Example:
             /checkout?plan=starter&line=mainstream.
-        credit_id (str | Unset): Only on a `later_credit_found` detail of a 422 from the staff-only `POST
-            /v1/admin/orphan-debits/{debitId}/resolve`: the later credit found (`<ledger>:<id>`, ledger `account_credit` or
-            `client_float`).
+        credit_id (str | Unset): Only on a `later_credit_found` detail of a 422 from the staff-only orphan-debit resolve
+            endpoint: the later credit found (`<ledger>:<id>`, ledger `account_credit` or `client_float`).
         credit_at (datetime.datetime | Unset): Only beside `credit_id`: when that credit was given.
         amount_minor (str | Unset): Only on an `included_domain_locked` or `free_transfer_locked` detail of a site
             transfer preview or refusal (P1-102, P6d-035): the free domain's release price in minor units, as a decimal

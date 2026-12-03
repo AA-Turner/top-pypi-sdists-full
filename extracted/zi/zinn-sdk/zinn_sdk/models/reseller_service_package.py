@@ -17,8 +17,7 @@ class ResellerServicePackage:
     """What the move actually did, read back from the rows rather than echoed.
 
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plan_code (str):
         plan_version_id (str):
         subscription_id (str): The client's new subscription. This is the row your next wholesale statement is built

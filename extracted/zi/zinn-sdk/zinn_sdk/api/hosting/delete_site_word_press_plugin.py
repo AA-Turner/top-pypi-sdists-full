@@ -104,10 +104,9 @@ def sync_detailed(
     listing) is refused `422`: they are managed by the platform.
 
     ⭐ On our own servers the files are removed by the platform as the site's own user, not by `wp plugin
-    delete`, which shells out through PHP's `proc_open()` — disabled on every site by the hosting
-    hardening — and failed `422` on every site until 2026-09-29 (D28100). The uninstall routine runs
-    through `wp plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run
-    at all.
+    delete`, which shells out through PHP's `proc_open` — disabled on every site by the hosting
+    hardening — and failed `422` on every site until 2026-09-29. The uninstall routine runs through `wp
+    plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run at all.
 
     ⛔ The listing is re-read afterwards and a plugin that survived the removal is reported as a refusal
     rather than a success: the platform acknowledges a delete it did not perform, and a card that
@@ -118,7 +117,7 @@ def sync_detailed(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plugin_name (str):
 
@@ -158,10 +157,9 @@ def sync(
     listing) is refused `422`: they are managed by the platform.
 
     ⭐ On our own servers the files are removed by the platform as the site's own user, not by `wp plugin
-    delete`, which shells out through PHP's `proc_open()` — disabled on every site by the hosting
-    hardening — and failed `422` on every site until 2026-09-29 (D28100). The uninstall routine runs
-    through `wp plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run
-    at all.
+    delete`, which shells out through PHP's `proc_open` — disabled on every site by the hosting
+    hardening — and failed `422` on every site until 2026-09-29. The uninstall routine runs through `wp
+    plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run at all.
 
     ⛔ The listing is re-read afterwards and a plugin that survived the removal is reported as a refusal
     rather than a success: the platform acknowledges a delete it did not perform, and a card that
@@ -172,7 +170,7 @@ def sync(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plugin_name (str):
 
@@ -207,10 +205,9 @@ async def asyncio_detailed(
     listing) is refused `422`: they are managed by the platform.
 
     ⭐ On our own servers the files are removed by the platform as the site's own user, not by `wp plugin
-    delete`, which shells out through PHP's `proc_open()` — disabled on every site by the hosting
-    hardening — and failed `422` on every site until 2026-09-29 (D28100). The uninstall routine runs
-    through `wp plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run
-    at all.
+    delete`, which shells out through PHP's `proc_open` — disabled on every site by the hosting
+    hardening — and failed `422` on every site until 2026-09-29. The uninstall routine runs through `wp
+    plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run at all.
 
     ⛔ The listing is re-read afterwards and a plugin that survived the removal is reported as a refusal
     rather than a success: the platform acknowledges a delete it did not perform, and a card that
@@ -221,7 +218,7 @@ async def asyncio_detailed(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plugin_name (str):
 
@@ -259,10 +256,9 @@ async def asyncio(
     listing) is refused `422`: they are managed by the platform.
 
     ⭐ On our own servers the files are removed by the platform as the site's own user, not by `wp plugin
-    delete`, which shells out through PHP's `proc_open()` — disabled on every site by the hosting
-    hardening — and failed `422` on every site until 2026-09-29 (D28100). The uninstall routine runs
-    through `wp plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run
-    at all.
+    delete`, which shells out through PHP's `proc_open` — disabled on every site by the hosting
+    hardening — and failed `422` on every site until 2026-09-29. The uninstall routine runs through `wp
+    plugin uninstall --skip-delete`, which never shells out; until 2026-10-31 it did not run at all.
 
     ⛔ The listing is re-read afterwards and a plugin that survived the removal is reported as a refusal
     rather than a success: the platform acknowledges a delete it did not perform, and a card that
@@ -273,7 +269,7 @@ async def asyncio(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         plugin_name (str):
 

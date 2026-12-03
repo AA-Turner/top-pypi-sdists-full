@@ -81,8 +81,8 @@ def sync_detailed(
 ) -> Response[Error | ListAdsBuildsResponse200]:
     """The organisation's Simple-mode Google Ads plans, newest first (at most 20).
 
-     Gated on `ads.view` (docs/1006 §4.2). The list carries each plan's inputs and status, not its full
-    plan; read one plan with `getAdsBuild`.
+     Gated on `ads.view`. The list carries each plan's inputs and status, not its full plan; read one
+    plan with `getAdsBuild`.
 
     Args:
         org_id (UUID | Unset):
@@ -113,8 +113,8 @@ def sync(
 ) -> Error | ListAdsBuildsResponse200 | None:
     """The organisation's Simple-mode Google Ads plans, newest first (at most 20).
 
-     Gated on `ads.view` (docs/1006 §4.2). The list carries each plan's inputs and status, not its full
-    plan; read one plan with `getAdsBuild`.
+     Gated on `ads.view`. The list carries each plan's inputs and status, not its full plan; read one
+    plan with `getAdsBuild`.
 
     Args:
         org_id (UUID | Unset):
@@ -140,8 +140,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsBuildsResponse200]:
     """The organisation's Simple-mode Google Ads plans, newest first (at most 20).
 
-     Gated on `ads.view` (docs/1006 §4.2). The list carries each plan's inputs and status, not its full
-    plan; read one plan with `getAdsBuild`.
+     Gated on `ads.view`. The list carries each plan's inputs and status, not its full plan; read one
+    plan with `getAdsBuild`.
 
     Args:
         org_id (UUID | Unset):
@@ -170,8 +170,8 @@ async def asyncio(
 ) -> Error | ListAdsBuildsResponse200 | None:
     """The organisation's Simple-mode Google Ads plans, newest first (at most 20).
 
-     Gated on `ads.view` (docs/1006 §4.2). The list carries each plan's inputs and status, not its full
-    plan; read one plan with `getAdsBuild`.
+     Gated on `ads.view`. The list carries each plan's inputs and status, not its full plan; read one
+    plan with `getAdsBuild`.
 
     Args:
         org_id (UUID | Unset):

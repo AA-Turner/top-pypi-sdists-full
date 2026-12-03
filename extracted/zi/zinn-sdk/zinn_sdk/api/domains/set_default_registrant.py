@@ -106,11 +106,11 @@ def sync_detailed(
     order.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (Registrant): Who a domain is registered to — the ICANN registrant (docs/803).
-            Validated as a registrar would: every field except `org_name` and `state` is required,
-            `country` is ISO 3166-1 alpha-2, and `phone` must be international with its country code.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (Registrant): Who a domain is registered to — the ICANN registrant. Validated as a
+            registrar would: every field except `org_name` and `state` is required, `country` is ISO
+            3166-1 alpha-2, and `phone` must be international with its country code.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,11 +151,11 @@ def sync(
     order.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (Registrant): Who a domain is registered to — the ICANN registrant (docs/803).
-            Validated as a registrar would: every field except `org_name` and `state` is required,
-            `country` is ISO 3166-1 alpha-2, and `phone` must be international with its country code.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (Registrant): Who a domain is registered to — the ICANN registrant. Validated as a
+            registrar would: every field except `org_name` and `state` is required, `country` is ISO
+            3166-1 alpha-2, and `phone` must be international with its country code.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -191,11 +191,11 @@ async def asyncio_detailed(
     order.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (Registrant): Who a domain is registered to — the ICANN registrant (docs/803).
-            Validated as a registrar would: every field except `org_name` and `state` is required,
-            `country` is ISO 3166-1 alpha-2, and `phone` must be international with its country code.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (Registrant): Who a domain is registered to — the ICANN registrant. Validated as a
+            registrar would: every field except `org_name` and `state` is required, `country` is ISO
+            3166-1 alpha-2, and `phone` must be international with its country code.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -234,11 +234,11 @@ async def asyncio(
     order.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (Registrant): Who a domain is registered to — the ICANN registrant (docs/803).
-            Validated as a registrar would: every field except `org_name` and `state` is required,
-            `country` is ISO 3166-1 alpha-2, and `phone` must be international with its country code.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (Registrant): Who a domain is registered to — the ICANN registrant. Validated as a
+            registrar would: every field except `org_name` and `state` is required, `country` is ISO
+            3166-1 alpha-2, and `phone` must be international with its country code.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

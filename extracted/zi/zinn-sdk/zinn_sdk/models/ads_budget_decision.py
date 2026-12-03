@@ -23,7 +23,7 @@ T = TypeVar("T", bound="AdsBudgetDecision")
 
 @_attrs_define
 class AdsBudgetDecision:
-    """The customer's own budget for one campaign (za-84, docs/1006 §84).
+    """The customer's own budget for one campaign.
 
     Attributes:
         key (str):

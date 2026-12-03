@@ -33,8 +33,7 @@ class CdnUpdate:
                 credential — because there is no credential. Collapsing the two would put a purge button on a screen that can
                 never purge.
 
-                ⭐ It is the *"any CDN, no driver"* escape hatch `docs/19` §5.5 spec'd: a customer on a ninth vendor is never
-                turned away.
+                ⭐ It is the *"any CDN, no driver"* escape hatch spec'd: a customer on a ninth vendor is never turned away.
 
                 `premium` is the **platform-managed** tier: it is what a Footprint-Free site is provisioned onto and it is
                 included in that line's price. `enterprise` — "Enterprise edge" — is the **metered** upsell, charged per

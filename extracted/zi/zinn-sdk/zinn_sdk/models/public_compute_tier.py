@@ -41,7 +41,11 @@ class PublicComputeTier:
                 memory line at all, and a spec renderer that drops absent segments showed cores, disk and bandwidth and nothing
                 about RAM.
             disk_gb (int | None): Disk in GB, or `null` when the catalogue does not state it.
-            bandwidth_tb (int | None): Monthly bandwidth in TB, or `null` when the catalogue does not state it.
+            bandwidth_tb (float | None): Monthly bandwidth in TB, or `null` when the catalogue does not state it. ⚖️ gap 13
+                (TRAFFIC-PACKS r13): for an own-cloud size this is the CUSTOMER's allowance in decimal TB (10^12 bytes), the
+                same figure as the largest city in `PublicOwnCloudComputeTier.bandwidth_tb_by_location` (e.g. 19.79), never the
+                network provider's own figure; `null` for a size that is unmetered (dedicated) in every city or whose provider
+                rate card cannot be read.
     """
 
     plan_code: str
@@ -52,7 +56,7 @@ class PublicComputeTier:
     cores: int | None
     ram_gb: float | None
     disk_gb: int | None
-    bandwidth_tb: int | None
+    bandwidth_tb: float | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,7 +82,7 @@ class PublicComputeTier:
         disk_gb: int | None
         disk_gb = self.disk_gb
 
-        bandwidth_tb: int | None
+        bandwidth_tb: float | None
         bandwidth_tb = self.bandwidth_tb
 
         field_dict: dict[str, Any] = {}
@@ -140,10 +144,10 @@ class PublicComputeTier:
 
         disk_gb = _parse_disk_gb(d.pop("disk_gb"))
 
-        def _parse_bandwidth_tb(data: object) -> int | None:
+        def _parse_bandwidth_tb(data: object) -> float | None:
             if data is None:
                 return data
-            return cast(int | None, data)
+            return cast(float | None, data)
 
         bandwidth_tb = _parse_bandwidth_tb(d.pop("bandwidth_tb"))
 

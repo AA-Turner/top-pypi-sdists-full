@@ -91,6 +91,30 @@ class ViewReport(BaseModel):
     phase: str  # rendered, compile or runtime
     error: str | None = Field(None, max_length=20000)
     file: str | None = Field(None, max_length=512)
+    line: int | None = Field(None, ge=1)
+
+
+class ViewLogEntry(BaseModel):
+    level: str  # debug, log, info, warn or error
+    text: str = Field("", max_length=20000)
+    file: str | None = Field(None, max_length=512)
+    line: int | None = Field(None, ge=1)
+    ms: float | None = None  # since the frame loaded
+    phase: str | None = None  # compile or runtime: an error thrown, not logged
+
+
+class ViewLog(BaseModel):
+    hash: str = Field(max_length=128)  # the version rendered: the view's `hash`
+    render: str = Field(min_length=1, max_length=64)  # the frame: an id the page makes up
+    entries: list[ViewLogEntry] = Field(max_length=200)
+
+
+class ViewTaskResult(BaseModel):
+    error: str | None = Field(None, max_length=20000)
+    steps: list[dict[str, Any]] | None = Field(None, max_length=100)
+    requests: list[dict[str, Any]] | None = Field(None, max_length=400)
+    console: list[ViewLogEntry] = Field(default_factory=list, max_length=600)
+    dark: bool = False
 
 
 class TagCreate(BaseModel):
@@ -269,6 +293,13 @@ class ProjectCreate(BaseModel):
     owner: str | None = None
     # A group to put it in (groups.py): the creator needs editor on the group.
     group: str | None = None
+
+
+class ProjectFork(BaseModel):
+    id: str  # the copy's id
+    name: str | None = None  # default: "Copy of <the original's name>"
+    access: str | None = None  # as ProjectCreate's
+    group: str | None = None  # as ProjectCreate's
 
 
 class SharingPatch(BaseModel):
@@ -777,8 +808,41 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         view's code runs only in the browser: this is how its errors reach
         the server, and ``browser`` in the view's entry (what the agent's
         view tools read)."""
-        _view_call(ctx.ws.report_view, name, body.hash, body.phase, body.error, body.file)
+        _view_call(ctx.ws.report_view, name, body.hash, body.phase, body.error, body.file, body.line)
         return {"ok": True}
+
+    @r.post("/views/{name}/log")
+    def view_log_add(name: str, body: ViewLog, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What a view's frame wrote to its console, and the errors it threw,
+        in order: ``{hash, render, entries: [{level, text, file, line, ms,
+        phase}]}``, sent a batch at a time by the page that rendered it."""
+        _view_call(ctx.ws.log_view, name, body.hash, body.render, [e.model_dump() for e in body.entries])
+        return {"ok": True}
+
+    @r.post("/views/{name}/tasks/{task_id}/claim")
+    def view_task_claim(name: str, task_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Take a script the server wants replayed in the view (a ``view_task``
+        event named it): ``{id, view, steps, width, height, dark}`` for the
+        first page to ask, 409 for the others, 404 once nobody waits for it."""
+        try:
+            return ctx.ws.claim_view_task(name, task_id)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e.args[0]}") from e
+
+    @r.post("/views/{name}/tasks/{task_id}/result")
+    def view_task_result(name: str, task_id: str, body: ViewTaskResult, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What the page that claimed a script made of it: ``{steps,
+        requests}`` or ``{error}``, with ``console`` and ``dark``."""
+        _view_call(ctx.ws.finish_view_task, name, task_id, body.model_dump())
+        return {"ok": True}
+
+    @r.get("/views/{name}/log")
+    def view_log_get(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The console of the view's current version, from the frame heard
+        from last: what the agent's ``read_view_log`` reads."""
+        return _view_call(ctx.ws.view_log, name)
 
     @r.get("/views/{name}/packages")
     async def view_packages(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -2777,6 +2841,28 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     hub.visible = visible_projects  # the hub's MCP lists the same projects (mcp_http.py)
 
+    def check_new_group(group: str | None) -> None:
+        """A group to start a new project in. Checked before the project
+        exists, as putting one in the group later would be: the creator owns
+        it, and must edit the group."""
+        if group is None:
+            return
+        role = hub.groups.role(group, auth.current())
+        if role is None:
+            raise HTTPException(404, f"no group {group}")
+        if not at_least(role, "editor"):
+            raise HTTPException(403, f"only an editor of group {hub.groups.describe(group)['name']} can add projects to it")
+
+    async def started(project: str, group: str | None, out: dict[str, Any]) -> dict[str, Any]:
+        """A project just made: noted as its creator's work (it heads their
+        Recently worked on), and put in ``group``."""
+        await asyncio.to_thread(note_use, project, "owner")
+        if group is not None:
+            hub.groups.set_project_group(project, group, by=auth.current_uid())
+            hub.env_changed([project])
+            out["group"] = hub.groups.group_of(project, fresh=True)
+        return out
+
     @app.post("/api/projects")
     async def project_create(body: ProjectCreate) -> dict[str, Any]:
         ident = auth.current()
@@ -2785,28 +2871,37 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         if body.owner is not None and ident is not None and ident.role != "admin":
             raise HTTPException(403, "only an admin (or the hub's API token) can create a project for someone else")
         group = body.group or None
-        if group is not None:
-            # Checked before the project exists, as putting one in the group
-            # later would be: the creator owns it, and must edit the group.
-            role = hub.groups.role(group, ident)
-            if role is None:
-                raise HTTPException(404, f"no group {group}")
-            if not at_least(role, "editor"):
-                raise HTTPException(
-                    403, f"only an editor of group {hub.groups.describe(group)['name']} can add projects to it")
+        check_new_group(group)
         try:
             await hub.create(body.id, body.name, body.template, access=body.access, owner=body.owner)
         except FileExistsError as e:
             raise HTTPException(409, f"project {body.id} already exists") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        out = {"id": body.id, "name": (await hub.get(body.id)).ws.project.name}
-        # Whoever creates it worked on it: it heads their Recently worked on.
-        await asyncio.to_thread(note_use, body.id, "owner")
-        if group is not None:
-            hub.groups.set_project_group(body.id, group, by=auth.current_uid())
-            hub.env_changed([body.id])
-            out["group"] = hub.groups.group_of(body.id, fresh=True)
+        return await started(body.id, group, {"id": body.id, "name": (await hub.get(body.id)).ws.project.name})
+
+    @app.post("/api/projects/{project}/fork")
+    async def project_fork(project: str, body: ProjectFork) -> dict[str, Any]:
+        """A copy of the project's code as a new project, owned by whoever
+        asks (Hub.fork): anyone who can open the project and is signed in."""
+        ident = auth.current()
+        await asyncio.to_thread(require, project, "viewer")
+        if ident is not None and not ident.uid:
+            raise HTTPException(403, "sign in to make a copy: it is a project of your own")
+        group = body.group or None
+        check_new_group(group)
+        try:
+            out = await hub.fork(project, body.id, body.name, access=body.access)
+        except FileExistsError as e:
+            raise HTTPException(409, f"project {body.id} already exists") from e
+        except KeyError as e:
+            raise HTTPException(404, f"no project {project}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        out = await started(body.id, group, out)
+        if group is not None:  # what the group gives it is no longer needed
+            waiting = {r["name"] for r in (await hub.get(body.id)).ws.env_state()["requests"]}
+            out["needs"] = [n for n in out["needs"] if n in waiting]
         return out
 
     @app.put("/api/projects/{project}/template")

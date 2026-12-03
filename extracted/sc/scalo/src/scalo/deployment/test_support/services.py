@@ -29,8 +29,8 @@ from scalo.deployment.test_support.images import mirror_image
 from scalo.deployment.test_support.shared_service import HttpReady, LogReady, ServiceSpec, SharedContainer
 
 # renovate: datasource=docker depName=clickhouse/clickhouse-server
-CLICKHOUSE_TAG = "26.3.64.3"
-CLICKHOUSE_DIGEST = "sha256:deadd72fe8b8b8608f8b7d6a988fcb5a8aee21dfaadc0f106c75f21bb9536395"
+CLICKHOUSE_TAG = "26.3.71.3"
+CLICKHOUSE_DIGEST = "sha256:232a7ff4126e858736e54ad25541decda3afe68e28ea45853bd5d1b6248ce6dc"
 CLICKHOUSE_IMAGE = f"clickhouse/clickhouse-server:{CLICKHOUSE_TAG}@{CLICKHOUSE_DIGEST}"
 CLICKHOUSE_HTTP_PORT = 8123
 CLICKHOUSE_NATIVE_PORT = 9000
@@ -45,8 +45,8 @@ KAFKA_IMAGE = f"apache/kafka:{KAFKA_TAG}@{KAFKA_DIGEST}"
 KAFKA_PORT = 9092
 
 # renovate: datasource=docker depName=openbao/openbao
-OPENBAO_TAG = "2.7.2"
-OPENBAO_DIGEST = "sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f"
+OPENBAO_TAG = "2.7.3"
+OPENBAO_DIGEST = "sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
 OPENBAO_IMAGE = f"openbao/openbao:{OPENBAO_TAG}@{OPENBAO_DIGEST}"
 OPENBAO_PORT = 8200
 

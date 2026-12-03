@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from esphome.core import CORE
 from esphome.storage_json import StorageJSON
 
+from ...helpers.api import CommandError
 from ...helpers.async_ import run_in_executor
-from ...helpers.remote_build_layout import parse_from_configuration as parse_remote_build_path
+from ...helpers.esphome_env import esphome_subprocess_env
 from ...helpers.sibling_cli import find_esptool_cmd
 from ...helpers.storage_path import resolve_storage_path
 from ...helpers.version_compat import release_line_at_least
-from ...models import OTA_PORT, FirmwareJob, JobType
+from ...models import OTA_PORT, ErrorCode, FirmwareJob, JobType
 from . import lifecycle
 from .constants import (
     _OTA_ADDRESS_CACHE_JOB_TYPES,
@@ -34,6 +32,19 @@ _LOGGER = logging.getLogger(__name__)
 _SKIP_BOOTLOADER_RELEASE = (2026, 10)
 
 
+# ``esphome prune`` first shipped in this release line.
+_PRUNE_RELEASE = (2026, 12)
+
+
+def require_prune_support() -> None:
+    """Raise ``PRECONDITION_FAILED`` when the installed esphome has no ``prune`` command."""
+    if not release_line_at_least(_installed_esphome_version, _PRUNE_RELEASE):
+        raise CommandError(
+            ErrorCode.PRECONDITION_FAILED,
+            f"esphome {_installed_esphome_version} has no prune command",
+        )
+
+
 def effective_skip_bootloader(job: FirmwareJob) -> bool:
     """Whether *job*'s spawned compile may carry ``--skip-bootloader``."""
     version = job.target_esphome_version or _installed_esphome_version
@@ -41,22 +52,8 @@ def effective_skip_bootloader(job: FirmwareJob) -> bool:
 
 
 def compose_subprocess_env(job: FirmwareJob) -> dict[str, str]:
-    """
-    Return the env dict for *job*'s ``esphome`` subprocess.
-
-    Layers ``os.environ`` + :data:`ESPHOME_SUBPROCESS_ENV`, then
-    for receiver-side remote-build jobs pins ``ESPHOME_DATA_DIR``
-    to the per-build subtree under ``CORE.data_dir`` and drops the
-    ``ESPHOME_IS_HA_ADDON`` marker so the override is honoured.
-    """
-    env = {**os.environ, **ESPHOME_SUBPROCESS_ENV}
-    remote_build_path = parse_remote_build_path(job.configuration)
-    if remote_build_path is not None:
-        env["ESPHOME_DATA_DIR"] = str(remote_build_path.data_dir(Path(CORE.data_dir)))
-        # esphome's CORE.data_dir prefers is_ha_addon() over ESPHOME_DATA_DIR; an
-        # add-on receiver would write artefacts to /data and ignore the override.
-        env.pop("ESPHOME_IS_HA_ADDON", None)
-    return env
+    """Return the env dict for *job*'s ``esphome`` subprocess; blocking (stats the data dir)."""
+    return esphome_subprocess_env(job.configuration, ESPHOME_SUBPROCESS_ENV)
 
 
 def build_command(
@@ -84,6 +81,7 @@ def build_command(
         # the config_dir at the call site — same shape as the legacy
         # dashboard's ``EsphomeCleanAllHandler``.
         JobType.RESET_BUILD_ENV: "clean-all",
+        JobType.PRUNE_BUILD_ENV: "prune",
     }
     # cache_args go before the subcommand — esphome's argparse
     # parses them on the top-level parser, not the per-subcommand
@@ -96,8 +94,10 @@ def build_command(
         "--dashboard",
         *(cache_args or []),
         cmd_map[job_type],
-        config_path,
     ]
+    if job_type != JobType.PRUNE_BUILD_ENV:
+        # ``prune`` works on the shared installs and takes no configuration.
+        cmd.append(config_path)
     if job_type == JobType.INSTALL:
         # Without --no-logs the CLI tails logs forever after the
         # upload, never returning — the job would never complete.

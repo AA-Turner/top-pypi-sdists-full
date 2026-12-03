@@ -95,7 +95,7 @@ def sync_detailed(
     to `off` clears the schedule.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAiSettingsUpdate):
 
@@ -134,7 +134,7 @@ def sync(
     to `off` clears the schedule.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAiSettingsUpdate):
 
@@ -168,7 +168,7 @@ async def asyncio_detailed(
     to `off` clears the schedule.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAiSettingsUpdate):
 
@@ -205,7 +205,7 @@ async def asyncio(
     to `off` clears the schedule.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAiSettingsUpdate):
 

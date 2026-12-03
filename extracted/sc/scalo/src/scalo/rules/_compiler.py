@@ -16,14 +16,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-import cel as _cel
 import grippo
 
-from scalo.expression.cel import compile_diagnosed
+from scalo._grippo import panics_as_errors
+from scalo.expression.cel import Program, compile_diagnosed
 from scalo.expression.profile import ProfileConfig, cascade_profile
 
 from ._errors import RuleDiagnostic, error, quoted, warning
-from ._fields import COMPOSITE, Found, parse_path
+from ._fields import COMPOSITE, Found, NumberText, normalised_number, parse_path
 from ._shape import ActionSpec, MatchSpec, RuleSetSpec, RuleSpec
 
 __all__ = [
@@ -38,6 +38,7 @@ __all__ = [
     "FieldSlot",
     "Leaf",
     "Literal",
+    "LoweredCondition",
     "TableLookup",
     "build",
 ]
@@ -105,8 +106,15 @@ class AllOf:
 class CelCondition:
     """A compiled CEL Fast condition and the top-level names it reads."""
 
-    program: _cel.Program
+    program: Program
     names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LoweredCondition:
+    """A ``when`` grippo lowered to checks it runs on the record's JSON."""
+
+    program: grippo.Program
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +139,7 @@ class TableLookup:
     field: int
 
 
-type Condition = Leaf | AllOf | CelCondition | None
+type Condition = Leaf | AllOf | LoweredCondition | CelCondition | None
 type Action = Literal | Copy | TableLookup
 
 
@@ -180,8 +188,27 @@ def _regex_matcher(pattern: str) -> grippo.StrMatcher | str:
         return f"is not a pattern the regex engine accepts: {e}"
 
 
+def _lowered(text: str, *, allow_regex: bool) -> grippo.Program | None:
+    """Return ``text`` lowered by grippo, or None when grippo can't lower it and cel runs it instead.
+
+    ``has(a.b)`` reads false when ``a`` is absent, where cel would raise and the condition would not hold.
+    """
+    try:
+        with panics_as_errors():
+            lowered = grippo.Program.compile(text, allow_regex=allow_regex, missing_parent_false=True)
+    except Exception:
+        return None
+    return lowered if isinstance(lowered, grippo.Program) else None
+
+
 def _regex_test(matcher: grippo.StrMatcher) -> Callable[[Found], bool]:
-    return lambda found: isinstance(found, str) and matcher.is_match(found)
+    def test(found: Found) -> bool:
+        if not isinstance(found, str):
+            return False
+        with panics_as_errors():
+            return matcher.is_match(found)
+
+    return test
 
 
 def _exists(found: Found) -> bool:
@@ -193,7 +220,10 @@ def _exists(found: Found) -> bool:
 def _text_test(op: str, operand: str) -> Callable[[Found], bool]:
     match op:
         case "equals":
-            return lambda found: isinstance(found, str) and found == operand
+            number = normalised_number(operand)
+            return lambda found: (
+                isinstance(found, str) and found == (number if isinstance(found, NumberText) else operand)
+            )
         case "starts_with":
             return lambda found: isinstance(found, str) and found.startswith(operand)
         case "ends_with":
@@ -380,7 +410,10 @@ class _Builder:
             self.fault(at, "has `value` beside `from` or `lookup`, so give one", rule)
         return None
 
-    def when(self, rule: str, at: str, text: str) -> CelCondition | _Failed:
+    def when(self, rule: str, at: str, text: str) -> LoweredCondition | CelCondition | _Failed:
+        lowered = _lowered(text, allow_regex=self.options.profile.allow_regex)
+        if lowered is not None:
+            return LoweredCondition(lowered)
         program, found = compile_diagnosed(text, self.options.profile)
         if program is None:
             for diagnostic in found:

@@ -119,8 +119,8 @@ def clean_env(extra: dict = None, strict: bool = False) -> dict:
     # its pane (browserview) - set after the strip, so it wins over an inherited one
     env.update(extra or {})
     # ...and the CLI's own memory off, after the strip that takes every inherited CLAUDE_CODE_* away (agents.child_env says why)
-    from .clis import NO_MEMORY
-    env.update(NO_MEMORY)
+    from .clis import HELD_CALLS, NO_MEMORY
+    env.update({**NO_MEMORY, **HELD_CALLS})
     # the pane IS a real terminal (xterm.js): say so. A service started with no TERM, or TERM=dumb,
     # made codex stop at "Codex's interactive TUI may not work in this terminal. Continue? [y/N]"
     # before a single prompt - the owner typed y into a box that was built for exactly this.
@@ -619,7 +619,7 @@ class Term:
         self.release_asks()
         self._emit(None)
     def release_asks(self):
-        """Asks held for this task (a stranger's permit, an AskUserQuestion) let go once the process is gone: a dead session is refused, not waited on."""
+        """Asks held for this task (a stranger's permit, a Reason Network ask) let go once the process is gone: a dead session is refused, not waited on."""
         if self.task_id:
             from . import workerstate as ws
             ws.release(self.task_id)
@@ -666,6 +666,12 @@ class Term:
 
     def phase(self) -> str: return stable_phase_of(self)
     def waiting(self) -> bool: return self.phase() == 'parked'
+    def turn_mark(self):
+        "The turn at work by its own hooks (general.turn_of): its prompt's start until its Stop or end - UNTOLD for a CLI whose hooks said nothing."
+        from . import general, workerstate as ws
+        e = ws.newest(self.store, self.task_id, kinds=('working', 'turn_end', *ws.TERMINAL)) if getattr(self, 'store', None) and self.task_id else None
+        if not e or str(e.get('Sid')) != str(self.sid): return general.UNTOLD
+        return getattr(self, 'turn_at', 0) or general.UNTOLD if self.alive and e['Kind'] == 'working' else None
 
     def info(self, tail=0, details=True):
         # module functions, not methods: the tests' fakes (and any other stand-in) need only tail() and idle()
@@ -728,7 +734,7 @@ def worker_fields(store, t) -> dict:
     except Exception: ask = False
     sub = ws.sub_state(bool(w), ask, req)
     # ...and EVERY question of the ask, in order - one card answers them together (2026-09-28); `held` while a hook
-    # holds the ask open (hooks.ask), so the card can offer to let the terminal have it instead
+    # holds the ask open (reasonnet ask_user), so the card can offer to let the terminal have it instead
     try: qs = ws.question_group(store, t) if (w and req and store is not None) else []
     except Exception: qs = []
     return {'waiting': bool(w), 'request': req, 'state': sub, 'questions': qs if len(qs) > 1 else [],
@@ -1241,12 +1247,10 @@ def open_session(store, agent: str = None, task_id: int = None, repo: str = None
     # One scrub for BOTH roads: the prompt is about to go either into argv (seed_argv) or be
     # typed into the pane, and either way it reaches the CLI's provider. See redact.py.
     seed = redact.scrub(paragraphs(seed_fn(cwd))) if (seed_fn and agent) else None
-    # CODEX ASKS IN WORDS (the owner, 2026-09-28: "you can't do this for codex"): it has no question tool and its hooks
-    # cannot wait on us, so it is told the marker regular agents use - one line per question - and its Stop hook turns
-    # them into questions the card answers together (hooks._events). Claude asks through AskUserQuestion instead.
-    if seed and cli_named(profile, argv) == 'codex':
-        from . import selfclose as _sc
-        seed = f'{seed}\n\n{_sc.ASK_LINE}'
+    # A CODEX WITH NONE OF TASKUARY'S TOOLS ASKS IN WORDS (the owner, 2026-09-28: "you can't do this for codex"): told the marker, its Stop hook
+    # reads it (hooks._events). One with them asks through ask_owner only - told both, it asked twice (selfclose.asks_in_words)
+    from . import selfclose as _sc
+    if seed and _sc.asks_in_words(cli_named(profile, argv), mode): seed = f'{seed}\n\n{_sc.ASK_LINE}'
     # ...kept as sent, so the record can tell Taskuary's instructions from what the owner typed into the pane (sessionrecord.keep_seed)
     if seed and task_id:
         from . import sessionrecord as _sr
@@ -2886,35 +2890,6 @@ def type_into(t, text: str, done=None, brief: bool = False):
     threading.Thread(target=run, daemon=True).start()
 
 
-FORM_KEY_GAP = 0.8                  # between keys on Claude's question form - a digit re-draws the next tab
-
-
-def answer_form(t, picks) -> None:
-    """Answer Claude's AskUserQuestion form in the pane, every question at once (MEASURED 2026-09-28 on Claude Code
-    2.1.283 - the owner's "never tested that but i don't believe it would work"; before, the words of one answer were
-    typed into whichever question the form stood on).
-
-    The form is a tab row, one tab per question, then Submit. Left from the first tab stops there, so len+1 of them
-    returns to question 1 whatever tab it was on. On a question a DIGIT picks that option AND moves on; your own
-    words are the "Type something." row (the digit after the last option), then the words, then Enter. The last tab
-    is a review whose "1" submits every answer together. `picks` = [(choices, answer)], in order. Own thread."""
-    picks = [(list(c or []), ' '.join(str(a or '').split())) for c, a in picks]
-    if is_acp(t): return t.say(' '.join(a for _c, a in picks if a))    # no form on screen over ACP: the answers are its next prompt
-    def go():
-        for _ in range(len(picks) + 1):
-            t.write('\x1b[D'); time.sleep(.15)
-        time.sleep(FORM_KEY_GAP)
-        for choices, said in picks:
-            n = next((i + 1 for i, c in enumerate(choices) if str(c).strip().lower() == said.lower()), None)
-            if n: t.write(str(n))
-            else:
-                t.write(str(len(choices) + 1)); time.sleep(FORM_KEY_GAP)
-                t.write(clean_typed(said)); time.sleep(.4); t.write('\r')
-            time.sleep(FORM_KEY_GAP)
-        t.write('1')                     # "1. Submit answers" on the review
-    threading.Thread(target=go, daemon=True).start()
-
-
 def queue_codex(t, text: str) -> bool:
     """Hand `text` to a live codex session as its next user turn with `codex queue` (0.149+) - True when codex
     took it. Keystrokes into a TUI can land garbled or into whatever box is focused; the queue wakes an idle
@@ -2953,17 +2928,6 @@ def session_for(task_id):
     return next((x for x in mine if x.alive), None) or (max(mine, key=lambda x: x.started) if mine else None)
 
 
-def cancel_turn(task_id) -> bool:
-    """Stop THIS TURN of a task's coding session - the x on its running turn (server /agent/cancel) and the Assistant's "stop the agent"
-    alike: ACP's session/cancel, a pty's Esc, the key its CLI stops on. The session stays and what is typed next carries on."""
-    live = session_for(task_id)
-    if not live: return False
-    if is_acp(live): return bool(live.cancel())
-    if not getattr(live, 'alive', False): return False
-    live.write('\x1b')
-    return True
-
-
 def transcript_for(store, task_id) -> tuple:
     """(text, agent, sid) to wrap a task up from. A session still in memory is read live;
     otherwise the one the last session filed when it ended. Wrapping up must not depend on a
@@ -2980,7 +2944,8 @@ def transcript_for(store, task_id) -> tuple:
 
 
 def live_sessions(tail=3, details=True):
-    return [_info(t, tail, details) for t in list(SESSIONS.values()) if t.alive]
+    from . import blackboard as bb
+    with bb.one_status(): return [_info(t, tail, details) for t in list(SESSIONS.values()) if t.alive]     # ...one git status a checkout (listing)
 
 
 def close(sid, behind: bool = False, then=None):

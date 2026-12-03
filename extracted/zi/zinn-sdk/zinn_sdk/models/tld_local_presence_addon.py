@@ -18,7 +18,7 @@ class TldLocalPresenceAddon:
     """
     Attributes:
         company_only (bool): The registry's trustee serves only a company owner, never a person.
-        per_year (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        per_year (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
     """
 
     company_only: bool

@@ -80,8 +80,8 @@ def sync_detailed(
      The dashboard captures `utm_*`, `ref`, `zd_vid` (the product sites' visit id), the referring host
     and the landing page BEFORE the sign-in hop, and sends them here on the first signed-in page load.
     This is the only way an app sign-up can be attributed: self-registration provisions the organization
-    inside authentication, which never sees the landing URL (docs/750). Unknown keys are dropped, values
-    are capped, and the landing page is host and path only.
+    inside authentication, which never sees the landing URL. Unknown keys are dropped, values are
+    capped, and the landing page is host and path only.
 
     Recorded only against an organization the caller OWNS — a member of someone else's account did not
     bring it to us — and never under impersonation. A MEMBER who is not the owner (staff, an invited
@@ -132,8 +132,8 @@ def sync(
      The dashboard captures `utm_*`, `ref`, `zd_vid` (the product sites' visit id), the referring host
     and the landing page BEFORE the sign-in hop, and sends them here on the first signed-in page load.
     This is the only way an app sign-up can be attributed: self-registration provisions the organization
-    inside authentication, which never sees the landing URL (docs/750). Unknown keys are dropped, values
-    are capped, and the landing page is host and path only.
+    inside authentication, which never sees the landing URL. Unknown keys are dropped, values are
+    capped, and the landing page is host and path only.
 
     Recorded only against an organization the caller OWNS — a member of someone else's account did not
     bring it to us — and never under impersonation. A MEMBER who is not the owner (staff, an invited
@@ -179,8 +179,8 @@ async def asyncio_detailed(
      The dashboard captures `utm_*`, `ref`, `zd_vid` (the product sites' visit id), the referring host
     and the landing page BEFORE the sign-in hop, and sends them here on the first signed-in page load.
     This is the only way an app sign-up can be attributed: self-registration provisions the organization
-    inside authentication, which never sees the landing URL (docs/750). Unknown keys are dropped, values
-    are capped, and the landing page is host and path only.
+    inside authentication, which never sees the landing URL. Unknown keys are dropped, values are
+    capped, and the landing page is host and path only.
 
     Recorded only against an organization the caller OWNS — a member of someone else's account did not
     bring it to us — and never under impersonation. A MEMBER who is not the owner (staff, an invited
@@ -229,8 +229,8 @@ async def asyncio(
      The dashboard captures `utm_*`, `ref`, `zd_vid` (the product sites' visit id), the referring host
     and the landing page BEFORE the sign-in hop, and sends them here on the first signed-in page load.
     This is the only way an app sign-up can be attributed: self-registration provisions the organization
-    inside authentication, which never sees the landing URL (docs/750). Unknown keys are dropped, values
-    are capped, and the landing page is host and path only.
+    inside authentication, which never sees the landing URL. Unknown keys are dropped, values are
+    capped, and the landing page is host and path only.
 
     Recorded only against an organization the caller OWNS — a member of someone else's account did not
     bring it to us — and never under impersonation. A MEMBER who is not the owner (staff, an invited

@@ -26,10 +26,9 @@ class AgencyInvoiceLine:
         unit_price_minor (int | Unset):
         unit_label (str | Unset): "hour", "item", "word" — presentational only.
         discount_bps (int | Unset):
-        tax_rate_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        tax_rate_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         position (int | Unset):
         quantity_display (str | Unset): The quantity as the document prints it, at the precision that makes the row
             multiply out — 7 minutes at £60.00/h reads `0.116667`, and 0.116667 × 60 is £7.00 to the penny.

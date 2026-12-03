@@ -102,8 +102,8 @@ def sync_detailed(
     replies and account notifications in one stream.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
         limit (int | Unset):
         offset (int | Unset):
@@ -144,8 +144,8 @@ def sync(
     replies and account notifications in one stream.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
         limit (int | Unset):
         offset (int | Unset):
@@ -181,8 +181,8 @@ async def asyncio_detailed(
     replies and account notifications in one stream.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
         limit (int | Unset):
         offset (int | Unset):
@@ -221,8 +221,8 @@ async def asyncio(
     replies and account notifications in one stream.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
         limit (int | Unset):
         offset (int | Unset):

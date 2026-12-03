@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, date, timezone
 from zoneinfo import ZoneInfo
 from loguru import logger
 from . import buttons, calendar as cal, net as requests
+from .card import doubt as card_doubt, sent as card_sent
 
 GRAPH = cal.GRAPH
 MS_WRITE = 'Calendars.ReadWrite'
@@ -188,7 +189,7 @@ def remember(store, c: dict | None) -> dict | None:
         p = invite_of(r)
         if not p or p is c or key not in (p.get('ical_uid'), p.get('event_id')) or (p.get('start'), p.get('end'), p.get('update')) == (c.get('start'), c.get('end'), c.get('update')): continue
         if c.get('update') and (p.get('start'), p.get('end')) != (c.get('start'), c.get('end')): c['moved'] = True
-        sent = [env_of(x).get('act') for x in store.reviews_for_message(r['MessageId']) if x.get('DeliveryState') == 'sent' and env_of(x).get('kind') == 'calendar']
+        sent = [env_of(x).get('act') for x in store.reviews_for_message(r['MessageId']) if card_sent(x) and env_of(x).get('kind') == 'calendar']
         c['had'] = c.get('had') or {'accept': 'accepted', 'propose': 'tentative'}.get(next(iter(sent), ''), '') or p.get('had') or ''
         break
     return c
@@ -419,7 +420,7 @@ def open_on(store, m: dict) -> tuple:
     keeps both open - another press replaces it; an answer the calendar took (its review sent) closes its own."""
     inv, meet = needs_answer(invite_of(m)), bool(meet_of(m))
     if not (inv or meet): return False, False         # ...and no read of its reviews: a long chat's every line asked (2026-11-01)
-    sent = {env_of(r).get('act') for r in store.reviews_for_message(m['MessageId']) if r.get('DeliveryState') == 'sent' and env_of(r).get('kind') == 'calendar'}
+    sent = {env_of(r).get('act') for r in store.reviews_for_message(m['MessageId']) if card_sent(r) and env_of(r).get('kind') == 'calendar'}
     return inv and not sent & {'accept', 'decline', 'propose'}, meet and 'schedule' not in sent
 
 
@@ -527,14 +528,14 @@ def rsvp(store, mid: int, act: str, actor: str = 'owner') -> dict:
     from . import verdicts
     with _PRESS:
         mine = [r for r in store.reviews_for_message(int(mid)) if env_of(r).get('kind') == 'calendar' and env_of(r).get('act') != 'schedule']
-        if (r := next((r for r in mine if r.get('DeliveryState') == 'sent'), None)):
+        if (r := next((r for r in mine if card_sent(r)), None)):
             env = env_of(r)
             return {'reviewId': r['ReviewId'], 'taskId': r.get('TaskId'), 'sent': True, 'say': went_line(env), 'fix': None}
-        r = next((r for r in mine if r.get('Status') == 'pending' and r.get('DeliveryState') in ('sending', 'unknown')), None)
+        r = next((r for r in mine if r.get('Status') == 'pending' and card_doubt(r)), None)
         rid = r['ReviewId'] if r else draft(store, mid, act, actor=actor, note='')['reviewId']
         out = verdicts.decide(store, store.get_review(rid), 'approve', None, None, actor)
         r = store.get_review(rid) or {}
-        sent = bool(out.get('ok') and not out.get('send_error') and r.get('DeliveryState') == 'sent')
+        sent = bool(out.get('ok') and not out.get('send_error') and card_sent(r))
         return {'reviewId': rid, 'taskId': r.get('TaskId'), 'sent': sent, 'fix': out.get('send_fix'),
                 'say': went_line(env_of(r)) if sent else str(out.get('send_error') or 'The calendar was not told.')}
 
@@ -634,14 +635,40 @@ def best_slot(people: list, minutes: int = 30) -> dict | None:
     return best
 
 
-def from_people(a: dict) -> dict:
+YOU = 'You'
+def with_owner(store, people: list, tid=None) -> list:
+    """WHO CAN MAKE IT COUNTS HIM (walk 38: "3 of 3 can make it" on a four-person invite, his own calendar left out): `people` with his own row
+    first - his free time on each of their days, off his calendars, inside the hours they gave - unless he is one of them already or no
+    calendar of his could be read."""
+    from .senders import own_addresses
+    days = sorted({str(r['day']) for p in people for r in p.get('ranges') or []})
+    if not days or any(str(p.get('name') or '').strip().lower() in own_addresses(store) | {YOU.lower()} for p in people): return people
+    try: evs = busy(store, days=(date.fromisoformat(days[-1]) - date.today()).days + 1, sure=True, tid=tid) if can_book(store, tid) else None
+    except Exception as e: logger.debug(f'calwrite: his own times were not read for the grid - {e}'); evs = None
+    if evs is None: return people
+    hm = lambda m: f'{m // 60:02d}:{m % 60:02d}'
+    def mins(s, day, edge):
+        t = _dt(s); return t.hour * 60 + t.minute if t.date().isoformat() == day else edge
+    def free(day):
+        rs = [(_hm(r['from']), _hm(r['to'])) for p in people for r in p.get('ranges') or [] if str(r['day']) == day]
+        lo, hi, out = min(a for a, _ in rs), max(b for _, b in rs), []
+        on = [e for e in evs if not e.get('all_day') and e['start'][:10] <= day <= (e.get('end') or e['start'])[:10]]
+        for a, b in sorted((mins(e['start'], day, 0), mins(e.get('end') or e['start'], day, 1440)) for e in on):
+            if a > lo: out.append((lo, min(a, hi)))
+            lo = max(lo, b)
+        return [(a, b) for a, b in [*out, (lo, hi)] if a < b]
+    return [{'name': YOU, 'ranges': [{'day': d, 'from': hm(a), 'to': hm(b)} for d in days for a, b in free(d)]}, *people]
+
+
+def from_people(a: dict, store=None, tid=None) -> dict:
     """set_up_meeting's call as the meeting door takes it: `people` [{name, ranges?, guessed?}] -> `with`, `guessed`, the best slot as its
-    start and end (unless the call pins them), and `grid` - the view the invite card draws. An old call's `with` goes as it came."""
+    start and end (unless the call pins them), and `grid` - the view the invite card draws, him counted in it where `store` reads his
+    calendar (with_owner). An old call's `with` goes as it came."""
     ps = a.get('people')
     if not isinstance(ps, list):
         if not a.get('with'):
-            from .agenttools import refusal
-            raise ValueError(refusal('`people` was not given', 'call set_up_meeting again with them - who it is with, and the times each can make if known'))
+            from .agenttools import wrong
+            raise ValueError(wrong('set_up_meeting', '`people` was not given', a, 'people'))
         return a
     ps = [p if isinstance(p, dict) else {'name': str(p)} for p in ps if p]
     if not all(str(p.get('name') or '').strip() for p in ps): raise ValueError("each of `people` needs its `name` - a name or an address")
@@ -652,6 +679,7 @@ def from_people(a: dict) -> dict:
     if bad := next((r['day'] for p in ps for r in p.get('ranges') or [] if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(r.get('day') or ''))), None):
         raise ValueError(f"the day {bad!r} is not a date a calendar can hold - give each range's day as YYYY-MM-DD (2026-12-01)")
     mins = int(a.get('minutes') or 30)
+    if store is not None: ps = with_owner(store, ps, tid)
     out['grid'] = {'minutes': mins, 'people': ps}
     if not (a.get('start') and a.get('end')):
         b = best_slot(ps, mins)

@@ -22,11 +22,11 @@ class EmailMarketingSenderCreate:
     (name and from address only) or `smtp` (`host`, `username` and `password` required). A missing or malformed field
     for the chosen provider is refused by name (`refusal.campaigns.providerField`). Every secret (`password`, `api_key`,
     `api_secret`, `access_key_id`, `secret_access_key`) goes to the secret store and is never returned; `region`,
-    `domain` and `message_stream` are kept as the connection's `settings`. `kind: managed` (Zinn® managed delivery,
-    docs/1052 §3.2e) needs only `name` and `from_address`: the From domain is created at our sending provider and its
-    records are returned on the sender's `managed` object; `data_location` picks EU (held until the EU route opens) or
-    Global, and defaults to the billing country's. Refused with `refusal.campaigns.managedNotOpen` when the line is not
-    open to the organisation and `refusal.campaigns.managedDataLocation` for any other location.
+    `domain` and `message_stream` are kept as the connection's `settings`. `kind: managed` (Zinn® managed delivery)
+    needs only `name` and `from_address`: the From domain is created at our sending provider and its records are
+    returned on the sender's `managed` object; `data_location` picks EU (held until the EU route opens) or Global, and
+    defaults to the billing country's. Refused with `refusal.campaigns.managedNotOpen` when the line is not open to the
+    organisation and `refusal.campaigns.managedDataLocation` for any other location.
 
         Attributes:
             name (str):

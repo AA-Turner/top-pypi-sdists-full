@@ -112,7 +112,7 @@ def sync_detailed(
     is paid by then.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CapturePayPalOrderBody):
 
@@ -157,7 +157,7 @@ def sync(
     is paid by then.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CapturePayPalOrderBody):
 
@@ -197,7 +197,7 @@ async def asyncio_detailed(
     is paid by then.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CapturePayPalOrderBody):
 
@@ -240,7 +240,7 @@ async def asyncio(
     is paid by then.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CapturePayPalOrderBody):
 

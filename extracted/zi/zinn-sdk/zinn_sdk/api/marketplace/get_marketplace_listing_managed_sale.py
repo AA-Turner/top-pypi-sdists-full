@@ -78,12 +78,11 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceManagedSaleState]:
     """The managed-sale add-on for your own listing — offered, its price, whether this listing qualifies.
 
-     s1014 L69 (docs/1068 §9e, owner 2026-10-20). Our deal desk runs the sale for a flat fee per sale
-    (the catalogue row `marketplace_managed_sale`, USD 499 converted to the caller's currency like every
-    add-on). Only for a business listing (website, Shopify store, Amazon FBA business, Etsy shop) whose
-    asking price (its dearest package) is UNDER `deal_desk_from_usd_minor` (default USD 100,000); at or
-    above it the free deal desk helps instead (`reason: dealDeskInstead`). The seller's own listing only
-    (404 otherwise).
+     Our deal desk runs the sale for a flat fee per sale (the catalogue row `marketplace_managed_sale`,
+    USD 499 converted to the caller's currency like every add-on). Only for a business listing (website,
+    Shopify store, Amazon FBA business, Etsy shop) whose asking price (its dearest package) is UNDER
+    `deal_desk_from_usd_minor` (default USD 100,000); at or above it the free deal desk helps instead
+    (`reason: dealDeskInstead`). The seller's own listing only (404 otherwise).
 
     Args:
         listing_id (UUID):
@@ -117,12 +116,11 @@ def sync(
 ) -> Error | MarketplaceManagedSaleState | None:
     """The managed-sale add-on for your own listing — offered, its price, whether this listing qualifies.
 
-     s1014 L69 (docs/1068 §9e, owner 2026-10-20). Our deal desk runs the sale for a flat fee per sale
-    (the catalogue row `marketplace_managed_sale`, USD 499 converted to the caller's currency like every
-    add-on). Only for a business listing (website, Shopify store, Amazon FBA business, Etsy shop) whose
-    asking price (its dearest package) is UNDER `deal_desk_from_usd_minor` (default USD 100,000); at or
-    above it the free deal desk helps instead (`reason: dealDeskInstead`). The seller's own listing only
-    (404 otherwise).
+     Our deal desk runs the sale for a flat fee per sale (the catalogue row `marketplace_managed_sale`,
+    USD 499 converted to the caller's currency like every add-on). Only for a business listing (website,
+    Shopify store, Amazon FBA business, Etsy shop) whose asking price (its dearest package) is UNDER
+    `deal_desk_from_usd_minor` (default USD 100,000); at or above it the free deal desk helps instead
+    (`reason: dealDeskInstead`). The seller's own listing only (404 otherwise).
 
     Args:
         listing_id (UUID):
@@ -151,12 +149,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceManagedSaleState]:
     """The managed-sale add-on for your own listing — offered, its price, whether this listing qualifies.
 
-     s1014 L69 (docs/1068 §9e, owner 2026-10-20). Our deal desk runs the sale for a flat fee per sale
-    (the catalogue row `marketplace_managed_sale`, USD 499 converted to the caller's currency like every
-    add-on). Only for a business listing (website, Shopify store, Amazon FBA business, Etsy shop) whose
-    asking price (its dearest package) is UNDER `deal_desk_from_usd_minor` (default USD 100,000); at or
-    above it the free deal desk helps instead (`reason: dealDeskInstead`). The seller's own listing only
-    (404 otherwise).
+     Our deal desk runs the sale for a flat fee per sale (the catalogue row `marketplace_managed_sale`,
+    USD 499 converted to the caller's currency like every add-on). Only for a business listing (website,
+    Shopify store, Amazon FBA business, Etsy shop) whose asking price (its dearest package) is UNDER
+    `deal_desk_from_usd_minor` (default USD 100,000); at or above it the free deal desk helps instead
+    (`reason: dealDeskInstead`). The seller's own listing only (404 otherwise).
 
     Args:
         listing_id (UUID):
@@ -188,12 +185,11 @@ async def asyncio(
 ) -> Error | MarketplaceManagedSaleState | None:
     """The managed-sale add-on for your own listing — offered, its price, whether this listing qualifies.
 
-     s1014 L69 (docs/1068 §9e, owner 2026-10-20). Our deal desk runs the sale for a flat fee per sale
-    (the catalogue row `marketplace_managed_sale`, USD 499 converted to the caller's currency like every
-    add-on). Only for a business listing (website, Shopify store, Amazon FBA business, Etsy shop) whose
-    asking price (its dearest package) is UNDER `deal_desk_from_usd_minor` (default USD 100,000); at or
-    above it the free deal desk helps instead (`reason: dealDeskInstead`). The seller's own listing only
-    (404 otherwise).
+     Our deal desk runs the sale for a flat fee per sale (the catalogue row `marketplace_managed_sale`,
+    USD 499 converted to the caller's currency like every add-on). Only for a business listing (website,
+    Shopify store, Amazon FBA business, Etsy shop) whose asking price (its dearest package) is UNDER
+    `deal_desk_from_usd_minor` (default USD 100,000); at or above it the free deal desk helps instead
+    (`reason: dealDeskInstead`). The seller's own listing only (404 otherwise).
 
     Args:
         listing_id (UUID):

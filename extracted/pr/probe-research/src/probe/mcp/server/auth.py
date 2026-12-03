@@ -8,6 +8,8 @@ import time
 import weakref
 from collections import OrderedDict
 from typing import Any
+from urllib.parse import urlsplit
+
 import httpx
 from ...sdk.settings.settings import resolve
 from ...foundation.tls.tls import ssl_context
@@ -22,12 +24,45 @@ def _oauth_discovery() -> dict | None:
 
     Enabled by default so a hosted MCP client can find the authorization server
     and start the OAuth flow. ``PROBE_MCP_OAUTH=0`` turns it off; the resource and
-    authorization-server URLs are overridable for self-host."""
+    authorization-server URLs are overridable for self-host.
+
+    ``PROBE_MCP_RESOURCE_URLS`` is a comma list of the origins this server answers
+    on; unset, the single ``PROBE_MCP_RESOURCE_URL`` is read as before. The list
+    has its own name so an older image given a newer manifest (apply_only, an
+    image rollback) ignores it instead of naming the whole list as one origin.
+    Each request is told the one it arrived at (`get_host_resource`); the
+    authorization server is one issuer for all of them."""
     if _env("MCP_OAUTH", "1") != "1":
         return None
-    resource = _env("MCP_RESOURCE_URL", "https://mcp.research.prbe.ai").rstrip("/")
+    raw = _env("MCP_RESOURCE_URLS") or _env("MCP_RESOURCE_URL", "https://mcp.research.prbe.ai") or ""
+    resources = [origin.strip().rstrip("/") for origin in raw.split(",")]
+    resources = [origin for origin in resources if origin] or [""]
     auth_server = _env("MCP_AUTH_SERVER", "https://api.research.prbe.ai").rstrip("/")
-    return {"resource": resource, "authorization_servers": [auth_server]}
+    return {"resources": resources, "authorization_servers": [auth_server]}
+
+
+def _normalize_host(host: str | None) -> str:
+    """A host compared as DNS does: lower-case, no port, no trailing dot; malformed = ""."""
+    try:
+        name = urlsplit(f"//{(host or '').strip()}").hostname or ""
+    except ValueError:  # a malformed Host or origin (`[`) matches nothing, never a 500
+        return ""
+    return name.lower().removesuffix(".")
+
+
+def get_host_resource(discovery: dict, host: str | None) -> str:
+    """The configured origin whose host is the request's `Host`, else the first.
+
+    RFC 9728: a client refuses metadata whose `resource` is not the URL it
+    connected to, so each alias is named back to its own callers. An unknown or
+    missing Host gets the first origin, which is what one value always gave."""
+    resources = discovery["resources"]
+    wanted = _normalize_host(host)
+    if wanted:
+        for origin in resources:
+            if _normalize_host(origin.partition("://")[2]) == wanted:
+                return origin
+    return resources[0]
 
 
 # Rejections are cached so a client retrying a dead token costs one upstream call

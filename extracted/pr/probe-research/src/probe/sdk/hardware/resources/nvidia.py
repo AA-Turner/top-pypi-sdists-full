@@ -9,6 +9,7 @@ devices (machine-scope beats mis-attribution); DCGM-exporter is the MIG-correct 
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 from probe.sdk.hardware.types import HwSample
 
@@ -16,14 +17,16 @@ _UNSET = object()
 
 
 class NvidiaResource:
-    def __init__(self, nvml, pid: int, visible: set[int] | None) -> None:
+    def __init__(self, nvml, pid: int, visible: set[int] | None, spec: str | None = None) -> None:
         self._nvml = nvml
         self._pid = pid
         self._visible = visible  # None means "all devices"
+        self._spec = spec  # the CUDA_VISIBLE_DEVICES it was opened with
         self._err = getattr(nvml, "NVMLError", Exception)
 
     @classmethod
-    def create(cls, nvml=None, pid: int | None = None, visible_devices=_UNSET, *, strict_visible=False):
+    def create(cls, nvml=None, pid: int | None = None, visible_devices=_UNSET, *, strict_visible=False,
+               env: Mapping[str, str] | None = None):  # fmt: skip
         if nvml is None:
             try:
                 import pynvml as nvml  # lazy: absence disables the source
@@ -33,11 +36,18 @@ class NvidiaResource:
             nvml.nvmlInit()
         except Exception:
             return None  # availability probe: no NVML, no source, no error
+        try:
+            count = nvml.nvmlDeviceGetCount()
+        except Exception:
+            count = 0
+        if count == 0:  # a leftover NVML on an AMD host lists nothing: give the next GPU reader its turn
+            cls(nvml, 0, None).close()
+            return None
         if pid is None:
             pid = os.getpid()
         if visible_devices is _UNSET:
-            visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
-        res = cls(nvml, pid, None)
+            visible_devices = (os.environ if env is None else env).get("CUDA_VISIBLE_DEVICES")
+        res = cls(nvml, pid, None, visible_devices)
         res._visible = res._resolve_visible(visible_devices)
         if strict_visible and visible_devices is not None and res._visible is None:
             res.close()
@@ -91,11 +101,11 @@ class NvidiaResource:
         for i in range(n):
             h = self._nvml.nvmlDeviceGetHandleByIndex(i)
             try:
-                names.append(str(self._nvml.nvmlDeviceGetName(h)))
-                totals.append(int(self._nvml.nvmlDeviceGetMemoryInfo(h).total))
+                name, total = str(self._nvml.nvmlDeviceGetName(h)), int(self._nvml.nvmlDeviceGetMemoryInfo(h).total)
             except self._err:
-                names.append("unknown")
-                totals.append(0)
+                name, total = "unknown", 0  # one entry in each list, so the two stay aligned
+            names.append(name)
+            totals.append(total)
         cuda = self._nvml.nvmlSystemGetCudaDriverVersion_v2()
         return {
             "gpu_count": n,
@@ -107,6 +117,17 @@ class NvidiaResource:
 
     def get_device_uuid(self, index: int) -> str:
         return str(self._nvml.nvmlDeviceGetUUID(self._nvml.nvmlDeviceGetHandleByIndex(index)))
+
+    def get_visible_uuids(self) -> list[str]:
+        """A modern MIG entry (`MIG-<uuid>`) is its own UUID, sent as written."""
+        if self._visible is None:
+            migs = [e.strip() for e in str(self._spec or "").split(",") if e.strip().startswith("MIG-")]
+            if migs:
+                return migs
+            indices: list[int] = list(range(self._nvml.nvmlDeviceGetCount()))
+        else:
+            indices = sorted(self._visible)
+        return [self.get_device_uuid(index) for index in indices]
 
     def sample(self, ts: float) -> list[HwSample]:
         samples: list[HwSample] = []

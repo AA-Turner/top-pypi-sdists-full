@@ -48,7 +48,11 @@ from coord.board_doctor_permissions import SweepPermissionError
 from coord.board_doctor_policy import (
     ALLOWLIST,
     AUTO_DISPATCHERS,
+    CAUSE_CI_TRIAGE_MECHANICAL,
     INVESTIGATE_CAUSES,
+    _ci_infra_rerun_counter_key,
+    _ci_red_infra_rerun_bypass,
+    _ci_red_mechanic_bypass,
     _clear_stale_latch,
     _dispatch_conflict_fix,
     _fixit_rebudget_eligible,
@@ -68,6 +72,7 @@ from coord.board_doctor_policy import (
     policy_tier_of,
     write_drive_escalation,
 )
+from coord.ci_store import CIFailureDetail
 from coord.config import Config
 from coord.drive_queue import (
     Blocked,
@@ -153,7 +158,10 @@ class TestPolicyTierOf:
         # on an open, unqueued `after=` pre-req gets the pre-req enqueued.
         # #4045 adds a fourteenth: a row whose live gates already name a
         # dispatchable `next_action` that nothing has performed gets that
-        # action re-derived fresh and performed directly.
+        # action re-derived fresh and performed directly. #4269 adds a
+        # fifteenth: a `blocked` row the drive itself already diagnosed as
+        # the #1526 review/merge-gate divergence reuses the SAME "merge"
+        # action `CAUSE_MERGE_PENDING_STUCK` already does.
         assert ALLOWLIST == {
             CAUSE_CEILING_BLOCKED_MERGEABLE: "drive_queue_requeue",
             queue_diagnose.CAUSE_PR_MERGED: "mark_done",
@@ -169,6 +177,7 @@ class TestPolicyTierOf:
             board_doctor_policy.CAUSE_MERGE_NEVER_ATTEMPTED: "merge",
             CAUSE_STRANDED_PREREQ: "drive_queue_add",
             board_doctor_policy.CAUSE_NEXT_ACTION_UNPERFORMED: "restage",
+            board_doctor_policy.CAUSE_MERGE_GATE_DISAGREEMENT: "merge",
         }
 
     def test_every_other_cause_is_alert_tier_today(self) -> None:
@@ -1155,6 +1164,287 @@ class TestIsSealedConfinedFailure:
         assert queue_diagnose.is_sealed_confined_failure(("tests/acceptance/test_x.py",), ()) is False
 
 
+class TestRootPushDue:
+    """:func:`coord.board_doctor_policy.root_push_due` — the pure #4264
+    guarantee-delivery clock, no DB and no real clock involved."""
+
+    def test_never_delivered_is_always_due(self) -> None:
+        assert board_doctor_policy.root_push_due(
+            last_delivered_at=None, now=1_000.0, redeliver_interval_hours=6.0,
+        ) is True
+
+    def test_delivered_within_the_interval_is_not_due(self) -> None:
+        assert board_doctor_policy.root_push_due(
+            last_delivered_at=1_000.0, now=1_000.0 + 5 * 3600.0,
+            redeliver_interval_hours=6.0,
+        ) is False
+
+    def test_delivered_past_the_interval_is_due_again(self) -> None:
+        assert board_doctor_policy.root_push_due(
+            last_delivered_at=1_000.0, now=1_000.0 + 7 * 3600.0,
+            redeliver_interval_hours=6.0,
+        ) is True
+
+    def test_exactly_at_the_boundary_is_due(self) -> None:
+        assert board_doctor_policy.root_push_due(
+            last_delivered_at=1_000.0, now=1_000.0 + 6 * 3600.0,
+            redeliver_interval_hours=6.0,
+        ) is True
+
+
+class TestAlertSkippedLogsCoveringEscalation:
+    """#4264: ``action=alert-skipped`` must name which escalation covered
+    the row and when (if ever) it was actually delivered — not just that
+    something covered it."""
+
+    def test_logs_the_covering_stage_and_never_delivered(self, capsys) -> None:
+        state.record_drive_escalation(
+            "acme/widgets", 77, stage="plan.blocked",
+            reason="blocked on a human decision", gate_readings="",
+            proposed_command="coord approve 77",
+        )
+
+        result = write_drive_escalation(
+            "acme/widgets", 77, stage="board-doctor:drive-queue",
+            reason="board-doctor: drive-queue row stuck",
+            gate_readings="queue=drive-queue | cause=ci_red",
+            proposed_command="coord status",
+            row=_row("acme/widgets#77", "ci_red"),
+        )
+
+        assert result == ALERT_SKIPPED
+        err = capsys.readouterr().err
+        assert "action=alert-skipped" in err
+        assert "acme/widgets" in err and "77" in err
+        assert "plan.blocked" in err
+        assert "never delivered to the phone" in err
+
+    def test_logs_a_real_delivered_at_when_the_notifier_actually_pushed(
+        self, capsys, monkeypatch,
+    ) -> None:
+        from coord.notifier.models import CONDITION_DRIVE_HALTED
+        from coord.notifier.store import NotifierState
+
+        state.record_drive_escalation(
+            "acme/widgets", 78, stage="plan.blocked",
+            reason="blocked on a human decision", gate_readings="",
+            proposed_command="coord approve 78",
+        )
+        fired_at = 1_700_000_000.0
+        fake_state = NotifierState(
+            ledger={
+                f"drive:acme/widgets#78:{CONDITION_DRIVE_HALTED}": {
+                    "subject": "drive:acme/widgets#78",
+                    "condition": CONDITION_DRIVE_HALTED,
+                    "fired_at": fired_at,
+                },
+            },
+        )
+        monkeypatch.setattr(
+            "coord.notifier.store.load_state", lambda: fake_state,
+        )
+
+        result = write_drive_escalation(
+            "acme/widgets", 78, stage="board-doctor:drive-queue",
+            reason="board-doctor: drive-queue row stuck",
+            gate_readings="queue=drive-queue | cause=ci_red",
+            proposed_command="coord status",
+            row=_row("acme/widgets#78", "ci_red"),
+        )
+
+        assert result == ALERT_SKIPPED
+        err = capsys.readouterr().err
+        assert "action=alert-skipped" in err
+        assert "plan.blocked" in err
+        assert "2023-" in err  # 1_700_000_000 is in November 2023, UTC
+
+
+class TestStalledRootGuaranteeWiring:
+    """#4264: `escalation_alert_dispatcher` guarantees a genuine root its
+    own push via `coord.notify.ensure_stalled_root_push` whenever
+    `write_drive_escalation` defers to a covering escalation — but never
+    for a cascaded dependent, which is what keeps this at one push per
+    root no matter how many dependents also hit `alert-skipped`."""
+
+    def _cover(self, repo: str, issue: int) -> None:
+        state.record_drive_escalation(
+            repo, issue, stage="plan.blocked",
+            reason="blocked on a human decision", gate_readings="",
+            proposed_command="coord approve " + str(issue),
+        )
+
+    def _backdate_reason_at(self, repo: str, issue: int, seconds_ago: float) -> None:
+        """Simulate a root that has sat `blocked`/`parked` on its current
+        ``last_reason`` for *seconds_ago* seconds — #4264's own "for more
+        than 60 minutes" bar reads this back via `QueueEntry.reason_at`.
+        `coord.state.update_drive_queue_entry` stamps it to the real wall
+        clock itself (#2133), so a test wanting an OLD stall has to reach
+        past that API, exactly like `tests/test_cli_drive_queue.py` already
+        does for the same column.
+        """
+        import time as _time
+
+        conn = state.get_connection()
+        conn.execute(
+            "UPDATE drive_queue SET reason_at = ? "
+            "WHERE repo_name = ? AND issue_number = ?",
+            (_time.time() - seconds_ago, repo, issue),
+        )
+        conn.commit()
+
+    def test_a_covered_root_with_dependents_triggers_the_guarantee(
+        self, monkeypatch,
+    ) -> None:
+        state.enqueue_drive_queue("acme/widgets", 100)
+        state.update_drive_queue_entry(
+            "acme/widgets", 100, state="blocked",
+            last_reason="guard refused the relaunch (#1844)",
+        )
+        self._backdate_reason_at("acme/widgets", 100, 2 * 3600.0)
+        state.enqueue_drive_queue("acme/widgets", 101, after=["acme/widgets#100"])
+        state.update_drive_queue_entry(
+            "acme/widgets", 101, state="blocked",
+            last_reason="pre-req acme/widgets#100 is queued but blocked — "
+            "it will never satisfy",
+        )
+        self._cover("acme/widgets", 100)
+
+        calls: list[dict] = []
+        monkeypatch.setattr(
+            "coord.notify.ensure_stalled_root_push",
+            lambda row, **kw: calls.append({"row": row, **kw}) or True,
+        )
+
+        result = escalation_alert_dispatcher(_row("acme/widgets#100", "ci_red"))
+
+        assert result == ALERT_SKIPPED
+        assert len(calls) == 1
+        assert calls[0]["row"].key == "acme/widgets#100"
+        assert calls[0]["blocked_dependents"] == 1
+        assert calls[0]["other_delivered_at"] is None
+
+    def test_the_covering_escalations_real_delivered_at_is_passed_through(
+        self, monkeypatch,
+    ) -> None:
+        """#4264: dedup is by ROOT, not by stage — `ensure_stalled_root_push`
+        needs to know whether the COVERING escalation already reached the
+        phone, which `_covering_escalation_delivered_at` answers from the
+        notifier's own ledger, never from `drive_escalations` alone."""
+        from coord.notifier.models import CONDITION_DRIVE_HALTED
+        from coord.notifier.store import NotifierState
+
+        state.enqueue_drive_queue("acme/widgets", 110)
+        state.update_drive_queue_entry(
+            "acme/widgets", 110, state="blocked",
+            last_reason="guard refused the relaunch (#1844)",
+        )
+        self._backdate_reason_at("acme/widgets", 110, 2 * 3600.0)
+        self._cover("acme/widgets", 110)
+        fired_at = 1_700_000_000.0
+        fake_state = NotifierState(
+            ledger={
+                f"drive:acme/widgets#110:{CONDITION_DRIVE_HALTED}": {
+                    "subject": "drive:acme/widgets#110",
+                    "condition": CONDITION_DRIVE_HALTED,
+                    "fired_at": fired_at,
+                },
+            },
+        )
+        monkeypatch.setattr("coord.notifier.store.load_state", lambda: fake_state)
+
+        calls: list[dict] = []
+        monkeypatch.setattr(
+            "coord.notify.ensure_stalled_root_push",
+            lambda row, **kw: calls.append({"row": row, **kw}) or True,
+        )
+
+        escalation_alert_dispatcher(_row("acme/widgets#110", "ci_red"))
+
+        assert len(calls) == 1
+        assert calls[0]["other_delivered_at"] == fired_at
+
+    def test_a_freshly_stuck_root_does_not_yet_trigger_the_guarantee(
+        self, monkeypatch,
+    ) -> None:
+        """#4264's own bar: a root only needs this guarantee once it has
+        been stuck for more than 60 minutes — `update_drive_queue_entry`
+        just stamped `reason_at` to right now, so this must stay quiet."""
+        state.enqueue_drive_queue("acme/widgets", 150)
+        state.update_drive_queue_entry(
+            "acme/widgets", 150, state="blocked",
+            last_reason="guard refused the relaunch (#1844)",
+        )
+        state.enqueue_drive_queue("acme/widgets", 151, after=["acme/widgets#150"])
+        state.update_drive_queue_entry(
+            "acme/widgets", 151, state="blocked",
+            last_reason="pre-req acme/widgets#150 is queued but blocked — "
+            "it will never satisfy",
+        )
+        self._cover("acme/widgets", 150)
+
+        calls: list[dict] = []
+        monkeypatch.setattr(
+            "coord.notify.ensure_stalled_root_push",
+            lambda row, **kw: calls.append({"row": row, **kw}) or True,
+        )
+
+        result = escalation_alert_dispatcher(_row("acme/widgets#150", "ci_red"))
+
+        assert result == ALERT_SKIPPED
+        assert calls == []
+
+    def test_a_cascaded_dependent_never_triggers_the_guarantee(
+        self, monkeypatch,
+    ) -> None:
+        state.enqueue_drive_queue("acme/widgets", 200)
+        state.update_drive_queue_entry(
+            "acme/widgets", 200, state="blocked",
+            last_reason="guard refused the relaunch (#1844)",
+        )
+        state.enqueue_drive_queue("acme/widgets", 201, after=["acme/widgets#200"])
+        state.update_drive_queue_entry(
+            "acme/widgets", 201, state="blocked",
+            last_reason="pre-req acme/widgets#200 is queued but blocked — "
+            "it will never satisfy",
+        )
+        self._cover("acme/widgets", 201)
+
+        calls: list[dict] = []
+        monkeypatch.setattr(
+            "coord.notify.ensure_stalled_root_push",
+            lambda row, **kw: calls.append({"row": row, **kw}) or True,
+        )
+
+        result = escalation_alert_dispatcher(_row("acme/widgets#201", "ci_red"))
+
+        assert result == ALERT_SKIPPED
+        assert calls == []
+
+    def test_an_uncovered_row_never_triggers_the_guarantee(
+        self, monkeypatch,
+    ) -> None:
+        # No covering escalation at all here — `write_drive_escalation`
+        # files board-doctor's own alert directly, so the #4264 guarantee
+        # (which exists only to patch over a SKIPPED alert) has nothing to
+        # add.
+        state.enqueue_drive_queue("acme/widgets", 300)
+        state.update_drive_queue_entry(
+            "acme/widgets", 300, state="blocked",
+            last_reason="guard refused the relaunch (#1844)",
+        )
+
+        calls: list[dict] = []
+        monkeypatch.setattr(
+            "coord.notify.ensure_stalled_root_push",
+            lambda row, **kw: calls.append({"row": row, **kw}) or True,
+        )
+
+        result = escalation_alert_dispatcher(_row("acme/widgets#300", "ci_red"))
+
+        assert result is True
+        assert calls == []
+
+
 class TestDismissResolvedEscalation:
     def test_dismisses_an_escalation_this_module_filed(self) -> None:
         row = _row("acme/widgets#8", "ci_red")
@@ -1205,6 +1495,45 @@ class TestDismissResolvedEscalation:
 
     def test_missing_escalation_does_not_raise(self) -> None:
         dismiss_resolved_escalation("drive-queue", "acme/widgets#404")
+
+    def test_clears_the_stalled_root_guarantees_own_guard_row(self) -> None:
+        """#4264: once the real row resolves (drops out of the sweep), the
+        guarantee's own ``(stalled-root:<repo>)`` bookkeeping row for the
+        SAME issue number must be cleared too — otherwise it stays open
+        forever in `escalate list`/`drive-queue status`/the PWA, long after
+        the root it described stopped being stuck."""
+        from coord import notify as notify_mod
+
+        row = _row("acme/widgets#10", "ci_red")
+        delivered = notify_mod.ensure_stalled_root_push(
+            row, blocked_dependents=2, now=1_000.0, notifier=lambda title, body: True,
+        )
+        assert delivered is True
+        assert state.get_drive_escalation("(stalled-root:acme/widgets)", 10) is not None
+
+        dismiss_resolved_escalation("drive-queue", "acme/widgets#10")
+
+        assert state.get_drive_escalation("(stalled-root:acme/widgets)", 10) is None
+
+    def test_leaves_a_differently_staged_guard_looking_row_untouched(self) -> None:
+        """A ``(stalled-root:<repo>)`` row some OTHER stage wrote (never
+        actually produced by this guarantee) is not this function's to
+        clear — only its own ``board-doctor:stalled-root`` stage qualifies,
+        same rule as the real escalation above."""
+        state.record_drive_escalation(
+            "(stalled-root:acme/widgets)",
+            11,
+            stage="plan.blocked",
+            reason="unrelated",
+            gate_readings="",
+            proposed_command="",
+        )
+
+        dismiss_resolved_escalation("drive-queue", "acme/widgets#11")
+
+        escalation = state.get_drive_escalation("(stalled-root:acme/widgets)", 11)
+        assert escalation is not None
+        assert escalation["stage"] == "plan.blocked"
 
 
 class TestInvestigate:
@@ -5135,6 +5464,376 @@ class TestInvestigateTestFailedAtCeiling:
         escalation = state.get_drive_escalation("acme/widgets", 40)
         assert escalation is not None
         assert escalation["stage"] == "board-doctor:drive-queue"
+
+
+class TestCiRedMechanicalCeilingBypass:
+    """#4262 (quadraui#3200): a `CAUSE_CI_RED` row whose drive-queue entry
+    already hit the #2972 ceiling, and has already spent its one lifetime
+    #3847 rebudget leg on this issue, still gets ONE #4094 mechanic leg
+    when its CURRENT live CI failure triages `BUCKET_MECHANICAL` — checked
+    BEFORE `_fixit_rebudget_eligible`, which this exact shape (ceiling-
+    blocked AND rebudget already spent) would otherwise refuse."""
+
+    def _row(self) -> StuckRow:
+        return StuckRow(
+            queue="drive-queue", key="acme/widgets#40", state="blocked",
+            cause=queue_diagnose.CAUSE_CI_RED,
+            confidence=queue_diagnose.CONFIDENCE_HIGH,
+            evidence=("gh pr checks: failing — Wire types",), fresh=True,
+            suppressed=True,
+        )
+
+    def _patch_resolution(
+        self, monkeypatch, *, detail: CIFailureDetail, pr_number: int = 7,
+        branch_sha: str = "sha-ci-red",
+    ) -> None:
+        repo = Repo(name="acme/widgets", github="acme/widgets", default_branch="main")
+        config = Config(repos=[repo], machines=[])
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda *a, **k: config)
+        monkeypatch.setattr(board_doctor_policy, "_triage_tier_enabled", lambda *a, **k: True)
+        monkeypatch.setattr(board_doctor_policy, "_issue_branch", lambda *a, **k: "issue-40-fix")
+        monkeypatch.setattr(state, "build_board", lambda: object())
+
+        import coord.branch_model as branch_model
+        import coord.ci_github as ci_github
+        import coord.ci_store as ci_store
+        import coord.github_ops as github_ops
+
+        monkeypatch.setattr(
+            github_ops, "find_pr_for_branch", lambda *a, **k: {"number": pr_number},
+        )
+        monkeypatch.setattr(github_ops, "get_pr_head_sha", lambda *a, **k: branch_sha)
+        monkeypatch.setattr(github_ops, "get_compare_diff", lambda *a, **k: None)
+        monkeypatch.setattr(github_ops, "get_issue", lambda *a, **k: {"body": ""})
+        monkeypatch.setattr(
+            branch_model, "resolve_base_branch_for_issue_number", lambda *a, **k: "main",
+        )
+        monkeypatch.setattr(ci_store, "build_ci_store", lambda *a, **k: object())
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+
+    def test_mechanical_verdict_bypasses_ceiling_and_spent_rebudget(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        detail = CIFailureDetail(
+            check_name="Wire types (generated .pyi / .d.ts) staleness + type-check",
+            job_name="wire-types", step_name="Run python3 scripts/gen_wire_types.py",
+            log_excerpt="generated/types.pyi is out of date\n",
+        )
+        self._patch_resolution(monkeypatch, detail=detail)
+        # The #3847 lifetime rebudget is already spent for this issue — the
+        # exact quadraui#3200 refusal shape — so `_fixit_rebudget_eligible`
+        # alone would refuse; the mechanical bypass must still fire.
+        monkeypatch.setattr(
+            "coord.state.board_doctor_fixit_rebudget_spent", lambda *a, **k: True,
+        )
+
+        dispatched: list[tuple] = []
+
+        def fake_mech_dispatch(
+            repo_name, issue_number, b, cfg, *, verdict, branch_sha, cause=None, **k,
+        ):
+            dispatched.append((repo_name, issue_number, verdict.bucket, branch_sha, cause))
+            return True
+
+        monkeypatch.setattr(
+            board_doctor_policy, "dispatch_mechanic_leg_for_triage", fake_mech_dispatch,
+        )
+
+        def dispatch_must_not_run(*a, **k):
+            raise AssertionError("ordinary dispatch_sweep_action must not run")
+
+        monkeypatch.setattr(board_doctor_policy, "dispatch_sweep_action", dispatch_must_not_run)
+
+        row = self._row()
+        assert _investigate(row) is True
+        assert dispatched == [
+            ("acme/widgets", 40, "mechanical", "sha-ci-red", CAUSE_CI_TRIAGE_MECHANICAL),
+        ]
+        assert state.list_drive_escalations() == []
+
+    def test_mechanical_verdict_bypasses_ceiling_with_empty_log_excerpt(
+        self, monkeypatch,
+    ) -> None:
+        """Mirrors `test_ci_fix.py`'s
+        `test_wire_types_check_name_classifies_mechanical_with_empty_excerpt`
+        through THIS board-doctor path: quadraui#3200's own CI check carries
+        no matching diagnostics at all, so
+        `coord.ci_github._extract_relevant_log_lines` leaves
+        `detail.log_excerpt` empty and only the check/job/step name signals
+        the failure. The bypass must still reach `triage_ci_failure` (via
+        `_ci_triage_text`) rather than bailing out on the empty excerpt
+        before ever calling it.
+        """
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        detail = CIFailureDetail(
+            check_name="Wire types (generated .pyi / .d.ts) staleness + type-check",
+            job_name="wire-types",
+            step_name="Run python3 scripts/gen_wire_types.py --check",
+            log_excerpt="",
+            no_diagnostics_matched=True,
+        )
+        self._patch_resolution(monkeypatch, detail=detail)
+        monkeypatch.setattr(
+            "coord.state.board_doctor_fixit_rebudget_spent", lambda *a, **k: True,
+        )
+
+        dispatched: list[tuple] = []
+
+        def fake_mech_dispatch(
+            repo_name, issue_number, b, cfg, *, verdict, branch_sha, cause=None, **k,
+        ):
+            dispatched.append((repo_name, issue_number, verdict.bucket, branch_sha, cause))
+            return True
+
+        monkeypatch.setattr(
+            board_doctor_policy, "dispatch_mechanic_leg_for_triage", fake_mech_dispatch,
+        )
+
+        def dispatch_must_not_run(*a, **k):
+            raise AssertionError("ordinary dispatch_sweep_action must not run")
+
+        monkeypatch.setattr(board_doctor_policy, "dispatch_sweep_action", dispatch_must_not_run)
+
+        row = self._row()
+        assert _investigate(row) is True
+        assert dispatched == [
+            ("acme/widgets", 40, "mechanical", "sha-ci-red", CAUSE_CI_TRIAGE_MECHANICAL),
+        ]
+        assert state.list_drive_escalations() == []
+
+    def test_substantive_verdict_falls_through_to_rebudget_refusal(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt=(
+                "FAILED tests/test_widget.py::test_shape\n"
+                "E   AssertionError: widget shape is wrong\n"
+            ),
+        )
+        self._patch_resolution(monkeypatch, detail=detail)
+
+        import subprocess
+
+        monkeypatch.setattr(
+            subprocess, "run",
+            lambda *a, **k: type(
+                "Result", (), {"returncode": 1, "stdout": "", "stderr": "no claude binary"},
+            )(),
+        )
+
+        def dispatch_must_not_run(*a, **k):
+            raise AssertionError("no mechanic leg for a substantive verdict")
+
+        monkeypatch.setattr(
+            board_doctor_policy, "dispatch_mechanic_leg_for_triage", dispatch_must_not_run,
+        )
+
+        row = self._row()
+        assert _ci_red_mechanic_bypass(row, "acme/widgets", 40) is False
+        # CAUSE_CI_RED is not in the #3847 environmental-causes set, so
+        # `_fixit_rebudget_eligible` refuses too — `_investigate` falls
+        # through to its alert fallback exactly like any other
+        # ceiling-blocked, non-environmental cause.
+        assert _investigate(row) is False
+        escalation = state.get_drive_escalation("acme/widgets", 40)
+        assert escalation is not None
+
+
+class _FakeInfraCiStore:
+    """A minimal `coord.ci_store.CiStore`-shaped double exposing only
+    `rerun_failed_for_pr` — the one method
+    :func:`board_doctor_policy._ci_red_infra_rerun_bypass` calls."""
+
+    def __init__(self, *, ok: bool = True) -> None:
+        self.ok = ok
+        self.calls: list[tuple[str, int]] = []
+
+    def rerun_failed_for_pr(self, repo: str, number: int) -> bool:
+        self.calls.append((repo, number))
+        return self.ok
+
+
+class TestCiRedInfraRerunBypass:
+    """#4282 (quadraui#3204): a `CAUSE_CI_RED`/`CAUSE_INTEGRATION_RED` row
+    whose CURRENT live CI failure is a lost/cancelled runner gets a plain
+    `coord ci rerun ... --failed` instead of an ordinary fix-it leg, capped
+    per head SHA, escalating once past the cap — never silently
+    `converged-noop` forever."""
+
+    def _row(self) -> StuckRow:
+        return StuckRow(
+            queue="drive-queue", key="acme/widgets#40", state="blocked",
+            cause=queue_diagnose.CAUSE_CI_RED,
+            confidence=queue_diagnose.CONFIDENCE_HIGH,
+            evidence=("gh pr checks: failing — tui + win — windows-latest",),
+            fresh=True,
+        )
+
+    def _patch_resolution(
+        self, monkeypatch, *, detail: CIFailureDetail, ci_store=None,
+        pr_number: int = 7, branch_sha: str = "sha-infra-red",
+        in_flight_detail: str | None = None,
+    ) -> _FakeInfraCiStore:
+        repo = Repo(name="acme/widgets", github="acme/widgets", default_branch="main")
+        config = Config(repos=[repo], machines=[])
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda *a, **k: config)
+        monkeypatch.setattr(board_doctor_policy, "_triage_tier_enabled", lambda *a, **k: True)
+        monkeypatch.setattr(board_doctor_policy, "_issue_branch", lambda *a, **k: "issue-40-fix")
+        monkeypatch.setattr(state, "build_board", lambda: object())
+
+        import coord.board_doctor_permissions as board_doctor_permissions
+        import coord.ci_github as ci_github
+        import coord.ci_store as ci_store_mod
+        import coord.github_ops as github_ops
+
+        monkeypatch.setattr(
+            board_doctor_permissions, "_in_flight_work_detail",
+            lambda *a, **k: in_flight_detail,
+        )
+        monkeypatch.setattr(
+            github_ops, "find_pr_for_branch", lambda *a, **k: {"number": pr_number},
+        )
+        monkeypatch.setattr(github_ops, "get_pr_head_sha", lambda *a, **k: branch_sha)
+        store = ci_store if ci_store is not None else _FakeInfraCiStore()
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: store)
+        monkeypatch.setattr(ci_github, "build_ci_failure_detail", lambda *a, **k: detail)
+        return store
+
+    def test_infra_verdict_triggers_rerun_under_cap(self, monkeypatch) -> None:
+        # The exact quadraui#3204 shape: no error was ever produced, and
+        # the job/step METADATA (not log-text emptiness — #4282 review)
+        # says it never got past runner setup.
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+
+        row = self._row()
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is True
+        assert store.calls == [("acme/widgets", 7)]
+        assert state.list_drive_escalations() == []
+        counter = state.board_doctor_row_state(
+            "drive-queue", _ci_infra_rerun_counter_key(row, "sha-infra-red"),
+        )
+        assert counter.get("count") == 1
+
+    def test_infra_verdict_past_the_cap_escalates_once_without_rerunning(
+        self, monkeypatch,
+    ) -> None:
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS
+
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+        row = self._row()
+        counter_key = _ci_infra_rerun_counter_key(row, "sha-infra-red")
+        for _ in range(MAX_CI_INFRA_RERUNS):
+            state.record_board_doctor_observation(
+                "drive-queue", counter_key, "ci_infra_rerun",
+            )
+
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is True
+        # Already at the cap — no further `gh run rerun --failed` call.
+        assert store.calls == []
+        escalation = state.get_drive_escalation("acme/widgets", 40)
+        assert escalation is not None
+
+    def test_substantive_verdict_falls_through_without_rerunning(
+        self, monkeypatch,
+    ) -> None:
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt=(
+                "FAILED tests/test_widget.py::test_shape\n"
+                "E   AssertionError: widget shape is wrong\n"
+            ),
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+
+        row = self._row()
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is False
+        assert store.calls == []
+        assert state.list_drive_escalations() == []
+
+    def test_real_failure_with_filtered_empty_excerpt_does_not_rerun(
+        self, monkeypatch,
+    ) -> None:
+        # #4282 review's exact bug: `detail.log_excerpt` is already
+        # filtered down to rustc/`##[error]`/Rust-test-harness shapes
+        # (`coord.ci_github._extract_relevant_log_lines`), so a pytest
+        # failure in a non-Rust repo comes back as `""` just like a
+        # genuinely dead job's would. `verdictless_job=False` (the job's
+        # own step metadata shows it ran well past setup) must be what
+        # keeps this from being misclassified as infra, not the emptiness
+        # of the excerpt text.
+        detail = CIFailureDetail(
+            check_name="tests", job_name="tests", step_name="pytest",
+            log_excerpt="", verdictless_job=False,
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+
+        row = self._row()
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is False
+        assert store.calls == []
+        assert state.list_drive_escalations() == []
+
+    def test_in_flight_leg_declines_without_touching_ci(self, monkeypatch) -> None:
+        detail = CIFailureDetail(
+            check_name="tui + win — windows-latest", job_name="tui + win",
+            step_name="Set up job", log_excerpt="", verdictless_job=True,
+        )
+        store = self._patch_resolution(
+            monkeypatch, detail=detail,
+            in_flight_detail=(
+                "acme/widgets#40 already has a running or pending "
+                "assignment — a CI infra rerun is already in flight, not "
+                "acting a second time"
+            ),
+        )
+
+        row = self._row()
+        assert _ci_red_infra_rerun_bypass(row, "acme/widgets", 40) is False
+        assert store.calls == []
+
+    def test_wired_into_investigate_before_the_ceiling_check(
+        self, monkeypatch,
+    ) -> None:
+        """An infra-triaged row gets its rerun even when the #2972 ceiling
+        has ALSO fired — unlike the mechanical bypass, this one does not
+        wait for the ceiling at all."""
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        detail = CIFailureDetail(
+            check_name="wheel (macos-latest)", job_name="wheel", log_excerpt="",
+            verdictless_job=True,
+        )
+        store = self._patch_resolution(monkeypatch, detail=detail)
+
+        def dispatch_must_not_run(*a, **k):
+            raise AssertionError("no ordinary fix-it leg for an infra verdict")
+
+        monkeypatch.setattr(board_doctor_policy, "dispatch_sweep_action", dispatch_must_not_run)
+
+        row = self._row()
+        assert _investigate(row) is True
+        assert store.calls == [("acme/widgets", 7)]
 
 
 class TestNeedsDecompositionReplayEscapedThreeChildVerdict:

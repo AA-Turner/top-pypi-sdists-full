@@ -20,35 +20,35 @@ class ListCloudAssetInstancesRequest(DaraModel):
         region_id: str = None,
         resource_directory_account_id: int = None,
     ):
-        # The data list to query based on keywords.
+        # The data list to query by keyword.
         self.cloud_asset_query_data = cloud_asset_query_data
         # The list of cloud assets.
         self.cloud_asset_types = cloud_asset_types
         # Specifies the conditions for searching assets. This parameter is in JSON format and contains the following fields:
         # - **name**: the search criterion.
         # - **value**: the value of the search criterion.
-        # - **logicalExp**: the logical relationship among multiple search criterion values. Valid values:
-        #     - **OR**: indicates that the logical relationship among multiple search criterion values is **OR**.
-        #     - **AND**: indicates that the logical relationship among multiple search criterion values is **AND**.
+        # - **logicalExp**: the logical relationship among multiple values of the search criterion. Valid values:
+        #     - **OR**: specifies an **OR** relationship among multiple values.
+        #     - **AND**: specifies an **AND** relationship among multiple values.
         # > You can call the [GetCloudAssetCriteria](~~GetCloudAssetCriteria~~) operation to query the supported search conditions.
         self.criteria = criteria
-        # The page number of the current page returned during paging in a paged query.
+        # The page number of the current page returned for a paged query.
         self.current_page = current_page
         # Specifies whether to return sales-related data. Valid values:
-        # - **true**: yes.
-        # - **false**: no.
+        # - **true**: The data is returned.
+        # - **false**: The data is not returned.
         self.is_sale_data = is_sale_data
         # Specifies the logical relationship among multiple search conditions. Valid values:
         # 
-        # - **OR**: indicates that the logical relationship among multiple search conditions is **OR**.
-        # - **AND**: indicates that the logical relationship among multiple search conditions is **AND**.
+        # - **OR**: specifies an **OR** relationship among multiple search conditions.
+        # - **AND**: specifies an **AND** relationship among multiple search conditions.
         self.logical_exp = logical_exp
         # The maximum number of entries to return on each page. Maximum value: 100. Default value: 20.
         self.page_size = page_size
         # The ID of the region where the instance resides.
         self.region_id = region_id
-        # The ID of the Alibaba Cloud account to which the member accounts in the resource folder belong.
-        # > You can invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
+        # The ID of the Alibaba Cloud account of the member accounts in the resource directory.
+        # > You can call the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
         self.resource_directory_account_id = resource_directory_account_id
 
     def validate(self):
@@ -145,18 +145,18 @@ class ListCloudAssetInstancesRequestCloudAssetTypes(DaraModel):
     ):
         # The subtype of the cloud service.
         # 
-        # > For more information, see the AssetSubType parameter in the [GetCloudAssetCriteria](~~GetCloudAssetCriteria~~) operation.
+        # > For more information, see the AssetSubType parameter of the [GetCloudAssetCriteria](~~GetCloudAssetCriteria~~) operation.
         self.asset_sub_type = asset_sub_type
         # The type of the cloud asset.
         # 
-        # > For more information, see the AssetType parameter in the [GetCloudAssetCriteria](~~GetCloudAssetCriteria~~) operation.
+        # > For more information, see the AssetType parameter of the [GetCloudAssetCriteria](~~GetCloudAssetCriteria~~) operation.
         self.asset_type = asset_type
         # The vendor of the server. Valid values:
         # 
         # - **0**: Alibaba Cloud asset
         # - **1**: non-cloud asset
         # - **2**: IDC asset
-        # - **3**, **4**, **5**, **7**: other cloud assets
+        # - **3**, **4**, **5**, and **7**: other cloud assets
         # - **8**: lightweight asset
         self.vendor = vendor
 

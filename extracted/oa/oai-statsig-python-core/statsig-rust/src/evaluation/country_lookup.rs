@@ -19,7 +19,7 @@ lazy_static::lazy_static! {
 }
 
 const TAG: &str = "CountryLookup";
-const UNINITIALIZED_REASON: &str = "CountryLookupNotLoaded";
+pub(super) const UNINITIALIZED_REASON: &str = "CountryLookupNotLoaded";
 
 impl CountryLookup {
     pub(crate) fn is_loaded() -> bool {

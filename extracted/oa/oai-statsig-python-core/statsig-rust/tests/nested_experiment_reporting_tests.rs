@@ -75,6 +75,7 @@ enum Scenario {
     ValueOverride,
     GroupOverride,
     Nested,
+    RepeatedMissingChild,
 }
 
 fn specs(scenario: Scenario) -> String {
@@ -109,6 +110,25 @@ fn specs(scenario: Scenario) -> String {
     }
     let mut gate = specs["feature_gates"]["test_public"].clone();
     gate["rules"][0]["conditions"] = json!(["source-experiment-group"]);
+    if matches!(scenario, Scenario::RepeatedMissingChild) {
+        gate["rules"][0]["conditions"] = json!(["source-experiment-group", "listed"]);
+        specs["feature_gates"]["child"] = gate.clone();
+        let conditions = &mut specs["condition_map"];
+        conditions["listed"] = json!({"type": "unit_id", "operator": "in_segment_list",
+            "targetValue": "missing-list", "idType": "userID"});
+        conditions["pass-child"] =
+            json!({"type": "pass_gate", "targetValue": "child", "idType": "userID"});
+        conditions["fail-child"] =
+            json!({"type": "fail_gate", "targetValue": "child", "idType": "userID"});
+        conditions["never"] =
+            json!({"type": "pass_gate", "targetValue": "nonexistent-gate", "idType": "userID"});
+
+        // Rule one visits the child but cannot match. Rule two depends on its cached negation.
+        gate["rules"][0]["conditions"] = json!(["pass-child", "never"]);
+        let mut second_rule = gate["rules"][0].clone();
+        second_rule["conditions"] = json!(["fail-child"]);
+        gate["rules"].as_array_mut().unwrap().push(second_rule);
+    }
     specs["feature_gates"][GATE] = gate;
     specs["condition_map"]["source-experiment-group"] = json!({
         "type": "experiment_group", "field": SOURCE,
@@ -205,6 +225,30 @@ async fn nested_reporting_preserves_public_experiment_callback_fields() {
         assert_eq!(events.lock().unwrap()[1], nested[0], "{scenario:?}");
         statsig.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_missing_list_in_a_shared_gate_only_reports_its_experiment_once() {
+    let (statsig, _) = setup(Scenario::RepeatedMissingChild).await;
+    let names = Arc::new(Mutex::new(Vec::new()));
+    let observed = names.clone();
+    statsig.subscribe(SdkEvent::EXPERIMENT_EVALUATED, move |event| {
+        if let SdkEvent::ExperimentEvaluated {
+            experiment_name, ..
+        } = event
+        {
+            observed.lock().unwrap().push(experiment_name.to_owned());
+        }
+    });
+
+    let gate = statsig.get_feature_gate(&StatsigUser::with_user_id("reporting-user"), GATE);
+    assert_eq!(*names.lock().unwrap(), [SOURCE]);
+    assert!(!gate.value);
+    assert_eq!(
+        gate.details.reason,
+        "Bootstrap:Recognized:PartialEvaluation:IdListUnavailable"
+    );
+    statsig.shutdown().await.unwrap();
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: atlan-application-sdk-conformance
-Version: 0.63.0
+Version: 0.64.0
 Summary: Conformance suite, remediation programs, and CLI for the Atlan Application SDK
 Author-email: Atlan App Team <connect@atlan.com>
 License-Expression: Apache-2.0
@@ -22,6 +22,7 @@ Requires-Dist: pydantic<3.0.0,>=2.10.6
 Provides-Extra: test
 Requires-Dist: atlan-application-sdk[sql]; extra == 'test'
 Requires-Dist: pytest-asyncio<2.0.0,>=1.4.0; extra == 'test'
+Requires-Dist: pytest-timeout<3.0.0,>=2.3.0; extra == 'test'
 Requires-Dist: pytest<10.0.0,>=8.3.3; extra == 'test'
 Description-Content-Type: text/markdown
 

@@ -24,7 +24,7 @@ class UnbilledTime:
         can_bill (bool): Whether the agency invoicing suite is reachable at all. Told to the console rather than
             discovered by pressing the button, so it never offers a Bill-now that can only refuse.
         billing_target (UnbilledTimeBillingTarget | Unset): Where Bill now sends the work. `platform_checkout` only for
-            Zinn Digital®'s own organisation, whose client work is billed on Zinn®'s checkout (docs/670 §3).
+            Zinn Digital®'s own organisation, whose client work is billed on Zinn®'s checkout.
         can_start_from_quote (bool | Unset): Whether this caller may list quote requests and start projects from them
             here — the issuer organisation AND the same `quotes.manage` staff permission the admin queue requires.
         can_manage_checkout_bills (bool | Unset): Whether this caller may send and void checkout bills here — the issuer

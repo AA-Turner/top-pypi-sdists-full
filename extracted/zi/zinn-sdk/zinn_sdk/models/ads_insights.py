@@ -23,17 +23,17 @@ class AdsInsights:
         connection_id (UUID):
         currency (str):
         pacing (AdsInsightReadingType0 | None): One reading of an account, or null before its first audit. `figures`
-            depends on `kind` (docs/1006 §30): money is integer minor units (`*_minor`) or micros (`*_micros`) of the
-            account's currency, never a float; missed clicks and conversions are estimates.
+            depends on `kind`: money is integer minor units (`*_minor`) or micros (`*_micros`) of the account's currency,
+            never a float; missed clicks and conversions are estimates.
         tracking (AdsInsightReadingType0 | None): One reading of an account, or null before its first audit. `figures`
-            depends on `kind` (docs/1006 §30): money is integer minor units (`*_minor`) or micros (`*_micros`) of the
-            account's currency, never a float; missed clicks and conversions are estimates.
+            depends on `kind`: money is integer minor units (`*_minor`) or micros (`*_micros`) of the account's currency,
+            never a float; missed clicks and conversions are estimates.
         missed (AdsInsightReadingType0 | None): One reading of an account, or null before its first audit. `figures`
-            depends on `kind` (docs/1006 §30): money is integer minor units (`*_minor`) or micros (`*_micros`) of the
-            account's currency, never a float; missed clicks and conversions are estimates.
+            depends on `kind`: money is integer minor units (`*_minor`) or micros (`*_micros`) of the account's currency,
+            never a float; missed clicks and conversions are estimates.
         ladder (AdsInsightReadingType0 | None): One reading of an account, or null before its first audit. `figures`
-            depends on `kind` (docs/1006 §30): money is integer minor units (`*_minor`) or micros (`*_micros`) of the
-            account's currency, never a float; missed clicks and conversions are estimates.
+            depends on `kind`: money is integer minor units (`*_minor`) or micros (`*_micros`) of the account's currency,
+            never a float; missed clicks and conversions are estimates.
         share (AdsInsightReadingType0 | None | Unset): ZWASTE3 (za-179) country share + new-campaign lost share; null
             until the first audit.
     """

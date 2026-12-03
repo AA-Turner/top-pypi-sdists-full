@@ -76,8 +76,8 @@ def sync_detailed(
 ) -> Response[Error | NoticeList]:
     """The notices to show at the top of this screen.
 
-     docs/87. What the platform is currently telling **this** customer, on **this** route, in **their**
-    language — already sanitised, already localised.
+     What the platform is currently telling **this** customer, on **this** route, in **their** language —
+    already sanitised, already localised.
 
     ⛔ No permission key. Reading the notices aimed at you is not a privilege: gating it would mean a
     member whose role happens to lack `org.read` never learns their card needs re-adding. The audience
@@ -120,8 +120,8 @@ def sync(
 ) -> Error | NoticeList | None:
     """The notices to show at the top of this screen.
 
-     docs/87. What the platform is currently telling **this** customer, on **this** route, in **their**
-    language — already sanitised, already localised.
+     What the platform is currently telling **this** customer, on **this** route, in **their** language —
+    already sanitised, already localised.
 
     ⛔ No permission key. Reading the notices aimed at you is not a privilege: gating it would mean a
     member whose role happens to lack `org.read` never learns their card needs re-adding. The audience
@@ -159,8 +159,8 @@ async def asyncio_detailed(
 ) -> Response[Error | NoticeList]:
     """The notices to show at the top of this screen.
 
-     docs/87. What the platform is currently telling **this** customer, on **this** route, in **their**
-    language — already sanitised, already localised.
+     What the platform is currently telling **this** customer, on **this** route, in **their** language —
+    already sanitised, already localised.
 
     ⛔ No permission key. Reading the notices aimed at you is not a privilege: gating it would mean a
     member whose role happens to lack `org.read` never learns their card needs re-adding. The audience
@@ -201,8 +201,8 @@ async def asyncio(
 ) -> Error | NoticeList | None:
     """The notices to show at the top of this screen.
 
-     docs/87. What the platform is currently telling **this** customer, on **this** route, in **their**
-    language — already sanitised, already localised.
+     What the platform is currently telling **this** customer, on **this** route, in **their** language —
+    already sanitised, already localised.
 
     ⛔ No permission key. Reading the notices aimed at you is not a privilege: gating it would mean a
     member whose role happens to lack `org.read` never learns their card needs re-adding. The audience

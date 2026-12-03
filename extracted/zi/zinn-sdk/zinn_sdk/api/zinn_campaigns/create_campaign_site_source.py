@@ -110,8 +110,8 @@ def sync_detailed(
     real schema. The import runs as a Temporal workflow, then every 6 hours.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreateCampaignSiteSourceBody):
 
     Raises:
@@ -147,8 +147,8 @@ def sync(
     real schema. The import runs as a Temporal workflow, then every 6 hours.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreateCampaignSiteSourceBody):
 
     Raises:
@@ -179,8 +179,8 @@ async def asyncio_detailed(
     real schema. The import runs as a Temporal workflow, then every 6 hours.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreateCampaignSiteSourceBody):
 
     Raises:
@@ -214,8 +214,8 @@ async def asyncio(
     real schema. The import runs as a Temporal workflow, then every 6 hours.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreateCampaignSiteSourceBody):
 
     Raises:

@@ -111,8 +111,8 @@ def sync_detailed(
     yet or the domain is at its mailbox ceiling.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxCreate):
 
     Raises:
@@ -153,8 +153,8 @@ def sync(
     yet or the domain is at its mailbox ceiling.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxCreate):
 
     Raises:
@@ -190,8 +190,8 @@ async def asyncio_detailed(
     yet or the domain is at its mailbox ceiling.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxCreate):
 
     Raises:
@@ -230,8 +230,8 @@ async def asyncio(
     yet or the domain is at its mailbox ceiling.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxCreate):
 
     Raises:

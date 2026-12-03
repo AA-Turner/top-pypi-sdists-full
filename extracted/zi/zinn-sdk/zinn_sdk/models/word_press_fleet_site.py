@@ -11,8 +11,10 @@ from ..models.word_press_fleet_site_ssl import WordPressFleetSiteSsl
 from ..models.word_press_probe_error_code import WordPressProbeErrorCode
 from ..models.word_press_reachability import WordPressReachability
 from ..models.word_press_update_state import WordPressUpdateState
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.word_press_adopted_install_summary import WordPressAdoptedInstallSummary
     from ..models.word_press_allowance import WordPressAllowance
     from ..models.word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities
     from ..models.word_press_site_label import WordPressSiteLabel
@@ -94,6 +96,9 @@ class WordPressFleetSite:
             Labels ARE site groups: managed on `/v1/site-groups`, never a second tagging system. Sorted by name. A group
             only counts while the site belongs to the group's organisation (a transferred site does not carry the sender's
             labels).
+        adopted_installs (list[WordPressAdoptedInstallSummary] | Unset): The WordPress copies in this site's sub-folders
+            that are managed here (P3-062), by path. Empty for most sites. Manage them with `scanWordPressInstalls`,
+            `adoptWordPressInstall` and `detachWordPressInstall`.
     """
 
     site_id: UUID
@@ -120,6 +125,7 @@ class WordPressFleetSite:
     snapshot: None | WordPressSnapshot
     thumbnail_url: str
     groups: list[WordPressSiteLabel]
+    adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.word_press_snapshot import WordPressSnapshot  # noqa: PLC0415
@@ -184,6 +190,13 @@ class WordPressFleetSite:
             groups_item = groups_item_data.to_dict()
             groups.append(groups_item)
 
+        adopted_installs: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.adopted_installs, Unset):
+            adopted_installs = []
+            for adopted_installs_item_data in self.adopted_installs:
+                adopted_installs_item = adopted_installs_item_data.to_dict()
+                adopted_installs.append(adopted_installs_item)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -214,11 +227,14 @@ class WordPressFleetSite:
                 "groups": groups,
             }
         )
+        if adopted_installs is not UNSET:
+            field_dict["adopted_installs"] = adopted_installs
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.word_press_adopted_install_summary import WordPressAdoptedInstallSummary  # noqa: PLC0415
         from ..models.word_press_allowance import WordPressAllowance  # noqa: PLC0415
         from ..models.word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities  # noqa: PLC0415
         from ..models.word_press_site_label import WordPressSiteLabel  # noqa: PLC0415
@@ -309,6 +325,15 @@ class WordPressFleetSite:
 
             groups.append(groups_item)
 
+        _adopted_installs = d.pop("adopted_installs", UNSET)
+        adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
+        if _adopted_installs is not UNSET:
+            adopted_installs = []
+            for adopted_installs_item_data in _adopted_installs:
+                adopted_installs_item = WordPressAdoptedInstallSummary.from_dict(adopted_installs_item_data)
+
+                adopted_installs.append(adopted_installs_item)
+
         word_press_fleet_site = cls(
             site_id=site_id,
             name=name,
@@ -334,6 +359,7 @@ class WordPressFleetSite:
             snapshot=snapshot,
             thumbnail_url=thumbnail_url,
             groups=groups,
+            adopted_installs=adopted_installs,
         )
 
         return word_press_fleet_site

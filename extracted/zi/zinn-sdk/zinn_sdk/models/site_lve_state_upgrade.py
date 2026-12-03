@@ -18,19 +18,19 @@ T = TypeVar("T", bound="SiteLveStateUpgrade")
 
 @_attrs_define
 class SiteLveStateUpgrade:
-    """What the customer can buy for this site (`docs/866` §3). The tier is the PLAN's rung — at least its product line's
-    floor (D39: `growth` on every hosting line, `starter` on footprint-free), higher if the plan's price per site earns
-    it, or an explicit `lve_tier` grant — raised N rungs by a level-N performance boost. `offers` lists every level that
-    would lift THIS site higher than it runs today, and is EMPTY for a static site (served from disk, so no level would
-    make it faster; an order for one is refused `boost_adds_nothing`); buying a higher level retires a lower one's
-    charge. ⛔ No prices here: the panel reads each level's price from `GET /v1/extras` (`extra_code`) in the customer's
-    own currency.
+    """What the customer can buy for this site. The tier is the PLAN's rung — at least its product line's floor (D39:
+    `growth` on every hosting line, `starter` on footprint-free), higher if the plan's price per site earns it, or an
+    explicit `lve_tier` grant — raised N rungs by a level-N performance boost. `offers` lists every level that would
+    lift THIS site higher than it runs today, and is EMPTY for a static site (served from disk, so no level would make
+    it faster; an order for one is refused `boost_adds_nothing`); buying a higher level retires a lower one's charge. ⛔
+    No prices here: the panel reads each level's price from `GET /v1/extras` (`extra_code`) in the customer's own
+    currency.
 
         Attributes:
-            limits_reason (SiteLveStateUpgradeLimitsReason): Which rule set this site's CPU and memory (`docs/866` §3):
-                `plan` — the plan's rung; `box_floor` — the server it runs on has a higher minimum than the plan's rung;
-                `app_size` — an application plan's process size is above the rung, so it is used; `app_size_below_rung` — that
-                size is below the rung, and the rung is kept.
+            limits_reason (SiteLveStateUpgradeLimitsReason): Which rule set this site's CPU and memory: `plan` — the plan's
+                rung; `box_floor` — the server it runs on has a higher minimum than the plan's rung; `app_size` — an application
+                plan's process size is above the rung, so it is used; `app_size_below_rung` — that size is below the rung, and
+                the rung is kept.
             held (None | SiteLveStateUpgradeHeldType1): The boost that sets the site's level today, or `null`.
             boost_level (int): The boost level this site holds (0 for none).
             plan_tier (SiteLveStateUpgradePlanTier): The rung the plan alone gives, before any boost.

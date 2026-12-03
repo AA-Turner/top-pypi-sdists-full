@@ -1,6 +1,6 @@
 [project]
 name = "zinn-sdk"
-version = "0.1.2473"
+version = "0.1.2566"
 description = "A client library for accessing Zinn Digital® Platform API"
 license = "MIT"
 license-files = ["LICENSE"]

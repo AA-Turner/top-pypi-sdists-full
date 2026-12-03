@@ -86,13 +86,13 @@ def sync_detailed(
     is an answer; a 404 here would mean "no such machine", and a client cannot tell those apart from a
     status code alone. Requires `sites.view`.
 
-    ⭐ **A failed last attempt is shown, not hidden** (`docs/1104` §7). A failed install leaves the
-    machine bare, so `data` stays `null` — the machine can buy again — and `last_failure` carries that
-    failed row (`state: failed`, the step in `install_step`, the reason in `message`) while it is the
-    machine's NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
+    ⭐ **A failed last attempt is shown, not hidden**. A failed install leaves the machine bare, so
+    `data` stays `null` — the machine can buy again — and `last_failure` carries that failed row
+    (`state: failed`, the step in `install_step`, the reason in `message`) while it is the machine's
+    NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -129,13 +129,13 @@ def sync(
     is an answer; a 404 here would mean "no such machine", and a client cannot tell those apart from a
     status code alone. Requires `sites.view`.
 
-    ⭐ **A failed last attempt is shown, not hidden** (`docs/1104` §7). A failed install leaves the
-    machine bare, so `data` stays `null` — the machine can buy again — and `last_failure` carries that
-    failed row (`state: failed`, the step in `install_step`, the reason in `message`) while it is the
-    machine's NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
+    ⭐ **A failed last attempt is shown, not hidden**. A failed install leaves the machine bare, so
+    `data` stays `null` — the machine can buy again — and `last_failure` carries that failed row
+    (`state: failed`, the step in `install_step`, the reason in `message`) while it is the machine's
+    NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -167,13 +167,13 @@ async def asyncio_detailed(
     is an answer; a 404 here would mean "no such machine", and a client cannot tell those apart from a
     status code alone. Requires `sites.view`.
 
-    ⭐ **A failed last attempt is shown, not hidden** (`docs/1104` §7). A failed install leaves the
-    machine bare, so `data` stays `null` — the machine can buy again — and `last_failure` carries that
-    failed row (`state: failed`, the step in `install_step`, the reason in `message`) while it is the
-    machine's NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
+    ⭐ **A failed last attempt is shown, not hidden**. A failed install leaves the machine bare, so
+    `data` stays `null` — the machine can buy again — and `last_failure` carries that failed row
+    (`state: failed`, the step in `install_step`, the reason in `message`) while it is the machine's
+    NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -208,13 +208,13 @@ async def asyncio(
     is an answer; a 404 here would mean "no such machine", and a client cannot tell those apart from a
     status code alone. Requires `sites.view`.
 
-    ⭐ **A failed last attempt is shown, not hidden** (`docs/1104` §7). A failed install leaves the
-    machine bare, so `data` stays `null` — the machine can buy again — and `last_failure` carries that
-    failed row (`state: failed`, the step in `install_step`, the reason in `message`) while it is the
-    machine's NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
+    ⭐ **A failed last attempt is shown, not hidden**. A failed install leaves the machine bare, so
+    `data` stays `null` — the machine can buy again — and `last_failure` carries that failed row
+    (`state: failed`, the step in `install_step`, the reason in `message`) while it is the machine's
+    NEWEST add-on row. A later purchase or cancel replaces it, and it is then `null`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

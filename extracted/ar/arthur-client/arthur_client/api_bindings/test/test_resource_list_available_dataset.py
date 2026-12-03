@@ -63,6 +63,8 @@ class TestResourceListAvailableDataset(unittest.TestCase):
                             column_names = {
                                 'key' : ''
                                 }, ), 
+                        kind = 'tabular', 
+                        ml_task_type = 'regression', 
                         model_problem_type = 'regression', 
                         join_spec = arthur_client.api_bindings.models.dataset_join_spec.DatasetJoinSpec(
                             left_joined_dataset = arthur_client.api_bindings.models.joined_dataset.JoinedDataset(
@@ -117,6 +119,8 @@ class TestResourceListAvailableDataset(unittest.TestCase):
                             column_names = {
                                 'key' : ''
                                 }, ), 
+                        kind = 'tabular', 
+                        ml_task_type = 'regression', 
                         model_problem_type = 'regression', 
                         join_spec = arthur_client.api_bindings.models.dataset_join_spec.DatasetJoinSpec(
                             left_joined_dataset = arthur_client.api_bindings.models.joined_dataset.JoinedDataset(

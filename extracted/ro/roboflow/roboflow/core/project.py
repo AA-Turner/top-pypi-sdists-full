@@ -11,7 +11,7 @@ import filetype
 
 from roboflow.adapters import rfapi
 from roboflow.adapters.rfapi import AnnotationSaveError, ImageUploadError
-from roboflow.config import API_URL, DEMO_KEYS
+from roboflow.config import API_URL, DEMO_KEYS, TYPE_ORIENTED_OBJECT_DETECTION
 from roboflow.core.version import Version
 from roboflow.util import http
 from roboflow.util.autolabel_utils import Ontology as _AutolabelOntology
@@ -267,19 +267,26 @@ class Project:
         plot_in_notebook=False,
     ):
         """
-        Ask the Roboflow API to train a previously exported version's dataset.
+        Generate a dataset version and ask the Roboflow API to train it.
 
         Args:
+            new_version_settings: Version generation settings. When omitted, enable
+                auto-orient and resize to 640x640. Oriented object detection projects
+                preserve the aspect ratio with black padding; other project types
+                use Stretch. Explicit settings are passed through unchanged.
             speed: Whether to train quickly or accurately. Note: accurate training is a paid feature. Default speed is `fast`.
             checkpoint: A string representing the checkpoint to use while training
-            plot: Whether to plot the training loss curve. Default is False.
+            plot_in_notebook: Whether to plot the training loss curve. Defaults to False and is unavailable for oriented object detection.
 
         Returns:
-            True
+            The trained model.
 
         Raises:
             RuntimeError: If the Roboflow API returns an error with a helpful JSON body
             HTTPError: If the Network/Roboflow API fails and does not return JSON
+            RoboflowError: If oriented object detection training cannot be started or completed.
+            ValueError: If notebook plotting is requested for oriented object detection.
+            TimeoutError: If the oriented object detection export is still preparing.
 
         Example:
             >>> import roboflow
@@ -288,25 +295,36 @@ class Project:
 
             >>> project = rf.workspace().project("PROJECT_ID")
 
-            >>> version = project.version(1)
-
-            >>> version.train()
+            >>> model = project.train()
         """  # noqa: E501 // docs
+
+        oriented = self.type == TYPE_ORIENTED_OBJECT_DETECTION
+        if oriented and plot_in_notebook:
+            raise ValueError("Notebook plotting is unavailable for oriented object detection training.")
 
         if new_version_settings is None:
             new_version_settings = {
                 "preprocessing": {
                     "auto-orient": True,
-                    "resize": {"width": 640, "height": 640, "format": "Stretch to"},
+                    "resize": {
+                        "width": 640,
+                        "height": 640,
+                        "format": "Fit (black edges) in" if oriented else "Stretch to",
+                    },
                 },
                 "augmentation": {},
             }
 
-        new_version = self.generate_version(settings=new_version_settings)
-        new_version = self.version(new_version)
-        new_model = new_version.train(speed=speed, checkpoint=checkpoint, plot_in_notebook=plot_in_notebook)
-
-        return new_model
+        version_number = self.generate_version(settings=new_version_settings)
+        try:
+            version = self.version(version_number)
+            return version.train(speed=speed, checkpoint=checkpoint, plot_in_notebook=plot_in_notebook)
+        except rfapi.RoboflowError as error:
+            if not oriented:
+                raise
+            raise rfapi.RoboflowError(
+                f"Dataset version {version_number} was created. {error}", status_code=error.status_code
+            ) from error
 
     def version(self, version_number: int, local: Optional[str] = None):
         """
@@ -1394,7 +1412,7 @@ class Project:
 
         Args:
             model: Foundation model id from ``Workspace.autolabel_models()``
-                (e.g. ``"gpt-6-astra-boxes"``, ``"sam3-rle"``, ``"gemini-3-8-flash-boxes"``).
+                (e.g. ``"gpt-6-2-sol-boxes"``, ``"sam3-rle"``, ``"gemini-4-argon-keypoints"``).
             image: HTTPS URL, local file path, or base64-encoded image.
             ontology: ``{"text prompt": "class name"}`` -- keyed by prompt, so
                 several prompts can share one class
@@ -1402,13 +1420,14 @@ class Project:
                 names prompts each class with its own name. Defaults to the
                 dataset's own classes.
             confidence_threshold: Detection threshold between 0.0 and 1.0
-                (sam3 only; other models report fixed confidence).
+                (sam3 only; other models ignore it).
 
         Returns:
             Dict: ``{model, predictions, summary, blockErrors?}``. ``summary.byClass``
             carries per-class counts and max confidence, and
             ``summary.classesWithNoDetections`` lists requested classes the model
-            did not find.
+            did not find. A keypoint model's predictions carry each instance's
+            ``keypoints``, named after the vertices of the project's class skeletons.
         """
         return rfapi.preview_autolabel(
             self.__api_key,
@@ -1435,8 +1454,16 @@ class Project:
         preserve_existing_annotations: Optional[bool] = None,
         existing_annotations: Optional[str] = None,
         keypoint_confidence_threshold: Optional[float] = None,
+        size_filter: Optional[Dict[str, float]] = None,
     ) -> Dict:
         """Start a hosted auto-label job over a batch of images, or of videos.
+
+        Keypoint-detection projects are labeled with a trained keypoint model
+        (``model_type="roboflow"``) or with a model from
+        ``Workspace.autolabel_models()`` whose ``projectTypes`` include
+        ``keypoint-detection`` (e.g. ``"gemini-4-argon-keypoints"``), which places
+        the keypoints of each class's skeleton. Classes without a skeleton in the
+        project get no labels, and a job where no class has one is refused.
 
         Action-recognition projects label a batch of videos with
         ``model="video-segment"`` (not listed by ``Workspace.autolabel_models()``).
@@ -1449,9 +1476,10 @@ class Project:
         Args:
             batch_id: Source batch containing the images (or videos) to auto-label.
             model: For ``model_type="foundational"``, a model id from
-                ``Workspace.autolabel_models()`` (e.g. ``"gpt-6-astra-boxes"``,
-                ``"sam3-rle"``, ``"sam3-polygon"``, ``"gemini-3-8-flash-boxes"``),
-                or ``"video-segment"`` on an action-recognition project. For
+                ``Workspace.autolabel_models()`` (e.g. ``"gpt-6-2-sol-boxes"``,
+                ``"gpt-6-1-terra-boxes"``, ``"sam3-rle"``, ``"sam3-polygon"``,
+                ``"gemini-4-argon-keypoints"``), or ``"video-segment"`` on an
+                action-recognition project. For
                 ``model_type="roboflow"``, a Roboflow model id such as
                 ``"project-slug/3"`` or ``"workspace-slug/model-id"``.
             model_type: ``"foundational"`` (hosted foundation model, sent as-is;
@@ -1474,6 +1502,9 @@ class Project:
                 the whole batch.
             confidence: Confidence threshold applied to every class (mirrors
                 the UI slider). Ignored when ``confidence_thresholds`` is set.
+                When both are omitted, a model that lists a
+                ``defaultConfidenceThreshold`` in ``Workspace.autolabel_models()``
+                starts every class at it.
             confidence_thresholds: Per-class threshold override, e.g.
                 ``{"cat": 0.5, "dog": 0.6}``.
             run_nms: Whether to run non-max suppression (server default: True).
@@ -1500,16 +1531,31 @@ class Project:
                 1, a predicted keypoint needs to be saved as visible; points
                 below it are saved as not visible. The server default is 0.6.
                 ``confidence`` / ``confidence_thresholds`` still decide which
-                instances are kept.
+                instances are kept. The keypoint models from
+                ``Workspace.autolabel_models()`` ignore it: they save a keypoint
+                they see as visible, one they mark hidden as occluded, and one
+                they cannot place as not visible.
+            size_filter: Drop detections whose box is outside these sizes, in
+                image pixels: any of ``minWidth``, ``maxWidth``, ``minHeight``
+                and ``maxHeight``, each inclusive, e.g.
+                ``{"minWidth": 20, "maxWidth": 400}``. A polygon, mask or
+                keypoint instance is measured by the box around it.
+                Classification projects ignore it, and the server refuses a
+                minimum above its maximum (``INVALID_SIZE_FILTER``).
 
         Returns:
             Dict: ``{jobId, annotationJobId, message}``. Poll progress with
             ``autolabel_job(jobId)``.
 
         Example:
-            >>> job = project.autolabel("batch-id", model="gpt-6-astra-boxes",
-            ...                         ontology={"a cat": "cat", "a dog": "dog"})
+            >>> job = project.autolabel("batch-id", model="gpt-6-2-sol-boxes",
+            ...                         ontology={"a cat": "cat", "a dog": "dog"},
+            ...                         size_filter={"minWidth": 20, "minHeight": 20})
             >>> project.autolabel_job(job["jobId"])["status"]
+
+            Place the class skeletons on a keypoint-detection project:
+
+            >>> job = project.autolabel("batch-id", model="gemini-4-argon-keypoints")
 
             Label a batch of videos in an action-recognition project:
 
@@ -1543,6 +1589,7 @@ class Project:
             model_options=model_options,
             existing_annotations=existing_annotations,
             keypoint_confidence_threshold=keypoint_confidence_threshold,
+            size_filter=size_filter,
         )
 
     def autolabel_job(self, job_id: str) -> Dict:

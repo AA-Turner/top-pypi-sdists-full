@@ -42,9 +42,9 @@ class MarketplaceSearchCard:
         sales_count (int):
         images (list[MarketplaceImage] | Unset): The listing's cover picture (s1014 J39), as a one-item list, or `[]`
             when it has none. Cover only: a card shows one image.
-        source_locale (str | Unset): The language the **seller** wrote this listing in (#2606 slice E), or `""` when
-            nothing has been translated and the question does not arise. ⭐ The owner's ruling was *"translate it, show the
-            original language"* — a machine translation of a third party's sales copy presented as their own words is a
+        source_locale (str | Unset): The language the **seller** wrote this listing in (slice E), or `""` when nothing
+            has been translated and the question does not arise. ⭐ The owner's ruling was *"translate it, show the original
+            language"* — a machine translation of a third party's sales copy presented as their own words is a
             misattribution, on the page where a buyer is judging that vendor. Render it as *"translated from X"* whenever
             `copy_locale` is set and differs from it.
         copy_locale (str | Unset): The language `title` and `summary` are actually IN — the requested locale when a
@@ -60,12 +60,11 @@ class MarketplaceSearchCard:
             public by construction and a domain is never facetable, so this cannot widen what the endpoint publishes.
         measured_fields (list[str] | Unset): The keys in `fields` whose value Zinn® measured (it carries our
             verification stamp) rather than the seller typing it.
-        verified_badge (MarketplaceVerifiedBadgeType0 | None | Unset): s1014 L69 (docs/1068 §9, owner Q8) — the listing-
-            level Verified badge. Earned only by a reading Zinn® took itself from the source — Stripe payouts (`revenue`,
-            read with the seller's read-only key) or Google Analytics 4 sessions (`traffic`, read over the seller's grant) —
-            younger than the staff-set maximum age. Never a figure the seller typed or a file the seller uploaded. It says
-            what we read and when, not that the business is good. `null` when the badge switch is off or no reading is fresh
-            enough.
+        verified_badge (MarketplaceVerifiedBadgeType0 | None | Unset): the listing-level Verified badge. Earned only by
+            a reading Zinn® took itself from the source — Stripe payouts (`revenue`, read with the seller's read-only key)
+            or Google Analytics 4 sessions (`traffic`, read over the seller's grant) — younger than the staff-set maximum
+            age. Never a figure the seller typed or a file the seller uploaded. It says what we read and when, not that the
+            business is good. `null` when the badge switch is off or no reading is fresh enough.
     """
 
     id: UUID

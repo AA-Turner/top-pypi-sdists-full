@@ -72,10 +72,10 @@ def sync_detailed(
 ) -> Response[DomainSearchResults | Error]:
     """Alternative domains worth offering alongside a search.
 
-     The upsell grid (docs/31 §5.3). Ranked in tiers — **brand protection** (you are buying `acme.com`;
-    somebody else buying `acme.net` can pass for you), then the **regional** extension for the visitor's
-    country, then **same-intent** alternatives, then popular filler — and each row says which tier it
-    came from, so a surface can make the argument rather than just list names.
+     The upsell grid. Ranked in tiers — **brand protection** (you are buying `acme.com`; somebody else
+    buying `acme.net` can pass for you), then the **regional** extension for the visitor's country, then
+    **same-intent** alternatives, then popular filler — and each row says which tier it came from, so a
+    surface can make the argument rather than just list names.
 
     Every suggestion is priced and tokenised by **exactly the same code path as `searchPublicDomains`**:
     a grid price that came from anywhere else is a price the basket then refuses, at the moment the
@@ -116,10 +116,10 @@ def sync(
 ) -> DomainSearchResults | Error | None:
     """Alternative domains worth offering alongside a search.
 
-     The upsell grid (docs/31 §5.3). Ranked in tiers — **brand protection** (you are buying `acme.com`;
-    somebody else buying `acme.net` can pass for you), then the **regional** extension for the visitor's
-    country, then **same-intent** alternatives, then popular filler — and each row says which tier it
-    came from, so a surface can make the argument rather than just list names.
+     The upsell grid. Ranked in tiers — **brand protection** (you are buying `acme.com`; somebody else
+    buying `acme.net` can pass for you), then the **regional** extension for the visitor's country, then
+    **same-intent** alternatives, then popular filler — and each row says which tier it came from, so a
+    surface can make the argument rather than just list names.
 
     Every suggestion is priced and tokenised by **exactly the same code path as `searchPublicDomains`**:
     a grid price that came from anywhere else is a price the basket then refuses, at the moment the
@@ -155,10 +155,10 @@ async def asyncio_detailed(
 ) -> Response[DomainSearchResults | Error]:
     """Alternative domains worth offering alongside a search.
 
-     The upsell grid (docs/31 §5.3). Ranked in tiers — **brand protection** (you are buying `acme.com`;
-    somebody else buying `acme.net` can pass for you), then the **regional** extension for the visitor's
-    country, then **same-intent** alternatives, then popular filler — and each row says which tier it
-    came from, so a surface can make the argument rather than just list names.
+     The upsell grid. Ranked in tiers — **brand protection** (you are buying `acme.com`; somebody else
+    buying `acme.net` can pass for you), then the **regional** extension for the visitor's country, then
+    **same-intent** alternatives, then popular filler — and each row says which tier it came from, so a
+    surface can make the argument rather than just list names.
 
     Every suggestion is priced and tokenised by **exactly the same code path as `searchPublicDomains`**:
     a grid price that came from anywhere else is a price the basket then refuses, at the moment the
@@ -197,10 +197,10 @@ async def asyncio(
 ) -> DomainSearchResults | Error | None:
     """Alternative domains worth offering alongside a search.
 
-     The upsell grid (docs/31 §5.3). Ranked in tiers — **brand protection** (you are buying `acme.com`;
-    somebody else buying `acme.net` can pass for you), then the **regional** extension for the visitor's
-    country, then **same-intent** alternatives, then popular filler — and each row says which tier it
-    came from, so a surface can make the argument rather than just list names.
+     The upsell grid. Ranked in tiers — **brand protection** (you are buying `acme.com`; somebody else
+    buying `acme.net` can pass for you), then the **regional** extension for the visitor's country, then
+    **same-intent** alternatives, then popular filler — and each row says which tier it came from, so a
+    surface can make the argument rather than just list names.
 
     Every suggestion is priced and tokenised by **exactly the same code path as `searchPublicDomains`**:
     a grid price that came from anywhere else is a price the basket then refuses, at the moment the

@@ -91,10 +91,10 @@ def sync_detailed(
      How the site's speed has moved over time, **and what changed on the site**, on one axis — so a
     customer can see that activating a plugin cost them 0.4 s rather than having to remember it.
 
-    **This is the consumer that was missing.** Vitals rows have been kept since #626 with a comment
-    saying they exist "so the Performance tab can show a trend"; nothing ever read them, there was no
-    time-series endpoint, and there was no charting library in the repo. The trend was being stored
-    correctly, for weeks, for nobody.
+    **This is the consumer that was missing.** Vitals rows have been kept with a comment saying they
+    exist "so the Performance tab can show a trend"; nothing ever read them, there was no time-series
+    endpoint, and there was no charting library in the repo. The trend was being stored correctly, for
+    weeks, for nobody.
 
     **Two producers, one axis.** `points` are Lighthouse measurements taken off the request path by a
     scheduled sweep. `events` are what the site reported about itself over a signed webhook (plugin
@@ -107,14 +107,13 @@ def sync_detailed(
 
     ⚠️ **Cadence.** The sweep measures a fixed number of sites per hour, so on a large estate a site's
     points can be days apart. A site that reports a change is moved to the front of the next sweep,
-    which is why the timeline — not the sweep — is the primary signal for attributing a regression
-    (docs/85 §4.2).
+    which is why the timeline — not the sweep — is the primary signal for attributing a regression.
 
     RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`
     alike, exactly like `getSite`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         days (int | Unset):  Default: 90.
 
@@ -149,10 +148,10 @@ def sync(
      How the site's speed has moved over time, **and what changed on the site**, on one axis — so a
     customer can see that activating a plugin cost them 0.4 s rather than having to remember it.
 
-    **This is the consumer that was missing.** Vitals rows have been kept since #626 with a comment
-    saying they exist "so the Performance tab can show a trend"; nothing ever read them, there was no
-    time-series endpoint, and there was no charting library in the repo. The trend was being stored
-    correctly, for weeks, for nobody.
+    **This is the consumer that was missing.** Vitals rows have been kept with a comment saying they
+    exist "so the Performance tab can show a trend"; nothing ever read them, there was no time-series
+    endpoint, and there was no charting library in the repo. The trend was being stored correctly, for
+    weeks, for nobody.
 
     **Two producers, one axis.** `points` are Lighthouse measurements taken off the request path by a
     scheduled sweep. `events` are what the site reported about itself over a signed webhook (plugin
@@ -165,14 +164,13 @@ def sync(
 
     ⚠️ **Cadence.** The sweep measures a fixed number of sites per hour, so on a large estate a site's
     points can be days apart. A site that reports a change is moved to the front of the next sweep,
-    which is why the timeline — not the sweep — is the primary signal for attributing a regression
-    (docs/85 §4.2).
+    which is why the timeline — not the sweep — is the primary signal for attributing a regression.
 
     RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`
     alike, exactly like `getSite`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         days (int | Unset):  Default: 90.
 
@@ -202,10 +200,10 @@ async def asyncio_detailed(
      How the site's speed has moved over time, **and what changed on the site**, on one axis — so a
     customer can see that activating a plugin cost them 0.4 s rather than having to remember it.
 
-    **This is the consumer that was missing.** Vitals rows have been kept since #626 with a comment
-    saying they exist "so the Performance tab can show a trend"; nothing ever read them, there was no
-    time-series endpoint, and there was no charting library in the repo. The trend was being stored
-    correctly, for weeks, for nobody.
+    **This is the consumer that was missing.** Vitals rows have been kept with a comment saying they
+    exist "so the Performance tab can show a trend"; nothing ever read them, there was no time-series
+    endpoint, and there was no charting library in the repo. The trend was being stored correctly, for
+    weeks, for nobody.
 
     **Two producers, one axis.** `points` are Lighthouse measurements taken off the request path by a
     scheduled sweep. `events` are what the site reported about itself over a signed webhook (plugin
@@ -218,14 +216,13 @@ async def asyncio_detailed(
 
     ⚠️ **Cadence.** The sweep measures a fixed number of sites per hour, so on a large estate a site's
     points can be days apart. A site that reports a change is moved to the front of the next sweep,
-    which is why the timeline — not the sweep — is the primary signal for attributing a regression
-    (docs/85 §4.2).
+    which is why the timeline — not the sweep — is the primary signal for attributing a regression.
 
     RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`
     alike, exactly like `getSite`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         days (int | Unset):  Default: 90.
 
@@ -258,10 +255,10 @@ async def asyncio(
      How the site's speed has moved over time, **and what changed on the site**, on one axis — so a
     customer can see that activating a plugin cost them 0.4 s rather than having to remember it.
 
-    **This is the consumer that was missing.** Vitals rows have been kept since #626 with a comment
-    saying they exist "so the Performance tab can show a trend"; nothing ever read them, there was no
-    time-series endpoint, and there was no charting library in the repo. The trend was being stored
-    correctly, for weeks, for nobody.
+    **This is the consumer that was missing.** Vitals rows have been kept with a comment saying they
+    exist "so the Performance tab can show a trend"; nothing ever read them, there was no time-series
+    endpoint, and there was no charting library in the repo. The trend was being stored correctly, for
+    weeks, for nobody.
 
     **Two producers, one axis.** `points` are Lighthouse measurements taken off the request path by a
     scheduled sweep. `events` are what the site reported about itself over a signed webhook (plugin
@@ -274,14 +271,13 @@ async def asyncio(
 
     ⚠️ **Cadence.** The sweep measures a fixed number of sites per hour, so on a large estate a site's
     points can be days apart. A site that reports a change is moved to the front of the next sweep,
-    which is why the timeline — not the sweep — is the primary signal for attributing a regression
-    (docs/85 §4.2).
+    which is why the timeline — not the sweep — is the primary signal for attributing a regression.
 
     RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`
     alike, exactly like `getSite`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         days (int | Unset):  Default: 90.
 

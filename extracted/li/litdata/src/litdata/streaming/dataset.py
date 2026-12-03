@@ -83,6 +83,8 @@ class StreamingDataset(IterableDataset):
         batch_decode: int | str | bool = "auto",
         item_shuffle_window: int | str | None = None,
         window_direct_io: bool = False,
+        *,
+        allow_pickle: bool = False,
     ) -> None:
         """The streaming dataset can be used once your data have been optimised using the DatasetOptimiser class.
 
@@ -130,6 +132,8 @@ class StreamingDataset(IterableDataset):
                 ``None`` / ``"auto"`` (default) is 256, or ``LITDATA_ITEM_SHUFFLE_WINDOW``.
                 ``0`` / ``"full"`` is a full in-chunk permutation. Blocks are shuffled,
                 then items inside each block.
+            allow_pickle: Enable pickle deserialization for trusted datasets only. Defaults to False.
+                This includes pickle-backed graph metadata. Pickle can execute arbitrary code.
         """
         _check_version_and_prompt_upgrade(__version__)
 
@@ -197,6 +201,7 @@ class StreamingDataset(IterableDataset):
         )
 
         self.batch_decode = batch_decode
+        self._allow_pickle = allow_pickle
         self.item_shuffle_window = item_shuffle_window
         self._item_shuffle_window = resolve_item_shuffle_window(item_shuffle_window)
         self.item_loader = item_loader
@@ -350,6 +355,7 @@ class StreamingDataset(IterableDataset):
             self.current_epoch = current_epoch
 
     def _create_cache(self, worker_env: _WorkerEnv) -> Cache:
+        allow_pickle = getattr(self, "_allow_pickle", False)
         skip_copy = self.window_direct_io or (self.posix_fast is not None and self.posix_fast.skip_cache_copy)
         if not skip_copy and _should_replace_path(self.input_dir.path):
             cache_path = _try_create_cache_dir(
@@ -363,7 +369,7 @@ class StreamingDataset(IterableDataset):
             # Load the config to know whether the dataset has been compressed
             config = ChunksConfig.load(
                 self.input_dir.path or "",
-                _get_serializers(self.serializers),
+                _get_serializers(self.serializers, allow_pickle=allow_pickle),
                 None,
                 self.item_loader or PyTreeLoader(batch_decode=self.batch_decode),
                 self.subsampled_files,
@@ -409,6 +415,7 @@ class StreamingDataset(IterableDataset):
             session_options=self.session_options,
             max_pre_download=self.max_pre_download,
             on_demand_bytes=self._on_demand_bytes,
+            allow_pickle=allow_pickle,
         )
         cache._reader._try_load_config()
 
@@ -472,6 +479,22 @@ class StreamingDataset(IterableDataset):
             cache = self._create_cache(worker_env=worker_env)
             self.shuffler = self._create_shuffler(cache)
         return self.shuffler.get_len(self.distributed_env, self.num_workers, self.batch_size, self.current_epoch)
+
+    def _get_num_batches(self, num_workers: int, batch_size: int) -> int:
+        """Count batches collated independently by each worker on this rank."""
+        self.get_len(num_workers, batch_size)
+        assert self.shuffler is not None
+        _, workers_intervals = self.shuffler.get_chunks_and_intervals_per_workers(
+            self.distributed_env, self.num_workers, batch_size, self.current_epoch
+        )
+        worker_start = self.distributed_env.global_rank * self.num_workers
+        worker_end = worker_start + self.num_workers
+        num_batches = 0
+        for intervals in workers_intervals[worker_start:worker_end]:
+            # With `drop_last`, the shuffler has already trimmed each worker to whole batches.
+            num_items = sum(interval[2] - interval[1] for interval in intervals)
+            num_batches += -(-num_items // batch_size)
+        return num_batches
 
     def _canonical_plans(
         self,

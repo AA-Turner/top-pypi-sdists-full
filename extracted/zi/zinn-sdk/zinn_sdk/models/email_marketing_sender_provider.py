@@ -19,7 +19,7 @@ T = TypeVar("T", bound="EmailMarketingSenderProvider")
 
 @_attrs_define
 class EmailMarketingSenderProvider:
-    """One sender catalogue row (docs/1052 §3.2b).
+    """One sender catalogue row.
 
     Attributes:
         slug (str):

@@ -116,6 +116,17 @@ def creation_spy(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     monkeypatch.setattr(agents_route, "initialize_codemode_toolset", _noop_async)
     monkeypatch.setattr(agents_route, "initialize_config_mcp_servers", _noop_async)
     monkeypatch.setattr(agents_route, "get_mcp_manager", lambda: _DummyMcpManager())
+    # A spec's `jupyter-server` sandbox is not started: a real Jupyter Server
+    # took seconds, and timed out on a loaded machine.
+    # On the class, not on the manager of the moment: a test may already have
+    # replaced the manager with a stand-in of its own, which has no such method.
+    from agent_runtimes.services.code_sandbox_manager import CodeSandboxManager
+
+    monkeypatch.setattr(
+        CodeSandboxManager,
+        "ensure_agent_sandbox",
+        lambda _self, **kwargs: captured.__setitem__("sandbox", kwargs),
+    )
 
     return captured
 
@@ -233,69 +244,6 @@ async def test_create_agent_from_forwarded_agent_spec_payload(
 
 
 @pytest.mark.asyncio
-async def test_create_agent_retries_without_usage_limits_when_unsupported(
-    monkeypatch: pytest.MonkeyPatch,
-    creation_spy: dict[str, object],
-) -> None:
-    calls: list[dict[str, object]] = []
-
-    class _StrictPydanticAgent:
-        def __init__(self, model: str, **kwargs: object) -> None:
-            calls.append(kwargs)
-            if "usage_limits" in kwargs:
-                raise RuntimeError("Unknown keyword arguments: `usage_limits`")
-            creation_spy["pydantic_model"] = model
-            creation_spy["pydantic_kwargs"] = kwargs
-            self.model = model
-            self._function_tools: dict[str, object] = {}
-
-    monkeypatch.setattr(agents_route, "PydanticAgent", _StrictPydanticAgent)
-    monkeypatch.setattr(
-        agents_route,
-        "build_usage_limits_from_agent_spec",
-        lambda _spec: object(),
-    )
-    monkeypatch.setattr(
-        agents_route,
-        "get_library_agent_spec",
-        lambda _spec_id: SimpleNamespace(
-            description="Strict usage limits compatibility",
-            goal=None,
-            model="bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-            system_prompt="Strict prompt",
-            system_prompt_codemode_addons=None,
-            skills=[],
-            backend_tools=["fetch_webpage"],
-            sandbox_variant="eval",
-            transport="vercel-ai",
-            codemode=None,
-            mcp_servers=[],
-            guardrails=[{"token_limits": {"per_run": "10K"}}],
-            frontend_tools=[],
-            trigger=None,
-            advanced=None,
-            suggestions=[],
-        ),
-    )
-
-    request = CreateAgentRequest(
-        name="Strict UsageLimits Agent",
-        agent_spec_id="demo/spec",
-        model="bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        system_prompt="Strict prompt",
-        backend_tools=["fetch_webpage"],
-        transport="vercel-ai",
-    )
-
-    response = await create_agent(request, _DummyRequest())
-
-    assert response.id == "strict-usagelimits-agent"
-    assert len(calls) >= 2
-    assert "usage_limits" in calls[0]
-    assert "usage_limits" not in calls[-1]
-
-
-@pytest.mark.asyncio
 async def test_sandbox_without_codemode_keeps_execute_code_enabled(
     monkeypatch: pytest.MonkeyPatch,
     creation_spy: dict[str, object],
@@ -353,7 +301,7 @@ async def test_an_agent_whose_sandbox_is_the_browser_is_refused_on_a_runtime(
 ) -> None:
     """The `browser` sandbox is Pyodide in the page: an agent that names it is
     refused in a sentence (422), not failed (500, *Unknown sandbox variant:
-    browser*, drilled 2026-10-08 with `jupyter-notebook-reviewer`)."""
+    browser*)."""
     from fastapi import HTTPException
 
     # The catalogue's own: its spec names the browser's sandbox.

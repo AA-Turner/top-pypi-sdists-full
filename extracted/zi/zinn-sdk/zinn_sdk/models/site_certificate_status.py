@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SiteCertificateStatus")
 
 @_attrs_define
 class SiteCertificateStatus:
-    """The TLS certificate serving one site (#5711, `docs/537`).
+    """The TLS certificate serving one site.
 
     Attributes:
         site_id (UUID):

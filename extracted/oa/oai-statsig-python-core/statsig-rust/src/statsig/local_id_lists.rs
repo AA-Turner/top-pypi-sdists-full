@@ -1,9 +1,8 @@
-use super::remote_id_lists::RemoteIdListResolver;
+use super::remote_id_lists::{ObservedList, RemoteIdListResolver};
 use super::{Statsig, TAG};
 use crate::evaluation::evaluation_details::EvaluationDetails;
 use crate::evaluation::evaluator::SpecType;
 use crate::id_lists_adapter::id_list_load_timing;
-use crate::networking::NetworkClient;
 use crate::observability::observability_client_adapter::{MetricType, ObservabilityEvent};
 use crate::observability::ops_stats::OpsStatsForInstance;
 use crate::observability::sdk_errors_observer::ErrorBoundaryEvent;
@@ -28,22 +27,36 @@ pub(super) enum LocalIdLists {
 }
 
 impl LocalIdLists {
-    pub(super) fn new(
+    pub(super) fn initialize(
         sdk_key: &str,
         options: &StatsigOptions,
         spec_store: &Arc<SpecStore>,
-    ) -> Self {
+        runtime: &Arc<StatsigRuntime>,
+        ops: &Arc<OpsStatsForInstance>,
+    ) -> (Self, Option<Arc<RemoteIdListResolver>>) {
         if let Some(adapter) = &options.id_lists_adapter {
-            return Self::Custom(adapter.clone());
+            return (Self::Custom(adapter.clone()), None);
         }
         if options.enable_id_lists != Some(true) {
-            return Self::Disabled;
+            return (Self::Disabled, None);
         }
-        Self::Worker(Arc::new(StatsigHttpIdListsAdapter::new_with_store(
-            sdk_key,
-            options,
-            spec_store.clone(),
-        )))
+        let mut worker =
+            StatsigHttpIdListsAdapter::new_with_store(sdk_key, options, spec_store.clone());
+        let remote_enabled = options
+            .experimental_flags
+            .as_ref()
+            .is_some_and(|flags| flags.contains("remote_id_lists"));
+        let resolver = remote_enabled.then(|| {
+            Arc::new(RemoteIdListResolver::new(
+                sdk_key,
+                options,
+                ops,
+                runtime,
+                worker.network(),
+            ))
+        });
+        worker.membership_resolver = resolver.clone();
+        (Self::Worker(Arc::new(worker)), resolver)
     }
 
     pub(super) fn adapter(&self) -> Option<Arc<dyn IdListsAdapter>> {
@@ -57,19 +70,6 @@ impl LocalIdLists {
     pub(super) fn force_shutdown(&self) {
         if let Self::Worker(adapter) = self {
             adapter.force_shutdown();
-        }
-    }
-
-    pub(super) fn network(&self) -> Option<Arc<NetworkClient>> {
-        match self {
-            Self::Worker(adapter) => Some(adapter.network()),
-            _ => None,
-        }
-    }
-
-    pub(super) fn observe_revisions(&self, resolver: &Arc<RemoteIdListResolver>) {
-        if let Self::Worker(adapter) = self {
-            let _ = adapter.membership_resolver.set(Arc::downgrade(resolver));
         }
     }
 
@@ -170,11 +170,11 @@ impl LazyIdListLoadStatus {
         }
     }
 
-    fn partial_evaluation_reason(self) -> Option<&'static str> {
+    pub(super) fn partial_evaluation_reason(self) -> Option<&'static str> {
         match self {
             Self::Ready => None,
-            Self::Timeout => Some("IdListLoadTimeout"),
-            Self::Failed => Some("IdListLoadFailure"),
+            Self::Timeout => Some(EvaluationDetails::ID_LIST_LOAD_TIMEOUT),
+            Self::Failed => Some(EvaluationDetails::ID_LIST_LOAD_FAILURE),
         }
     }
 }
@@ -229,11 +229,20 @@ impl Statsig {
         // Dependency walking and snapshot validation do not consume it.
         let mut remaining_wait = LAZY_ID_LIST_LOAD_TIMEOUT;
         let mut waited = Duration::ZERO;
+        let needs_body = |data: &SpecStoreData, name: &str| {
+            !data.id_lists.contains_key(name)
+                && !self
+                    .remote_id_list_resolver
+                    .as_ref()
+                    .is_some_and(|resolver| {
+                        matches!(resolver.revisions.get(name), Some(ObservedList::Remote(_)))
+                    })
+        };
         let status = loop {
             let required = data.id_list_dependencies(spec_name, spec_type);
             let missing = required
                 .iter()
-                .filter(|name| !data.id_lists.contains_key(name.as_str()))
+                .filter(|name| needs_body(&data, name))
                 .cloned()
                 .collect::<Vec<_>>();
             if missing.is_empty() {
@@ -261,10 +270,7 @@ impl Statsig {
                 continue;
             }
             data = current;
-            break if required
-                .iter()
-                .all(|name| data.id_lists.contains_key(name.as_str()))
-            {
+            break if required.iter().all(|name| !needs_body(&data, name)) {
                 LazyIdListLoadStatus::Ready
             } else {
                 LazyIdListLoadStatus::Failed

@@ -19,7 +19,7 @@ T = TypeVar("T", bound="EntitlementUsage")
 
 @_attrs_define
 class EntitlementUsage:
-    """Everything an organization bought and how much of it is used (#2726).
+    """Everything an organization bought and how much of it is used.
 
     Attributes:
         entitling_org_id (None | UUID): The organization whose plan grants these — the caller's own org or an ancestor.

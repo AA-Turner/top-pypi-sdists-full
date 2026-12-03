@@ -425,6 +425,8 @@ from agilicus_api.model.issuer_upstream import IssuerUpstream
 from agilicus_api.model.js_inject import JSInject
 from agilicus_api.model.json_body_constraint import JSONBodyConstraint
 from agilicus_api.model.jwks import JWKS
+from agilicus_api.model.json_patch_document import JsonPatchDocument
+from agilicus_api.model.json_patch_operation import JsonPatchOperation
 from agilicus_api.model.k8s_slug import K8sSlug
 from agilicus_api.model.kerberos_upstream_config import KerberosUpstreamConfig
 from agilicus_api.model.kerberos_upstream_identity_provider import KerberosUpstreamIdentityProvider
@@ -621,6 +623,7 @@ from agilicus_api.model.map_attributes_question_login_info import MapAttributesQ
 from agilicus_api.model.mapped_attributes import MappedAttributes
 from agilicus_api.model.max_mfa_proof_rule_condition import MaxMFAProofRuleCondition
 from agilicus_api.model.memory_info import MemoryInfo
+from agilicus_api.model.merge_patch_document import MergePatchDocument
 from agilicus_api.model.message import Message
 from agilicus_api.model.message_action import MessageAction
 from agilicus_api.model.message_address import MessageAddress

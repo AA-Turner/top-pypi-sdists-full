@@ -85,7 +85,7 @@ def sync_detailed(
     against the same number of days before it, `live_micros` (the budget the latest audit saw) with
     `drifted` when it no longer matches (changed outside — reported, never changed back), and
     `held_back` (how many automatic budget changes the decision refused). Our own rows only — never a
-    network call (docs/1006 §84).
+    network call.
 
     Args:
         connection_id (UUID):
@@ -123,7 +123,7 @@ def sync(
     against the same number of days before it, `live_micros` (the budget the latest audit saw) with
     `drifted` when it no longer matches (changed outside — reported, never changed back), and
     `held_back` (how many automatic budget changes the decision refused). Our own rows only — never a
-    network call (docs/1006 §84).
+    network call.
 
     Args:
         connection_id (UUID):
@@ -156,7 +156,7 @@ async def asyncio_detailed(
     against the same number of days before it, `live_micros` (the budget the latest audit saw) with
     `drifted` when it no longer matches (changed outside — reported, never changed back), and
     `held_back` (how many automatic budget changes the decision refused). Our own rows only — never a
-    network call (docs/1006 §84).
+    network call.
 
     Args:
         connection_id (UUID):
@@ -192,7 +192,7 @@ async def asyncio(
     against the same number of days before it, `live_micros` (the budget the latest audit saw) with
     `drifted` when it no longer matches (changed outside — reported, never changed back), and
     `held_back` (how many automatic budget changes the decision refused). Our own rows only — never a
-    network call (docs/1006 §84).
+    network call.
 
     Args:
         connection_id (UUID):

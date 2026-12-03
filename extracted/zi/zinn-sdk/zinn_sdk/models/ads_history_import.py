@@ -22,7 +22,7 @@ T = TypeVar("T", bound="AdsHistoryImport")
 
 @_attrs_define
 class AdsHistoryImport:
-    """One history import (za-159, docs/1006 §80). Money in integer minor units of `currency`; ad-network costs in micros.
+    """One history import. Money in integer minor units of `currency`; ad-network costs in micros.
 
     Attributes:
         id (UUID):
@@ -32,8 +32,8 @@ class AdsHistoryImport:
         window_start (datetime.date):
         window_end (datetime.date):
         currency (str):
-        thresholds (AdsHistoryThresholds): History-import thresholds (za-159, docs/1006 §80); the Recommended defaults
-            when returned as `recommended`.
+        thresholds (AdsHistoryThresholds): History-import thresholds; the Recommended defaults when returned as
+            `recommended`.
         months_read (int):
         months_total (int):
         status (AdsHistoryImportStatus):

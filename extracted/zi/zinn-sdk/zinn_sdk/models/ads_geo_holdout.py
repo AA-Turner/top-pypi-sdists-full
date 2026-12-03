@@ -21,7 +21,7 @@ T = TypeVar("T", bound="AdsGeoHoldout")
 
 @_attrs_define
 class AdsGeoHoldout:
-    """One geo hold-out (za-202, docs/1006 §80).
+    """One geo hold-out.
 
     Attributes:
         id (UUID):

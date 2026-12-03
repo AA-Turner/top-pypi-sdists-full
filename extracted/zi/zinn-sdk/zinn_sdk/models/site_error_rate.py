@@ -12,7 +12,7 @@ T = TypeVar("T", bound="SiteErrorRate")
 
 @_attrs_define
 class SiteErrorRate:
-    """HTTP and PHP errors for one site over the newest closed collection window (#626).
+    """HTTP and PHP errors for one site over the newest closed collection window.
 
     What `features/uptime-monitoring` sells: *"HTTP and PHP errors captured per site, so a fatal from a bad plugin
     update or a broken deploy surfaces as an error rate rather than as a customer complaint days later."*

@@ -96,7 +96,7 @@ def sync_detailed(
 
      Mails the pay link to the client, then marks the bill sent — in that order, so a bill is never shown
     as sent that did not leave. Only a bill time tracking raised; requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):
@@ -132,7 +132,7 @@ def sync(
 
      Mails the pay link to the client, then marks the bill sent — in that order, so a bill is never shown
     as sent that did not leave. Only a bill time tracking raised; requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):
@@ -163,7 +163,7 @@ async def asyncio_detailed(
 
      Mails the pay link to the client, then marks the bill sent — in that order, so a bill is never shown
     as sent that did not leave. Only a bill time tracking raised; requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):
@@ -197,7 +197,7 @@ async def asyncio(
 
      Mails the pay link to the client, then marks the bill sent — in that order, so a bill is never shown
     as sent that did not leave. Only a bill time tracking raised; requires `agency.time.manage` and the
-    `billing.entitlement.manage` staff permission (docs/670 §3).
+    `billing.entitlement.manage` staff permission.
 
     Args:
         bill_id (UUID):

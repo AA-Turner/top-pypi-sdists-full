@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "apify_client"
-version = "3.5.1"
+version = "3.6.0"
 description = "Apify API client for Python"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -45,6 +45,7 @@ email = "support@apify.com"
 [project.optional-dependencies]
 brotli = ["brotli>=1.0.9"]
 httpx2 = ["httpx2>=2.0.0"]
+zstd = ["backports.zstd>=1.0.0; python_version < '3.14'"]
 
 [project.urls]
 "Apify Homepage" = "https://apify.com"
@@ -59,6 +60,7 @@ Documentation = "https://docs.apify.com/api/client/python/docs/overview/introduc
 dev = [
     "black>=24.3.0",
     "datamodel-code-generator[http,ruff]>=0.85.0,<1.0.0",
+    "filelock<5.0.0",
     "griffe<3.0.0",
     "poethepoet<1.0.0",
     "pre-commit<5.0.0",
@@ -201,6 +203,9 @@ exclude = ["website/versioned_docs"]
 [tool.ty.rules]
 unused-ignore-comment = "error"
 
+[tool.ty.analysis]
+allowed-unresolved-imports = ["backports.zstd"]
+
 [[tool.ty.overrides]]
 include = [
     "docs/**/*.py",
@@ -249,7 +254,7 @@ disable_timestamp = true
 keep_model_order = true
 
 [tool.apify.openapi-spec]
-version = "v2-2026-11-09T143926Z"
+version = "v2-2026-11-18T151559Z"
 
 [tool.uv]
 exclude-newer = "24 hours"

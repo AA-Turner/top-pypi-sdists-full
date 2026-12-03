@@ -17,7 +17,7 @@ T = TypeVar("T", bound="OriginLoadCacheBypass")
 class OriginLoadCacheBypass:
     """Why guest pages are not cached: the site's guest responses set cookies, so the page cache stores nothing and every
     visitor waits for PHP. Read from one cookieless guest GET of the home page, at most once an hour, and only for a
-    site the origin-load signal already flags (watching or slow) - never a sweep of every site (docs/1110 §4a, §6).
+    site the origin-load signal already flags (watching or slow) - never a sweep of every site.
 
         Attributes:
             cause (OriginLoadCacheBypassCause):

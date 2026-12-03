@@ -29,14 +29,14 @@ class WorkerCommandResultRequestInventoryType0:
             available_known (bool | Unset): Whether the box's repositories could be READ this run — a fact about the run,
                 not about any component. `false` does NOT mean everything is current: a fully up-to-date box and a box whose
                 repos were unreachable both report no available versions, so the ingest leaves previously-known offers alone
-                rather than blanking them (docs/266, CLAUDE.md 2.44).
+                rather than blanking them.
             components (list[WorkerCommandResultRequestInventoryType0ComponentsItem] | Unset): One entry per component READ.
                 At most 10000 for any document (a box far behind lists every pending package per architecture); a
                 `software_inventory` document holds at most 500 (each becomes a row write) and is refused 422 above that. A
                 component the box could not read is OMITTED, never sent with an empty version — so an absent entry is ambiguous
                 (uninstalled, or unreadable) and the ingest never deletes on absence; the row visibly goes stale instead.
-            hosts_total (int | Unset): `site_liveness` only (D40439): how many host names the box serves in all. With the
-                length of `results` it says how much of the box one run reached.
+            hosts_total (int | Unset): `site_liveness` only: how many host names the box serves in all. With the length of
+                `results` it says how much of the box one run reached.
             results (list[list[Any]] | Unset): `site_liveness` only: one row per host the box asked on 127.0.0.1 this run,
                 as `[host, status, reason]`. `status` is the HTTP status, or `null` when there was no answer (then `reason` says
                 why: `timeout`, `refused`, `tls`). Below 500 counts as answering. The engine keeps only this worker's own ACTIVE

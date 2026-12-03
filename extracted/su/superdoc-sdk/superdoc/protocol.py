@@ -333,6 +333,11 @@ def build_operation_argv(
                     code='INVALID_INPUT',
                     details={'field': field},
                 )
+    for name in ('author', 'date', 'revisionId'):
+        if name in payload and not any(spec['name'] == name for spec in operation['params']):
+            raise SuperDocError(
+                f"Revision {name} is not supported for {operation['operationId']}.", code='INVALID_INPUT',
+            )
     argv: List[str] = list(operation['commandTokens'])
     for spec in operation['params']:
         if spec['name'] not in payload:

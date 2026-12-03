@@ -100,8 +100,8 @@ def sync_detailed(
     than creating a second one, which is the backend's own natural key. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailResponderCreate):
 
     Raises:
@@ -136,8 +136,8 @@ def sync(
     than creating a second one, which is the backend's own natural key. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailResponderCreate):
 
     Raises:
@@ -167,8 +167,8 @@ async def asyncio_detailed(
     than creating a second one, which is the backend's own natural key. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailResponderCreate):
 
     Raises:
@@ -201,8 +201,8 @@ async def asyncio(
     than creating a second one, which is the backend's own natural key. Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailResponderCreate):
 
     Raises:

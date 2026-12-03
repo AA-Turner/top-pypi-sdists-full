@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class RunMode(str, Enum):
+class RunMode(StrEnum):
     ALWAYS = "always"
     WHEN_NOT_RUNNING = "when_not_running"
 

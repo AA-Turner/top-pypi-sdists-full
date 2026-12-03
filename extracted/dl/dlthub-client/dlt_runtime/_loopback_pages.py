@@ -43,7 +43,7 @@ def _loopback_html(heading: str, subheading: str, *, error: bool = False) -> byt
 
 
 _LOOPBACK_SUCCESS_HTML = _loopback_html(
-    "You're logged in.",
+    "You are logged in.",
     "You can close this tab and return to the terminal.",
 )
 _LOOPBACK_ERROR_HTML = _loopback_html(

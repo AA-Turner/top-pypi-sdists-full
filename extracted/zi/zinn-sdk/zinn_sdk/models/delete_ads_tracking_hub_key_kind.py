@@ -7,6 +7,7 @@ class DeleteAdsTrackingHubKeyKind(StrEnum):
     META_CAPI = "meta_capi"
     OPENAI_CAPI = "openai_capi"
     PINTEREST_CAPI = "pinterest_capi"
+    REDDIT_CAPI = "reddit_capi"
     TIKTOK_EVENTS = "tiktok_events"
 
     def __str__(self) -> str:

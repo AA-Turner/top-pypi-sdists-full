@@ -78,15 +78,15 @@ def sync_detailed(
 ) -> Response[Error | ListAdsBidLadderResponse200]:
     """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
 
-     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit (docs/1006 §39)
-    — never a network call in the request. The ladder is clicks → Maximise conversions → target CPA (or
-    target ROAS for a campaign that sends values), one step at a time; each step needs the network's
-    published minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and
-    `source` say whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click
-    switch), `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid,
-    keyword, negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal
-    the customer chose, or a type that picks its own bidding). `review` is the measured result 14 days
-    after a switch. Steps first, `kept` last; at most 500.
+     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
+    network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
+    ROAS for a campaign that sends values), one step at a time; each step needs the network's published
+    minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and `source` say
+    whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click switch),
+    `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid, keyword,
+    negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal the
+    customer chose, or a type that picks its own bidding). `review` is the measured result 14 days after
+    a switch. Steps first, `kept` last; at most 500.
 
     Args:
         connection_id (UUID):
@@ -117,15 +117,15 @@ def sync(
 ) -> Error | ListAdsBidLadderResponse200 | None:
     """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
 
-     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit (docs/1006 §39)
-    — never a network call in the request. The ladder is clicks → Maximise conversions → target CPA (or
-    target ROAS for a campaign that sends values), one step at a time; each step needs the network's
-    published minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and
-    `source` say whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click
-    switch), `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid,
-    keyword, negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal
-    the customer chose, or a type that picks its own bidding). `review` is the measured result 14 days
-    after a switch. Steps first, `kept` last; at most 500.
+     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
+    network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
+    ROAS for a campaign that sends values), one step at a time; each step needs the network's published
+    minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and `source` say
+    whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click switch),
+    `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid, keyword,
+    negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal the
+    customer chose, or a type that picks its own bidding). `review` is the measured result 14 days after
+    a switch. Steps first, `kept` last; at most 500.
 
     Args:
         connection_id (UUID):
@@ -151,15 +151,15 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsBidLadderResponse200]:
     """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
 
-     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit (docs/1006 §39)
-    — never a network call in the request. The ladder is clicks → Maximise conversions → target CPA (or
-    target ROAS for a campaign that sends values), one step at a time; each step needs the network's
-    published minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and
-    `source` say whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click
-    switch), `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid,
-    keyword, negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal
-    the customer chose, or a type that picks its own bidding). `review` is the measured result 14 days
-    after a switch. Steps first, `kept` last; at most 500.
+     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
+    network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
+    ROAS for a campaign that sends values), one step at a time; each step needs the network's published
+    minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and `source` say
+    whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click switch),
+    `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid, keyword,
+    negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal the
+    customer chose, or a type that picks its own bidding). `review` is the measured result 14 days after
+    a switch. Steps first, `kept` last; at most 500.
 
     Args:
         connection_id (UUID):
@@ -188,15 +188,15 @@ async def asyncio(
 ) -> Error | ListAdsBidLadderResponse200 | None:
     """Every campaign's bid-strategy step, verdict, figures and learning freeze (za-183).
 
-     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit (docs/1006 §39)
-    — never a network call in the request. The ladder is clicks → Maximise conversions → target CPA (or
-    target ROAS for a campaign that sends values), one step at a time; each step needs the network's
-    published minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and
-    `source` say whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click
-    switch), `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid,
-    keyword, negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal
-    the customer chose, or a type that picks its own bidding). `review` is the measured result 14 days
-    after a switch. Steps first, `kept` last; at most 500.
+     Gated on `ads.view`. One row per campaign, refreshed by the connection's daily audit — never a
+    network call in the request. The ladder is clicks → Maximise conversions → target CPA (or target
+    ROAS for a campaign that sends values), one step at a time; each step needs the network's published
+    minimum conversions times our 1.5 margin (`need` in `window_days`; `vendor_min` and `source` say
+    whose figure it is, `verified` when it was read). `verdict`: `up` / `down` (a one-click switch),
+    `not_yet`, `top`, `learning` (switched in the last 14 days: no automatic budget raise, bid, keyword,
+    negative or pause touches it until `frozen_until`), `kept` (a portfolio strategy, a goal the
+    customer chose, or a type that picks its own bidding). `review` is the measured result 14 days after
+    a switch. Steps first, `kept` last; at most 500.
 
     Args:
         connection_id (UUID):

@@ -45,18 +45,18 @@ class GetBrandingByPanelHostnameResponse200:
 
             ⭐ Disclosing it is safe and is not the tenancy control: a public OIDC client id travels in the query string of
             every authorisation request the browser makes. What confines a token minted by a reseller's panel to that
-            reseller's own org subtree is the `azp` binding in the engine (`docs/99` §7.7a, D11085).
+            reseller's own org subtree is the `azp` binding in the engine.
 
             Empty when the panel is serving but its client has not been created yet; the caller then falls back to the
             platform client, which refuses the redirect URI with a message about sign-in.
         oidc_authority (str): Where this panel's browser fetches OIDC metadata from — the reseller's **own** hostname,
             not ours.
 
-            ⛔ **This is what keeps our name out of the address bar during sign-in** (#2990). The edge Worker serves
-            Keycloak's `/realms/` and `/resources/` paths under the panel hostname and rewrites the absolute URLs Keycloak
-            emits; but the SPA decides where to send the browser, and its compiled-in authority is `auth.zinndigital.com`.
-            Without this field a reseller's customer still watches the address bar turn into ours for the whole of the one
-            page they cannot avoid.
+            ⛔ **This is what keeps our name out of the address bar during sign-in**. The edge Worker serves Keycloak's
+            `/realms/` and `/resources/` paths under the panel hostname and rewrites the absolute URLs Keycloak emits; but
+            the SPA decides where to send the browser, and its compiled-in authority is `auth.zinndigital.com`. Without this
+            field a reseller's customer still watches the address bar turn into ours for the whole of the one page they
+            cannot avoid.
 
             ⭐ The tokens themselves are unchanged and still carry `iss: https://auth.zinndigital.com/realms/<realm>` —
             `KC_HOSTNAME` stays pinned, which is what makes the change safe. The discovery document's `issuer` is

@@ -12,8 +12,8 @@ class DeviceFlowStart:
 
     Attributes:
         device_code: Identifies this attempt when polling, and to ``--resume``.
-        user_code: The short code the human types into the browser.
-        verification_uri: Where they type it.
+        user_code: The short code that the person types into the browser.
+        verification_uri: Where the person types it.
         verification_uri_complete: The same page with the code prefilled.
         interval: Seconds the service asks callers to wait between polls.
     """
@@ -30,7 +30,7 @@ class Tokens:
     """A completed login.
 
     Attributes:
-        access_token: The JWT to present to the platform.
+        access_token: The JWT to present to the runtime.
         refresh_token: Exchanged for a new pair when the JWT expires.
     """
 
@@ -40,10 +40,10 @@ class Tokens:
 
 @dataclass(frozen=True)
 class Pending:
-    """Nobody has approved the device code yet; poll again.
+    """No person approved the device code yet. The caller polls again.
 
-    A protocol state rather than a failure, so it is returned rather than
-    raised: only the caller knows how long to keep waiting.
+    A protocol state and not a failure, so the transport returns it and does not
+    raise it. Only the caller knows how long to wait.
 
     Attributes:
         slow_down: The service asked the caller to poll less often (RFC 8628 §3.5).
@@ -54,17 +54,17 @@ class Pending:
 
 @dataclass(frozen=True)
 class TokenClaims:
-    """The claims read off an access token.
+    """The claims read from an access token.
 
-    Decoded, not verified: the platform verifies signatures, and a client that
-    rejected its own token would only strand the caller. Read these to decide
-    when to refresh, never to decide what the caller may do.
+    Decoded, not verified: the runtime verifies signatures, and a client that
+    rejects its own token strands the caller. These claims decide when to
+    refresh, never what the caller can do.
 
     Attributes:
-        email: The caller's email.
+        email: The email of the caller.
         user_id: The ``sub`` claim.
         expires_at: The ``exp`` claim as a unix timestamp, or ``None``.
-        feature_flags: Flags the platform enabled for this caller.
+        feature_flags: Flags that the runtime enabled for this caller.
     """
 
     email: str

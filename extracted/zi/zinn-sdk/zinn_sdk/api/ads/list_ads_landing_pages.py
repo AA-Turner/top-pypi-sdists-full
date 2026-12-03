@@ -79,12 +79,12 @@ def sync_detailed(
     """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
-    through our own Lighthouse runner and judges it (docs/1006 §41): the status and where it redirects,
-    the page's language and main heading, whether the call to action is in the first screen
-    (`cta_above_fold`, `null` when the page has no button we recognise), mobile LCP and CLS, the ad
-    groups landing there, and the problems found — each one is also a finding (`GET .../findings`, `why`
-    `lp_*`) carrying its concrete fix. `checked: false` means the page could not be read that day (never
-    "ok"). Read from the state the audit stored — never a network call in the request.
+    through our own Lighthouse runner and judges it: the status and where it redirects, the page's
+    language and main heading, whether the call to action is in the first screen (`cta_above_fold`,
+    `null` when the page has no button we recognise), mobile LCP and CLS, the ad groups landing there,
+    and the problems found — each one is also a finding (`GET.../findings`, `why` `lp_*`) carrying its
+    concrete fix. `checked: false` means the page could not be read that day (never "ok"). Read from the
+    state the audit stored — never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -116,12 +116,12 @@ def sync(
     """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
-    through our own Lighthouse runner and judges it (docs/1006 §41): the status and where it redirects,
-    the page's language and main heading, whether the call to action is in the first screen
-    (`cta_above_fold`, `null` when the page has no button we recognise), mobile LCP and CLS, the ad
-    groups landing there, and the problems found — each one is also a finding (`GET .../findings`, `why`
-    `lp_*`) carrying its concrete fix. `checked: false` means the page could not be read that day (never
-    "ok"). Read from the state the audit stored — never a network call in the request.
+    through our own Lighthouse runner and judges it: the status and where it redirects, the page's
+    language and main heading, whether the call to action is in the first screen (`cta_above_fold`,
+    `null` when the page has no button we recognise), mobile LCP and CLS, the ad groups landing there,
+    and the problems found — each one is also a finding (`GET.../findings`, `why` `lp_*`) carrying its
+    concrete fix. `checked: false` means the page could not be read that day (never "ok"). Read from the
+    state the audit stored — never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -148,12 +148,12 @@ async def asyncio_detailed(
     """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
-    through our own Lighthouse runner and judges it (docs/1006 §41): the status and where it redirects,
-    the page's language and main heading, whether the call to action is in the first screen
-    (`cta_above_fold`, `null` when the page has no button we recognise), mobile LCP and CLS, the ad
-    groups landing there, and the problems found — each one is also a finding (`GET .../findings`, `why`
-    `lp_*`) carrying its concrete fix. `checked: false` means the page could not be read that day (never
-    "ok"). Read from the state the audit stored — never a network call in the request.
+    through our own Lighthouse runner and judges it: the status and where it redirects, the page's
+    language and main heading, whether the call to action is in the first screen (`cta_above_fold`,
+    `null` when the page has no button we recognise), mobile LCP and CLS, the ad groups landing there,
+    and the problems found — each one is also a finding (`GET.../findings`, `why` `lp_*`) carrying its
+    concrete fix. `checked: false` means the page could not be read that day (never "ok"). Read from the
+    state the audit stored — never a network call in the request.
 
     Args:
         connection_id (UUID):
@@ -183,12 +183,12 @@ async def asyncio(
     """Every ad final URL's last landing-page check (LPDIAG2, za-205/za-209).
 
      Gated on `ads.view`. The daily audit renders each enabled ad's final URL once on a phone (390x844)
-    through our own Lighthouse runner and judges it (docs/1006 §41): the status and where it redirects,
-    the page's language and main heading, whether the call to action is in the first screen
-    (`cta_above_fold`, `null` when the page has no button we recognise), mobile LCP and CLS, the ad
-    groups landing there, and the problems found — each one is also a finding (`GET .../findings`, `why`
-    `lp_*`) carrying its concrete fix. `checked: false` means the page could not be read that day (never
-    "ok"). Read from the state the audit stored — never a network call in the request.
+    through our own Lighthouse runner and judges it: the status and where it redirects, the page's
+    language and main heading, whether the call to action is in the first screen (`cta_above_fold`,
+    `null` when the page has no button we recognise), mobile LCP and CLS, the ad groups landing there,
+    and the problems found — each one is also a finding (`GET.../findings`, `why` `lp_*`) carrying its
+    concrete fix. `checked: false` means the page could not be read that day (never "ok"). Read from the
+    state the audit stored — never a network call in the request.
 
     Args:
         connection_id (UUID):

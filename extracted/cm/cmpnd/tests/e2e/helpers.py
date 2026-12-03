@@ -55,6 +55,29 @@ def poll_until(
         time.sleep(min(interval, remaining))
 
 
+def retry_while_trace_arrives(call: Callable[[], T], timeout: float = 60.0) -> T:
+    """Call ``call`` again while serve answers ``trace_still_arriving``.
+
+    Serve refuses to assess a trace whose start has not folded yet, because the
+    start carries the trace's program. The refusal is a retryable 409 with
+    ``Retry-After``, so a test that assesses a trace it just ran waits the time
+    serve asks for and tries again. No attempt starts after ``timeout`` seconds.
+    """
+    from cmpnd import _http
+
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return call()
+        except _http.ApiError as err:
+            remaining = deadline - time.monotonic()
+            if err.error_code != "trace_still_arriving" or remaining <= 0:
+                raise
+            time.sleep(min(err.retry_after or 2.0, remaining))
+            if time.monotonic() >= deadline:
+                raise
+
+
 def find_dataset_by_hash(
     server_client,
     dataset_hash: str,

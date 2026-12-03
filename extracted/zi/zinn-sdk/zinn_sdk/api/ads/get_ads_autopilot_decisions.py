@@ -91,11 +91,10 @@ def sync_detailed(
 ) -> Response[AdsAutopilotDecisions | Error]:
     """The organisation's autopilot decisions — pinned and held campaigns, protected keywords.
 
-     Gated on `ads.view` (za-166, docs/1006 §77). One record per organisation; every automatic change
-    (auto-raise, budget shift, waste-term and conflict negatives, poor-keyword pauses, new-country
-    campaigns, ad fixes, the tidy) is checked against it at the write gate. `held_back` lists the latest
-    automatic changes it held back ("what would I have done"), newest first; `held_back_total` counts
-    every one.
+     Gated on `ads.view`. One record per organisation; every automatic change (auto-raise, budget shift,
+    waste-term and conflict negatives, poor-keyword pauses, new-country campaigns, ad fixes, the tidy)
+    is checked against it at the write gate. `held_back` lists the latest automatic changes it held back
+    ("what would I have done"), newest first; `held_back_total` counts every one.
 
     Args:
         org_id (UUID | Unset):
@@ -126,11 +125,10 @@ def sync(
 ) -> AdsAutopilotDecisions | Error | None:
     """The organisation's autopilot decisions — pinned and held campaigns, protected keywords.
 
-     Gated on `ads.view` (za-166, docs/1006 §77). One record per organisation; every automatic change
-    (auto-raise, budget shift, waste-term and conflict negatives, poor-keyword pauses, new-country
-    campaigns, ad fixes, the tidy) is checked against it at the write gate. `held_back` lists the latest
-    automatic changes it held back ("what would I have done"), newest first; `held_back_total` counts
-    every one.
+     Gated on `ads.view`. One record per organisation; every automatic change (auto-raise, budget shift,
+    waste-term and conflict negatives, poor-keyword pauses, new-country campaigns, ad fixes, the tidy)
+    is checked against it at the write gate. `held_back` lists the latest automatic changes it held back
+    ("what would I have done"), newest first; `held_back_total` counts every one.
 
     Args:
         org_id (UUID | Unset):
@@ -156,11 +154,10 @@ async def asyncio_detailed(
 ) -> Response[AdsAutopilotDecisions | Error]:
     """The organisation's autopilot decisions — pinned and held campaigns, protected keywords.
 
-     Gated on `ads.view` (za-166, docs/1006 §77). One record per organisation; every automatic change
-    (auto-raise, budget shift, waste-term and conflict negatives, poor-keyword pauses, new-country
-    campaigns, ad fixes, the tidy) is checked against it at the write gate. `held_back` lists the latest
-    automatic changes it held back ("what would I have done"), newest first; `held_back_total` counts
-    every one.
+     Gated on `ads.view`. One record per organisation; every automatic change (auto-raise, budget shift,
+    waste-term and conflict negatives, poor-keyword pauses, new-country campaigns, ad fixes, the tidy)
+    is checked against it at the write gate. `held_back` lists the latest automatic changes it held back
+    ("what would I have done"), newest first; `held_back_total` counts every one.
 
     Args:
         org_id (UUID | Unset):
@@ -189,11 +186,10 @@ async def asyncio(
 ) -> AdsAutopilotDecisions | Error | None:
     """The organisation's autopilot decisions — pinned and held campaigns, protected keywords.
 
-     Gated on `ads.view` (za-166, docs/1006 §77). One record per organisation; every automatic change
-    (auto-raise, budget shift, waste-term and conflict negatives, poor-keyword pauses, new-country
-    campaigns, ad fixes, the tidy) is checked against it at the write gate. `held_back` lists the latest
-    automatic changes it held back ("what would I have done"), newest first; `held_back_total` counts
-    every one.
+     Gated on `ads.view`. One record per organisation; every automatic change (auto-raise, budget shift,
+    waste-term and conflict negatives, poor-keyword pauses, new-country campaigns, ad fixes, the tidy)
+    is checked against it at the write gate. `held_back` lists the latest automatic changes it held back
+    ("what would I have done"), newest first; `held_back_total` counts every one.
 
     Args:
         org_id (UUID | Unset):

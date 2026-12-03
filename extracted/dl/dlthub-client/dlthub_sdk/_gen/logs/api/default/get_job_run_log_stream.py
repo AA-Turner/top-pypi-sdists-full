@@ -76,13 +76,23 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | ErrorResponse]:
-    r"""StreamWorkspaceRunLogs
+    """StreamWorkspaceRunLogs
 
     Follows a job run's log as server-sent events (`text/event-stream`), starting from the
-    beginning of the run. Each `log` event's `data` is one log line object as JSON. The stream ends
-    when the run finishes. An `error` event with `{\"error\": \"...\"}` also ends it, for example
-    `Run unavailable` when no run is found within about 60 seconds. Unknown run ids therefore
-    return 200 followed by an `error` event, not 404.
+    beginning of the run. Each event's `data` is JSON:
+
+    - `log`: one log line object.
+    - `gap`: lines the stream waited about 2 seconds for and moved past, as
+      `{"stage": "run", "seq": 12, "last_seq": 15}`: the first and last missing positions in the
+      stage. Positions count every line the stage wrote from 0, including lines the log does not
+      show, so they differ from `line_num`. `last_seq` is `null` when the stage's missing tail has
+      no known end. The lines may still arrive: once the run finished, `logs`
+      returns them.
+    - `end`: the last event, `{"complete": true}` when the whole log was sent, or
+      `{"complete": false}` when the run finished without it.
+    - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
+      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      `error` event, not 404.
 
     Args:
         workspace_id (UUID):
@@ -113,13 +123,23 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | ErrorResponse | None:
-    r"""StreamWorkspaceRunLogs
+    """StreamWorkspaceRunLogs
 
     Follows a job run's log as server-sent events (`text/event-stream`), starting from the
-    beginning of the run. Each `log` event's `data` is one log line object as JSON. The stream ends
-    when the run finishes. An `error` event with `{\"error\": \"...\"}` also ends it, for example
-    `Run unavailable` when no run is found within about 60 seconds. Unknown run ids therefore
-    return 200 followed by an `error` event, not 404.
+    beginning of the run. Each event's `data` is JSON:
+
+    - `log`: one log line object.
+    - `gap`: lines the stream waited about 2 seconds for and moved past, as
+      `{"stage": "run", "seq": 12, "last_seq": 15}`: the first and last missing positions in the
+      stage. Positions count every line the stage wrote from 0, including lines the log does not
+      show, so they differ from `line_num`. `last_seq` is `null` when the stage's missing tail has
+      no known end. The lines may still arrive: once the run finished, `logs`
+      returns them.
+    - `end`: the last event, `{"complete": true}` when the whole log was sent, or
+      `{"complete": false}` when the run finished without it.
+    - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
+      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      `error` event, not 404.
 
     Args:
         workspace_id (UUID):
@@ -145,13 +165,23 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | ErrorResponse]:
-    r"""StreamWorkspaceRunLogs
+    """StreamWorkspaceRunLogs
 
     Follows a job run's log as server-sent events (`text/event-stream`), starting from the
-    beginning of the run. Each `log` event's `data` is one log line object as JSON. The stream ends
-    when the run finishes. An `error` event with `{\"error\": \"...\"}` also ends it, for example
-    `Run unavailable` when no run is found within about 60 seconds. Unknown run ids therefore
-    return 200 followed by an `error` event, not 404.
+    beginning of the run. Each event's `data` is JSON:
+
+    - `log`: one log line object.
+    - `gap`: lines the stream waited about 2 seconds for and moved past, as
+      `{"stage": "run", "seq": 12, "last_seq": 15}`: the first and last missing positions in the
+      stage. Positions count every line the stage wrote from 0, including lines the log does not
+      show, so they differ from `line_num`. `last_seq` is `null` when the stage's missing tail has
+      no known end. The lines may still arrive: once the run finished, `logs`
+      returns them.
+    - `end`: the last event, `{"complete": true}` when the whole log was sent, or
+      `{"complete": false}` when the run finished without it.
+    - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
+      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      `error` event, not 404.
 
     Args:
         workspace_id (UUID):
@@ -180,13 +210,23 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | ErrorResponse | None:
-    r"""StreamWorkspaceRunLogs
+    """StreamWorkspaceRunLogs
 
     Follows a job run's log as server-sent events (`text/event-stream`), starting from the
-    beginning of the run. Each `log` event's `data` is one log line object as JSON. The stream ends
-    when the run finishes. An `error` event with `{\"error\": \"...\"}` also ends it, for example
-    `Run unavailable` when no run is found within about 60 seconds. Unknown run ids therefore
-    return 200 followed by an `error` event, not 404.
+    beginning of the run. Each event's `data` is JSON:
+
+    - `log`: one log line object.
+    - `gap`: lines the stream waited about 2 seconds for and moved past, as
+      `{"stage": "run", "seq": 12, "last_seq": 15}`: the first and last missing positions in the
+      stage. Positions count every line the stage wrote from 0, including lines the log does not
+      show, so they differ from `line_num`. `last_seq` is `null` when the stage's missing tail has
+      no known end. The lines may still arrive: once the run finished, `logs`
+      returns them.
+    - `end`: the last event, `{"complete": true}` when the whole log was sent, or
+      `{"complete": false}` when the run finished without it.
+    - `error`: `{"error": "..."}`, which also ends the stream, for example `Run unavailable` when no
+      run is found within about 60 seconds. Unknown run ids therefore return 200 followed by an
+      `error` event, not 404.
 
     Args:
         workspace_id (UUID):

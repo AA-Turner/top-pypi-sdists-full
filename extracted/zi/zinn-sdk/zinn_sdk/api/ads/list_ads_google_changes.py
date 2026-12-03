@@ -79,16 +79,16 @@ def sync_detailed(
     """Changes Google made in this account by itself, judged against the customer's rules (za-194).
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
-    (docs/1006 §Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation),
-    `recommendation` (applied from Google's recommendations or its assistant) or `google` (a Google
-    tool). Read once a day by the audit and stored — never a network call in the request. Each carries
-    the `action_class` our own modes put that kind of write in and a `verdict`: `breaks_rule` (the
-    customer set that class to off), `needs_approval` (Google skipped their approve-first), `risky`
-    (within an auto class but a risky kind — see `reasons`: `budget_raised`, `broad_match_added`,
-    `bidding_changed`, `ad_written`, `removed`) or `within_rules`. `undoable` says whether `…/undo` can
-    put it back; `undo` is the approve-first change that does, once asked. `auto_apply` lists the
-    account's auto-apply types as last read, `risky` ones first. A connection on any other network is
-    not found here (these are Google's own changes only).
+    (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
+    (applied from Google's recommendations or its assistant) or `google` (a Google tool). Read once a
+    day by the audit and stored — never a network call in the request. Each carries the `action_class`
+    our own modes put that kind of write in and a `verdict`: `breaks_rule` (the customer set that class
+    to off), `needs_approval` (Google skipped their approve-first), `risky` (within an auto class but a
+    risky kind — see `reasons`: `budget_raised`, `broad_match_added`, `bidding_changed`, `ad_written`,
+    `removed`) or `within_rules`. `undoable` says whether `…/undo` can put it back; `undo` is the
+    approve-first change that does, once asked. `auto_apply` lists the account's auto-apply types as
+    last read, `risky` ones first. A connection on any other network is not found here (these are
+    Google's own changes only).
 
     Args:
         connection_id (UUID):
@@ -120,16 +120,16 @@ def sync(
     """Changes Google made in this account by itself, judged against the customer's rules (za-194).
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
-    (docs/1006 §Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation),
-    `recommendation` (applied from Google's recommendations or its assistant) or `google` (a Google
-    tool). Read once a day by the audit and stored — never a network call in the request. Each carries
-    the `action_class` our own modes put that kind of write in and a `verdict`: `breaks_rule` (the
-    customer set that class to off), `needs_approval` (Google skipped their approve-first), `risky`
-    (within an auto class but a risky kind — see `reasons`: `budget_raised`, `broad_match_added`,
-    `bidding_changed`, `ad_written`, `removed`) or `within_rules`. `undoable` says whether `…/undo` can
-    put it back; `undo` is the approve-first change that does, once asked. `auto_apply` lists the
-    account's auto-apply types as last read, `risky` ones first. A connection on any other network is
-    not found here (these are Google's own changes only).
+    (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
+    (applied from Google's recommendations or its assistant) or `google` (a Google tool). Read once a
+    day by the audit and stored — never a network call in the request. Each carries the `action_class`
+    our own modes put that kind of write in and a `verdict`: `breaks_rule` (the customer set that class
+    to off), `needs_approval` (Google skipped their approve-first), `risky` (within an auto class but a
+    risky kind — see `reasons`: `budget_raised`, `broad_match_added`, `bidding_changed`, `ad_written`,
+    `removed`) or `within_rules`. `undoable` says whether `…/undo` can put it back; `undo` is the
+    approve-first change that does, once asked. `auto_apply` lists the account's auto-apply types as
+    last read, `risky` ones first. A connection on any other network is not found here (these are
+    Google's own changes only).
 
     Args:
         connection_id (UUID):
@@ -156,16 +156,16 @@ async def asyncio_detailed(
     """Changes Google made in this account by itself, judged against the customer's rules (za-194).
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
-    (docs/1006 §Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation),
-    `recommendation` (applied from Google's recommendations or its assistant) or `google` (a Google
-    tool). Read once a day by the audit and stored — never a network call in the request. Each carries
-    the `action_class` our own modes put that kind of write in and a `verdict`: `breaks_rule` (the
-    customer set that class to off), `needs_approval` (Google skipped their approve-first), `risky`
-    (within an auto class but a risky kind — see `reasons`: `budget_raised`, `broad_match_added`,
-    `bidding_changed`, `ad_written`, `removed`) or `within_rules`. `undoable` says whether `…/undo` can
-    put it back; `undo` is the approve-first change that does, once asked. `auto_apply` lists the
-    account's auto-apply types as last read, `risky` ones first. A connection on any other network is
-    not found here (these are Google's own changes only).
+    (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
+    (applied from Google's recommendations or its assistant) or `google` (a Google tool). Read once a
+    day by the audit and stored — never a network call in the request. Each carries the `action_class`
+    our own modes put that kind of write in and a `verdict`: `breaks_rule` (the customer set that class
+    to off), `needs_approval` (Google skipped their approve-first), `risky` (within an auto class but a
+    risky kind — see `reasons`: `budget_raised`, `broad_match_added`, `bidding_changed`, `ad_written`,
+    `removed`) or `within_rules`. `undoable` says whether `…/undo` can put it back; `undo` is the
+    approve-first change that does, once asked. `auto_apply` lists the account's auto-apply types as
+    last read, `risky` ones first. A connection on any other network is not found here (these are
+    Google's own changes only).
 
     Args:
         connection_id (UUID):
@@ -195,16 +195,16 @@ async def asyncio(
     """Changes Google made in this account by itself, judged against the customer's rules (za-194).
 
      Gated on `ads.view`. The last 30 days of changes the account's change history says GOOGLE made
-    (docs/1006 §Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation),
-    `recommendation` (applied from Google's recommendations or its assistant) or `google` (a Google
-    tool). Read once a day by the audit and stored — never a network call in the request. Each carries
-    the `action_class` our own modes put that kind of write in and a `verdict`: `breaks_rule` (the
-    customer set that class to off), `needs_approval` (Google skipped their approve-first), `risky`
-    (within an auto class but a risky kind — see `reasons`: `budget_raised`, `broad_match_added`,
-    `bidding_changed`, `ad_written`, `removed`) or `within_rules`. `undoable` says whether `…/undo` can
-    put it back; `undo` is the approve-first change that does, once asked. `auto_apply` lists the
-    account's auto-apply types as last read, `risky` ones first. A connection on any other network is
-    not found here (these are Google's own changes only).
+    (§Google's own changes): `actor` is `auto_apply` (an auto-applied recommendation), `recommendation`
+    (applied from Google's recommendations or its assistant) or `google` (a Google tool). Read once a
+    day by the audit and stored — never a network call in the request. Each carries the `action_class`
+    our own modes put that kind of write in and a `verdict`: `breaks_rule` (the customer set that class
+    to off), `needs_approval` (Google skipped their approve-first), `risky` (within an auto class but a
+    risky kind — see `reasons`: `budget_raised`, `broad_match_added`, `bidding_changed`, `ad_written`,
+    `removed`) or `within_rules`. `undoable` says whether `…/undo` can put it back; `undo` is the
+    approve-first change that does, once asked. `auto_apply` lists the account's auto-apply types as
+    last read, `risky` ones first. A connection on any other network is not found here (these are
+    Google's own changes only).
 
     Args:
         connection_id (UUID):

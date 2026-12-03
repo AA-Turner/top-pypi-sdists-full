@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bigframes
-Version: 2.53.0
+Version: 2.54.0
 Summary: BigQuery DataFrames -- scalable analytics and machine learning with BigQuery
 Home-page: https://dataframes.bigquery.dev
 Download-URL: https://github.com/google/bigframes/releases
@@ -35,17 +35,20 @@ Requires-Dist: google-cloud-bigquery-storage<3.0.0,>=2.43.0
 Requires-Dist: google-cloud-functions>=1.25.0
 Requires-Dist: google-cloud-bigquery-connection>=1.23.0
 Requires-Dist: google-cloud-resource-manager>=1.19.0
-Requires-Dist: google-cloud-storage>=2.0.0
+Requires-Dist: google-cloud-storage>=2.19.0
 Requires-Dist: google-crc32c<2.0.0,>=1.8.0
 Requires-Dist: grpc-google-iam-v1>=0.14.6
 Requires-Dist: numpy>=1.24.1
 Requires-Dist: pandas>=1.5.3
 Requires-Dist: pandas-gbq>=0.26.1
+Requires-Dist: pillow>=13.0.0
 Requires-Dist: pyarrow>=23.0.1
 Requires-Dist: pydata-google-auth>=1.9.1
 Requires-Dist: requests>=2.34.2
+Requires-Dist: setuptools>=84.1.0
 Requires-Dist: shapely>=2.0.0
 Requires-Dist: tabulate>=0.9
+Requires-Dist: urllib3>=2.8.0
 Requires-Dist: humanize>=4.6.0
 Requires-Dist: matplotlib>=3.7.1
 Requires-Dist: db-dtypes>=1.9.0
@@ -60,7 +63,9 @@ Requires-Dist: freezegun>=1.5.5; extra == "tests"
 Requires-Dist: pytest-snapshot>=0.9.0; extra == "tests"
 Requires-Dist: google-cloud-bigtable>=2.30.0; extra == "tests"
 Requires-Dist: google-cloud-pubsub>=2.29.0; extra == "tests"
+Requires-Dist: opentelemetry-api>=1.45.1; extra == "tests"
 Requires-Dist: tzdata>=2025.2; extra == "tests"
+Requires-Dist: zipp>=3.19.1; extra == "tests"
 Provides-Extra: polars
 Requires-Dist: polars<2.0.0,>=1.21.0; extra == "polars"
 Provides-Extra: scikit-learn
@@ -70,23 +75,35 @@ Requires-Dist: pytest>=8.4.2; extra == "dev"
 Requires-Dist: pre-commit>=4.6.2; extra == "dev"
 Requires-Dist: nox>=2026.10.20; extra == "dev"
 Requires-Dist: google-cloud-testutils>=1.10.1; extra == "dev"
+Requires-Dist: virtualenv>=21.14.13; extra == "dev"
+Requires-Dist: filelock>=4.2.1; extra == "dev"
 Provides-Extra: anywidget
 Requires-Dist: anywidget>=0.9.21; extra == "anywidget"
-Requires-Dist: traitlets>=5.0.0; extra == "anywidget"
+Requires-Dist: bleach>=6.4.0; extra == "anywidget"
+Requires-Dist: jupyter-core>=5.8.1; extra == "anywidget"
+Requires-Dist: nbconvert>=7.17.2; extra == "anywidget"
+Requires-Dist: traitlets>=5.3.0; extra == "anywidget"
 Provides-Extra: all
 Requires-Dist: anywidget>=0.9.21; extra == "all"
+Requires-Dist: bleach>=6.4.0; extra == "all"
+Requires-Dist: filelock>=4.2.1; extra == "all"
 Requires-Dist: freezegun>=1.5.5; extra == "all"
 Requires-Dist: google-cloud-bigtable>=2.30.0; extra == "all"
 Requires-Dist: google-cloud-pubsub>=2.29.0; extra == "all"
 Requires-Dist: google-cloud-testutils>=1.10.1; extra == "all"
+Requires-Dist: jupyter-core>=5.8.1; extra == "all"
+Requires-Dist: nbconvert>=7.17.2; extra == "all"
 Requires-Dist: nox>=2026.10.20; extra == "all"
+Requires-Dist: opentelemetry-api>=1.45.1; extra == "all"
 Requires-Dist: polars<2.0.0,>=1.21.0; extra == "all"
 Requires-Dist: pre-commit>=4.6.2; extra == "all"
 Requires-Dist: pytest>=8.4.2; extra == "all"
 Requires-Dist: pytest-snapshot>=0.9.0; extra == "all"
 Requires-Dist: scikit-learn>=1.8.0; extra == "all"
-Requires-Dist: traitlets>=5.0.0; extra == "all"
+Requires-Dist: traitlets>=5.3.0; extra == "all"
 Requires-Dist: tzdata>=2025.2; extra == "all"
+Requires-Dist: virtualenv>=21.14.13; extra == "all"
+Requires-Dist: zipp>=3.19.1; extra == "all"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

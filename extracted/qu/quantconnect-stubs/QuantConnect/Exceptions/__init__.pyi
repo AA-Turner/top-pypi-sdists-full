@@ -67,6 +67,67 @@ class PythonExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExcepti
         ...
 
 
+class AttributeErrorPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
+    """
+    Interprets Python AttributeError exceptions caused by accessing an attribute of the wrong bar type,
+    e.g. reading 'volume' off a QuoteBar (quote-only subscriptions deliver QuoteBars in the slice) or
+    bid/ask attributes off a TradeBar. Only fires when it has a targeted hint for the failed attribute;
+    all other AttributeErrors keep the default interpretation.
+    """
+
+    @property
+    def order(self) -> int:
+        """Determines the order that an instance of this class should be called"""
+        ...
+
+    def can_interpret(self, exception: System.Exception) -> bool:
+        """
+        Determines if this interpreter should be applied to the specified exception.
+        
+        :param exception: The exception to check
+        :returns: True if the exception can be interpreted, false otherwise.
+        """
+        ...
+
+    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
+        """
+        Interprets the specified exception into a new exception
+        
+        :param exception: The exception to be interpreted
+        :param inner_interpreter: An interpreter that should be applied to the inner exception.
+        :returns: The interpreted exception.
+        """
+        ...
+
+
+class DatetimeDateComparisonPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
+    """Interprets TypeError exceptions raised when comparing datetime.datetime and datetime.date objects"""
+
+    @property
+    def order(self) -> int:
+        """Determines the order that an instance of this class should be called"""
+        ...
+
+    def can_interpret(self, exception: System.Exception) -> bool:
+        """
+        Determines if this interpreter should be applied to the specified exception.
+        
+        :param exception: The exception to check
+        :returns: True if the exception can be interpreted, false otherwise.
+        """
+        ...
+
+    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
+        """
+        Interprets the specified exception into a new exception
+        
+        :param exception: The exception to be interpreted
+        :param inner_interpreter: An interpreter that should be applied to the inner exception.
+        :returns: The interpreted exception.
+        """
+        ...
+
+
 class StackExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptionInterpreter):
     """Interprets exceptions using the configured interpretations"""
 
@@ -132,6 +193,67 @@ class StackExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptio
         ...
 
 
+class SystemExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptionInterpreter):
+    """Base handler that will try get an exception file and line"""
+
+    @property
+    def order(self) -> int:
+        """Determines the order that an instance of this class should be called"""
+        ...
+
+    def can_interpret(self, exception: System.Exception) -> bool:
+        """
+        Determines if this interpreter should be applied to the specified exception. f
+        
+        :param exception: The exception to check
+        :returns: True if the exception can be interpreted, false otherwise.
+        """
+        ...
+
+    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
+        """
+        Interprets the specified exception into a new exception
+        
+        :param exception: The exception to be interpreted
+        :param inner_interpreter: An interpreter that should be applied to the inner exception.
+        :returns: The interpreted exception.
+        """
+        ...
+
+    @staticmethod
+    def try_get_line_and_file(stack_trace: str, file_and_line: typing.Optional[str]) -> typing.Tuple[bool, str]:
+        """Helper method to get the file and line from a C# stacktrace"""
+        ...
+
+
+class InvalidTokenPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
+    """Interprets InvalidTokenPythonExceptionInterpreter instances"""
+
+    @property
+    def order(self) -> int:
+        """Determines the order that an instance of this class should be called"""
+        ...
+
+    def can_interpret(self, exception: System.Exception) -> bool:
+        """
+        Determines if this interpreter should be applied to the specified exception.
+        
+        :param exception: The exception to check
+        :returns: True if the exception can be interpreted, false otherwise.
+        """
+        ...
+
+    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
+        """
+        Interprets the specified exception into a new exception
+        
+        :param exception: The exception to be interpreted
+        :param inner_interpreter: An interpreter that should be applied to the inner exception.
+        :returns: The interpreted exception.
+        """
+        ...
+
+
 class UnsupportedOperandPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
     """Interprets UnsupportedOperandPythonExceptionInterpreter instances"""
 
@@ -160,13 +282,8 @@ class UnsupportedOperandPythonExceptionInterpreter(QuantConnect.Exceptions.Pytho
         ...
 
 
-class AttributeErrorPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
-    """
-    Interprets Python AttributeError exceptions caused by accessing an attribute of the wrong bar type,
-    e.g. reading 'volume' off a QuoteBar (quote-only subscriptions deliver QuoteBars in the slice) or
-    bid/ask attributes off a TradeBar. Only fires when it has a targeted hint for the failed attribute;
-    all other AttributeErrors keep the default interpretation.
-    """
+class ClrBubbledExceptionInterpreter(QuantConnect.Exceptions.SystemExceptionInterpreter):
+    """Interprets ClrBubbledException instances"""
 
     @property
     def order(self) -> int:
@@ -175,7 +292,7 @@ class AttributeErrorPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExc
 
     def can_interpret(self, exception: System.Exception) -> bool:
         """
-        Determines if this interpreter should be applied to the specified exception.
+        Determines if this interpreter should be applied to the specified exception. f
         
         :param exception: The exception to check
         :returns: True if the exception can be interpreted, false otherwise.
@@ -252,11 +369,8 @@ class NoMethodMatchPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExce
         ...
 
 
-class MultipleInheritancePythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
-    """
-    Interprets Python TypeError exceptions caused by inheriting from multiple classes
-    when one of them is a managed (C#) class
-    """
+class ModuleNotFoundPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
+    """Interprets Python ModuleNotFoundError exceptions"""
 
     @property
     def order(self) -> int:
@@ -311,95 +425,6 @@ class KeyErrorPythonExceptionInterpreter(QuantConnect.Exceptions.PythonException
         ...
 
 
-class ModuleNotFoundPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
-    """Interprets Python ModuleNotFoundError exceptions"""
-
-    @property
-    def order(self) -> int:
-        """Determines the order that an instance of this class should be called"""
-        ...
-
-    def can_interpret(self, exception: System.Exception) -> bool:
-        """
-        Determines if this interpreter should be applied to the specified exception.
-        
-        :param exception: The exception to check
-        :returns: True if the exception can be interpreted, false otherwise.
-        """
-        ...
-
-    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
-        """
-        Interprets the specified exception into a new exception
-        
-        :param exception: The exception to be interpreted
-        :param inner_interpreter: An interpreter that should be applied to the inner exception.
-        :returns: The interpreted exception.
-        """
-        ...
-
-
-class SystemExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptionInterpreter):
-    """Base handler that will try get an exception file and line"""
-
-    @property
-    def order(self) -> int:
-        """Determines the order that an instance of this class should be called"""
-        ...
-
-    def can_interpret(self, exception: System.Exception) -> bool:
-        """
-        Determines if this interpreter should be applied to the specified exception. f
-        
-        :param exception: The exception to check
-        :returns: True if the exception can be interpreted, false otherwise.
-        """
-        ...
-
-    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
-        """
-        Interprets the specified exception into a new exception
-        
-        :param exception: The exception to be interpreted
-        :param inner_interpreter: An interpreter that should be applied to the inner exception.
-        :returns: The interpreted exception.
-        """
-        ...
-
-    @staticmethod
-    def try_get_line_and_file(stack_trace: str, file_and_line: typing.Optional[str]) -> typing.Tuple[bool, str]:
-        """Helper method to get the file and line from a C# stacktrace"""
-        ...
-
-
-class InvalidTokenPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
-    """Interprets InvalidTokenPythonExceptionInterpreter instances"""
-
-    @property
-    def order(self) -> int:
-        """Determines the order that an instance of this class should be called"""
-        ...
-
-    def can_interpret(self, exception: System.Exception) -> bool:
-        """
-        Determines if this interpreter should be applied to the specified exception.
-        
-        :param exception: The exception to check
-        :returns: True if the exception can be interpreted, false otherwise.
-        """
-        ...
-
-    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
-        """
-        Interprets the specified exception into a new exception
-        
-        :param exception: The exception to be interpreted
-        :param inner_interpreter: An interpreter that should be applied to the inner exception.
-        :returns: The interpreted exception.
-        """
-        ...
-
-
 class DllNotFoundPythonExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptionInterpreter):
     """Interprets DllNotFoundPythonExceptionInterpreter instances"""
 
@@ -428,8 +453,11 @@ class DllNotFoundPythonExceptionInterpreter(System.Object, QuantConnect.Exceptio
         ...
 
 
-class DatetimeDateComparisonPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
-    """Interprets TypeError exceptions raised when comparing datetime.datetime and datetime.date objects"""
+class MultipleInheritancePythonExceptionInterpreter(QuantConnect.Exceptions.PythonExceptionInterpreter):
+    """
+    Interprets Python TypeError exceptions caused by inheriting from multiple classes
+    when one of them is a managed (C#) class
+    """
 
     @property
     def order(self) -> int:
@@ -439,34 +467,6 @@ class DatetimeDateComparisonPythonExceptionInterpreter(QuantConnect.Exceptions.P
     def can_interpret(self, exception: System.Exception) -> bool:
         """
         Determines if this interpreter should be applied to the specified exception.
-        
-        :param exception: The exception to check
-        :returns: True if the exception can be interpreted, false otherwise.
-        """
-        ...
-
-    def interpret(self, exception: System.Exception, inner_interpreter: QuantConnect.Exceptions.IExceptionInterpreter) -> System.Exception:
-        """
-        Interprets the specified exception into a new exception
-        
-        :param exception: The exception to be interpreted
-        :param inner_interpreter: An interpreter that should be applied to the inner exception.
-        :returns: The interpreted exception.
-        """
-        ...
-
-
-class ClrBubbledExceptionInterpreter(QuantConnect.Exceptions.SystemExceptionInterpreter):
-    """Interprets ClrBubbledException instances"""
-
-    @property
-    def order(self) -> int:
-        """Determines the order that an instance of this class should be called"""
-        ...
-
-    def can_interpret(self, exception: System.Exception) -> bool:
-        """
-        Determines if this interpreter should be applied to the specified exception. f
         
         :param exception: The exception to check
         :returns: True if the exception can be interpreted, false otherwise.

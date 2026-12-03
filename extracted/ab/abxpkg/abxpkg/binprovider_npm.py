@@ -5,16 +5,15 @@ __package__ = "abxpkg"
 import os
 import sys
 import json
-import urllib.parse
-import urllib.request
 
 from pathlib import Path
 from typing import ClassVar, Self
 
-from pydantic import Field, model_validator, TypeAdapter, computed_field
-from platformdirs import user_cache_path
+from pydantic import Field, model_validator, computed_field
+from .config import user_cache_path
 
 from .binary import Binary
+from .base_types import _HOST_BIN_PATH_ADAPTER, _INSTALL_ARGS_ADAPTER
 from .base_types import (
     BinProviderName,
     PATHStr,
@@ -215,7 +214,7 @@ class NpmProvider(BinProvider):
             return ("puppeteer", "@puppeteer/browsers")
         if str(bin_name) in {"browsers", "puppeteer-browsers"}:
             return ("@puppeteer/browsers",)
-        return TypeAdapter(InstallArgs).validate_python(
+        return _INSTALL_ARGS_ADAPTER.validate_python(
             super().default_install_args_handler(bin_name, **context)
             or [str(bin_name)],
         )
@@ -434,13 +433,13 @@ class NpmProvider(BinProvider):
         if link_path.is_symlink():
             try:
                 if link_path.readlink() == Path(target):
-                    return TypeAdapter(HostBinPath).validate_python(link_path)
+                    return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
             except OSError:
                 pass
         if link_path.exists() or link_path.is_symlink():
             link_path.unlink(missing_ok=True)
         link_path.symlink_to(target)
-        return TypeAdapter(HostBinPath).validate_python(link_path)
+        return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
 
     def default_search_handler(
         self,
@@ -476,6 +475,10 @@ class NpmProvider(BinProvider):
                     overrides={self.name: {"install_args": [pkg_name]}},
                 ),
             )
+
+        # Registry search uses HTTP; loading or installing through the CLI does not.
+        import urllib.parse
+        import urllib.request
 
         registry_url = (
             "https://registry.npmjs.org/-/v1/search?text="
@@ -721,15 +724,9 @@ class NpmProvider(BinProvider):
         try:
             abspath = super().default_abspath_handler(bin_name, **context)
             if abspath:
-                return TypeAdapter(HostBinPath).validate_python(abspath)
+                return _HOST_BIN_PATH_ADAPTER.validate_python(abspath)
         except Exception:
             pass
-
-        try:
-            npm_abspath = self.INSTALLER_BINARY(no_cache=no_cache).loaded_abspath
-            assert npm_abspath
-        except Exception:
-            return None
 
         # Resolve alternate executable names from the package that was actually
         # installed. This is both authoritative and available offline; a second
@@ -760,17 +757,29 @@ class NpmProvider(BinProvider):
                     PATH=str(self.bin_dir) if self.bin_dir else self.PATH,
                 )
                 if abspath:
-                    direct_abspath = TypeAdapter(HostBinPath).validate_python(abspath)
+                    direct_abspath = _HOST_BIN_PATH_ADAPTER.validate_python(abspath)
                     if str(alt_bin_name) == str(bin_name) or self.bin_dir is None:
                         return direct_abspath
                     return self._refresh_bin_link(bin_name, direct_abspath)
             if package_json and package_json.is_file():
-                return TypeAdapter(HostBinPath).validate_python(package_json)
+                return _HOST_BIN_PATH_ADAPTER.validate_python(package_json)
         except Exception:
             pass
 
-        # Before installation there is no local package metadata yet, so keep
-        # the registry lookup as the discovery fallback.
+        # A managed prefix is authoritative: registry metadata cannot make a
+        # missing local package installed. Probing npm here also makes a lookup
+        # of an unrelated binary wait for Node startup and a network request.
+        if self.install_root is not None:
+            return None
+
+        # Global mode can expose an alternate executable on PATH without local
+        # prefix metadata. Preserve that discovery path only for ambient tools.
+        try:
+            npm_abspath = self.INSTALLER_BINARY(no_cache=no_cache).loaded_abspath
+            assert npm_abspath
+        except Exception:
+            return None
+
         try:
             main_package = self.get_package_names(str(bin_name))[0]
             package_info = json.loads(
@@ -798,7 +807,7 @@ class NpmProvider(BinProvider):
                     PATH=str(self.bin_dir) if self.bin_dir else self.PATH,
                 )
                 if abspath:
-                    direct_abspath = TypeAdapter(HostBinPath).validate_python(abspath)
+                    direct_abspath = _HOST_BIN_PATH_ADAPTER.validate_python(abspath)
                     if str(alt_bin_name) == str(bin_name) or self.bin_dir is None:
                         return direct_abspath
                     return self._refresh_bin_link(bin_name, direct_abspath)

@@ -67,7 +67,7 @@ impl RunKind {
     }
 }
 
-/// The `sqb` command a run executes; job and group runs always build.
+/// The `sqb` command a run executes; a job run executes its job's, and a group run builds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RunCommand {
@@ -77,9 +77,24 @@ pub enum RunCommand {
     Seed,
     Audit,
     Freshness,
+    /// Copies relations, views and functions from another target; each one is a run node.
+    Clone,
+    /// Archives, drops and prunes what the target no longer builds; each object it touches is a run node.
+    Janitor,
 }
 
 impl RunCommand {
+    /// Every command, in the order `as_str` lists them.
+    pub const ALL: [Self; 7] = [
+        Self::Build,
+        Self::Test,
+        Self::Seed,
+        Self::Audit,
+        Self::Freshness,
+        Self::Clone,
+        Self::Janitor,
+    ];
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -88,21 +103,17 @@ impl RunCommand {
             Self::Seed => "seed",
             Self::Audit => "audit",
             Self::Freshness => "freshness",
+            Self::Clone => "clone",
+            Self::Janitor => "janitor",
         }
     }
 
     /// The command a planned verb runs, when workers run it.
     #[must_use]
     pub fn of_verb(verb: &str) -> Option<Self> {
-        [
-            Self::Build,
-            Self::Test,
-            Self::Seed,
-            Self::Audit,
-            Self::Freshness,
-        ]
-        .into_iter()
-        .find(|command| command.as_str() == verb)
+        Self::ALL
+            .into_iter()
+            .find(|command| command.as_str() == verb)
     }
 
     /// Build is the default, so job requests serialize as they always have.
@@ -541,6 +552,61 @@ impl NodeOutcome {
     }
 }
 
+/// What a run of one published job executes: its command, the flags it freezes, and the nodes it writes.
+#[derive(Debug)]
+pub(crate) struct FrozenJobInputs {
+    pub(crate) command: RunCommand,
+    pub(crate) settings: BTreeMap<String, serde_json::Value>,
+    pub(crate) write_set: BTreeSet<String>,
+}
+
+/// What a clone or janitor run did to one relation, view or function, beside its outcome; build runs have none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeAction {
+    /// Cloned without copying data, where the warehouse can.
+    Cloned,
+    /// Copied with its data.
+    Copied,
+    RecreatedView,
+    RecreatedFunction,
+    /// The origin target has no such relation, so nothing was copied; the node warns.
+    MissingInOrigin,
+    /// A relation it reads is missing in the destination, so it was not created; the node is skipped.
+    MissingDependency,
+    Failed,
+    /// Janitor: renamed into the archive schema.
+    Archived,
+    /// Janitor: dropped from the archive schema after its retention.
+    Deleted,
+    /// Janitor: dropped outright, such as an expired old-name view.
+    Dropped,
+    /// Janitor: recorded in the janitor's audit table only.
+    Recorded,
+    /// Janitor: old state history rows removed.
+    Pruned,
+}
+
+impl NodeAction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cloned => "cloned",
+            Self::Copied => "copied",
+            Self::RecreatedView => "recreated_view",
+            Self::RecreatedFunction => "recreated_function",
+            Self::MissingInOrigin => "missing_in_origin",
+            Self::MissingDependency => "missing_dependency",
+            Self::Failed => "failed",
+            Self::Archived => "archived",
+            Self::Deleted => "deleted",
+            Self::Dropped => "dropped",
+            Self::Recorded => "recorded",
+            Self::Pruned => "pruned",
+        }
+    }
+}
+
 /// One lineage edge between two nodes of a run: `from` is a node that `to` reads, in the snapshot the run was pinned to.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema,
@@ -570,6 +636,9 @@ pub struct RunNodeRecord {
     /// The node's materialization in the run's snapshot, such as `table`, `incremental` or `view`.
     #[serde(default)]
     pub materialization: Option<String>,
+    /// What a clone or janitor run did to the node, such as `cloned` or `missing_in_origin`; builds have none.
+    #[serde(default)]
+    pub action: Option<NodeAction>,
     pub error_code: Option<String>,
     /// For a node that failed unstarted because a provider was missing secrets, its redacted message naming the provider, variables and places looked; never other error text.
     #[serde(default)]
@@ -730,6 +799,19 @@ pub struct RunNodeFailure {
     pub logs_url: Option<String>,
 }
 
+/// One root failure of a group run: a failed member job's failed node, and what was held back because of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GroupRootFailure {
+    pub job_key: String,
+    /// Null when the job failed before any node, such as when its project couldn't load.
+    pub node_key: Option<String>,
+    /// The other member jobs holding a node skipped because of it, by key.
+    pub blocked_jobs: Vec<String>,
+    /// The first 20 nodes skipped because of it, or left unrun in its job, by key.
+    pub blocked_nodes: Vec<String>,
+    pub blocked_node_count: i64,
+}
+
 /// An error-severity audit failure in one run: its name, the warehouse's SQLSTATE and redacted error text, or its failing rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RunAuditFailure {
@@ -806,6 +888,9 @@ pub struct NodeRunRecord {
 pub struct RunClaim {
     pub claim_id: Uuid,
     pub request: RunRequest,
+    /// The job key of the group this run is a member of; recovery listings leave it unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_key: Option<String>,
 }
 
 /// Workers compile locally and compare against this immutable snapshot, not the current deploy.
@@ -922,6 +1007,9 @@ pub enum RunChange {
             deserialize_with = "crate::runs::_helpers::lifecycle::error_text::failure_phase"
         )]
         phase: Option<String>,
+        /// What a clone or janitor run did to the node; builds send none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<NodeAction>,
     },
     /// Observational attached-check facts never expand the frozen execution selection.
     CheckStarted {
@@ -1212,6 +1300,35 @@ pub struct RecallRecord {
     pub values: BTreeMap<String, sqlbuild_recall::records::models::RecallValue>,
 }
 
+/// A finished run's worker invocation the server still holds, for its location to copy into the target's own Recall store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecallDeliveryInvocation {
+    pub invocation_id: String,
+    /// RFC 3339, as the invocation's rows carry it.
+    pub invocation_started_at: String,
+    pub run_id: Uuid,
+    pub run_ended_at: DateTime<Utc>,
+}
+
+/// Where the next page of an invocation's rows starts: a Recall table and how many of its rows came before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecallDeliveryCursor {
+    pub table: sqlbuild_recall::schema::models::Table,
+    pub offset: u64,
+}
+
+/// One page of an invocation's rows, child tables first and its invocations row last.
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecallDeliveryPage {
+    pub producer_version: String,
+    pub records: Vec<RecallRecord>,
+    /// Absent once the page holds the invocation's last row.
+    pub next: Option<RecallDeliveryCursor>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct ClaimMetadata {
     pub(crate) claimed_at: DateTime<Utc>,
@@ -1317,6 +1434,9 @@ pub struct AdhocCheck {
     /// The runs the selection names that are still under way, whose `failed:` and `skipped:` take only what ended before the request.
     #[serde(default)]
     pub still_running: Vec<RunSoFar>,
+    /// What a clone or janitor check could not know offline, in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A run a selection names that is still under way: the launch freezes what it had failed and skipped by then.

@@ -117,8 +117,8 @@ def sync_detailed(
     organisation already has a connection with that name.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingSenderCreate): Send `provider` (a `sender-providers` slug) and the
             fields its catalogue row lists in `fields`; the row decides `kind`, and a mailbox
             provider's SMTP host, port and TLS come from the row. Without `provider`, `kind` is `pool`
@@ -127,12 +127,12 @@ def sync_detailed(
             (`refusal.campaigns.providerField`). Every secret (`password`, `api_key`, `api_secret`,
             `access_key_id`, `secret_access_key`) goes to the secret store and is never returned;
             `region`, `domain` and `message_stream` are kept as the connection's `settings`. `kind:
-            managed` (Zinn® managed delivery, docs/1052 §3.2e) needs only `name` and `from_address`:
-            the From domain is created at our sending provider and its records are returned on the
-            sender's `managed` object; `data_location` picks EU (held until the EU route opens) or
-            Global, and defaults to the billing country's. Refused with
-            `refusal.campaigns.managedNotOpen` when the line is not open to the organisation and
-            `refusal.campaigns.managedDataLocation` for any other location.
+            managed` (Zinn® managed delivery) needs only `name` and `from_address`: the From domain is
+            created at our sending provider and its records are returned on the sender's `managed`
+            object; `data_location` picks EU (held until the EU route opens) or Global, and defaults
+            to the billing country's. Refused with `refusal.campaigns.managedNotOpen` when the line is
+            not open to the organisation and `refusal.campaigns.managedDataLocation` for any other
+            location.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -174,8 +174,8 @@ def sync(
     organisation already has a connection with that name.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingSenderCreate): Send `provider` (a `sender-providers` slug) and the
             fields its catalogue row lists in `fields`; the row decides `kind`, and a mailbox
             provider's SMTP host, port and TLS come from the row. Without `provider`, `kind` is `pool`
@@ -184,12 +184,12 @@ def sync(
             (`refusal.campaigns.providerField`). Every secret (`password`, `api_key`, `api_secret`,
             `access_key_id`, `secret_access_key`) goes to the secret store and is never returned;
             `region`, `domain` and `message_stream` are kept as the connection's `settings`. `kind:
-            managed` (Zinn® managed delivery, docs/1052 §3.2e) needs only `name` and `from_address`:
-            the From domain is created at our sending provider and its records are returned on the
-            sender's `managed` object; `data_location` picks EU (held until the EU route opens) or
-            Global, and defaults to the billing country's. Refused with
-            `refusal.campaigns.managedNotOpen` when the line is not open to the organisation and
-            `refusal.campaigns.managedDataLocation` for any other location.
+            managed` (Zinn® managed delivery) needs only `name` and `from_address`: the From domain is
+            created at our sending provider and its records are returned on the sender's `managed`
+            object; `data_location` picks EU (held until the EU route opens) or Global, and defaults
+            to the billing country's. Refused with `refusal.campaigns.managedNotOpen` when the line is
+            not open to the organisation and `refusal.campaigns.managedDataLocation` for any other
+            location.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -226,8 +226,8 @@ async def asyncio_detailed(
     organisation already has a connection with that name.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingSenderCreate): Send `provider` (a `sender-providers` slug) and the
             fields its catalogue row lists in `fields`; the row decides `kind`, and a mailbox
             provider's SMTP host, port and TLS come from the row. Without `provider`, `kind` is `pool`
@@ -236,12 +236,12 @@ async def asyncio_detailed(
             (`refusal.campaigns.providerField`). Every secret (`password`, `api_key`, `api_secret`,
             `access_key_id`, `secret_access_key`) goes to the secret store and is never returned;
             `region`, `domain` and `message_stream` are kept as the connection's `settings`. `kind:
-            managed` (Zinn® managed delivery, docs/1052 §3.2e) needs only `name` and `from_address`:
-            the From domain is created at our sending provider and its records are returned on the
-            sender's `managed` object; `data_location` picks EU (held until the EU route opens) or
-            Global, and defaults to the billing country's. Refused with
-            `refusal.campaigns.managedNotOpen` when the line is not open to the organisation and
-            `refusal.campaigns.managedDataLocation` for any other location.
+            managed` (Zinn® managed delivery) needs only `name` and `from_address`: the From domain is
+            created at our sending provider and its records are returned on the sender's `managed`
+            object; `data_location` picks EU (held until the EU route opens) or Global, and defaults
+            to the billing country's. Refused with `refusal.campaigns.managedNotOpen` when the line is
+            not open to the organisation and `refusal.campaigns.managedDataLocation` for any other
+            location.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -281,8 +281,8 @@ async def asyncio(
     organisation already has a connection with that name.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingSenderCreate): Send `provider` (a `sender-providers` slug) and the
             fields its catalogue row lists in `fields`; the row decides `kind`, and a mailbox
             provider's SMTP host, port and TLS come from the row. Without `provider`, `kind` is `pool`
@@ -291,12 +291,12 @@ async def asyncio(
             (`refusal.campaigns.providerField`). Every secret (`password`, `api_key`, `api_secret`,
             `access_key_id`, `secret_access_key`) goes to the secret store and is never returned;
             `region`, `domain` and `message_stream` are kept as the connection's `settings`. `kind:
-            managed` (Zinn® managed delivery, docs/1052 §3.2e) needs only `name` and `from_address`:
-            the From domain is created at our sending provider and its records are returned on the
-            sender's `managed` object; `data_location` picks EU (held until the EU route opens) or
-            Global, and defaults to the billing country's. Refused with
-            `refusal.campaigns.managedNotOpen` when the line is not open to the organisation and
-            `refusal.campaigns.managedDataLocation` for any other location.
+            managed` (Zinn® managed delivery) needs only `name` and `from_address`: the From domain is
+            created at our sending provider and its records are returned on the sender's `managed`
+            object; `data_location` picks EU (held until the EU route opens) or Global, and defaults
+            to the billing country's. Refused with `refusal.campaigns.managedNotOpen` when the line is
+            not open to the organisation and `refusal.campaigns.managedDataLocation` for any other
+            location.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

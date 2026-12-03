@@ -19,11 +19,14 @@ from contextlib import suppress
 from ..bucket import Bucket
 from ..file_version import FileVersion
 from ..http_constants import SRC_LAST_MODIFIED_MILLIS
+from ..scan.exception import UnsupportedFilename
+from ..scan.folder import AbstractFolder
 from ..scan.path import B2Path
 from ..sync.report import ProgressReport, SyncReport
 from ..transfer.outbound.outbound_source import OutboundTransferSource
 from ..transfer.outbound.upload_source import UploadSourceLocalFile
-from ..utils.escape import escape_control_chars
+from ..utils import set_file_mtime
+from ..utils.escape import escape_control_chars, unprintable_to_hex
 from .encryption_provider import AbstractSyncEncryptionSettingsProvider
 from .report import SyncFileReporter
 
@@ -57,7 +60,7 @@ class AbstractAction(metaclass=ABCMeta):
             self.do_report(bucket, reporter)
         except Exception as e:
             logger.exception('an exception occurred in a sync action')
-            reporter.error(str(self) + ': ' + repr(e) + ' ' + str(e))
+            reporter.error(unprintable_to_hex(f'{self}: {e!r} {e}'))
             raise  # Re-throw so we can identify failed actions
 
     @abstractmethod
@@ -269,17 +272,25 @@ class B2DownloadAction(AbstractAction):
         b2_file_name: str,
         local_full_path: str,
         encryption_settings_provider: AbstractSyncEncryptionSettingsProvider,
+        destination_folder: AbstractFolder | None = None,
     ):
         """
         :param source_path: the file to be downloaded
         :param b2_file_name: b2_file_name
         :param local_full_path: a local file path
         :param encryption_settings_provider: encryption setting provider
+        :param destination_folder: destination folder used to revalidate worker write paths
         """
         self.source_path = source_path
         self.b2_file_name = b2_file_name
         self.local_full_path = local_full_path
         self.encryption_settings_provider = encryption_settings_provider
+        self.destination_folder = destination_folder
+
+    def _validate_destination(self):
+        if self.destination_folder is not None:
+            self.destination_folder.make_write_path(self.source_path.relative_path)
+            self.destination_folder.make_write_path(self.source_path.relative_path + '.b2.sync.tmp')
 
     def get_bytes(self) -> int:
         """
@@ -297,13 +308,34 @@ class B2DownloadAction(AbstractAction):
         if not os.path.isdir(parent_dir):
             raise Exception(f'could not create directory {parent_dir}')
 
+    @staticmethod
+    def _open_destination_directory(download_path: str) -> int | None:
+        """
+        Open the download directory so creation and cleanup stay pinned to it even if it is renamed.
+
+        Returns None where descriptors are unsupported, or where the directory cannot be opened for
+        reading (e.g. mode 0300, which the scanner tolerates); those use pathname-based operations.
+        """
+        if os.open not in os.supports_dir_fd or os.unlink not in os.supports_dir_fd:
+            return None
+        try:
+            return os.open(os.path.dirname(download_path), os.O_RDONLY | os.O_DIRECTORY)
+        except PermissionError:
+            return None
+
     def do_action(self, bucket: Bucket, reporter: ProgressReport) -> None:
         """
         Perform the downloading action, returning only after the action is completed.
 
         :param bucket: a Bucket object
         :param reporter: a place to report errors
+
+        Destination revalidation is not atomic with pathname-based filesystem operations.
+        A concurrent directory swap between a check and an operation can still redirect a write
+        or replacement outside the destination. Descriptor-relative, no-follow traversal from
+        the destination root is required to close that remaining race.
         """
+        self._validate_destination()
         self._ensure_directory_existence()
 
         if reporter:
@@ -318,20 +350,52 @@ class B2DownloadAction(AbstractAction):
             bucket=bucket,
             file_version=self.source_path.selected_version,
         )
-        with contextlib.ExitStack() as exit_stack:
-            if progress_listener:
-                exit_stack.enter_context(progress_listener)
-            downloaded_file = bucket.download_file_by_id(
-                self.source_path.selected_version.id_,
-                progress_listener=progress_listener,
-                encryption=encryption,
-            )
-            downloaded_file.save_to(download_path)
+        temporary_created = False
+        directory_fd = None
+        try:
+            with contextlib.ExitStack() as exit_stack:
+                if progress_listener:
+                    exit_stack.enter_context(progress_listener)
+                downloaded_file = bucket.download_file_by_id(
+                    self.source_path.selected_version.id_,
+                    progress_listener=progress_listener,
+                    encryption=encryption,
+                )
+                # Exclusive creation refuses a temporary path planted after destination validation.
+                self._validate_destination()
+                directory_fd = self._open_destination_directory(download_path)
+                if directory_fd is not None:
+                    # open() calls an opener without a mode, and os.open then defaults to 0o777.
+                    opener = functools.partial(os.open, mode=0o666, dir_fd=directory_fd)
+                    file_context = open(os.path.basename(download_path), 'xb+', opener=opener)
+                else:
+                    file_context = open(download_path, 'xb+')
+                with file_context as file:
+                    temporary_created = True
+                    downloaded_file.save(file)
+                self._validate_destination()
+                set_file_mtime(download_path, downloaded_file.download_version.mod_time_millis)
 
-        # Move the file into place
-        with suppress(OSError):
-            os.unlink(self.local_full_path)
-        os.rename(download_path, self.local_full_path)
+            # Move the file into place
+            self._validate_destination()
+            os.replace(download_path, self.local_full_path)
+        except BaseException:
+            if not temporary_created:
+                raise
+            try:
+                if directory_fd is not None:
+                    os.unlink(os.path.basename(download_path), dir_fd=directory_fd)
+                else:
+                    self._validate_destination()
+                    os.unlink(download_path)
+            except FileNotFoundError:
+                pass
+            except (OSError, UnsupportedFilename):
+                logger.warning('Could not remove temporary sync download', exc_info=True)
+            raise
+        finally:
+            if directory_fd is not None:
+                os.close(directory_fd)
 
     def do_report(self, bucket: Bucket, reporter: ProgressReport) -> None:
         """
@@ -340,7 +404,7 @@ class B2DownloadAction(AbstractAction):
         :param bucket: a Bucket object
         :param reporter: a place to report errors
         """
-        reporter.print_completion('dnload ' + self.source_path.relative_path)
+        reporter.print_completion('dnload ' + escape_control_chars(self.source_path.relative_path))
 
     def __str__(self) -> str:
         return 'b2_download(%s, %s, %s, %d)' % (
@@ -430,7 +494,7 @@ class B2CopyAction(AbstractAction):
         :param bucket: a Bucket object
         :param reporter: a place to report errors
         """
-        reporter.print_completion('copy ' + self.source_path.relative_path)
+        reporter.print_completion('copy ' + escape_control_chars(self.source_path.relative_path))
 
     def __str__(self) -> str:
         return 'b2_copy(%s, %s, %s, %d)' % (

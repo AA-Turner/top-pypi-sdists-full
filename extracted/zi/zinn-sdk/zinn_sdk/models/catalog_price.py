@@ -14,17 +14,17 @@ T = TypeVar("T", bound="CatalogPrice")
 @_attrs_define
 class CatalogPrice:
     """One list price for a plan, in a single interval + currency. A plan carries one entry per (interval, currency): the
-    authored **USD base** plus a derived, charm-rounded price for each enabled currency once the FX refresh has run
-    (docs/29 §2). Before the first refresh only the USD entry appears (the frontend falls back to USD, never an error).
-    The derived prices are stable between refreshes. A derived `annual` price for a plan whose USD annual follows the
-    multi-month term ruling (12 months at 20% off) is derived from that currency's own `monthly` price and rounded DOWN,
-    so it is always at least 20% below twelve local months and is exactly what an annual or 12-month purchase in that
-    currency is charged.
+    authored **USD base** plus a derived, charm-rounded price for each enabled currency once the FX refresh has run.
+    Before the first refresh only the USD entry appears (the frontend falls back to USD, never an error). The derived
+    prices are stable between refreshes. A derived `annual` price for a plan whose USD annual follows the multi-month
+    term ruling (12 months at 20% off) is derived from that currency's own `monthly` price and rounded DOWN, so it is
+    always at least 20% below twelve local months and is exactly what an annual or 12-month purchase in that currency is
+    charged.
 
         Attributes:
             interval (BillingInterval): The recurrence a price is quoted for.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
-            amount_minor (int): The price in integer minor units of `currency` (CLAUDE.md §2.8). Example: 3000.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
+            amount_minor (int): The price in integer minor units of `currency`. Example: 3000.
     """
 
     interval: BillingInterval

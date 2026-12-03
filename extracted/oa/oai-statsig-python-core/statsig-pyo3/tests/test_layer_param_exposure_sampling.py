@@ -50,7 +50,7 @@ def test_sampled_layer_param_exposures_use_python_bridge_exposure_info(
         if event.get("eventName") == "statsig::layer_exposure"
     ]
 
-    assert len(layer_events) < 20
+    assert 0 < len(layer_events) < 20
     assert all(
         event["metadata"]["config"] == "json_sampled_layer" for event in layer_events
     )

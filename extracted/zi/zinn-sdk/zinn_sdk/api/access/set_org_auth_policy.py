@@ -88,15 +88,15 @@ def sync_detailed(
 ) -> Response[AuthPolicy | Error]:
     """Set an org's authentication policy (require MFA).
 
-     Require (or stop requiring) a second factor for this org's members (docs/35 #4). When required, a
-    member on a password-only session gets none of the org's permissions until they re-authenticate with
-    MFA. Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA
-    (403 otherwise) so an admin cannot lock themselves out.
+     Require (or stop requiring) a second factor for this org's members (#4). When required, a member on
+    a password-only session gets none of the org's permissions until they re-authenticate with MFA.
+    Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA (403
+    otherwise) so an admin cannot lock themselves out.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (AuthPolicy): An org's per-org authentication policy (docs/35
+        body (AuthPolicy): An org's per-org authentication policy
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,15 +126,15 @@ def sync(
 ) -> AuthPolicy | Error | None:
     """Set an org's authentication policy (require MFA).
 
-     Require (or stop requiring) a second factor for this org's members (docs/35 #4). When required, a
-    member on a password-only session gets none of the org's permissions until they re-authenticate with
-    MFA. Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA
-    (403 otherwise) so an admin cannot lock themselves out.
+     Require (or stop requiring) a second factor for this org's members (#4). When required, a member on
+    a password-only session gets none of the org's permissions until they re-authenticate with MFA.
+    Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA (403
+    otherwise) so an admin cannot lock themselves out.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (AuthPolicy): An org's per-org authentication policy (docs/35
+        body (AuthPolicy): An org's per-org authentication policy
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,15 +159,15 @@ async def asyncio_detailed(
 ) -> Response[AuthPolicy | Error]:
     """Set an org's authentication policy (require MFA).
 
-     Require (or stop requiring) a second factor for this org's members (docs/35 #4). When required, a
-    member on a password-only session gets none of the org's permissions until they re-authenticate with
-    MFA. Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA
-    (403 otherwise) so an admin cannot lock themselves out.
+     Require (or stop requiring) a second factor for this org's members (#4). When required, a member on
+    a password-only session gets none of the org's permissions until they re-authenticate with MFA.
+    Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA (403
+    otherwise) so an admin cannot lock themselves out.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (AuthPolicy): An org's per-org authentication policy (docs/35
+        body (AuthPolicy): An org's per-org authentication policy
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -195,15 +195,15 @@ async def asyncio(
 ) -> AuthPolicy | Error | None:
     """Set an org's authentication policy (require MFA).
 
-     Require (or stop requiring) a second factor for this org's members (docs/35 #4). When required, a
-    member on a password-only session gets none of the org's permissions until they re-authenticate with
-    MFA. Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA
-    (403 otherwise) so an admin cannot lock themselves out.
+     Require (or stop requiring) a second factor for this org's members (#4). When required, a member on
+    a password-only session gets none of the org's permissions until they re-authenticate with MFA.
+    Requires `org.update`; **enabling** additionally requires the caller's own session to be MFA (403
+    otherwise) so an admin cannot lock themselves out.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (AuthPolicy): An org's per-org authentication policy (docs/35
+        body (AuthPolicy): An org's per-org authentication policy
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

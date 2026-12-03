@@ -11,10 +11,7 @@ T = TypeVar("T", bound="OrganizationWorkspaceResponsePredefinedProfiles")
 
 @_attrs_define
 class OrganizationWorkspaceResponsePredefinedProfiles:
-    """Built-in profiles by data access: `DATA_WRITE` → `prod` (runs need developer or owner), `DATA_READ` → `access`
-    (viewers may run).
-
-    """
+    """Empty. A job definition declares its data access."""
 
     additional_properties: dict[str, str] = _attrs_field(init=False, factory=dict)
 

@@ -120,7 +120,7 @@ def sync_detailed(
     the real conversion inside a transaction it then rolls back, so it cannot disagree with the commit.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingCurrencyChange):
 
@@ -179,7 +179,7 @@ def sync(
     the real conversion inside a transaction it then rolls back, so it cannot disagree with the commit.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingCurrencyChange):
 
@@ -233,7 +233,7 @@ async def asyncio_detailed(
     the real conversion inside a transaction it then rolls back, so it cannot disagree with the commit.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingCurrencyChange):
 
@@ -290,7 +290,7 @@ async def asyncio(
     the real conversion inside a transaction it then rolls back, so it cannot disagree with the commit.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingCurrencyChange):
 

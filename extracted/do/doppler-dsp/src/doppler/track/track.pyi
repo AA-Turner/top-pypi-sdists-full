@@ -5,6 +5,11 @@ import numpy as np
 import numpy.typing as npt
 from numpy.typing import NDArray
 
+RATESYNC_LIFECYCLE: dict[int, str]
+"""Names of the ratesync_lifecycle values, keyed by code (RATESYNC_ACQUIRING ..
+RATESYNC_COASTING).
+"""
+
 @final
 class LoopFilter:
     """A second-order loop filter whose closed loop has noise bandwidth `bn`,
@@ -1848,16 +1853,61 @@ class Dll:
 
         """
 
-    def steps_max_out(self) -> int:
-        """Output capacity hint for dp_dll_steps(): always 0.
+    def steps_max_out(self, x_len: int, /) -> int:
+        """The most partials one dp_dll_steps() call on x_len samples can emit:
+        the capacity to size its out from.
 
-        Emitted prompts never outnumber input samples, so size out to the input
-        length.
+        `segments x min(x_len, floor(2 x_len / P) + 1)`, with `P = sf x sps`
+        the code period in samples (a real number: a period need not be a whole
+        number of samples). A code period closes when the code NCO's phase
+        wraps forward, and a close emits the period's `segments` partials
+        together (one prompt at `segments` 1). The terms:
+
+        - `floor(2 x_len / P) + 1` closes: a call that begins just before a
+          wrap closes a period at its first sample, then one every `P / 2`
+          samples at most. The 2 is headroom for a loop that is tracking, or
+          pulling in near nominal (a locked loop sits within 1e-4 of it); it is
+          not a limit the Dll enforces, which has no rate clamp, and it is not
+          a tracking-free guarantee: a loop that is acquiring or re-acquiring
+          can change its rate wildly and slip cycles, so no rate is assumed to
+          hold there. It needs no carried phase: the +1 is the worst carried
+          phase.
+        - `min(x_len, ...)`: one wrap a sample at most, because the increment
+          is a 32-bit word. A call of 0 samples emits nothing.
+
+        The hard ceiling, which holds at any rate and in any loop state: an
+        epoch closes at most once per input sample, so `segments x x_len`
+        partials are never exceeded. A caller that must not lose a partial
+        under any loop state sizes to that, and pays for it in memory: a call
+        of 1e6 samples at 127 chips, 2 samples per chip and 8 segments is
+        8,000,000 partials (64 MB of complex64) against this bound's 63,000
+        (0.5 MB), 127 times as much.
+
+        Sizing max_out from this keeps a tracking loop's call from ever having
+        to stop. A call that must emit more than its max_out -- a capacity
+        below the bound, or a loop past the headroom -- stops there without
+        writing out of range and drops the rest: with the bound it is the
+        caller's error, and past the headroom it is the price of a rate the
+        bound does not assume. A Debug build (no `NDEBUG`) tells the two apart:
+        an emission refused when max_out is at least this bound and the loop's
+        code rate has stayed within twice nominal all call means the bound
+        itself is wrong, and aborts (#3282). A Release build compiles the check
+        away.
+
+        Held by test_dll_core.c: a one-sample call that completes a carried
+        period at `segments` 4 emits all four partials, random call lengths at
+        `segments` 1, 4 and 8 and at 2, 2.2 and 3.4219 samples per chip never
+        exceed it, and a code rate of 1.9 times nominal does not either.
+
+        Parameters
+        ----------
+        x_len : int
+            Number of input samples the call will be given.
 
         Returns
         -------
         int
-            0 (no state-derived bound).
+            The bound, in partials; 0 for x_len 0.
         """
 
     def set_telemetry(
@@ -3165,14 +3215,11 @@ class RateSync:
         Terminal outputs per symbol: even, 2 <= m <= 8. Gardner needs a
         transition gate half a symbol from the on-time strobe, which is why m
         must be even and at least 2. The oversampled stream is a by-product of
-        the same dot products, not an extra cost. Use m >= 4 with
-        pulse="iandd": the rectangle is one symbol wide, so at m=2 its matched
-        filter is a 2-tap sum and the eye statistic barely opens. Measured on
-        an NRZ stream, m=2 does not clear the lock detector's own declare
-        threshold while m=4 clears it comfortably, with tens of dB of EVM
-        between them. The rule rests on that separation, not on a particular
-        pair of lock_stat values -- those move with sps and with the stream.
-        The RRC spans many symbols and is unaffected.
+        the same dot products, not an extra cost. Both pulses lock at every m.
+        With pulse="iandd" a small m costs EVM, not lock: on a noiseless NRZ
+        stream at 8 samples a symbol the error vector is largest at m=2,
+        smaller at m=4 and gone at m=6 and 8. The RRC reads the same at every
+        m.
     num_phases : int, default 1024
         Matched-filter arms; a power of two. Sets the fractional-timing
         resolution to 1/num_phases of an output period.
@@ -3431,6 +3478,114 @@ class RateSync:
 
         """
 
+    def configure_acquisition(self, symbols: int, quality: float) -> None:
+        """Turn the built-in acquisition on (symbols > 0) or off (0). On, the
+        object estimates the symbol timing feedforward over `symbols` symbols
+        on a matched filter of its own, repeats until an estimate's quality is
+        `quality` or more, and seeds the loop with it, so the time to a closed
+        loop is a count. A declared lock that drops starts it again. Raises
+        ValueError, changing nothing, for a quality outside (0, 1) or an sps
+        under 4.
+
+        On, the object starts by estimating: a feedforward timing estimate over
+        symbols symbols on a matched filter of its own
+        (dp_timing_est_create_matched()), repeated until one has a quality of
+        quality or more, then handed to the loop as a seed. The loop closes on
+        it, so the time to a closed loop is a count: the estimator's lead-in,
+        then symbols symbols an attempt. A declared lock that drops starts it
+        again (dp_ratesync_set_presence() says from which rate).
+        dp_ratesync_get_settle_time() counts one attempt.
+
+        Both figures are the caller's. The block's length sets the estimate's
+        error and the threshold its false-alarm probability, and neither has a
+        derived default yet: the estimator's validation report
+        (`src/doppler/estimation/tests/validation/timing_est/results.md`) gives
+        the error and the pass rate against both.
+
+        If the lock is not declared when this is called the loop is put in
+        acquiring at once. Off (symbols 0), the loop is in tracking and stays
+        there, which is the object as it was built.
+
+        Parameters
+        ----------
+        symbols : int
+            Symbols an attempt estimates over; 0 turns it off.
+        quality : float
+            The estimate's `quality` at or above which it seeds; over 0 and
+            under 1. Ignored when symbols is 0.
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``RateSync: acquisition needs sps >= 4 and 0 < quality < 1``, with
+            the return code appended (gh-869).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.track import RateSync
+        >>> syms = np.where(np.random.default_rng(3).integers(0, 2, 3000) > 0,
+        ...                 1.0, -1.0)
+        >>> x = (0.25 * np.repeat(syms, 8)).astype(np.complex64)
+        >>> rs = RateSync(sps=8.0, pulse="iandd", m=4, bn=0.01)
+        >>> rs.configure_acquisition(128, 0.05)
+        >>> rs.lifecycle
+        'acquiring'
+        >>> y = rs.steps(x)
+        >>> rs.lifecycle, rs.valid
+        ('tracking', True)
+
+        """
+
+    def seed(self, eye: float, rate: float = 0.0) -> None:
+        """Seed the loop from a timing the caller already has: `eye` is an eye
+        center on the input's timeline, in samples since create or reset (any
+        one of them, past or future), and `rate` the symbol clock's offset to
+        start from, sps / true_sps - 1. The loop closes on it. Raises
+        ValueError, changing nothing, for a non-finite eye or a rate of
+        magnitude 0.5 or more.
+
+        eye is an eye center on the input's timeline: the index, counted from
+        create or reset and not whole, of a sample instant where a symbol is to
+        be read. Other eye centers are whole symbols either side, so any one of
+        them will do, past or future. The object finds how far the terminal
+        stage's next output is from one (the stage's accumulator and the
+        cascade's group delay say where that output reads) and seeds the loop
+        with it, dp_ratesync_loop_seed(). The built-in acquisition makes this
+        call with its estimate.
+
+        Parameters
+        ----------
+        eye : float
+            An eye center, input samples since create or reset.
+        rate : float, default 0.0
+            The symbol clock's offset to start the loop's rate state from,
+            symbols a symbol: `sps / true_sps - 1`, 0 for the nominal clock.
+            Magnitude under 0.5.
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``RateSync: seed needs a finite eye and |rate| < 0.5``, with the
+            return code appended (gh-869).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.track import RateSync
+        >>> syms = np.where(np.random.default_rng(3).integers(0, 2, 3000) > 0,
+        ...                 1.0, -1.0)
+        >>> x = np.repeat(syms, 8)[5:].astype(np.complex64)  # edges at 3, 11, ...
+        >>> rs = RateSync(sps=8.0, pulse="iandd", m=4, bn=0.0)  # does not steer
+        >>> rs.seed(6.5)                         # a symbol's center
+        >>> v = np.array(rs.steps(x)).real[4:-4]
+        >>> bool(np.mean(np.abs(v)) ** 2 / np.mean(v ** 2) > 0.99)  # in the eye
+        True
+
+        """
+
     def reset(self) -> None:
         """Re-seed the timing loop, the cascade's filter memories, the strobe
         ring and the prime countdown.
@@ -3514,6 +3669,12 @@ class RateSync:
         """
 
     @property
+    def settle_time(self) -> float:
+        """Symbols emitted before the timing has settled: where a steady-state
+        measurement of the output may start.
+        """
+
+    @property
     def bn(self) -> float:
         """Timing-loop noise bandwidth, normalised to the symbol rate. Writing
         it re-derives the loop gains at the damping already in use, exactly as
@@ -3563,12 +3724,38 @@ class RateSync:
         """
 
     @property
+    def presence(self) -> int:
+        """The presence input: is the signal known to be there by evidence
+        other than the symbol lock (a code lock and a carrier lock, in a DSSS
+        receiver)? It decides where a lost symbol lock goes: coasting at the
+        held rate with it, acquiring from a zero rate without. Lowering it
+        during a coast ends the coast in acquiring. Non-zero is present, and it
+        reads back as set; 0 after create or reset.
+        """
+    @presence.setter
+    def presence(self, value: int) -> None: ...
+    @property
+    def valid(self) -> bool:
+        """Is the symbol just emitted valid: the loop tracking, no seed in
+        progress and the lock declared. With no acquisition configured it is
+        `locked`.
+        """
+
+    @property
+    def lifecycle(self) -> Literal["acquiring", "tracking", "coasting"]:
+        """Where the timing loop is, by name: "acquiring" (the loop open, the
+        estimator running), "tracking" (the loop closed) or "coasting" (the
+        loop held at its rate, the estimator running). Always "tracking" with
+        no acquisition configured.
+        """
+
+    @property
     def clipped(self) -> bool:
         """True if the cascade's CIC stage has clipped its input since the last
-        reset(). A CIC bounds its input to +-2.0 and clips silently past that,
-        which no timing metric reveals -- an overdriven front end degrades EVM
-        by 25 dB with a perfectly healthy lock. Always False when the plan
-        contains no CIC stage.
+        reset(). A CIC bounds its input to its full scale (4.0 as built) and
+        clips silently at and past that, which no timing metric reveals -- an
+        overdriven front end degrades EVM by 25 dB with a perfectly healthy
+        lock. Always False when the plan contains no CIC stage.
         """
 
     def destroy(self) -> None:
@@ -4568,9 +4755,8 @@ class MpskReceiver:
         rectangle is one symbol wide, so its matched filter is an m_out-tap sum
         spanning it, and a smaller m_out samples that same integral more
         coarsely. Measured on QPSK at the default sps=8 against the coherent
-        bound EVM_dB = -(Es/N0)_dB: at 18 dB Es/N0, m_out=8 lands 0.41 dB off
-        the bound where m_out=4 loses 3.11 dB; at 14 dB it is 0.25 dB against
-        1.71 dB -- the gap widens as noise stops hiding it. **Never pair 2 with
+        bound EVM_dB = -(Es/N0)_dB: at 18 dB Es/N0, m_out=8 is on the bound to
+        0.05 dB where m_out=4 is 0.8 dB off it. **Never pair 2 with
         pulse="iandd"**: the matched filter degenerates to a two-tap sum, the
         eye barely opens (measured lock statistic -0.34 at 2 against +0.95 at 4
         on the same NRZ stream) and acquisition itself fails about half the
@@ -5103,6 +5289,15 @@ class MpskReceiver:
         """
 
     @property
+    def sync_locked(self) -> int:
+        """Binary timing (sync) lock flag from the hysteretic (verify-counted)
+        detector on `sync.lock`: the decision `sync_lock_thresh` and
+        `sync_lock_drop_thresh` describe, beside `locked`, the carrier's. An
+        INDICATOR only, like `locked`: it steers no loop and gates no output. 0
+        after create and reset.
+        """
+
+    @property
     def lock_time(self) -> int:
         """Symbols from reset to the FIRST carrier-lock declaration, or -1 if
         the receiver has not locked yet -- the acquisition time as a number,
@@ -5115,6 +5310,12 @@ class MpskReceiver:
         a drop and re-acquire does not restamp it, because the question this
         answers is 'how long did this receiver take to lock', not 'when did it
         last hold'. `reset()` clears it to -1.
+        """
+
+    @property
+    def settle_time(self) -> float:
+        """Symbols emitted before both loops have settled: where a steady-state
+        measurement of the output may start.
         """
 
     @property
@@ -5140,10 +5341,10 @@ class MpskReceiver:
     @property
     def clipped(self) -> int:
         """Has the cascade's CIC stage clipped its input since the last reset?
-        A CIC bounds its input to |Re|, |Im| <= 2.0 and clips silently past
-        that -- the output stays finite and plausible, merely distorted, at a
-        cost of ~25 dB of EVM that no lock metric reveals. Always 0 for a plan
-        with no CIC stage.
+        A CIC bounds its input to its full scale (|Re|, |Im| under 4.0 as
+        built) and clips silently at and past that -- the output stays finite
+        and plausible, merely distorted, at a cost of ~25 dB of EVM that no
+        lock metric reveals. Always 0 for a plan with no CIC stage.
         """
 
     def destroy(self) -> None:
@@ -5688,6 +5889,15 @@ class BpskReceiver:
         """
 
     @property
+    def sync_locked(self) -> int:
+        """Binary timing (sync) lock flag from the hysteretic (verify-counted)
+        detector on `sync.lock`: the decision `sync_lock_thresh` and
+        `sync_lock_drop_thresh` describe, beside `locked`, the carrier's. An
+        INDICATOR only, like `locked`: it steers no loop and gates no output. 0
+        after create and reset.
+        """
+
+    @property
     def lock_time(self) -> int:
         """Symbols from reset to the FIRST carrier-lock declaration, or -1 if
         the receiver has not locked yet -- the acquisition time as a number,
@@ -5700,6 +5910,12 @@ class BpskReceiver:
         a drop and re-acquire does not restamp it, because the question this
         answers is 'how long did this receiver take to lock', not 'when did it
         last hold'. `reset()` clears it to -1.
+        """
+
+    @property
+    def settle_time(self) -> float:
+        """Symbols emitted before both loops have settled: where a steady-state
+        measurement of the output may start.
         """
 
     @property
@@ -5725,10 +5941,10 @@ class BpskReceiver:
     @property
     def clipped(self) -> int:
         """Has the cascade's CIC stage clipped its input since the last reset?
-        A CIC bounds its input to |Re|, |Im| <= 2.0 and clips silently past
-        that -- the output stays finite and plausible, merely distorted, at a
-        cost of ~25 dB of EVM that no lock metric reveals. Always 0 for a plan
-        with no CIC stage.
+        A CIC bounds its input to its full scale (|Re|, |Im| under 4.0 as
+        built) and clips silently at and past that -- the output stays finite
+        and plausible, merely distorted, at a cost of ~25 dB of EVM that no
+        lock metric reveals. Always 0 for a plan with no CIC stage.
         """
 
     def destroy(self) -> None:
@@ -5815,16 +6031,15 @@ class MpskReceiverR:
         rectangle is one symbol wide, so its matched filter is an m_out-tap sum
         spanning it, and a smaller m_out samples that same integral more
         coarsely. Measured on the complex face at its default sps=8 against the
-        coherent bound EVM_dB = -(Es/N0)_dB: at 18 dB Es/N0, m_out=8 lands 0.41
-        dB off the bound where m_out=4 loses 3.11 dB; at 14 dB it is 0.25 dB
-        against 1.71 dB -- the gap widens as noise stops hiding it. Because
-        `sps` must clear `2 * m_out` here, this default is also what puts the
-        `sps` default at 32. **Never pair 2 with pulse="iandd"**: the matched
-        filter degenerates to a two-tap sum, the eye barely opens (measured
-        lock statistic -0.34 at 2 against +0.95 at 4 on the same NRZ stream)
-        and acquisition itself fails about half the time. Replaces the old `n`
-        (NDA arm dumps per symbol): the cascade's own outputs now feed the
-        carrier discriminator, so there is no separate arm to size.
+        coherent bound EVM_dB = -(Es/N0)_dB: at 18 dB Es/N0, m_out=8 is on the
+        bound to 0.05 dB where m_out=4 is 0.8 dB off it. Because `sps` must
+        clear `2 * m_out` here, this default is also what puts the `sps`
+        default at 32. **Never pair 2 with pulse="iandd"**: the matched filter
+        degenerates to a two-tap sum, the eye barely opens (measured lock
+        statistic -0.34 at 2 against +0.95 at 4 on the same NRZ stream) and
+        acquisition itself fails about half the time. Replaces the old `n` (NDA
+        arm dumps per symbol): the cascade's own outputs now feed the carrier
+        discriminator, so there is no separate arm to size.
     pulse : Literal["iandd", "rrc"], default "iandd"
         The matched-filter shape.
         One of ``"iandd"``, ``"rrc"``.
@@ -6329,6 +6544,15 @@ class MpskReceiverR:
         """
 
     @property
+    def sync_locked(self) -> int:
+        """Binary timing (sync) lock flag from the hysteretic (verify-counted)
+        detector on `sync.lock`: the decision `sync_lock_thresh` and
+        `sync_lock_drop_thresh` describe, beside `locked`, the carrier's. An
+        INDICATOR only, like `locked`: it steers no loop and gates no output. 0
+        after create and reset.
+        """
+
+    @property
     def lock_time(self) -> int:
         """Symbols from reset to the FIRST carrier-lock declaration, or -1 if
         the receiver has not locked yet -- the acquisition time as a number,
@@ -6341,6 +6565,12 @@ class MpskReceiverR:
         a drop and re-acquire does not restamp it, because the question this
         answers is 'how long did this receiver take to lock', not 'when did it
         last hold'. `reset()` clears it to -1.
+        """
+
+    @property
+    def settle_time(self) -> float:
+        """Symbols emitted before both loops have settled: where a steady-state
+        measurement of the output may start.
         """
 
     @property
@@ -6366,10 +6596,10 @@ class MpskReceiverR:
     @property
     def clipped(self) -> int:
         """Has the cascade's CIC stage clipped its input since the last reset?
-        A CIC bounds its input to |Re|, |Im| <= 2.0 and clips silently past
-        that -- the output stays finite and plausible, merely distorted, at a
-        cost of ~25 dB of EVM that no lock metric reveals. Always 0 for a plan
-        with no CIC stage.
+        A CIC bounds its input to its full scale (|Re|, |Im| under 4.0 as
+        built) and clips silently at and past that -- the output stays finite
+        and plausible, merely distorted, at a cost of ~25 dB of EVM that no
+        lock metric reveals. Always 0 for a plan with no CIC stage.
         """
 
     def destroy(self) -> None:

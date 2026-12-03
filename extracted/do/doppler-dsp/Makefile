@@ -202,7 +202,22 @@ endif
 CONTAINER_USER = $$(if docker --version 2>/dev/null | grep -qi podman; \
                    then echo --userns=keep-id; \
                    else echo -u $$(id -u):$$(id -g); fi)
+#
+# CONTAINER_GIT: in a git WORKTREE, `.git` is a file naming the repo's
+# common git dir by its absolute host path, which the container does not
+# have, so every git command inside failed. scripts/check_test_leaks.py
+# then fell back to walking the tree and reported gitignored build trees
+# (build-ci/.benchmarks, a matplotlib cache) as leaks: `make ci-run
+# TARGET=test-examples-python` was red from a worktree and green from the
+# main checkout (#3444). So a worktree's common dir is mounted at its own
+# path; a plain checkout's `.git` is inside /w already and needs nothing.
+# Shell-expanded, like CONTAINER_USER, on the box that runs it.
+CONTAINER_GIT = $$(if [ -f .git ]; then \
+                  g=$$(git rev-parse --path-format=absolute \
+                       --git-common-dir 2>/dev/null) \
+                  && echo "-v $$g:$$g"; fi)
 CONTAINER_CHECKOUT = $(CONTAINER_USER) -v "$(CURDIR)":/w -w /w \
+                     $(CONTAINER_GIT) \
                      -e UV_PROJECT_ENVIRONMENT=/w/$(1)/.venv
 
 # Extra cmake args passed through to every configure step.
@@ -268,12 +283,13 @@ LOCK_CMD   = $(UV) lock --upgrade-package $(PY_PROJECT)
 LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                clang-tidy phase-conversion alloc-helpers stimulus-sources \
                retired-names retired-symbols repo-links broker-links clone-notes ci-pipefail rust-abi \
+               pipefail-readers \
                header-example-arity \
                wfm-enum-tables fmod-fold lgamma-reentrant full-scale \
                bench-timer bare-libm gnu-flags workflow-tag-triggers \
                version-literals text-encoding cmake-script-policy \
                why-param header-file-blocks doc-claims public-symbols \
-               curl-fail \
+               curl-fail apt-stall \
                warnings-exempt stock-images uv-pin uv-lock tlm-name-join \
                ring-internals size-mul named-args acq-pfa-split \
                budget-windows \
@@ -689,6 +705,24 @@ LINT_source-fields = $(UV) run python scripts/check_source_owned_fields.py
 # so a new file is covered the moment it exists.
 LINT_ci-pipefail = $(UV) run python scripts/check_workflow_pipelines.py
 
+# ...and no pipe in that shell feeds a reader that stops early. Under
+# pipefail, `producer | grep -q` (or head, sed q, awk exit) fails with
+# rc 141 when the reader exits before the producer has finished writing,
+# and a `!` in front inverts that, so an `if` or a `! ... || die` gate
+# decides by timing. The rules are the vendored
+# scripts/pipefail-readers.py's (standard.mk says each repo runs it over
+# its own shell); this is doppler's execution home for it, which #3388
+# vendored and nothing ran (#3389). Registration-free: every tracked
+# shell script, workflow and composite action, read from git at run
+# time, so a new file is held the moment it is tracked. vendor/ is not
+# ours to edit.
+PIPEFAIL_READER_FILES = $(shell git ls-files '*.sh' \
+    '.github/workflows/*.yml' '.github/workflows/*.yaml' \
+    '.github/actions/*/action.yml' '.github/actions/*/action.yaml' \
+    | grep -v '^vendor/')
+LINT_pipefail-readers = python3 scripts/pipefail-readers.py --pipefail-only \
+    $(PIPEFAIL_READER_FILES)
+
 # A push trigger with only `paths:` fires on every TAG push (GitHub ignores
 # paths for tags): ci-image.yml rebuilt the image on each release tag.
 LINT_workflow-tag-triggers = $(UV) run python scripts/check_workflow_tag_triggers.py
@@ -1082,10 +1116,11 @@ GATES_DEPS    = lint changelog-check release-notes-size-check \
                 exported-link-check symbol-prefix-check export-check \
                 vendored-collision-check \
                 test-asan test-ubsan test-tsan warnings-check \
-                consumer-faces-check burst-pipeline-check uno-q-check uno-q-nats-check glibc-gate \
+                consumer-faces-check burst-pipeline-check rpm-consumer-check \
+                uno-q-check uno-q-nats-check glibc-gate \
                 check-isotime-parity nats-vendor-fresh-check \
                 coverage coverage-gate \
-                docker-examples package-linux-smoke \
+                docker-examples ci-run-check package-linux-smoke \
                 issues-check
 
 # Gates whose execution home is a workflow other than ci.yml, which is all
@@ -1133,8 +1168,17 @@ CCACHE_FLAGS := $(if $(CCACHE_BIN),-DCMAKE_C_COMPILER_LAUNCHER=ccache,)
 # Only when there is one (#2364): an empty -DPython3_EXECUTABLE= would make
 # CMake search PATH and pick the system Python silently, which is the very
 # swap this guards against. Absent, a configured tree keeps its cached one.
+#
+# `-U '_Python3_*'` drops what FindPython cached about that interpreter, so
+# every configure probes it again. FindPython keys its cache on the
+# interpreter's PATH: a venv rebuilt on another Python keeps its path
+# (.venv/bin/python), so a configured tree went on building for the old
+# version's include directory and ABI tag, and the extension it produced
+# (capture.cpython-313-*.so) could not be imported by the interpreter it was
+# built for (3.14). The probe is the interpreter run once.
 PY_CMAKE_FLAG = $(if $(PYTHON_EXECUTABLE),\
-                    -DPython3_EXECUTABLE=$(PYTHON_EXECUTABLE))
+                    -DPython3_EXECUTABLE=$(PYTHON_EXECUTABLE) \
+                    -U '_Python3_*')
 CMAKE_FLAGS = -DCMAKE_EXPORT_COMPILE_COMMANDS=ON $(PY_CMAKE_FLAG) \
               $(CCACHE_FLAGS) $(CMAKE_ARGS)
 
@@ -1270,6 +1314,7 @@ $(UV) run python scripts/check_doc_face_parity.py
 $(UV) run python scripts/check_init_param_optionality.py
 $(UV) run python scripts/check_out_param_guard.py
 $(UV) run python scripts/check_c_api_link_refs.py
+$(UV) run python scripts/check_retired_words.py
 $(UV) run python docs/design/spectrogram-measurements/u1u4.py --check
 $(UV) run python docs/design/spectrogram-measurements/b2094.py --check
 $(UV) run python docs/design/async-dsss-receiver-measurements/record.py --check
@@ -1277,6 +1322,7 @@ $(UV) run python docs/design/acq-surface-measurements/record.py --check
 $(UV) run python docs/design/corr2d-hypotheses-measurements/prototype.py --check
 $(UV) run python docs/design/corr2d-hypotheses-measurements/record.py --check
 $(UV) run python docs/design/spectrogram-measurements/b2062.py --check
+$(UV) run python docs/design/symsync-measurements/record.py --check
 endef
 
 # docs-check's invariants WITHOUT the site build, so pre-commit can run them.
@@ -1965,6 +2011,7 @@ endef
 # standard target" — a local target help omits is exactly as invisible.
 LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 corr2d-hypotheses-record \
+                symsync-record \
                 gallery blazing \
                 gen-c-api just-build docs-invariants \
                 jm-apply jm-apply-downstream jm-adopt jm-adopt-downstream jm-revendor \
@@ -1990,7 +2037,8 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 jm-pin \
                 issue-link-check bootstrap-cmd-check \
                 validate validate-py validate-c validate-check \
-                validate-async-receiver-sweep validate-spellings-check \
+                validate-async-receiver-sweep validate-async-pool-sweep validate-mpsk-receiver-pullin \
+                validate-spellings-check \
                 test-sweep validation-time-baseline \
                 characterize characterization-check \
                 doxygen-warn-gate \
@@ -2001,7 +2049,8 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 test-ubsan test-tsan test-asan warnings-check \
                 check-docstring-coverage \
                 abi-check link-check consumer-faces-check \
-                burst-pipeline-check uno-q-check uno-q-nats-check \
+                burst-pipeline-check rpm-consumer-check uno-q-check \
+                uno-q-nats-check \
                 glibc-check glibc-gate glibc-image \
                 check-isotime-parity \
                 tests-ssot validation-report-check \
@@ -2013,7 +2062,8 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 kwarg-parity-check \
                 issues issues-check \
                 gates-extra-home-check \
-                doc-sections-check doc-symbols-check state-versions-check \
+                doc-sections-check doc-symbols-check retired-words-check \
+                state-versions-check \
                 installed-headers-check cxx-headers-check \
                 exported-link-check symbol-prefix-check \
                 export-check public-symbols \
@@ -2025,7 +2075,8 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 gallery-scripts-check user-docs-check surface-check bench-commits-check \
                 spine-check \
                 nats-vendor-fresh-check \
-                ci-run ci-gates ccache-stats \
+                ci-run ci-gates ci-run-check ci-run-uv-probe ccache-stats \
+                print-apt-opts \
                 wheel-check wheel-smoke release-smoke release-smoke-pypi \
                 check-wheel-tags release-wheel-tags \
                 release-smoke-packages consumer-walk docs-walk docs-walk-docker \
@@ -2133,7 +2184,7 @@ lint: tests-ssot characterization-check validation-report-check changelog-check 
       issue-link-check bootstrap-cmd-check deps-budget-check \
       ci-image-refs-check cargo-floor-check \
       bench-coverage-check kwarg-parity-check doc-sections-check \
-      doc-symbols-check state-versions-check \
+      doc-symbols-check retired-words-check state-versions-check \
       ccsds-isolation-check container-mount-check cargo-lock-check \
       instrumented-sweep-check mem-guard-check \
       design-pages-check gallery-scripts-check user-docs-check \
@@ -2265,6 +2316,15 @@ doc-sections-check: ## Verify every `docs/x.md` section citation resolves
 # a renamed or deleted symbol survived every other docs gate (#2580).
 doc-symbols-check: ## Verify every C symbol named in docs/ exists in the tree
 	@$(UV) run python scripts/check_doc_symbols.py
+
+# A word the "Retired words" tables of docs/design/vocabulary.md retire does
+# not come back in the prose it is retired from. The rows are read from the
+# page, so a row added there is enforced here with no second edit; existing
+# uses are the shrink-only scripts/.retired-words-exempt. In the commit
+# hook's docs-invariants list too (#3276: a check only `make lint` runs
+# reaches a push).
+retired-words-check: ## Verify no retired word (vocabulary.md's tables) is used in docs prose
+	@$(UV) run python scripts/check_retired_words.py
 
 # A state blob's `(magic, version)` names one layout for all time, or
 # `set_state` reinterprets an old blob instead of refusing it. Read from the
@@ -2465,21 +2525,79 @@ DEPS_TRIES    ?= 3
 # itself and takes no pass-through options. Linux only: `sudo`/apt may not
 # exist (macOS runners use brew), so the whole thing is best-effort and never
 # fails provisioning by itself.
-APT_STALL_CONF = /etc/apt/apt.conf.d/99-doppler-stall
+#
+# The values are declared ONCE, here, and reach two places: the host
+# drop-in below, and APT_OPTS, the same values as `apt-get -o` options for
+# a docker build, which never reads the host's apt.conf. Every Dockerfile
+# takes APT_OPTS as a build-arg and every build passes it;
+# scripts/check_apt_stall.py (lint) holds both lists to each other, holds
+# every literal copy (the pinned CI image's docker/ci.Dockerfile, where a
+# change means a repin; bootstrap.toml's clang-rt step) to these values, and
+# re-derives APT_RETRIES from the floor below. There is no ftp entry: no
+# source in this tree is ftp.
+#
+# What failed (train #3434, job 141279958291, Dockerfile.examples dev-base):
+# archive.ubuntu.com timed out first and security.ubuntu.com failed after
+# it. apt retried each index 3 times, which is already apt's default since
+# 2.3.2, so setting Retries=3 changed nothing. `apt-get update` then exited
+# 0 with a `W: Some index files failed to download` line, and the install
+# behind it failed on the symptom ("Unable to locate package").
+#
+# APT_RETRIES is DERIVED, not picked. apt >= 2.3 waits min(2^k, MAX) s
+# before retry k (apt 2.8.3 apt-pkg/acquire-worker.cc:644-651, MAX =
+# Acquire::Retries::Delay::Maximum, apt's default 30, set explicitly here so
+# the buster loop below reads the same cap). In that job apt was failing
+# for 104 s (33.6 s to 137.3 s of the build step) when it gave up, and the
+# outage's END WAS NOT OBSERVED: 104 s is a floor on it, not a measured
+# bound. APT_RETRIES is the fewest retries whose backoff alone covers the
+# floor: 1+2+4+8+16+30+30+30 = 121 s >= 104 s, so 8. The time each failed
+# attempt takes comes on top, so the real window is longer.
+#
+# APT_TIMEOUT_S guards a different failure: a STALL, where a connection is
+# open and the bytes stop. apt's own default waits 120 s per attempt for
+# that. The retry count above does not depend on it.
+#
+# APT::Update::Error-Mode=any is `apt-get update --error-on=any` as a config
+# key (apt 2.8.3 apt-private/private-cmndline.cc:213), so one declaration
+# reaches every update, including the ones `jbx install-deps` runs from the
+# host drop-in: a failed index fetch fails the update, not the install after.
+#
+# buster (Dockerfile.glibc228) runs apt 1.8, which predates all of this:
+# measured, it retries with no delay and exits 0 on a failed fetch, and it
+# ignores Error-Mode. That image's update runs in a bounded loop that reads
+# the same Retries and Delay::Maximum out of APT_OPTS; it goes when the image
+# does.
+APT_OUTAGE_FLOOR_S    = 104
+APT_RETRY_DELAY_MAX_S = 30
+APT_RETRIES           = 8
+APT_TIMEOUT_S         = 30
+APT_STALL_CONF        = /etc/apt/apt.conf.d/99-doppler-stall
 define APT_STALL_CONFIG
-Acquire::http::Timeout "30";
-Acquire::https::Timeout "30";
-Acquire::ftp::Timeout "30";
-Acquire::Retries "3";
+Acquire::http::Timeout "$(APT_TIMEOUT_S)";
+Acquire::https::Timeout "$(APT_TIMEOUT_S)";
+Acquire::Retries "$(APT_RETRIES)";
+Acquire::Retries::Delay::Maximum "$(APT_RETRY_DELAY_MAX_S)";
+APT::Update::Error-Mode "any";
 endef
 export APT_STALL_CONFIG
+APT_OPTS = -o Acquire::http::Timeout=$(APT_TIMEOUT_S) \
+           -o Acquire::https::Timeout=$(APT_TIMEOUT_S) \
+           -o Acquire::Retries=$(APT_RETRIES) \
+           -o Acquire::Retries::Delay::Maximum=$(APT_RETRY_DELAY_MAX_S) \
+           -o APT::Update::Error-Mode=any
+LINT_apt-stall = $(UV) run python scripts/check_apt_stall.py \
+    --opts '$(APT_OPTS)' --conf "$$APT_STALL_CONFIG" \
+    --floor $(APT_OUTAGE_FLOOR_S)
+
+print-apt-opts: ## The apt-get -o options every Dockerfile build passes
+	@echo '$(APT_OPTS)'
 
 apt-stall-config: ## Make apt fail a stalled mirror fast (CI, Linux, no-op elsewhere)
 	@if command -v apt-get >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; \
 	 then \
 	    printf '%s\n' "$$APT_STALL_CONFIG" \
 	        | sudo tee $(APT_STALL_CONF) >/dev/null \
-	        && echo "apt-stall-config: 30s connection timeout, 3 retries" \
+	        && echo "apt-stall-config: $(APT_TIMEOUT_S)s connection timeout, $(APT_RETRIES) retries" \
 	        || echo "apt-stall-config: could not write $(APT_STALL_CONF) — skipped"; \
 	 else \
 	    echo "apt-stall-config: no apt-get/sudo — skipped (not an error)"; \
@@ -2598,6 +2716,15 @@ corr2d-hypotheses-record: build ## Re-time the hypothesis-bank orderings; rewrit
 	$(UV) run python docs/design/corr2d-hypotheses-measurements/record.py measure
 	$(UV) run python docs/design/corr2d-hypotheses-measurements/record.py --write
 
+# docs/design/symsync.md §11 is one run of validate_timing_loop_noise
+# --trace. The run is stamped with the commit it was taken at and refused
+# from a dirty tree, so commit the harness first, then run this, then
+# commit the data and the figures.
+symsync-record: build ## Re-trace the timing loops' loop filters; redraw §11's figures and table
+	$(UV) run python docs/design/symsync-measurements/record.py measure
+	$(UV) run python docs/design/symsync-measurements/record.py figures
+	$(UV) run python docs/design/symsync-measurements/record.py --write
+
 # Run all plot-generating examples and copy output PNGs to docs/assets/.
 # Run before releasing whenever src/doppler/examples/ has changed.
 #
@@ -2634,6 +2761,7 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/ccsds_link_demo.py \
     src/doppler/examples/agc_settling_design_demo.py \
     src/doppler/examples/ber_awgn_demo.py \
+    src/doppler/examples/timing_mcrb_demo.py \
     src/doppler/examples/cic_demo.py \
     src/doppler/examples/corr_demo.py \
     src/doppler/examples/detection_curves.py \
@@ -2662,6 +2790,7 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/doppler_channel_demo.py \
     src/doppler/examples/doppler_channel_profile_demo.py \
     src/doppler/examples/wfm_io_demo.py \
+    src/doppler/examples/wlan_presets_demo.py \
     src/doppler/examples/dsss_burst_receiver_demo.py \
     src/doppler/examples/dsss_burst_ber_demo.py \
     src/doppler/examples/async_dsss_receiver_spec_demo.py \
@@ -3482,7 +3611,8 @@ PKG_SMOKE_RUN = for d in $(PKG_SMOKE_DISTROS); do \
 	        env $(STOCK_PULL) $$d \
 	        || { echo "$(1): could not pull $$d"; exit 1; }; \
 	    ./scripts/with-deadline.sh $(PKG_SMOKE_DEADLINE) 1 \
-	        docker run --rm --init --pull=never $$net -v "$(CURDIR)":/w:ro -w /w $$d \
+	        docker run --rm --init --pull=never $$net -e APT_STALL_CONFIG \
+	            -v "$(CURDIR)":/w:ro -w /w $$d \
 	        bash tests/install/linux-package-smoke.sh /w/$(2) \
 	        || { echo "$(1): FAILED in $$d (the line above says why: a deadline names itself, $(PKG_SMOKE_DEADLINE)s; any other exit is the leg's own)"; exit 1; }; \
 	 done; \
@@ -3538,7 +3668,8 @@ consumer-walk: ## Do what the docs tell a new .deb user to do, in a clean ubuntu
 	    env $(STOCK_PULL) $(CONSUMER_WALK_IMAGE) \
 	    || { echo "consumer-walk: could not pull $(CONSUMER_WALK_IMAGE)"; exit 1; }
 	@./scripts/with-deadline.sh $(PKG_SMOKE_DEADLINE) 1 \
-	    docker run --rm --init --pull=never -v "$(CURDIR)":/w:ro -w /w \
+	    docker run --rm --init --pull=never -e APT_STALL_CONFIG \
+	        -v "$(CURDIR)":/w:ro -w /w \
 	        $(CONSUMER_WALK_IMAGE) bash tests/install/consumer-walk.sh /w \
 	    || { echo "consumer-walk: FAILED (the line above says why)"; exit 1; }
 
@@ -3934,6 +4065,22 @@ validate-py: ## Regenerate the Python validation reports only (VALIDATORS=<valid
 # sweeps are the C harnesses'.
 validate-async-receiver-sweep: ## Re-run the AsyncDsssReceiver certification's full sweeps into its data/, then its report
 	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep
+
+# The AsyncDsssPool certification commits its full ghost sweep as
+# data/forced.csv, data/second.csv and data/alone.csv (twenty draws a cell,
+# both carriers; about 4 minutes in 8 shards) and renders them, never
+# re-running them on a push. This re-runs it on purpose, after the pool, the
+# receiver, the harness or the toolchain changes, then the report. It needs
+# `make build` first: the sweep is the C harness's.
+validate-async-pool-sweep: ## Re-run the AsyncDsssPool certification's full ghost sweep into its data/, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_pool/validate.py --sweep
+
+# The MpskReceiver certification renders its pull-in transient (section 2.11)
+# from data/pullin.csv, the C harness's `--pullin` sweep on both rectangle
+# banks (about a minute). This re-runs it on purpose, then the report. It
+# needs `make build` first.
+validate-mpsk-receiver-pullin: ## Re-run the MpskReceiver pull-in sweep into its data/, then its report
+	$(UV) run python src/doppler/track/tests/validation/mpsk_receiver/validate.py --pullin
 
 # Runs the real `validate-py` and `validate` with stub validators, so it runs
 # no real validator and no harness; see the script for how each case is
@@ -4870,6 +5017,33 @@ burst-pipeline-check: build ## Build+run example-projects/burst-pipeline against
 	 if [ $$rc -eq 0 ]; then echo "burst-pipeline-check: OK — both link modes"; fi; \
 	 exit $$rc
 
+# The same shape, for the C++ receiver at the CCSDS 415.1-B-1 point
+# (example-projects/rpm-consumer/ccsds-415): every `make` command its
+# README shows, as written, against a scratch install
+# (tests/install/readme-commands.sh discovers them). Each run self-checks
+# (lock within the point's allocation, BER against the bound, no symbol
+# dropped, a complete capture, every probe recorded), and `make plot` runs
+# headless, so a change to the capture format that breaks the plotter
+# breaks here. The script's expected failures, the reproducers of known
+# defects the README does not show, must still fail. Then forced
+# whole-symbol slips (tests/install/rpm-consumer-slip.sh): the frames are
+# read across each and the slip reported, never blamed on the reader. It links statically only, as
+# from the -devel RPM; the RPM itself is built against on Fedora and EL8 by
+# package-linux-smoke.
+rpm-consumer-check: build ## Run every README command of example-projects/rpm-consumer/ccsds-415 against an install prefix
+	@t=$$(mktemp -d); \
+	 $(CMAKE) --install $(BUILD_DIR) --prefix "$$t/pfx" > /dev/null \
+	 && BUILD_DIR="$$t/b" PREFIX="$$t/pfx" OUT="$$t/out" \
+	    PYTHON="$(DEV_RUN) python" MAKEFLAGS= \
+	    bash tests/install/readme-commands.sh \
+	        example-projects/rpm-consumer/ccsds-415 \
+	 && bash tests/install/rpm-consumer-slip.sh "$$t/b/ccsds415" "$$t/out" \
+	 && { n=$$(ls "$$t"/out/*.png 2>/dev/null | wc -l); [ "$$n" -eq 2 ] || { \
+	        echo "rpm-consumer-check: want 2 plots, got $$n"; exit 1; }; }; \
+	 rc=$$?; rm -rf "$$t"; \
+	 if [ $$rc -eq 0 ]; then echo "rpm-consumer-check: OK — every README command ran and checked itself, both carriers plotted, forced slips read across and reported"; fi; \
+	 exit $$rc
+
 # The same shape as burst-pipeline-check, for the RTL-SDR front end the UNO Q
 # example demonstrates: install to a scratch prefix, then the example's OWN
 # `make PREFIX=... run`, which self-tests in both link modes -- the cu8 bias
@@ -4996,6 +5170,7 @@ GLIBC_DOCKERFILE := deploy/docker/Dockerfile.glibc228
 glibc-image: ## Build the glibc $(GLIBC_MAX) toolchain image (shared: glibc-gate, docker-stream)
 	$(STOCK_PULL) --dockerfile $(GLIBC_DOCKERFILE)
 	docker build -f $(GLIBC_DOCKERFILE) \
+	    --build-arg "APT_OPTS=$(APT_OPTS)" \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    -t $(GLIBC_IMAGE) deploy/docker
 
@@ -5076,13 +5251,20 @@ ci-run: ## Run `make TARGET=<goals>` inside the PINNED CI image
 	    echo "    make ci-run TARGET=lint"; \
 	    exit 2; \
 	 fi
-	$(CI_DOCKER_RUN) -e DOPPLER_BUILD_DIR=/w/$(CI_BUILD_DIR) $(CI_IMAGE) \
+	$(CI_DOCKER_RUN) -e DOPPLER_BUILD_DIR=/w/$(CI_BUILD_DIR) \
+	    -e UV_VERSION=$(UV_VERSION) $(CI_IMAGE) \
+	    sh scripts/ci-run-bootstrap.sh /w/$(CI_BUILD_DIR) \
 	    make $(TARGET) BUILD_DIR=$(CI_BUILD_DIR) \
 	        STANDALONE_BUILD_DIR=$(CI_BUILD_DIR)/standalone \
 	        ASAN_DIR=$(CI_BUILD_DIR)-asan \
 	        UBSAN_DIR=$(CI_BUILD_DIR)-ubsan \
 	        TSAN_DIR=$(CI_BUILD_DIR)-tsan \
         WARN_DIR=$(CI_BUILD_DIR)-warnings
+# scripts/ci-run-bootstrap.sh first, because the image has no uv: CI's jobs
+# get it from the setup-uv action, a step before make, so without this every
+# target whose recipe calls uv (warnings-check, lint, gates) died on
+# `uv: not found` here (doppler#3433). It installs UV_VERSION, the pin, into
+# the container's own build tree and reuses it.
 # DOPPLER_BUILD_DIR as well as BUILD_DIR, because they are read by different
 # consumers and missing the second one fails in a way that reads as a code
 # bug: ffi/rust/build.rs locates the library itself, defaulting to ../../build
@@ -5100,6 +5282,28 @@ ci-run: ## Run `make TARGET=<goals>` inside the PINNED CI image
 # run leaves the repo root pointing into $(CI_BUILD_DIR), whose every entry
 # names /w/... — paths that do not exist here, which breaks clangd silently.
 	@ln -sfn $(BUILD_DIR)/compile_commands.json compile_commands.json
+
+# ci-run is how a CI-only gate is reproduced on a dev box (warnings-check's
+# own comment in ci.yml says so), and it reproduced nothing while the image
+# had no uv: CI's jobs get uv from the setup-uv action, a step before make,
+# so every uv-calling target died on `uv: not found` (doppler#3433). This
+# holds it: the probe runs inside the pinned image the way ci-run runs any
+# target, and requires the PINNED uv there, not just some uv: the pin read
+# from pyproject.toml in the probe, never the UV_VERSION ci-run passed in,
+# which would vouch for itself. Its execution
+# home is ci.yml's `docker` job, which pulls CI_IMAGE_2404 already.
+ci-run-check: ## ci-run gives a target the pinned uv inside the CI image (#3433)
+	@$(MAKE) --no-print-directory ci-run TARGET=ci-run-uv-probe
+
+# Run by ci-run-check, inside the image: never on its own.
+ci-run-uv-probe: ## (inside the image, by ci-run-check) uv there is the pin
+	@pin=$$(python3 scripts/check_uv_pin.py --print-version); \
+	 v=$$(uv --version 2>/dev/null | awk '{print $$2}'); \
+	 if [ "$$v" != "$$pin" ]; then \
+	   echo "ci-run-check: uv inside the CI image is '$$v', not $$pin"; \
+	   exit 1; \
+	 fi; \
+	 echo "ci-run-check: OK -- ci-run gives targets uv $$v, the pin"
 
 # The gate set CI runs, in the environment CI runs it in: how to reproduce a
 # CI red locally. Not a pre-push ritual -- before pushing, run what proves the
@@ -5601,6 +5805,7 @@ docker-runtime: ## Build+smoke the runtime "try it" image (needs the wheel on Py
 docker-sdk: ## Build+smoke the SDK / develop image (doppler-sdk)
 	$(STOCK_PULL) --dockerfile $(EXAMPLES_DOCKERFILE)
 	docker build -f $(EXAMPLES_DOCKERFILE) --target sdk \
+	    --build-arg "APT_OPTS=$(APT_OPTS)" \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    --build-arg BUILD_BASE=$(CI_IMAGE_2404) \
@@ -5614,6 +5819,7 @@ docker-downstream: ## Build+smoke the iqtools showcase image (doppler-downstream
 # smoke; the run only confirms the shipped, pre-built package imports.
 	$(STOCK_PULL) --dockerfile $(EXAMPLES_DOCKERFILE)
 	docker build -f $(EXAMPLES_DOCKERFILE) --target downstream-jm \
+	    --build-arg "APT_OPTS=$(APT_OPTS)" \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    --build-arg BUILD_BASE=$(CI_IMAGE_2404) \
@@ -5632,6 +5838,7 @@ docker-downstream: ## Build+smoke the iqtools showcase image (doppler-downstream
 docker-stream: glibc-image ## Build+smoke the lean compose streaming-services image
 	$(STOCK_PULL) --dockerfile $(EXAMPLES_DOCKERFILE)
 	docker build -f $(EXAMPLES_DOCKERFILE) --target stream-services \
+	    --build-arg "APT_OPTS=$(APT_OPTS)" \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    --build-arg STOCK_REGISTRY=$(STOCK_REGISTRY) \
 	    --build-arg GLIBC_BASE=$(GLIBC_IMAGE) \

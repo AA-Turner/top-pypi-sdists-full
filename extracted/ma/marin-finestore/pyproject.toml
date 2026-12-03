@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-finestore"
-version = "0.2.397.dev46773299801"
+version = "0.2.406.dev46993069697"
 description = "Transactional Parquet tables and named objects on conditional object storage."
 requires-python = ">=3.12"
 dependencies = [
-    "marin-rigging==0.2.397.dev46773299801",
+    "marin-rigging==0.2.406.dev46993069697",
     "pyarrow>=23.0.0",
     "pydantic>=2.0",
 ]

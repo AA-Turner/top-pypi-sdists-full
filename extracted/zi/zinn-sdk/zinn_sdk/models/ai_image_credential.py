@@ -19,8 +19,7 @@ class AiImageCredential:
     """A pointer to a customer's own image-provider key. ⛔ There is deliberately no field here that could carry the secret.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         provider (AiImageProvider): An image-generation provider. ⛔ Deliberately a different enum from the text
             `provider` on `AiCredential`: Anthropic publishes no image model and xAI publishes no text model we use, so one
             shared enum would offer every customer at least one combination that can be saved and can never work.

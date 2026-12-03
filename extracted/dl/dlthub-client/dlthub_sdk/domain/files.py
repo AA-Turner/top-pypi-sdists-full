@@ -1,4 +1,4 @@
-"""One entry in an uploaded deployment's or configuration's files manifest."""
+"""One entry in the file list of an uploaded deployment or configuration."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class FileEntry:
-    """One file the platform holds for a deployment or a configuration."""
+    """One file that the runtime holds for a deployment or a configuration."""
 
     relative_path: str
     """Path of the file inside the package, with `/` separators: relative to the

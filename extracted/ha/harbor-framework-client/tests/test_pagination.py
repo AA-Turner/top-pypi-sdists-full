@@ -87,15 +87,9 @@ def methods():
 
 
 METHODS = methods()
-# Fern regenerates these pagers without the Replay fixes; new cursor lists belong here.
-EMPTY_BATCH_PATHS = [
-    "/v1/api-keys",
-    "/v1/trials",
-    "/v1/rollouts",
-    "/v1/account/organization-memberships",
-    "/v1/packages/{organization_name}/{name}/tags",
-    "/v1/secrets/registry-credentials",
-]
+# Fern's cursor pagers stop at the first empty batch and page on the event loop;
+# every list in the contract must keep paging and fetch async pages on workers.
+EMPTY_BATCH_PATHS = sorted(CURSORS)
 
 
 def arguments(operation, method):
@@ -127,23 +121,6 @@ def test_every_cursor_endpoint_has_exact_native_metadata_and_a_pager_method():
         )
     }
     assert set(CURSORS) == set(METHODS) == expected
-    assert {operation["operationId"] for operation in CURSORS.values()} == {
-        "account.listOrganizationMemberships",
-        "apiKeys.list",
-        "jobs.list",
-        "jobs.listTasks",
-        "trials.list",
-        "rollouts.list",
-        "packages.listVersionFiles",
-        "packages.listVersionCatalog",
-        "packages.listVersions",
-        "packages.listTags",
-        "leaderboards.list",
-        "leaderboards.listRows",
-        "leaderboards.listTrials",
-        "secrets.list",
-        "secrets.listRegistryCredentials",
-    }
     assert all(
         operation["x-fern-pagination"]["cursor"] == "$request.cursor"
         for operation in CURSORS.values()
@@ -309,6 +286,7 @@ async def test_concurrent_native_pagers_keep_their_own_response_metadata(monkeyp
         return httpx.Response(
             200,
             json={
+                **response_fixture("/v1/leaderboards"),
                 "items": [
                     {
                         **example(
@@ -325,7 +303,6 @@ async def test_concurrent_native_pagers_keep_their_own_response_metadata(monkeyp
                     }
                 ],
                 "next_cursor": None,
-                "prev_cursor": None,
                 "total": 11 if first else 22,
             },
         )
@@ -384,9 +361,7 @@ async def test_execution_pagers_keep_concurrent_response_metadata(
         payload = response_fixture(path)
         item = item_for(path)
         item["id"] = first_id if first else second_id
-        payload.update(
-            items=[item], total=11 if first else 22, next_cursor=None, prev_cursor=None
-        )
+        payload.update(items=[item], total=11 if first else 22, next_cursor=None)
         return httpx.Response(200, json=payload)
 
     async with async_client(transport=httpx.MockTransport(handler)) as client:

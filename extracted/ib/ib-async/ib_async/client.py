@@ -1,37 +1,44 @@
 """Socket client for communicating with Interactive Brokers."""
 
+from __future__ import annotations
+
 import asyncio
-import io
 import logging
-import math
 import struct
 import time
 from collections import deque
-from collections.abc import Callable
-from typing import Any
 
 from eventkit import Event
+from google.protobuf.message import Message
 
+from . import _pb_msgids as _M
+from . import _proto as _converters
+from ._pb_msgids import PROTOBUF_MSG_ID
+from ._server_versions import (
+    MAX_CLIENT_VER,
+    MIN_CLIENT_VER,
+    UNIFIED_VERSION_EARLY_SESSION,
+)
 from .connection import Connection
-from .contract import Contract
 from .decoder import Decoder
 from .objects import ConnectionStats, WshEventData
-from .util import UNSET_DOUBLE, UNSET_INTEGER, dataclassAsTuple, getLoop, run
+from .order import OrderCancel
+from .runtime import ConnectionPhase, ConnectionState, Tally, TransportState
+from .util import getLoop, run
+
+# The name of each connection state, indexed by Client.DISCONNECTED,
+# Client.CONNECTING and Client.CONNECTED (0, 1, 2).
+_PHASES: tuple[ConnectionPhase, ...] = ("disconnected", "connecting", "connected")
 
 
 class Client:
     """
-    Replacement for ``ibapi.client.EClient`` that uses asyncio.
+    The TWS API client, built on asyncio.
 
-    The client is fully asynchronous and has its own
-    event-driven networking code that replaces the
-    networking code of the standard EClient.
-    It also replaces the infinite loop of ``EClient.run()``
-    with the asyncio event loop. It can be used as a drop-in
-    replacement for the standard EClient as provided by IBAPI.
+    The client is fully asynchronous, has its own event-driven
+    networking code, and runs on the asyncio event loop.
 
-    Compared to the standard EClient this client has the following
-    additional features:
+    This client has the following features:
 
     * ``client.connect()`` will block until the client is ready to
       serve requests; It is not necessary to wait for ``nextValidId``
@@ -42,10 +49,6 @@ class Client:
 
     * When blocking, ``client.connect()`` can be made to time out with
       the timeout parameter (default 2 seconds).
-
-    * Optional ``wrapper.priceSizeTick(reqId, tickType, price, size)`` that
-      combines price and size instead of the two wrapper methods
-      priceTick and sizeTick.
 
     * Automatic request throttling.
 
@@ -60,6 +63,8 @@ class Client:
       network packet's data has been handled.
       A possible use is to write or evaluate the newly arrived data in
       one batch instead of item by item.
+
+    Every request is sent as its protobuf message.
 
     Parameters:
       MaxRequests (int):
@@ -85,14 +90,23 @@ class Client:
     MaxRequests = 45
     RequestsInterval = 1
 
-    MinClientVersion = 157
-    MaxClientVersion = 178
+    # The handshake at ``connectAsync`` sends ``v{Min}..{Max}`` and the
+    # server picks min(server max, our max). ``MinClientVersion`` is TWS /
+    # IB Gateway 10.51 (server 226), the oldest IBKR accepts; a server
+    # older than that is refused at the handshake. ``MaxClientVersion`` is
+    # the newest server version this client knows; bumping it must come
+    # with the fields of every gate in between (see
+    # ``ib_async/_server_versions.py``).
+    MinClientVersion = MIN_CLIENT_VER
+    MaxClientVersion = MAX_CLIENT_VER
 
     DISCONNECTED, CONNECTING, CONNECTED = range(3)
 
-    def __init__(self, wrapper):
+    def __init__(self, wrapper, tally: Tally | None = None):
         self.wrapper = wrapper
-        self.decoder = Decoder(wrapper, 0)
+        # The session's counters (ib_async.runtime); IB passes its wrapper's.
+        self.tally = Tally() if tally is None else tally
+        self.decoder = Decoder(wrapper, self.tally)
         self.apiStart = Event("apiStart")
         self.apiEnd = Event("apiEnd")
         self.apiError = Event("apiError")
@@ -105,7 +119,6 @@ class Client:
         self.conn.disconnected += self._onSocketDisconnected
 
         # extra optional wrapper methods
-        self._priceSizeTick = getattr(wrapper, "priceSizeTick", None)
         self._tcpDataArrived = getattr(wrapper, "tcpDataArrived", None)
         self._tcpDataProcessed = getattr(wrapper, "tcpDataProcessed", None)
 
@@ -114,25 +127,60 @@ class Client:
         self.clientId = -1
         self.optCapab = ""
         self.connectOptions = b""
+        # Set while connectAsync waits for the API to start. A disconnect
+        # before the start fails it, so connectAsync raises at once.
+        self._apiStarting: asyncio.Future[None] | None = None
         self.reset()
 
     def reset(self):
         self.connState = Client.DISCONNECTED
         self._apiReady = False
+        # The server's error from before the API started, such as 326
+        # for a client id already in use. TWS closes the socket after it.
+        self._refusal = ""
         self._serverVersion = 0
         self._data = b""
         self._hasReqId = False
         self._reqIdSeq = 0
         self._accounts = []
         self._startTime = time.time()
-        self._numBytesRecv = 0
-        self._numMsgRecv = 0
+        # Traffic is counted once, in the session's tally. The current
+        # connection's is what the tally counts after these.
+        self._framesSentBefore = self.tally.framesSent
+        self._bytesSentBefore = self.tally.bytesSent
+        self._framesReceivedBefore = self.tally.framesReceived
+        self._bytesReceivedBefore = self.tally.bytesReceived
         self._isThrottling = False
-        self._msgQ: deque[str] = deque()
+        self._msgQ: deque[bytes] = deque()
         self._timeQ: deque[float] = deque()
 
     def serverVersion(self) -> int:
         return self._serverVersion
+
+    def sendProto(self, canonicalMsgId: int, serialized: bytes) -> None:
+        """Send a protobuf-framed message.
+
+        Wire framing: 4-byte big-endian length prefix, then 4-byte
+        big-endian wire ``msgId = canonical + PROTOBUF_MSG_ID``, then the
+        serialized protobuf body.
+
+        The frame goes through ``sendMsg``, the one outbound queue, so
+        every request keeps its order and stays within the
+        ``MaxRequests`` / ``RequestsInterval`` pacing budget. Request
+        order and IBKR's pacing limits matter most for orders.
+
+        Raises ``ConnectionError`` when not connected: the socket would
+        drop the frame without a word, and the request with it.
+        """
+        if not self.isConnected():
+            raise ConnectionError("Not connected")
+        wireMsgId = canonicalMsgId + PROTOBUF_MSG_ID
+        body = struct.pack(">I", wireMsgId) + serialized
+        self.sendMsg(body)
+
+    def _request(self, canonicalMsgId: int, proto: Message) -> None:
+        """Send request ``proto`` as message ``canonicalMsgId``."""
+        self.sendProto(canonicalMsgId, proto.SerializeToString())
 
     def run(self):
         loop = getLoop()
@@ -153,9 +201,9 @@ class Client:
         return ConnectionStats(
             self._startTime,
             time.time() - self._startTime,
-            self._numBytesRecv,
+            self.tally.bytesReceived - self._bytesReceivedBefore,
             self.conn.numBytesSent,
-            self._numMsgRecv,
+            self.tally.framesReceived - self._framesReceivedBefore,
             self.conn.numMsgSent,
         )
 
@@ -188,6 +236,17 @@ class Client:
         """
         self.connectOptions = connectOptions.encode()
 
+    def setOptionalCapabilities(self, optCapab: str) -> None:
+        """Set the optional capabilities string sent with ``startApi``.
+
+        The value is sent as the START_API request's
+        ``optionalCapabilities``. Must be called before ``connectAsync``
+        to take effect — the
+        value is read inside ``startApi`` which fires once during the
+        connection handshake.
+        """
+        self.optCapab = optCapab
+
     def connect(self, host: str, port: int, clientId: int, timeout: float | None = 2.0):
         """
         Connect to a running TWS or IB gateway application.
@@ -208,10 +267,12 @@ class Client:
             self._logger.info(
                 f"Connecting to {host}:{port} with clientId {clientId}..."
             )
+            self.tally.connectAttempts += 1
             self.host = host
             self.port = int(port)
             self.clientId = int(clientId)
             self.connState = Client.CONNECTING
+            self._apiStarting = getLoop().create_future()
             timeout = timeout or None
             await asyncio.wait_for(self.conn.connectAsync(host, port), timeout)
             self._logger.info("Connected")
@@ -224,9 +285,11 @@ class Client:
                 )
             )
             self.conn.sendMsg(msg)
-            await asyncio.wait_for(self.apiStart, timeout)
+            self._counted(msg)
+            await asyncio.wait_for(self._apiStarting, timeout)
             self._logger.info("API connection ready")
         except BaseException as e:
+            self.tally.connectFailures += 1
             self.disconnect()
             msg = f"API connection failed: {e!r}"
             self._logger.error(msg)
@@ -234,93 +297,39 @@ class Client:
             if isinstance(e, ConnectionRefusedError):
                 self._logger.error("Make sure API port on TWS/IBG is open")
             raise
+        finally:
+            # The future lives only for this call. A refused or timed-out
+            # socket connect raises before the await, and disconnect() then
+            # fails the future with nobody waiting on it, so read its
+            # failure here; otherwise the loop reports it as never retrieved.
+            starting, self._apiStarting = self._apiStarting, None
+            if starting is not None and starting.done() and not starting.cancelled():
+                starting.exception()
 
     def disconnect(self):
         """Disconnect from IB connection."""
         self._logger.info("Disconnecting")
+        # Snapshot ``wasReady`` BEFORE ``reset()`` clears ``_apiReady`` so
+        # that user-initiated disconnects fire ``wrapper.connectionClosed``
+        # the same way peer-initiated disconnects do via
+        # ``_onSocketDisconnected``. Without this, the asyncio
+        # connection_lost callback runs after we've already reset, sees
+        # ``isReady() == False``, and the teardown — failing in-flight
+        # request futures, closing Subscriptions, ending Trades — never
+        # runs on explicit ``IB.disconnect()``. ``_onSocketDisconnected``
+        # still fires later but its ``wasReady`` snapshot is False so it
+        # becomes a no-op (just logs "Disconnected.").
+        wasReady = self.isReady()
         self.connState = Client.DISCONNECTED
+        self._failApiStart("Disconnected before the API started")
         self.conn.disconnect()
+        if wasReady:
+            self.wrapper.connectionClosed()
         self.reset()
+        if wasReady:
+            self.apiEnd.emit()
 
-    def send(self, *fields, makeEmpty=True):
-        """Serialize and send the given fields using the IB socket protocol.
-
-        if 'makeEmpty' is True (default), then the IBKR values representing "no value"
-        become the empty string."""
-        if not self.isConnected():
-            raise ConnectionError("Not connected")
-
-        # fmt: off
-        FORMAT_HANDLERS: dict[Any, Callable[[Any], str]] = {
-            # Contracts are formatted in IBKR null delimiter format
-            Contract: lambda c: "\0".join([
-                str(f)
-                for f in (
-                    c.conId,
-                    c.symbol,
-                    c.secType,
-                    c.lastTradeDateOrContractMonth,
-                    c.strike,
-                    c.right,
-                    c.multiplier,
-                    c.exchange,
-                    c.primaryExchange,
-                    c.currency,
-                    c.localSymbol,
-                    c.tradingClass,
-                )
-            ]),
-
-            # Float conversion has 3 stages:
-            #  - Convert 'IBKR unset' double to empty (if requested)
-            #  - Convert infinity to 'Infinite' string (if appropriate)
-            #  - else, convert float to string normally
-            float: lambda f: ""
-            if (makeEmpty and f == UNSET_DOUBLE)
-            else ("Infinite" if (f == math.inf) else str(f)),
-
-            # Int conversion has 2 stages:
-            #  - Convert 'IBKR unset' to empty (if requested)
-            #  - else, convert int to string normally
-            int: lambda f: "" if makeEmpty and f == UNSET_INTEGER else str(f),
-
-            # None is always just an empty string.
-            # (due to a quirk of Python, 'type(None)' is how you properly generate the NoneType value)
-            type(None): lambda _: "",
-
-            # Strings are always strings
-            str: lambda s: s,
-
-            # Bools become strings "1" or "0"
-            bool: lambda b: "1" if b else "0",
-
-            # Lists of tags become semicolon-appended KV pairs
-            list: lambda lst: "".join([f"{v.tag}={v.value};" for v in lst]),
-        }
-        # fmt: on
-
-        # start of new message
-        msg = io.StringIO()
-
-        for field in fields:
-            # Fetch type converter for this field (falls back to 'str(field)' as a default for unmatched types)
-            # (extra `isinstance()` wrapper needed here because Contract subclasses are their own type, but we want
-            #  to only match against the Contract parent class for formatting operations)
-            convert = FORMAT_HANDLERS.get(
-                Contract if isinstance(field, Contract) else type(field), str
-            )
-
-            # Convert field to IBKR protocol string part
-            s = convert(field)
-
-            # Append converted IBKR protocol string to message buffer
-            msg.write(s)
-            msg.write("\0")
-
-        generated = msg.getvalue()
-        self.sendMsg(generated)
-
-    def sendMsg(self, msg: str):
+    def sendMsg(self, msg: bytes | None):
         loop = getLoop()
         t = loop.time()
         times = self._timeQ
@@ -333,26 +342,61 @@ class Client:
 
         while msgs and (len(times) < self.MaxRequests or not self.MaxRequests):
             msg = msgs.popleft()
-            self.conn.sendMsg(self._prefix(msg.encode()))
+            framed = self._prefix(msg)
+            self.conn.sendMsg(framed)
+            self._counted(framed)
             times.append(t)
             if self._logger.isEnabledFor(logging.DEBUG):
-                self._logger.debug(">>> %s", msg[:-1].replace("\0", ","))
+                self._logger.debug(">>> %r", msg)
 
         if msgs:
+            self.tally.mostQueued = max(self.tally.mostQueued, len(msgs))
             if not self._isThrottling:
                 self._isThrottling = True
+                self.tally.throttleStarts += 1
                 self.throttleStart.emit()
                 self._logger.debug("Started to throttle requests")
             loop.call_at(times[0] + self.RequestsInterval, self.sendMsg, None)
-        else:
-            if self._isThrottling:
-                self._isThrottling = False
-                self.throttleEnd.emit()
-                self._logger.debug("Stopped to throttle requests")
+        elif self._isThrottling:
+            self._isThrottling = False
+            self.throttleEnd.emit()
+            self._logger.debug("Stopped to throttle requests")
 
     def _prefix(self, msg):
         # prefix a message with its length
         return struct.pack(">I", len(msg)) + msg
+
+    def _counted(self, frame: bytes) -> None:
+        """Count a frame written to the socket."""
+        self.tally.framesSent += 1
+        self.tally.bytesSent += len(frame)
+
+    def connectionState(self) -> ConnectionState:
+        """The connection, as :class:`ib_async.runtime.ConnectionState`."""
+        return ConnectionState(
+            phase=_PHASES[self.connState],
+            apiReady=self._apiReady,
+            host=self.host,
+            port=self.port,
+            clientId=self.clientId,
+            serverVersion=self._serverVersion or None,
+            accounts=tuple(self.wrapper.accounts),
+        )
+
+    def transportState(self) -> TransportState:
+        """The current connection's traffic and pacing, as
+        :class:`ib_async.runtime.TransportState`."""
+        tally = self.tally
+        return TransportState(
+            framesSent=tally.framesSent - self._framesSentBefore,
+            bytesSent=tally.bytesSent - self._bytesSentBefore,
+            framesReceived=tally.framesReceived - self._framesReceivedBefore,
+            bytesReceived=tally.bytesReceived - self._bytesReceivedBefore,
+            throttling=self._isThrottling,
+            queuedFrames=len(self._msgQ),
+            maxRequests=self.MaxRequests,
+            requestsInterval=float(self.RequestsInterval),
+        )
 
     def _onSocketHasData(self, data):
         debug = self._logger.isEnabledFor(logging.DEBUG)
@@ -360,7 +404,8 @@ class Client:
             self._tcpDataArrived()
 
         self._data += data
-        self._numBytesRecv += len(data)
+        tally = self.tally
+        tally.bytesReceived += len(data)
 
         while True:
             if len(self._data) <= 4:
@@ -372,63 +417,123 @@ class Client:
                 # insufficient data for now
                 break
 
-            msg = self._data[4:msgEnd].decode(errors="backslashreplace")
+            body = self._data[4:msgEnd]
             self._data = self._data[msgEnd:]
-            fields = msg.split("\0")
-            fields.pop()  # pop off last empty element
-            self._numMsgRecv += 1
+            tally.framesReceived += 1
 
-            if debug:
-                self._logger.debug("<<< %s", ",".join(fields))
-
-            if not self._serverVersion and len(fields) == 2:
-                # this concludes the handshake
+            if not self._serverVersion:
+                # The handshake's answer, as NUL-separated text: the server
+                # version and the connection time.
+                fields = body.decode(errors="backslashreplace").split("\0")
+                fields.pop()
+                if debug:
+                    self._logger.debug("<<< %s", ",".join(fields))
+                if len(fields) != 2:
+                    self._logger.error("Not a handshake answer: %r", fields)
+                    continue
                 version, _connTime = fields
                 self._serverVersion = int(version)
                 if self._serverVersion < self.MinClientVersion:
-                    self._onSocketDisconnected("TWS/gateway version must be >= 972")
+                    self._onSocketDisconnected(
+                        f"TWS / IB Gateway server version {self._serverVersion} "
+                        f"is older than {self.MinClientVersion} (TWS API 10.51), "
+                        "the oldest ib_async supports"
+                    )
                     return
-                self.decoder.serverVersion = self._serverVersion
                 self.connState = Client.CONNECTED
                 self.startApi()
                 self.wrapper.connectAck()
                 self._logger.info(f"Logged on to server version {self._serverVersion}")
-            else:
-                if not self._apiReady:
-                    # snoop for nextValidId and managedAccounts response,
-                    # when both are in then the client is ready
-                    msgId = int(fields[0])
-                    if msgId == 9:
-                        _, _, validId = fields
-                        self.updateReqId(int(validId))
-                        self._hasReqId = True
-                    elif msgId == 15:
-                        _, _, accts = fields
-                        self._accounts = [a for a in accts.split(",") if a]
-                    if self._hasReqId and self._accounts:
-                        self._apiReady = True
-                        self.apiStart.emit()
+                continue
 
-                # decode and handle the message
-                self.decoder.interpret(fields)
+            # After the handshake each body opens with a 4-byte big-endian
+            # wire msgId. One greater than the sentinel (200) marks a
+            # protobuf payload; anything else is a text frame.
+            wireMsgId = struct.unpack(">I", body[:4])[0]
+            payload = body[4:]
+            if wireMsgId <= PROTOBUF_MSG_ID:
+                fields = [
+                    str(wireMsgId),
+                    *payload.decode(errors="backslashreplace").split("\0"),
+                ]
+                fields.pop()
+                if debug:
+                    self._logger.debug("<<< %s", ",".join(fields))
+                self.decoder.processText(fields)
+                continue
+
+            canonicalMsgId = wireMsgId - PROTOBUF_MSG_ID
+            if debug:
+                self._logger.debug(
+                    "<<< proto %d, %d bytes", canonicalMsgId, len(payload)
+                )
+            self.decoder.processProtoBuf(canonicalMsgId, payload)
+            # The API is ready once nextValidId (9) and managedAccounts (15)
+            # are in. Their handlers run before this point, so
+            # ``wrapper.accounts`` is already set for 15, and
+            # ``wrapper.nextValidId`` has already updated the request ids
+            # for 9.
+            if not self._apiReady:
+                if canonicalMsgId == 9:
+                    self._hasReqId = True
+                elif canonicalMsgId == 15:
+                    self._accounts = list(self.wrapper.accounts)
+                if self._hasReqId and self._accounts:
+                    self._startedApi()
 
         if self._tcpDataProcessed:
             self._tcpDataProcessed()
+
+    def _startedApi(self) -> None:
+        self._apiReady = True
+        self.tally.connects += 1
+        if self._apiStarting is not None and not self._apiStarting.done():
+            self._apiStarting.set_result(None)
+        self.apiStart.emit()
+
+    def _failApiStart(self, reason: str) -> None:
+        if self._apiStarting is not None and not self._apiStarting.done():
+            self._apiStarting.set_exception(ConnectionError(reason))
+
+    def startupError(self, errorCode: int, errorString: str) -> None:
+        """Record a server error that arrived before the API started.
+
+        TWS sends an error such as 326 (client id already in use) and
+        then closes the socket. The close fails ``connectAsync`` with
+        this error as the reason. After the API starts this does nothing.
+        """
+        if not self._apiReady:
+            self._refusal = f"Error {errorCode}: {errorString}"
 
     def _onSocketDisconnected(self, msg):
         wasReady = self.isReady()
         if not self.isConnected():
             self._logger.info("Disconnected.")
         elif not msg:
-            msg = "Peer closed connection."
-            if not wasReady:
-                msg += f" clientId {self.clientId} already in use?"
+            if self._refusal:
+                msg = f"Peer closed connection after {self._refusal}"
+            else:
+                msg = "Peer closed connection."
+                if not wasReady:
+                    msg += f" clientId {self.clientId} already in use?"
+        # The socket is gone: a request from an event handler below raises
+        # ConnectionError instead of being dropped.
+        self.connState = Client.DISCONNECTED
 
         if msg:
             self._logger.error(msg)
             self.apiError.emit(msg)
 
-        self.wrapper.setEventsDone()
+        if not wasReady:
+            self._failApiStart(
+                self._refusal or msg or "Peer closed connection during the handshake"
+            )
+
+        # ``connectionClosed`` is the single teardown path: it fails
+        # every in-flight request, closes every Subscription, sets done
+        # on per-subscriber and per-trade events, and resets wrapper
+        # state. We only call it when the API was actually ready —
+        # before that, no requests, subscriptions, or trades exist.
         if wasReady:
             self.wrapper.connectionClosed()
 
@@ -437,8 +542,7 @@ class Client:
         if wasReady:
             self.apiEnd.emit()
 
-    # client request methods
-    # the message type id is sent first, often followed by a version number
+    # client request methods: each sends its request's protobuf message
 
     def reqMktData(
         self,
@@ -449,361 +553,172 @@ class Client:
         regulatorySnapshot,
         mktDataOptions,
     ):
-        fields = [1, 11, reqId, contract]
-
-        if contract.secType == "BAG":
-            legs = contract.comboLegs or []
-            fields += [len(legs)]
-            for leg in legs:
-                fields += [leg.conId, leg.ratio, leg.action, leg.exchange]
-
-        dnc = contract.deltaNeutralContract
-        if dnc:
-            fields += [True, dnc.conId, dnc.delta, dnc.price]
-        else:
-            fields += [False]
-
-        fields += [genericTickList, snapshot, regulatorySnapshot, mktDataOptions]
-        self.send(*fields)
+        self._request(
+            _M.REQ_MKT_DATA,
+            _converters.market_data.createMarketDataRequestProto(
+                reqId,
+                contract,
+                genericTickList,
+                snapshot,
+                regulatorySnapshot,
+                marketDataOptions=mktDataOptions,
+            ),
+        )
 
     def cancelMktData(self, reqId):
-        self.send(2, 2, reqId)
+        self._request(
+            _M.CANCEL_MKT_DATA,
+            _converters.market_data.createCancelMarketDataProto(reqId),
+        )
 
     def placeOrder(self, orderId, contract, order):
-        version = self.serverVersion()
-
-        # IBKR API BUG FIX:
-        # IBKR sometimes back-populates the 'volatility' field into live orders, but then if we try to
-        # modify an order using cached order objects, IBKR rejects modifications because 'volatility'
-        # is not allowed to be set (even though _they_ added it to our previously submitted order).
-        # Solution: if an order is NOT a VOL order, delete the 'volatility' value to prevent this error.
+        # IBKR sometimes writes ``volatility`` back into a live order that
+        # is not a VOL order, then rejects a modification that sends it.
+        # Only a VOL order may carry it, so it is cleared for any other
+        # order before the request is built; None leaves it out.
         if not order.orderType.startswith("VOL"):
-            # ONLY volatility orders can have 'volatility' set when sending API data.
             order.volatility = None
 
-        # The IBKR API protocol is just a series of in-order arguments denoted by position.
-        # The upstream API parses all fields based on the first value (the message type).
-        fields = [
-            3,  # PLACE_ORDER message type
-            orderId,
-            contract,
-            contract.secIdType,
-            contract.secId,
-            order.action,
-            order.totalQuantity,
-            order.orderType,
-            order.lmtPrice,
-            order.auxPrice,
-            order.tif,
-            order.ocaGroup,
-            order.account,
-            order.openClose,
-            order.origin,
-            order.orderRef,
-            order.transmit,
-            order.parentId,
-            order.blockOrder,
-            order.sweepToFill,
-            order.displaySize,
-            order.triggerMethod,
-            order.outsideRth,
-            order.hidden,
-        ]
-
-        if contract.secType == "BAG":
-            legs = contract.comboLegs or []
-            fields += [len(legs)]
-            for leg in legs:
-                fields += [
-                    leg.conId,
-                    leg.ratio,
-                    leg.action,
-                    leg.exchange,
-                    leg.openClose,
-                    leg.shortSaleSlot,
-                    leg.designatedLocation,
-                    leg.exemptCode,
-                ]
-
-            legs = order.orderComboLegs or []
-            fields += [len(legs)]
-            for leg in legs:
-                fields += [leg.price]
-
-            params = order.smartComboRoutingParams or []
-            fields += [len(params)]
-            for param in params:
-                fields += [param.tag, param.value]
-
-        fields += [
-            "",
-            order.discretionaryAmt,
-            order.goodAfterTime,
-            order.goodTillDate,
-            order.faGroup,
-            order.faMethod,
-            order.faPercentage,
-        ]
-
-        if version < 177:
-            fields += [order.faProfile]
-
-        fields += [
-            order.modelCode,
-            order.shortSaleSlot,
-            order.designatedLocation,
-            order.exemptCode,
-            order.ocaType,
-            order.rule80A,
-            order.settlingFirm,
-            order.allOrNone,
-            order.minQty,
-            order.percentOffset,
-            order.eTradeOnly,  # always False
-            order.firmQuoteOnly,  # always False
-            order.nbboPriceCap,  # always UNSET
-            order.auctionStrategy,
-            order.startingPrice,
-            order.stockRefPrice,
-            order.delta,
-            order.stockRangeLower,
-            order.stockRangeUpper,
-            order.overridePercentageConstraints,
-            order.volatility,
-            order.volatilityType,
-            order.deltaNeutralOrderType,
-            order.deltaNeutralAuxPrice,
-        ]
-
-        if order.deltaNeutralOrderType:
-            fields += [
-                order.deltaNeutralConId,
-                order.deltaNeutralSettlingFirm,
-                order.deltaNeutralClearingAccount,
-                order.deltaNeutralClearingIntent,
-                order.deltaNeutralOpenClose,
-                order.deltaNeutralShortSale,
-                order.deltaNeutralShortSaleSlot,
-                order.deltaNeutralDesignatedLocation,
+        # A server below 228 has no field for these and would drop them.
+        # IBKR's own client refuses the order in the same case.
+        if self._serverVersion < UNIFIED_VERSION_EARLY_SESSION:
+            early = [
+                name
+                for name, value in (
+                    ("includeEarly", order.includeEarly),
+                    ("conditionsIncludeEarly", order.conditionsIncludeEarly),
+                )
+                if value
             ]
+            if early:
+                raise ValueError(
+                    f"server version {self._serverVersion} has no field for "
+                    f"{' and '.join(early)}; TWS / IB Gateway 10.53 (server "
+                    f"version {UNIFIED_VERSION_EARLY_SESSION}) has"
+                )
 
-        fields += [
-            order.continuousUpdate,
-            order.referencePriceType,
-            order.trailStopPrice,
-            order.trailingPercent,
-            order.scaleInitLevelSize,
-            order.scaleSubsLevelSize,
-            order.scalePriceIncrement,
-        ]
+        self._request(
+            _M.PLACE_ORDER,
+            _converters.orders.createPlaceOrderRequestProto(orderId, contract, order),
+        )
 
-        if 0 < order.scalePriceIncrement < UNSET_DOUBLE:
-            fields += [
-                order.scalePriceAdjustValue,
-                order.scalePriceAdjustInterval,
-                order.scaleProfitOffset,
-                order.scaleAutoReset,
-                order.scaleInitPosition,
-                order.scaleInitFillQty,
-                order.scaleRandomPercent,
-            ]
+    def cancelOrder(self, orderId, orderCancel=None):
+        # Accept either a fully-formed ``OrderCancel`` envelope or
+        # ``None`` (= no CME-tagging fields). The legacy positional
+        # ``manualCancelOrderTime: str`` form is supported for backwards
+        # compatibility — a bare string promotes to an OrderCancel
+        # carrying just that field.
 
-        fields += [
-            order.scaleTable,
-            order.activeStartTime,
-            order.activeStopTime,
-            order.hedgeType,
-        ]
+        if orderCancel is None:
+            orderCancel = OrderCancel()
+        elif isinstance(orderCancel, str):
+            orderCancel = OrderCancel(manualOrderCancelTime=orderCancel)
 
-        if order.hedgeType:
-            fields += [order.hedgeParam]
-
-        fields += [
-            order.optOutSmartRouting,
-            order.clearingAccount,
-            order.clearingIntent,
-            order.notHeld,
-        ]
-
-        dnc = contract.deltaNeutralContract
-        if dnc:
-            fields += [True, dnc.conId, dnc.delta, dnc.price]
-        else:
-            fields += [False]
-
-        fields += [order.algoStrategy]
-        if order.algoStrategy:
-            params = order.algoParams or []
-            fields += [len(params)]
-            for param in params:
-                fields += [param.tag, param.value]
-
-        fields += [
-            order.algoId,
-            order.whatIf,
-            order.orderMiscOptions,
-            order.solicited,
-            order.randomizeSize,
-            order.randomizePrice,
-        ]
-
-        if order.orderType in {"PEG BENCH", "PEGBENCH"}:
-            fields += [
-                order.referenceContractId,
-                order.isPeggedChangeAmountDecrease,
-                order.peggedChangeAmount,
-                order.referenceChangeAmount,
-                order.referenceExchangeId,
-            ]
-
-        fields += [len(order.conditions)]
-        if order.conditions:
-            for cond in order.conditions:
-                fields += dataclassAsTuple(cond)
-            fields += [order.conditionsIgnoreRth, order.conditionsCancelOrder]
-
-        fields += [
-            order.adjustedOrderType,
-            order.triggerPrice,
-            order.lmtPriceOffset,
-            order.adjustedStopPrice,
-            order.adjustedStopLimitPrice,
-            order.adjustedTrailingAmount,
-            order.adjustableTrailingUnit,
-            order.extOperator,
-            order.softDollarTier.name,
-            order.softDollarTier.val,
-            order.cashQty,
-            order.mifid2DecisionMaker,
-            order.mifid2DecisionAlgo,
-            order.mifid2ExecutionTrader,
-            order.mifid2ExecutionAlgo,
-            order.dontUseAutoPriceForHedge,
-            order.isOmsContainer,
-            order.discretionaryUpToLimitPrice,
-            order.usePriceMgmtAlgo,
-        ]
-
-        if version >= 158:
-            fields += [order.duration]
-
-        if version >= 160:
-            fields += [order.postToAts]
-
-        if version >= 162:
-            fields += [order.autoCancelParent]
-
-        if version >= 166:
-            fields += [order.advancedErrorOverride]
-
-        if version >= 169:
-            fields += [order.manualOrderTime]
-
-        if version >= 170:
-            if contract.exchange == "IBKRATS":
-                fields += [order.minTradeQty]
-            if order.orderType in {"PEG BEST", "PEGBEST"}:
-                fields += [order.minCompeteSize, order.competeAgainstBestOffset]
-                if order.competeAgainstBestOffset == math.inf:
-                    fields += [order.midOffsetAtWhole, order.midOffsetAtHalf]
-            elif order.orderType in {"PEG MID", "PEGMID"}:
-                fields += [order.midOffsetAtWhole, order.midOffsetAtHalf]
-
-        self.send(*fields)
-
-    def cancelOrder(self, orderId, manualCancelOrderTime=""):
-        fields = [4, 1, orderId]
-        if self.serverVersion() >= 169:
-            fields += [manualCancelOrderTime]
-        self.send(*fields)
+        self._request(
+            _M.CANCEL_ORDER,
+            _converters.orders.createCancelOrderRequestProto(
+                orderId,
+                manualOrderCancelTime=orderCancel.manualOrderCancelTime,
+                extOperator=orderCancel.extOperator,
+                manualOrderIndicator=orderCancel.manualOrderIndicator,
+            ),
+        )
 
     def reqOpenOrders(self):
-        self.send(5, 1)
+        self._request(
+            _M.REQ_OPEN_ORDERS, _converters.orders.createOpenOrdersRequestProto()
+        )
 
     def reqAccountUpdates(self, subscribe, acctCode):
-        self.send(6, 2, subscribe, acctCode)
+        self._request(
+            _M.REQ_ACCT_DATA,
+            _converters.accounts.createAccountDataRequestProto(subscribe, acctCode),
+        )
 
     def reqExecutions(self, reqId, execFilter):
-        self.send(
-            7,
-            3,
-            reqId,
-            execFilter.clientId,
-            execFilter.acctCode,
-            execFilter.time,
-            execFilter.symbol,
-            execFilter.secType,
-            execFilter.exchange,
-            execFilter.side,
+        self._request(
+            _M.REQ_EXECUTIONS,
+            _converters.orders.createExecutionRequestProto(reqId, execFilter),
         )
 
     def reqIds(self, numIds):
-        self.send(8, 1, numIds)
+        self._request(_M.REQ_IDS, _converters.rest.createIdsRequestProto(numIds))
 
     def reqContractDetails(self, reqId, contract):
-        fields = [
-            9,
-            8,
-            reqId,
-            contract,
-            contract.includeExpired,
-            contract.secIdType,
-            contract.secId,
-        ]
-
-        if self.serverVersion() >= 176:
-            fields += [contract.issuerId]
-
-        self.send(*fields)
+        self._request(
+            _M.REQ_CONTRACT_DATA,
+            _converters.contracts.createContractDataRequestProto(reqId, contract),
+        )
 
     def reqMktDepth(self, reqId, contract, numRows, isSmartDepth, mktDepthOptions):
-        self.send(
-            10,
-            5,
-            reqId,
-            contract.conId,
-            contract.symbol,
-            contract.secType,
-            contract.lastTradeDateOrContractMonth,
-            contract.strike,
-            contract.right,
-            contract.multiplier,
-            contract.exchange,
-            contract.primaryExchange,
-            contract.currency,
-            contract.localSymbol,
-            contract.tradingClass,
-            numRows,
-            isSmartDepth,
-            mktDepthOptions,
+        self._request(
+            _M.REQ_MKT_DEPTH,
+            _converters.market_data.createMarketDepthRequestProto(
+                reqId,
+                contract,
+                numRows,
+                isSmartDepth,
+                marketDepthOptions=mktDepthOptions,
+            ),
         )
 
     def cancelMktDepth(self, reqId, isSmartDepth):
-        self.send(11, 1, reqId, isSmartDepth)
+        self._request(
+            _M.CANCEL_MKT_DEPTH,
+            _converters.market_data.createCancelMarketDepthProto(reqId, isSmartDepth),
+        )
 
     def reqNewsBulletins(self, allMsgs):
-        self.send(12, 1, allMsgs)
+        self._request(
+            _M.REQ_NEWS_BULLETINS,
+            _converters.news.createNewsBulletinsRequestProto(allMsgs),
+        )
 
     def cancelNewsBulletins(self):
-        self.send(13, 1)
+        self._request(
+            _M.CANCEL_NEWS_BULLETINS, _converters.news.createCancelNewsBulletinsProto()
+        )
 
     def setServerLogLevel(self, logLevel):
-        self.send(14, 1, logLevel)
+        self._request(
+            _M.SET_SERVER_LOGLEVEL,
+            _converters.rest.createSetServerLogLevelRequestProto(logLevel),
+        )
 
     def reqAutoOpenOrders(self, bAutoBind):
-        self.send(15, 1, bAutoBind)
+        self._request(
+            _M.REQ_AUTO_OPEN_ORDERS,
+            _converters.orders.createAutoOpenOrdersRequestProto(bAutoBind),
+        )
 
     def reqAllOpenOrders(self):
-        self.send(16, 1)
+        self._request(
+            _M.REQ_ALL_OPEN_ORDERS, _converters.orders.createAllOpenOrdersRequestProto()
+        )
 
     def reqManagedAccts(self):
-        self.send(17, 1)
+        self._request(
+            _M.REQ_MANAGED_ACCTS,
+            _converters.accounts.createManagedAccountsRequestProto(),
+        )
 
     def requestFA(self, faData):
-        self.send(18, 1, faData)
+        # IBKR no longer supports FA profiles (faData 2): refuse the
+        # request here rather than send one no server answers.
+        if int(faData) == 2:
+            raise ValueError(
+                "FA profiles (faDataType 2) are not supported by TWS / IB Gateway 10.51"
+            )
+        self._request(_M.REQ_FA, _converters.accounts.createFARequestProto(faData))
 
     def replaceFA(self, reqId, faData, cxml):
-        self.send(19, 1, faData, cxml, reqId)
+        # IBKR no longer supports FA profiles (faData 2): nothing is sent.
+        if int(faData) == 2:
+            return
+        self._request(
+            _M.REPLACE_FA,
+            _converters.accounts.createFAReplaceProto(reqId, faData, cxml),
+        )
 
     def reqHistoricalData(
         self,
@@ -818,50 +733,47 @@ class Client:
         keepUpToDate,
         chartOptions,
     ):
-        fields = [
-            20,
-            reqId,
-            contract,
-            contract.includeExpired,
-            endDateTime,
-            barSizeSetting,
-            durationStr,
-            useRTH,
-            whatToShow,
-            formatDate,
-        ]
-
-        if contract.secType == "BAG":
-            legs = contract.comboLegs or []
-            fields += [len(legs)]
-            for leg in legs:
-                fields += [leg.conId, leg.ratio, leg.action, leg.exchange]
-
-        fields += [keepUpToDate, chartOptions]
-        self.send(*fields)
+        self._request(
+            _M.REQ_HISTORICAL_DATA,
+            _converters.historical.createHistoricalDataRequestProto(
+                reqId,
+                contract,
+                endDateTime,
+                durationStr,
+                barSizeSetting,
+                whatToShow,
+                useRTH,
+                formatDate,
+                keepUpToDate,
+                chartOptions=chartOptions,
+            ),
+        )
 
     def exerciseOptions(
-        self, reqId, contract, exerciseAction, exerciseQuantity, account, override
+        self,
+        reqId,
+        contract,
+        exerciseAction,
+        exerciseQuantity,
+        account,
+        override,
+        manualOrderTime: str = "",
+        customerAccount: str = "",
+        professionalCustomer: bool = False,
     ):
-        self.send(
-            21,
-            2,
-            reqId,
-            contract.conId,
-            contract.symbol,
-            contract.secType,
-            contract.lastTradeDateOrContractMonth,
-            contract.strike,
-            contract.right,
-            contract.multiplier,
-            contract.exchange,
-            contract.currency,
-            contract.localSymbol,
-            contract.tradingClass,
-            exerciseAction,
-            exerciseQuantity,
-            account,
-            override,
+        self._request(
+            _M.EXERCISE_OPTIONS,
+            _converters.rest.createExerciseOptionsRequestProto(
+                reqId,
+                contract,
+                exerciseAction,
+                exerciseQuantity,
+                account,
+                override,
+                manualOrderTime=manualOrderTime,
+                customerAccount=customerAccount,
+                professionalCustomer=professionalCustomer,
+            ),
         )
 
     def reqScannerSubscription(
@@ -871,168 +783,216 @@ class Client:
         scannerSubscriptionOptions,
         scannerSubscriptionFilterOptions,
     ):
-        sub = subscription
-        self.send(
-            22,
-            reqId,
-            sub.numberOfRows,
-            sub.instrument,
-            sub.locationCode,
-            sub.scanCode,
-            sub.abovePrice,
-            sub.belowPrice,
-            sub.aboveVolume,
-            sub.marketCapAbove,
-            sub.marketCapBelow,
-            sub.moodyRatingAbove,
-            sub.moodyRatingBelow,
-            sub.spRatingAbove,
-            sub.spRatingBelow,
-            sub.maturityDateAbove,
-            sub.maturityDateBelow,
-            sub.couponRateAbove,
-            sub.couponRateBelow,
-            sub.excludeConvertible,
-            sub.averageOptionVolumeAbove,
-            sub.scannerSettingPairs,
-            sub.stockTypeFilter,
-            scannerSubscriptionFilterOptions,
-            scannerSubscriptionOptions,
+        self._request(
+            _M.REQ_SCANNER_SUBSCRIPTION,
+            _converters.scanner.createScannerSubscriptionRequestProto(
+                reqId,
+                subscription,
+                scannerSubscriptionOptions=scannerSubscriptionOptions,
+                scannerSubscriptionFilterOptions=scannerSubscriptionFilterOptions,
+            ),
         )
 
     def cancelScannerSubscription(self, reqId):
-        self.send(23, 1, reqId)
+        self._request(
+            _M.CANCEL_SCANNER_SUBSCRIPTION,
+            _converters.scanner.createCancelScannerSubscriptionProto(reqId),
+        )
 
     def reqScannerParameters(self):
-        self.send(24, 1)
+        self._request(
+            _M.REQ_SCANNER_PARAMETERS,
+            _converters.scanner.createScannerParametersRequestProto(),
+        )
 
     def cancelHistoricalData(self, reqId):
-        self.send(25, 1, reqId)
+        self._request(
+            _M.CANCEL_HISTORICAL_DATA,
+            _converters.historical.createCancelHistoricalDataProto(reqId),
+        )
 
     def reqCurrentTime(self):
-        self.send(49, 1)
+        self._request(
+            _M.REQ_CURRENT_TIME, _converters.rest.createCurrentTimeRequestProto()
+        )
+
+    def reqCurrentTimeInMillis(self):
+        """Request the IBKR server clock in milliseconds."""
+        self._request(
+            _M.REQ_CURRENT_TIME_IN_MILLIS,
+            _converters.rest.createCurrentTimeInMillisRequestProto(),
+        )
 
     def reqRealTimeBars(
         self, reqId, contract, barSize, whatToShow, useRTH, realTimeBarsOptions
     ):
-        self.send(
-            50, 3, reqId, contract, barSize, whatToShow, useRTH, realTimeBarsOptions
+        self._request(
+            _M.REQ_REAL_TIME_BARS,
+            _converters.historical.createRealTimeBarsRequestProto(
+                reqId,
+                contract,
+                barSize,
+                whatToShow,
+                useRTH,
+                realTimeBarsOptions=realTimeBarsOptions,
+            ),
         )
 
     def cancelRealTimeBars(self, reqId):
-        self.send(51, 1, reqId)
-
-    def reqFundamentalData(self, reqId, contract, reportType, fundamentalDataOptions):
-        options = fundamentalDataOptions or []
-        self.send(
-            52,
-            2,
-            reqId,
-            contract.conId,
-            contract.symbol,
-            contract.secType,
-            contract.exchange,
-            contract.primaryExchange,
-            contract.currency,
-            contract.localSymbol,
-            reportType,
-            len(options),
-            options,
+        self._request(
+            _M.CANCEL_REAL_TIME_BARS,
+            _converters.historical.createCancelRealTimeBarsProto(reqId),
         )
-
-    def cancelFundamentalData(self, reqId):
-        self.send(53, 1, reqId)
 
     def calculateImpliedVolatility(
         self, reqId, contract, optionPrice, underPrice, implVolOptions
     ):
-        self.send(
-            54,
-            3,
-            reqId,
-            contract,
-            optionPrice,
-            underPrice,
-            len(implVolOptions),
-            implVolOptions,
+        self._request(
+            _M.REQ_CALC_IMPLIED_VOLAT,
+            _converters.rest.createCalculateImpliedVolatilityRequestProto(
+                reqId,
+                contract,
+                optionPrice,
+                underPrice,
+                impliedVolatilityOptions=implVolOptions,
+            ),
         )
 
     def calculateOptionPrice(
         self, reqId, contract, volatility, underPrice, optPrcOptions
     ):
-        self.send(
-            55,
-            3,
-            reqId,
-            contract,
-            volatility,
-            underPrice,
-            len(optPrcOptions),
-            optPrcOptions,
+        self._request(
+            _M.REQ_CALC_OPTION_PRICE,
+            _converters.rest.createCalculateOptionPriceRequestProto(
+                reqId,
+                contract,
+                volatility,
+                underPrice,
+                optionPriceOptions=optPrcOptions,
+            ),
         )
 
     def cancelCalculateImpliedVolatility(self, reqId):
-        self.send(56, 1, reqId)
+        self._request(
+            _M.CANCEL_CALC_IMPLIED_VOLAT,
+            _converters.rest.createCancelCalculateImpliedVolatilityProto(reqId),
+        )
 
     def cancelCalculateOptionPrice(self, reqId):
-        self.send(57, 1, reqId)
+        self._request(
+            _M.CANCEL_CALC_OPTION_PRICE,
+            _converters.rest.createCancelCalculateOptionPriceProto(reqId),
+        )
 
-    def reqGlobalCancel(self):
-        self.send(58, 1)
+    def reqGlobalCancel(self, orderCancel=None):
+        if orderCancel is None:
+            orderCancel = OrderCancel()
+        self._request(
+            _M.REQ_GLOBAL_CANCEL,
+            _converters.orders.createGlobalCancelRequestProto(
+                extOperator=orderCancel.extOperator,
+                manualOrderIndicator=orderCancel.manualOrderIndicator,
+            ),
+        )
 
     def reqMarketDataType(self, marketDataType):
-        self.send(59, 1, marketDataType)
+        self._request(
+            _M.REQ_MARKET_DATA_TYPE,
+            _converters.market_data.createMarketDataTypeRequestProto(marketDataType),
+        )
 
     def reqPositions(self):
-        self.send(61, 1)
+        self._request(
+            _M.REQ_POSITIONS, _converters.accounts.createPositionsRequestProto()
+        )
 
     def reqAccountSummary(self, reqId, groupName, tags):
-        self.send(62, 1, reqId, groupName, tags)
+        self._request(
+            _M.REQ_ACCOUNT_SUMMARY,
+            _converters.accounts.createAccountSummaryRequestProto(
+                reqId, groupName, tags
+            ),
+        )
 
     def cancelAccountSummary(self, reqId):
-        self.send(63, 1, reqId)
+        self._request(
+            _M.CANCEL_ACCOUNT_SUMMARY,
+            _converters.accounts.createCancelAccountSummaryProto(reqId),
+        )
 
     def cancelPositions(self):
-        self.send(64, 1)
+        self._request(
+            _M.CANCEL_POSITIONS, _converters.accounts.createCancelPositionsProto()
+        )
 
     def verifyRequest(self, apiName, apiVersion):
-        self.send(65, 1, apiName, apiVersion)
+        self._request(
+            _M.VERIFY_REQUEST,
+            _converters.rest.createVerifyRequestProto(apiName, apiVersion),
+        )
 
     def verifyMessage(self, apiData):
-        self.send(66, 1, apiData)
+        self._request(
+            _M.VERIFY_MESSAGE, _converters.rest.createVerifyMessageRequestProto(apiData)
+        )
 
     def queryDisplayGroups(self, reqId):
-        self.send(67, 1, reqId)
+        self._request(
+            _M.QUERY_DISPLAY_GROUPS,
+            _converters.rest.createQueryDisplayGroupsRequestProto(reqId),
+        )
 
     def subscribeToGroupEvents(self, reqId, groupId):
-        self.send(68, 1, reqId, groupId)
+        self._request(
+            _M.SUBSCRIBE_TO_GROUP_EVENTS,
+            _converters.rest.createSubscribeToGroupEventsRequestProto(reqId, groupId),
+        )
 
     def updateDisplayGroup(self, reqId, contractInfo):
-        self.send(69, 1, reqId, contractInfo)
+        self._request(
+            _M.UPDATE_DISPLAY_GROUP,
+            _converters.rest.createUpdateDisplayGroupRequestProto(reqId, contractInfo),
+        )
 
     def unsubscribeFromGroupEvents(self, reqId):
-        self.send(70, 1, reqId)
+        self._request(
+            _M.UNSUBSCRIBE_FROM_GROUP_EVENTS,
+            _converters.rest.createUnsubscribeFromGroupEventsRequestProto(reqId),
+        )
 
     def startApi(self):
-        self.send(71, 2, self.clientId, self.optCapab)
-
-    def verifyAndAuthRequest(self, apiName, apiVersion, opaqueIsvKey):
-        self.send(72, 1, apiName, apiVersion, opaqueIsvKey)
-
-    def verifyAndAuthMessage(self, apiData, xyzResponse):
-        self.send(73, 1, apiData, xyzResponse)
+        self._request(
+            _M.START_API,
+            _converters.rest.createStartApiRequestProto(self.clientId, self.optCapab),
+        )
 
     def reqPositionsMulti(self, reqId, account, modelCode):
-        self.send(74, 1, reqId, account, modelCode)
+        self._request(
+            _M.REQ_POSITIONS_MULTI,
+            _converters.accounts.createPositionsMultiRequestProto(
+                reqId, account, modelCode
+            ),
+        )
 
     def cancelPositionsMulti(self, reqId):
-        self.send(75, 1, reqId)
+        self._request(
+            _M.CANCEL_POSITIONS_MULTI,
+            _converters.accounts.createCancelPositionsMultiProto(reqId),
+        )
 
     def reqAccountUpdatesMulti(self, reqId, account, modelCode, ledgerAndNLV):
-        self.send(76, 1, reqId, account, modelCode, ledgerAndNLV)
+        self._request(
+            _M.REQ_ACCOUNT_UPDATES_MULTI,
+            _converters.accounts.createAccountUpdatesMultiRequestProto(
+                reqId, account, modelCode, ledgerAndNLV
+            ),
+        )
 
     def cancelAccountUpdatesMulti(self, reqId):
-        self.send(77, 1, reqId)
+        self._request(
+            _M.CANCEL_ACCOUNT_UPDATES_MULTI,
+            _converters.accounts.createCancelAccountUpdatesMultiProto(reqId),
+        )
 
     def reqSecDefOptParams(
         self,
@@ -1042,35 +1002,61 @@ class Client:
         underlyingSecType,
         underlyingConId,
     ):
-        self.send(
-            78,
-            reqId,
-            underlyingSymbol,
-            futFopExchange,
-            underlyingSecType,
-            underlyingConId,
+        self._request(
+            _M.REQ_SEC_DEF_OPT_PARAMS,
+            _converters.rest.createSecDefOptParamsRequestProto(
+                reqId,
+                underlyingSymbol,
+                futFopExchange,
+                underlyingSecType,
+                underlyingConId,
+            ),
         )
 
     def reqSoftDollarTiers(self, reqId):
-        self.send(79, reqId)
+        self._request(
+            _M.REQ_SOFT_DOLLAR_TIERS,
+            _converters.rest.createSoftDollarTiersRequestProto(reqId),
+        )
 
     def reqFamilyCodes(self):
-        self.send(80)
+        self._request(
+            _M.REQ_FAMILY_CODES, _converters.accounts.createFamilyCodesRequestProto()
+        )
 
     def reqMatchingSymbols(self, reqId, pattern):
-        self.send(81, reqId, pattern)
+        self._request(
+            _M.REQ_MATCHING_SYMBOLS,
+            _converters.rest.createMatchingSymbolsRequestProto(reqId, pattern),
+        )
 
     def reqMktDepthExchanges(self):
-        self.send(82)
+        self._request(
+            _M.REQ_MKT_DEPTH_EXCHANGES,
+            _converters.market_data.createMarketDepthExchangesRequestProto(),
+        )
 
     def reqSmartComponents(self, reqId, bboExchange):
-        self.send(83, reqId, bboExchange)
+        self._request(
+            _M.REQ_SMART_COMPONENTS,
+            _converters.rest.createSmartComponentsRequestProto(reqId, bboExchange),
+        )
 
     def reqNewsArticle(self, reqId, providerCode, articleId, newsArticleOptions):
-        self.send(84, reqId, providerCode, articleId, newsArticleOptions)
+        self._request(
+            _M.REQ_NEWS_ARTICLE,
+            _converters.news.createNewsArticleRequestProto(
+                reqId,
+                providerCode,
+                articleId,
+                newsArticleOptions=newsArticleOptions,
+            ),
+        )
 
     def reqNewsProviders(self):
-        self.send(85)
+        self._request(
+            _M.REQ_NEWS_PROVIDERS, _converters.news.createNewsProvidersRequestProto()
+        )
 
     def reqHistoricalNews(
         self,
@@ -1082,45 +1068,121 @@ class Client:
         totalResults,
         historicalNewsOptions,
     ):
-        self.send(
-            86,
-            reqId,
-            conId,
-            providerCodes,
-            startDateTime,
-            endDateTime,
-            totalResults,
-            historicalNewsOptions,
+        self._request(
+            _M.REQ_HISTORICAL_NEWS,
+            _converters.news.createHistoricalNewsRequestProto(
+                reqId,
+                conId,
+                providerCodes,
+                startDateTime,
+                endDateTime,
+                totalResults,
+                historicalNewsOptions=historicalNewsOptions,
+            ),
         )
 
     def reqHeadTimeStamp(self, reqId, contract, whatToShow, useRTH, formatDate):
-        self.send(
-            87, reqId, contract, contract.includeExpired, useRTH, whatToShow, formatDate
+        self._request(
+            _M.REQ_HEAD_TIMESTAMP,
+            _converters.historical.createHeadTimestampRequestProto(
+                reqId, contract, useRTH, whatToShow, formatDate
+            ),
         )
 
     def reqHistogramData(self, tickerId, contract, useRTH, timePeriod):
-        self.send(88, tickerId, contract, contract.includeExpired, useRTH, timePeriod)
+        self._request(
+            _M.REQ_HISTOGRAM_DATA,
+            _converters.historical.createHistogramDataRequestProto(
+                tickerId, contract, bool(useRTH), timePeriod
+            ),
+        )
 
     def cancelHistogramData(self, tickerId):
-        self.send(89, tickerId)
+        self._request(
+            _M.CANCEL_HISTOGRAM_DATA,
+            _converters.historical.createCancelHistogramDataProto(tickerId),
+        )
 
     def cancelHeadTimeStamp(self, reqId):
-        self.send(90, reqId)
+        self._request(
+            _M.CANCEL_HEAD_TIMESTAMP,
+            _converters.historical.createCancelHeadTimestampProto(reqId),
+        )
+
+    def cancelContractData(self, reqId):
+        """Cancel an in-flight reqContractDetails."""
+        self._request(
+            _M.CANCEL_CONTRACT_DATA,
+            _converters.historical.createCancelContractDataProto(reqId),
+        )
+
+    def cancelHistoricalTicks(self, reqId):
+        """Cancel an in-flight reqHistoricalTicks."""
+        self._request(
+            _M.CANCEL_HISTORICAL_TICKS,
+            _converters.historical.createCancelHistoricalTicksProto(reqId),
+        )
+
+    def reqConfig(self, reqId):
+        """Fetch the TWS / IB Gateway runtime config. The server replies
+        with ``ConfigResponse`` carrying nested LockAndExitConfig /
+        ApiConfig / MessageConfig / OrdersConfig sub-messages.
+        """
+        self._request(_M.REQ_CONFIG, _converters.rest.createConfigRequestProto(reqId))
+
+    def updateConfig(
+        self,
+        reqId,
+        lockAndExit=None,
+        messages=None,
+        api=None,
+        orders=None,
+        acceptedWarnings=None,
+        resetAPIOrderSequence=False,
+    ):
+        """Push a TWS / IB Gateway config update. The server replies
+        with ``UpdateConfigResponse`` carrying status + changed-fields list.
+        """
+        self._request(
+            _M.UPDATE_CONFIG,
+            _converters.rest.createUpdateConfigRequestProto(
+                reqId,
+                lockAndExit=lockAndExit,
+                messages=messages,
+                api=api,
+                orders=orders,
+                acceptedWarnings=acceptedWarnings,
+                resetAPIOrderSequence=resetAPIOrderSequence,
+            ),
+        )
 
     def reqMarketRule(self, marketRuleId):
-        self.send(91, marketRuleId)
+        self._request(
+            _M.REQ_MARKET_RULE,
+            _converters.rest.createMarketRuleRequestProto(marketRuleId),
+        )
 
     def reqPnL(self, reqId, account, modelCode):
-        self.send(92, reqId, account, modelCode)
+        self._request(
+            _M.REQ_PNL,
+            _converters.scanner.createPnLRequestProto(reqId, account, modelCode),
+        )
 
     def cancelPnL(self, reqId):
-        self.send(93, reqId)
+        self._request(_M.CANCEL_PNL, _converters.scanner.createCancelPnLProto(reqId))
 
     def reqPnLSingle(self, reqId, account, modelCode, conid):
-        self.send(94, reqId, account, modelCode, conid)
+        self._request(
+            _M.REQ_PNL_SINGLE,
+            _converters.scanner.createPnLSingleRequestProto(
+                reqId, account, modelCode, conid
+            ),
+        )
 
     def cancelPnLSingle(self, reqId):
-        self.send(95, reqId)
+        self._request(
+            _M.CANCEL_PNL_SINGLE, _converters.scanner.createCancelPnLSingleProto(reqId)
+        )
 
     def reqHistoricalTicks(
         self,
@@ -1134,50 +1196,65 @@ class Client:
         ignoreSize,
         miscOptions,
     ):
-        self.send(
-            96,
-            reqId,
-            contract,
-            contract.includeExpired,
-            startDateTime,
-            endDateTime,
-            numberOfTicks,
-            whatToShow,
-            useRth,
-            ignoreSize,
-            miscOptions,
+        self._request(
+            _M.REQ_HISTORICAL_TICKS,
+            _converters.historical.createHistoricalTicksRequestProto(
+                reqId,
+                contract,
+                startDateTime,
+                endDateTime,
+                numberOfTicks,
+                whatToShow,
+                useRth,
+                ignoreSize,
+                miscOptions=miscOptions,
+            ),
         )
 
     def reqTickByTickData(self, reqId, contract, tickType, numberOfTicks, ignoreSize):
-        self.send(97, reqId, contract, tickType, numberOfTicks, ignoreSize)
+        self._request(
+            _M.REQ_TICK_BY_TICK_DATA,
+            _converters.market_data.createTickByTickRequestProto(
+                reqId, contract, tickType, numberOfTicks, ignoreSize
+            ),
+        )
 
     def cancelTickByTickData(self, reqId):
-        self.send(98, reqId)
+        self._request(
+            _M.CANCEL_TICK_BY_TICK_DATA,
+            _converters.market_data.createCancelTickByTickProto(reqId),
+        )
 
     def reqCompletedOrders(self, apiOnly):
-        self.send(99, apiOnly)
+        self._request(
+            _M.REQ_COMPLETED_ORDERS,
+            _converters.orders.createCompletedOrdersRequestProto(apiOnly),
+        )
 
     def reqWshMetaData(self, reqId):
-        self.send(100, reqId)
+        self._request(
+            _M.REQ_WSH_META_DATA, _converters.news.createWshMetaDataRequestProto(reqId)
+        )
 
     def cancelWshMetaData(self, reqId):
-        self.send(101, reqId)
+        self._request(
+            _M.CANCEL_WSH_META_DATA,
+            _converters.news.createCancelWshMetaDataProto(reqId),
+        )
 
     def reqWshEventData(self, reqId, data: WshEventData):
-        fields = [102, reqId, data.conId]
-        if self.serverVersion() >= 171:
-            fields += [
-                data.filter,
-                data.fillWatchlist,
-                data.fillPortfolio,
-                data.fillCompetitors,
-            ]
-        if self.serverVersion() >= 173:
-            fields += [data.startDate, data.endDate, data.totalLimit]
-        self.send(*fields, makeEmpty=False)
+        self._request(
+            _M.REQ_WSH_EVENT_DATA,
+            _converters.news.createWshEventDataRequestProto(reqId, data),
+        )
 
     def cancelWshEventData(self, reqId):
-        self.send(103, reqId)
+        self._request(
+            _M.CANCEL_WSH_EVENT_DATA,
+            _converters.news.createCancelWshEventDataProto(reqId),
+        )
 
     def reqUserInfo(self, reqId):
-        self.send(104, reqId)
+        self._request(
+            _M.REQ_USER_INFO, _converters.rest.createUserInfoRequestProto(reqId)
+        )

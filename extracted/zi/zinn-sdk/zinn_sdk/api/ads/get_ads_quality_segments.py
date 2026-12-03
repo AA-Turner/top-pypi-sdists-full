@@ -78,16 +78,15 @@ def sync_detailed(
 ) -> Response[Error | GetAdsQualitySegmentsResponse200]:
     """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §91) — never
-    a network call in the request. Each segment's funnel comes from the account's conversion actions put
-    on the signal ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3).
-    `verdict`: `learning` (under the minimum sign-ups, or the account is blind — `state`
-    `noActivationSignal` while it has fewer than `min_account_activations` activations), `ok`, `low`
-    (activation rate under `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and
-    no activation). What was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` /
-    `applied` / `held` with the collision guard's reasons) waits in the change queue. Every threshold is
-    the customer's own (`value`, `null` = following `recommended`). `reading` is `null` before the first
-    audit.
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Each segment's funnel comes from the account's conversion actions put on the signal
+    ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3). `verdict`:
+    `learning` (under the minimum sign-ups, or the account is blind — `state` `noActivationSignal` while
+    it has fewer than `min_account_activations` activations), `ok`, `low` (activation rate under
+    `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and no activation). What
+    was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` / `applied` / `held`
+    with the collision guard's reasons) waits in the change queue. Every threshold is the customer's own
+    (`value`, `null` = following `recommended`). `reading` is `null` before the first audit.
 
     Args:
         connection_id (UUID):
@@ -118,16 +117,15 @@ def sync(
 ) -> Error | GetAdsQualitySegmentsResponse200 | None:
     """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §91) — never
-    a network call in the request. Each segment's funnel comes from the account's conversion actions put
-    on the signal ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3).
-    `verdict`: `learning` (under the minimum sign-ups, or the account is blind — `state`
-    `noActivationSignal` while it has fewer than `min_account_activations` activations), `ok`, `low`
-    (activation rate under `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and
-    no activation). What was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` /
-    `applied` / `held` with the collision guard's reasons) waits in the change queue. Every threshold is
-    the customer's own (`value`, `null` = following `recommended`). `reading` is `null` before the first
-    audit.
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Each segment's funnel comes from the account's conversion actions put on the signal
+    ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3). `verdict`:
+    `learning` (under the minimum sign-ups, or the account is blind — `state` `noActivationSignal` while
+    it has fewer than `min_account_activations` activations), `ok`, `low` (activation rate under
+    `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and no activation). What
+    was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` / `applied` / `held`
+    with the collision guard's reasons) waits in the change queue. Every threshold is the customer's own
+    (`value`, `null` = following `recommended`). `reading` is `null` before the first audit.
 
     Args:
         connection_id (UUID):
@@ -153,16 +151,15 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsQualitySegmentsResponse200]:
     """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §91) — never
-    a network call in the request. Each segment's funnel comes from the account's conversion actions put
-    on the signal ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3).
-    `verdict`: `learning` (under the minimum sign-ups, or the account is blind — `state`
-    `noActivationSignal` while it has fewer than `min_account_activations` activations), `ok`, `low`
-    (activation rate under `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and
-    no activation). What was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` /
-    `applied` / `held` with the collision guard's reasons) waits in the change queue. Every threshold is
-    the customer's own (`value`, `null` = following `recommended`). `reading` is `null` before the first
-    audit.
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Each segment's funnel comes from the account's conversion actions put on the signal
+    ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3). `verdict`:
+    `learning` (under the minimum sign-ups, or the account is blind — `state` `noActivationSignal` while
+    it has fewer than `min_account_activations` activations), `ok`, `low` (activation rate under
+    `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and no activation). What
+    was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` / `applied` / `held`
+    with the collision guard's reasons) waits in the change queue. Every threshold is the customer's own
+    (`value`, `null` = following `recommended`). `reading` is `null` before the first audit.
 
     Args:
         connection_id (UUID):
@@ -191,16 +188,15 @@ async def asyncio(
 ) -> Error | GetAdsQualitySegmentsResponse200 | None:
     """Sign-ups, activations and sales per keyword, search term, country and device (za-156).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §91) — never
-    a network call in the request. Each segment's funnel comes from the account's conversion actions put
-    on the signal ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3).
-    `verdict`: `learning` (under the minimum sign-ups, or the account is blind — `state`
-    `noActivationSignal` while it has fewer than `min_account_activations` activations), `ok`, `low`
-    (activation rate under `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and
-    no activation). What was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` /
-    `applied` / `held` with the collision guard's reasons) waits in the change queue. Every threshold is
-    the customer's own (`value`, `null` = following `recommended`). `reading` is `null` before the first
-    audit.
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Each segment's funnel comes from the account's conversion actions put on the signal
+    ladder (stage 1 sign-up, 2 activation, 3 sale; `activated` is the larger of 2 and 3). `verdict`:
+    `learning` (under the minimum sign-ups, or the account is blind — `state` `noActivationSignal` while
+    it has fewer than `min_account_activations` activations), `ok`, `low` (activation rate under
+    `cut_ratio_pct` percent of the account's), `never` (the minimum sign-ups and no activation). What
+    was proposed (`action` `pause` / `bidDown` / `negative`, `outcome` `queued` / `applied` / `held`
+    with the collision guard's reasons) waits in the change queue. Every threshold is the customer's own
+    (`value`, `null` = following `recommended`). `reading` is `null` before the first audit.
 
     Args:
         connection_id (UUID):

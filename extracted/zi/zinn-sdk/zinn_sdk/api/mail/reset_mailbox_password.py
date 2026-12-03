@@ -106,7 +106,7 @@ def sync_detailed(
     per mailbox per hour (`429`). Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxPasswordSet | Unset): Body for `resetMailboxPassword`. Empty → a strong
             password is generated and returned once. `password` given → that password is set after the
@@ -149,7 +149,7 @@ def sync(
     per mailbox per hour (`429`). Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxPasswordSet | Unset): Body for `resetMailboxPassword`. Empty → a strong
             password is generated and returned once. `password` given → that password is set after the
@@ -187,7 +187,7 @@ async def asyncio_detailed(
     per mailbox per hour (`429`). Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxPasswordSet | Unset): Body for `resetMailboxPassword`. Empty → a strong
             password is generated and returned once. `password` given → that password is set after the
@@ -228,7 +228,7 @@ async def asyncio(
     per mailbox per hour (`429`). Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxPasswordSet | Unset): Body for `resetMailboxPassword`. Empty → a strong
             password is generated and returned once. `password` given → that password is set after the

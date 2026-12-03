@@ -508,6 +508,12 @@ class ViewComponentVariant21(TypedDict):
     level: int
 
 
+ViewCodeStartLine: TypeAlias = int
+
+
+ViewCodeMarks: TypeAlias = list[int]
+
+
 class ViewComponentVariant22(TypedDict):
     id: CommonNonBlankString
     type: Literal["code"]
@@ -515,12 +521,69 @@ class ViewComponentVariant22(TypedDict):
     label: NotRequired[CommonNonBlankString]
     text: str
     language: NotRequired[CommonNonBlankString]
+    start_line: NotRequired[ViewCodeStartLine]
+    marks: NotRequired[ViewCodeMarks]
+
+
+class ViewTallySegment(TypedDict):
+    """One count of a tally, such as the passed tests, with the tone that colours its
+    share.
+    """
+
+    label: CommonNonBlankString
+    count: int
+    tone: ViewTone
+
+
+ViewTallySegments: TypeAlias = list[ViewTallySegment]
+
+
+ViewTallyTotal: TypeAlias = int
+
+
+class ViewComponentVariant23(TypedDict):
+    """Counts as one bar of coloured shares with a labelled count under it, such as
+    passed, failed and skipped tests.
+    """
+
+    id: CommonNonBlankString
+    type: Literal["tally"]
+    is_growing: NotRequired[ViewIsGrowing]
+    label: NotRequired[CommonNonBlankString]
+    segments: ViewTallySegments
+    total: NotRequired[ViewTallyTotal]
+
+
+class ViewCompareRow(TypedDict):
+    """One labelled value of a comparison, such as the expected or the actual value of
+    a check.
+    """
+
+    label: CommonNonBlankString
+    text: str
+    tone: NotRequired[ViewTone]
+    language: NotRequired[CommonNonBlankString]
+
+
+ViewCompareRows: TypeAlias = list[ViewCompareRow]
+
+
+class ViewComponentVariant24(TypedDict):
+    """Labelled values one under the other, each on its tone, such as the expected and
+    the actual value of a failed check.
+    """
+
+    id: CommonNonBlankString
+    type: Literal["compare"]
+    is_growing: NotRequired[ViewIsGrowing]
+    label: NotRequired[CommonNonBlankString]
+    rows: ViewCompareRows
 
 
 ViewSpinnerVariant: TypeAlias = Literal["braille", "dots", "line", "pulse"]
 
 
-class ViewComponentVariant23(TypedDict):
+class ViewComponentVariant25(TypedDict):
     id: CommonNonBlankString
     type: Literal["spinner"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -530,7 +593,7 @@ class ViewComponentVariant23(TypedDict):
     is_active: bool
 
 
-class ViewComponentVariant24(TypedDict):
+class ViewComponentVariant26(TypedDict):
     id: CommonNonBlankString
     type: Literal["button"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -544,7 +607,7 @@ class ViewComponentVariant24(TypedDict):
     clicks: NotRequired[int]
 
 
-class ViewComponentVariant25(TypedDict):
+class ViewComponentVariant27(TypedDict):
     id: CommonNonBlankString
     type: Literal["divider"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -592,7 +655,7 @@ class ViewDiffPreview(TypedDict):
     node: JSONValue
 
 
-class ViewComponentVariant26(TypedDict):
+class ViewComponentVariant28(TypedDict):
     id: CommonNonBlankString
     type: Literal["diff"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -620,7 +683,7 @@ class ViewPicture(TypedDict):
     height: NotRequired[int]
 
 
-class ViewComponentVariant27(TypedDict):
+class ViewComponentVariant29(TypedDict):
     """A picture. With `before`, the surface compares the old picture with the new one."""
 
     id: CommonNonBlankString
@@ -663,7 +726,7 @@ class ViewMedia(TypedDict):
     url: NotRequired[JSONValue]
 
 
-class ViewComponentVariant28(TypedDict):
+class ViewComponentVariant30(TypedDict):
     """A sound or a video that the person plays: base64 `data` with its `media_type`,
     or a web `url`. With `before`, the surface also plays the old version. A surface
     plays nothing until the person starts it. The media type starts with the kind.
@@ -711,7 +774,7 @@ class ViewSceneObject(TypedDict):
     is_emissive: bool
 
 
-class ViewComponentVariant29(TypedDict):
+class ViewComponentVariant31(TypedDict):
     """A 3D picture that the owner describes and every surface draws. x points right, y
     up and z to the viewer; the camera fits the rectangle from (0, 0) to (width,
     height) at z = 0.
@@ -794,7 +857,7 @@ class ViewBoardIssue(TypedDict):
     updated_at: NotRequired[int]
 
 
-class ViewComponentVariant30(TypedDict):
+class ViewComponentVariant32(TypedDict):
     """A board of issues in columns, as a team plans its work. A person drags an issue
     to another column or place, opens an issue to read and change it, and makes new
     issues. The owner chooses which issues the board shows: an app filters and
@@ -990,7 +1053,7 @@ class ViewCanvasCard(TypedDict):
     edges: NotRequired[list[ViewCanvasEdge]]
 
 
-class ViewComponentVariant31(TypedDict):
+class ViewComponentVariant33(TypedDict):
     """A board of items with arrows between them, which a person can pan and zoom. An
     item is a card, a shape, a sticky note, a comment, a frame or a text. A surface
     puts the items in steps: an item goes one step after the last item that it comes
@@ -1012,7 +1075,7 @@ class ViewComponentVariant31(TypedDict):
     threads: NotRequired[list[JSONValue]]
 
 
-class ViewComponentVariant32(TypedDict):
+class ViewComponentVariant34(TypedDict):
     id: CommonNonBlankString
     type: Literal["thread"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -1023,7 +1086,7 @@ class ViewComponentVariant32(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewComponentVariant33(TypedDict):
+class ViewComponentVariant35(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1044,7 +1107,7 @@ ViewDatetimeText: TypeAlias = str
 ViewDatetimeMode: TypeAlias = Literal["date", "time", "datetime"]
 
 
-class ViewComponentVariant34(TypedDict):
+class ViewComponentVariant36(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1062,7 +1125,7 @@ class ViewComponentVariant34(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant35(TypedDict):
+class ViewComponentVariant37(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1079,7 +1142,7 @@ class ViewComponentVariant35(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant36(TypedDict):
+class ViewComponentVariant38(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1096,7 +1159,7 @@ class ViewComponentVariant36(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant37(TypedDict):
+class ViewComponentVariant39(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1113,7 +1176,7 @@ class ViewComponentVariant37(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant38(TypedDict):
+class ViewComponentVariant40(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1131,7 +1194,7 @@ class ViewComponentVariant38(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant39(TypedDict):
+class ViewComponentVariant41(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1149,12 +1212,12 @@ class ViewComponentVariant39(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant40OptionsItem(TypedDict):
+class ViewComponentVariant42OptionsItem(TypedDict):
     value: CommonNonBlankString
     label: CommonNonBlankString
 
 
-class ViewComponentVariant40(TypedDict):
+class ViewComponentVariant42(TypedDict):
     """With `is_multiple`, a person can choose more than one option, and the answer is
     a list in option order. Without it, the answer is one value or null. For a
     single select, from `x-vis-fold-at` options on, a client shows the field as one
@@ -1170,7 +1233,7 @@ class ViewComponentVariant40(TypedDict):
     is_secret: NotRequired[Literal[False]]
     default: NotRequired[JSONValue]
     validate: NotRequired[list[JSONValue]]
-    options: list[ViewComponentVariant40OptionsItem]
+    options: list[ViewComponentVariant42OptionsItem]
     value: NotRequired[ViewInputValue]
     type: Literal["select"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -1218,6 +1281,8 @@ ViewComponent: TypeAlias = (
     | ViewComponentVariant38
     | ViewComponentVariant39
     | ViewComponentVariant40
+    | ViewComponentVariant41
+    | ViewComponentVariant42
 )
 
 
@@ -1437,7 +1502,7 @@ class SdkViewState(TypedDict):
     result: NotRequired[ViewLiveResult | str]
 
 
-class SdkShell(TypedDict):
+class SdkBash(TypedDict):
     id: str
     name: str
     session_id: str
@@ -1451,11 +1516,11 @@ class SdkShell(TypedDict):
     exit: NotRequired[int | None]
 
 
-class SdkShells(TypedDict):
-    shells: list[SdkShell]
+class SdkBashList(TypedDict):
+    bash: list[SdkBash]
 
 
-class ShellLogPage(TypedDict):
+class BashLogPage(TypedDict):
     id: str
     status: NotRequired[str]
     out: str
@@ -1466,7 +1531,7 @@ class ShellLogPage(TypedDict):
     is_eof: bool
 
 
-class SdkShellIo(TypedDict):
+class SdkBashIo(TypedDict):
     id: str
     status: NotRequired[str]
     out: NotRequired[str]
@@ -1506,12 +1571,16 @@ class SdkFsMetadata(TypedDict):
     value: SdkFsMetadataValue1 | None
 
 
-class SdkValue(TypedDict):
-    value: JSONValue
+class SdkStateEntries(TypedDict):
+    value: dict[str, JSONValue]
 
 
 class SdkStateEntry(TypedDict):
     found: bool
+    value: JSONValue
+
+
+class SdkValue(TypedDict):
     value: JSONValue
 
 
@@ -1528,6 +1597,18 @@ class ClientCallsCallsItem(TypedDict):
 
 class ClientCalls(TypedDict):
     calls: list[ClientCallsCallsItem]
+
+
+class DocsSearchIndexPagesItem(TypedDict):
+    title: str
+    section: str
+    heading: str
+    href: str
+    text: str
+
+
+class DocsSearchIndex(TypedDict):
+    pages: list[DocsSearchIndexPagesItem]
 
 
 class Handshake(TypedDict):
@@ -1553,6 +1634,48 @@ class Health(TypedDict):
     machine_name: NotRequired[ConfigMachineName]
     require_token: NotRequired[bool]
     secret_match: NotRequired[bool]
+
+
+class GatewayMetricsAuthRefresh(TypedDict):
+    window_ms: int
+    max_per_window: int
+    refreshes_in_window: dict[str, JSONValue]
+    breaker_open: list[str]
+
+
+class GatewayMetrics(TypedDict):
+    turns_total: int
+    turns_failed: int
+    tokens_input: int
+    tokens_output: int
+    duration_ms_total: int
+    sessions_tracked: int
+    turns_running: int
+    turns_executing: int
+    turns_waiting: int
+    turns_queued: int
+    turn_concurrency_limit: int
+    replay_events_retained: int
+    env_cache_size: int
+    jvm_heap_used_bytes: int
+    process_rss_bytes: int
+    jvm_heap_committed_bytes: int
+    jvm_heap_max_bytes: int
+    jvm_gc_count_total: int
+    jvm_gc_time_ms_total: int
+    jvm_thread_count: int
+    gateway_client_leases: int
+    gateway_sse_clients: int
+    gateway_client_registrations_total: int
+    gateway_client_releases_total: int
+    gateway_client_replacements_total: int
+    gateway_client_leases_reaped_total: int
+    gateway_client_dead_reaped_total: int
+    gateway_client_duplicates_reaped_total: int
+    cost_total: float
+    env_memory_pressure: bool
+    per_session: dict[str, JSONValue]
+    auth_refresh: GatewayMetricsAuthRefresh
 
 
 class OpenapiDocument(TypedDict):
@@ -1598,6 +1721,13 @@ class GatewayDrain(TypedDict):
 
 class AppList(TypedDict):
     views: list[dict[str, JSONValue]]
+
+
+class SdkViewResult(TypedDict):
+    view_id: str
+    is_open: bool
+    events_cursor: int
+    view: ViewLiveView
 
 
 class AppViewVariant1(TypedDict):
@@ -1687,7 +1817,29 @@ class Capabilities(TypedDict):
     protocol: ProtocolInfo
     addresses: NotRequired[list[str]]
     compatibility: NotRequired[ProtocolCompatibility]
+    session_runtime_selection: NotRequired[bool]
+    attachment_update_event: NotRequired[Literal["turn.attachment_updated"]]
     features: dict[str, JSONValue]
+
+
+RuntimeRuntimeId: TypeAlias = str
+
+
+class RuntimeRuntimeDescriptor(TypedDict):
+    """A runtime that the gateway knows about."""
+
+    id: RuntimeRuntimeId
+    display_name: str
+    language: str
+    version: str
+    guest_protocol: int
+    tool_name: str
+    persistence: Literal["persistent", "ephemeral"]
+    available: bool
+
+
+class RuntimeList(TypedDict):
+    runtimes: list[RuntimeRuntimeDescriptor]
 
 
 class ClientLeaseExtensions(TypedDict):
@@ -1887,6 +2039,12 @@ class SessionGroupRecord(TypedDict):
 class ProjectList(TypedDict):
     projects: list[Project]
     session_groups: NotRequired[list[SessionGroupRecord]]
+
+
+class ProjectDeleteResult(TypedDict):
+    project_id: str
+    deleted_session_ids: list[str]
+    session_count: int
 
 
 class ProjectSessionsMoved(TypedDict):
@@ -2109,6 +2267,7 @@ class SessionRecord(TypedDict):
     include=queued adds queued_turns and queue_paused.
     """
 
+    runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
     channel: str | None
     agent_name: str
@@ -2342,6 +2501,7 @@ class SessionCreated(TypedDict):
     Read GET /v1/sessions/:sid for the full session.
     """
 
+    runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
     channel: str
     title: str | None
@@ -2646,7 +2806,8 @@ class AgentsRecordError(TypedDict):
     Code provider_failed means another provider failure. Code not_started means that
     its turn never started. Code interrupted means that its turn stopped before its
     end. Code dependency_failed means that a task in after did not complete, so a
-    blocked child never started.
+    blocked child never started. Code turn_failed means that its turn ended with an
+    error, for example an engine fault; message gives that error.
     """
 
     code: Literal[
@@ -2655,6 +2816,7 @@ class AgentsRecordError(TypedDict):
         "not_started",
         "interrupted",
         "dependency_failed",
+        "turn_failed",
     ]
     message: str
     provider: NotRequired[str]
@@ -2737,7 +2899,7 @@ AgentsSubagentTasks: TypeAlias = list[AgentsSubagentTask]
 SubagentTasks: TypeAlias = AgentsSubagentTasks
 
 
-TaskKind: TypeAlias = Literal["tool", "shell", "mcp", "subagent"]
+TaskKind: TypeAlias = Literal["tool", "bash", "mcp", "subagent"]
 
 
 TaskState: TypeAlias = Literal["running", "done", "failed", "cancelled"]
@@ -2754,6 +2916,7 @@ class Task(TypedDict):
     session_id: str
     kind: TaskKind
     name: str
+    label: NotRequired[str]
     state: TaskState
     origin: TaskOrigin
     started_at: int
@@ -2940,6 +3103,7 @@ SessionEventType: TypeAlias = Literal[
     "task.ended",
     "task.started",
     "task.updated",
+    "turn.attachment_updated",
     "turn.cancelled",
     "turn.completed",
     "turn.failed",
@@ -2948,6 +3112,7 @@ SessionEventType: TypeAlias = Literal[
     "turn.queued",
     "turn.queued.deleted",
     "turn.queued.drained",
+    "turn.queued.moved",
     "turn.queued.sent",
     "turn.queued.updated",
     "turn.started",
@@ -3258,6 +3423,16 @@ class TurnAttachments(TypedDict):
     attachments: list[dict[str, JSONValue]]
 
 
+class TurnAttachmentLink(TypedDict):
+    """The answer of GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link. A media
+    element cannot send the gateway token, so it opens content_url. The route
+    answers 404 attachment-not-found for an unknown attachment.
+    """
+
+    content_url: str
+    expires_at: int
+
+
 class TurnTrace(TypedDict):
     iterations: list[dict[str, JSONValue]]
 
@@ -3325,13 +3500,6 @@ class ViewRequests(TypedDict):
 
 class SdkInputCreated(TypedDict):
     request_id: str
-
-
-class SdkViewResult(TypedDict):
-    view_id: str
-    is_open: bool
-    events_cursor: int
-    view: ViewLiveView
 
 
 ViewLog: TypeAlias = dict[str, JSONValue]
@@ -4788,6 +4956,17 @@ class TaskUpdatedData(TypedDict):
     ts: int
 
 
+class TurnAttachmentUpdatedData(TypedDict):
+    """The `data` of an event of type `turn.attachment_updated`."""
+
+    attachment_id: str
+    change: Literal["measures", "words"]
+    position: NotRequired[int]
+    created_at: NotRequired[int]
+    schema: int
+    ts: int
+
+
 class TurnCancelledData(TypedDict):
     """The `data` of an event of type `turn.cancelled`."""
 
@@ -4925,6 +5104,16 @@ class TurnQueuedDrainedData(TypedDict):
 
     position: NotRequired[int]
     created_at: NotRequired[int]
+    schema: int
+    ts: int
+
+
+class TurnQueuedMovedData(TypedDict):
+    """The `data` of an event of type `turn.queued.moved`."""
+
+    position: NotRequired[int]
+    created_at: NotRequired[int]
+    queue: list[str]
     schema: int
     ts: int
 
@@ -5122,6 +5311,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/providers/:provider-id/status": "ProviderStatus",
     "GET /v1/proxy": "Proxy",
     "GET /v1/router": "RouterFleet",
+    "GET /v1/runtimes": "RuntimeList",
     "GET /v1/session-groups": "SessionGroupPage",
     "GET /v1/sessions": "SessionList",
     "GET /v1/sessions/:sid": "SessionRecord",
@@ -5129,6 +5319,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/agents/:child-id/timeline": "AgentTimeline",
     "GET /v1/sessions/:sid/alert": "SessionAlert",
     "GET /v1/sessions/:sid/artifacts": "SessionArtifacts",
+    "GET /v1/sessions/:sid/bash": "SdkBashList",
+    "GET /v1/sessions/:sid/bash/:bash-id": "SdkBash",
+    "GET /v1/sessions/:sid/bash/:bash-id/log": "BashLogPage",
     "GET /v1/sessions/:sid/client-calls": "ClientCalls",
     "GET /v1/sessions/:sid/context": "SessionContext",
     "GET /v1/sessions/:sid/council": "CouncilBinding",
@@ -5146,9 +5339,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/resources": "SessionResources",
     "GET /v1/sessions/:sid/resources/logs": "SessionResourceLogs",
     "GET /v1/sessions/:sid/seq": "SessionSeq",
-    "GET /v1/sessions/:sid/shells": "SdkShells",
-    "GET /v1/sessions/:sid/shells/:shell-id": "SdkShell",
-    "GET /v1/sessions/:sid/shells/:shell-id/log": "ShellLogPage",
     "GET /v1/sessions/:sid/slashes": "SessionSlashes",
     "GET /v1/sessions/:sid/speech/jobs/:job-id": "VoiceJob",
     "GET /v1/sessions/:sid/speech/jobs/:job-id/events": "JobEventPayload",
@@ -5160,6 +5350,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns": "TurnList",
     "GET /v1/sessions/:sid/turns/:tid": "TurnRecord",
     "GET /v1/sessions/:sid/turns/:tid/attachments": "TurnAttachments",
+    "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": "TurnAttachmentLink",
     "GET /v1/sessions/:sid/turns/:tid/trace": "TurnTrace",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
     "GET /v1/sessions/:sid/views/input": "ViewRequests",
@@ -5182,7 +5373,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/speech/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/speech/model": "VoiceModel",
     "GET /v1/speech/voices": "SpeechVoices",
-    "GET /v1/state/:owner": "SdkValue",
+    "GET /v1/state/:owner": "SdkStateEntries",
     "GET /v1/state/:owner/:key": "SdkStateEntry",
     "GET /v1/voice/jobs/:job-id": "VoiceJob",
     "GET /v1/voice/jobs/:job-id/events": "JobEventPayload",
@@ -5265,6 +5456,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
     "POST /v1/sessions/:sid/apps": "AppDoorAnswer",
     "POST /v1/sessions/:sid/attachments": "Upload",
+    "POST /v1/sessions/:sid/bash": "SdkBash",
+    "POST /v1/sessions/:sid/bash/:bash-id/input": "SdkBashIo",
+    "POST /v1/sessions/:sid/bash/:bash-id/stop": "SdkBash",
     "POST /v1/sessions/:sid/cancel-current": "TurnCancel",
     "POST /v1/sessions/:sid/client-calls/:call_id/activity": "EmptyObject",
     "POST /v1/sessions/:sid/client-calls/:call_id/result": "EmptyObject",
@@ -5290,9 +5484,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/resources/stop": "SessionResourceStop",
     "POST /v1/sessions/:sid/resume-queue": "TurnQueueStep",
     "POST /v1/sessions/:sid/run": "SessionBlock",
-    "POST /v1/sessions/:sid/shells": "SdkShell",
-    "POST /v1/sessions/:sid/shells/:shell-id/input": "SdkShellIo",
-    "POST /v1/sessions/:sid/shells/:shell-id/stop": "SdkShell",
     "POST /v1/sessions/:sid/speech": "VoiceJob",
     "POST /v1/sessions/:sid/tasks/:task-id/acknowledge": "TaskAcknowledgement",
     "POST /v1/sessions/:sid/tasks/:task-id/cancel": "TaskCancel",
@@ -5578,6 +5769,14 @@ if TYPE_CHECKING:
         seq: int
         data: TaskUpdatedData
 
+    class TurnAttachmentUpdatedEvent(Event):
+        """An event of type `turn.attachment_updated`."""
+
+        type: Literal["turn.attachment_updated"]
+        seq: int
+        turn_id: str
+        data: TurnAttachmentUpdatedData
+
     class TurnCancelledEvent(Event):
         """An event of type `turn.cancelled`."""
 
@@ -5641,6 +5840,14 @@ if TYPE_CHECKING:
         seq: int
         turn_id: str
         data: TurnQueuedDrainedData
+
+    class TurnQueuedMovedEvent(Event):
+        """An event of type `turn.queued.moved`."""
+
+        type: Literal["turn.queued.moved"]
+        seq: int
+        turn_id: str
+        data: TurnQueuedMovedData
 
     class TurnQueuedSentEvent(Event):
         """An event of type `turn.queued.sent`."""
@@ -5760,6 +5967,7 @@ if TYPE_CHECKING:
         | TaskEndedEvent
         | TaskStartedEvent
         | TaskUpdatedEvent
+        | TurnAttachmentUpdatedEvent
         | TurnCancelledEvent
         | TurnCompletedEvent
         | TurnFailedEvent
@@ -5768,6 +5976,7 @@ if TYPE_CHECKING:
         | TurnQueuedEvent
         | TurnQueuedDeletedEvent
         | TurnQueuedDrainedEvent
+        | TurnQueuedMovedEvent
         | TurnQueuedSentEvent
         | TurnQueuedUpdatedEvent
         | TurnStartedEvent

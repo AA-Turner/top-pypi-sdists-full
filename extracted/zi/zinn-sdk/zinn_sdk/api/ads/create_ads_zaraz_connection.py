@@ -87,14 +87,13 @@ def sync_detailed(
 ) -> Response[CreateAdsZarazConnectionResponse201 | Error]:
     """Connect one Cloudflare zone for Zaraz with a scoped token.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must
-    reach the zone and be able to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz
-    workflow, then a config PUT whose body can never be a config — Cloudflare answers 400 to a token
-    with Zaraz Edit and 403 without; nothing is written). The token goes to Vault
-    (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is saved and is never stored in the database or
-    returned. Connecting a zone again replaces its token. Refusals: `refusal.adsconnect.zaraz.<code>` —
-    `tokenShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`,
-    `unexpected`, `vaultUnavailable`.
+     Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must reach the zone and be able
+    to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz workflow, then a config PUT whose
+    body can never be a config — Cloudflare answers 400 to a token with Zaraz Edit and 403 without;
+    nothing is written). The token goes to Vault (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is
+    saved and is never stored in the database or returned. Connecting a zone again replaces its token.
+    Refusals: `refusal.adsconnect.zaraz.<code>` — `tokenShape`, `tokenRejected`, `permissionMissing`,
+    `zoneNotFound`, `rateLimited`, `unavailable`, `unexpected`, `vaultUnavailable`.
 
     Args:
         body (CreateAdsZarazConnectionBody):
@@ -125,14 +124,13 @@ def sync(
 ) -> CreateAdsZarazConnectionResponse201 | Error | None:
     """Connect one Cloudflare zone for Zaraz with a scoped token.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must
-    reach the zone and be able to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz
-    workflow, then a config PUT whose body can never be a config — Cloudflare answers 400 to a token
-    with Zaraz Edit and 403 without; nothing is written). The token goes to Vault
-    (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is saved and is never stored in the database or
-    returned. Connecting a zone again replaces its token. Refusals: `refusal.adsconnect.zaraz.<code>` —
-    `tokenShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`,
-    `unexpected`, `vaultUnavailable`.
+     Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must reach the zone and be able
+    to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz workflow, then a config PUT whose
+    body can never be a config — Cloudflare answers 400 to a token with Zaraz Edit and 403 without;
+    nothing is written). The token goes to Vault (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is
+    saved and is never stored in the database or returned. Connecting a zone again replaces its token.
+    Refusals: `refusal.adsconnect.zaraz.<code>` — `tokenShape`, `tokenRejected`, `permissionMissing`,
+    `zoneNotFound`, `rateLimited`, `unavailable`, `unexpected`, `vaultUnavailable`.
 
     Args:
         body (CreateAdsZarazConnectionBody):
@@ -158,14 +156,13 @@ async def asyncio_detailed(
 ) -> Response[CreateAdsZarazConnectionResponse201 | Error]:
     """Connect one Cloudflare zone for Zaraz with a scoped token.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must
-    reach the zone and be able to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz
-    workflow, then a config PUT whose body can never be a config — Cloudflare answers 400 to a token
-    with Zaraz Edit and 403 without; nothing is written). The token goes to Vault
-    (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is saved and is never stored in the database or
-    returned. Connecting a zone again replaces its token. Refusals: `refusal.adsconnect.zaraz.<code>` —
-    `tokenShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`,
-    `unexpected`, `vaultUnavailable`.
+     Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must reach the zone and be able
+    to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz workflow, then a config PUT whose
+    body can never be a config — Cloudflare answers 400 to a token with Zaraz Edit and 403 without;
+    nothing is written). The token goes to Vault (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is
+    saved and is never stored in the database or returned. Connecting a zone again replaces its token.
+    Refusals: `refusal.adsconnect.zaraz.<code>` — `tokenShape`, `tokenRejected`, `permissionMissing`,
+    `zoneNotFound`, `rateLimited`, `unavailable`, `unexpected`, `vaultUnavailable`.
 
     Args:
         body (CreateAdsZarazConnectionBody):
@@ -194,14 +191,13 @@ async def asyncio(
 ) -> CreateAdsZarazConnectionResponse201 | Error | None:
     """Connect one Cloudflare zone for Zaraz with a scoped token.
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must
-    reach the zone and be able to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz
-    workflow, then a config PUT whose body can never be a config — Cloudflare answers 400 to a token
-    with Zaraz Edit and 403 without; nothing is written). The token goes to Vault
-    (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is saved and is never stored in the database or
-    returned. Connecting a zone again replaces its token. Refusals: `refusal.adsconnect.zaraz.<code>` —
-    `tokenShape`, `tokenRejected`, `permissionMissing`, `zoneNotFound`, `rateLimited`, `unavailable`,
-    `unexpected`, `vaultUnavailable`.
+     Gated on `ads.manage`; audit action `ads.zaraz_connect`. The token must reach the zone and be able
+    to READ and EDIT Zaraz on it (proved by reading the zone's Zaraz workflow, then a config PUT whose
+    body can never be a config — Cloudflare answers 400 to a token with Zaraz Edit and 403 without;
+    nothing is written). The token goes to Vault (`secret/orgs/<org>/ads/zaraz/<id>`) before the row is
+    saved and is never stored in the database or returned. Connecting a zone again replaces its token.
+    Refusals: `refusal.adsconnect.zaraz.<code>` — `tokenShape`, `tokenRejected`, `permissionMissing`,
+    `zoneNotFound`, `rateLimited`, `unavailable`, `unexpected`, `vaultUnavailable`.
 
     Args:
         body (CreateAdsZarazConnectionBody):

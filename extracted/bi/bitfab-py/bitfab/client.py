@@ -622,6 +622,7 @@ class SpanContext(TypedDict, total=False):
     isRoot: bool
     metadata: dict[str, str | int | float | bool]
     sandboxAccess: dict[str, Any]
+    ownsTraceFunctionKey: bool
 
 
 class MixedTracingError(RuntimeError):
@@ -636,15 +637,13 @@ _SURFACE_OF: dict[str, CaptureSurface] = {
 }
 _MIX_REMEDY = {
     "span": (
-        "Inside a @trace subtree, configure a function with @node instead, "
-        "or trace this workflow with @span only."
+        "Inside a @trace subtree, configure a function with @node instead; "
+        "@span is deprecated."
     ),
-    "trace": (
-        "Decorate the caller with @trace as well, or decorate this function with @span."
-    ),
+    "trace": "Decorate the caller with @trace as well; @span is deprecated.",
     "node": (
         "@node only takes effect beneath @trace. Decorate the caller with "
-        "@trace, or decorate this function with @span."
+        "@trace; @span is deprecated."
     ),
 }
 
@@ -2816,6 +2815,12 @@ class Bitfab:
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         """Decorator to wrap a function and automatically create a span for its inputs and outputs.
 
+        Deprecated: use :meth:`trace` to instrument a workflow, with
+        :meth:`node` for a call that needs its own name, type, or replay
+        policy. ``span`` keeps working and nothing warns at runtime. On Python
+        before 3.12, ``trace`` records only its root, so ``span`` is still the
+        way to record nested calls there.
+
         The wrapped function behaves identically to the original, but sends
         span data to Bitfab in the background after each call. Nested spans
         are automatically tracked through async context propagation.
@@ -2949,6 +2954,7 @@ class Bitfab:
         instrumentation: SpanInstrumentation | None = None,
         framework_parent_span_id: str | None = None,
         owns_llm_call: bool = False,
+        owns_trace_function_key: bool = False,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
         explicit_name = name
@@ -3086,6 +3092,8 @@ class Bitfab:
                     "declaredNode": mirror_in_enclosing_traces,
                     "isRoot": is_root_span,
                 }
+                if owns_trace_function_key:
+                    new_context["ownsTraceFunctionKey"] = True
                 if surface is not None:
                     new_context["surface"] = surface
                 if variant_chain:
@@ -4580,21 +4588,31 @@ class Bitfab:
         finalize: Callable[[Any], Any] | None = None,
         instrumentation: SpanInstrumentation | None = None,
         framework_parent_span_id: str | None = None,
+        keeps_own_key: bool = False,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
 
         def decorator(fn: Callable[P, T]) -> Callable[P, T]:
-            spanned = self._span_impl(
-                trace_function_key,
-                name=name,
-                type=span_type,
-                capture_when=capture_when,
-                mock_on_replay=bool(mock_on_replay),
-                finalize=finalize,
-                surface="opt-in",
-                instrumentation=instrumentation,
-                framework_parent_span_id=framework_parent_span_id,
-            )(fn)
+            spanned_by_surface = {
+                surface: self._span_impl(
+                    trace_function_key,
+                    name=name,
+                    type=span_type,
+                    capture_when=capture_when,
+                    mock_on_replay=bool(mock_on_replay),
+                    finalize=finalize,
+                    surface=surface,
+                    instrumentation=instrumentation,
+                    framework_parent_span_id=framework_parent_span_id,
+                )(fn)
+                for surface in ("opt-in", "opt-out")
+            }
+            spanned = spanned_by_surface["opt-in"]
+
+            def spanned_under_enclosing_surface(*args: P.args, **kwargs: P.kwargs) -> T:
+                surface = _enclosing_surface() or "opt-in"
+                return spanned_by_surface[surface](*args, **kwargs)
+
             configured = self._subtree_node_wrapper(
                 fn,
                 name=name,
@@ -4603,9 +4621,10 @@ class Bitfab:
                 experiment_id=None,
                 mock_on_replay=mock_on_replay,
                 finalize=finalize,
-                without_session=spanned,
+                without_session=spanned_under_enclosing_surface,
                 guard_without_session=False,
                 instrumentation=instrumentation,
+                own_trace_function_key=trace_function_key if keeps_own_key else None,
             )
             configured._bitfab_wrapped = True  # type: ignore[attr-defined]
             configured._bitfab_options = spanned._bitfab_options  # type: ignore[attr-defined]
@@ -4631,6 +4650,7 @@ class Bitfab:
         variant: str | Callable[..., str | None] | None = None,
         runs_as_trace_root: bool = False,
         owns_llm_call: bool = False,
+        own_trace_function_key: str | None = None,
     ) -> Callable[P, T]:
         code = getattr(fn, "__code__", None)
         node_span_name = name or _function_span_name(fn)
@@ -4719,7 +4739,7 @@ class Bitfab:
                     return existing
 
                 traced = self._span_impl(
-                    session.label,
+                    own_trace_function_key or session.label,
                     name=name,
                     type=span_type,
                     capture_when="nested",
@@ -4731,6 +4751,7 @@ class Bitfab:
                     mirror_in_enclosing_traces=True,
                     instrumentation=instrumentation,
                     owns_llm_call=owns_llm_call,
+                    owns_trace_function_key=own_trace_function_key is not None,
                 )(fn)
                 traced_by_policy[policy_key] = traced
                 return traced
@@ -4891,11 +4912,13 @@ class Bitfab:
         include_wrappers: bool = False,
         include_packages: Collection[str] = (),
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
-        """EXPERIMENTAL. Records a root span AND a span for every first-party
-        function called beneath it, at any depth, without wrapping them.
+        """Records a root span AND a span for every first-party function
+        called beneath it, at any depth, without wrapping them.
 
-        This API is new and may change in a future release; ``span`` is the
-        stable decorator.
+        The recommended way to instrument a workflow. Bitfab's own spans
+        (sandboxed and recorded service calls, LLM calls, framework
+        integrations) work beneath it as they do beneath :meth:`span`, which
+        is deprecated.
 
         Example usage:
             ```python
@@ -5035,8 +5058,14 @@ class Bitfab:
                 if not trace_id or not span_id:
                     return None
 
-                def emit(**kwargs: Any) -> None:
-                    self._emit_subtree_span(trace_function_key, trace_id, **kwargs)
+                def emit(
+                    own_trace_function_key: str | None = None, **kwargs: Any
+                ) -> None:
+                    self._emit_subtree_span(
+                        own_trace_function_key or trace_function_key,
+                        trace_id,
+                        **kwargs,
+                    )
 
                 return subtree.Session(
                     trace_id=trace_id,
@@ -6607,6 +6636,12 @@ class BitfabFunction:
         experiment_id: str | None = None,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         """Decorator to wrap a function and automatically create a span.
+
+        Deprecated: use :meth:`trace` on this function's key instead, with
+        ``client.node`` for a call that needs its own name, type, or replay
+        policy. ``span`` keeps working and nothing warns at runtime. On Python
+        before 3.12, ``trace`` records only its root, so ``span`` is still the
+        way to record nested calls there.
 
         Example usage:
             ```python

@@ -97,17 +97,17 @@ def sync_detailed(
      The **batched** form of `getPublicDocumentTranslations`: name up to 50 documents with a repeated
     `object_ref`, get all of their finished translations in one round trip.
 
-    **Why it exists (D13732).** `marketplace-web` prerenders every (locale × page) route, and asking for
-    one document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass —
-    about 23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
+    **Why it exists.** `marketplace-web` prerenders every (locale × page) route, and asking for one
+    document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass — about
+    23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
     Measured in one 20-minute build window on the live engine: **38,322 × `429` against 20,142 served —
     65% of the build's document fetches refused**, each one silently degrading a freshly deployed page
     to the copy committed in `content/site/`. Batched, a locale costs `ceil(100/50)` = **2** calls, so a
     whole build is ~464 requests.
 
-    **⛔ The remedy is a bulk read, never a bigger limit** (CLAUDE.md §2.10). The call count is
-    `ceil(documents/50)`, so it does not move when marketing pages are added — a raised limit would have
-    to be re-derived on the next content push.
+    **⛔ The remedy is a bulk read, never a bigger limit**. The call count is `ceil(documents/50)`, so it
+    does not move when marketing pages are added — a raised limit would have to be re-derived on the
+    next content push.
 
     **⛔ `object_ref` is required and bounded at 50.** One locale's whole `page` surface is ~7,879
     entries; an unbounded read of it on a public URL is the thing this parameter exists to prevent, and
@@ -122,7 +122,7 @@ def sync_detailed(
     single-document read.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (list[str]):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
@@ -162,17 +162,17 @@ def sync(
      The **batched** form of `getPublicDocumentTranslations`: name up to 50 documents with a repeated
     `object_ref`, get all of their finished translations in one round trip.
 
-    **Why it exists (D13732).** `marketplace-web` prerenders every (locale × page) route, and asking for
-    one document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass —
-    about 23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
+    **Why it exists.** `marketplace-web` prerenders every (locale × page) route, and asking for one
+    document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass — about
+    23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
     Measured in one 20-minute build window on the live engine: **38,322 × `429` against 20,142 served —
     65% of the build's document fetches refused**, each one silently degrading a freshly deployed page
     to the copy committed in `content/site/`. Batched, a locale costs `ceil(100/50)` = **2** calls, so a
     whole build is ~464 requests.
 
-    **⛔ The remedy is a bulk read, never a bigger limit** (CLAUDE.md §2.10). The call count is
-    `ceil(documents/50)`, so it does not move when marketing pages are added — a raised limit would have
-    to be re-derived on the next content push.
+    **⛔ The remedy is a bulk read, never a bigger limit**. The call count is `ceil(documents/50)`, so it
+    does not move when marketing pages are added — a raised limit would have to be re-derived on the
+    next content push.
 
     **⛔ `object_ref` is required and bounded at 50.** One locale's whole `page` surface is ~7,879
     entries; an unbounded read of it on a public URL is the thing this parameter exists to prevent, and
@@ -187,7 +187,7 @@ def sync(
     single-document read.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (list[str]):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
@@ -222,17 +222,17 @@ async def asyncio_detailed(
      The **batched** form of `getPublicDocumentTranslations`: name up to 50 documents with a repeated
     `object_ref`, get all of their finished translations in one round trip.
 
-    **Why it exists (D13732).** `marketplace-web` prerenders every (locale × page) route, and asking for
-    one document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass —
-    about 23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
+    **Why it exists.** `marketplace-web` prerenders every (locale × page) route, and asking for one
+    document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass — about
+    23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
     Measured in one 20-minute build window on the live engine: **38,322 × `429` against 20,142 served —
     65% of the build's document fetches refused**, each one silently degrading a freshly deployed page
     to the copy committed in `content/site/`. Batched, a locale costs `ceil(100/50)` = **2** calls, so a
     whole build is ~464 requests.
 
-    **⛔ The remedy is a bulk read, never a bigger limit** (CLAUDE.md §2.10). The call count is
-    `ceil(documents/50)`, so it does not move when marketing pages are added — a raised limit would have
-    to be re-derived on the next content push.
+    **⛔ The remedy is a bulk read, never a bigger limit**. The call count is `ceil(documents/50)`, so it
+    does not move when marketing pages are added — a raised limit would have to be re-derived on the
+    next content push.
 
     **⛔ `object_ref` is required and bounded at 50.** One locale's whole `page` surface is ~7,879
     entries; an unbounded read of it on a public URL is the thing this parameter exists to prevent, and
@@ -247,7 +247,7 @@ async def asyncio_detailed(
     single-document read.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (list[str]):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
@@ -285,17 +285,17 @@ async def asyncio(
      The **batched** form of `getPublicDocumentTranslations`: name up to 50 documents with a repeated
     `object_ref`, get all of their finished translations in one round trip.
 
-    **Why it exists (D13732).** `marketplace-web` prerenders every (locale × page) route, and asking for
-    one document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass —
-    about 23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
+    **Why it exists.** `marketplace-web` prerenders every (locale × page) route, and asking for one
+    document at a time cost 100 documents × 58 locales = **5,800** requests per prerender pass — about
+    23,200 per build once `next build`'s worker processes are counted, against a 600/min budget.
     Measured in one 20-minute build window on the live engine: **38,322 × `429` against 20,142 served —
     65% of the build's document fetches refused**, each one silently degrading a freshly deployed page
     to the copy committed in `content/site/`. Batched, a locale costs `ceil(100/50)` = **2** calls, so a
     whole build is ~464 requests.
 
-    **⛔ The remedy is a bulk read, never a bigger limit** (CLAUDE.md §2.10). The call count is
-    `ceil(documents/50)`, so it does not move when marketing pages are added — a raised limit would have
-    to be re-derived on the next content push.
+    **⛔ The remedy is a bulk read, never a bigger limit**. The call count is `ceil(documents/50)`, so it
+    does not move when marketing pages are added — a raised limit would have to be re-derived on the
+    next content push.
 
     **⛔ `object_ref` is required and bounded at 50.** One locale's whole `page` surface is ~7,879
     entries; an unbounded read of it on a public URL is the thing this parameter exists to prevent, and
@@ -310,7 +310,7 @@ async def asyncio(
     single-document read.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (list[str]):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):

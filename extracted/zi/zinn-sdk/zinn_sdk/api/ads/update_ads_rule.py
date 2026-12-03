@@ -103,17 +103,16 @@ def sync_detailed(
     Args:
         connection_id (UUID):
         rule_id (UUID):
-        body (AdsRuleSpec): A customer rule (za-196, docs/1006 §46): IF `metric` over the last
-            `window_days` days `comparator` `threshold` THEN `action`. Closed sets only. Units of
-            `threshold` by metric: `cost`, `cost_without_conversions`, `cpa` — integer minor units of
-            the account currency; `clicks`, `impressions`, `conversions` — whole counts; `ctr`,
-            `conversion_rate` — basis points (1% = 100); `roas` — percent (conversion value / cost x
-            100). A rate with nothing under it (no impressions, clicks, conversions or cost) has no
-            reading and never matches. `conversions`, `cpa`, `conversion_rate` and
-            `cost_without_conversions` read the RECORDED conversions (every conversion the network
-            recorded, including those not used for bidding; Microsoft All conversions), never the
-            narrower biddable figure; a day the network did not report has no reading and is never
-            read as zero.
+        body (AdsRuleSpec): A customer rule: IF `metric` over the last `window_days` days
+            `comparator` `threshold` THEN `action`. Closed sets only. Units of `threshold` by metric:
+            `cost`, `cost_without_conversions`, `cpa` — integer minor units of the account currency;
+            `clicks`, `impressions`, `conversions` — whole counts; `ctr`, `conversion_rate` — basis
+            points (1% = 100); `roas` — percent (conversion value / cost x 100). A rate with nothing
+            under it (no impressions, clicks, conversions or cost) has no reading and never matches.
+            `conversions`, `cpa`, `conversion_rate` and `cost_without_conversions` read the RECORDED
+            conversions (every conversion the network recorded, including those not used for bidding;
+            Microsoft All conversions), never the narrower biddable figure; a day the network did not
+            report has no reading and is never read as zero.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,17 +151,16 @@ def sync(
     Args:
         connection_id (UUID):
         rule_id (UUID):
-        body (AdsRuleSpec): A customer rule (za-196, docs/1006 §46): IF `metric` over the last
-            `window_days` days `comparator` `threshold` THEN `action`. Closed sets only. Units of
-            `threshold` by metric: `cost`, `cost_without_conversions`, `cpa` — integer minor units of
-            the account currency; `clicks`, `impressions`, `conversions` — whole counts; `ctr`,
-            `conversion_rate` — basis points (1% = 100); `roas` — percent (conversion value / cost x
-            100). A rate with nothing under it (no impressions, clicks, conversions or cost) has no
-            reading and never matches. `conversions`, `cpa`, `conversion_rate` and
-            `cost_without_conversions` read the RECORDED conversions (every conversion the network
-            recorded, including those not used for bidding; Microsoft All conversions), never the
-            narrower biddable figure; a day the network did not report has no reading and is never
-            read as zero.
+        body (AdsRuleSpec): A customer rule: IF `metric` over the last `window_days` days
+            `comparator` `threshold` THEN `action`. Closed sets only. Units of `threshold` by metric:
+            `cost`, `cost_without_conversions`, `cpa` — integer minor units of the account currency;
+            `clicks`, `impressions`, `conversions` — whole counts; `ctr`, `conversion_rate` — basis
+            points (1% = 100); `roas` — percent (conversion value / cost x 100). A rate with nothing
+            under it (no impressions, clicks, conversions or cost) has no reading and never matches.
+            `conversions`, `cpa`, `conversion_rate` and `cost_without_conversions` read the RECORDED
+            conversions (every conversion the network recorded, including those not used for bidding;
+            Microsoft All conversions), never the narrower biddable figure; a day the network did not
+            report has no reading and is never read as zero.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -196,17 +194,16 @@ async def asyncio_detailed(
     Args:
         connection_id (UUID):
         rule_id (UUID):
-        body (AdsRuleSpec): A customer rule (za-196, docs/1006 §46): IF `metric` over the last
-            `window_days` days `comparator` `threshold` THEN `action`. Closed sets only. Units of
-            `threshold` by metric: `cost`, `cost_without_conversions`, `cpa` — integer minor units of
-            the account currency; `clicks`, `impressions`, `conversions` — whole counts; `ctr`,
-            `conversion_rate` — basis points (1% = 100); `roas` — percent (conversion value / cost x
-            100). A rate with nothing under it (no impressions, clicks, conversions or cost) has no
-            reading and never matches. `conversions`, `cpa`, `conversion_rate` and
-            `cost_without_conversions` read the RECORDED conversions (every conversion the network
-            recorded, including those not used for bidding; Microsoft All conversions), never the
-            narrower biddable figure; a day the network did not report has no reading and is never
-            read as zero.
+        body (AdsRuleSpec): A customer rule: IF `metric` over the last `window_days` days
+            `comparator` `threshold` THEN `action`. Closed sets only. Units of `threshold` by metric:
+            `cost`, `cost_without_conversions`, `cpa` — integer minor units of the account currency;
+            `clicks`, `impressions`, `conversions` — whole counts; `ctr`, `conversion_rate` — basis
+            points (1% = 100); `roas` — percent (conversion value / cost x 100). A rate with nothing
+            under it (no impressions, clicks, conversions or cost) has no reading and never matches.
+            `conversions`, `cpa`, `conversion_rate` and `cost_without_conversions` read the RECORDED
+            conversions (every conversion the network recorded, including those not used for bidding;
+            Microsoft All conversions), never the narrower biddable figure; a day the network did not
+            report has no reading and is never read as zero.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -243,17 +240,16 @@ async def asyncio(
     Args:
         connection_id (UUID):
         rule_id (UUID):
-        body (AdsRuleSpec): A customer rule (za-196, docs/1006 §46): IF `metric` over the last
-            `window_days` days `comparator` `threshold` THEN `action`. Closed sets only. Units of
-            `threshold` by metric: `cost`, `cost_without_conversions`, `cpa` — integer minor units of
-            the account currency; `clicks`, `impressions`, `conversions` — whole counts; `ctr`,
-            `conversion_rate` — basis points (1% = 100); `roas` — percent (conversion value / cost x
-            100). A rate with nothing under it (no impressions, clicks, conversions or cost) has no
-            reading and never matches. `conversions`, `cpa`, `conversion_rate` and
-            `cost_without_conversions` read the RECORDED conversions (every conversion the network
-            recorded, including those not used for bidding; Microsoft All conversions), never the
-            narrower biddable figure; a day the network did not report has no reading and is never
-            read as zero.
+        body (AdsRuleSpec): A customer rule: IF `metric` over the last `window_days` days
+            `comparator` `threshold` THEN `action`. Closed sets only. Units of `threshold` by metric:
+            `cost`, `cost_without_conversions`, `cpa` — integer minor units of the account currency;
+            `clicks`, `impressions`, `conversions` — whole counts; `ctr`, `conversion_rate` — basis
+            points (1% = 100); `roas` — percent (conversion value / cost x 100). A rate with nothing
+            under it (no impressions, clicks, conversions or cost) has no reading and never matches.
+            `conversions`, `cpa`, `conversion_rate` and `cost_without_conversions` read the RECORDED
+            conversions (every conversion the network recorded, including those not used for bidding;
+            Microsoft All conversions), never the narrower biddable figure; a day the network did not
+            report has no reading and is never read as zero.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

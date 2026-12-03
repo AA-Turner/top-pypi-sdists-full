@@ -10,7 +10,7 @@ import pytest
 
 from harbor_client import types
 from harbor_client.validation import async_client, sync_client
-from test_contract import SPEC, UUID, response_fixture
+from test_contract import SPEC, UUID, example, response_fixture
 
 CONTROLS = [
     (namespace, action)
@@ -157,7 +157,8 @@ def test_retired_bulk_models_are_not_public_exports(name):
     assert importlib.util.find_spec(f"harbor_client.types.{module}") is None
 
 
-def test_submission_success_requires_only_the_job_id():
-    model = types.SubmitJobResponse.model_validate({"job_id": UUID})
-    assert model.model_dump(mode="json", exclude_unset=True) == {"job_id": UUID}
-    assert SPEC["components"]["schemas"]["SubmitJobResponse"]["required"] == ["job_id"]
+def test_submission_success_requires_only_the_contracts_required_fields():
+    minimal = example(SPEC["components"]["schemas"]["SubmitJobResponse"])
+    assert "job_id" in minimal
+    model = types.SubmitJobResponse.model_validate(minimal)
+    assert model.model_dump(mode="json", exclude_unset=True) == minimal

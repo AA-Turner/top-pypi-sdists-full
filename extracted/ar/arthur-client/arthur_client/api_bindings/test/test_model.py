@@ -81,11 +81,19 @@ class TestModel(unittest.TestCase):
                 model_problem_types = [
                     'regression'
                     ],
+                dataset_kinds = [
+                    'tabular'
+                    ],
+                dashboard_types = [
+                    'regression'
+                    ],
                 datasets = [
                     arthur_client.api_bindings.models.dataset_reference.DatasetReference(
                         dataset_id = '', 
                         dataset_name = '', 
-                        dataset_connector_type = 'shield', )
+                        dataset_connector_type = 'shield', 
+                        kind = 'tabular', 
+                        ml_task_type = 'regression', )
                     ],
                 data_plane_id = '',
                 data_plane = arthur_client.api_bindings.models.data_plane.DataPlane(
@@ -135,11 +143,19 @@ class TestModel(unittest.TestCase):
                 model_problem_types = [
                     'regression'
                     ],
+                dataset_kinds = [
+                    'tabular'
+                    ],
+                dashboard_types = [
+                    'regression'
+                    ],
                 datasets = [
                     arthur_client.api_bindings.models.dataset_reference.DatasetReference(
                         dataset_id = '', 
                         dataset_name = '', 
-                        dataset_connector_type = 'shield', )
+                        dataset_connector_type = 'shield', 
+                        kind = 'tabular', 
+                        ml_task_type = 'regression', )
                     ],
                 data_plane_id = '',
                 data_plane = arthur_client.api_bindings.models.data_plane.DataPlane(

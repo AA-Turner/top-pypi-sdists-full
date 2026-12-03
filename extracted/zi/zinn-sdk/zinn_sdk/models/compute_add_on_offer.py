@@ -45,7 +45,7 @@ class ComputeAddOnOffer:
                 `build` — genuinely installable **only** while the machine is being built, so adding it later needs a rebuild,
                 which erases the disk. ⛔⛤ **Nothing in the catalogue is `build` today.** Until 2026-08-31 CloudLinux and both
                 Plesk editions were, on the reasoning that cloud-init runs only at create — which is true of cloud-init and
-                false of the products. See `docs/314`.
+                false of the products. See.
             amount_minor (int): Sell price in integer minor units (§2.8). `0` for bare.
             currency (str):
             orderable (bool): Whether it can be bought right now — a question about stock, not configuration.

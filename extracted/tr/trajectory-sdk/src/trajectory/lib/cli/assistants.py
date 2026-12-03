@@ -67,7 +67,6 @@ def handoff(
   assistant: str,
   directory: Path,
   template: str,
-  skill: str,
   profile: str | None,
   base_url: str | None,
   interactive: bool,
@@ -108,7 +107,7 @@ Project: {directory}
 Selected benchmark context (reuse these choices rather than asking again):
 
 {task}
-Read trajectory.toml and existing repository instructions first. Use the bundled Trajectory skill below.
+Read trajectory.toml and existing repository instructions first.
 Inspect the code before asking questions; ask only for missing decisions. Reuse existing project files.
 Validate representative samples locally. Honor approval already given for the agreed remote workflow; ask again only if its scope or budget changes.
 Report what was actually verified and the next command to run. Link the relevant guide when explaining each stage:
@@ -120,9 +119,6 @@ Append commands such as whoami --json, schema --json, or docs --topic onboarding
 API environment: TRAJECTORY_BASE_URL={origin}
 The selected profile is {credential.profile or "the environment/default credentials"}.
 Use the existing saved credentials through the CLI/SDK. Never print credentials or put them in generated code or prompts. If authentication is missing, ask me to run tj login; do not wait for interactive login in an agent shell command.
-
-Bundled Trajectory integration skill:
-{skill}
 """
   result: dict[str, Any] = {"name": assistant, "prompt": prompt}
   if assistant == "copy":

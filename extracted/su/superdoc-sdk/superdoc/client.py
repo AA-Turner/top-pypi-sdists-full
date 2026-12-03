@@ -16,7 +16,7 @@ from __future__ import annotations
 from threading import Lock
 from typing import Any, Dict, Literal, Optional, TypedDict
 
-from .errors import SuperDocError
+from .errors import HOST_SHUTDOWN_FAILED, SuperDocError
 from .generated.client import (
     _AsyncDocApi, _SyncDocApi, _AsyncBoundDocApi, _SyncBoundDocApi,
     DocOpenParams as GeneratedDocOpenParams,
@@ -141,11 +141,15 @@ class SuperDocDocument:
         timeout_ms: Optional[int] = None,
         stdin_bytes: Optional[bytes] = None,
     ) -> Any:
-        result = self._bound_runtime.invoke(
-            'doc.close', params or {}, timeout_ms=timeout_ms, stdin_bytes=stdin_bytes,
-        )
-        self._bound_runtime.mark_closed()
-        self._client._remove_handle(self._session_id)
+        try:
+            result = self._bound_runtime.invoke(
+                'doc.close', params or {}, timeout_ms=timeout_ms, stdin_bytes=stdin_bytes,
+            )
+        except SuperDocError as error:
+            if isinstance(error.details, dict) and error.details.get('sessionReleased') is True:
+                self._client._remove_handle(self)
+            raise
+        self._client._remove_handle(self)
         return result
 
     def save(
@@ -160,7 +164,7 @@ class SuperDocDocument:
         )
 
     def mark_closed(self) -> None:
-        """Mark this handle as closed. Called by client.dispose()."""
+        """Mark this handle as closed."""
         self._bound_runtime.mark_closed()
 
 
@@ -204,11 +208,15 @@ class AsyncSuperDocDocument:
         timeout_ms: Optional[int] = None,
         stdin_bytes: Optional[bytes] = None,
     ) -> Any:
-        result = await self._bound_runtime.invoke(
-            'doc.close', params or {}, timeout_ms=timeout_ms, stdin_bytes=stdin_bytes,
-        )
-        self._bound_runtime.mark_closed()
-        self._client._remove_handle(self._session_id)
+        try:
+            result = await self._bound_runtime.invoke(
+                'doc.close', params or {}, timeout_ms=timeout_ms, stdin_bytes=stdin_bytes,
+            )
+        except SuperDocError as error:
+            if isinstance(error.details, dict) and error.details.get('sessionReleased') is True:
+                self._client._remove_handle(self)
+            raise
+        self._client._remove_handle(self)
         return result
 
     async def save(
@@ -223,7 +231,7 @@ class AsyncSuperDocDocument:
         )
 
     def mark_closed(self) -> None:
-        """Mark this handle as closed. Called by client.dispose()."""
+        """Mark this handle as closed."""
         self._bound_runtime.mark_closed()
 
 
@@ -243,7 +251,7 @@ class SuperDocClient:
         *,
         env: dict[str, str] | None = None,
         startup_timeout_ms: int = 5_000,
-        shutdown_timeout_ms: int = 5_000,
+        shutdown_timeout_ms: Optional[int] = None,
         request_timeout_ms: int | None = None,
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         default_change_mode: Literal['direct', 'tracked'] | None = None,
@@ -350,16 +358,22 @@ class SuperDocClient:
             handle.mark_closed()
         self._runtime.dispose()
 
-    def _remove_handle(self, session_id: str) -> None:
+    def _remove_handle(self, handle: SuperDocDocument) -> None:
         with self._handles_lock:
-            self._handles.pop(session_id, None)
+            handle.mark_closed()
+            if self._handles.get(handle.session_id) is handle:
+                del self._handles[handle.session_id]
 
     def __enter__(self) -> SuperDocClient:
         self.connect()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self.dispose()
+        try:
+            self.dispose()
+        except SuperDocError as error:
+            if error.code != HOST_SHUTDOWN_FAILED or not exc or exc[0] is None:
+                raise
 
 
 class AsyncSuperDocClient:
@@ -374,7 +388,7 @@ class AsyncSuperDocClient:
         *,
         env: dict[str, str] | None = None,
         startup_timeout_ms: int = 5_000,
-        shutdown_timeout_ms: int = 5_000,
+        shutdown_timeout_ms: Optional[int] = None,
         request_timeout_ms: int | None = None,
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         max_queue_depth: int = 100,
@@ -481,12 +495,18 @@ class AsyncSuperDocClient:
         self._handles.clear()
         await self._runtime.dispose()
 
-    def _remove_handle(self, session_id: str) -> None:
-        self._handles.pop(session_id, None)
+    def _remove_handle(self, handle: AsyncSuperDocDocument) -> None:
+        handle.mark_closed()
+        if self._handles.get(handle.session_id) is handle:
+            del self._handles[handle.session_id]
 
     async def __aenter__(self) -> AsyncSuperDocClient:
         await self.connect()
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        await self.dispose()
+        try:
+            await self.dispose()
+        except SuperDocError as error:
+            if error.code != HOST_SHUTDOWN_FAILED or not exc or exc[0] is None:
+                raise

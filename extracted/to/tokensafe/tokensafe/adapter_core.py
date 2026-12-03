@@ -20,6 +20,14 @@ import time
 from typing import Dict, Any, List, Optional, Tuple
 
 from tokensafe.tokenizer import count_tokens
+from tokensafe.protocol_enforcement import (
+    CODE_EXTS as _CODE_EXTS,
+    multi_edit_verdict,
+    normalize_mcp_tool,
+    read_verdict,
+    search_verdict,
+    shell_read_verdict,
+)
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -47,7 +55,7 @@ TOKENSAFE_DIRECTIVES = (
     "• Prohibited File Edits: NEVER use 'sed -i', 'perl -i', or stream editors to modify source files; ALWAYS use 'edit_file' with exact string targets. NEVER suppress errors with '2>/dev/null'.\n"
     "• Prefer 'edit_file' over 'write_file' for existing files.\n"
     "• Universal OUMV Protocol (Mandatory When Supported): If the workspace reports an OUMV-supported stack (React+Vite, Vue, Solid, Angular, Go/Gin+Chi, FastAPI/Starlette, Express/Fastify, Next.js, Elysia on Bun, Spring Boot, Laravel/Symfony, ASP.NET Core; Flask/Django mount explicitly as WSGI), ALWAYS prefer the 'oumv' MCP tool (status/observe/understand/verify) before full file crawls, raw curl, or browser checks — even when only reading/editing files (static AST OUMV works offline and verify answers a labelled static subset without a runtime; use 'tokensafe dev' for zero-footprint live Vite RPC). Stacks without an adapter (Nest/Hono/Koa, Svelte, Go/Echo) use repo_map/smart_read_file/scoped_search.\n"
-    "• Multi-Root Sessions: the OUMV routing brief is classified PER workspace root (hosts that report several folders get every root listed). A single-root verdict never describes another repo — before editing a repo outside the listed roots, call 'oumv' with workspace_dir='<that repo>'; never conclude 'OUMV is unavailable' from one root's line.\n"
+    "• Multi-Root Sessions: the OUMV routing brief is classified PER workspace root (hosts that report several folders get every root listed). A single-root verdict never describes another repo — before editing a repo outside the listed roots, call 'oumv' with workspace_dir='<that repo>'; never conclude 'OUMV is unavailable' from one root's line. For ANY tool call outside the session root pass root='<absolute repo>' (scoped_search/smart_read_file/repo_map/apply_edits accept it; session_context(action='turn') too); a 0-match or partial search means the root is wrong or too wide — re-run with the correct root/narrower project_path before concluding. The 'tokensafe:<tool>' spelling is shorthand, NOT a callable name; call the exact MCP tool name from your tool list.\n"
     "• String Catalogs (i18n): NEVER read a whole messages/<locale>/*.ts catalog, and never spawn one subagent per locale that each re-reads the English files. Run 'tokensafe dict lint --locale <l> --base en' (MCP: run_helper(action='dict', command='lint --locale <l>')) to get only the suspect keys, then patch them with 'tokensafe dict apply --locale <l> --patch patch.json' (add --dry-run first). smart_read_file on a catalog returns a digest by design; 'dict show --keys a.b' returns exact values."
 )
 
@@ -302,7 +310,123 @@ def guard_command(command: str, agent: str, session_id: str = "", cwd: str = "",
         if re.search(pat, text):
             blocked("INFINITE", "Command never terminates on its own (follow/streaming) — run it in the background or confirm intent", decision="ask")
             return result
+    pre_pr = guard_pre_pr_command(cmd, agent=agent, session_id=session_id, cwd=cwd)
+    if pre_pr is not None:
+        return pre_pr
     return result
+
+def guard_pre_pr_command(command: str, agent: str, session_id: str = "", cwd: str = "") -> Optional[Dict[str, Any]]:
+    """Pre-PR gatekeeper check on `git push` / `gh pr create` for Team/Enterprise tiers.
+    - In `dry_run` mode: never blocks; emits a non-blocking shadow risk advisory.
+    - In `enforce` mode: blocks with compact agent fix instructions when deterministic gate fails,
+      capped at `max_pre_review_loops` per diff hash to prevent infinite loops.
+
+    The gate reviews the commits being pushed (`for_push=True`), not the dirty
+    working tree, and resolves the git toplevel so subdirectory pushes still see
+    the whole repository.
+    """
+    if not command or not re.search(r"\b(?:git(?:\s+-C\s+\S+)?\s+push|gh\s+pr\s+create)\b", command):
+        return None
+    ws = os.path.abspath(cwd or os.getcwd())
+    try:
+        from tokensafe.review_policy import check_access, load_config, load_loop_state
+        from tokensafe.review_gate import evaluate_review, format_agent_loopback_message
+        from tokensafe.review_router import resolve_workspace
+
+        if not check_access().get("allowed"):
+            return None
+        ws = resolve_workspace(ws)
+        cfg = load_config(ws)
+        prev_state = load_loop_state(ws)
+        report = evaluate_review(ws, run_critic=False, source=f"hook_{agent}", for_push=True)
+        if cfg.get("mode") == "dry_run":
+            return {
+                "decision": "allow",
+                "reason": (
+                    f"[TokenSafe Review Dry-Run] {report.tier.upper()} (score {report.assessment.score}/100, "
+                    f"gate={'PASS' if report.gate_passed else 'FAIL'}) — shadow mode, push allowed."
+                ),
+                "saved_tokens": 0,
+            }
+        if not report.gate_passed:
+            msg = format_agent_loopback_message(report)
+            try:
+                from tokensafe.review_waivers import active_waiver, security_blocked
+
+                waiver = None
+                if not security_blocked(report.findings):
+                    waiver = active_waiver(
+                        ws,
+                        diff_hash=report.assessment.diff_hash,
+                    )
+            except Exception:
+                waiver = None
+            if waiver:
+                try:
+                    from tokensafe.review_store import ReviewStore
+
+                    ReviewStore(
+                        os.environ.get("TOKENSAFE_REVIEW_REPO")
+                        or os.path.basename(os.path.abspath(ws))
+                        or "repo"
+                    ).record_pr_event(
+                        0,
+                        "waiver",
+                        {
+                            "waiver_id": waiver.get("id"),
+                            "reason": waiver.get("reason"),
+                            "actor": waiver.get("actor"),
+                            "diff_hash": report.assessment.diff_hash,
+                            "agent": agent,
+                        },
+                    )
+                except Exception:
+                    pass
+                return {
+                    "decision": "allow",
+                    "reason": (
+                        f"[TokenSafe Review Gate] waived (id={waiver.get('id')}) by "
+                        f"{waiver.get('actor') or 'operator'}: {waiver.get('reason')}. "
+                        f"Security blockers are never waived."
+                    ),
+                    "saved_tokens": 0,
+                }
+            same_diff = prev_state.get("diff_hash") == report.assessment.diff_hash
+            prior_loops = int(prev_state.get("loop_count") or 0) if same_diff else 0
+            if prior_loops >= report.max_loops:
+                return {
+                    "decision": "ask",
+                    "reason": f"{msg}\n(Auto-loop limit {report.max_loops} reached — confirm override if intentional.)",
+                    "saved_tokens": 0,
+                }
+            return {"decision": "deny", "reason": msg, "saved_tokens": 0}
+        return {
+            "decision": "allow",
+            "reason": f"[TokenSafe Review Gate] {report.tier.upper()} (score {report.assessment.score}/100) — gate passed.",
+            "saved_tokens": 0,
+        }
+    except Exception as exc:
+        # An internal failure must not silently disable an enforce-mode gate.
+        # Ask (not deny) so a human can confirm; the explicit escape hatch keeps
+        # CI-less/broken checkouts usable.
+        raw_escape = (os.environ.get("TOKENSAFE_REVIEW_FAIL_OPEN") or "").strip().lower()
+        if raw_escape in ("1", "true", "yes", "on"):
+            return None
+        try:
+            from tokensafe.review_policy import load_config
+
+            if load_config(ws).get("mode") != "enforce":
+                return None
+        except Exception:
+            return None
+        return {
+            "decision": "ask",
+            "reason": (
+                f"[TokenSafe Review Gate] internal error in enforce mode: {exc}. "
+                "Confirm to override, or set TOKENSAFE_REVIEW_FAIL_OPEN=1 to disable fail-closed behavior."
+            ),
+            "saved_tokens": 0,
+        }
 
 
 # Counterfactual for a blocked junk read. The read never ran, so the figure is
@@ -630,12 +754,6 @@ def guard_batch_payload(
     return result
 
 
-_CODE_EXTS = {
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".swift",
-    ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".vue", ".svelte",
-}
-
-
 def canonical_tool_name(name: str) -> str:
     """Maps agent-specific tool names onto canonical categories."""
     t = (name or "").strip()
@@ -652,6 +770,17 @@ def canonical_tool_name(name: str) -> str:
         "apply_patch", "applypatch",
     ):
         return "batch_edit"
+    if t.lower() in ("multi_replace_file_content", "multi_file_edit"):
+        return "batch_edit"
+    if t.lower() in ("grep_search", "grep", "search_codebase", "codebase_search"):
+        return "search"
+    if t.lower() == "find_by_name":
+        return "find"
+    if t.lower() == "list_dir":
+        return "list"
+    mcp_tool = normalize_mcp_tool(t)
+    if mcp_tool:
+        return f"mcp:{mcp_tool}"
     return t.lower()
 
 
@@ -824,6 +953,13 @@ def evaluate_cc_pre_tool_use(payload: Dict[str, Any], agent: str) -> Dict[str, A
     except Exception:
         pass
 
+    if canon == "search":
+        # Native grep/glob/glob-search: strict mode redirects to scoped_search.
+        search = search_verdict(tool, tool_input, workspace=cwd, session_id=session_id)
+        if search["decision"] == "deny":
+            return _cc_decision("deny", search["reason"])
+        return {}
+
     if canon == "bash":
         command = str(tool_input.get("command") or tool_input.get("CommandLine") or "")
         verdict = guard_command(command, agent, session_id, cwd=cwd, transcript_path=tp)
@@ -836,6 +972,9 @@ def evaluate_cc_pre_tool_use(payload: Dict[str, Any], agent: str) -> Dict[str, A
                 return _cc_decision("ask", f"[TokenSafe Anti-Stuck Guard] {m_reason}")
         except Exception:
             pass
+        shell = shell_read_verdict(command, cwd=cwd, workspace=cwd, session_id=session_id)
+        if shell["decision"] == "deny":
+            return _cc_decision("deny", shell["reason"])
         return {}
 
     if canon == "write":
@@ -917,6 +1056,9 @@ def evaluate_cc_pre_tool_use(payload: Dict[str, Any], agent: str) -> Dict[str, A
         verdict = guard_batch_payload(tool_input, agent, session_id, transcript_path=tp)
         if verdict["decision"] == "deny":
             return _cc_decision("deny", verdict["reason"])
+        batch = multi_edit_verdict(tool, tool_input, workspace=cwd, session_id=session_id)
+        if batch["decision"] == "deny":
+            return _cc_decision("deny", batch["reason"])
         return {}
 
     if canon == "read":
@@ -924,6 +1066,11 @@ def evaluate_cc_pre_tool_use(payload: Dict[str, Any], agent: str) -> Dict[str, A
         verdict = guard_read(file_path, agent, session_id, transcript_path=tp, cwd=cwd)
         if verdict["decision"] == "deny":
             return _cc_decision("deny", verdict["reason"])
+        enforcement = read_verdict(
+            tool_input, cwd=cwd, workspace=cwd, session_id=session_id, tool=tool
+        )
+        if enforcement["decision"] == "deny":
+            return _cc_decision("deny", enforcement["reason"])
         advisories = [
             msg for msg in (
                 _large_read_advisory(file_path, tool_input),
@@ -984,3 +1131,49 @@ def format_cumulative_banner(tracker: Optional[Any] = None) -> str:
         return f"[TokenSafe Cumulative: {_fmt_tokens(measured)} measured tokens saved{extra_str}{suffix}]"
     except Exception:
         return ""
+
+
+def record_turn_start(tracker, session_id: str, root: str = "", agent: str = "", **details) -> None:
+    """Write the zero-value TURN_START marker that opens a user turn.
+
+    The proof-of-savings footer needs per-turn numbers, and only the prompt hook
+    knows where a turn begins. Best-effort: a metrics failure must never block
+    the prompt. The root lets concurrent repos' turns stay apart.
+    """
+    if tracker is None:
+        return
+    try:
+        payload = {"root": root or "", "agent": agent}
+        payload.update({k: v for k, v in details.items() if v is not None})
+        tracker.record_event(
+            session_id=session_id,
+            event_type="TURN_START",
+            original_tokens=0,
+            optimized_tokens=0,
+            details=payload,
+        )
+    except Exception:
+        pass
+
+
+def record_turn_end(tracker, session_id: str, agent: str = "", **details) -> None:
+    """Write the zero-value TURN_END marker when an execution loop finishes.
+
+    Hooks like Antigravity PreInvocation fire on every LLM step inside one user
+    turn rather than once per prompt; pairing TURN_END with TURN_START lets the
+    next user prompt open a fresh turn even if the prompt text repeats.
+    """
+    if tracker is None:
+        return
+    try:
+        payload = {"agent": agent}
+        payload.update({k: v for k, v in details.items() if v is not None})
+        tracker.record_event(
+            session_id=session_id,
+            event_type="TURN_END",
+            original_tokens=0,
+            optimized_tokens=0,
+            details=payload,
+        )
+    except Exception:
+        pass

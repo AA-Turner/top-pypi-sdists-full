@@ -15,8 +15,7 @@ T = TypeVar("T", bound="BulkVendorSiteResult")
 class BulkVendorSiteResult:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         domain (str): The site's primary domain, or empty when the site was not readable.
         ok (bool): The upstream platform's own acknowledgement for this site — never our optimism.
         detail (str): Why, when `ok` is false. Empty on success.

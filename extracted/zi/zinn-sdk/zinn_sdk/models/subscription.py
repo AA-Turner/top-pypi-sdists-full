@@ -29,16 +29,14 @@ T = TypeVar("T", bound="Subscription")
 @_attrs_define
 class Subscription:
     """An organization's subscription to a plan version. It pins the exact version and carries the **captured** price +
-    entitlements — a purchase-time snapshot that later catalog or FX changes never alter (docs/05 §1).
+    entitlements — a purchase-time snapshot that later catalog or FX changes never alter.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            status (SubscriptionStatus): A subscription's lifecycle state (docs/05 §1).
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            status (SubscriptionStatus): A subscription's lifecycle state.
             plan (SubscriptionPlanRef): The pinned plan version a subscription was sold (a purchase-time snapshot).
-            price (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+            price (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
             interval (SubscriptionInterval):
             entitlements (SubscriptionEntitlements): The resolved entitlements captured at purchase (feature/quota map).
             current_period_start (datetime.datetime):

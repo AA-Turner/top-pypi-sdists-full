@@ -29,9 +29,9 @@ jobs:
     needs: version-guard
     permissions:
       contents: read
-    uses: invoice-cloud/Flywheel/.github/workflows/story-lint.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/story-lint.yml@v1.3.4
     with:
       stories_dir: ${{ inputs.stories_dir }}
       advisory: ${{ inputs.advisory }}
       install_from_local: false
-      flywheel_version: "1.3.3"
+      flywheel_version: "1.3.4"

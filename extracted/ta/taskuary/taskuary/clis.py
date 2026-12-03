@@ -85,7 +85,7 @@ KNOWN = [
 #           WebFetch and WebSearch each asked, 2026-11-06). Its other modes answer for us: auto, acceptEdits, bypassPermissions.
 #   codex   `workspace-write`: commands run in Codex's own sandbox without asking, and whatever needs the network or a folder
 #           outside the workspace is blocked and then ASKED for - a push, a fetch, an upload. `agent-full-access` asks nothing. What is
-#           let out of the sandbox reaches only the sites on the allowlist (egress.py, keyed on this mode).
+#           let out of the sandbox is judged as any other command is (presspolicy).
 #           No mode of codex-acp 2.5.0 asks for every command WITHOUT the sandbox, and it sends the mode's policies with each turn, so
 #           CODEX_CONFIG cannot say so either (docs/acp-transport.md). What the sandbox cannot do - launch a browser - it asks Taskuary
 #           for (`taskuary --browser`, browserview.ask_open).
@@ -317,6 +317,8 @@ def _require_restricted_mode(cmd: str):
 # no other agent of his reads). The CLI's own memory is off for a chat agent: a skill or a lesson goes through Taskuary's tools.
 # ...and that one is off for EVERY CLI Taskuary starts, not only a chat agent (agents.child_env, terminal.clean_env - 2026-11-12)
 NO_MEMORY = {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1'}
+# ...and Claude's MCP client lets a call of Taskuary's wait as long as his press may take (agenttools.held - its own timeout would cut it short)
+HELD_CALLS = {'MCP_TOOL_TIMEOUT': str(7 * 24 * 3600 * 1000)}
 HEADLESS_ENV = {'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS': '1', **NO_MEMORY}
 
 

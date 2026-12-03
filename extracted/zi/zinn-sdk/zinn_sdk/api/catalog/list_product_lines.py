@@ -70,8 +70,8 @@ def sync_detailed(
 
      Returns every active product line (Footprint-Free, Mainstream, …) with its marketing feature list
     and the entitlement grants shared by every plan in the line. **Public** — prices and product
-    definitions are public marketing data (docs/35 #19). Cacheable: the response carries a strong `ETag`
-    and `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
+    definitions are public marketing data (#19). Cacheable: the response carries a strong `ETag` and
+    `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
 
     Args:
         if_none_match (str | Unset):
@@ -104,8 +104,8 @@ def sync(
 
      Returns every active product line (Footprint-Free, Mainstream, …) with its marketing feature list
     and the entitlement grants shared by every plan in the line. **Public** — prices and product
-    definitions are public marketing data (docs/35 #19). Cacheable: the response carries a strong `ETag`
-    and `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
+    definitions are public marketing data (#19). Cacheable: the response carries a strong `ETag` and
+    `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
 
     Args:
         if_none_match (str | Unset):
@@ -133,8 +133,8 @@ async def asyncio_detailed(
 
      Returns every active product line (Footprint-Free, Mainstream, …) with its marketing feature list
     and the entitlement grants shared by every plan in the line. **Public** — prices and product
-    definitions are public marketing data (docs/35 #19). Cacheable: the response carries a strong `ETag`
-    and `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
+    definitions are public marketing data (#19). Cacheable: the response carries a strong `ETag` and
+    `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
 
     Args:
         if_none_match (str | Unset):
@@ -165,8 +165,8 @@ async def asyncio(
 
      Returns every active product line (Footprint-Free, Mainstream, …) with its marketing feature list
     and the entitlement grants shared by every plan in the line. **Public** — prices and product
-    definitions are public marketing data (docs/35 #19). Cacheable: the response carries a strong `ETag`
-    and `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
+    definitions are public marketing data (#19). Cacheable: the response carries a strong `ETag` and
+    `Cache-Control: public, max-age=60`; send `If-None-Match` for a `304`.
 
     Args:
         if_none_match (str | Unset):

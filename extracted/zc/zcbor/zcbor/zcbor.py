@@ -9,14 +9,26 @@ from regex import compile, S, M
 from pprint import pformat, pprint
 from os import path, linesep, makedirs
 from collections import defaultdict, namedtuple
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from typing import NamedTuple
 from argparse import ArgumentParser, ArgumentTypeError, RawDescriptionHelpFormatter, FileType
 from datetime import datetime
 from copy import copy
 from itertools import tee, chain
-from cbor2 import (loads, dumps, CBORTag, load, CBORDecodeValueError, CBORDecodeEOF, undefined,
+from cbor2 import (loads, dumps, CBORTag, CBORDecoder, CBORDecodeError, CBORDecodeEOF, undefined,
                    CBORSimpleValue)
+import cbor2
+import builtins
+
+if hasattr(cbor2, "frozendict"):
+    from cbor2 import frozendict as zfrozendict
+elif hasattr(cbor2, "FrozenDict"):
+    from cbor2 import FrozenDict as zfrozendict
+elif hasattr(builtins, "frozendict"):
+    from builtins import frozendict as zfrozendict
+else:
+    assert False, "Couldn't find a frozendict implementation."
+
 from yaml import safe_load as yaml_load, dump as yaml_dump
 from json import loads as json_load, dumps as json_dump
 from io import BytesIO
@@ -104,6 +116,24 @@ def counter(reset=False):
         return global_counter
     global_counter += 1
     return global_counter
+
+
+def strict_load(f):
+    """Strict variety of cbor2.load that ensures all data is consumed by a single CBOR element."""
+    dec = CBORDecoder(f)
+    obj = dec.decode()  # Raises CBORDecodeEOF or CBORDecodeError on failure.
+    try:
+        dec.read(1)
+    except CBORDecodeEOF:
+        return obj
+    else:
+        raise CBORDecodeError("Data not fully decoded.")
+
+
+def strict_loads(b):
+    """Strict variety of cbor2.loads that ensures all data is consumed."""
+    f = BytesIO(b)
+    return strict_load(f)
 
 
 def list_replace_if_not_null(lst, i, r):
@@ -1449,19 +1479,33 @@ class DataTranslator(CddlXcoder):
             "BSTR": lambda: (bytes,),
             "NIL": lambda: (type(None),),
             "UNDEF": lambda: (type(undefined),),
-            "ANY": lambda: (int, float, str, bytes, type(None), type(undefined), bool, list, dict),
+            "ANY": lambda: (int, float, str, bytes, type(None), type(undefined), bool, list, tuple,
+                            dict, zfrozendict),
             "BOOL": lambda: (bool,),
             "LIST": lambda: (tuple, list),
-            "MAP": lambda: (dict,),
+            "MAP": lambda: (dict, zfrozendict),
         }[self.type]()
 
     def _check_type(self, obj):
         """Check that the decoded object has the correct type."""
         if self.type not in ["OTHER", "GROUP", "UNION"]:
             exp_type = self._expected_type()
+            # cbor2 < 6 decodes simple values to CBORSimpleValue, which is a subclass of tuple, so
+            # it must not be taken as an array.
+            simple_as_list = self.type == "LIST" and isinstance(obj, CBORSimpleValue)
             self._decode_assert(
-                type(obj) in exp_type,
+                isinstance(obj, exp_type) and not simple_as_list,
                 f"{str(self)}: Wrong type ({type(obj)}) of {str(obj)}, expected {str(exp_type)}")
+            if self.type in ["INT", "UINT", "NINT"]:
+                # cbor2 gives a Python int for both uint and nint, and bool is a subclass of int, so
+                # check the CBOR type here: bool for bools, uint for values >= 0, and nint for
+                # values < 0.
+                cbor_type = "bool" if isinstance(obj, bool) else "uint" if obj >= 0 else "nint"
+                allowed = {"INT": ("uint", "nint"), "UINT": ("uint",), "NINT": ("nint",)}[self.type]
+                self._decode_assert(
+                    cbor_type in allowed,
+                    f"{str(self)}: Wrong type ({cbor_type}) of {str(obj)}, "
+                    f"expected {self.type.lower()}")
 
     def _check_value(self, obj):
         """Check that the decode value conforms to the restrictions in the CDDL."""
@@ -1777,7 +1821,7 @@ CBOR-formatted bstr, all elements must be bstrs. If not, it is a programmer erro
         """inverse of _from_yaml_obj"""
         if isinstance(obj, list) or isinstance(obj, tuple):
             return [self._to_yaml_obj(elem) for elem in obj]
-        elif isinstance(obj, dict):
+        elif isinstance(obj, (dict, zfrozendict)):
             retval = dict()
             i = 0
             for key, val in obj.items():
@@ -1789,16 +1833,10 @@ CBOR-formatted bstr, all elements must be bstrs. If not, it is a programmer erro
                     retval[key] = self._to_yaml_obj(val)
             return retval
         elif isinstance(obj, bytes):
-            f = BytesIO(obj)
             try:
-                bstr_obj = self._to_yaml_obj(load(f))
-            except (CBORDecodeValueError, CBORDecodeEOF):
-                # failed decoding
+                bstr_obj = self._to_yaml_obj(strict_loads(obj))
+            except CBORDecodeError:
                 bstr_obj = obj.hex()
-            else:
-                if f.read(1) != b'':
-                    # not fully decoded
-                    bstr_obj = obj.hex()
             return {"zcbor_bstr": bstr_obj}
         elif isinstance(obj, CBORTag):
             return {"zcbor_tag": obj.tag, "zcbor_tag_val": self._to_yaml_obj(obj.value)}
@@ -1835,7 +1873,13 @@ CBOR-formatted bstr, all elements must be bstrs. If not, it is a programmer erro
         """CBOR object => JSON str"""
         self.validate_obj(obj)
         json_obj = self._to_yaml_obj(obj) if yaml_compat else obj
-        return json_dump(json_obj)
+
+        def zfrozendict_to_dict(obj):
+            if isinstance(obj, zfrozendict):
+                return dict(obj)
+            raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
+
+        return json_dump(json_obj, default=zfrozendict_to_dict)
 
     def str_to_json(self, cbor_str, yaml_compat=False):
         """CBOR bytestring => JSON str"""
@@ -2563,7 +2607,7 @@ class CodeGenerator(CddlXcoder):
         if self.mode == "decode":
             xcoders.append(xcoder())
             xcoders.extend(range_checks)
-        elif self.type == "BSTR" and self.cbor:
+        elif self.type == "BSTR" and self.cbor and not self.cbor.is_entry_type():
             xcoders.append(xcoder())
             xcoders.extend(self.range_checks("tmp_str"))
         else:
@@ -3313,7 +3357,7 @@ def read_data(args, cddl):
         cbor_str = bytes.fromhex(f.read().replace("\n", ""))
         cddl.validate_str(cbor_str)
     else:
-        f = sys.stdin.buffer if args.input == "-" else open(args.input, "rb", encoding="utf-8")
+        f = sys.stdin.buffer if args.input == "-" else open(args.input, "rb")
         cbor_str = f.read()
         cddl.validate_str(cbor_str)
 

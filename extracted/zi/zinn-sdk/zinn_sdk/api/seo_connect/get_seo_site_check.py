@@ -72,7 +72,7 @@ def sync_detailed(
     """One cloak check or lab test, with its result.
 
     Args:
-        check_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        check_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -102,7 +102,7 @@ def sync(
     """One cloak check or lab test, with its result.
 
     Args:
-        check_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        check_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -127,7 +127,7 @@ async def asyncio_detailed(
     """One cloak check or lab test, with its result.
 
     Args:
-        check_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        check_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -155,7 +155,7 @@ async def asyncio(
     """One cloak check or lab test, with its result.
 
     Args:
-        check_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        check_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

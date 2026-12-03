@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable, NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 import requests
 import yaml
@@ -233,6 +233,22 @@ class AuthoringSessionZeroConsumptionError(AuthoringSessionUnreadableError):
         super().__init__(session_id, 200, filing_pr, summary="zero consumption response")
         self.args = (f"Devin session {session_id}: the {source} returned total_acus 0",)
         self.outcome = f"has a zero consumption response (total_acus 0 from the {source})"
+
+
+class AuthoringDivisionUnavailableError(RuntimeError):
+    """A session with more than one filing cannot be divided by billing day (METH-224).
+
+    Raised when the session's filings cannot be found and confirmed complete, or
+    its ``consumption_by_date`` cannot be read or gives this filing nothing. The
+    story's authoring fields are written null with a warning; unlike
+    :class:`AuthoringSessionUnreadableError`, the run's exit result is unchanged.
+    """
+
+    def __init__(self, session_id: str, reason: str, filing_pr: str = "") -> None:
+        super().__init__(f"Devin session {session_id}: {reason}")
+        self.session_id = session_id
+        self.reason = reason
+        self.filing_pr = filing_pr
 
 
 @dataclass
@@ -546,6 +562,69 @@ class AuthoringRead(NamedTuple):
     source: str
 
 
+CONSUMPTION_GRANTS = (
+    "grant ViewOrgConsumption to an organization service user or "
+    "ViewAccountConsumption to an enterprise service user"
+)
+
+
+class _ConsumptionFailure(NamedTuple):
+    """Why one consumption read yielded no ``total_acus``, and its HTTP status if any."""
+
+    reason: str
+    status_code: int | None
+
+
+def _read_consumption_total(url: str, headers: dict[str, str]) -> float | _ConsumptionFailure:
+    """``total_acus`` from one consumption endpoint, or why the read failed."""
+    try:
+        resp = requests.get(url, headers=headers, timeout=30)
+    except requests.RequestException as exc:
+        return _ConsumptionFailure(f"no HTTP status ({exc})", None)
+    if not resp.ok:
+        return _ConsumptionFailure(f"HTTP {resp.status_code}", resp.status_code)
+    try:
+        total = _as_dict(resp.json()).get("total_acus")
+    except ValueError:
+        return _ConsumptionFailure(
+            f"HTTP {resp.status_code} and a body that is not JSON", resp.status_code
+        )
+    if not isinstance(total, (int, float)) or isinstance(total, bool):
+        return _ConsumptionFailure(
+            f"HTTP {resp.status_code} and no numeric total_acus", resp.status_code
+        )
+    return float(total)
+
+
+def _exhausted_consumption_error(
+    session_id: str, organization: _ConsumptionFailure, enterprise: _ConsumptionFailure
+) -> AuthoringSessionUnreadableError:
+    """The unreadable-session error once both consumption reads have failed."""
+    if organization.status_code == enterprise.status_code == 403:
+        return AuthoringSessionUnreadableError(
+            session_id,
+            403,
+            detail=(
+                f"HTTP 403 from the {SOURCE_SESSION_READ}, the {SOURCE_ORG_CONSUMPTION} and the "
+                f"{SOURCE_ENTERPRISE_CONSUMPTION}; {CONSUMPTION_GRANTS}"
+            ),
+        )
+
+    def status(failure: _ConsumptionFailure) -> str:
+        return f"HTTP {failure.status_code}" if failure.status_code is not None else "no status"
+
+    return AuthoringSessionUnreadableError(
+        session_id,
+        enterprise.status_code if enterprise.status_code is not None else organization.status_code,
+        detail=(
+            f"HTTP 403 from the {SOURCE_SESSION_READ}; the {SOURCE_ORG_CONSUMPTION} failed with "
+            f"{organization.reason}; the {SOURCE_ENTERPRISE_CONSUMPTION} failed with "
+            f"{enterprise.reason}; {CONSUMPTION_GRANTS}"
+        ),
+        summary=f"organization {status(organization)}, enterprise {status(enterprise)}",
+    )
+
+
 def read_session_consumption_acus(
     session_id: str,
     api_token: str,
@@ -555,11 +634,12 @@ def read_session_consumption_acus(
     """``total_acus`` of a session from Devin consumption, for a refused session read.
 
     ``GET /v3/organizations/{org_id}/consumption/daily/sessions/devin-<id>`` first,
-    and ``GET /v3/enterprise/consumption/daily/sessions/devin-<id>`` only when that
-    answers HTTP 403; neither is given a time range (METH-222). Both refused,
-    another failure, or no numeric ``total_acus`` raises
-    :class:`AuthoringSessionUnreadableError`; ``total_acus`` 0 raises
-    :class:`AuthoringSessionZeroConsumptionError`.
+    and ``GET /v3/enterprise/consumption/daily/sessions/devin-<id>`` once when that
+    read fails — any unsuccessful HTTP status, a connection error or timeout, or no
+    numeric ``total_acus`` (METH-223); neither is given a time range (METH-222).
+    Both failing raises :class:`AuthoringSessionUnreadableError` naming each failure
+    and both consumption grants; ``total_acus`` 0 from either raises
+    :class:`AuthoringSessionZeroConsumptionError` without another read.
     """
     root = api_root.strip().rstrip("/") or DEFAULT_DEVIN_API_ROOT
     devin_id = f"devin-{_bare_session_id(session_id)}"
@@ -568,40 +648,93 @@ def read_session_consumption_acus(
         (SOURCE_ORG_CONSUMPTION, f"{root}/v3/organizations/{org_id}/consumption/daily/sessions"),
         (SOURCE_ENTERPRISE_CONSUMPTION, f"{root}/v3/enterprise/consumption/daily/sessions"),
     )
+    failures: list[_ConsumptionFailure] = []
     for source, base in reads:
-        try:
-            resp = requests.get(f"{base}/{devin_id}", headers=headers, timeout=30)
-        except requests.RequestException as exc:
-            raise AuthoringSessionUnreadableError(
-                session_id, None, detail=f"the {source} failed: {exc}"
-            ) from exc
-        if resp.status_code == 403:
+        total = _read_consumption_total(f"{base}/{devin_id}", headers)
+        if isinstance(total, _ConsumptionFailure):
+            failures.append(total)
             continue
-        if not resp.ok:
-            raise AuthoringSessionUnreadableError(
-                session_id,
-                resp.status_code,
-                detail=f"HTTP {resp.status_code} from the {source}",
-            )
-        try:
-            total = _as_dict(resp.json()).get("total_acus")
-        except ValueError:
-            total = None
-        if not isinstance(total, (int, float)) or isinstance(total, bool):
-            raise AuthoringSessionUnreadableError(
-                session_id, resp.status_code, detail=f"no numeric total_acus from the {source}"
-            )
         if total == 0:
             raise AuthoringSessionZeroConsumptionError(session_id, source)
-        return AuthoringRead(float(total), source)
-    raise AuthoringSessionUnreadableError(
-        session_id,
-        403,
-        detail=(
-            f"HTTP 403 from the {SOURCE_SESSION_READ}, the {SOURCE_ORG_CONSUMPTION} and the "
-            f"{SOURCE_ENTERPRISE_CONSUMPTION}; grant ViewOrgConsumption to an organization "
-            "service user or ViewAccountConsumption to an enterprise service user"
-        ),
+        return AuthoringRead(total, source)
+    raise _exhausted_consumption_error(session_id, *failures)
+
+
+class DailyConsumption(NamedTuple):
+    """A session's ``consumption_by_date`` as ``(date, acus)`` pairs, and the read it came from."""
+
+    entries: list[tuple[int, float]]
+    source: str
+
+
+def _read_consumption_days(
+    url: str, headers: dict[str, str]
+) -> list[tuple[int, float]] | _ConsumptionFailure:
+    """``consumption_by_date`` from one consumption endpoint, or why the read failed."""
+    try:
+        resp = requests.get(url, headers=headers, timeout=30)
+    except requests.RequestException as exc:
+        return _ConsumptionFailure(f"no HTTP status ({exc})", None)
+    if not resp.ok:
+        return _ConsumptionFailure(f"HTTP {resp.status_code}", resp.status_code)
+    try:
+        days = _as_dict(resp.json()).get("consumption_by_date")
+    except ValueError:
+        return _ConsumptionFailure(
+            f"HTTP {resp.status_code} and a body that is not JSON", resp.status_code
+        )
+    if not isinstance(days, list):
+        return _ConsumptionFailure(
+            f"HTTP {resp.status_code} and no consumption_by_date", resp.status_code
+        )
+    entries: list[tuple[int, float]] = []
+    for day in days:
+        entry = _as_dict(day)
+        date, acus = entry.get("date"), entry.get("acus")
+        if (
+            not isinstance(date, int)
+            or isinstance(date, bool)
+            or not isinstance(acus, (int, float))
+            or isinstance(acus, bool)
+        ):
+            return _ConsumptionFailure(
+                f"HTTP {resp.status_code} and a consumption_by_date entry without a numeric "
+                "date and acus",
+                resp.status_code,
+            )
+        entries.append((date, float(acus)))
+    return entries
+
+
+def read_session_consumption_days(
+    session_id: str,
+    api_token: str,
+    org_id: str,
+    api_root: str = DEFAULT_DEVIN_API_ROOT,
+) -> DailyConsumption:
+    """``consumption_by_date`` of a session with more than one filing (METH-224).
+
+    The same two reads as :func:`read_session_consumption_acus`, in the same
+    order and without a time range: organization first, enterprise once when that
+    read fails or has no ``consumption_by_date``. Both failing raises
+    :class:`AuthoringDivisionUnavailableError` naming each failure.
+    """
+    root = api_root.strip().rstrip("/") or DEFAULT_DEVIN_API_ROOT
+    devin_id = f"devin-{_bare_session_id(session_id)}"
+    headers = {"Authorization": f"Bearer {api_token}"}
+    reads = (
+        (SOURCE_ORG_CONSUMPTION, f"{root}/v3/organizations/{org_id}/consumption/daily/sessions"),
+        (SOURCE_ENTERPRISE_CONSUMPTION, f"{root}/v3/enterprise/consumption/daily/sessions"),
+    )
+    failures: list[str] = []
+    for source, base in reads:
+        days = _read_consumption_days(f"{base}/{devin_id}", headers)
+        if isinstance(days, _ConsumptionFailure):
+            failures.append(f"the {source} failed with {days.reason}")
+            continue
+        return DailyConsumption(days, source)
+    raise AuthoringDivisionUnavailableError(
+        session_id, "no daily consumption: " + "; ".join(failures)
     )
 
 
@@ -1514,17 +1647,154 @@ def _is_story_file(filename: str, stories_root: Path) -> bool:
 _JIRA_KEY_NAME_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 
 
-def story_files_added(
-    pr_number: int, repo_slug: str, fetch: JsonFetcher, stories_root: Path
-) -> int:
-    """How many story files *pr_number* added (epic markers excluded)."""
+def _story_files_in(files: JsonValue | None, stories_root: Path) -> int:
     count = 0
-    for changed in _as_list(fetch(f"repos/{repo_slug}/pulls/{pr_number}/files")):
+    for changed in _as_list(files):
         entry = _as_dict(changed)
         filename = _as_str(entry.get("filename"))
         if _as_str(entry.get("status")) == "added" and filename:
             count += 1 if _is_story_file(filename, stories_root) else 0
     return count
+
+
+def story_files_added(
+    pr_number: int, repo_slug: str, fetch: JsonFetcher, stories_root: Path
+) -> int:
+    """How many story files *pr_number* added (epic markers excluded)."""
+    return _story_files_in(fetch(f"repos/{repo_slug}/pulls/{pr_number}/files"), stories_root)
+
+
+# GitHub's search answers one page; the fetcher asks for 100 items.
+FILING_SEARCH_PAGE_SIZE = 100
+BILLING_DAY_OFFSET_SECONDS = 8 * 3600
+_DAY_SECONDS = 86400
+
+
+def filing_search_path(repo_slug: str, session_id: str) -> str:
+    """GitHub issue-search path for the PRs of *repo_slug* whose body holds *session_id*."""
+    query = f"repo:{repo_slug} is:pr in:body {_bare_session_id(session_id)}"
+    return f"search/issues?q={quote_plus(query)}"
+
+
+class Filing(NamedTuple):
+    """A merged PR that names a session and added a story file, and when it was opened."""
+
+    number: int
+    created_at: datetime
+
+
+def find_session_filings(
+    session_id: str,
+    filing_pr: int,
+    repo_slug: str,
+    fetch: JsonFetcher,
+    stories_root: Path,
+) -> list[Filing]:
+    """Every filing of *session_id* in *repo_slug*, oldest first (METH-224).
+
+    One GitHub issue search over PR bodies (:func:`filing_search_path`), which
+    matches the id inside a session link. A result is a filing when
+    :func:`session_ids_in_pr_body` names the session in its body, it was merged
+    and :func:`story_files_added`'s rules count a story file in it. Raises
+    :class:`AuthoringDivisionUnavailableError` when the search fails or cannot be
+    confirmed complete: no readable answer, ``incomplete_results`` not false,
+    fewer items than ``total_count`` (a short page), *filing_pr* missing from the
+    results, or a candidate without a readable ``created_at`` or files list.
+    """
+    bare = _bare_session_id(session_id)
+
+    def unconfirmed(reason: str) -> AuthoringDivisionUnavailableError:
+        return AuthoringDivisionUnavailableError(
+            session_id, f"the search for its filings {reason}"
+        )
+
+    page = fetch(filing_search_path(repo_slug, bare))
+    if not isinstance(page, dict):
+        raise unconfirmed("failed (no readable GitHub search response)")
+    if page.get("incomplete_results") is not False:
+        raise unconfirmed("is incomplete (GitHub reported incomplete_results)")
+    items = _as_list(page.get("items"))
+    total = _as_int(page.get("total_count"))
+    if total is None or total != len(items) or total > FILING_SEARCH_PAGE_SIZE:
+        raise unconfirmed(f"is incomplete ({len(items)} of {total} results returned)")
+    filings: list[Filing] = []
+    seen: set[int] = set()
+    for item in items:
+        entry = _as_dict(item)
+        number = _as_int(entry.get("number"))
+        if number is None:
+            raise unconfirmed("returned a result without a PR number")
+        seen.add(number)
+        if bare not in {
+            _bare_session_id(s) for s in session_ids_in_pr_body(_as_str(entry.get("body")))
+        }:
+            continue
+        if not _as_str(_as_dict(entry.get("pull_request")).get("merged_at")):
+            continue
+        files = fetch(f"repos/{repo_slug}/pulls/{number}/files")
+        if not isinstance(files, list):
+            raise unconfirmed(f"could not read the files of PR #{number}")
+        if number != filing_pr and _story_files_in(files, stories_root) < 1:
+            continue
+        created = _parse_ts(entry.get("created_at"))
+        if created is None:
+            raise unconfirmed(f"returned PR #{number} without a created_at")
+        filings.append(Filing(number, created))
+    if filing_pr not in seen or filing_pr not in {f.number for f in filings}:
+        raise unconfirmed(f"did not return the filing PR #{filing_pr}")
+    return sorted(filings, key=lambda f: (f.created_at, f.number))
+
+
+def billing_day(moment: datetime | int) -> int:
+    """Index of the Devin billing day (starting 08:00 UTC) holding *moment* (Unix seconds)."""
+    seconds = int(moment.timestamp()) if isinstance(moment, datetime) else moment
+    return (seconds - BILLING_DAY_OFFSET_SECONDS) // _DAY_SECONDS
+
+
+def _billing_day_label(day: int) -> str:
+    start = day * _DAY_SECONDS + BILLING_DAY_OFFSET_SECONDS
+    return datetime.fromtimestamp(start, UTC).date().isoformat()
+
+
+def divide_session_days(
+    session_id: str, filings: list[Filing], filing_pr: int, days: DailyConsumption
+) -> AuthoringRead:
+    """*filing_pr*'s billing-day share of a session's ``consumption_by_date`` (METH-224).
+
+    The filing takes the entries after the previous distinct filing day up to and
+    including its own (the first filing: every entry up to its day), shared
+    equally with filings opened on the same billing day. Entries after the last
+    filing's day are charged to no filing. A window adding up to zero raises
+    :class:`AuthoringDivisionUnavailableError`.
+    """
+    filing_days = sorted({billing_day(f.created_at) for f in filings})
+    own = billing_day(next(f.created_at for f in filings if f.number == filing_pr))
+    index = filing_days.index(own)
+    after = filing_days[index - 1] if index else None
+    taken = [
+        (billing_day(date), acus)
+        for date, acus in days.entries
+        if billing_day(date) <= own and (after is None or billing_day(date) > after)
+    ]
+    last = filing_days[-1]
+    uncharged = sorted({billing_day(d) for d, _ in days.entries if billing_day(d) > last})
+    window = sum(acus for _day, acus in taken)
+    if window == 0:
+        raise AuthoringDivisionUnavailableError(
+            session_id, f"its billing-day window for PR #{filing_pr} adds up to zero"
+        )
+    sharing = sum(1 for f in filings if billing_day(f.created_at) == own)
+
+    def labels(day_indexes: list[int]) -> str:
+        return ", ".join(_billing_day_label(d) for d in day_indexes) or "none"
+
+    detail = (
+        f"{days.source}, divided by billing day: filings "
+        f"{', '.join(f'#{f.number}' for f in filings)}; took "
+        f"{labels(sorted({d for d, _ in taken}))}"
+        f"{f' shared by {sharing}' if sharing > 1 else ''}; uncharged {labels(uncharged)}"
+    )
+    return AuthoringRead(window / sharing, detail)
 
 
 def derive_authoring_cost(
@@ -1536,6 +1806,7 @@ def derive_authoring_cost(
     repo_root: Path,
     session_acus: Callable[[str], dict[str, float] | None],
     session_read: Callable[[str], AuthoringRead | float] | None = None,
+    session_days: Callable[[str], DailyConsumption] | None = None,
 ) -> tuple[float | None, int | None]:
     """The story's share of its filing PR's Devin sessions' ACUs, and their count.
 
@@ -1548,6 +1819,13 @@ def derive_authoring_cost(
     ``(None, None)``, with the reason logged, without a filing commit, a filing PR,
     a successful list walk, or any session. A named session without a cost raises
     :class:`AuthoringSessionUnreadableError`.
+
+    With *session_days* as well, each named session's filings are found first
+    (:func:`find_session_filings`): one filing is read through *session_read* as
+    above; more than one is charged this filing's billing-day share of the
+    session's ``consumption_by_date`` (:func:`divide_session_days`, METH-224).
+    A search that cannot be confirmed or a division that cannot be computed
+    raises :class:`AuthoringDivisionUnavailableError`.
     """
 
     def null(reason: str) -> tuple[None, None]:
@@ -1568,7 +1846,22 @@ def derive_authoring_cost(
     if session_read is not None:
         for session_id in named:
             try:
-                value = session_read(session_id)
+                filings = (
+                    find_session_filings(session_id, filing_pr, repo_slug, fetch, stories_root)
+                    if session_days is not None
+                    else []
+                )
+                value: AuthoringRead | float
+                if session_days is not None and len(filings) > 1:
+                    value = divide_session_days(
+                        session_id, filings, filing_pr, session_days(session_id)
+                    )
+                else:
+                    value = session_read(session_id)
+            except AuthoringDivisionUnavailableError as exc:
+                exc.filing_pr = pr_url
+                null(f"session {session_id} named in {pr_url} cannot be divided ({exc.reason})")
+                raise
             except AuthoringSessionUnreadableError as exc:
                 exc.filing_pr = pr_url
                 null(f"failed read of session {session_id} named in {pr_url} ({exc})")
@@ -1631,6 +1924,7 @@ def build_authoring_deriver(
     stories_dir: str = DEFAULT_STORIES_DIR,
     repo_root: Path | None = None,
     session_read: Callable[[str], AuthoringRead | float] | None = None,
+    session_days: Callable[[str], DailyConsumption] | None = None,
 ) -> AuthoringDeriver | None:
     """Build a ``story path -> (authoring_acus, authoring_sessions)`` deriver.
 
@@ -1656,6 +1950,7 @@ def build_authoring_deriver(
             repo_root=root,
             session_acus=session_acus,
             session_read=session_read,
+            session_days=session_days,
         )
 
     return derive
@@ -2148,6 +2443,14 @@ def scan_and_populate(
                 )
                 results.authoring_unreadable.append((story_path, exc.session_id, exc.summary))
                 authoring_acus, authoring_sessions = None, None
+            except AuthoringDivisionUnavailableError as exc:
+                print(
+                    f"::warning::{filepath}: authoring session {exc.session_id} named in "
+                    f"{exc.filing_pr or 'the filing PR'} files more than once and cannot be "
+                    f"divided by billing day: {exc.reason}; authoring_acus and "
+                    "authoring_sessions are written as null"
+                )
+                authoring_acus, authoring_sessions = None, None
             try:
                 sidecar_path = str(
                     write_story_sidecar(
@@ -2211,7 +2514,7 @@ def _derive_authoring(
         return None, None
     try:
         return deriver(story_path)
-    except AuthoringSessionUnreadableError:
+    except (AuthoringSessionUnreadableError, AuthoringDivisionUnavailableError):
         raise
     except Exception as exc:  # noqa: BLE001 — enrichment never fails the writeback
         logger.warning("Could not derive authoring cost for %s: %s", story_path, exc)
@@ -2418,6 +2721,7 @@ def main() -> int:
         lambda pr_url: fetch_pr_session_acus(pr_url, api_token, org_id, api_root),
         stories_dir=args.stories_dir,
         session_read=lambda sid: read_named_session_acus(sid, api_token, org_id, api_root),
+        session_days=lambda sid: read_session_consumption_days(sid, api_token, org_id, api_root),
     )
     try:
         results = scan_and_populate(

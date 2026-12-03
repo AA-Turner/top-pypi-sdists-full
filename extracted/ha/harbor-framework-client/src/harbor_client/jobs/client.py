@@ -8,6 +8,9 @@ from ..types.jobs_submit_response import JobsSubmitResponse_adapter
 from ..types.jobs_list_tasks_bad_request_response import (
     JobsListTasksBadRequestResponse_adapter,
 )
+from ..types.jobs_list_outcomes_bad_request_response import (
+    JobsListOutcomesBadRequestResponse_adapter,
+)
 from ..types.jobs_list_bad_request_response import JobsListBadRequestResponse_adapter
 from ..types import (
     BadRequestEncoded,
@@ -27,8 +30,13 @@ from ..types import (
     JobsCopyRequest,
     JobsGetFiltersRequestField,
     JobsGetOverviewRequestForceCombined,
+    JobsGetRequestAttempts,
     JobSharing,
     JobsListBadRequestResponse,
+    JobsListOutcomesBadRequestResponse,
+    JobsListOutcomesRequestMetric,
+    JobsListOutcomesResponse,
+    JobsListOutcomesResponseItemsItem,
     JobsListRequestSort,
     JobsListTasksBadRequestResponse,
     JobsListTasksRequestSortBy,
@@ -99,6 +107,7 @@ class JobsClient(BaseService):
         self._get_filters_config: SdkConfig = {}
         self._list_tasks_config: SdkConfig = {}
         self._import_results_config: SdkConfig = {}
+        self._list_outcomes_config: SdkConfig = {}
         self._get_overview_config: SdkConfig = {}
         self._get_comparison_config: SdkConfig = {}
 
@@ -270,6 +279,16 @@ class JobsClient(BaseService):
         :return: The service instance for method chaining.
         """
         self._import_results_config = config
+        return self
+
+    def set_list_outcomes_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for list_outcomes.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._list_outcomes_config = config
         return self
 
     def set_get_overview_config(self, config: SdkConfig):
@@ -484,12 +503,18 @@ class JobsClient(BaseService):
 
     @cast_models
     def get(
-        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+        self,
+        job_id: str,
+        *,
+        attempts: JobsGetRequestAttempts = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
     ) -> JobResponse:
         """get
 
         :param job_id: job_id
         :type job_id: str
+        :param attempts: attempts, defaults to None
+        :type attempts: JobsGetRequestAttempts, optional
         ...
         :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
         ...
@@ -498,6 +523,7 @@ class JobsClient(BaseService):
         """
 
         Validator(str).validate(job_id, "job_id")
+        Validator(JobsGetRequestAttempts).is_optional().validate(attempts, "attempts")
 
         resolved_config = self._get_resolved_config(self._get_config, request_options)
 
@@ -511,6 +537,7 @@ class JobsClient(BaseService):
                 "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
             )
             .add_path("job_id", job_id)
+            .add_query("attempts", attempts)
             .add_error(401, UnauthorizedEncoded)
             .add_error(403, ForbiddenEncoded)
             .add_error(404, NotFoundEncoded)
@@ -1570,6 +1597,123 @@ class JobsClient(BaseService):
         )
 
     @cast_models
+    def list_outcomes(
+        self,
+        *,
+        job_ids: str,
+        page_size: str = SENTINEL,
+        cursor: str = SENTINEL,
+        page: str = SENTINEL,
+        row_groups: str = SENTINEL,
+        metric: JobsListOutcomesRequestMetric = SENTINEL,
+        reward: str = SENTINEL,
+        legend: str = SENTINEL,
+        values: str = SENTINEL,
+        min: str = SENTINEL,
+        max: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> SyncPager[JobsListOutcomesResponseItemsItem]:
+        """Returns complete matching rows with a soft target of 1000 trials per page. page_size caps rows (default 50, maximum 100). At least one whole row is returned when results remain, including rows exceeding the trial target. Continuation advances by rows actually returned and supports changing page_size. Optional page enables numbered navigation with exact pagination metadata in the same request; omit page when following a cursor. The authoritative database read has an eight-second execution budget scoped to this operation.
+
+        :param job_ids: job_ids
+        :type job_ids: str
+        :param page_size: page_size, defaults to None
+        :type page_size: str, optional
+        :param cursor: cursor, defaults to None
+        :type cursor: str, optional
+        :param page: page, defaults to None
+        :type page: str, optional
+        :param row_groups: row_groups, defaults to None
+        :type row_groups: str, optional
+        :param metric: metric, defaults to None
+        :type metric: JobsListOutcomesRequestMetric, optional
+        :param reward: reward, defaults to None
+        :type reward: str, optional
+        :param legend: legend, defaults to None
+        :type legend: str, optional
+        :param values: values, defaults to None
+        :type values: str, optional
+        :param min: min, defaults to None
+        :type min: str, optional
+        :param max: max, defaults to None
+        :type max: str, optional
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: SyncPager[JobsListOutcomesResponseItemsItem]
+        """
+
+        Validator(str).validate(job_ids, "job_ids")
+        Validator(str).is_optional().validate(page_size, "page_size")
+        Validator(str).is_optional().validate(cursor, "cursor")
+        Validator(str).is_optional().validate(page, "page")
+        Validator(str).is_optional().validate(row_groups, "row_groups")
+        Validator(JobsListOutcomesRequestMetric).is_optional().validate(
+            metric, "metric"
+        )
+        Validator(str).is_optional().validate(reward, "reward")
+        Validator(str).is_optional().validate(legend, "legend")
+        Validator(str).is_optional().validate(values, "values")
+        Validator(str).is_optional().validate(min, "min")
+        Validator(str).is_optional().validate(max, "max")
+
+        resolved_config = self._get_resolved_config(
+            self._list_outcomes_config, request_options
+        )
+
+        def _paginate() -> Generator[
+            List[JobsListOutcomesResponseItemsItem], None, None
+        ]:
+            nonlocal cursor
+            while True:
+                serialized_request = (
+                    Serializer(
+                        f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/jobs/outcomes",
+                        [self.get_access_token(resolved_config)],
+                        resolved_config,
+                    )
+                    .add_header(
+                        "Harbor-API-Version",
+                        self._global_headers.get("Harbor-API-Version"),
+                    )
+                    .add_query("job_ids", job_ids)
+                    .add_query("page_size", page_size)
+                    .add_query("cursor", cursor)
+                    .add_query("page", page)
+                    .add_query("row_groups", row_groups)
+                    .add_query("metric", metric)
+                    .add_query("reward", reward)
+                    .add_query("legend", legend)
+                    .add_query("values", values)
+                    .add_query("min", min)
+                    .add_query("max", max)
+                    .add_error(401, UnauthorizedEncoded)
+                    .add_error(403, ForbiddenEncoded)
+                    .add_error(404, NotFoundEncoded)
+                    .add_error(500, InternalServerErrorEncoded)
+                    .serialize()
+                    .set_method("GET")
+                )
+                response, status, content = self.send_request(serialized_request)
+                parsed_response = (
+                    JobsListOutcomesResponse.model_validate(response)
+                    if should_validate_response(resolved_config)
+                    else construct_lenient(JobsListOutcomesResponse, response)
+                )
+                current_page = parsed_response.items
+
+                yield current_page
+
+                next_cursor = parsed_response.next_cursor
+                if not next_cursor:
+                    break
+
+                cursor = next_cursor
+
+        return SyncPager(_paginate(), lambda: self._last_response)
+
+    @cast_models
     def get_overview(
         self,
         *,
@@ -1743,9 +1887,20 @@ class RawJobsClient:
         return HttpResponse(data=data, response=self._client._last_response)
 
     def get(
-        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+        self,
+        job_id: str,
+        *,
+        attempts: JobsGetRequestAttempts = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
     ) -> HttpResponse[JobResponse]:
-        data = JobsClient.get(self._client, job_id, request_options=request_options)
+        data = JobsClient.get(
+            self._client,
+            job_id,
+            **dict[str, Any](
+                {k: v for k, v in {"attempts": attempts}.items() if v is not SENTINEL}
+            ),
+            request_options=request_options,
+        )
         return HttpResponse(data=data, response=self._client._last_response)
 
     def rename(
@@ -2100,6 +2255,47 @@ class RawJobsClient:
         )
         return HttpResponse(data=data, response=self._client._last_response)
 
+    def list_outcomes(
+        self,
+        *,
+        job_ids: str,
+        page_size: str = SENTINEL,
+        cursor: str = SENTINEL,
+        page: str = SENTINEL,
+        row_groups: str = SENTINEL,
+        metric: JobsListOutcomesRequestMetric = SENTINEL,
+        reward: str = SENTINEL,
+        legend: str = SENTINEL,
+        values: str = SENTINEL,
+        min: str = SENTINEL,
+        max: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[SyncPager[JobsListOutcomesResponseItemsItem]]:
+        data = JobsClient.list_outcomes(
+            self._client,
+            job_ids=job_ids,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {
+                        "page_size": page_size,
+                        "cursor": cursor,
+                        "page": page,
+                        "row_groups": row_groups,
+                        "metric": metric,
+                        "reward": reward,
+                        "legend": legend,
+                        "values": values,
+                        "min": min,
+                        "max": max,
+                    }.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response_source=lambda: data.last_response)
+
     def get_overview(
         self,
         *,
@@ -2188,9 +2384,19 @@ class AsyncJobsClient(JobsClient):
         )
 
     def get(
-        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+        self,
+        job_id: str,
+        *,
+        attempts: JobsGetRequestAttempts = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
     ) -> Awaitable[JobResponse]:  # type: ignore[override]
-        return to_async(super().get)(job_id, request_options=request_options)
+        return to_async(super().get)(
+            job_id,
+            **dict[str, Any](
+                {k: v for k, v in {"attempts": attempts}.items() if v is not SENTINEL}
+            ),
+            request_options=request_options,
+        )
 
     def rename(
         self,
@@ -2533,6 +2739,55 @@ class AsyncJobsClient(JobsClient):
             request_options=request_options,
         )
 
+    def list_outcomes(
+        self,
+        *,
+        job_ids: str,
+        page_size: str = SENTINEL,
+        cursor: str = SENTINEL,
+        page: str = SENTINEL,
+        row_groups: str = SENTINEL,
+        metric: JobsListOutcomesRequestMetric = SENTINEL,
+        reward: str = SENTINEL,
+        legend: str = SENTINEL,
+        values: str = SENTINEL,
+        min: str = SENTINEL,
+        max: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> AsyncPager[JobsListOutcomesResponseItemsItem]:  # type: ignore[override]
+        sync_pager = super().list_outcomes(
+            job_ids=job_ids,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {
+                        "page_size": page_size,
+                        "cursor": cursor,
+                        "page": page,
+                        "row_groups": row_groups,
+                        "metric": metric,
+                        "reward": reward,
+                        "legend": legend,
+                        "values": values,
+                        "min": min,
+                        "max": max,
+                    }.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+
+        async def _paginate():
+            pages = iter(sync_pager.iter_pages())
+            while True:
+                page = await to_async(next)(pages, None)
+                if page is None:
+                    break
+                yield page
+
+        return AsyncPager(_paginate(), lambda: sync_pager.last_response)
+
     def get_overview(
         self,
         *,
@@ -2619,10 +2874,19 @@ class AsyncRawJobsClient:
         return HttpResponse(data=data, response=self._client._last_response)
 
     async def get(
-        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+        self,
+        job_id: str,
+        *,
+        attempts: JobsGetRequestAttempts = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
     ) -> HttpResponse[JobResponse]:
         data = await AsyncJobsClient.get(
-            self._client, job_id, request_options=request_options
+            self._client,
+            job_id,
+            **dict[str, Any](
+                {k: v for k, v in {"attempts": attempts}.items() if v is not SENTINEL}
+            ),
+            request_options=request_options,
         )
         return HttpResponse(data=data, response=self._client._last_response)
 
@@ -2977,6 +3241,47 @@ class AsyncRawJobsClient:
             request_options=request_options,
         )
         return HttpResponse(data=data, response=self._client._last_response)
+
+    def list_outcomes(
+        self,
+        *,
+        job_ids: str,
+        page_size: str = SENTINEL,
+        cursor: str = SENTINEL,
+        page: str = SENTINEL,
+        row_groups: str = SENTINEL,
+        metric: JobsListOutcomesRequestMetric = SENTINEL,
+        reward: str = SENTINEL,
+        legend: str = SENTINEL,
+        values: str = SENTINEL,
+        min: str = SENTINEL,
+        max: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[AsyncPager[JobsListOutcomesResponseItemsItem]]:
+        data = AsyncJobsClient.list_outcomes(
+            self._client,
+            job_ids=job_ids,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {
+                        "page_size": page_size,
+                        "cursor": cursor,
+                        "page": page,
+                        "row_groups": row_groups,
+                        "metric": metric,
+                        "reward": reward,
+                        "legend": legend,
+                        "values": values,
+                        "min": min,
+                        "max": max,
+                    }.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response_source=lambda: data.last_response)
 
     async def get_overview(
         self,

@@ -16,6 +16,8 @@ Usage::
         CertificateIssuedWaiter,
         Client,
         ListCertificateAuthoritiesPaginator,
+        ListCertificateAuthorityAssociationsPaginator,
+        ListCertificateAuthorityReplicasPaginator,
         ListPermissionsPaginator,
         ListTagsPaginator,
     )
@@ -28,6 +30,8 @@ Usage::
     certificate_issued_waiter: CertificateIssuedWaiter = client.get_waiter("certificate_issued")
 
     list_certificate_authorities_paginator: ListCertificateAuthoritiesPaginator = client.get_paginator("list_certificate_authorities")
+    list_certificate_authority_associations_paginator: ListCertificateAuthorityAssociationsPaginator = client.get_paginator("list_certificate_authority_associations")
+    list_certificate_authority_replicas_paginator: ListCertificateAuthorityReplicasPaginator = client.get_paginator("list_certificate_authority_replicas")
     list_permissions_paginator: ListPermissionsPaginator = client.get_paginator("list_permissions")
     list_tags_paginator: ListTagsPaginator = client.get_paginator("list_tags")
     ```
@@ -36,6 +40,8 @@ Usage::
 from .client import ACMPCAClient
 from .paginator import (
     ListCertificateAuthoritiesPaginator,
+    ListCertificateAuthorityAssociationsPaginator,
+    ListCertificateAuthorityReplicasPaginator,
     ListPermissionsPaginator,
     ListTagsPaginator,
 )
@@ -55,6 +61,8 @@ __all__ = (
     "CertificateIssuedWaiter",
     "Client",
     "ListCertificateAuthoritiesPaginator",
+    "ListCertificateAuthorityAssociationsPaginator",
+    "ListCertificateAuthorityReplicasPaginator",
     "ListPermissionsPaginator",
     "ListTagsPaginator",
 )

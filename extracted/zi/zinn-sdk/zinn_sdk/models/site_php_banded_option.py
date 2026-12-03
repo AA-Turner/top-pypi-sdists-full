@@ -30,7 +30,7 @@ class SitePhpBandedOption:
             cap (str): The highest value this site's plan allows, in the directive's own notation (`1G`, `600`). Empty for a
                 `free` directive.
             cap_raised_by_support (bool): Whether a staff override is what makes `cap` bigger than the plan's own ceiling.
-                `docs/204` §7a requires an override to be visible to the customer; this is that.
+                requires an override to be visible to the customer; this is that.
             description (str): The machine's own sentence about this directive, empty when it publishes none. ⛔ Deliberately
                 not a translated label of ours: a per-directive string would be a computed i18n key family AND twenty-five
                 sentences to keep true as PHP changes, and it would silently mislabel a control that still wrote the right key

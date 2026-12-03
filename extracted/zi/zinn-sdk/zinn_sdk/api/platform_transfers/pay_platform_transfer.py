@@ -104,8 +104,8 @@ def sync_detailed(
     transfer can be paid again with another method. An organization with **no** chargeable payment
     method gets `422` `PAYMENT_METHOD_REQUIRED` instead — nothing was presented to a gateway, so it is
     not a decline: the remedy is to choose a payment method (`getPaymentOptions` lists the rails this
-    account can use) rather than to fix a card (`docs/491` §7). The transfer then stays `draft`, linked
-    to the waiting purchase, and is queued the moment that order is paid.
+    account can use) rather than to fix a card. The transfer then stays `draft`, linked to the waiting
+    purchase, and is queued the moment that order is paid.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -157,8 +157,8 @@ def sync(
     transfer can be paid again with another method. An organization with **no** chargeable payment
     method gets `422` `PAYMENT_METHOD_REQUIRED` instead — nothing was presented to a gateway, so it is
     not a decline: the remedy is to choose a payment method (`getPaymentOptions` lists the rails this
-    account can use) rather than to fix a card (`docs/491` §7). The transfer then stays `draft`, linked
-    to the waiting purchase, and is queued the moment that order is paid.
+    account can use) rather than to fix a card. The transfer then stays `draft`, linked to the waiting
+    purchase, and is queued the moment that order is paid.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -205,8 +205,8 @@ async def asyncio_detailed(
     transfer can be paid again with another method. An organization with **no** chargeable payment
     method gets `422` `PAYMENT_METHOD_REQUIRED` instead — nothing was presented to a gateway, so it is
     not a decline: the remedy is to choose a payment method (`getPaymentOptions` lists the rails this
-    account can use) rather than to fix a card (`docs/491` §7). The transfer then stays `draft`, linked
-    to the waiting purchase, and is queued the moment that order is paid.
+    account can use) rather than to fix a card. The transfer then stays `draft`, linked to the waiting
+    purchase, and is queued the moment that order is paid.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`
@@ -256,8 +256,8 @@ async def asyncio(
     transfer can be paid again with another method. An organization with **no** chargeable payment
     method gets `422` `PAYMENT_METHOD_REQUIRED` instead — nothing was presented to a gateway, so it is
     not a decline: the remedy is to choose a payment method (`getPaymentOptions` lists the rails this
-    account can use) rather than to fix a card (`docs/491` §7). The transfer then stays `draft`, linked
-    to the waiting purchase, and is queued the moment that order is paid.
+    account can use) rather than to fix a card. The transfer then stays `draft`, linked to the waiting
+    purchase, and is queued the moment that order is paid.
 
     **Paying in place (Q225).** When nothing on file can settle it, the purchase is **placed** (order
     `pending_payment`, purchase `awaiting_payment`) and NOT charged: the `422 PAYMENT_METHOD_REQUIRED`

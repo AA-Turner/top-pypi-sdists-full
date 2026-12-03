@@ -29,7 +29,7 @@ from numtag.tokenize import COMPOUND_MARK, Script, Token, fold
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 14
+FORMAT_VERSION = 17
 # A version 1 file stays valid; only a version 2 file or newer may hold a
 # ``writer`` block, only a version 3 file or newer the keys of V3_SETTINGS and
 # V3_ENTRY_KEYS, only a version 4 file or newer the writer keys of _v4_keys,
@@ -40,9 +40,11 @@ FORMAT_VERSION = 14
 # newer the keys of V9_SETTINGS, only a version 10 file or newer the keys of
 # V10_WORDS, only a version 11 file or newer the cue keys of V11_WORDS, only a
 # version 12 file or newer the keys of V12_WORDS, only a version 13 file or
-# newer the scale entry keys of V13_SCALE_KEYS, and only a version 14 file the
-# fraction key ``variant_words``.
-READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+# newer the scale entry keys of V13_SCALE_KEYS, only a version 14 file or newer
+# the fraction key ``variant_words``, only a version 15 file or newer the
+# fraction key ``scale_words``, and only a version 16 file the plural category
+# keys of a decimal case and the key ``zero`` of its whole word.
+READABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 WRITER_VERSION = 2
 V3_VERSION = 3
 V4_VERSION = 4
@@ -56,6 +58,9 @@ V11_VERSION = 11
 V12_VERSION = 12
 V13_VERSION = 13
 V14_VERSION = 14
+V15_VERSION = 15
+V16_VERSION = 16
+V17_VERSION = 17
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # The cue classes that need no word list.
@@ -275,6 +280,8 @@ class Lexicon:
     readings: dict[str, tuple[Entry, ...]]
     joiners: frozenset[str]
     decimal_markers: frozenset[str]
+    # "deux unités et quinze centièmes": a word that joins a whole number to a decimal fraction only.
+    decimal_unit_words: frozenset[str]
     minus_words: frozenset[str]
     minus_idioms: tuple[tuple[str, ...], ...]
     # "per cent" in "vint per cent": a phrase whose last word is a number
@@ -680,6 +687,7 @@ DEFAULT_WORDS = {
     "negative_particle": [],
     "noun_after_count": [],
     "number_noun": [],
+    "decimal_unit_word": [],
     "number_name": [],
     "percent_before": [],
     "digit_suffix_mark": [],
@@ -745,6 +753,7 @@ FRACTION_KEYS = frozenset((
     "by_count",
     "numerator",
     "variant_words",
+    "scale_words",
     "source",
 ))
 ITEM_KEYS = frozenset(("value", "source"))
@@ -787,6 +796,7 @@ V10_WORDS = frozenset(("unspaced_cued_word",))
 V11_WORDS = frozenset(("words",))
 # Keys that only a version 12 file holds.
 V12_WORDS = frozenset(("cued_number",))
+V17_WORDS = frozenset(("decimal_unit_word",))
 # The keys of a scale entry that only version 13 reads.
 V13_SCALE_KEYS = frozenset(("weak_alone",))
 # The word lists whose item holds cues.
@@ -815,6 +825,9 @@ def _check(lang: str, data: dict) -> None:
                 raise ValueError(f"{lang}: the writer {', '.join(keys)} needs format_version {V4_VERSION}")
             _needs(lang, data, "decimal", data["writer"]["decimal"], ("variant_word",), V7_VERSION)
             _needs(lang, data, "fraction", data["writer"].get("fraction") or {}, ("variant_words",), V14_VERSION)
+            _needs(lang, data, "fraction", data["writer"].get("fraction") or {}, ("scale_words",), V15_VERSION)
+            if data["format_version"] < V16_VERSION and (keys := _v16_keys(data["writer"]["decimal"])):
+                raise ValueError(f"{lang}: the decimal key {', '.join(map(repr, keys))} needs format_version {V16_VERSION}")
         elif "extends" not in data:
             raise ValueError(f"{lang}: a null writer block drops the writer of a base, and this file has no base")
     cue_lists = {name for name in data.get("words", {}) if name.startswith("cue_")}
@@ -852,6 +865,7 @@ def _check(lang: str, data: dict) -> None:
     for cue in data.get("words", {}).get("unspaced_cued_word", {}).get("context", ()):
         _needs(lang, data, "a cue of 'unspaced_cued_word'", cue, V11_WORDS, V11_VERSION)
     _needs(lang, data, "words", data.get("words", {}), V12_WORDS, V12_VERSION)
+    _needs(lang, data, "words", data.get("words", {}), V17_WORDS, V17_VERSION)
 
 
 def _check_cue(lang: str, where: str, cue: dict, verdicts, keys=CUE_KEYS) -> None:
@@ -865,6 +879,14 @@ def _needs(lang: str, data: dict, where: str, found, new_keys, version: int) -> 
     """Refuse a key of ``version`` in a file of an older version."""
     if data["format_version"] < version and (keys := sorted(set(found) & set(new_keys))):
         raise ValueError(f"{lang}: the key {', '.join(map(repr, keys))} in {where} needs format_version {version}")
+
+
+def _v16_keys(decimal: dict) -> list[str]:
+    """The keys of a decimal case and of its whole word that only version 16 reads."""
+    found = set()
+    for spec in decimal.get("by_case", {}).values():
+        found |= (set(spec) - DECIMAL_CASE_KEYS) | (set(spec["whole"]) - {"one", "other"})
+    return sorted(found)
 
 
 def _v4_keys(writer: dict) -> list[str]:
@@ -917,8 +939,10 @@ def _check_writer(lang: str, writer: dict) -> None:
         if "by_case" not in writer["decimal"]:
             raise ValueError(f"{lang}: the decimal read 'fraction' needs 'by_case'")
         for case, spec in writer["decimal"]["by_case"].items():
-            _refuse(lang, f"decimal case {case!r}", spec, DECIMAL_CASE_KEYS)
-            for key in ("numerator", "one", "other"):
+            categories = {entry["category"] for entry in writer.get("plural", ())}
+            _refuse(lang, f"decimal case {case!r}", spec, DECIMAL_CASE_KEYS | categories)
+            _refuse(lang, f"the whole word of decimal case {case!r}", spec["whole"], categories | {"zero", "one", "other"})
+            for key in spec.keys() - {"whole"}:
                 if spec[key] not in writer["rulesets"]:
                     raise ValueError(f"{lang}: decimal case {case!r} names the unknown rule set {spec[key]!r}")
     _refuse(lang, "scientific", writer.get("scientific", {}), SCIENTIFIC_KEYS)
@@ -1152,6 +1176,7 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         readings={w: tuple(e) for w, e in readings.items()},
         joiners=frozenset(words["joiner"]),
         decimal_markers=frozenset(words["decimal_marker"]),
+        decimal_unit_words=frozenset(fold(w) for w in words["decimal_unit_word"]),
         minus_words=frozenset(words["minus"]),
         minus_idioms=tuple(tuple(p.split()) for p in words["minus_idioms"]),
         negative_particles=frozenset(words["negative_particle"]),

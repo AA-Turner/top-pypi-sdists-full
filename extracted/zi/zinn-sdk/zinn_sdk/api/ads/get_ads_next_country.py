@@ -78,24 +78,23 @@ def sync_detailed(
 ) -> Response[Error | GetAdsNextCountryResponse200]:
     """The countries this account could open next, ranked, and the one approve-only proposal (za-N10).
 
-     Gated on `ads.view`. The latest reading the connection's audit stored (docs/1006 §NEXTCOUNTRY;
-    refreshed at most every `cadence_days` days) — never a network call in the request. Evidence is
-    FIRST-PARTY only: for the platform's own account our billing (paid, non-refunded invoices NET in USD
-    and sign-ups, by billing country, `basis` `billing`); for a customer's account their product's
-    upgrades and sign-ups on this connection (`basis` `product`). A candidate is a country Google can
-    target that brought evidence and that no campaign reaches yet. `searches` and `cpc_micros` come from
-    Google's Keyword Planner for the core campaign's keywords (the searches-weighted mid-point of the
-    top-of-page bid range, account currency micros). Country `verdict`: `open` (qualifies; the best is
-    proposed), `notBuying` (buying countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`,
-    `noCoreKeywords`. `risks`: `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`,
-    `adsNotInLocalLanguage`, `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss`
-    / `outside` and the `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`,
-    `proposalWaiting`, `campaignsOff`, `refused:adBelowGood`, `refused:collision` (with the `collisions`
-    dropped), `noAdGroups`, or empty. `state` `noFirstParty` when the window holds no first-party
-    evidence at all (nothing is judged); `nothingNew` when every evidenced country is already reached.
-    `reading` is `null` before the first audit. The proposal is ONE pending change in the connection's
-    change queue (`pending_change_id`), approve-only: never approved by the autopilot, whatever the
-    modes say.
+     Gated on `ads.view`. The latest reading the connection's audit stored (refreshed at most every
+    `cadence_days` days) — never a network call in the request. Evidence is FIRST-PARTY only: for the
+    platform's own account our billing (paid, non-refunded invoices NET in USD and sign-ups, by billing
+    country, `basis` `billing`); for a customer's account their product's upgrades and sign-ups on this
+    connection (`basis` `product`). A candidate is a country Google can target that brought evidence and
+    that no campaign reaches yet. `searches` and `cpc_micros` come from Google's Keyword Planner for the
+    core campaign's keywords (the searches-weighted mid-point of the top-of-page bid range, account
+    currency micros). Country `verdict`: `open` (qualifies; the best is proposed), `notBuying` (buying
+    countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`, `noCoreKeywords`. `risks`:
+    `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`, `adsNotInLocalLanguage`,
+    `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss` / `outside` and the
+    `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`, `proposalWaiting`, `campaignsOff`,
+    `refused:adBelowGood`, `refused:collision` (with the `collisions` dropped), `noAdGroups`, or empty.
+    `state` `noFirstParty` when the window holds no first-party evidence at all (nothing is judged);
+    `nothingNew` when every evidenced country is already reached. `reading` is `null` before the first
+    audit. The proposal is ONE pending change in the connection's change queue (`pending_change_id`),
+    approve-only: never approved by the autopilot, whatever the modes say.
 
     Args:
         connection_id (UUID):
@@ -126,24 +125,23 @@ def sync(
 ) -> Error | GetAdsNextCountryResponse200 | None:
     """The countries this account could open next, ranked, and the one approve-only proposal (za-N10).
 
-     Gated on `ads.view`. The latest reading the connection's audit stored (docs/1006 §NEXTCOUNTRY;
-    refreshed at most every `cadence_days` days) — never a network call in the request. Evidence is
-    FIRST-PARTY only: for the platform's own account our billing (paid, non-refunded invoices NET in USD
-    and sign-ups, by billing country, `basis` `billing`); for a customer's account their product's
-    upgrades and sign-ups on this connection (`basis` `product`). A candidate is a country Google can
-    target that brought evidence and that no campaign reaches yet. `searches` and `cpc_micros` come from
-    Google's Keyword Planner for the core campaign's keywords (the searches-weighted mid-point of the
-    top-of-page bid range, account currency micros). Country `verdict`: `open` (qualifies; the best is
-    proposed), `notBuying` (buying countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`,
-    `noCoreKeywords`. `risks`: `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`,
-    `adsNotInLocalLanguage`, `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss`
-    / `outside` and the `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`,
-    `proposalWaiting`, `campaignsOff`, `refused:adBelowGood`, `refused:collision` (with the `collisions`
-    dropped), `noAdGroups`, or empty. `state` `noFirstParty` when the window holds no first-party
-    evidence at all (nothing is judged); `nothingNew` when every evidenced country is already reached.
-    `reading` is `null` before the first audit. The proposal is ONE pending change in the connection's
-    change queue (`pending_change_id`), approve-only: never approved by the autopilot, whatever the
-    modes say.
+     Gated on `ads.view`. The latest reading the connection's audit stored (refreshed at most every
+    `cadence_days` days) — never a network call in the request. Evidence is FIRST-PARTY only: for the
+    platform's own account our billing (paid, non-refunded invoices NET in USD and sign-ups, by billing
+    country, `basis` `billing`); for a customer's account their product's upgrades and sign-ups on this
+    connection (`basis` `product`). A candidate is a country Google can target that brought evidence and
+    that no campaign reaches yet. `searches` and `cpc_micros` come from Google's Keyword Planner for the
+    core campaign's keywords (the searches-weighted mid-point of the top-of-page bid range, account
+    currency micros). Country `verdict`: `open` (qualifies; the best is proposed), `notBuying` (buying
+    countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`, `noCoreKeywords`. `risks`:
+    `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`, `adsNotInLocalLanguage`,
+    `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss` / `outside` and the
+    `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`, `proposalWaiting`, `campaignsOff`,
+    `refused:adBelowGood`, `refused:collision` (with the `collisions` dropped), `noAdGroups`, or empty.
+    `state` `noFirstParty` when the window holds no first-party evidence at all (nothing is judged);
+    `nothingNew` when every evidenced country is already reached. `reading` is `null` before the first
+    audit. The proposal is ONE pending change in the connection's change queue (`pending_change_id`),
+    approve-only: never approved by the autopilot, whatever the modes say.
 
     Args:
         connection_id (UUID):
@@ -169,24 +167,23 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsNextCountryResponse200]:
     """The countries this account could open next, ranked, and the one approve-only proposal (za-N10).
 
-     Gated on `ads.view`. The latest reading the connection's audit stored (docs/1006 §NEXTCOUNTRY;
-    refreshed at most every `cadence_days` days) — never a network call in the request. Evidence is
-    FIRST-PARTY only: for the platform's own account our billing (paid, non-refunded invoices NET in USD
-    and sign-ups, by billing country, `basis` `billing`); for a customer's account their product's
-    upgrades and sign-ups on this connection (`basis` `product`). A candidate is a country Google can
-    target that brought evidence and that no campaign reaches yet. `searches` and `cpc_micros` come from
-    Google's Keyword Planner for the core campaign's keywords (the searches-weighted mid-point of the
-    top-of-page bid range, account currency micros). Country `verdict`: `open` (qualifies; the best is
-    proposed), `notBuying` (buying countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`,
-    `noCoreKeywords`. `risks`: `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`,
-    `adsNotInLocalLanguage`, `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss`
-    / `outside` and the `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`,
-    `proposalWaiting`, `campaignsOff`, `refused:adBelowGood`, `refused:collision` (with the `collisions`
-    dropped), `noAdGroups`, or empty. `state` `noFirstParty` when the window holds no first-party
-    evidence at all (nothing is judged); `nothingNew` when every evidenced country is already reached.
-    `reading` is `null` before the first audit. The proposal is ONE pending change in the connection's
-    change queue (`pending_change_id`), approve-only: never approved by the autopilot, whatever the
-    modes say.
+     Gated on `ads.view`. The latest reading the connection's audit stored (refreshed at most every
+    `cadence_days` days) — never a network call in the request. Evidence is FIRST-PARTY only: for the
+    platform's own account our billing (paid, non-refunded invoices NET in USD and sign-ups, by billing
+    country, `basis` `billing`); for a customer's account their product's upgrades and sign-ups on this
+    connection (`basis` `product`). A candidate is a country Google can target that brought evidence and
+    that no campaign reaches yet. `searches` and `cpc_micros` come from Google's Keyword Planner for the
+    core campaign's keywords (the searches-weighted mid-point of the top-of-page bid range, account
+    currency micros). Country `verdict`: `open` (qualifies; the best is proposed), `notBuying` (buying
+    countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`, `noCoreKeywords`. `risks`:
+    `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`, `adsNotInLocalLanguage`,
+    `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss` / `outside` and the
+    `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`, `proposalWaiting`, `campaignsOff`,
+    `refused:adBelowGood`, `refused:collision` (with the `collisions` dropped), `noAdGroups`, or empty.
+    `state` `noFirstParty` when the window holds no first-party evidence at all (nothing is judged);
+    `nothingNew` when every evidenced country is already reached. `reading` is `null` before the first
+    audit. The proposal is ONE pending change in the connection's change queue (`pending_change_id`),
+    approve-only: never approved by the autopilot, whatever the modes say.
 
     Args:
         connection_id (UUID):
@@ -215,24 +212,23 @@ async def asyncio(
 ) -> Error | GetAdsNextCountryResponse200 | None:
     """The countries this account could open next, ranked, and the one approve-only proposal (za-N10).
 
-     Gated on `ads.view`. The latest reading the connection's audit stored (docs/1006 §NEXTCOUNTRY;
-    refreshed at most every `cadence_days` days) — never a network call in the request. Evidence is
-    FIRST-PARTY only: for the platform's own account our billing (paid, non-refunded invoices NET in USD
-    and sign-ups, by billing country, `basis` `billing`); for a customer's account their product's
-    upgrades and sign-ups on this connection (`basis` `product`). A candidate is a country Google can
-    target that brought evidence and that no campaign reaches yet. `searches` and `cpc_micros` come from
-    Google's Keyword Planner for the core campaign's keywords (the searches-weighted mid-point of the
-    top-of-page bid range, account currency micros). Country `verdict`: `open` (qualifies; the best is
-    proposed), `notBuying` (buying countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`,
-    `noCoreKeywords`. `risks`: `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`,
-    `adsNotInLocalLanguage`, `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss`
-    / `outside` and the `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`,
-    `proposalWaiting`, `campaignsOff`, `refused:adBelowGood`, `refused:collision` (with the `collisions`
-    dropped), `noAdGroups`, or empty. `state` `noFirstParty` when the window holds no first-party
-    evidence at all (nothing is judged); `nothingNew` when every evidenced country is already reached.
-    `reading` is `null` before the first audit. The proposal is ONE pending change in the connection's
-    change queue (`pending_change_id`), approve-only: never approved by the autopilot, whatever the
-    modes say.
+     Gated on `ads.view`. The latest reading the connection's audit stored (refreshed at most every
+    `cadence_days` days) — never a network call in the request. Evidence is FIRST-PARTY only: for the
+    platform's own account our billing (paid, non-refunded invoices NET in USD and sign-ups, by billing
+    country, `basis` `billing`); for a customer's account their product's upgrades and sign-ups on this
+    connection (`basis` `product`). A candidate is a country Google can target that brought evidence and
+    that no campaign reaches yet. `searches` and `cpc_micros` come from Google's Keyword Planner for the
+    core campaign's keywords (the searches-weighted mid-point of the top-of-page bid range, account
+    currency micros). Country `verdict`: `open` (qualifies; the best is proposed), `notBuying` (buying
+    countries only, no sale), `fewSignals`, `excluded`, `noSearchVolume`, `noCoreKeywords`. `risks`:
+    `signupsOnly`, `thinEvidence`, `noSearchVolume`, `cpcAboveAccount`, `adsNotInLocalLanguage`,
+    `noVatRateOnFile`. `tax` (platform account only): `regime` `uk` / `eu_oss` / `outside` and the
+    `rate_bps` row in force. `outcome`: `queued`, `alreadyProposed`, `proposalWaiting`, `campaignsOff`,
+    `refused:adBelowGood`, `refused:collision` (with the `collisions` dropped), `noAdGroups`, or empty.
+    `state` `noFirstParty` when the window holds no first-party evidence at all (nothing is judged);
+    `nothingNew` when every evidenced country is already reached. `reading` is `null` before the first
+    audit. The proposal is ONE pending change in the connection's change queue (`pending_change_id`),
+    approve-only: never approved by the autopilot, whatever the modes say.
 
     Args:
         connection_id (UUID):

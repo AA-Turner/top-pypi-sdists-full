@@ -6,7 +6,7 @@
 Every reactor extension the runtime holds — its own, the protocols', and
 whatever is installed beside it under ``datalayer.reactor.extensions`` —
 with each plugin's contributions to the session's points (``harness``,
-``session.store``, ``session.format``, ``session.carry``, ``session.hook``)
+``session.carry``, ``session.hook``)
 and the others'; then what was refused at the seam, each with the plugin's
 name and the reason, and every entry point that did not resolve, with the
 entry point and the error. One name given, that extension alone — or that
@@ -43,11 +43,14 @@ def plugins(
 
     platform = session_platform()
     described = describe_plugins(platform, name)
-    for line in plugins_lines(described):
-        console.print(line, markup=False)
+    # Colored in a terminal only: piped, the lines are plain text.
+    styled = console.is_terminal
+    for line in plugins_lines(described, styled=styled):
+        console.print(line, markup=styled, highlight=False)
     if (
         name
         and not described["extensions"]
+        and not described["cli"]
         and not described["refused"]
         and not described["failed"]
     ):

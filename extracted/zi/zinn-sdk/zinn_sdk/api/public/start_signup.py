@@ -80,9 +80,9 @@ def sync_detailed(
 ) -> Response[Error | SignupAccepted]:
     """Start an in-app sign-up by mailing a confirm link.
 
-     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
-    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
-    five per hour).
+     Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
+    client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s, five per
+    hour).
 
     ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
     account. A known address with a password is mailed "you already have an account, sign in or reset
@@ -90,9 +90,9 @@ def sync_detailed(
     48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
-    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
-    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
-    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+    Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
+    ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
+    suggestion}` (EMAILTYPO).
 
     Args:
         body (SignupStartRequest):
@@ -123,9 +123,9 @@ def sync(
 ) -> Error | SignupAccepted | None:
     """Start an in-app sign-up by mailing a confirm link.
 
-     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
-    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
-    five per hour).
+     Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
+    client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s, five per
+    hour).
 
     ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
     account. A known address with a password is mailed "you already have an account, sign in or reset
@@ -133,9 +133,9 @@ def sync(
     48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
-    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
-    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
-    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+    Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
+    ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
+    suggestion}` (EMAILTYPO).
 
     Args:
         body (SignupStartRequest):
@@ -161,9 +161,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SignupAccepted]:
     """Start an in-app sign-up by mailing a confirm link.
 
-     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
-    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
-    five per hour).
+     Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
+    client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s, five per
+    hour).
 
     ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
     account. A known address with a password is mailed "you already have an account, sign in or reset
@@ -171,9 +171,9 @@ async def asyncio_detailed(
     48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
-    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
-    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
-    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+    Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
+    ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
+    suggestion}` (EMAILTYPO).
 
     Args:
         body (SignupStartRequest):
@@ -202,9 +202,9 @@ async def asyncio(
 ) -> Error | SignupAccepted | None:
     """Start an in-app sign-up by mailing a confirm link.
 
-     docs/576 §9. Unauthenticated (no permission: the person has no account yet), so it is throttled per
-    trusted client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s,
-    five per hour).
+     Unauthenticated (no permission: the person has no account yet), so it is throttled per trusted
+    client (`signup_start`, 10/hour) on top of a per-address mail budget (one mail per 60 s, five per
+    hour).
 
     ⛔ **No enumeration.** The answer is the same `202` whether or not the address already has an
     account. A known address with a password is mailed "you already have an account, sign in or reset
@@ -212,9 +212,9 @@ async def asyncio(
     48 hours. No Keycloak user is created until the password is chosen (`completeSignup`).
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
-    Keycloak form path gets at its first sign-in (docs/1174). When the address looks like a mistyped
-    domain ("gamil.com") the refusal also carries `details[0] = {field: email, code:
-    EMAIL_POSSIBLE_TYPO, suggestion}` (EMAILTYPO).
+    Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
+    ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
+    suggestion}` (EMAILTYPO).
 
     Args:
         body (SignupStartRequest):

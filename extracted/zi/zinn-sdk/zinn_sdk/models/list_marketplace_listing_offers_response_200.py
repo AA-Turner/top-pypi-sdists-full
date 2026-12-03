@@ -25,9 +25,9 @@ class ListMarketplaceListingOffersResponse200:
         default_valid_days (int):
         max_valid_days (int):
         offers (list[MarketplaceDealOffer]):
-        deal_desk (MarketplaceDealDeskNotice): s1014 L69 (docs/1068 §9d, owner Q17) — which of these negotiations our
-            deal desk is helping with, free. Only THAT it is assisted; stage, notes and assignee are staff-only. Empty while
-            the deal-desk switch is off for these organisations.
+        deal_desk (MarketplaceDealDeskNotice): which of these negotiations our deal desk is helping with, free. Only
+            THAT it is assisted; stage, notes and assignee are staff-only. Empty while the deal-desk switch is off for these
+            organisations.
     """
 
     available: bool

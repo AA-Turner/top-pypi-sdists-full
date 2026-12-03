@@ -113,7 +113,7 @@ def sync_detailed(
     any layer beneath this one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 
@@ -160,7 +160,7 @@ def sync(
     any layer beneath this one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 
@@ -202,7 +202,7 @@ async def asyncio_detailed(
     any layer beneath this one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 
@@ -247,7 +247,7 @@ async def asyncio(
     any layer beneath this one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 20.
 

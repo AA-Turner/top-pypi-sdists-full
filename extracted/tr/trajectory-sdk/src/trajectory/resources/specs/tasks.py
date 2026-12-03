@@ -16,8 +16,10 @@ from trajectory.types.benchmark_task_count_response import BenchmarkTaskCountRes
 from trajectory.types.benchmark_task_diff_response import BenchmarkTaskDiffResponse
 from trajectory.types.benchmark_task_env_resources import BenchmarkTaskEnvResources
 from trajectory.types.specs.benchmark_spec_params import BenchmarkSpecParams
+from trajectory.types.specs.operations.spec_operation import SpecOperation
 from trajectory.types.specs.tasks.benchmark_spec_task import BenchmarkSpecTask
 from trajectory.types.specs.tasks.tasks_diff_params import TasksDiffParams
+from trajectory.types.specs.tasks.tasks_set_split_params import TasksSetSplitParams
 from trajectory.types.specs.tasks.tasks_update_env_resources_params import (
   TasksUpdateEnvResourcesParams,
 )
@@ -203,6 +205,59 @@ class Tasks(APIResource):
       ),
     )
 
+  def set_split(
+    self,
+    spec_id: str,
+    *,
+    task_ids: SequenceNotStr[str],
+    split: Literal["train", "test"],
+    extra_headers: Headers | None = None,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    timeout: float | httpx2.Timeout | None | NotGiven = not_given,
+  ) -> SpecOperation:
+    """Move up to 5,000 tasks into train or test by creating a new latest version of the spec,
+    with new task IDs; the spec itself is unchanged. Any unknown task ID refuses the
+    request. The version is copied in the background: poll getSpecOperation until it
+    succeeds.
+
+    Args:
+      task_ids: IDs of the spec's tasks to move; each must be a task of the spec. List them with
+        listSpecTasks.
+
+      split: The split the tasks join: `train` or `test`.
+
+      extra_headers: Send extra headers
+
+      extra_query: Add additional query parameters to the request
+
+      extra_body: Add additional JSON properties to the request
+
+      timeout: Override the client-level default timeout for this request, in seconds
+    """
+    if isinstance(spec_id, str) and not spec_id:
+      raise ValueError(f"Expected a non-empty value for `spec_id` but received {spec_id!r}")
+    return self._post(
+      path_template(
+        "/api/v1/specs/{spec_id}/tasks/split",
+        spec_id=spec_id,
+      ),
+      cast_to=SpecOperation,
+      body=maybe_transform(
+        {
+          "task_ids": task_ids,
+          "split": split,
+        },
+        TasksSetSplitParams,
+      ),
+      options=make_request_options(
+        extra_headers=extra_headers,
+        extra_query=extra_query,
+        extra_body=extra_body,
+        timeout=timeout,
+      ),
+    )
+
   def get_env_resources(
     self,
     spec_id: str,
@@ -319,5 +374,6 @@ class TasksWithRawResponse:
     self.list = to_raw_response_wrapper(resource.list)
     self.count = to_raw_response_wrapper(resource.count)
     self.diff = to_raw_response_wrapper(resource.diff)
+    self.set_split = to_raw_response_wrapper(resource.set_split)
     self.get_env_resources = to_raw_response_wrapper(resource.get_env_resources)
     self.update_env_resources = to_raw_response_wrapper(resource.update_env_resources)

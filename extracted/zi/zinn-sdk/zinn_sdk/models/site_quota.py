@@ -35,16 +35,16 @@ class SiteQuota:
         disk_allowance_gb (int | None): What the site's plan **grants**, in GB — as opposed to `disk_limit_mb`, which is
             what the box is enforcing right now. They agree on a healthy site; a gap between them is the only visible sign
             that the quota write did not run or did not finish, which is why both are reported.
-            Three states, never two (#2458): **`-1` means UNLIMITED** — a promise the plan makes, which a surface must say
-            out loud; a positive integer is a real ceiling; and **`null` means nobody stated one**, which is not an offer of
-            anything. Never zero. This field described `-1` as `null` until 2026-08-16, which left 44 live plans — 42 of
-            them the Footprint-Free line — rendering "no limit set" on a product sold as Unlimited.
+            Three states, never two: **`-1` means UNLIMITED** — a promise the plan makes, which a surface must say out loud;
+            a positive integer is a real ceiling; and **`null` means nobody stated one**, which is not an offer of anything.
+            Never zero. This field described `-1` as `null` until 2026-08-16, which left 44 live plans — 42 of them the
+            Footprint-Free line — rendering "no limit set" on a product sold as Unlimited.
         inodes_allowance (int | None): The file-and-directory allowance the site's plan grants. Null when the plan
             states none — which is **every managed hosting plan**, because this platform models no inode limit at any level,
             so a surface renders it as *not applicable* rather than as a number. On our own fleet it is a real, kernel-
             enforced ceiling and the matching `inodes_limit` should equal it.
         disk_allowance_authority (SiteQuotaDiskAllowanceAuthority): **Who decides this site's disk ceiling**, and
-            therefore how to read a gap between `disk_allowance_gb` and `disk_limit_mb` (D10470).
+            therefore how to read a gap between `disk_allowance_gb` and `disk_limit_mb`.
             `plan` — the plan's grant is authoritative, so a gap means the quota write has not landed: something is pending
             and the customer should expect it to resolve. `per_site` — the plan does not state this dimension for this site,
             so a gap is **normal and permanent**, not a pending job. Owner ruling 2026-08-16: on our own fleet disk and
@@ -54,7 +54,7 @@ class SiteQuota:
             before this existed.
         inodes_allowance_authority (SiteQuotaInodesAllowanceAuthority): The same question for the file-and-directory
             ceiling. See `disk_allowance_authority`; the two are answered by one predicate so the write path and this read
-            path cannot drift (#2542).
+            path cannot drift.
         own_plugins_mb (int | None | Unset): MB held by our own WordPress plugins on this site, which do NOT count
             toward the disk limit (owner ruling 2026-10-01). Only a plugin folder whose files are exactly a build we
             published is counted here; a folder merely named like one of ours counts toward the limit as usual. The enforced

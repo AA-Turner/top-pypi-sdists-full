@@ -109,7 +109,7 @@ def sync_detailed(
     reading a draft, because this spends money.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildRebuild | Unset):
 
@@ -156,7 +156,7 @@ def sync(
     reading a draft, because this spends money.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildRebuild | Unset):
 
@@ -198,7 +198,7 @@ async def asyncio_detailed(
     reading a draft, because this spends money.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildRebuild | Unset):
 
@@ -243,7 +243,7 @@ async def asyncio(
     reading a draft, because this spends money.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildRebuild | Unset):
 

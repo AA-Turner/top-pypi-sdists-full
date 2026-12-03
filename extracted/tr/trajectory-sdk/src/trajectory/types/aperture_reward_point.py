@@ -9,7 +9,12 @@ class ApertureRewardPoint(BaseModel):
   step: int
 
   avg_reward: float
+  """Mean over reward_count rollouts; zero is a placeholder when reward_count is zero."""
 
   trajectory_count: int
+  """All rollout rows, including excluded and pending rows; not the reward denominator."""
 
   pending_count: int
+
+  reward_count: int
+  """Rollouts contributing to avg_reward; use this count to weight step means."""

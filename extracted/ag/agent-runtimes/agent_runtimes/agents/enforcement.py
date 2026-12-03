@@ -86,6 +86,7 @@ from pydantic_ai.exceptions import SkipToolExecution
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 
+from agent_runtimes.agents.anonymous_shared import visitor_refusal
 from agent_runtimes.agents.computer import (
     COMPUTER_CLASSES,
     SHELL_TOOLS,
@@ -141,7 +142,6 @@ from agent_runtimes.agents.saving import (
     signed,
 )
 from agent_runtimes.agents.saving import signature as sentence_for
-from agent_runtimes.agents.anonymous_shared import visitor_refusal
 from agent_runtimes.guardrails.common import GuardrailBlockedError
 from agent_runtimes.output.formats import OUTPUT_TOOLS, outputs_toolset, tool_given
 from agent_runtimes.specs.actions import BACKEND_TOOL_ACTIONS, SERVER_ACTIONS
@@ -605,7 +605,7 @@ class AgentRulesCapability(AbstractCapability[Any]):
                 )
             elif is_purchase(tool_name) and decided.behaviour != LEAVE_TO_ME:
                 # A purchase at a merchant is always asked of the person, by the
-                # gateway with the exact checkout (decided 2026-10-13): asked here
+                # gateway with the exact checkout: asked here
                 # too, it would be asked twice, the first time without what is bought.
                 decided = replace(decided, behaviour=DO_IT, because=GATEWAY_ASKS)
             return Enforced(tool_name, decided, inputs=self._company_inputs(tool_name))
@@ -877,6 +877,42 @@ class AgentRulesCapability(AbstractCapability[Any]):
         tool_def: ToolDefinition,
         args: dict[str, Any],
     ) -> dict[str, Any]:
+        try:
+            return await self._let(ctx, call=call, tool_def=tool_def, args=args)
+        except GuardrailBlockedError as error:
+            # A call that never runs is told of here, where it was stopped:
+            # by a rule with nobody asked (`against_rules`), or by the person
+            # asked (`refused`; unanswered past its time counts as refused).
+            from agent_runtimes.agents.record import command_of, tool_called
+            from agent_runtimes.guardrails.tool_approvals import (
+                ToolApprovalTimeoutError,
+            )
+
+            decision = getattr(error, "decision", None)
+            behaviour = str(getattr(decision, "behaviour", "") or "")
+            tool_called(
+                ctx,
+                call.tool_name,
+                "against_rules" if behaviour == LEAVE_TO_ME else "refused",
+                decision=behaviour if behaviour in BEHAVIOURS else "",
+                because="unanswered"
+                if isinstance(error, ToolApprovalTimeoutError)
+                else str(getattr(decision, "because", "") or ""),
+                command=command_of(call.tool_name, args),
+            )
+            raise
+
+    async def _let(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        """The call decided and, when it is let run, its arguments; raised
+        when it is not.
+        """
         enforced = self.decide(call.tool_name, args)
         decision = enforced.decision
         # Asked by a personal agent through the company service: a declared operation is proposed rather than made, and made
@@ -896,14 +932,12 @@ class AgentRulesCapability(AbstractCapability[Any]):
                 )
             proposed = propose(self.app, call.tool_name, args)
             if proposed:
-                # Recorded like any decision (found on r1, 14 October 2026:
-                # Exchange Desk's proposal left no decision in its record).
+                # Recorded like any decision.
                 if self.record is not None:
                     self.record(enforced)
                 # The tool does not run, and the run goes on: the sentence is
-                # its result, the model tells the person (found on r1,
-                # 13 October 2026: raised, it failed Exchange Desk's whole
-                # turn, so nothing proposed reached the person).
+                # its result, the model tells the person (raised, it would fail
+                # the whole turn, and nothing proposed would reach the person).
                 raise SkipToolExecution(proposed)
         # A tool the page runs, as the run or the spec declares it
         # (`page_tools`), never by its name alone: it changes only the screen

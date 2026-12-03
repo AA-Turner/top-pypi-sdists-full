@@ -112,7 +112,7 @@ def sync_detailed(
     Send `If-None-Match` for a `304`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
 
@@ -175,7 +175,7 @@ def sync(
     Send `If-None-Match` for a `304`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
 
@@ -233,7 +233,7 @@ async def asyncio_detailed(
     Send `If-None-Match` for a `304`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
 
@@ -294,7 +294,7 @@ async def asyncio(
     Send `If-None-Match` for a `304`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
 

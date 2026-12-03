@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
@@ -17,6 +18,8 @@ class ComputeTrafficPackQuote:
         net_minor (int): unit_price_minor x tb
         currency (str):
         period (str): The month the pack counts in (YYYY-MM).
+        expires_at (datetime.datetime): When the pack expires (the reset); never pro-rated.
+        days_left (int): Whole days the pack will last
         expiry_note (str):
     """
 
@@ -25,6 +28,8 @@ class ComputeTrafficPackQuote:
     net_minor: int
     currency: str
     period: str
+    expires_at: datetime.datetime
+    days_left: int
     expiry_note: str
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +43,10 @@ class ComputeTrafficPackQuote:
 
         period = self.period
 
+        expires_at = self.expires_at.isoformat()
+
+        days_left = self.days_left
+
         expiry_note = self.expiry_note
 
         field_dict: dict[str, Any] = {}
@@ -49,6 +58,8 @@ class ComputeTrafficPackQuote:
                 "net_minor": net_minor,
                 "currency": currency,
                 "period": period,
+                "expires_at": expires_at,
+                "days_left": days_left,
                 "expiry_note": expiry_note,
             }
         )
@@ -68,6 +79,10 @@ class ComputeTrafficPackQuote:
 
         period = d.pop("period")
 
+        expires_at = datetime.datetime.fromisoformat(d.pop("expires_at"))
+
+        days_left = d.pop("days_left")
+
         expiry_note = d.pop("expiry_note")
 
         compute_traffic_pack_quote = cls(
@@ -76,6 +91,8 @@ class ComputeTrafficPackQuote:
             net_minor=net_minor,
             currency=currency,
             period=period,
+            expires_at=expires_at,
+            days_left=days_left,
             expiry_note=expiry_note,
         )
 

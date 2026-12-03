@@ -95,7 +95,7 @@ def sync_detailed(
     carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
             the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
@@ -137,7 +137,7 @@ def sync(
     carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
             the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
@@ -174,7 +174,7 @@ async def asyncio_detailed(
     carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
             the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps
@@ -214,7 +214,7 @@ async def asyncio(
     carries the switch and policy to a CDN edge that writes its own header, on a zone the site owns.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCertificateUpdate): The settings a customer may change on the certificate card:
             the HSTS switch (P4-018) and the policy it sends (P6e-014). An omitted policy field keeps

@@ -29,7 +29,7 @@ class SitePhpConfig:
                 so they are returned by `getSitePhpSettings` (with the plan's cap) instead of here. Named rather than silently
                 dropped, so a reader can tell "the vendor stopped publishing it" from "we moved it". The selector caps
                 `memory_limit` at 512M while the `starter` tier allows 1024M, so rendering the vendor's range made the
-                customer's own entitlement unreachable (D14362).
+                customer's own entitlement unreachable.
     """
 
     supported: bool

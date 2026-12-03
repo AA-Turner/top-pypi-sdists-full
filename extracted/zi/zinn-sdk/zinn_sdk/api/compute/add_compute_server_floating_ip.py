@@ -106,7 +106,7 @@ def sync_detailed(
     client shows the commands beside the address. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeFloatingIpRequest):
 
@@ -146,7 +146,7 @@ def sync(
     client shows the commands beside the address. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeFloatingIpRequest):
 
@@ -181,7 +181,7 @@ async def asyncio_detailed(
     client shows the commands beside the address. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeFloatingIpRequest):
 
@@ -219,7 +219,7 @@ async def asyncio(
     client shows the commands beside the address. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeFloatingIpRequest):
 

@@ -99,7 +99,7 @@ def sync_detailed(
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         snapshot_id (str):
 
@@ -141,7 +141,7 @@ def sync(
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         snapshot_id (str):
 
@@ -178,7 +178,7 @@ async def asyncio_detailed(
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         snapshot_id (str):
 
@@ -218,7 +218,7 @@ async def asyncio(
     as deleting a website, because the blast radius is the same: data the customer cannot get back.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         snapshot_id (str):
 

@@ -27,9 +27,11 @@ __all__ = (
     "STSServiceName",
     "ServiceName",
     "WebIdentityTokenSubjectModeTypeType",
+    "WebIdentityTokenTypeTypeType",
 )
 
 WebIdentityTokenSubjectModeTypeType = Literal["AWSIdentity", "OriginIdentity"]
+WebIdentityTokenTypeTypeType = Literal["AWSIdentity", "JWT_SVID"]
 STSServiceName = Literal["sts"]
 ServiceName = Literal[
     "abuse-signal",
@@ -70,6 +72,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -149,6 +152,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",

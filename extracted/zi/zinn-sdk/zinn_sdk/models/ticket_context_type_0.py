@@ -15,9 +15,9 @@ T = TypeVar("T", bound="TicketContextType0")
 @_attrs_define
 class TicketContextType0:
     """Where in the product the customer was when they opened the ticket, filled in by the dashboard (Zinn® Ads "Report a
-    problem" / "Suggest an improvement", docs/1006). Free text from the customer's own session, shown to staff as-is; it
-    grants nothing and is never resolved against another tenant's data. Null when the ticket was not opened from a
-    product screen.
+    problem" / "Suggest an improvement"). Free text from the customer's own session, shown to staff as-is; it grants
+    nothing and is never resolved against another tenant's data. Null when the ticket was not opened from a product
+    screen.
 
         Attributes:
             product (TicketContextType0Product | Unset):

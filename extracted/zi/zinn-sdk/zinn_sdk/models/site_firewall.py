@@ -25,9 +25,9 @@ class SiteFirewall:
     """
     Attributes:
         site_id (UUID):
-        app_profile (str): The per-application hardening profile the site's rules come from (docs/1170): `wordpress`, an
-            application key such as `drupal` or `nextcloud`, the generic PHP baseline, or empty for a site with no
-            application rules (static, Node and the like).
+        app_profile (str): The per-application hardening profile the site's rules come from: `wordpress`, an application
+            key such as `drupal` or `nextcloud`, the generic PHP baseline, or empty for a site with no application rules
+            (static, Node and the like).
         wordpress_controls (bool): True only for WordPress and WooCommerce. When false, `login`, `xmlrpc` and
             `admin_trusted_only` do not apply to the site, the panel hides them, and an update that sets them is refused.
         login (SiteFirewallLogin): Login attempts per visitor per 5 minutes — standard 10 (the platform floor), strict

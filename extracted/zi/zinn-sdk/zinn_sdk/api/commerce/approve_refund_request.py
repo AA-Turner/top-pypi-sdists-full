@@ -105,8 +105,8 @@ def sync_detailed(
     `refund.original_source_override`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundApproveInput | Unset): A staff approval. The refund is issued as Zinn® credit;
             `to_original_source` is the owner's audited override only.
 
@@ -146,8 +146,8 @@ def sync(
     `refund.original_source_override`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundApproveInput | Unset): A staff approval. The refund is issued as Zinn® credit;
             `to_original_source` is the owner's audited override only.
 
@@ -182,8 +182,8 @@ async def asyncio_detailed(
     `refund.original_source_override`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundApproveInput | Unset): A staff approval. The refund is issued as Zinn® credit;
             `to_original_source` is the owner's audited override only.
 
@@ -221,8 +221,8 @@ async def asyncio(
     `refund.original_source_override`.
 
     Args:
-        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        refund_request_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundApproveInput | Unset): A staff approval. The refund is issued as Zinn® credit;
             `to_original_source` is the owner's audited override only.
 

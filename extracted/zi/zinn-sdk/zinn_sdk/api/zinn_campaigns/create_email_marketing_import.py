@@ -115,8 +115,8 @@ def sync_detailed(
     the account, `413 TOO_MANY_ROWS` above 1,000 rows.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingImportCreate):
 
     Raises:
@@ -157,8 +157,8 @@ def sync(
     the account, `413 TOO_MANY_ROWS` above 1,000 rows.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingImportCreate):
 
     Raises:
@@ -194,8 +194,8 @@ async def asyncio_detailed(
     the account, `413 TOO_MANY_ROWS` above 1,000 rows.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingImportCreate):
 
     Raises:
@@ -234,8 +234,8 @@ async def asyncio(
     the account, `413 TOO_MANY_ROWS` above 1,000 rows.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingImportCreate):
 
     Raises:

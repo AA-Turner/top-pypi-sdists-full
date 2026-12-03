@@ -89,8 +89,8 @@ def sync_detailed(
     not hold.
 
     **Returns `202`, never the result.** Two hundred sites is minutes of work on the boxes; holding the
-    request open is the uncached hot-path work CLAUDE.md 2.16 forbids. Poll `getLinkEdit` and read each
-    site's outcome from `items`.
+    request open is the uncached hot-path work forbids. Poll `getLinkEdit` and read each site's outcome
+    from `items`.
 
     **How the change is made.** Each item is one exact `<a>` tag on one site, replaced by a whole-site
     string replacement. That is what makes the edit *idempotent* (the second run finds nothing),
@@ -140,8 +140,8 @@ def sync(
     not hold.
 
     **Returns `202`, never the result.** Two hundred sites is minutes of work on the boxes; holding the
-    request open is the uncached hot-path work CLAUDE.md 2.16 forbids. Poll `getLinkEdit` and read each
-    site's outcome from `items`.
+    request open is the uncached hot-path work forbids. Poll `getLinkEdit` and read each site's outcome
+    from `items`.
 
     **How the change is made.** Each item is one exact `<a>` tag on one site, replaced by a whole-site
     string replacement. That is what makes the edit *idempotent* (the second run finds nothing),
@@ -186,8 +186,8 @@ async def asyncio_detailed(
     not hold.
 
     **Returns `202`, never the result.** Two hundred sites is minutes of work on the boxes; holding the
-    request open is the uncached hot-path work CLAUDE.md 2.16 forbids. Poll `getLinkEdit` and read each
-    site's outcome from `items`.
+    request open is the uncached hot-path work forbids. Poll `getLinkEdit` and read each site's outcome
+    from `items`.
 
     **How the change is made.** Each item is one exact `<a>` tag on one site, replaced by a whole-site
     string replacement. That is what makes the edit *idempotent* (the second run finds nothing),
@@ -235,8 +235,8 @@ async def asyncio(
     not hold.
 
     **Returns `202`, never the result.** Two hundred sites is minutes of work on the boxes; holding the
-    request open is the uncached hot-path work CLAUDE.md 2.16 forbids. Poll `getLinkEdit` and read each
-    site's outcome from `items`.
+    request open is the uncached hot-path work forbids. Poll `getLinkEdit` and read each site's outcome
+    from `items`.
 
     **How the change is made.** Each item is one exact `<a>` tag on one site, replaced by a whole-site
     string replacement. That is what makes the edit *idempotent* (the second run finds nothing),

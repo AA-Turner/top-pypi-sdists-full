@@ -31,7 +31,7 @@ class SignupStartRequest:
         attribution (SignupStartRequestAttribution | Unset): Where the visitor came from, as the sign-up page's browser
             captured it (the `touch` shape of `/v1/me/acquisition-touch`, same kept keys; others are dropped). Kept on the
             sign-up so that when the confirm link is opened in another browser, which can only report Direct, the account
-            still records this source (ATTRIB-R1, docs/750 §2).
+            still records this source.
     """
 
     email: str

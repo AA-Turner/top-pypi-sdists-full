@@ -51,6 +51,12 @@ class ConnectorsApiMock:
         self.mock_list_proxies = MagicMock()
         self.mock_list_services = MagicMock()
         self.mock_list_transfers = MagicMock()
+        self.mock_patch_agent_connector = MagicMock()
+        self.mock_patch_agent_csr = MagicMock()
+        self.mock_patch_instance = MagicMock()
+        self.mock_patch_ipsec_connector = MagicMock()
+        self.mock_patch_proxy = MagicMock()
+        self.mock_patch_transfer = MagicMock()
         self.mock_replace_agent_connector = MagicMock()
         self.mock_replace_agent_connector_local_auth_info = MagicMock()
         self.mock_replace_agent_csr = MagicMock()
@@ -347,6 +353,42 @@ class ConnectorsApiMock:
         This method mocks the original api ConnectorsApi.list_transfers with MagicMock.
         """
         return self.mock_list_transfers(self, *args, **kwargs)
+
+    def patch_agent_connector(self, *args, **kwargs):
+        """
+        This method mocks the original api ConnectorsApi.patch_agent_connector with MagicMock.
+        """
+        return self.mock_patch_agent_connector(self, *args, **kwargs)
+
+    def patch_agent_csr(self, *args, **kwargs):
+        """
+        This method mocks the original api ConnectorsApi.patch_agent_csr with MagicMock.
+        """
+        return self.mock_patch_agent_csr(self, *args, **kwargs)
+
+    def patch_instance(self, *args, **kwargs):
+        """
+        This method mocks the original api ConnectorsApi.patch_instance with MagicMock.
+        """
+        return self.mock_patch_instance(self, *args, **kwargs)
+
+    def patch_ipsec_connector(self, *args, **kwargs):
+        """
+        This method mocks the original api ConnectorsApi.patch_ipsec_connector with MagicMock.
+        """
+        return self.mock_patch_ipsec_connector(self, *args, **kwargs)
+
+    def patch_proxy(self, *args, **kwargs):
+        """
+        This method mocks the original api ConnectorsApi.patch_proxy with MagicMock.
+        """
+        return self.mock_patch_proxy(self, *args, **kwargs)
+
+    def patch_transfer(self, *args, **kwargs):
+        """
+        This method mocks the original api ConnectorsApi.patch_transfer with MagicMock.
+        """
+        return self.mock_patch_transfer(self, *args, **kwargs)
 
     def replace_agent_connector(self, *args, **kwargs):
         """

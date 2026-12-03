@@ -687,6 +687,8 @@ class CreateVpnAttachmentRequestTunnelOptionsSpecificationTunnelBgpConfig(DaraMo
         tunnel_cidr: str = None,
     ):
         # The autonomous system number (ASN) on the Alibaba Cloud side of the tunnel. Valid values: **1** to **4294967295**. Default value: **45104**.
+        # 
+        # > We recommend that you use a private ASN to establish a BGP connection with Alibaba Cloud. For more information about the ranges of private ASNs, see the related documentation.
         self.local_asn = local_asn
         # The BGP address on the Alibaba Cloud side of the tunnel. The address is an IP address within the BGP CIDR block.
         self.local_bgp_ip = local_bgp_ip

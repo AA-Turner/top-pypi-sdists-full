@@ -100,7 +100,7 @@ def sync_detailed(
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BookSiteExamBoostBody | Unset):
 
@@ -140,7 +140,7 @@ def sync(
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BookSiteExamBoostBody | Unset):
 
@@ -175,7 +175,7 @@ async def asyncio_detailed(
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BookSiteExamBoostBody | Unset):
 
@@ -213,7 +213,7 @@ async def asyncio(
     PAYMENT_METHOD_REQUIRED` with the payment step. Requires `sites.view` and `billing.payment.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BookSiteExamBoostBody | Unset):
 

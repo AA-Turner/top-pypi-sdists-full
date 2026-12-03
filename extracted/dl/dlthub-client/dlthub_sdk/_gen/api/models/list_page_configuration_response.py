@@ -68,7 +68,9 @@ class ListPageConfigurationResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.configuration_response import ConfigurationResponse
+        from ..models.configuration_response import (
+            ConfigurationResponse,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         items = []

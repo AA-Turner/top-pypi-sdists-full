@@ -24,22 +24,20 @@ T = TypeVar("T", bound="Cart")
 class Cart:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (CartStatus):
         lines (list[CartLine]):
-        subtotal (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
-        discount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
-        total (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        subtotal (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
+        discount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
+        total (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         created_at (datetime.datetime):
         currency (None | str | Unset): Fixed when the cart is opened, from `CartCreate.currency` or the `X-Zinn-
             Currency` header, and then locked — every line must match it. Null only on a legacy cart created before carts
             carried one (the currency used to be set by whichever call site added the first line, which defaulted to USD
-            however the customer had been quoted — #501).
+            however the customer had been quoted).
         product_line (None | str | Unset):
-        promo_code (None | str | Unset): The discount code typed into this basket (docs/1311), or null.
+        promo_code (None | str | Unset): The discount code typed into this basket, or null.
         coupon (CartCoupon | None | Unset): What the typed hosting/SEO coupon did to this basket, or null when no coupon
             code is typed (a domain promotion code is reported on its lines instead).
         updated_at (datetime.datetime | Unset):

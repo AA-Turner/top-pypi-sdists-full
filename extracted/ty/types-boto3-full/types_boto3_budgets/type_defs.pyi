@@ -34,19 +34,23 @@ from .literals import (
     ExecutionTypeType,
     HealthStatusReasonType,
     HealthStatusValueType,
+    IdentityCenterAttributeNameType,
+    LimitStatusType,
     MatchOptionType,
     MetricType,
     NotificationStateType,
     NotificationTypeType,
+    SpendAttributionType,
+    SpendPrincipalTypeType,
     SubscriptionTypeType,
     ThresholdTypeType,
     TimeUnitType,
 )
 
 if sys.version_info >= (3, 12):
-    from typing import NotRequired, TypedDict
+    from typing import Literal, NotRequired, TypedDict
 else:
-    from typing_extensions import NotRequired, TypedDict
+    from typing_extensions import Literal, NotRequired, TypedDict
 
 __all__ = (
     "ActionHistoryDetailsTypeDef",
@@ -55,6 +59,8 @@ __all__ = (
     "ActionTypeDef",
     "AutoAdjustDataOutputTypeDef",
     "AutoAdjustDataTypeDef",
+    "BlockServiceActionDefinitionTypeDef",
+    "BudgetLimitDimensionTypeDef",
     "BudgetNotificationsForAccountTypeDef",
     "BudgetOutputTypeDef",
     "BudgetPaginatorTypeDef",
@@ -100,6 +106,12 @@ __all__ = (
     "DescribeBudgetPerformanceHistoryResponseTypeDef",
     "DescribeBudgetRequestTypeDef",
     "DescribeBudgetResponseTypeDef",
+    "DescribeBudgetSpendForPrincipalRequestPaginateTypeDef",
+    "DescribeBudgetSpendForPrincipalRequestTypeDef",
+    "DescribeBudgetSpendForPrincipalResponseTypeDef",
+    "DescribeBudgetSpendRequestPaginateTypeDef",
+    "DescribeBudgetSpendRequestTypeDef",
+    "DescribeBudgetSpendResponseTypeDef",
     "DescribeBudgetsRequestPaginateTypeDef",
     "DescribeBudgetsRequestTypeDef",
     "DescribeBudgetsResponsePaginatorTypeDef",
@@ -115,24 +127,35 @@ __all__ = (
     "ExpressionDimensionValuesOutputTypeDef",
     "ExpressionDimensionValuesTypeDef",
     "ExpressionOutputTypeDef",
+    "ExpressionPaginatorOutputTypeDef",
     "ExpressionPaginatorTypeDef",
+    "ExpressionPaginatorUnionTypeDef",
     "ExpressionTypeDef",
+    "ExpressionUnionTypeDef",
+    "GroupDefinitionTypeDef",
     "HealthStatusOutputTypeDef",
     "HealthStatusTypeDef",
     "HistoricalOptionsTypeDef",
     "IamActionDefinitionOutputTypeDef",
     "IamActionDefinitionTypeDef",
+    "IdentityCenterAttributeValuesOutputTypeDef",
+    "IdentityCenterAttributeValuesTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "NotificationTypeDef",
     "NotificationWithSubscribersTypeDef",
     "PaginatorConfigTypeDef",
+    "PerBudgetSpendItemTypeDef",
     "ProductAttributeValuesOutputTypeDef",
     "ProductAttributeValuesTypeDef",
     "ResourceTagTypeDef",
     "ResponseMetadataTypeDef",
     "ScpActionDefinitionOutputTypeDef",
     "ScpActionDefinitionTypeDef",
+    "SpendGroupTypeDef",
+    "SpendPrincipalTypeDef",
+    "SpendSummaryOutputTypeDef",
+    "SpendSummaryTypeDef",
     "SpendTypeDef",
     "SsmActionDefinitionOutputTypeDef",
     "SsmActionDefinitionTypeDef",
@@ -166,12 +189,24 @@ class HistoricalOptionsTypeDef(TypedDict):
 
 TimestampTypeDef = Union[datetime, str]
 
+class BlockServiceActionDefinitionTypeDef(TypedDict):
+    Service: Literal["BEDROCK"]
+
+BudgetLimitDimensionTypeDef = TypedDict(
+    "BudgetLimitDimensionTypeDef",
+    {
+        "Type": Literal["DIMENSION"],
+        "Key": str,
+    },
+)
+
 class NotificationTypeDef(TypedDict):
     NotificationType: NotificationTypeType
     ComparisonOperator: ComparisonOperatorType
     Threshold: float
     ThresholdType: NotRequired[ThresholdTypeType]
     NotificationState: NotRequired[NotificationStateType]
+    InAlarmCount: NotRequired[int]
 
 class CostTypesTypeDef(TypedDict):
     IncludeTax: NotRequired[bool]
@@ -273,6 +308,7 @@ class DescribeBudgetActionsForAccountRequestTypeDef(TypedDict):
     AccountId: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+    Metrics: NotRequired[Sequence[MetricType]]
 
 class DescribeBudgetActionsForBudgetRequestTypeDef(TypedDict):
     AccountId: str
@@ -284,17 +320,34 @@ class DescribeBudgetNotificationsForAccountRequestTypeDef(TypedDict):
     AccountId: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+    Metrics: NotRequired[Sequence[MetricType]]
 
 class DescribeBudgetRequestTypeDef(TypedDict):
     AccountId: str
     BudgetName: str
     ShowFilterExpression: NotRequired[bool]
 
+SpendPrincipalTypeDef = TypedDict(
+    "SpendPrincipalTypeDef",
+    {
+        "Type": SpendPrincipalTypeType,
+        "Id": str,
+    },
+)
+GroupDefinitionTypeDef = TypedDict(
+    "GroupDefinitionTypeDef",
+    {
+        "Type": Literal["DIMENSION"],
+        "Key": str,
+    },
+)
+
 class DescribeBudgetsRequestTypeDef(TypedDict):
     AccountId: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
     ShowFilterExpression: NotRequired[bool]
+    Metrics: NotRequired[Sequence[MetricType]]
 
 class DescribeNotificationsForBudgetRequestTypeDef(TypedDict):
     AccountId: str
@@ -318,6 +371,11 @@ class ExpressionDimensionValuesTypeDef(TypedDict):
     Values: Sequence[str]
     MatchOptions: NotRequired[Sequence[MatchOptionType]]
 
+class IdentityCenterAttributeValuesOutputTypeDef(TypedDict):
+    Key: IdentityCenterAttributeNameType
+    Values: NotRequired[list[str]]
+    MatchOptions: NotRequired[list[MatchOptionType]]
+
 class ProductAttributeValuesOutputTypeDef(TypedDict):
     Key: str
     Values: NotRequired[list[str]]
@@ -327,6 +385,11 @@ class TagValuesOutputTypeDef(TypedDict):
     Key: NotRequired[str]
     Values: NotRequired[list[str]]
     MatchOptions: NotRequired[list[MatchOptionType]]
+
+class IdentityCenterAttributeValuesTypeDef(TypedDict):
+    Key: IdentityCenterAttributeNameType
+    Values: NotRequired[Sequence[str]]
+    MatchOptions: NotRequired[Sequence[MatchOptionType]]
 
 class ProductAttributeValuesTypeDef(TypedDict):
     Key: str
@@ -419,10 +482,39 @@ class CalculatedSpendTypeDef(TypedDict):
     ActualSpend: SpendTypeDef
     ForecastedSpend: NotRequired[SpendTypeDef]
 
+class SpendGroupTypeDef(TypedDict):
+    Keys: NotRequired[list[str]]
+    Spend: NotRequired[SpendTypeDef]
+    LimitStatus: NotRequired[LimitStatusType]
+    LastUsageTime: NotRequired[datetime]
+
+class SpendSummaryOutputTypeDef(TypedDict):
+    PrincipalsWithSpend: NotRequired[int]
+    LimitsReached: NotRequired[int]
+    TotalSpend: NotRequired[SpendTypeDef]
+    LastUpdatedTime: NotRequired[datetime]
+
+class SpendSummaryTypeDef(TypedDict):
+    PrincipalsWithSpend: NotRequired[int]
+    LimitsReached: NotRequired[int]
+    TotalSpend: NotRequired[SpendTypeDef]
+    LastUpdatedTime: NotRequired[TimestampTypeDef]
+
 class BudgetedAndActualAmountsTypeDef(TypedDict):
     BudgetedAmount: NotRequired[SpendTypeDef]
     ActualAmount: NotRequired[SpendTypeDef]
     TimePeriod: NotRequired[TimePeriodOutputTypeDef]
+
+class PerBudgetSpendItemTypeDef(TypedDict):
+    BudgetName: NotRequired[str]
+    BudgetLimit: NotRequired[SpendTypeDef]
+    TimePeriod: NotRequired[TimePeriodOutputTypeDef]
+    Spend: NotRequired[SpendTypeDef]
+    LimitStatus: NotRequired[LimitStatusType]
+    LastUsageTime: NotRequired[datetime]
+    BudgetLimitDimensions: NotRequired[list[BudgetLimitDimensionTypeDef]]
+    LastUpdatedTime: NotRequired[datetime]
+    Keys: NotRequired[list[str]]
 
 class TagResourceRequestTypeDef(TypedDict):
     ResourceARN: str
@@ -459,14 +551,17 @@ class DefinitionOutputTypeDef(TypedDict):
     IamActionDefinition: NotRequired[IamActionDefinitionOutputTypeDef]
     ScpActionDefinition: NotRequired[ScpActionDefinitionOutputTypeDef]
     SsmActionDefinition: NotRequired[SsmActionDefinitionOutputTypeDef]
+    BlockServiceActionDefinition: NotRequired[BlockServiceActionDefinitionTypeDef]
 
 class DefinitionTypeDef(TypedDict):
     IamActionDefinition: NotRequired[IamActionDefinitionTypeDef]
     ScpActionDefinition: NotRequired[ScpActionDefinitionTypeDef]
     SsmActionDefinition: NotRequired[SsmActionDefinitionTypeDef]
+    BlockServiceActionDefinition: NotRequired[BlockServiceActionDefinitionTypeDef]
 
 class DescribeBudgetActionsForAccountRequestPaginateTypeDef(TypedDict):
     AccountId: str
+    Metrics: NotRequired[Sequence[MetricType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class DescribeBudgetActionsForBudgetRequestPaginateTypeDef(TypedDict):
@@ -476,11 +571,13 @@ class DescribeBudgetActionsForBudgetRequestPaginateTypeDef(TypedDict):
 
 class DescribeBudgetNotificationsForAccountRequestPaginateTypeDef(TypedDict):
     AccountId: str
+    Metrics: NotRequired[Sequence[MetricType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class DescribeBudgetsRequestPaginateTypeDef(TypedDict):
     AccountId: str
     ShowFilterExpression: NotRequired[bool]
+    Metrics: NotRequired[Sequence[MetricType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class DescribeNotificationsForBudgetRequestPaginateTypeDef(TypedDict):
@@ -494,29 +591,53 @@ class DescribeSubscribersForNotificationRequestPaginateTypeDef(TypedDict):
     Notification: NotificationTypeDef
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
+class DescribeBudgetSpendForPrincipalRequestPaginateTypeDef(TypedDict):
+    AccountId: str
+    Principal: SpendPrincipalTypeDef
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class DescribeBudgetSpendForPrincipalRequestTypeDef(TypedDict):
+    AccountId: str
+    Principal: SpendPrincipalTypeDef
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
 class ExpressionOutputTypeDef(TypedDict):
     Or: NotRequired[list[dict[str, Any]]]
     And: NotRequired[list[dict[str, Any]]]
     Not: NotRequired[dict[str, Any]]
     Dimensions: NotRequired[ExpressionDimensionValuesOutputTypeDef]
+    IdentityCenterAttributes: NotRequired[IdentityCenterAttributeValuesOutputTypeDef]
+    Tags: NotRequired[TagValuesOutputTypeDef]
+    CostCategories: NotRequired[CostCategoryValuesOutputTypeDef]
+    ProductAttributes: NotRequired[ProductAttributeValuesOutputTypeDef]
+
+class ExpressionPaginatorOutputTypeDef(TypedDict):
+    Or: NotRequired[list[dict[str, Any]]]
+    And: NotRequired[list[dict[str, Any]]]
+    Not: NotRequired[dict[str, Any]]
+    Dimensions: NotRequired[ExpressionDimensionValuesOutputTypeDef]
+    IdentityCenterAttributes: NotRequired[IdentityCenterAttributeValuesOutputTypeDef]
     Tags: NotRequired[TagValuesOutputTypeDef]
     CostCategories: NotRequired[CostCategoryValuesOutputTypeDef]
     ProductAttributes: NotRequired[ProductAttributeValuesOutputTypeDef]
 
 class ExpressionPaginatorTypeDef(TypedDict):
-    Or: NotRequired[list[dict[str, Any]]]
-    And: NotRequired[list[dict[str, Any]]]
-    Not: NotRequired[dict[str, Any]]
-    Dimensions: NotRequired[ExpressionDimensionValuesOutputTypeDef]
-    Tags: NotRequired[TagValuesOutputTypeDef]
-    CostCategories: NotRequired[CostCategoryValuesOutputTypeDef]
-    ProductAttributes: NotRequired[ProductAttributeValuesOutputTypeDef]
+    Or: NotRequired[Sequence[Mapping[str, Any]]]
+    And: NotRequired[Sequence[Mapping[str, Any]]]
+    Not: NotRequired[Mapping[str, Any]]
+    Dimensions: NotRequired[ExpressionDimensionValuesTypeDef]
+    IdentityCenterAttributes: NotRequired[IdentityCenterAttributeValuesTypeDef]
+    Tags: NotRequired[TagValuesTypeDef]
+    CostCategories: NotRequired[CostCategoryValuesTypeDef]
+    ProductAttributes: NotRequired[ProductAttributeValuesTypeDef]
 
 class ExpressionTypeDef(TypedDict):
     Or: NotRequired[Sequence[Mapping[str, Any]]]
     And: NotRequired[Sequence[Mapping[str, Any]]]
     Not: NotRequired[Mapping[str, Any]]
     Dimensions: NotRequired[ExpressionDimensionValuesTypeDef]
+    IdentityCenterAttributes: NotRequired[IdentityCenterAttributeValuesTypeDef]
     Tags: NotRequired[TagValuesTypeDef]
     CostCategories: NotRequired[CostCategoryValuesTypeDef]
     ProductAttributes: NotRequired[ProductAttributeValuesTypeDef]
@@ -525,6 +646,21 @@ TimePeriodUnionTypeDef = Union[TimePeriodTypeDef, TimePeriodOutputTypeDef]
 
 class DescribeBudgetNotificationsForAccountResponseTypeDef(TypedDict):
     BudgetNotificationsForAccount: list[BudgetNotificationsForAccountTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class DescribeBudgetSpendResponseTypeDef(TypedDict):
+    BudgetLimit: SpendTypeDef
+    BudgetLimitDimensions: list[BudgetLimitDimensionTypeDef]
+    GroupDefinitions: list[GroupDefinitionTypeDef]
+    SpendByGroup: list[SpendGroupTypeDef]
+    TimePeriod: TimePeriodOutputTypeDef
+    LastUpdatedTime: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class DescribeBudgetSpendForPrincipalResponseTypeDef(TypedDict):
+    SpendByBudget: list[PerBudgetSpendItemTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -547,6 +683,8 @@ class BudgetOutputTypeDef(TypedDict):
     TimeUnit: TimeUnitType
     BudgetType: BudgetTypeType
     BudgetLimit: NotRequired[SpendTypeDef]
+    BudgetLimitDimensions: NotRequired[list[BudgetLimitDimensionTypeDef]]
+    SpendAttributions: NotRequired[list[SpendAttributionType]]
     PlannedBudgetLimits: NotRequired[dict[str, SpendTypeDef]]
     CostFilters: NotRequired[dict[str, list[str]]]
     CostTypes: NotRequired[CostTypesTypeDef]
@@ -558,6 +696,7 @@ class BudgetOutputTypeDef(TypedDict):
     Metrics: NotRequired[list[MetricType]]
     BillingViewArn: NotRequired[str]
     HealthStatus: NotRequired[HealthStatusOutputTypeDef]
+    SpendSummary: NotRequired[SpendSummaryOutputTypeDef]
 
 class BudgetPerformanceHistoryTypeDef(TypedDict):
     BudgetName: NotRequired[str]
@@ -575,6 +714,8 @@ class BudgetPaginatorTypeDef(TypedDict):
     TimeUnit: TimeUnitType
     BudgetType: BudgetTypeType
     BudgetLimit: NotRequired[SpendTypeDef]
+    BudgetLimitDimensions: NotRequired[list[BudgetLimitDimensionTypeDef]]
+    SpendAttributions: NotRequired[list[SpendAttributionType]]
     PlannedBudgetLimits: NotRequired[dict[str, SpendTypeDef]]
     CostFilters: NotRequired[dict[str, list[str]]]
     CostTypes: NotRequired[CostTypesTypeDef]
@@ -582,10 +723,11 @@ class BudgetPaginatorTypeDef(TypedDict):
     CalculatedSpend: NotRequired[CalculatedSpendTypeDef]
     LastUpdatedTime: NotRequired[datetime]
     AutoAdjustData: NotRequired[AutoAdjustDataOutputTypeDef]
-    FilterExpression: NotRequired[ExpressionPaginatorTypeDef]
+    FilterExpression: NotRequired[ExpressionPaginatorOutputTypeDef]
     Metrics: NotRequired[list[MetricType]]
     BillingViewArn: NotRequired[str]
     HealthStatus: NotRequired[HealthStatusOutputTypeDef]
+    SpendSummary: NotRequired[SpendSummaryOutputTypeDef]
 
 class BudgetPerformanceHistoryPaginatorTypeDef(TypedDict):
     BudgetName: NotRequired[str]
@@ -595,14 +737,20 @@ class BudgetPerformanceHistoryPaginatorTypeDef(TypedDict):
     TimeUnit: NotRequired[TimeUnitType]
     BillingViewArn: NotRequired[str]
     BudgetedAndActualAmountsList: NotRequired[list[BudgetedAndActualAmountsTypeDef]]
-    FilterExpression: NotRequired[ExpressionPaginatorTypeDef]
+    FilterExpression: NotRequired[ExpressionPaginatorOutputTypeDef]
     Metrics: NotRequired[list[MetricType]]
+
+ExpressionPaginatorUnionTypeDef = Union[
+    ExpressionPaginatorTypeDef, ExpressionPaginatorOutputTypeDef
+]
 
 class BudgetTypeDef(TypedDict):
     BudgetName: str
     TimeUnit: TimeUnitType
     BudgetType: BudgetTypeType
     BudgetLimit: NotRequired[SpendTypeDef]
+    BudgetLimitDimensions: NotRequired[Sequence[BudgetLimitDimensionTypeDef]]
+    SpendAttributions: NotRequired[Sequence[SpendAttributionType]]
     PlannedBudgetLimits: NotRequired[Mapping[str, SpendTypeDef]]
     CostFilters: NotRequired[Mapping[str, Sequence[str]]]
     CostTypes: NotRequired[CostTypesTypeDef]
@@ -614,6 +762,9 @@ class BudgetTypeDef(TypedDict):
     Metrics: NotRequired[Sequence[MetricType]]
     BillingViewArn: NotRequired[str]
     HealthStatus: NotRequired[HealthStatusTypeDef]
+    SpendSummary: NotRequired[SpendSummaryTypeDef]
+
+ExpressionUnionTypeDef = Union[ExpressionTypeDef, ExpressionOutputTypeDef]
 
 class DescribeBudgetActionHistoriesRequestPaginateTypeDef(TypedDict):
     AccountId: str
@@ -723,7 +874,22 @@ class DescribeBudgetPerformanceHistoryResponsePaginatorTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+class DescribeBudgetSpendRequestPaginateTypeDef(TypedDict):
+    AccountId: str
+    BudgetName: str
+    GroupBy: NotRequired[Sequence[GroupDefinitionTypeDef]]
+    FilterExpression: NotRequired[ExpressionPaginatorUnionTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 BudgetUnionTypeDef = Union[BudgetTypeDef, BudgetOutputTypeDef]
+
+class DescribeBudgetSpendRequestTypeDef(TypedDict):
+    AccountId: str
+    BudgetName: str
+    GroupBy: NotRequired[Sequence[GroupDefinitionTypeDef]]
+    FilterExpression: NotRequired[ExpressionUnionTypeDef]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 class ActionHistoryTypeDef(TypedDict):
     Timestamp: datetime

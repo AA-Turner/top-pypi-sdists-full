@@ -1,0 +1,1 @@
+import{n as e,r as t}from"./refreshRemoteConfig-BbuFKb2-.js";export{e as loadRemoteConfigUntilReady,t as refreshRemoteConfig};

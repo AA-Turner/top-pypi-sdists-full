@@ -11,11 +11,9 @@ import importlib
 
 import torch
 
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as _CHUNK_SIZE
 from attn_gym.linear._delta_rule.validation import require_inference_only
 from attn_gym.linear._lazy import register_lazy_cuda_impls
-
-_CHUNK_SIZE = 64
-
 
 # Fixed-arity schema pairs avoid optional outputs on hot paths. ``fastmath`` is the trailing
 # defaulted argument so positional callers of the original schema keep working.
@@ -50,7 +48,9 @@ torch.library.define(
     "(Tensor q, Tensor k, Tensor v, Tensor cumulative_gate, Tensor beta, "
     "Tensor(a!) state_cache, Tensor state_indices, Tensor? has_initial_state, "
     "Tensor cu_seqlens, "
-    "Tensor chunk_offsets, bool autotune, str schedule) -> Tensor",
+    "Tensor chunk_offsets, bool autotune, str schedule, "
+    "Tensor(b!)? checkpoint_states=None, Tensor? checkpoint_positions=None, "
+    "Tensor? checkpoint_slots=None) -> Tensor",
 )
 torch.library.define(
     "attn_gym::kda_chunk_replay_prepare",
@@ -63,16 +63,18 @@ torch.library.define(
 torch.library.define(
     "attn_gym::kda_chunk_replay_commit",
     "(Tensor final_state, Tensor state_indices, Tensor? has_initial_state,"
-    " Tensor active_counts, Tensor(a!) state_cache, Tensor(b!) replay_count) -> ()",
+    " Tensor active_counts, Tensor(a!) state_cache, Tensor(b!) replay_count,"
+    " Tensor(c!)? checkpoint_states=None, Tensor? checkpoint_positions=None,"
+    " Tensor? checkpoint_slots=None) -> ()",
 )
 torch.library.define(
     "attn_gym::kda_chunk_replay_prefill_prepare",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor state_cache,"
     " Tensor replay_q, Tensor replay_k, Tensor replay_v, Tensor replay_gate,"
     " Tensor replay_beta, Tensor replay_count, Tensor state_indices,"
-    " Tensor? has_initial_state, Tensor input_cu_seqlens)"
+    " Tensor? has_initial_state, Tensor input_cu_seqlens, Tensor? checkpoint_positions=None)"
     " -> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,"
-    " Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
+    " Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor?)",
 )
 torch.library.define(
     "attn_gym::kda_chunk_replay_state_gather",
@@ -85,6 +87,14 @@ torch.library.define(
     " Tensor tail_counts, Tensor state_indices, Tensor(a!) replay_q, Tensor(b!) replay_k,"
     " Tensor(c!) replay_v, Tensor(d!) replay_gate, Tensor(e!) replay_beta,"
     " Tensor(f!) replay_count, Tensor output_template) -> Tensor",
+)
+
+torch.library.define(
+    "attn_gym::kda_copy_replay_tails",
+    "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor(a!) replay_q, "
+    "Tensor(b!) replay_k, Tensor(c!) replay_v, Tensor(d!) replay_gate, Tensor(e!) replay_beta, "
+    "Tensor(f!) replay_count, Tensor cu_seqlens, Tensor state_indices, Tensor? has_initial_state, "
+    "Tensor checkpoint_positions, Tensor checkpoint_slots) -> ()",
 )
 
 _CHUNK_BWD_ARGS = (
@@ -101,23 +111,6 @@ torch.library.define(
 torch.library.define(
     "attn_gym::kda_chunk_bwd_with_state_grad",
     _CHUNK_BWD_ARGS.format(initial_state="Tensor initial_state")
-    + " -> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
-)
-
-_CHUNK_BWD_RECOMPUTE_ARGS = (
-    "(Tensor q, Tensor k, Tensor v, Tensor cumulative_gate, Tensor beta, "
-    "Tensor? cu_seqlens, Tensor? chunk_offsets, Tensor? d_output, "
-    "Tensor? d_final_state, {initial_state}, float scale, bool fastmath, bool autotune, "
-    "str schedule)"
-)
-torch.library.define(
-    "attn_gym::kda_chunk_bwd_recompute_factors",
-    _CHUNK_BWD_RECOMPUTE_ARGS.format(initial_state="Tensor? initial_state")
-    + " -> (Tensor, Tensor, Tensor, Tensor, Tensor)",
-)
-torch.library.define(
-    "attn_gym::kda_chunk_bwd_recompute_factors_with_state_grad",
-    _CHUNK_BWD_RECOMPUTE_ARGS.format(initial_state="Tensor initial_state")
     + " -> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
 )
 
@@ -160,18 +153,17 @@ torch.library.define(
     "(Tensor k, Tensor w, Tensor u, Tensor gk, Tensor(a!) state_cache, "
     "Tensor state_indices, Tensor? has_initial_state, Tensor? cu_seqlens, "
     "Tensor? chunk_offsets, "
-    "SymInt capacity, bool fastmath=True) -> (Tensor, Tensor)",
+    "SymInt capacity, bool fastmath=True, "
+    "Tensor(b!)? checkpoint_states=None, Tensor? checkpoint_positions=None, "
+    "Tensor? checkpoint_slots=None) -> (Tensor, Tensor)",
 )
 
 
 def _chunk_backend():
     try:
-        return importlib.import_module("attn_gym.linear.kda.fwd.cute.chunk_kda_fwd")
+        return importlib.import_module("attn_gym.linear.kda.impl.chunk")
     except ImportError as error:
-        raise ImportError(
-            "chunk_kda(impl='fused') requires the optional CuTeDSL backend: "
-            "pip install attn-gym[linear]"
-        ) from error
+        raise ImportError("chunk_kda(impl='fused') requires CUDA with Triton support") from error
 
 
 def _recurrent_backend():
@@ -207,11 +199,11 @@ register_lazy_cuda_impls(
         "kda_chunk_fwd_ragged_paged": "_chunk_kda_fwd_ragged_paged_cuda",
         "kda_chunk_bwd": "_chunk_kda_bwd_cuda",
         "kda_chunk_bwd_with_state_grad": "_chunk_kda_bwd_with_state_grad_cuda",
-        "kda_chunk_bwd_recompute_factors": "_chunk_kda_bwd_recompute_factors_cuda",
-        "kda_chunk_bwd_recompute_factors_with_state_grad": (
-            "_chunk_kda_bwd_recompute_factors_with_state_grad_cuda"
-        ),
     },
+)
+register_lazy_cuda_impls(
+    lambda: importlib.import_module("attn_gym.linear.kda.fwd.triton.copy_replay_tails"),
+    {"kda_copy_replay_tails": "copy_replay_tails_cuda"},
 )
 register_lazy_cuda_impls(
     _replay_backend,
@@ -355,6 +347,9 @@ def _chunk_fwd_ragged_paged_fake(
     chunk_offsets: torch.Tensor,
     autotune: bool,
     schedule: str,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> torch.Tensor:
     del (
         k,
@@ -409,8 +404,12 @@ def _chunk_replay_commit_fake(
     active_counts: torch.Tensor,
     state_cache: torch.Tensor,
     replay_count: torch.Tensor,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> None:
     del final_state, state_indices, has_initial_state, active_counts, state_cache, replay_count
+    del checkpoint_states, checkpoint_positions, checkpoint_slots
 
 
 @torch.library.register_fake("attn_gym::kda_chunk_replay_prefill_prepare")
@@ -430,7 +429,8 @@ def _chunk_replay_prefill_prepare_fake(
     state_indices: torch.Tensor,
     has_initial_state: torch.Tensor | None,
     input_cu_seqlens: torch.Tensor,
-) -> tuple[torch.Tensor, ...]:
+    checkpoint_positions: torch.Tensor | None = None,
+) -> tuple[torch.Tensor | None, ...]:
     del k, v, gate, beta, state_cache, has_initial_state, input_cu_seqlens
     num_sequences = state_indices.shape[0]
     prefix_capacity = (
@@ -450,7 +450,30 @@ def _chunk_replay_prefill_prepare_fake(
             for cache in (replay_q, replay_k, replay_v, replay_gate, replay_beta)
         ),
         replay_count.new_empty((num_sequences,)),
+        None if checkpoint_positions is None else torch.empty_like(checkpoint_positions),
     )
+
+
+@torch.library.register_fake("attn_gym::kda_copy_replay_tails")
+def _copy_replay_tails_fake(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    replay_q: torch.Tensor,
+    replay_k: torch.Tensor,
+    replay_v: torch.Tensor,
+    replay_gate: torch.Tensor,
+    replay_beta: torch.Tensor,
+    replay_count: torch.Tensor,
+    cu_seqlens: torch.Tensor,
+    state_indices: torch.Tensor,
+    has_initial_state: torch.Tensor | None,
+    checkpoint_positions: torch.Tensor,
+    checkpoint_slots: torch.Tensor,
+) -> None:
+    return None
 
 
 @torch.library.register_fake("attn_gym::kda_chunk_replay_state_gather")
@@ -567,52 +590,6 @@ def _chunk_bwd_with_state_grad_fake(
         autotune,
         schedule,
     )
-    return (
-        *_chunk_bwd_fake_common(q, k, v, cumulative_gate, beta),
-        initial_state.new_empty(initial_state.shape, dtype=torch.float32),
-    )
-
-
-@torch.library.register_fake("attn_gym::kda_chunk_bwd_recompute_factors")
-def _chunk_bwd_recompute_factors_fake(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    cumulative_gate: torch.Tensor,
-    beta: torch.Tensor,
-    cu_seqlens: torch.Tensor | None,
-    chunk_offsets: torch.Tensor | None,
-    d_output: torch.Tensor | None,
-    d_final_state: torch.Tensor | None,
-    initial_state: torch.Tensor | None,
-    scale: float,
-    fastmath: bool,
-    autotune: bool,
-    schedule: str,
-):
-    del cu_seqlens, chunk_offsets, d_output, d_final_state, initial_state
-    del scale, fastmath, autotune, schedule
-    return _chunk_bwd_fake_common(q, k, v, cumulative_gate, beta)
-
-
-@torch.library.register_fake("attn_gym::kda_chunk_bwd_recompute_factors_with_state_grad")
-def _chunk_bwd_recompute_factors_with_state_grad_fake(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    cumulative_gate: torch.Tensor,
-    beta: torch.Tensor,
-    cu_seqlens: torch.Tensor | None,
-    chunk_offsets: torch.Tensor | None,
-    d_output: torch.Tensor | None,
-    d_final_state: torch.Tensor | None,
-    initial_state: torch.Tensor,
-    scale: float,
-    fastmath: bool,
-    autotune: bool,
-    schedule: str,
-):
-    del cu_seqlens, chunk_offsets, d_output, d_final_state, scale, fastmath, autotune, schedule
     return (
         *_chunk_bwd_fake_common(q, k, v, cumulative_gate, beta),
         initial_state.new_empty(initial_state.shape, dtype=torch.float32),
@@ -765,6 +742,9 @@ def _delta_h_paged_fake(
     chunk_offsets: torch.Tensor | None,
     capacity: int,
     fastmath: bool = True,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     del w, gk, state_cache, state_indices, has_initial_state, cu_seqlens, chunk_offsets
     del fastmath
@@ -779,14 +759,11 @@ chunk_fwd_ragged_paged_op = torch.ops.attn_gym.kda_chunk_fwd_ragged_paged.defaul
 chunk_replay_prepare_op = torch.ops.attn_gym.kda_chunk_replay_prepare.default
 chunk_replay_commit_op = torch.ops.attn_gym.kda_chunk_replay_commit.default
 chunk_replay_prefill_prepare_op = torch.ops.attn_gym.kda_chunk_replay_prefill_prepare.default
+copy_replay_tails_op = torch.ops.attn_gym.kda_copy_replay_tails.default
 chunk_replay_state_gather_op = torch.ops.attn_gym.kda_chunk_replay_state_gather.default
 chunk_replay_prefill_commit_op = torch.ops.attn_gym.kda_chunk_replay_prefill_commit.default
 chunk_bwd_op = torch.ops.attn_gym.kda_chunk_bwd.default
 chunk_bwd_with_state_grad_op = torch.ops.attn_gym.kda_chunk_bwd_with_state_grad.default
-chunk_bwd_recompute_factors_op = torch.ops.attn_gym.kda_chunk_bwd_recompute_factors.default
-chunk_bwd_recompute_factors_with_state_grad_op = (
-    torch.ops.attn_gym.kda_chunk_bwd_recompute_factors_with_state_grad.default
-)
 recurrent_fwd_op = torch.ops.attn_gym.kda_recurrent_fwd.default
 recurrent_fwd_no_state_op = torch.ops.attn_gym.kda_recurrent_fwd_no_state.default
 recurrent_fwd_paged_op = torch.ops.attn_gym.kda_recurrent_fwd_paged.default
@@ -891,8 +868,6 @@ def recurrent_decode_forward(
 
 __all__ = [
     "chunk_bwd_op",
-    "chunk_bwd_recompute_factors_op",
-    "chunk_bwd_recompute_factors_with_state_grad_op",
     "chunk_bwd_with_state_grad_op",
     "chunk_fwd_op",
     "chunk_fwd_ragged_op",

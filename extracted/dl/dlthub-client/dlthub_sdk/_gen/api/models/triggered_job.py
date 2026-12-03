@@ -51,7 +51,7 @@ class TriggeredJob:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.job_run_response import JobRunResponse
+        from ..models.job_run_response import JobRunResponse  # noqa: PLC0415
 
         job_id = str(self.job_id)
 
@@ -117,7 +117,7 @@ class TriggeredJob:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.job_run_response import JobRunResponse
+        from ..models.job_run_response import JobRunResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         job_id = UUID(d.pop("job_id"))

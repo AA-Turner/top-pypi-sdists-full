@@ -31,7 +31,7 @@ After confirmation, upload and recheck model options with the returned bench_id.
     )
     return f"""Use this repository's package manager and interpreter to install or update trajectory-sdk; respect dependency constraints and report conflicts.
 
-Install the skills with `npx skills add https://docs.trajectory.ai --skill trajectory --skill agent-feedback`, selecting the coding agent in use. Read the installed trajectory skill before SDK work: open trajectory/SKILL.md at the location reported by the installer, then read the relevant bundled guides. Setup, Python-only installation, and refresh: https://docs.trajectory.ai/coding-agents. When adapting a cookbook example, preserve its tasks, tools, and scoring.
+Install the skills with `npx skills add https://docs.trajectory.ai --skill trajectory --skill agent-feedback`, selecting the coding agent in use. Read the installed trajectory skill or fetch it with `tj docs --topic skill --json`. Find the current Markdown guides in {DOCS_URL}/llms.txt. Setup and skill updates: {DOCS_URL}/coding-agents. When adapting a cookbook example, preserve its tasks, tools, and scoring.
 
 {organization}
 After that check, use PlatformLinks.from_client(client) from trajectory.lib.platform_links for production. For another API environment, supply its matching platform_url; ask for that URL if it is unknown rather than guessing a production link. Share a labeled resource link as soon as its ID exists, send another update with the outcome and link when work finishes, and link the specific evidence for results or failures. State what is running, verified, or blocked and what I can inspect next.

@@ -4,9 +4,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
-from muxtower.runtimes.models import AgentState, Option, PendingQuestion
+from muxtower.runtimes.models import AgentState, Option, PendingQuestion, Queue
 from muxtower.sessions.images import is_video, shown_images, shown_media
 from muxtower.sessions.ports import SessionSource
 from muxtower.shared.models import SharedFile
@@ -45,6 +45,14 @@ class PendingAction(BaseModel):
         "the message, `sender` who sent it); approve with its Deliver or Deny option, there is no default",
     )
     sender: str | None = Field(default=None, description="peer_message: who sent it, as the dialog says")
+
+
+class Listing(StrEnum):
+    """How a session is listed (`Session.listing`): the one place this is decided."""
+
+    LISTED = "listed"  # in the lists: it runs, or waits to be started again
+    HIDDEN = "hidden"  # the owner hid it: out of the lists, still there
+    ARCHIVED = "archived"  # ended and kept: the app's Archived
 
 
 class Placement(BaseModel):
@@ -163,6 +171,12 @@ class Session(BaseModel):
         description="the prompt its agent suggests in its empty input line after a turn (Claude Code's faint "
         "one): sent as it is with POST …/suggestion; only while it waits at its prompt",
     )
+    queue: Queue = Field(
+        default=Queue.NONE,
+        description="whether a message waits in its agent's queue while it works: `ready` goes in at once with "
+        "POST …/send-now; `draft` first needs the terminal's input box cleared (it would be sent too); always "
+        "`none` for an agent without such keys",
+    )
     role: SessionRole | None = None
     remote_id: str | None = Field(
         default=None,
@@ -267,6 +281,14 @@ class Session(BaseModel):
     can_auto_approve: bool
     created_at: datetime
     updated_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def listing(self) -> Listing:
+        """How it is listed: archived wins over hidden (an archived session is never hidden)."""
+        if self.archived_at:
+            return Listing.ARCHIVED
+        return Listing.HIDDEN if self.hidden else Listing.LISTED
 
 
 class CreateSession(BaseModel):

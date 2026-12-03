@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import presspolicy as pp
+from .floor import resolved
 NEVER = NEVER_WRITE = pp.why('secret')          # said as the one rulebook says it (presspolicy)
 UNKNOWN = 'where that path leads is not known until it runs'      # a path built as the line runs: nothing says it is outside (judge)
 ALLOWED = 'Allowed - this task may read that folder'      # a read's Approve, said as what it did: nothing "ran" (heldCard says the same)
@@ -33,7 +34,7 @@ _WILD = re.compile(r'[*?\[]')
 _ENV_REF = re.compile(r'''(?:os\.environ(?:\.get)?|os\.getenv|process\.env|Deno\.env\.get|\bENV|\$ENV)\s*[\[({.]?\s*["']?([A-Za-z_]\w*)["']?\s*[\])}]?''')
 
 
-def _n(p) -> str: return os.path.normcase(os.path.realpath(os.path.expanduser(str(p))))
+def _n(p) -> str: return os.path.normcase(resolved(os.path.expanduser(str(p))))
 def _in(p: str, root: str) -> bool: return bool(root) and (p == root or p.startswith(root.rstrip('\\/') + os.sep))
 
 
@@ -189,9 +190,11 @@ def opened(store, tid, p: dict) -> bool:
     from . import floor, shellgate
     if p.get('action') != 'shell_act' or not p.get('reads'): return False
     cwd = p.get('cwd') or ''
-    if p.get('command') and pp.held(shellgate.acts(p['command'], cwd)) or pp.why('dangerous_system') in str(p.get('why') or ''): return False
+    if p.get('command') and pp.held(shellgate.acts(p['command'], cwd, shellgate.began(store, tid))) or pp.why('dangerous_system') in str(p.get('why') or ''): return False
     ok, nev = own(store, tid, cwd) + _open(), [_n(x) for x in floor.kept_secret()]
-    return all(not any(_in(_n(f), r) for r in nev) and any(_in(_n(f), r) for r in ok) for f in p['reads'])
+    # ...each read resolved once, not once a root: resolving asks the disk, and a task's roots are dozens (every mail's files) - a held card's
+    # check was a thousand of them on every read of its task (his live app, 2026-12-02)
+    return all(not any(_in(f, r) for r in nev) and any(_in(f, r) for r in ok) for f in map(_n, p['reads']))
 
 
 def granted(store, tid) -> list:
@@ -234,17 +237,18 @@ def judge(store, tid, paths, cwd: str = '', write: bool = False, unread=(), repl
         if any(_in(p, r) and (not sec or any(_in(r, n) for n in sec)) for r in mine) or (not sec and (fetched(p, cwd, sids) or p in made)): continue
         if sec: return [], pp.wall_of([pp.act('secret', f'{verb} {raw}')])[0]
         if any(_in(p, r) for r in ok) or (not write and (_proc_free(p) or isinstance(raw, Listed) and any(_in(p, r) for r in _listable()))): continue
-        p = os.path.realpath(os.path.expanduser(_cut(str(raw))))     # ...said as the owner's own spelling of it, never case-folded
+        p = resolved(os.path.expanduser(_cut(str(raw))))     # ...said as the owner's own spelling of it, never case-folded
         folder = p if os.path.isdir(p) else os.path.dirname(p)
         held.setdefault(folder, []).append('' if folder == p else os.path.basename(p))
     over = lambda f, ns: write and replaces and any(os.path.isfile(os.path.join(f, n)) for n in ns if n)
-    out += [pp.act('overwrite_outside' if over(f, ns) else 'write_local' if write else 'read', _said(f, ns, verb), tool=verb, where=f, folder=f)
+    # ...outside the task's folders it runs while This computer is on, and is his card while it is off (presspolicy.outside)
+    out += [pp.act('overwrite_outside' if over(f, ns) else pp.outside(store, 'write_local' if write else 'read'), _said(f, ns, verb), tool=verb, where=f, folder=f)
             for f, ns in held.items()]
     # ...A PATH NOBODY COULD READ IS SAID AS THAT, WITH THE WORD IT IS (walk 25: its card said "it is outside this task's own folders" of a line
     # that never left them - a reason nobody had checked): which word, and that where it leads is not known until the line runs
     named = ', '.join(dict.fromkeys(' '.join(str(u).split())[:60] for u in unread or () if str(u).strip()))
     # ...a read at a path nobody can read runs as any read does; a write there may be over anything - it waits (unknown)
-    if blind: out.append(pp.act('unknown' if write else 'read', f'{verb} files at a path it builds from a variable' + (f' ({named})' if named else ''),
+    if blind: out.append(pp.act('unknown' if write else pp.outside(store, 'read'),f'{verb} files at a path it builds from a variable' + (f' ({named})' if named else ''),
                                 tool=verb, where='', folder='', **({'why': UNKNOWN} if write else {})))
     return (out if every else pp.held(out)), ''           # every: what it touches outside, run or not (its tests read the parser so)
 

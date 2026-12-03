@@ -20,7 +20,6 @@ from eveuniverse.models import EveType
 from allianceauth.services.hooks import get_extension_logger
 from app_utils.views import (
     bootstrap_icon_plus_name_html,
-    bootstrap_label_html,
     link_html,
     no_wrap_html,
     yesno_str,
@@ -49,7 +48,11 @@ from memberaudit.models import (
     SkillSetGroup,
     SkillSetSkill,
 )
-from memberaudit.views._common import UNGROUPED_SKILL_SET, eve_solar_system_to_html
+from memberaudit.views._common import (
+    UNGROUPED_SKILL_SET,
+    bootstrap5_badge_html,
+    eve_solar_system_to_html,
+)
 
 logger = get_extension_logger(__name__)
 
@@ -374,23 +377,24 @@ def character_skillqueue_data(
     data = []
     try:
         sqe: CharacterSkillqueueEntry
-        for sqe in (
-            character.skillqueue.active_skills()
-            .order_by("queue_position")
-            .select_related("eve_type")
+        for sqe in character.skillqueue.order_by("queue_position").select_related(
+            "eve_type"
         ):
             skill_html = format_html(
                 '<span class="text-tooltip" title="{}">{}</span>',
                 sqe.eve_type.description,
                 sqe.skill_display(),
             )
-            if sqe.is_completed():
-                remaining_html = "Completed"
+            remaining = sqe.remaining_duration()
+            if remaining is None:
+                remaining_html = _("Paused")
+            elif sqe.is_completed():
+                remaining_html = _("Completed")
             else:
-                remaining_html = humanize.naturaldelta(sqe.remaining_duration())
+                remaining_html = humanize.naturaldelta(remaining)
             remaining_html = format_html(
                 '<span class="text-tooltip" title="{}">{}</span>',
-                sqe.finish_date,
+                sqe.finish_date or "",
                 remaining_html,
             )
             data.append(
@@ -470,7 +474,7 @@ def _create_skill_set_data_row(
             text = format_html(
                 "{}&nbsp;{}", obj["name"], arabic_number_to_roman(obj[level_name])
             )
-            rows.append(bootstrap_label_html(text, "default"))
+            rows.append(bootstrap5_badge_html(text))
         return rows
 
     def _format_failed_skills(skills: List[str]) -> str:

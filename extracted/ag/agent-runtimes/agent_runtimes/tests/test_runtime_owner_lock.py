@@ -7,7 +7,7 @@ Every route of the runtime that is not public, an agent's own or
 self-proving answers a caller that proved the runtime is theirs
 (`callers.proves_the_runtime`): the runtime's own token or its owner's
 Datalayer token, from the machine itself as from anywhere else, but for the
-few routes a skill's script calls from the sandbox. `apps.anonymous_shared.OwnersOnly` holds them to it,
+few routes a skill's script calls from the sandbox. `agents.anonymous_shared.OwnersOnly` holds them to it,
 served and logged in ``log`` mode, refused in ``enforce`` mode; and the
 sandbox's own credentials are said to such a caller alone.
 
@@ -25,8 +25,9 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient, WebSocketDenialResponse
 
-from agent_runtimes.agents import callers, anonymous_shared
+from agent_runtimes.agents import anonymous_shared, callers
 from agent_runtimes.agents.callers import Caller, CallerRefused
+from agent_runtimes.utils.ulid import new_ulid
 
 OUTSIDE = ("203.0.113.9", 40000)
 LOOPBACK = ("127.0.0.1", 40001)
@@ -82,8 +83,8 @@ AGENT_ROUTES = {
     ("DELETE", "/api/v1/agents/a2a"),
     ("DELETE", "/api/v1/agents/memories/{app}"),
     ("DELETE", "/api/v1/agents/memories/{app}/{memory_id}"),
-    ("DELETE", "/api/v1/agents/sessions/{uid}"),
-    ("DELETE", "/api/v1/agents/sessions/{uid}/rules/{name}"),
+    ("DELETE", "/api/v1/agents/{agent_uid}/sessions/{session_uid}"),
+    ("DELETE", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/rules/{name}"),
     ("GET", "/api/v1/agents"),
     ("GET", "/api/v1/agents/agents/{agent}/computer"),
     ("GET", "/api/v1/agents/agents/{agent}/computer/browser"),
@@ -96,12 +97,13 @@ AGENT_ROUTES = {
     ("GET", "/api/v1/agents/current"),
     ("GET", "/api/v1/agents/files/{scope}/{ref}"),
     ("GET", "/api/v1/agents/memories/{app}"),
-    ("GET", "/api/v1/agents/sessions"),
-    ("GET", "/api/v1/agents/sessions/{uid}"),
-    ("GET", "/api/v1/agents/sessions/{uid}/export"),
-    ("GET", "/api/v1/agents/sessions/{uid}/messages"),
-    ("GET", "/api/v1/agents/sessions/{uid}/rules"),
-    ("GET", "/api/v1/agents/sessions/{uid}/switches"),
+    ("GET", "/api/v1/agents/{agent_uid}/conversations"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/conversation"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/messages"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/rules"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/switches"),
     ("PATCH", "/api/v1/agents/memories/{app}/{memory_id}"),
     ("POST", "/api/v1/agents/agents/{agent}/ag-ui/"),
     ("POST", "/api/v1/agents/agents/{agent}/computer/browser/click"),
@@ -120,31 +122,33 @@ AGENT_ROUTES = {
     ("POST", "/api/v1/agents/feedback"),
     ("POST", "/api/v1/agents/owner-secrets"),
     ("POST", "/api/v1/agents/principal"),
-    ("POST", "/api/v1/agents/sessions"),
-    ("POST", "/api/v1/agents/sessions/import"),
-    ("POST", "/api/v1/agents/sessions/logout"),
-    ("POST", "/api/v1/agents/sessions/{uid}/agent"),
-    ("POST", "/api/v1/agents/sessions/{uid}/audio"),
-    ("POST", "/api/v1/agents/sessions/{uid}/clone"),
-    ("POST", "/api/v1/agents/sessions/{uid}/end"),
-    ("POST", "/api/v1/agents/sessions/{uid}/interrupt"),
-    ("POST", "/api/v1/agents/sessions/{uid}/messages"),
-    ("POST", "/api/v1/agents/sessions/{uid}/page"),
-    ("POST", "/api/v1/agents/sessions/{uid}/press"),
-    ("POST", "/api/v1/agents/sessions/{uid}/resume"),
-    ("POST", "/api/v1/agents/sessions/{uid}/rules"),
-    ("POST", "/api/v1/agents/sessions/{uid}/stop"),
-    ("POST", "/api/v1/agents/sessions/{uid}/window"),
     ("POST", "/api/v1/agents/visitors/agent"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/logout"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/agent"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/audio"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/fork"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/interrupt"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/messages"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/page"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/press"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/resume"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/rules"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/stop"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/window"),
     ("PUT", "/api/v1/agents/a2a"),
     ("PUT", "/api/v1/agents/pod-secret"),
     ("PUT", "/api/v1/agents/runtime-proof"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/archived"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/settings"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/switches"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/title"),
+    ("PUT", "/api/v1/agents/{agent_uid}/conversations"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/conversation"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/settings"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/switches"),
     ("WS", "/api/v1/agents/ui"),
 }
+
+#: An agent's sessions, as a caller names them: under the agent's ULID.
+SESSIONS = f"/api/v1/agents/{new_ulid()}/sessions"
 
 #: Routes of the owner that this file names, so that the class is not empty by mistake.
 SOME_OF_THE_OWNERS = {
@@ -353,19 +357,16 @@ def test_an_agent_served_over_a2a_is_an_applications_and_any_other_the_owners(
     # The chat's reads of its models are the owner's on a runtime of their own.
     assert anonymous_shared.route_class("GET", "/api/v1/configure/models") == "owner"
     monkeypatch.setattr(
-        models, "_AGENTSPEC_INSTANCES", {"shop": {"agentspec_uid": "a", "deployment_uid": "d"}}
+        models,
+        "_AGENTSPEC_INSTANCES",
+        {"shop": {"agentspec_uid": "a", "deployment_uid": "d"}},
     )
     assert anonymous_shared.route_class("GET", card.format("shop")) == "agent"
-    assert (
-        anonymous_shared.route_class("POST", "/api/v1/a2a/agents/shop/")
-        == "agent"
-    )
+    assert anonymous_shared.route_class("POST", "/api/v1/a2a/agents/shop/") == "agent"
     assert anonymous_shared.route_class("GET", card.format("default")) == "owner"
     # On a runtime that serves an agent they are its page's (`path_answered`).
     assert anonymous_shared.held_to_own_routes()
-    assert (
-        anonymous_shared.route_class("GET", "/api/v1/configure/models") == "agent"
-    )
+    assert anonymous_shared.route_class("GET", "/api/v1/configure/models") == "agent"
     assert anonymous_shared.route_class("GET", "/api/v1/configure") == "agent"
     assert (
         anonymous_shared.route_class("PUT", "/api/v1/configure/inference/provider")
@@ -446,12 +447,10 @@ def test_enforce_lets_the_public_and_the_applications_routes_answer_for_themselv
         "host-token",
         "principal-token",
     ):
-        answer = client.get(
-            "/api/v1/agents/sessions", headers=_bearer(token) if token else {}
-        )
+        answer = client.get(SESSIONS, headers=_bearer(token) if token else {})
         assert answer.json() != {"detail": anonymous_shared.NOT_PROVEN}, token
-    assert client.get("/api/v1/agents/sessions").json() == {
-        "detail": "Who is calling is not said: send a token."
+    assert client.get(SESSIONS).json() == {
+        "detail": f"No agent {SESSIONS.split('/')[4]} is on this runtime."
     }
     # A browser's preflight carries no credential, and is CORS's to answer.
     preflight = client.options(
@@ -502,7 +501,7 @@ def test_each_kind_of_token_is_taken_where_it_should_be_and_nowhere_else(
 def test_the_machine_itself_sends_a_token_as_anybody_does(
     apps: dict[str, Any],
 ) -> None:
-    # 1.8.9: on a person's machine a page in their browser reaches the
+    # On a person's machine a page in their browser reaches the
     # loopback too, so an address proves nothing.
     local = _client(apps["enforce"], LOOPBACK)
     assert local.get("/api/v1/runtime-agents/default/history").status_code == 401
@@ -745,11 +744,13 @@ def test_a_runtime_that_is_nobodys_yet_takes_no_persons_token(
     monkeypatch.delenv("DATALAYER_USER_UID")
     client = _client(apps["enforce"])
     assert (
-        client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code == 401
+        client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code
+        == 401
     )
     # Its own token is its owner's from the start: the platform gives it with the record.
     assert (
-        client.get("/api/v1/runtime-agents", headers=_bearer(SANDBOX_TOKEN)).status_code == 200
+        client.get("/api/v1/runtime-agents", headers=_bearer(SANDBOX_TOKEN)).status_code
+        == 200
     )
 
 
@@ -796,10 +797,13 @@ def test_a_runtime_assigned_with_no_agent_takes_its_owners_token(
     )
     client = _client(apps["enforce"])
     assert (
-        client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code == 200
+        client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code
+        == 200
     )
     assert (
-        client.get("/api/v1/runtime-agents", headers=_bearer("another-token")).status_code
+        client.get(
+            "/api/v1/runtime-agents", headers=_bearer("another-token")
+        ).status_code
         == 401
     )
 
@@ -825,11 +829,15 @@ def test_the_platform_is_asked_once_for_a_burst_of_calls_whatever_it_answers(
     client = _client(apps["enforce"])
     for _ in range(5):
         assert (
-            client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code
+            client.get(
+                "/api/v1/runtime-agents", headers=_bearer("owner-token")
+            ).status_code
             == 200
         )
         assert (
-            client.get("/api/v1/runtime-agents", headers=_bearer("another-token")).status_code
+            client.get(
+                "/api/v1/runtime-agents", headers=_bearer("another-token")
+            ).status_code
             == 401
         )
     assert a_runtime_of_the_owner.asked == ["owner-token", "another-token"]
@@ -873,7 +881,8 @@ def test_log_mode_serves_a_call_that_proves_nothing_and_says_it_once(
     }
     for _ in range(3):
         answer = client.get(
-            "/api/v1/runtime-agents/default/memory?token=&secret=in-the-query", headers=headers
+            "/api/v1/runtime-agents/default/memory?token=&secret=in-the-query",
+            headers=headers,
         )
         assert answer.status_code != 401
     assert _lines(caplog) == [
@@ -929,10 +938,12 @@ def test_log_mode_is_quiet_for_a_call_that_proved_itself(
     caplog.set_level(logging.WARNING, logger="agent_runtimes.access")
     client = _client(apps["log"])
     assert (
-        client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code == 200
+        client.get("/api/v1/runtime-agents", headers=_bearer("owner-token")).status_code
+        == 200
     )
     assert (
-        client.get("/api/v1/runtime-agents", headers=_bearer(SANDBOX_TOKEN)).status_code == 200
+        client.get("/api/v1/runtime-agents", headers=_bearer(SANDBOX_TOKEN)).status_code
+        == 200
     )
     assert (
         _client(apps["log"], LOOPBACK)
@@ -941,7 +952,7 @@ def test_log_mode_is_quiet_for_a_call_that_proved_itself(
         == 200
     )
     assert client.get("/health").status_code == 200
-    client.get("/api/v1/agents/sessions")
+    client.get(SESSIONS)
     with client.websocket_connect(
         f"/api/v1/configure/sandbox/ws?token={SANDBOX_TOKEN}"
     ) as socket:

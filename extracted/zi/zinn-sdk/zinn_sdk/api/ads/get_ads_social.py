@@ -93,8 +93,7 @@ def sync_detailed(
     granted Zinn® Ads `ads_management` (Pinterest: `ads:write`, PINFULL), or (TTFULL) TikTok answered
     that this grant cannot write (measured, `vendor_grants.writes` false): judged, nothing proposed.
     TikTok and Pinterest audiences are ad groups and their creatives are ads (Pinterest: promoted Pins),
-    and only SERVING ones are judged. `pending` counts the pauses waiting for a person (docs/1006 §121,
-    za-55).
+    and only SERVING ones are judged. `pending` counts the pauses waiting for a person.
 
     Args:
         org_id (UUID | Unset):
@@ -136,8 +135,7 @@ def sync(
     granted Zinn® Ads `ads_management` (Pinterest: `ads:write`, PINFULL), or (TTFULL) TikTok answered
     that this grant cannot write (measured, `vendor_grants.writes` false): judged, nothing proposed.
     TikTok and Pinterest audiences are ad groups and their creatives are ads (Pinterest: promoted Pins),
-    and only SERVING ones are judged. `pending` counts the pauses waiting for a person (docs/1006 §121,
-    za-55).
+    and only SERVING ones are judged. `pending` counts the pauses waiting for a person.
 
     Args:
         org_id (UUID | Unset):
@@ -174,8 +172,7 @@ async def asyncio_detailed(
     granted Zinn® Ads `ads_management` (Pinterest: `ads:write`, PINFULL), or (TTFULL) TikTok answered
     that this grant cannot write (measured, `vendor_grants.writes` false): judged, nothing proposed.
     TikTok and Pinterest audiences are ad groups and their creatives are ads (Pinterest: promoted Pins),
-    and only SERVING ones are judged. `pending` counts the pauses waiting for a person (docs/1006 §121,
-    za-55).
+    and only SERVING ones are judged. `pending` counts the pauses waiting for a person.
 
     Args:
         org_id (UUID | Unset):
@@ -215,8 +212,7 @@ async def asyncio(
     granted Zinn® Ads `ads_management` (Pinterest: `ads:write`, PINFULL), or (TTFULL) TikTok answered
     that this grant cannot write (measured, `vendor_grants.writes` false): judged, nothing proposed.
     TikTok and Pinterest audiences are ad groups and their creatives are ads (Pinterest: promoted Pins),
-    and only SERVING ones are judged. `pending` counts the pauses waiting for a person (docs/1006 §121,
-    za-55).
+    and only SERVING ones are judged. `pending` counts the pauses waiting for a person.
 
     Args:
         org_id (UUID | Unset):

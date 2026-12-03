@@ -137,6 +137,7 @@ from chalk.client.models import (
     MultiUploadFeaturesRequest,
     MultiUploadFeaturesResponse,
     NamedQueryMetadata,
+    NamespaceFilter,
     OfflineQueryContext,
     OfflineQueryDeadlineOptions,
     OfflineQueryInfo,
@@ -292,6 +293,8 @@ def _is_retryable_offline_query_status_exception(exc: Exception) -> bool:
         return True
     return retry_if_exception_message(r"\b5\d\d\b|dialing")(exc)
 
+
+PROMPT_EVALUATION_DEPRECATION = "prompt_evaluation() is deprecated; use Evaluations (chalkcompute.Evaluation) instead."
 
 T = TypeVar("T")
 
@@ -2865,8 +2868,14 @@ https://docs.chalk.ai/cli/apply
         write_to: str | None = None,
         input_checks: Collection[Union[str, DataQualityCheck]] = (),
         output_checks: Collection[Union[str, DataQualityCheck]] = (),
-        namespace_filters: Mapping[str, Mapping[str, datetime | None]] | None = None,
+        namespace_filters: Mapping[str, NamespaceFilter | Mapping[str, datetime | None]] | None = None,
     ) -> DatasetImpl:
+        parsed_namespace_filters: Mapping[str, NamespaceFilter] | None = None
+        if namespace_filters is not None:
+            parsed_namespace_filters = {
+                namespace: NamespaceFilter.parse_obj(bounds) for namespace, bounds in namespace_filters.items()
+            }
+
         run_asynchronously = (
             use_multiple_computers
             or use_job_queue
@@ -3054,7 +3063,7 @@ https://docs.chalk.ai/cli/apply
             upper_bound=upper_bound,
             lower_bound_inserted_at=lower_bound_inserted_at,
             upper_bound_inserted_at=upper_bound_inserted_at,
-            namespace_filters=namespace_filters,
+            namespace_filters=parsed_namespace_filters,
             store_plan_stages=store_plan_stages,
             tags=tags,
             required_resolver_tags=required_resolver_tags,
@@ -3454,6 +3463,7 @@ https://docs.chalk.ai/cli/apply
         feature_for_lower_upper_bound: Optional[FeatureReference] = None,
     ) -> Dataset:
         """Evaluate explicit prompt definitions, rejecting retired names before any requests."""
+        warnings.warn(PROMPT_EVALUATION_DEPRECATION, DeprecationWarning, stacklevel=2)
         if any(isinstance(prompt, str) for prompt in prompts):
             raise ValueError("Named prompts are no longer supported. Pass explicit chalk.prompts.Prompt objects.")
         if (
@@ -4594,7 +4604,7 @@ https://docs.chalk.ai/cli/apply
         use_metaplanner: bool | None = False,
         unload_resolvers: list[dict[str, Any]] | None = None,
         write_to: str | None = None,
-        namespace_filters: Mapping[str, Mapping[str, datetime | None]] | None = None,
+        namespace_filters: Mapping[str, NamespaceFilter] | None = None,
     ) -> DatasetResponse:
         if not (
             isinstance(recompute_features, list)

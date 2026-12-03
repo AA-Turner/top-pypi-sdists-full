@@ -83,11 +83,11 @@ def sync_detailed(
 ) -> Response[Error | VerifyMarketplaceListingRevenueResponse200]:
     """Verify a site or store's revenue from the seller's Stripe payouts and subscriptions.
 
-     s1006 (slice 3, owner D41) and s1014 L69 (Q6), docs/83 §1e. The seller of a website or store listing
-    sends a Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to
-    Read for monthly recurring revenue). The engine reads the account's paid payouts of the last 12
-    months and its active subscriptions (normalised to a month), keeps the figures in the account's own
-    currency and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
+     s1006 (slice 3, owner D41) and s1014 L69 (Q6), The seller of a website or store listing sends a
+    Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to Read for
+    monthly recurring revenue). The engine reads the account's paid payouts of the last 12 months and
+    its active subscriptions (normalised to a month), keeps the figures in the account's own currency
+    and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
     marketplace's exchange rate (`stripe_payouts_12m`, `stripe_payouts_monthly_avg`), shown to buyers as
     verified with their date. ⛔ By default the key is used in this request only and is never stored,
     logged or echoed. ONLY with `keep_verified: true` (the seller's explicit opt-in) is it kept in Vault
@@ -127,11 +127,11 @@ def sync(
 ) -> Error | VerifyMarketplaceListingRevenueResponse200 | None:
     """Verify a site or store's revenue from the seller's Stripe payouts and subscriptions.
 
-     s1006 (slice 3, owner D41) and s1014 L69 (Q6), docs/83 §1e. The seller of a website or store listing
-    sends a Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to
-    Read for monthly recurring revenue). The engine reads the account's paid payouts of the last 12
-    months and its active subscriptions (normalised to a month), keeps the figures in the account's own
-    currency and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
+     s1006 (slice 3, owner D41) and s1014 L69 (Q6), The seller of a website or store listing sends a
+    Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to Read for
+    monthly recurring revenue). The engine reads the account's paid payouts of the last 12 months and
+    its active subscriptions (normalised to a month), keeps the figures in the account's own currency
+    and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
     marketplace's exchange rate (`stripe_payouts_12m`, `stripe_payouts_monthly_avg`), shown to buyers as
     verified with their date. ⛔ By default the key is used in this request only and is never stored,
     logged or echoed. ONLY with `keep_verified: true` (the seller's explicit opt-in) is it kept in Vault
@@ -166,11 +166,11 @@ async def asyncio_detailed(
 ) -> Response[Error | VerifyMarketplaceListingRevenueResponse200]:
     """Verify a site or store's revenue from the seller's Stripe payouts and subscriptions.
 
-     s1006 (slice 3, owner D41) and s1014 L69 (Q6), docs/83 §1e. The seller of a website or store listing
-    sends a Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to
-    Read for monthly recurring revenue). The engine reads the account's paid payouts of the last 12
-    months and its active subscriptions (normalised to a month), keeps the figures in the account's own
-    currency and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
+     s1006 (slice 3, owner D41) and s1014 L69 (Q6), The seller of a website or store listing sends a
+    Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to Read for
+    monthly recurring revenue). The engine reads the account's paid payouts of the last 12 months and
+    its active subscriptions (normalised to a month), keeps the figures in the account's own currency
+    and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
     marketplace's exchange rate (`stripe_payouts_12m`, `stripe_payouts_monthly_avg`), shown to buyers as
     verified with their date. ⛔ By default the key is used in this request only and is never stored,
     logged or echoed. ONLY with `keep_verified: true` (the seller's explicit opt-in) is it kept in Vault
@@ -208,11 +208,11 @@ async def asyncio(
 ) -> Error | VerifyMarketplaceListingRevenueResponse200 | None:
     """Verify a site or store's revenue from the seller's Stripe payouts and subscriptions.
 
-     s1006 (slice 3, owner D41) and s1014 L69 (Q6), docs/83 §1e. The seller of a website or store listing
-    sends a Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to
-    Read for monthly recurring revenue). The engine reads the account's paid payouts of the last 12
-    months and its active subscriptions (normalised to a month), keeps the figures in the account's own
-    currency and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
+     s1006 (slice 3, owner D41) and s1014 L69 (Q6), The seller of a website or store listing sends a
+    Stripe RESTRICTED live key (`rk_live_…`) with Payouts set to Read (and Subscriptions set to Read for
+    monthly recurring revenue). The engine reads the account's paid payouts of the last 12 months and
+    its active subscriptions (normalised to a month), keeps the figures in the account's own currency
+    and stores two measured values stamped `by: stripe` in whole US dollars, converted at the
     marketplace's exchange rate (`stripe_payouts_12m`, `stripe_payouts_monthly_avg`), shown to buyers as
     verified with their date. ⛔ By default the key is used in this request only and is never stored,
     logged or echoed. ONLY with `keep_verified: true` (the seller's explicit opt-in) is it kept in Vault

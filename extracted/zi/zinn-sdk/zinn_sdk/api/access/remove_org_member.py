@@ -78,7 +78,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove a member and offboard them (docs/35
+    """Remove a member and offboard them
 
      Removes the user from the org and runs the offboarding cascade: revokes their org access (immediate
     — a principal is resolved fresh per request), their Keycloak sessions (best-effort), and their own
@@ -87,9 +87,9 @@ def sync_detailed(
     than the caller, and (409) to remove the org's last owner.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -118,7 +118,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove a member and offboard them (docs/35
+    """Remove a member and offboard them
 
      Removes the user from the org and runs the offboarding cascade: revokes their org access (immediate
     — a principal is resolved fresh per request), their Keycloak sessions (best-effort), and their own
@@ -127,9 +127,9 @@ def sync(
     than the caller, and (409) to remove the org's last owner.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -153,7 +153,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Error]:
-    """Remove a member and offboard them (docs/35
+    """Remove a member and offboard them
 
      Removes the user from the org and runs the offboarding cascade: revokes their org access (immediate
     — a principal is resolved fresh per request), their Keycloak sessions (best-effort), and their own
@@ -162,9 +162,9 @@ async def asyncio_detailed(
     than the caller, and (409) to remove the org's last owner.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -191,7 +191,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Error | None:
-    """Remove a member and offboard them (docs/35
+    """Remove a member and offboard them
 
      Removes the user from the org and runs the offboarding cascade: revokes their org access (immediate
     — a principal is resolved fresh per request), their Keycloak sessions (best-effort), and their own
@@ -200,9 +200,9 @@ async def asyncio(
     than the caller, and (409) to remove the org's last owner.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        user_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        user_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

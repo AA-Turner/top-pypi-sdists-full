@@ -42,8 +42,8 @@ class CampaignControlResult:
         include_not_in_good_standing (bool | Unset):
         delivery (CampaignDeliveryCounts | Unset): ⛔ `sent` is NOT `delivered`. `sent` means a provider accepted the
             hand-off; `delivered` means the receiving server accepted it, which arrives later by webhook. A screen showing
-            "delivered" the second a send finishes is reporting the first number under the second name. `clicked` (docs/1000
-            §3) counts recipients who clicked a link at least once (it is not a status: a clicker also counts as opened).
+            "delivered" the second a send finishes is reporting the first number under the second name. `clicked` counts
+            recipients who clicked a link at least once (it is not a status: a clicker also counts as opened).
         last_error (str | Unset):
         started_at (datetime.datetime | None | Unset):
         finished_at (datetime.datetime | None | Unset):

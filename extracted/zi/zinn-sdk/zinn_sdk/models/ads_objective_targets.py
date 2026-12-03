@@ -15,8 +15,8 @@ T = TypeVar("T", bound="AdsObjectiveTargets")
 
 @_attrs_define
 class AdsObjectiveTargets:
-    """A campaign objective and its targets (za-184, docs/1006 §43). Only the fields the objective uses are kept. Money is
-    integer micros of the account's currency (§2.8).
+    """A campaign objective and its targets. Only the fields the objective uses are kept. Money is integer micros of the
+    account's currency (§2.8).
 
         Attributes:
             objective (AdsObjectiveTargetsObjective):

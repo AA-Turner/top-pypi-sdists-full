@@ -9,12 +9,13 @@ YAML/JSON input into `PdfWrapper`, `BlankPage`, `Fields`, `RawElements`, and
 `Annotations` operations.
 """
 
+import json
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from .. import Annotations, BlankPage, Fields, PdfArray, PdfWrapper, RawElements
+from .. import BlankPage, PdfArray, PdfWrapper
 from .common import (
     INPUT_PDF,
     OPTIONAL_OUTPUT_PDF,
@@ -22,8 +23,10 @@ from .common import (
     cli_bad_parameter,
     create_elements_from_file,
     data_file_option,
+    library_errors,
+    without_unnamed,
 )
-from .schemas.create import ANNOTATION_SCHEMA, FIELD_SCHEMA, RAW_SCHEMA
+from .schemas.create import ANNOTATION_TYPES, FIELD_TYPES, RAW_TYPES
 
 create_cli = typer.Typer(
     context_settings={"help_option_names": ["--help", "-h"]}, no_args_is_help=True
@@ -86,11 +89,13 @@ def blank(
     if height is not None:
         params["height"] = height
 
-    obj = BlankPage(**params)
-    if count is not None and count > 1:
-        obj = BlankPage(**params) * count
+    # the size's options allow inf, which BlankPage rejects
+    with library_errors():
+        obj = BlankPage(**params)
+        if count is not None and count > 1:
+            obj = BlankPage(**params) * count
 
-    PdfWrapper(obj, **ctx.obj).write(output)
+        PdfWrapper(obj, **ctx.obj).write(output)
 
 
 @create_cli.command(
@@ -154,12 +159,18 @@ def extract(
             param_hint="--end",
         )
 
-    PdfWrapper(str(pdf), **ctx.obj).pages[slice((start or 1) - 1, end)].write(output)
+    with library_errors():
+        PdfWrapper(str(pdf), **ctx.obj).pages[slice((start or 1) - 1, end)].write(
+            output
+        )
 
 
 @create_cli.command(
     no_args_is_help=True,
-    help="Merge multiple PDFs into one.",
+    help=(
+        "Merge multiple PDFs into one and print each input's widget keys in the "
+        "output as JSON."
+    ),
 )
 def merge(
     ctx: typer.Context,
@@ -175,21 +186,42 @@ def merge(
         ),
     ],
     output: REQUIRED_OUTPUT_PDF,
+    fail_on_duplicate_names: Annotated[
+        bool,
+        typer.Option(
+            "--fail-on-duplicate-names",
+            help="Exit with an error instead of renaming fields with duplicate names.",
+        ),
+    ] = False,
 ) -> None:
     """
     Merge input PDFs in the order provided on the command line.
 
     Each path is loaded into a `PdfWrapper` with the global CLI options, passed
-    to `PdfArray`, merged into one document, and written to the required output
-    path.
+    to `PdfArray`, merged into one document with `PdfArray.merge`, and written to
+    the required output path. A JSON list is then printed with, for each input,
+    the key in the output of each key of its `widgets`, leaving out fields
+    without a name, as `without_unnamed` describes. Only errors from
+    `PdfArray.merge` are reported against `--fail-on-duplicate-names`.
 
     Args:
         ctx (typer.Context): Typer context containing global `PdfWrapper`
             options in `ctx.obj`.
         pdfs (list[Path]): Input PDF paths in merge order.
         output (Path): Output PDF path.
+        fail_on_duplicate_names (bool): Whether to exit with an error instead
+            of renaming fields with duplicate names. Defaults to False.
     """
-    PdfArray([PdfWrapper(str(pdf), **ctx.obj) for pdf in pdfs]).merge().write(output)
+    with library_errors():
+        inputs = PdfArray([PdfWrapper(str(pdf), **ctx.obj) for pdf in pdfs])
+        # only merging can fail because of --fail-on-duplicate-names
+        with library_errors(operation_hint="--fail-on-duplicate-names"):
+            merged, names = inputs.merge(
+                fail_on_duplicate_names=fail_on_duplicate_names
+            )
+        merged.write(output)
+
+    typer.echo(json.dumps([without_unnamed(each) for each in names]))
 
 
 @create_cli.command(
@@ -231,19 +263,10 @@ def field(
         element_type (str, optional): Form field type used when `data` is
             omitted. Defaults to None.
     """
-    field_map = {
-        "text": Fields.TextField,
-        "check": Fields.CheckBoxField,
-        "radio": Fields.RadioGroup,
-        "dropdown": Fields.DropdownField,
-        "image": Fields.ImageField,
-        "signature": Fields.SignatureField,
-    }
     create_elements_from_file(
         pdf=pdf,
         data=data,
-        element_map=field_map,
-        schema=FIELD_SCHEMA,
+        element_map=FIELD_TYPES,
         method_name="bulk_create_fields",
         ctx=ctx,
         file_param_hint="--file",
@@ -292,19 +315,10 @@ def raw(
         element_type (str, optional): Element type used when `data` is omitted.
             Defaults to None.
     """
-    raw_element_map = {
-        "text": RawElements.RawText,
-        "image": RawElements.RawImage,
-        "line": RawElements.RawLine,
-        "rectangle": RawElements.RawRectangle,
-        "circle": RawElements.RawCircle,
-        "ellipse": RawElements.RawEllipse,
-    }
     create_elements_from_file(
         pdf=pdf,
         data=data,
-        element_map=raw_element_map,
-        schema=RAW_SCHEMA,
+        element_map=RAW_TYPES,
         method_name="draw",
         ctx=ctx,
         file_param_hint="--file",
@@ -354,27 +368,16 @@ def annotation(
         element_type (str, optional): Annotation type used when `data` is
             omitted. Defaults to None.
     """
-    annotation_map = {
-        "text": Annotations.TextAnnotation,
-        "link": Annotations.LinkAnnotation,
-        "highlight": Annotations.HighlightAnnotation,
-        "underline": Annotations.UnderlineAnnotation,
-        "squiggly": Annotations.SquigglyAnnotation,
-        "strikeout": Annotations.StrikeOutAnnotation,
-        "stamp": Annotations.RubberStampAnnotation,
-    }
     create_elements_from_file(
         pdf=pdf,
         data=data,
-        element_map=annotation_map,
-        schema=ANNOTATION_SCHEMA,
+        element_map=ANNOTATION_TYPES,
         method_name="annotate",
         ctx=ctx,
         file_param_hint="--file",
         options_param_hint="annotation options",
         output=output,
         element_type=element_type,
-        input_errors=(ValueError,),
     )
 
 
@@ -421,8 +424,7 @@ def grid(
         typer.Option(
             "--margin",
             "-m",
-            min=0.0,
-            help="Grid margin in points.",
+            help="Grid margin in points, greater than 0.",
         ),
     ] = None,
 ) -> None:
@@ -432,7 +434,9 @@ def grid(
     The command collects optional RGB color components and margin values,
     normalizes whole-number margins to integers for stable output, generates a
     coordinate grid through `PdfWrapper.generate_coordinate_grid`, and writes
-    the result to the requested output path or back to the input file.
+    the result to the requested output path or back to the input file. The
+    library checks the margin, and a margin it rejects is reported against
+    `--margin`.
 
     Args:
         ctx (typer.Context): Typer context containing global `PdfWrapper`
@@ -444,7 +448,8 @@ def grid(
         green (float, optional): Grid green value from 0 to 1. Defaults to
             None.
         blue (float, optional): Grid blue value from 0 to 1. Defaults to None.
-        margin (float, optional): Grid margin in points. Defaults to None.
+        margin (float, optional): Grid margin in points, greater than 0.
+            Defaults to None.
     """
     params = {}
     if any(
@@ -458,6 +463,9 @@ def grid(
 
     if margin is not None:
         params["margin"] = int(margin) if margin.is_integer() else margin
-    PdfWrapper(str(pdf), **ctx.obj).generate_coordinate_grid(**params).write(
-        output or pdf
-    )
+    with library_errors():
+        obj = PdfWrapper(str(pdf), **ctx.obj)
+        # the colors' ranges are checked as options, so only the margin can fail
+        with library_errors("--margin"):
+            obj.generate_coordinate_grid(**params)
+        obj.write(output or pdf)

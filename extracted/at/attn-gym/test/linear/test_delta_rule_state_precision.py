@@ -14,6 +14,7 @@ import math
 import pytest
 import torch
 
+from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.linear import chunk_gdn, chunk_kda, recurrent_gdn
 from attn_gym.testing.kda import (
     assert_matches_low_precision_reference,
@@ -27,17 +28,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _cudnn_available() -> bool:
+def _warpdrive_available() -> bool:
     try:
-        import cutlass.experimental  # noqa: F401
+        import cutlass.cute  # noqa: F401
     except ImportError:
         return False
-    return torch.cuda.is_available() and torch.cuda.get_device_capability() in ((10, 0), (10, 3))
+    return cuda_runs_sm100_kernels()
 
 
-_CUDNN_SKIP = pytest.mark.skipif(
-    not _cudnn_available(),
-    reason="the cuDNN backend requires nvidia-cutlass-dsl>=4.7 on SM100/SM103",
+_WARPDRIVE_SKIP = pytest.mark.skipif(
+    not _warpdrive_available(),
+    reason="the warpdrive backend requires CuTeDSL on an SM100-family GPU",
 )
 # Documented limitations: only the contract assertions may fail, and they must keep failing.
 _FP16_STATE_RANGE = pytest.mark.xfail(
@@ -56,8 +57,8 @@ _FP32_CARRY_RTOL = 1e-5
 _FAMILIES = ("gdn", "kda")
 _DTYPES = (pytest.param(torch.bfloat16, id="bf16"), pytest.param(torch.float16, id="fp16"))
 _BACKENDS = (
-    pytest.param(None, id="fused"),
-    pytest.param({"backend": "cudnn"}, id="cudnn", marks=_CUDNN_SKIP),
+    pytest.param({"backend": "fused"}, id="fused"),
+    pytest.param({"backend": "warpdrive"}, id="warpdrive", marks=_WARPDRIVE_SKIP),
 )
 
 

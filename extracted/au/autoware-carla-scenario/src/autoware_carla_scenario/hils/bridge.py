@@ -48,6 +48,7 @@ the runner's ticks like this client does.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import queue
@@ -62,6 +63,7 @@ from typing import (
     Deque,
     Dict,
     FrozenSet,
+    Iterator,
     List,
     Mapping,
     Optional,
@@ -78,6 +80,7 @@ from ..entity_role import find_actor_in_world
 from ..sensor.base import put_dropping_oldest
 from .config import DeviceSpec, HilsConfig, MessageSpec, SensorSpec, StepSpec
 from .link import Event, RunnerLink
+from .sensor_spec import check_lidar_tick
 
 # Re-exported: the cuts' sides and what they stop together are the checked
 # .cuts' (#2386).
@@ -377,8 +380,12 @@ class _SensorDevice:
         channel: "hilspy.Channel",
         hilspy: ModuleType,
         threaded: bool,
+        clock_time: Optional[Callable[[float], Optional[float]]] = None,
     ) -> None:
         self.spec = spec
+        #: With a simulated clock, the clock's time of a simulated time (the
+        #: world's elapsed seconds), or ``None`` when it is not known.
+        self._clock_time = clock_time
         self.sensor_spec = sensor_spec
         self.channel = channel
         self._hilspy = hilspy
@@ -396,6 +403,8 @@ class _SensorDevice:
         self._last_start: Optional[float] = None
         #: Gathers a LiDAR's arcs into revolutions (under :attr:`_convert_lock`).
         self._revolution: Optional[LidarRevolution] = None
+        #: Whether a measurement without points was logged since :meth:`attach`.
+        self._warned_empty = False
         #: The attach generation (:meth:`attach`, :meth:`detach`); written by
         #: the bridge's thread only, under :attr:`_generation_lock`.
         self._generation = 0
@@ -428,8 +437,19 @@ class _SensorDevice:
     def attach(
         self, carla_module: Any, world: "carla.World", ego: "carla.Actor", dt: float
     ) -> None:
-        """Spawn the sensor on *ego* and listen; *dt* is the world's tick length."""
+        """Spawn the sensor on *ego* and listen; *dt* is the world's tick length.
+
+        A LiDAR that would sweep no usable revolution at *dt* -- too few
+        points for its channels, or more than a revolution a tick -- is
+        refused (:class:`~.config.HilsConfigError`) before anything is
+        spawned: the configuration checked it at the runner's tick, and the
+        world may tick at another (#2809).
+        """
         spec = self.sensor_spec
+        if spec.is_lidar and dt > 0.0:
+            check_lidar_tick(
+                spec.attributes, dt, f"devices.{self.spec.name}.sensor.attributes"
+            )
         blueprint = world.get_blueprint_library().find(spec.blueprint)
         for key, value in spec.attributes.items():
             blueprint.set_attribute(key, value)
@@ -465,6 +485,7 @@ class _SensorDevice:
             with self._convert_lock:
                 self._revolution = revolution
                 self._last_start = None
+                self._warned_empty = False
                 # The arcs of a sensor attached before are never sent.
                 self._arcs = {}
                 self._next_arc = 0
@@ -575,6 +596,17 @@ class _SensorDevice:
         spec = self.sensor_spec
         if self._revolution is not None:
             points = lidar_points(raw)
+            if not len(points) and not self._warned_empty:
+                # Nothing is sent of a revolution without points: say so,
+                # once, rather than let the device go quiet (#2809).
+                self._warned_empty = True
+                logger.warning(
+                    "%s: a LiDAR measurement without points (only sky or "
+                    "nothing in range in view, a narrow field of view, or "
+                    "dropoff_general_rate near 1); revolutions without points "
+                    "are not sent",
+                    self.spec.name,
+                )
             if arc is not None:
                 # The id in a float64 column (the points' float32 columns
                 # widen exactly): ids are compared and looked up as numbers
@@ -587,12 +619,33 @@ class _SensorDevice:
             revolution = self._revolution.add(timestamp, points)
             if revolution is None:
                 return None
+            fields: Dict[str, Any]
             if arc is None:
-                return ("scan", lidar_scan_fields(revolution, spec.intensity_scale))
+                fields = dict(lidar_scan_fields(revolution, spec.intensity_scale))
+                # Date the revolution by when its first ray fired, on the
+                # simulated clock, not by its send: a renderer (carla_canvas)
+                # can deliver a measurement ticks after the world took it.
+                began = self._revolution.start_time
+                dated = (
+                    None
+                    if began is None or self._clock_time is None
+                    else self._clock_time(began)
+                )
+                if dated is not None:
+                    fields["timestamp"] = dated
+                return ("scan", fields)
+            if not len(revolution):
+                # Nothing to date it by (no ray hit, #2742): its arcs are
+                # done with, and the next revolution keeps the last one's
+                # start to follow.  Nothing is sent: an empty scan would
+                # need a time of its own, and no packet comes of it.
+                for k in [k for k in self._arcs if k < self._next_arc - 1]:
+                    del self._arcs[k]
+                return None
             # Date the revolution by when CARLA measured it, not by its send, and
             # re-observe it as a turning sensor would (see spin_lidar_points).
             spun, start = self._spin(revolution)
-            fields: Dict[str, Any] = dict(lidar_scan_fields(spun, spec.intensity_scale))
+            fields = dict(lidar_scan_fields(spun, spec.intensity_scale))
             fields["timestamp"] = start
             return ("scan", fields)
         frame = camera_frame(raw, width, height, spec.encoding)
@@ -602,23 +655,31 @@ class _SensorDevice:
         """*revolution*'s points (tagged with their arc) as a spinning sensor's,
         and the time its first ray fires."""
         ids = revolution[:, 4].astype(np.int64)
-        known = np.array(sorted(self._arcs), np.int64)
-        index = np.searchsorted(known, ids)
-        arcs = [self._arcs[int(k)] for k in known]
-        measured = np.array([a[0] for a in arcs])[index]
-        motion = np.array([a[1] for a in arcs])[index]
-        period = self._revolution.period  # type: ignore[union-attr]
-        rays = ray_times(revolution, period)
-        # The start that centres the rays' times on the measuring times, kept
-        # on the sensor's period.
-        start = steady_revolution_start(
-            float(np.mean(measured - rays)), self._last_start, period
-        )
-        self._last_start = start
-        # Arcs before the last one in this revolution are sent whole.
-        for k in [k for k in self._arcs if k < int(ids.max())]:
-            del self._arcs[k]
-        return spin_lidar_points(revolution, measured, motion, start, rays), start
+        last = int(ids.max())
+        try:
+            known = np.array(sorted(self._arcs), np.int64)
+            index = np.searchsorted(known, ids)
+            arcs = [self._arcs[int(k)] for k in known]
+            measured = np.array([a[0] for a in arcs])[index]
+            motion = np.array([a[1] for a in arcs])[index]
+            period = self._revolution.period  # type: ignore[union-attr]
+            rays = ray_times(revolution, period)
+            # The start that centres the rays' times on the measuring times,
+            # kept on the sensor's period.
+            start = steady_revolution_start(
+                float(np.mean(measured - rays)), self._last_start, period
+            )
+            self._last_start = start
+            return (
+                spin_lidar_points(revolution, measured, motion, start, rays),
+                start,
+            )
+        finally:
+            # Arcs before the last one in this revolution are sent whole --
+            # or failed: a stream failing every revolution must not keep
+            # them all (#2742).
+            for k in [k for k in self._arcs if k < last]:
+                del self._arcs[k]
 
     def _send(self, message: Any) -> None:
         try:
@@ -689,6 +750,18 @@ def _discard(
             actor.destroy()
     except Exception:  # noqa: BLE001 - the failure being raised matters more
         logger.log(level, "%s: %s", name, failure, exc_info=True)
+
+
+def _reply(link: Any, conn: Optional[int], message: Mapping[str, Any]) -> None:
+    """Send *message* on *link* to connection *conn* (:meth:`RunnerLink.send`
+    drops it once *conn* is not the current one); to whichever run is
+    connected when *conn* is ``None`` (test-only: a test's two-item event,
+    or its fake link, which takes no *conn*; :class:`RunnerLink`'s events
+    always carry one)."""
+    if conn is None:
+        link.send(message)
+    else:
+        link.send(message, conn)
 
 
 def _drain_queue(items: "queue.Queue[Any]") -> None:
@@ -769,6 +842,13 @@ class HilsBridge:
         self._run_ego: Optional[int] = None
         #: Whether the ECUs' commands go to the run (after its ``ready``).
         self._forwarding = False
+        #: The number of the connection whose run the scenario is
+        #: (:data:`~.link.Event`), ``None`` between scenarios: the commands go
+        #: to that connection only, never to the next run's (under
+        #: :attr:`_forward_lock`, #2742).  ``None`` during a scenario only
+        #: for a test's event without a number, or one the ego appearing
+        #: started, which forwards nothing.
+        self._run_conn: Optional[int] = None
         #: The ECUs' command fields merged, and how many times they changed
         #: (under :attr:`_command_lock`, which is never held while sending).
         self._command: Dict[str, float] = {}
@@ -821,7 +901,12 @@ class HilsBridge:
             if spec.sensor is not None:
                 self._sensors.append(
                     _SensorDevice(
-                        spec, spec.sensor, channel, self._hilspy, self.clock is None
+                        spec,
+                        spec.sensor,
+                        channel,
+                        self._hilspy,
+                        self.clock is None,
+                        self._clock_time,
                     )
                 )
                 continue
@@ -1047,6 +1132,50 @@ class HilsBridge:
                 self.clock.advance(now - last)
             last = now
 
+    @contextlib.contextmanager
+    def _clock_follows_wall(self) -> Iterator[None]:
+        """While the bridge's thread is busy outside a step (a sensor
+        attaching), the simulated clock follows the wall clock from another
+        thread, as it does while steps wait (:meth:`_pump`), so periodic
+        messages keep flowing to the ECUs.  Without a simulated clock,
+        hilspy's own threads keep them flowing: nothing to do."""
+        clock = self.clock
+        if clock is None:
+            yield
+            return
+        done = threading.Event()
+
+        def follow() -> None:
+            last = time.monotonic()
+            while not done.wait(_STEP_POLL_S):
+                now = time.monotonic()
+                try:
+                    clock.advance(now - last)
+                except Exception:  # noqa: BLE001 - a send failing must not end the thread
+                    logger.exception("failed to advance the clock")
+                last = now
+
+        follower = threading.Thread(target=follow, name="hils-clock", daemon=True)
+        follower.start()
+        try:
+            yield
+        finally:
+            done.set()
+            follower.join()
+            # The clock followed the wall clock meanwhile: the next tick must
+            # not add the world time that passed as well.
+            self._last_time = None
+
+    def _clock_time(self, elapsed: float) -> Optional[float]:
+        """The simulated clock's time of the world's *elapsed* seconds, never
+        past the clock's present; ``None`` without a simulated clock, or
+        before a tick ties the clock to the world's time again."""
+        clock, last = self.clock, self._last_time
+        if clock is None or last is None:
+            return None
+        now = float(clock.now)
+        return now - max(0.0, last - elapsed)
+
     # -- scenarios -----------------------------------------------------------
 
     @property
@@ -1134,17 +1263,30 @@ class HilsBridge:
         for message_device in self._messages:
             message_device.start(self._signals)
         dt = float(snapshot.delta_seconds) or FIXED_DELTA_SECONDS
+        failed: List[str] = []
         try:
             self._run_steps("scenario_start", strict=True)
         finally:
             # A failed step leaves the scenario running: it needs its sensors.
-            for sensor_device in self._sensors:
-                try:
-                    sensor_device.attach(self._carla, self._world, ego, dt)
-                except Exception:
-                    logger.exception(
-                        "%s: failed to attach the sensor", sensor_device.spec.name
-                    )
+            # Attaching can take seconds (carla_canvas connects to its
+            # renderer and loads the world at the first listen()): the
+            # periodic messages keep flowing meanwhile.
+            with self._clock_follows_wall():
+                for sensor_device in self._sensors:
+                    try:
+                        sensor_device.attach(self._carla, self._world, ego, dt)
+                    except Exception as exc:
+                        logger.exception(
+                            "%s: failed to attach the sensor", sensor_device.spec.name
+                        )
+                        failed.append(f"{sensor_device.spec.name} ({exc})")
+        if failed:
+            # The ECUs would run the scenario without the sensor's data: the
+            # run fails, rather than pass on what they could not see.
+            raise HilsStepError(
+                f"sensor(s) failed to attach: {', '.join(failed)}; the ECUs "
+                "would get none of their data"
+            )
         self._run_steps("warmup", strict=True)
 
     def _finish(self) -> None:
@@ -1160,6 +1302,7 @@ class HilsBridge:
         with self._forward_lock:
             # A command being sent finishes first: none follows ``ended``.
             self._forwarding = False
+            self._run_conn = None
         for sensor_device in self._sensors:
             try:
                 sensor_device.detach()
@@ -1367,7 +1510,11 @@ class HilsBridge:
                 if version == self._forwarded_version or not self._command:
                     return
                 command = dict(self._command)
-            link.send({"type": "command", "mode": self.config.command_mode, **command})
+            _reply(
+                link,
+                self._run_conn,
+                {"type": "command", "mode": self.config.command_mode, **command},
+            )
             self._forwarded_version = version
 
     @property
@@ -1376,9 +1523,20 @@ class HilsBridge:
         with self._command_lock:
             return dict(self._command)
 
-    def _handle(self, event: Event) -> None:
-        """A run's request (:class:`~.link.RunnerLink`)."""
-        kind, message = event
+    def _handle(self, event: "Event | Tuple[str, Dict[str, Any]]") -> None:
+        """A run's request (:class:`~.link.RunnerLink`).
+
+        The answers go to the connection the request came on
+        (:data:`~.link.Event`'s number), and only while it is the current
+        one: a run that gave up while its ``start`` was being served gets
+        neither its ``ready`` nor its commands sent to the next run, and a
+        ``start`` whose connection is gone by the time it is served is
+        skipped (its ``gone`` follows it on the queue, #2742).
+        """
+        kind, message, *rest = event
+        # A two-item event (no connection number) is test-only: the tests
+        # drive _handle directly; RunnerLink's events always carry one.
+        conn: Optional[int] = rest[0] if rest else None
         link = self._link
         if kind == "connect":
             self._session = True
@@ -1393,7 +1551,7 @@ class HilsBridge:
         if kind == "end":
             if self._active:
                 self._finish()
-            link.send({"type": "ended"})
+            _reply(link, conn, {"type": "ended"})
             return
         if kind == "disconnect":
             device = message.get("device")
@@ -1405,14 +1563,21 @@ class HilsBridge:
                     str(message.get("direction", "both")),
                 )
             except ValueError as exc:
-                link.send({"type": "error", "message": f"disconnect: {exc}"})
+                _reply(link, conn, {"type": "error", "message": f"disconnect: {exc}"})
             return
         if kind == "reconnect":
             self.reconnect(str(message.get("id", "")))
             return
         # start
+        if conn is not None and not link.current(conn):
+            # The run gave up (its ready timeout) before its start came up:
+            # nothing is started for it, nor answered to the next run.
+            logger.debug("skipped the start of connection %d: it has gone", conn)
+            return
         if self._active:
             self._finish()
+        with self._forward_lock:
+            self._run_conn = conn
         ego_id = message.get("ego_id")
         self._run_ego = ego_id if isinstance(ego_id, int) else None
         try:
@@ -1425,10 +1590,16 @@ class HilsBridge:
             )
         except RuntimeError as exc:  # the server is down or restarting (#2557)
             logger.error("CARLA cannot be read: %s", exc)
-            link.send({"type": "error", "message": f"CARLA cannot be read: {exc}"})
+            _reply(
+                link, conn, {"type": "error", "message": f"CARLA cannot be read: {exc}"}
+            )
             return
         if ego is None:
-            link.send({"type": "error", "message": f"no ego with actor id {ego_id}"})
+            _reply(
+                link,
+                conn,
+                {"type": "error", "message": f"no ego with actor id {ego_id}"},
+            )
             return
         try:
             self._begin(ego, str(message.get("scenario", "")))
@@ -1439,9 +1610,9 @@ class HilsBridge:
                 "%s",
                 exc,
             )
-            link.send({"type": "error", "message": str(exc)})
+            _reply(link, conn, {"type": "error", "message": str(exc)})
             return
-        link.send({"type": "ready"})
+        _reply(link, conn, {"type": "ready"})
         # Through _forward, so that this command does not overtake a newer
         # one a receiving thread forwards as soon as forwarding starts.
         self._forward(start=True)

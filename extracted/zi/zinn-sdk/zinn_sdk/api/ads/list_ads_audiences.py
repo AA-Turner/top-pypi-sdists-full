@@ -86,7 +86,7 @@ def sync_detailed(
      Gated on `ads.view`. Each list carries its recorded consent, member counts (wanted, at the network,
     waiting to be added or removed), what blocks it if anything, and its last sync. Never an identifier:
     members are stored as SHA-256 hashes only. A connection that is not Google Ads is a `422`
-    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13). docs/1006 §72.
+    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13).
 
     Args:
         connection_id (UUID):
@@ -120,7 +120,7 @@ def sync(
      Gated on `ads.view`. Each list carries its recorded consent, member counts (wanted, at the network,
     waiting to be added or removed), what blocks it if anything, and its last sync. Never an identifier:
     members are stored as SHA-256 hashes only. A connection that is not Google Ads is a `422`
-    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13). docs/1006 §72.
+    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13).
 
     Args:
         connection_id (UUID):
@@ -149,7 +149,7 @@ async def asyncio_detailed(
      Gated on `ads.view`. Each list carries its recorded consent, member counts (wanted, at the network,
     waiting to be added or removed), what blocks it if anything, and its last sync. Never an identifier:
     members are stored as SHA-256 hashes only. A connection that is not Google Ads is a `422`
-    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13). docs/1006 §72.
+    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13).
 
     Args:
         connection_id (UUID):
@@ -181,7 +181,7 @@ async def asyncio(
      Gated on `ads.view`. Each list carries its recorded consent, member counts (wanted, at the network,
     waiting to be added or removed), what blocks it if anything, and its last sync. Never an identifier:
     members are stored as SHA-256 hashes only. A connection that is not Google Ads is a `422`
-    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13). docs/1006 §72.
+    `refusal.adsconnect.audiencesGoogleOnly` on every audiences path (FIX13).
 
     Args:
         connection_id (UUID):

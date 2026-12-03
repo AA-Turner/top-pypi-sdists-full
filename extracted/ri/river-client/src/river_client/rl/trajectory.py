@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import logging
 import math
 import threading
 import uuid
@@ -16,13 +17,24 @@ import numpy as np
 
 from river_client.images import ImageHandle
 from river_client.renderers import ModelInputChunk
-from river_client.types import PolicySpan, PolicyVersion, Sample
+from river_client.types import (
+    _MAX_ROUTING_CHUNKS,
+    PolicySpan,
+    PolicyVersion,
+    Sample,
+    _routing_handle_value,
+    _tile_routing,
+)
 
 
 from .requirements import LossRequirements
 
 
 _RECOVERING_UNSET = object()
+_logger = logging.getLogger(__name__)
+# ``Span.routing_start`` of a capture that cannot be placed in its run: the
+# run's datum then carries no routing.
+UNPLACED_ROUTING = -1
 
 
 def _readonly_array(value, dtype):
@@ -38,7 +50,8 @@ def _readonly_array(value, dtype):
     return array
 
 
-# Span arrays that a checkpoint may move to disk once committed.
+# Span arrays that move to disk: as a span arrives when a trainer spills
+# arrays, or once a checkpoint commits them.
 _SPAN_ARRAYS = (
     "logprobs",
     "sampler_topk_ids",
@@ -48,18 +61,21 @@ _SPAN_ARRAYS = (
 
 
 class _Spilled:
-    """A read-only array stored in a checkpoint segment and read on access.
+    """A read-only array stored in a segment or arrival file, read on access.
 
     ``holder`` names the segment record and reads from it; ``offset`` is
-    relative to that record, so compaction can move the record by updating
+    relative to that record, so the record can move by updating
     only the holder.
     """
 
-    __slots__ = ("holder", "offset", "shape", "dtype")
+    __slots__ = ("holder", "offset", "shape", "dtype", "cached")
 
-    def __init__(self, holder, offset, shape, dtype):
+    def __init__(self, holder, offset, shape, dtype, cached=None):
         self.holder, self.offset = holder, offset
         self.shape, self.dtype = tuple(shape), np.dtype(dtype)
+        # The array itself, still in memory: written, so it has a reference,
+        # but kept because the next turn resends it (current-run token ids).
+        self.cached = cached
 
     def __len__(self):
         return self.shape[0]
@@ -69,6 +85,9 @@ class _Spilled:
         return math.prod(self.shape) * self.dtype.itemsize
 
     def read(self):
+        cached = self.cached
+        if cached is not None:
+            return cached
         return self.holder.read([self])[0]
 
     def __array__(self, dtype=None, copy=None):
@@ -84,6 +103,86 @@ class _Spilled:
 
     def __repr__(self):
         return f"_Spilled(shape={self.shape}, dtype={self.dtype.str})"
+
+
+class _FrozenList(list):
+    """A list that raises on mutation: part of a written message."""
+
+    __slots__ = ()
+
+    def _frozen(self, *args, **kwargs):
+        raise TypeError("a written message is immutable; build a new message")
+
+    append = extend = insert = pop = remove = clear = sort = reverse = _frozen
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _frozen
+
+    def __reduce__(self):
+        return (_FrozenList, (list(self),))
+
+    def __deepcopy__(self, memo):
+        return _thawed(self)
+
+
+class _FrozenDict(dict):
+    """A dict that raises on mutation: part of a written message."""
+
+    __slots__ = ()
+
+    def _frozen(self, *args, **kwargs):
+        raise TypeError("a written message is immutable; build a new message")
+
+    __setitem__ = __delitem__ = update = pop = popitem = clear = _frozen
+    setdefault = __ior__ = _frozen
+
+    def __reduce__(self):
+        return (_FrozenDict, (dict(self),))
+
+    def __deepcopy__(self, memo):
+        return _thawed(self)
+
+
+class WrittenMessage(_FrozenDict):
+    """A message a checkpoint holds: equal to the message, immutable, and
+    holding the reference of its blob, so no save writes it again."""
+
+    __slots__ = ("ref",)
+
+    def __reduce__(self):
+        # Pickled outside a worker channel: the message alone, which any
+        # process reads.
+        return (dict, (_thawed(dict(self)),))
+
+    def _channel_reduce(self):
+        """Through a worker channel (``workers._dumps``): its reference too."""
+        return (_written_message, (dict(self), self.ref))
+
+
+def _written_message(content, ref):
+    return written_message(content, ref)
+
+
+def _frozen(value):
+    if isinstance(value, dict):
+        return _FrozenDict({key: _frozen(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return _FrozenList(_frozen(item) for item in value)
+    return value
+
+
+def _thawed(value):
+    """A mutable deep copy of a (possibly frozen) message value."""
+    if isinstance(value, dict):
+        return {key: _thawed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_thawed(item) for item in value]
+    return copy.deepcopy(value)
+
+
+def written_message(message, ref):
+    """``message``, frozen, holding the reference of its written blob."""
+    result = WrittenMessage({key: _frozen(item) for key, item in message.items()})
+    result.ref = ref
+    return result
 
 
 def _materialized(value):
@@ -125,14 +224,18 @@ def _read_spans(spans, *, topk):
             *(values[name] for name in names),
             *(c["tokens"] for c in chunks if c["type"] == "text"),
         ):
-            if isinstance(value, _Spilled):
+            if isinstance(value, _Spilled) and value.cached is None:
                 wanted.setdefault(value.holder, []).append(value)
     arrays = {}
     for holder, values in wanted.items():
         arrays.update(zip(map(id, values), holder.read(values), strict=True))
 
     def resolved(value):
-        return arrays.get(id(value), value) if isinstance(value, _Spilled) else value
+        if not isinstance(value, _Spilled):
+            return value
+        return (
+            value.cached if value.cached is not None else arrays.get(id(value), value)
+        )
 
     # Copies built from the snapshots, even of spans with nothing spilled yet:
     # a commit may replace a live span's arrays while the caller uses them.
@@ -175,6 +278,12 @@ def decode_state(value):
     return value
 
 
+def _span_from_state(cls, state):
+    result = object.__new__(cls)
+    result.__dict__.update(state)
+    return result
+
+
 @dataclass(frozen=True, init=False)
 class Span:
     kind: Literal["prompt", "generated", "framing"]
@@ -191,6 +300,28 @@ class Span:
     sampler_topk_logprobs: np.ndarray | None
     sampling_log_masses: np.ndarray | None
     _chunks: tuple[dict, ...]
+    # First position of this span's routing capture when it is a chunk (see
+    # ``datum_routing``); ``UNPLACED_ROUTING`` when the capture cannot be
+    # placed in its run. None for a capture of the whole sequence, which is
+    # all that spans saved before routing chunks hold.
+    routing_start: int | None = None
+
+    def __reduce_ex__(self, protocol):
+        # Pickled outside a worker channel: without its metadata reference,
+        # which only a process with the run's store open resolves.
+        state = {k: v for k, v in self.__dict__.items() if k != "_meta_ref"}
+        return (_span_from_state, (type(self), state))
+
+    def _channel_reduce(self):
+        """Through a worker channel (``workers._dumps``): its reference too."""
+        return (_span_from_state, (type(self), dict(self.__dict__)))
+
+    def __deepcopy__(self, memo):
+        # A copy shares the reference: the stored record is the same.
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(copy.deepcopy(self.__dict__, memo))
+        return result
 
     def __init__(
         self,
@@ -209,6 +340,7 @@ class Span:
         sampler_topk_ids=None,
         sampler_topk_logprobs=None,
         sampling_log_masses=None,
+        routing_start=None,
     ):
         if isinstance(kv_cache_policy_version, dict):
             kv_cache_policy_version = PolicyVersion(**kv_cache_policy_version)
@@ -216,6 +348,12 @@ class Span:
             policy_version = PolicyVersion(**policy_version)
         if kind not in {"prompt", "generated", "framing"} or run < 0:
             raise ValueError("invalid span kind or run")
+        if routing_start is not None and (
+            routing_handle is None
+            or type(routing_start) is not int
+            or routing_start < UNPLACED_ROUTING
+        ):
+            raise ValueError("a routing chunk needs a handle and a start position")
         policy_spans = tuple(
             PolicySpan(**span) if isinstance(span, dict) else span
             for span in policy_spans
@@ -233,12 +371,13 @@ class Span:
                 )
             elif chunk["type"] == "text":
                 ids = np.asarray(chunk["tokens"])
+                # min and max: no temporary arrays over a long chunk.
                 if ids.ndim != 1 or (
                     ids.size
                     and (
                         ids.dtype.kind not in "iu"
-                        or np.any(ids < 0)
-                        or np.any(ids > np.iinfo(np.int32).max)
+                        or ids.min() < 0
+                        or ids.max() > np.iinfo(np.int32).max
                     )
                 ):
                     raise ValueError(
@@ -284,7 +423,7 @@ class Span:
                 lp = _spilled(logprobs, (n,), np.float32)
             else:
                 lp = _readonly_array(logprobs, np.float32)
-                if lp.shape != (n,) or not np.all(np.isfinite(lp)):
+                if lp.shape != (n,) or not np.isfinite(lp).all():
                     raise ValueError("generated tokens require one finite logprob each")
         elif logprobs is not None or policy_step is not None:
             raise ValueError("only generated spans carry logprobs and policy_step")
@@ -354,6 +493,7 @@ class Span:
             ("retained_kv", retained_kv),
             ("routing_handle", routing_handle),
             ("routing_num_tokens", routing_num_tokens),
+            ("routing_start", routing_start),
             ("run", run),
         ):
             # Bypass the frozen dataclass and the read-on-access properties.
@@ -382,6 +522,10 @@ class Span:
             raise ValueError("generated spans require a nonnegative policy_step")
         span = object.__new__(Span)
         span.__dict__.update(self.__dict__, policy_step=policy_step)
+        # The record written on arrival holds the old step: saves copy it.
+        span.__dict__.pop("_arrival", None)
+        # New metadata: a save writes it; the arrays keep their references.
+        span.__dict__.pop("_meta_ref", None)
         return span
 
     def __len__(self):
@@ -425,6 +569,13 @@ class Span:
                 "retained_kv": self.retained_kv,
                 "routing_handle": self.routing_handle,
                 "routing_num_tokens": self.routing_num_tokens,
+                # Only chunks carry the key: a whole-sequence capture is saved
+                # as before routing chunks, so the releases before them read it.
+                **(
+                    {"routing_start": self.routing_start}
+                    if self.routing_start is not None
+                    else {}
+                ),
                 "kv_cache_policy_version": None
                 if self.kv_cache_policy_version is None
                 else asdict(self.kv_cache_policy_version),
@@ -451,12 +602,354 @@ for _name in _SPAN_ARRAYS:
 del _name
 
 
-# The checkpoint records each restored trajectory came from, keyed by the
-# trajectory: (store's record handle, its span list, its messages list).
-_RESTORED_KEY = "__river_restored__"
-_RESTORED = weakref.WeakKeyDictionary()
-# Trainers in one process restore and save concurrently.
-_RESTORED_LOCK = threading.Lock()
+# A restored trajectory whose spans and messages are still on disk: a saved
+# state carries a loader under this key (see ``checkpoint._Loader``),
+# and ``_LAZY`` maps the trajectory to it until first access loads them.
+_MISSING = object()
+_LAZY_KEY = "__river_lazy__"
+# Beside ``_LAZY_KEY`` in a journaled trajectory's state: the image handles
+# its spans name. A resume remaps them to its own session's uploads with the
+# rest of the state; the spans, which load later, then use the remapped ones.
+_IMAGE_HANDLES_KEY = "__river_span_image_handles__"
+_LAZY = weakref.WeakKeyDictionary()
+# Each loaded trajectory's span and message lists as loaded, with their
+# lengths: a rollout worker's first snapshot sends what was added since.
+_LOADED = weakref.WeakKeyDictionary()
+_LAZY_LOCK = threading.Lock()
+
+
+def _lazy_trajectory(cls, fields, loader):
+    """Unpickle a trajectory not yet loaded (``Trajectory.__reduce_ex__``)."""
+    result = object.__new__(cls)
+    result.__dict__.update(fields)
+    with _LAZY_LOCK:
+        _LAZY[result] = loader
+    return result
+
+
+def unloaded(trajectory):
+    """The loader of a restored trajectory not yet loaded, or None."""
+    if "_spans" in trajectory.__dict__:
+        return None
+    with _LAZY_LOCK:
+        return _LAZY.get(trajectory)
+
+
+def ensure_loaded(trajectory):
+    """Load a restored trajectory's spans and messages; call off the event loop."""
+    if unloaded(trajectory) is not None:
+        trajectory._load()
+
+
+# Threads ``load_all`` reads a group's records on: each load waits on many
+# small reads, which a shared file system answers slowly one at a time.
+_LOAD_THREADS = 16
+
+
+def load_all(trajectories):
+    """Load restored trajectories in parallel; call off the event loop."""
+    waiting = [t for t in trajectories if unloaded(t) is not None]
+    if len(waiting) <= 1:
+        for trajectory in waiting:
+            trajectory._load()
+        return
+    loaders = [unloaded(t) for t in waiting]
+    if all(getattr(loader, "load_many", None) for loader in loaders):
+        # Read every rollout's records in one batch, then install each.
+        for trajectory, loaded in zip(
+            waiting, type(loaders[0]).load_many(loaders), strict=True
+        ):
+            trajectory._load(loaded)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(min(_LOAD_THREADS, len(waiting))) as pool:
+        for _ in pool.map(Trajectory._load, waiting):
+            pass
+
+
+def load_spans(trajectories):
+    """Load restored trajectories' spans in parallel, their messages left on
+    disk as references (``ReleasedMessage``, read when used): for edits of
+    span metadata such as a restamp, which need no message content. Call off
+    the event loop."""
+    waiting = [t for t in trajectories if unloaded(t) is not None]
+    if len(waiting) <= 1:
+        for trajectory in waiting:
+            trajectory._load(released=True)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(min(_LOAD_THREADS, len(waiting))) as pool:
+        for _ in pool.map(lambda t: t._load(released=True), waiting):
+            pass
+
+
+def extend_unloaded(trajectory, span_start, spans, message_start, messages):
+    """Append to a restored trajectory not yet loaded, without loading it.
+
+    ``span_start`` and ``message_start`` are where ``spans`` and ``messages``
+    start in the whole trajectory, as a rollout worker's snapshot sends them;
+    what overlaps what this trajectory already holds is skipped. A
+    ``message_start`` of None replaces the messages with ``messages``. The first
+    extension starts after the restored records, which is where the worker,
+    having loaded the same records, starts. Returns False, changing nothing,
+    when the trajectory is loaded or the additions do not continue it.
+    """
+    loader = unloaded(trajectory)
+    if loader is None or span_start is None:
+        return False
+    with loader.guard:
+        if "_spans" in trajectory.__dict__:
+            return False
+        tail = loader.tail
+        if tail is None:
+            # The records end where the worker's loaded copy does; their
+            # span count checks the first addition.
+            base = loader.summary["spans"]
+            if span_start > base:
+                return False
+            tail = [base, [], 0 if message_start is None else message_start, []]
+        span_end = tail[0] + len(tail[1])
+        if span_start > span_end:
+            return False
+        if message_start is None:
+            # The messages were replaced (a rewrite): the records' are not kept.
+            tail[2], tail[3] = 0, list(messages)
+        else:
+            message_end = tail[2] + len(tail[3])
+            if message_start > message_end:
+                return False
+            tail[3].extend(messages[message_end - message_start :])
+        tail[1].extend(spans[span_end - span_start :])
+        loader.tail = tail
+    return True
+
+
+def replace_unloaded(trajectory, spans, messages):
+    """Give a restored trajectory not yet loaded new spans and messages,
+    without loading the old. Returns False when it is loaded."""
+    loader = unloaded(trajectory)
+    if loader is None:
+        return False
+    with loader.guard:
+        if "_spans" in trajectory.__dict__:
+            return False
+        trajectory.__dict__["messages"] = list(messages)
+        trajectory.__dict__["_spans"] = list(spans)
+        with _LAZY_LOCK:
+            _LAZY.pop(trajectory, None)
+    return True
+
+
+def take_unloaded(trajectory, other):
+    """Make ``trajectory`` the unloaded ``other`` (the same rollout, sent by
+    another process): its fields, and its loader for spans and messages,
+    which load on first use. Returns False, changing nothing, when ``other``
+    is loaded."""
+    loader = unloaded(other)
+    if loader is None:
+        return False
+    fields = {
+        key: value
+        for key, value in dict(vars(other)).items()
+        if key not in ("_spans", "messages")
+    }
+    with loader.guard:
+        with _LAZY_LOCK:
+            _LOADED.pop(trajectory, None)
+            _LAZY[trajectory] = loader
+        trajectory.__dict__.pop("_spans", None)
+        trajectory.__dict__.pop("messages", None)
+        trajectory.__dict__.update(fields)
+    return True
+
+
+def unload(trajectory, loader):
+    """Drop a loaded trajectory's spans and messages, which ``loader``'s
+    records hold: they load again on first use, as a restored trajectory's
+    do (see ``checkpoint.StateStore.unload``)."""
+    # Under the guard a load installs under, so a reader that loads it
+    # meanwhile finds both or neither.
+    with loader.guard:
+        with _LAZY_LOCK:
+            _LOADED.pop(trajectory, None)
+            _LAZY[trajectory] = loader
+        trajectory.__dict__.pop("_spans", None)
+        trajectory.__dict__.pop("messages", None)
+
+
+# Whether the chunk limit of a datum was already logged (``datum_routing``).
+_warned_chunk_limit = False
+
+
+def _captures(spans):
+    """``(handle, num_tokens, start)`` of each generated span, in order."""
+    return [
+        (span.routing_handle, span.routing_num_tokens, span.routing_start)
+        for span in spans
+        if span.kind == "generated"
+    ]
+
+
+def datum_routing(captures, rows):
+    """The routing a datum sends for its run.
+
+    ``captures`` is ``(handle, num_tokens, start)`` of each of the datum's
+    generated spans in order, with a None handle where none was captured;
+    ``rows`` is the datum's token count minus one. Returns ``(value,
+    dropped)``: the ``expert_routing_handle`` value, or None for a datum
+    without routing, and whether a capture could not be placed, in which
+    case the datum trains without routing like a restored one.
+
+    A run sampled in chunks sends the ordered list of its chunks when they
+    cover ``[0, rows)``. A run whose last capture covers the whole sequence
+    sends that handle alone, as does a run that ends on a skipped capture,
+    which the server trains with its own routing. A run with more chunks
+    than the server admits for one datum sends none.
+    """
+    if not captures or captures[-1][0] is None:
+        if any(handle is not None for handle, _, _ in captures):
+            raise ValueError("routing disappeared before the final sampled segment")
+        return None, False
+    tiled = _tile_routing([c for c in captures if c[0] is not None])
+    if tiled is None:
+        return None, True
+    handles, end = tiled
+    if handles and end == rows:
+        if len(handles) > _MAX_ROUTING_CHUNKS:
+            global _warned_chunk_limit
+            if not _warned_chunk_limit:
+                _warned_chunk_limit = True
+                _logger.warning(
+                    "A run sampled in %d routing chunks exceeds the %d a datum "
+                    "may list; such datums train without routing replay.",
+                    len(handles),
+                    _MAX_ROUTING_CHUNKS,
+                )
+            return None, True
+        return _routing_handle_value(handles), False
+    handle, num_tokens, start = captures[-1]
+    if start is not None or num_tokens != rows:
+        raise ValueError("routing handle does not align with the training datum")
+    return handle.encode("utf-8"), False
+
+
+def layout_summary(spans):
+    """What training decides on, from ``spans`` without their arrays: per
+    run with generated tokens (``Trajectory._runs``), its datum's spans as
+    ``[length]`` or, generated, ``[length, policy_step, policy version step,
+    lineage index]``, its last span's index and whether its datum sends
+    routing (None when a capture could not be placed: ``datum_routing``).
+    Saved in a trajectory's head (``summary["layout"]``) so a trainer can
+    batch it before loading it (``Trajectory._layout``)."""
+    runs, lineages, result = {}, [], []
+    for index, span in enumerate(spans):
+        runs.setdefault(span.run, []).append(index)
+    for run in sorted(runs):
+        indices = runs[run]
+        generated = [
+            i for i, index in enumerate(indices) if spans[index].kind == "generated"
+        ]
+        if not generated:
+            continue
+        indices = indices[: generated[-1] + 1]
+        entries = []
+        for index in indices:
+            span = spans[index]
+            if span.kind != "generated":
+                entries.append([len(span)])
+                continue
+            version = span.policy_version
+            if version is None:
+                entries.append([len(span), span.policy_step, None, None])
+                continue
+            if version.lineage_id not in lineages:
+                lineages.append(version.lineage_id)
+            entries.append(
+                [
+                    len(span),
+                    span.policy_step,
+                    version.step,
+                    lineages.index(version.lineage_id),
+                ]
+            )
+        last = indices[-1]
+        try:
+            value, dropped = datum_routing(
+                _captures(spans[index] for index in indices),
+                sum(entry[0] for entry in entries) - 1,
+            )
+            routed = None if dropped else value is not None
+        except ValueError:
+            # Building the datum raises it.
+            routed = spans[last].routing_handle is not None
+        result.append([run, last, routed, entries])
+    run = spans[-1].run if spans else 0
+    return {
+        "runs": result,
+        "lineages": lineages,
+        "run": run,
+        "generated_tokens": sum(len(s) for s in spans if s.kind == "generated"),
+        "context_tokens": sum(len(s) for s in spans if s.run == run),
+    }
+
+
+def summary_layout(trajectory):
+    """A trajectory's saved layout (``layout_summary``) while it is not
+    loaded and nothing was added since its records, else None."""
+    loader = unloaded(trajectory)
+    if loader is None:
+        return None
+    with loader.guard:
+        if loader.tail is not None or "_spans" in trajectory.__dict__:
+            return None
+        return loader.summary.get("layout")
+
+
+def has_generated(trajectory):
+    """Whether any span was sampled, without loading a restored trajectory."""
+    loader = unloaded(trajectory)
+    if loader is None:
+        return any(span.kind == "generated" for span in trajectory._spans)
+    return loader.summary["generated"]
+
+
+def recover_routing_from_load(trajectory):
+    """Spans restored with ``trajectory`` may have expired routing captures:
+    training replaces them through its recovery fallback (see
+    ``_routing_recovery_start``), without loading it."""
+    loader = unloaded(trajectory)
+    if loader is not None:
+        # Under the guard a load installs under: a load meanwhile has
+        # installed the spans counted below, or reads them after.
+        with loader.guard:
+            if "_spans" not in trajectory.__dict__:
+                tail = loader.tail
+                count = (
+                    tail[0] + len(tail[1])
+                    if tail is not None
+                    else loader.summary["spans"]
+                )
+                trajectory.__dict__["_routing_recovery_start"] = max(
+                    trajectory.__dict__.get("_routing_recovery_start", 0), count
+                )
+                return
+    trajectory._routing_recovery_start = max(
+        trajectory._routing_recovery_start, len(trajectory._spans)
+    )
+
+
+def _check_runs(spans):
+    if not spans or spans[0].kind != "prompt" or spans[0].run != 0:
+        raise ValueError("trajectory state must start with a prompt in run zero")
+    previous = 0
+    for s in spans[1:]:
+        if s.run not in (previous, previous + 1) or (s.run != previous) != (
+            s.kind == "prompt"
+        ):
+            raise ValueError("invalid trajectory run boundary")
+        previous = s.run
 
 
 class Trajectory:
@@ -521,14 +1014,23 @@ class Trajectory:
 
     @property
     def run(self) -> int:
+        saved = summary_layout(self)
+        if saved is not None:
+            return saved["run"]
         return self._spans[-1].run
 
     @property
     def generated_tokens(self) -> int:
+        saved = summary_layout(self)
+        if saved is not None:
+            return saved["generated_tokens"]
         return sum(len(s) for s in self._spans if s.kind == "generated")
 
     @property
     def context_tokens(self) -> int:
+        saved = summary_layout(self)
+        if saved is not None:
+            return saved["context_tokens"]
         return sum(len(s) for s in self._spans if s.run == self.run)
 
     def model_input(self) -> list[ModelInputChunk]:
@@ -542,7 +1044,108 @@ class Trajectory:
             )
         return [t for c in chunks for t in c["tokens"]]
 
-    def append_span(self, sample: Sample, *, policy_step: int | None = None):
+    def routing_start(self) -> int | Literal["generated"]:
+        """The ``routing_start`` for this trajectory's next sample when its
+        routing is stored in chunks: the position its current run's captures
+        cover up to, which is 0 for a new run.
+
+        Every value is one the server returned for an earlier sample, never
+        a position counted from this trajectory's own tokens. Once a capture
+        of the run could not be placed, the result is ``"generated"``: the
+        run's datum carries no routing, so later requests store only their
+        own rows.
+        """
+        tiled = _tile_routing(
+            [
+                capture
+                for capture in _captures(s for s in self._spans if s.run == self.run)
+                if capture[0] is not None
+            ]
+        )
+        return "generated" if tiled is None else tiled[1]
+
+    def _placed_routing(self, sample, sent):
+        """Where ``sample``'s routing capture goes in the current run: the
+        ``Span.routing_start`` to record for it.
+
+        ``sent`` is the ``routing_start`` its request carried. Positions come
+        from the reply. This trajectory's own token count only checks them.
+        """
+        routing = sample.expert_routing
+        rows = self.context_tokens + len(sample.tokens) - 1
+        if sent is None and routing.chunk_start is None:
+            if routing.num_tokens != rows:
+                raise ValueError(
+                    "routing handle must cover the complete sampled prefix (n-1 tokens)"
+                )
+            return None
+        covered = self.routing_start()
+        if covered == "generated":
+            return UNPLACED_ROUTING
+        # The sampler's own count of the sequence, images expanded.
+        stored_end = (sample.prompt_tokens or self.context_tokens) + (
+            len(sample.tokens) - 1
+        )
+        start = None if routing.chunk_start is None else int(routing.chunk_start)
+        problem = None
+        if start is None:
+            if routing.num_tokens == stored_end:
+                # A whole-sequence capture, or a skipped one: a sampler
+                # that predates chunks answers with either.
+                if stored_end != rows:
+                    raise ValueError(
+                        "routing handle must cover the complete sampled prefix (n-1 tokens)"
+                    )
+                return None
+            if (
+                type(sent) is int
+                and sent > 0
+                and routing.num_tokens == stored_end - sent
+            ):
+                # The chunk that was asked for, from an API replica that
+                # predates the field that reports its start.
+                start = sent
+            else:
+                problem = (
+                    f"{routing.num_tokens} rows without a start, for a sequence "
+                    f"of {stored_end} rows and routing_start={sent!r}"
+                )
+        elif type(sent) is int and start != sent:
+            problem = f"a chunk at {start} for routing_start={sent}"
+        if problem is None and start + routing.num_tokens != stored_end:
+            problem = (
+                f"a chunk of {routing.num_tokens} rows at {start} that does not "
+                f"end at the sequence's {stored_end} rows"
+            )
+        if problem is None and start != covered:
+            problem = f"a chunk at {start} after captures that end at {covered}"
+        if problem is not None:
+            _logger.warning(
+                "Trajectory %s: the sampler returned %s; run %d trains without "
+                "routing replay.",
+                self.id,
+                problem,
+                self.run,
+            )
+            return UNPLACED_ROUTING
+        if stored_end != rows:
+            raise ValueError(
+                "routing chunk must end at the complete sampled prefix (n-1 tokens)"
+            )
+        return start
+
+    def append_span(
+        self,
+        sample: Sample,
+        *,
+        policy_step: int | None = None,
+        routing_start: int | Literal["generated"] | None = None,
+    ):
+        """Append a sampled segment.
+
+        ``routing_start`` is the value the sample's request sent, when its
+        routing is stored in chunks (see ``Trajectory.routing_start``).
+        """
         if self.done:
             raise ValueError("cannot append to a completed trajectory")
         if not sample.token_data_is_exact:
@@ -559,13 +1162,13 @@ class Trajectory:
             raise ValueError(
                 "routing capture must be consistent throughout a trajectory"
             )
-        if routing is not None and (
-            not routing.handle
-            or routing.num_tokens != self.context_tokens + len(sample.tokens) - 1
-        ):
+        if routing is not None and not routing.handle:
             raise ValueError(
                 "routing handle must cover the complete sampled prefix (n-1 tokens)"
             )
+        placed = (
+            None if routing is None else self._placed_routing(sample, routing_start)
+        )
         self._spans.append(
             Span(
                 "generated",
@@ -590,6 +1193,7 @@ class Trajectory:
                 kv_cache_policy_version=sample.kv_cache_policy_version,
                 routing_handle=routing.handle if routing else None,
                 routing_num_tokens=routing.num_tokens if routing else None,
+                routing_start=placed,
             )
         )
 
@@ -639,9 +1243,15 @@ class Trajectory:
         to a trajectory or replaced as a list (``_apply_policy_provenance``),
         never edited in place, so the datums it builds stay the same.
         """
+        if summary_layout(self) is not None:
+            # Not loaded: it loads where its datums are built, in a helper
+            # process or on a building thread, never here.
+            return self
         source = object.__new__(Trajectory)
         source.__dict__.update(
             phase=self.phase,
+            # A save releases a finished source's token ids (journal).
+            done=self.done,
             loss_mask_end=self.loss_mask_end,
             _spans=self._spans,
             _routing_recovery_start=self._routing_recovery_start,
@@ -688,41 +1298,55 @@ class Trajectory:
 
         Returns ``(run, length, trained, routing_handle, recovered)`` per
         datum: its input length, how many positions get the advantage (the
-        loss mask's sum), and whether its last span has a routing capture or
-        is restored from a checkpoint.
+        loss mask's sum), whether it sends routing, and whether it may train
+        without (it is restored from a checkpoint, or a capture could not be
+        placed).
         """
         self._check_data(0.0, current_step, max_staleness)
         mask_end, generated_before, layout = self.loss_mask_end, 0, []
-        for run, indices in self._runs():
+        for run, last, routed, entries in self._layout_entries():
             length = trained = 0
-            for index in indices:
-                span = self._spans[index]
-                if span.kind == "generated":
+            for entry in entries:
+                if len(entry) > 1:
                     if length == 0:
                         raise ValueError("generated tokens need a conditioning prefix")
-                    age = 0 if current_step is None else current_step - span.policy_step
+                    age = 0 if current_step is None else current_step - entry[1]
                     if age < 0:
                         raise ValueError(
                             "trajectory contains a policy step newer than the trainer"
                         )
                     if max_staleness is None or age <= max_staleness:
-                        keep = len(span)
+                        keep = entry[0]
                         if mask_end is not None:
                             keep = max(0, min(keep, mask_end - generated_before))
                         trained += keep
-                    generated_before += len(span)
-                length += len(span)
-            last = indices[-1]
+                    generated_before += entry[0]
+                length += entry[0]
             layout.append(
                 (
                     run,
                     length,
                     trained,
-                    self._spans[last].routing_handle is not None,
-                    last < self._routing_recovery_start,
+                    bool(routed),
+                    last < self._routing_recovery_start or routed is None,
                 )
             )
         return layout
+
+    def _layout_entries(self):
+        """``layout_summary``'s runs: from the saved summary while this
+        trajectory is not loaded, else from its spans."""
+        saved = summary_layout(self)
+        return (saved or layout_summary(self._spans))["runs"]
+
+    def _generated_steps(self):
+        """(length, policy_step) of each generated span, without loading."""
+        return [
+            (entry[0], entry[1])
+            for _, _, _, entries in self._layout_entries()
+            for entry in entries
+            if len(entry) > 1
+        ]
 
     def _data(
         self,
@@ -871,17 +1495,11 @@ class Trajectory:
                     [c["tokens"] for c in chunks], dtype=np.int64
                 )
                 datum["attention_mask"] = np.ones(n, dtype=np.int64)
-            last = spans[-1]
-            if recovered:
+            routing, dropped = datum_routing(_captures(spans), n - 1)
+            if recovered or dropped:
                 datum["_rl_recovered_routing"] = True
-            if last.routing_handle is not None:
-                if last.routing_num_tokens != n - 1:
-                    raise ValueError(
-                        "routing handle does not align with the training datum"
-                    )
-                datum["expert_routing_handle"] = last.routing_handle.encode("utf-8")
-            elif any(s.routing_handle is not None for s in spans):
-                raise ValueError("routing disappeared before the final sampled segment")
+            if routing is not None:
+                datum["expert_routing_handle"] = routing
             data.append(datum)
             loss_masks.append(mask)
         return data, loss_masks
@@ -893,27 +1511,150 @@ class Trajectory:
         NumPy arrays, shared rather than copied, so the state is not plain
         JSON. Checkpoints store these arrays in a binary sidecar.
         """
+        self._load()
+        fields = {k: v for k, v in vars(self).items() if k != "_spans"}
+        if not all(isinstance(m, dict) for m in self.messages):
+            # The trainer's copy of a worker's rollout holds written messages
+            # as references: read them back.
+            from .blobs import resolved_messages
+
+            fields["messages"] = resolved_messages(self.messages)
         return encode_state(
             {
                 "version": 1,
                 "spans": [s.state_dict() for s in self._spans],
-                **{k: v for k, v in vars(self).items() if k != "_spans"},
+                **fields,
             }
         )
 
+    def __getattr__(self, name):
+        # Only for attributes not in the instance: a restored trajectory's
+        # spans and messages load on first access. Another thread may load
+        # it between the failed lookup and this call; ``_load`` is then a
+        # no-op and the attribute is there.
+        if name in ("_spans", "messages"):
+            self._load()
+            value = self.__dict__.get(name, _MISSING)
+            if value is not _MISSING:
+                return value
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}"
+        )
+
+    def __setattr__(self, name, value):
+        # Replacing the spans or messages of a restored trajectory not yet
+        # loaded reads the records first, so it never holds one without
+        # the other.
+        if (
+            name in ("_spans", "messages")
+            and name not in self.__dict__
+            and unloaded(self) is not None
+        ):
+            self._load()
+        object.__setattr__(self, name, value)
+
+    def __reduce_ex__(self, protocol):
+        # Pickled outside a worker channel: whole, so any process reads it.
+        self._load()
+        return super().__reduce_ex__(protocol)
+
+    def _channel_reduce(self):
+        """Through a worker channel (``workers._dumps``), one not yet loaded
+        goes with its loader: the other process reads the records itself
+        when it needs them."""
+        loader = unloaded(self)
+        if loader is None:
+            return NotImplemented
+        return (_lazy_trajectory, (type(self), dict(self.__dict__), loader))
+
+    def __deepcopy__(self, memo):
+        # A copy of one not yet loaded shares its loader.
+        loader = unloaded(self)
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(copy.deepcopy(self.__dict__, memo))
+        if loader is not None:
+            with _LAZY_LOCK:
+                _LAZY[result] = loader
+        return result
+
+    def _load(self, loaded=None, *, released=False):
+        """Load the records; ``loaded`` is ``(holders, state)`` already read.
+        ``released`` leaves the messages on disk as references."""
+        loader = unloaded(self)
+        if loader is None:
+            return
+        with loader.lock:
+            while not self._install(loader, loaded, released):
+                loaded = None
+
+    def _install(self, loader, loaded=None, released=False):
+        """Read the records and install them; False when a save added
+        records meanwhile, which means reading again."""
+        if "_spans" in self.__dict__:
+            return True
+        if loaded is None:
+            materialize = getattr(loader, "materialize", None)
+            if materialize is not None:
+                materialize()
+            with loader.guard:
+                holders = loader.holders
+            # Records decode as they are read (checkpoint._rebuild).
+            state = (
+                loader.load(holders, released=True)
+                if released
+                else loader.load(holders)
+            )
+        else:
+            holders, state = loaded
+        spans = [s if isinstance(s, Span) else Span(**s) for s in state["spans"]]
+        messages = state["messages"]
+        with loader.guard:
+            if "_spans" in self.__dict__:
+                # Replaced whole meanwhile (replace_unloaded).
+                return True
+            if loader.holders is not holders:
+                return False
+            if loader.tail is not None:
+                # What snapshots added since the records were written.
+                span_start, tail_spans, message_start, tail_messages = loader.tail
+                if span_start > len(spans) or message_start > len(messages):
+                    raise RuntimeError("a restored rollout's additions skip content")
+                spans = [*spans[:span_start], *tail_spans]
+                messages = [*messages[:message_start], *tail_messages]
+            _check_runs(spans)
+            with _LAZY_LOCK:
+                # The loader too: while it lives, its store keeps the files
+                # and images of what was loaded (``blobs.Files``).
+                _LOADED[self] = (spans, len(spans), messages, len(messages), loader)
+            self.__dict__["messages"] = messages
+            self.__dict__["_spans"] = spans
+        with _LAZY_LOCK:
+            # An unload after this load (checkpoint.StateStore.unload) has
+            # registered another loader, which stays.
+            if _LAZY.get(self) is loader:
+                del _LAZY[self]
+        return True
+
     @classmethod
     def from_state_dict(cls, state, *, recovering=_RECOVERING_UNSET):
-        restored = None
-        if isinstance(state, dict) and _RESTORED_KEY in state:
-            state = dict(state)
-            restored = state.pop(_RESTORED_KEY)
-        result = cls._from_state_dict(state, recovering)
-        if restored is not None:
-            # A checkpoint store adopts these records on its next save
-            # instead of writing the restored history again.
-            with _RESTORED_LOCK:
-                _RESTORED[result] = (restored, result._spans, result.messages)
-        return result
+        if isinstance(state, dict) and _LAZY_KEY in state:
+            fields = dict(state)
+            loader = fields.pop(_LAZY_KEY)
+            handles = fields.pop(_IMAGE_HANDLES_KEY, None)
+            if handles:
+                loader.remap_images(handles)
+            if fields.pop("version") != 1:
+                raise ValueError("unsupported trajectory state version")
+            fields = copy.deepcopy(decode_state(fields))
+            # Defaults for any field the saved state lacks, as below.
+            result = cls([{"type": "text", "tokens": [0]}], id=fields.get("id"))
+            del result.__dict__["_spans"], result.__dict__["messages"]
+            result.__dict__.update(fields)
+            with _LAZY_LOCK:
+                _LAZY[result] = loader
+            return result
+        return cls._from_state_dict(state, recovering)
 
     @classmethod
     def _from_state_dict(cls, state, recovering):
@@ -929,15 +1670,7 @@ class Trajectory:
             raise ValueError("unsupported trajectory state version")
         spans = [Span(**s) for s in state.pop("spans")]
         state = copy.deepcopy(state)
-        if not spans or spans[0].kind != "prompt" or spans[0].run != 0:
-            raise ValueError("trajectory state must start with a prompt in run zero")
-        previous = 0
-        for s in spans[1:]:
-            if s.run not in (previous, previous + 1) or (s.run != previous) != (
-                s.kind == "prompt"
-            ):
-                raise ValueError("invalid trajectory run boundary")
-            previous = s.run
+        _check_runs(spans)
         result = cls(list(spans[0]._chunks), id=state.get("id"))
         result.__dict__.update(state)
         result._spans = spans

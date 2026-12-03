@@ -90,7 +90,7 @@ def sync_detailed(
 
      Every catalogue plan this site could move onto, each already scored against the site, each priced
     with a prorated quote, and each refusal already applied. A customer who outgrew their package
-    previously had no path at all: the adapter's `resize()` deliberately raises, pointing at a package-
+    previously had no path at all: the adapter's `resize` deliberately raises, pointing at a package-
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
@@ -101,9 +101,9 @@ def sync_detailed(
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). On the fleet a plan names no
-    vendor package template — the plan *is* its entitlement set, and applying it is a real `setquota` on
-    a box we own — so `package_type` is an empty string there and the package-type refusals
+    Serves **our own fleet as well as the managed shared range**. On the fleet a plan names no vendor
+    package template — the plan *is* its entitlement set, and applying it is a real `setquota` on a box
+    we own — so `package_type` is an empty string there and the package-type refusals
     (`no_package_type`, `unknown_package_type`, `platform_mismatch`) cannot occur.
 
     `404` for a site whose platform has no plan to change, and **that set is narrower than "not managed
@@ -114,7 +114,7 @@ def sync_detailed(
     own site, and support needs to see it to answer *"what would an upgrade cost"*.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -145,7 +145,7 @@ def sync(
 
      Every catalogue plan this site could move onto, each already scored against the site, each priced
     with a prorated quote, and each refusal already applied. A customer who outgrew their package
-    previously had no path at all: the adapter's `resize()` deliberately raises, pointing at a package-
+    previously had no path at all: the adapter's `resize` deliberately raises, pointing at a package-
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
@@ -156,9 +156,9 @@ def sync(
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). On the fleet a plan names no
-    vendor package template — the plan *is* its entitlement set, and applying it is a real `setquota` on
-    a box we own — so `package_type` is an empty string there and the package-type refusals
+    Serves **our own fleet as well as the managed shared range**. On the fleet a plan names no vendor
+    package template — the plan *is* its entitlement set, and applying it is a real `setquota` on a box
+    we own — so `package_type` is an empty string there and the package-type refusals
     (`no_package_type`, `unknown_package_type`, `platform_mismatch`) cannot occur.
 
     `404` for a site whose platform has no plan to change, and **that set is narrower than "not managed
@@ -169,7 +169,7 @@ def sync(
     own site, and support needs to see it to answer *"what would an upgrade cost"*.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -195,7 +195,7 @@ async def asyncio_detailed(
 
      Every catalogue plan this site could move onto, each already scored against the site, each priced
     with a prorated quote, and each refusal already applied. A customer who outgrew their package
-    previously had no path at all: the adapter's `resize()` deliberately raises, pointing at a package-
+    previously had no path at all: the adapter's `resize` deliberately raises, pointing at a package-
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
@@ -206,9 +206,9 @@ async def asyncio_detailed(
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). On the fleet a plan names no
-    vendor package template — the plan *is* its entitlement set, and applying it is a real `setquota` on
-    a box we own — so `package_type` is an empty string there and the package-type refusals
+    Serves **our own fleet as well as the managed shared range**. On the fleet a plan names no vendor
+    package template — the plan *is* its entitlement set, and applying it is a real `setquota` on a box
+    we own — so `package_type` is an empty string there and the package-type refusals
     (`no_package_type`, `unknown_package_type`, `platform_mismatch`) cannot occur.
 
     `404` for a site whose platform has no plan to change, and **that set is narrower than "not managed
@@ -219,7 +219,7 @@ async def asyncio_detailed(
     own site, and support needs to see it to answer *"what would an upgrade cost"*.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -248,7 +248,7 @@ async def asyncio(
 
      Every catalogue plan this site could move onto, each already scored against the site, each priced
     with a prorated quote, and each refusal already applied. A customer who outgrew their package
-    previously had no path at all: the adapter's `resize()` deliberately raises, pointing at a package-
+    previously had no path at all: the adapter's `resize` deliberately raises, pointing at a package-
     type change that nothing could perform.
 
     ⛔ `blocked_reason` and `reason` are **stable codes, never prose**. The engine never sends a sentence
@@ -259,9 +259,9 @@ async def asyncio(
     number, because a screen that renders a negative total as a charge is a screen that took money for a
     refund.
 
-    Serves **our own fleet as well as the managed shared range** (#2271). On the fleet a plan names no
-    vendor package template — the plan *is* its entitlement set, and applying it is a real `setquota` on
-    a box we own — so `package_type` is an empty string there and the package-type refusals
+    Serves **our own fleet as well as the managed shared range**. On the fleet a plan names no vendor
+    package template — the plan *is* its entitlement set, and applying it is a real `setquota` on a box
+    we own — so `package_type` is an empty string there and the package-type refusals
     (`no_package_type`, `unknown_package_type`, `platform_mismatch`) cannot occur.
 
     `404` for a site whose platform has no plan to change, and **that set is narrower than "not managed
@@ -272,7 +272,7 @@ async def asyncio(
     own site, and support needs to see it to answer *"what would an upgrade cost"*.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -90,9 +90,9 @@ def sync_detailed(
 
      Gated on `ads.view`. Every open page of the connection (a `candidate` ad group found by the scan, a
     page being written, ready to preview, publishing, live or being unpublished) and the 20 most recent
-    closed ones. Read from our own rows — never a network call (docs/1006 §94). `alternatives_only=true`
-    keeps only competitor alternative pages (za-109, a non-empty `rival`), as the MCP
-    `ads_matching_pages` tool does.
+    closed ones. Read from our own rows — never a network call. `alternatives_only=true` keeps only
+    competitor alternative pages (za-109, a non-empty `rival`), as the MCP `ads_matching_pages` tool
+    does.
 
     Args:
         connection_id (UUID):
@@ -128,9 +128,9 @@ def sync(
 
      Gated on `ads.view`. Every open page of the connection (a `candidate` ad group found by the scan, a
     page being written, ready to preview, publishing, live or being unpublished) and the 20 most recent
-    closed ones. Read from our own rows — never a network call (docs/1006 §94). `alternatives_only=true`
-    keeps only competitor alternative pages (za-109, a non-empty `rival`), as the MCP
-    `ads_matching_pages` tool does.
+    closed ones. Read from our own rows — never a network call. `alternatives_only=true` keeps only
+    competitor alternative pages (za-109, a non-empty `rival`), as the MCP `ads_matching_pages` tool
+    does.
 
     Args:
         connection_id (UUID):
@@ -161,9 +161,9 @@ async def asyncio_detailed(
 
      Gated on `ads.view`. Every open page of the connection (a `candidate` ad group found by the scan, a
     page being written, ready to preview, publishing, live or being unpublished) and the 20 most recent
-    closed ones. Read from our own rows — never a network call (docs/1006 §94). `alternatives_only=true`
-    keeps only competitor alternative pages (za-109, a non-empty `rival`), as the MCP
-    `ads_matching_pages` tool does.
+    closed ones. Read from our own rows — never a network call. `alternatives_only=true` keeps only
+    competitor alternative pages (za-109, a non-empty `rival`), as the MCP `ads_matching_pages` tool
+    does.
 
     Args:
         connection_id (UUID):
@@ -197,9 +197,9 @@ async def asyncio(
 
      Gated on `ads.view`. Every open page of the connection (a `candidate` ad group found by the scan, a
     page being written, ready to preview, publishing, live or being unpublished) and the 20 most recent
-    closed ones. Read from our own rows — never a network call (docs/1006 §94). `alternatives_only=true`
-    keeps only competitor alternative pages (za-109, a non-empty `rival`), as the MCP
-    `ads_matching_pages` tool does.
+    closed ones. Read from our own rows — never a network call. `alternatives_only=true` keeps only
+    competitor alternative pages (za-109, a non-empty `rival`), as the MCP `ads_matching_pages` tool
+    does.
 
     Args:
         connection_id (UUID):

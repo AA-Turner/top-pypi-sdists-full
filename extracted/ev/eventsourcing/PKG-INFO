@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: eventsourcing
-Version: 9.5.6
+Version: 9.5.8
 Summary: Event sourcing in Python
 License-Expression: BSD-3-Clause
 License-File: AUTHORS
@@ -20,12 +20,15 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Provides-Extra: crypto
 Provides-Extra: cryptography
 Provides-Extra: postgres
+Provides-Extra: umadb
 Requires-Dist: cryptography (>=46.0.5) ; extra == "cryptography"
+Requires-Dist: eventsourcing-umadb (<0.4) ; extra == "umadb"
 Requires-Dist: psycopg[pool] (>=3.2) ; extra == "postgres"
 Requires-Dist: pycryptodome (>=3.22) ; extra == "crypto"
 Requires-Dist: typing_extensions
@@ -35,8 +38,8 @@ Project-URL: Repository, https://github.com/pyeventsourcing/eventsourcing
 Description-Content-Type: text/markdown
 
 [![Build Status](https://github.com/pyeventsourcing/eventsourcing/actions/workflows/runtests.yaml/badge.svg?branch=9.5)](https://github.com/pyeventsourcing/eventsourcing)
-[![Coverage Status](https://coveralls.io/repos/github/pyeventsourcing/eventsourcing/badge.svg?branch=main)](https://coveralls.io/github/pyeventsourcing/eventsourcing?branch=main)
 [![Documentation Status](https://readthedocs.org/projects/eventsourcing/badge/?version=stable)](https://eventsourcing.readthedocs.io/en/stable/)
+[![Coverage Status](https://coveralls.io/repos/github/pyeventsourcing/eventsourcing/badge.svg?branch=main)](https://coveralls.io/github/pyeventsourcing/eventsourcing?branch=main)
 [![Latest Release](https://badge.fury.io/py/eventsourcing.svg)](https://pypi.org/project/eventsourcing/)
 [![Downloads](https://static.pepy.tech/personalized-badge/eventsourcing?period=total&units=international_system&left_color=grey&right_color=brightgreen&left_text=downloads)](https://pypistats.org/packages/eventsourcing)
 [![Code Style: Black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
@@ -55,7 +58,7 @@ experience. Please [read the docs](https://eventsourcing.readthedocs.io/). See a
 
 *"a huge help and time saver"*
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/pyeventsourcing/eventsourcing)
+[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-blue)](https://deepwiki.com/pyeventsourcing/eventsourcing)
 
 
 ## Installation

@@ -18,7 +18,7 @@ class WalletPurse:
     Attributes:
         purpose (WalletPursePurpose): `general` is hosting, deploys and domains. A restricted purse exists so a
             discounted bundle for one product cannot be spent at face value on another. `trial` holds the one-time Cloud
-            trial credit, spendable only on the trial products (entry VPS, managed Redis, Kubernetes nodes; docs/1124).
+            trial credit, spendable only on the trial products (entry VPS, managed Redis, Kubernetes nodes).
         balance_minor (int):
     """
 

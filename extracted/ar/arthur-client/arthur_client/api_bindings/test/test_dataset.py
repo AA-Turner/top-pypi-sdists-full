@@ -76,6 +76,8 @@ class TestDataset(unittest.TestCase):
                         column_id = '', 
                         column_name = '', ), 
                     join_type = 'inner', ),
+                kind = 'tabular',
+                ml_task_type = 'regression',
                 model_problem_type = 'regression',
                 is_static = True
             )
@@ -105,6 +107,7 @@ class TestDataset(unittest.TestCase):
                         }, ),
                 data_plane_id = '',
                 project_id = '',
+                kind = 'tabular',
                 model_problem_type = 'regression',
         )
         """

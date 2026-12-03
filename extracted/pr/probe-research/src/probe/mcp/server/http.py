@@ -25,6 +25,7 @@ from probe.mcp.server.auth import (
     _oauth_discovery,
     _upstream_rejects,
     identity_for_token,
+    get_host_resource,
 )
 from probe.mcp.server.pool import _client_headers_var, _env, _token_var
 from probe.mcp.server.server import create_server
@@ -120,17 +121,22 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
     if token_rejected is None and _env("MCP_VERIFY_TOKEN", "1") == "1":
         token_rejected = _upstream_rejects
 
-    challenge = None
-    if discovery:
-        challenge = (
+    def _build_challenge(resource: str) -> bytes:
+        return (
             'Bearer realm="research", '
-            f'resource_metadata="{discovery["resource"]}{_PROTECTED_RESOURCE_PATH}", '
+            f'resource_metadata="{resource}{_PROTECTED_RESOURCE_PATH}", '
             'scope="research:read"'
         ).encode()
+
     auth_log = _auth_logger()
 
     async def _unauthorized(
-        send: Any, reason: Unauthorized, client_headers: dict, agent: str | None, user_agent: bytes
+        send: Any,
+        reason: Unauthorized,
+        client_headers: dict,
+        agent: str | None,
+        user_agent: bytes,
+        resource: str | None,
     ) -> None:
         # Why, and from which client: a missing token and a refused one used to be
         # one indistinguishable `401 invalid_token`. Only values already validated
@@ -145,12 +151,12 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
             _user_agent_product(user_agent),
         )
         extra = None
-        if challenge and reason is Unauthorized.NO_TOKEN_ON_DEVICE:
+        if resource is not None and reason is Unauthorized.NO_TOKEN_ON_DEVICE:
             # Our own helper's placeholder: no sign-in to discover, so no
             # resource_metadata for a client to start one from.
             extra = [(b"www-authenticate", b'Bearer realm="research", error="invalid_token"')]
-        elif challenge:
-            extra = [(b"www-authenticate", challenge)]
+        elif resource is not None:
+            extra = [(b"www-authenticate", _build_challenge(resource))]
         await _send_json(send, 401, _unauthorized_body(reason), extra_headers=extra)
 
     async def app(scope: dict, receive: Any, send: Any) -> None:
@@ -168,10 +174,17 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
                 return
             await _send_json(send, 200, b'{"status":"ok"}')
             return
+        headers = dict(scope.get("headers") or [])
+        # The origin this request arrived at (mcp.prbe.ai or mcp.research...): the
+        # metadata and the 401 challenge both name it, so a client checking that
+        # `resource` matches the URL it connected to accepts either alias.
+        resource = None
+        if discovery:
+            resource = get_host_resource(discovery, headers.get(b"host", b"").decode("latin-1"))
         if discovery and path == _PROTECTED_RESOURCE_PATH:
             body = json.dumps(
                 {
-                    "resource": discovery["resource"],
+                    "resource": resource,
                     "authorization_servers": discovery["authorization_servers"],
                     "scopes_supported": ["research:read"],
                     "bearer_methods_supported": ["header"],
@@ -179,7 +192,6 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
             ).encode()
             await _send_json(send, 200, body)
             return
-        headers = dict(scope.get("headers") or [])
         raw = headers.get(b"authorization", b"")
         try:
             # ASCII: every token any issuer mints is, and a non-ASCII one would
@@ -236,7 +248,9 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
                     elif token and token_rejected is not None and await token_rejected(token):
                         refused = Unauthorized.REJECTED
                     if refused is not None:
-                        await _unauthorized(send, refused, client_headers, agent, headers.get(b"user-agent", b""))
+                        await _unauthorized(
+                            send, refused, client_headers, agent, headers.get(b"user-agent", b""), resource
+                        )
                         return
                 # Identity is read HERE, not at emit time. The accept cache has a
                 # short TTL and emit runs after the tool body: any call that outlives

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import functools
 import sys
 import threading
 import weakref
@@ -102,11 +101,18 @@ def _traced_call(client: Any, method: str) -> Any:
     key = (id(client), method)
     traced = _traced.get(key)
     if traced is None:
-        runner = functools.partial(_send_current)
-        functools.update_wrapper(runner, _send_current)
-        runner.__name__ = method.replace(".", "_")  # type: ignore[attr-defined]
-        traced = client.get_function(method).span(
-            name=method, type="function", mock_on_replay=True
+
+        def runner(**params: Any) -> Any:
+            return _send_current(**params)
+
+        runner.__name__ = method.replace(".", "_")
+        runner.__qualname__ = runner.__name__
+        traced = client._integration_span(
+            method,
+            name=method,
+            type="function",
+            mock_on_replay=True,
+            keeps_own_key=True,
         )(runner)
         _traced[key] = traced
     return traced
@@ -154,6 +160,21 @@ def save_recorded_sandbox_state(
     )
 
 
+def held_back_without_replay_context(subject: str) -> ServiceCallHeldBackError:
+    return ServiceCallHeldBackError(
+        f"{subject} was held back: a replay is running in this process and "
+        "this call carries no replay context, so Bitfab cannot tell it apart "
+        "from a call the replay made. Make the call inside the replayed "
+        "function's context, for example by passing it along with "
+        "contextvars.copy_context() when handing work to another thread, or "
+        "turn on Bitfab(trace_across_threads=True)."
+    )
+
+
+def lost_replay_context() -> bool:
+    return _replay_context.get() is None and replay_item_is_running()
+
+
 def run(call: ServiceCall) -> Any:
     replay_ctx = _replay_context.get()
     if replay_ctx is not None:
@@ -166,13 +187,7 @@ def run(call: ServiceCall) -> Any:
             )
         _warn_replayed_while_off_by_default(client, call.integration)
     elif replay_item_is_running():
-        raise ServiceCallHeldBackError(
-            f"{call.method} was held back: a replay is running in this process and "
-            "this call carries no replay context, so Bitfab cannot tell it apart "
-            "from a call the replay made. Make the call inside the replayed "
-            "function's context, for example by passing it along with "
-            "contextvars.copy_context() when handing work to another thread."
-        )
+        raise held_back_without_replay_context(call.method)
     else:
         client = recording_client(call.integration)
         if client is None:

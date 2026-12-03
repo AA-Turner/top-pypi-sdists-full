@@ -69,11 +69,11 @@ def sync_detailed(
     """List the applications the platform installs on its own fleet.
 
      Every application our own installer can put down for a customer — the source of truth for any "one-
-    click applications" count or list on the public site (docs/681). Read from the installer registry at
-    this release, so an application appears here only when the platform can actually install it.
-    **Public** catalog reference data — no auth, no tenant scope — and cacheable exactly like
-    `listCatalogPlans` (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed
-    application and is not listed.
+    click applications" count or list on the public site. Read from the installer registry at this
+    release, so an application appears here only when the platform can actually install it. **Public**
+    catalog reference data — no auth, no tenant scope — and cacheable exactly like `listCatalogPlans`
+    (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed application and is not
+    listed.
 
     Args:
         if_none_match (str | Unset):
@@ -105,11 +105,11 @@ def sync(
     """List the applications the platform installs on its own fleet.
 
      Every application our own installer can put down for a customer — the source of truth for any "one-
-    click applications" count or list on the public site (docs/681). Read from the installer registry at
-    this release, so an application appears here only when the platform can actually install it.
-    **Public** catalog reference data — no auth, no tenant scope — and cacheable exactly like
-    `listCatalogPlans` (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed
-    application and is not listed.
+    click applications" count or list on the public site. Read from the installer registry at this
+    release, so an application appears here only when the platform can actually install it. **Public**
+    catalog reference data — no auth, no tenant scope — and cacheable exactly like `listCatalogPlans`
+    (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed application and is not
+    listed.
 
     Args:
         if_none_match (str | Unset):
@@ -136,11 +136,11 @@ async def asyncio_detailed(
     """List the applications the platform installs on its own fleet.
 
      Every application our own installer can put down for a customer — the source of truth for any "one-
-    click applications" count or list on the public site (docs/681). Read from the installer registry at
-    this release, so an application appears here only when the platform can actually install it.
-    **Public** catalog reference data — no auth, no tenant scope — and cacheable exactly like
-    `listCatalogPlans` (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed
-    application and is not listed.
+    click applications" count or list on the public site. Read from the installer registry at this
+    release, so an application appears here only when the platform can actually install it. **Public**
+    catalog reference data — no auth, no tenant scope — and cacheable exactly like `listCatalogPlans`
+    (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed application and is not
+    listed.
 
     Args:
         if_none_match (str | Unset):
@@ -170,11 +170,11 @@ async def asyncio(
     """List the applications the platform installs on its own fleet.
 
      Every application our own installer can put down for a customer — the source of truth for any "one-
-    click applications" count or list on the public site (docs/681). Read from the installer registry at
-    this release, so an application appears here only when the platform can actually install it.
-    **Public** catalog reference data — no auth, no tenant scope — and cacheable exactly like
-    `listCatalogPlans` (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed
-    application and is not listed.
+    click applications" count or list on the public site. Read from the installer registry at this
+    release, so an application appears here only when the platform can actually install it. **Public**
+    catalog reference data — no auth, no tenant scope — and cacheable exactly like `listCatalogPlans`
+    (strong `ETag` + `max-age=60`). Bring-your-own code is not an installed application and is not
+    listed.
 
     Args:
         if_none_match (str | Unset):

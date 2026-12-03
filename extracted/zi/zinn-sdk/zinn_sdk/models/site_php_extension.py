@@ -19,7 +19,7 @@ class SitePhpExtension:
             reported; before that it is what the catalogue intends — see `confirmed`.
         confirmed (bool): `true` when `enabled` is a measurement read back from the machine, `false` when the site has
             never been applied and the row is still the catalogue's intention. Tier 0/1 rows used to be hard-coded `enabled:
-            true` regardless of the box, which reported 13 absent extensions as present on a live site (D14360).
+            true` regardless of the box, which reported 13 absent extensions as present on a live site.
         locked (bool): Tier 0/1 (always on, not a choice), or a Tier 2 extension PHP itself has removed on this version.
         why (str): One sentence on what it is for.
         expiry_note (str): Set when PHP is removing the extension — `imap` is unbundled from 8.4. A toggle that says why

@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[BoostCancelResult | Error]:
     """Remove a performance boost at the end of its paid month.
 
-     Stops a performance boost renewing (`docs/866` §3). It keeps working until `ends_at` (the date the
-    customer paid to), then the site returns to its plan's rung at the next converge. Nothing is
-    refunded. Refusals: `not_a_boost`, `already_cancelled`, `already_ended`. Requires
-    `billing.payment.manage` in the purchase's organization.
+     Stops a performance boost renewing. It keeps working until `ends_at` (the date the customer paid
+    to), then the site returns to its plan's rung at the next converge. Nothing is refunded. Refusals:
+    `not_a_boost`, `already_cancelled`, `already_ended`. Requires `billing.payment.manage` in the
+    purchase's organization.
 
     Args:
         purchase_id (UUID):
@@ -112,10 +112,10 @@ def sync(
 ) -> BoostCancelResult | Error | None:
     """Remove a performance boost at the end of its paid month.
 
-     Stops a performance boost renewing (`docs/866` §3). It keeps working until `ends_at` (the date the
-    customer paid to), then the site returns to its plan's rung at the next converge. Nothing is
-    refunded. Refusals: `not_a_boost`, `already_cancelled`, `already_ended`. Requires
-    `billing.payment.manage` in the purchase's organization.
+     Stops a performance boost renewing. It keeps working until `ends_at` (the date the customer paid
+    to), then the site returns to its plan's rung at the next converge. Nothing is refunded. Refusals:
+    `not_a_boost`, `already_cancelled`, `already_ended`. Requires `billing.payment.manage` in the
+    purchase's organization.
 
     Args:
         purchase_id (UUID):
@@ -141,10 +141,10 @@ async def asyncio_detailed(
 ) -> Response[BoostCancelResult | Error]:
     """Remove a performance boost at the end of its paid month.
 
-     Stops a performance boost renewing (`docs/866` §3). It keeps working until `ends_at` (the date the
-    customer paid to), then the site returns to its plan's rung at the next converge. Nothing is
-    refunded. Refusals: `not_a_boost`, `already_cancelled`, `already_ended`. Requires
-    `billing.payment.manage` in the purchase's organization.
+     Stops a performance boost renewing. It keeps working until `ends_at` (the date the customer paid
+    to), then the site returns to its plan's rung at the next converge. Nothing is refunded. Refusals:
+    `not_a_boost`, `already_cancelled`, `already_ended`. Requires `billing.payment.manage` in the
+    purchase's organization.
 
     Args:
         purchase_id (UUID):
@@ -173,10 +173,10 @@ async def asyncio(
 ) -> BoostCancelResult | Error | None:
     """Remove a performance boost at the end of its paid month.
 
-     Stops a performance boost renewing (`docs/866` §3). It keeps working until `ends_at` (the date the
-    customer paid to), then the site returns to its plan's rung at the next converge. Nothing is
-    refunded. Refusals: `not_a_boost`, `already_cancelled`, `already_ended`. Requires
-    `billing.payment.manage` in the purchase's organization.
+     Stops a performance boost renewing. It keeps working until `ends_at` (the date the customer paid
+    to), then the site returns to its plan's rung at the next converge. Nothing is refunded. Refusals:
+    `not_a_boost`, `already_cancelled`, `already_ended`. Requires `billing.payment.manage` in the
+    purchase's organization.
 
     Args:
         purchase_id (UUID):

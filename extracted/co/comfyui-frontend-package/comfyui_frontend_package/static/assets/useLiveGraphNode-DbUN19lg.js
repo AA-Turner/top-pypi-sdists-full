@@ -1,1 +1,0 @@
-import"./rolldown-runtime-CM1DJQSe.js";import{P as e,zt as t}from"./vendor-vue-core-k_I8bHBE.js";import{sr as n}from"./vendor-reka-ui-xoMHlNeq.js";import{n as r}from"./app-C2t937bR.js";function useLiveGraphNode(i){let a=t(i()??null);return n(()=>r.rootGraphOrUndefined?.events,`configured`,()=>a.value=i()??null),e(()=>a.value)}export{useLiveGraphNode as t};

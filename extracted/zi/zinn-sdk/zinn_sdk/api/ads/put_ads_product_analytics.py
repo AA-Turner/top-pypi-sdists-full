@@ -96,7 +96,7 @@ def sync_detailed(
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
     names is required. A vendor refusal answers 422 with `failure` (which kind of failure, whose key,
-    where to fix it — CLAUDE.md §2.57); nothing is stored.
+    where to fix it); nothing is stored.
 
     Args:
         connection_id (UUID):
@@ -133,7 +133,7 @@ def sync(
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
     names is required. A vendor refusal answers 422 with `failure` (which kind of failure, whose key,
-    where to fix it — CLAUDE.md §2.57); nothing is stored.
+    where to fix it); nothing is stored.
 
     Args:
         connection_id (UUID):
@@ -165,7 +165,7 @@ async def asyncio_detailed(
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
     names is required. A vendor refusal answers 422 with `failure` (which kind of failure, whose key,
-    where to fix it — CLAUDE.md §2.57); nothing is stored.
+    where to fix it); nothing is stored.
 
     Args:
         connection_id (UUID):
@@ -200,7 +200,7 @@ async def asyncio(
      Gated on `ads.manage`; audit action `ads.product_analytics_connected`. The project's personal API
     key is checked against the vendor once, then kept in Vault only. At least one of the stage event
     names is required. A vendor refusal answers 422 with `failure` (which kind of failure, whose key,
-    where to fix it — CLAUDE.md §2.57); nothing is stored.
+    where to fix it); nothing is stored.
 
     Args:
         connection_id (UUID):

@@ -97,21 +97,20 @@ def sync_detailed(
 
      Returns every active plan with its current version's **resolved entitlements** (product-line
     defaults overlaid with the plan's own) and its list prices, in the stored currency and interval.
-    Prices are integer minor units + an ISO currency code (CLAUDE.md §2.8); USD is the base, and a
-    derived, charm-rounded row is served for every enabled currency once the FX refresh has run (docs/29
-    §2). **Public** (docs/35 #19).
+    Prices are integer minor units + an ISO currency code; USD is the base, and a derived, charm-rounded
+    row is served for every enabled currency once the FX refresh has run. **Public** (#19).
 
     **`prices` is a multi-row array, one entry per (interval, currency)** — never a single pre-converted
     row. A client selects the entry matching the customer's chosen currency AND interval, and must
     render **nothing** rather than fall back to an amount in a different currency: a number in the wrong
-    currency, or the right number under the wrong symbol, is worse than an absent price (#471).
+    currency, or the right number under the wrong symbol, is worse than an absent price.
 
     **Each plan carries `plan_version_id`, the identifier that makes it purchasable.** A `hosting_plan`
     cart line pins a plan *version*, not a plan, so before this field existed a customer could browse
-    the catalogue and had no way to buy anything in it (#463). The full self-serve path is `POST
-    /v1/carts` → `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata:
-    {interval}}` → `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the
-    cart refuses it, so the unlimited staff plan cannot be self-served.
+    the catalogue and had no way to buy anything in it. The full self-serve path is `POST /v1/carts` →
+    `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata: {interval}}` →
+    `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the cart refuses
+    it, so the unlimited staff plan cannot be self-served.
 
     Returned **whole, not cursor-paginated** — a deliberate, documented deviation matching
     `getTranslationBundle`: the catalogue is our own bounded content, and a pricing page or the pricing
@@ -124,7 +123,7 @@ def sync_detailed(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         product_line (str | Unset):
@@ -167,21 +166,20 @@ def sync(
 
      Returns every active plan with its current version's **resolved entitlements** (product-line
     defaults overlaid with the plan's own) and its list prices, in the stored currency and interval.
-    Prices are integer minor units + an ISO currency code (CLAUDE.md §2.8); USD is the base, and a
-    derived, charm-rounded row is served for every enabled currency once the FX refresh has run (docs/29
-    §2). **Public** (docs/35 #19).
+    Prices are integer minor units + an ISO currency code; USD is the base, and a derived, charm-rounded
+    row is served for every enabled currency once the FX refresh has run. **Public** (#19).
 
     **`prices` is a multi-row array, one entry per (interval, currency)** — never a single pre-converted
     row. A client selects the entry matching the customer's chosen currency AND interval, and must
     render **nothing** rather than fall back to an amount in a different currency: a number in the wrong
-    currency, or the right number under the wrong symbol, is worse than an absent price (#471).
+    currency, or the right number under the wrong symbol, is worse than an absent price.
 
     **Each plan carries `plan_version_id`, the identifier that makes it purchasable.** A `hosting_plan`
     cart line pins a plan *version*, not a plan, so before this field existed a customer could browse
-    the catalogue and had no way to buy anything in it (#463). The full self-serve path is `POST
-    /v1/carts` → `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata:
-    {interval}}` → `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the
-    cart refuses it, so the unlimited staff plan cannot be self-served.
+    the catalogue and had no way to buy anything in it. The full self-serve path is `POST /v1/carts` →
+    `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata: {interval}}` →
+    `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the cart refuses
+    it, so the unlimited staff plan cannot be self-served.
 
     Returned **whole, not cursor-paginated** — a deliberate, documented deviation matching
     `getTranslationBundle`: the catalogue is our own bounded content, and a pricing page or the pricing
@@ -194,7 +192,7 @@ def sync(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         product_line (str | Unset):
@@ -232,21 +230,20 @@ async def asyncio_detailed(
 
      Returns every active plan with its current version's **resolved entitlements** (product-line
     defaults overlaid with the plan's own) and its list prices, in the stored currency and interval.
-    Prices are integer minor units + an ISO currency code (CLAUDE.md §2.8); USD is the base, and a
-    derived, charm-rounded row is served for every enabled currency once the FX refresh has run (docs/29
-    §2). **Public** (docs/35 #19).
+    Prices are integer minor units + an ISO currency code; USD is the base, and a derived, charm-rounded
+    row is served for every enabled currency once the FX refresh has run. **Public** (#19).
 
     **`prices` is a multi-row array, one entry per (interval, currency)** — never a single pre-converted
     row. A client selects the entry matching the customer's chosen currency AND interval, and must
     render **nothing** rather than fall back to an amount in a different currency: a number in the wrong
-    currency, or the right number under the wrong symbol, is worse than an absent price (#471).
+    currency, or the right number under the wrong symbol, is worse than an absent price.
 
     **Each plan carries `plan_version_id`, the identifier that makes it purchasable.** A `hosting_plan`
     cart line pins a plan *version*, not a plan, so before this field existed a customer could browse
-    the catalogue and had no way to buy anything in it (#463). The full self-serve path is `POST
-    /v1/carts` → `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata:
-    {interval}}` → `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the
-    cart refuses it, so the unlimited staff plan cannot be self-served.
+    the catalogue and had no way to buy anything in it. The full self-serve path is `POST /v1/carts` →
+    `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata: {interval}}` →
+    `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the cart refuses
+    it, so the unlimited staff plan cannot be self-served.
 
     Returned **whole, not cursor-paginated** — a deliberate, documented deviation matching
     `getTranslationBundle`: the catalogue is our own bounded content, and a pricing page or the pricing
@@ -259,7 +256,7 @@ async def asyncio_detailed(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         product_line (str | Unset):
@@ -300,21 +297,20 @@ async def asyncio(
 
      Returns every active plan with its current version's **resolved entitlements** (product-line
     defaults overlaid with the plan's own) and its list prices, in the stored currency and interval.
-    Prices are integer minor units + an ISO currency code (CLAUDE.md §2.8); USD is the base, and a
-    derived, charm-rounded row is served for every enabled currency once the FX refresh has run (docs/29
-    §2). **Public** (docs/35 #19).
+    Prices are integer minor units + an ISO currency code; USD is the base, and a derived, charm-rounded
+    row is served for every enabled currency once the FX refresh has run. **Public** (#19).
 
     **`prices` is a multi-row array, one entry per (interval, currency)** — never a single pre-converted
     row. A client selects the entry matching the customer's chosen currency AND interval, and must
     render **nothing** rather than fall back to an amount in a different currency: a number in the wrong
-    currency, or the right number under the wrong symbol, is worse than an absent price (#471).
+    currency, or the right number under the wrong symbol, is worse than an absent price.
 
     **Each plan carries `plan_version_id`, the identifier that makes it purchasable.** A `hosting_plan`
     cart line pins a plan *version*, not a plan, so before this field existed a customer could browse
-    the catalogue and had no way to buy anything in it (#463). The full self-serve path is `POST
-    /v1/carts` → `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata:
-    {interval}}` → `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the
-    cart refuses it, so the unlimited staff plan cannot be self-served.
+    the catalogue and had no way to buy anything in it. The full self-serve path is `POST /v1/carts` →
+    `POST /v1/carts/{cartId}/lines` with `{kind: hosting_plan, plan_version_id, metadata: {interval}}` →
+    `POST /v1/carts/{cartId}/checkout`. An **internal** plan is never listed here and the cart refuses
+    it, so the unlimited staff plan cannot be self-served.
 
     Returned **whole, not cursor-paginated** — a deliberate, documented deviation matching
     `getTranslationBundle`: the catalogue is our own bounded content, and a pricing page or the pricing
@@ -327,7 +323,7 @@ async def asyncio(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         product_line (str | Unset):

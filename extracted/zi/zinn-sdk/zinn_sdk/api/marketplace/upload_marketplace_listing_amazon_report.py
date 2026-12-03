@@ -90,17 +90,16 @@ def sync_detailed(
 ) -> Response[Error | UploadMarketplaceListingAmazonReportResponse200]:
     """Add Amazon sales to your FBA listing from a Seller Central Date Range report.
 
-     s1014 L69 (docs/1068 §4). Multipart field `file`: the Date Range (transaction) report CSV exactly as
-    Seller Central downloads it, in English (US, UK, Canada, Australia), German, French, Spanish,
-    Italian or Japanese. Amounts and dates are parsed by the report's own conventions and never
-    translated. The engine sums net proceeds (excluding transfers to the bank) and product sales per
-    month in integer minor units over the last up to 12 consecutive months, and stamps four measured
-    values (`amazon_net_proceeds`, `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`,
-    `amazon_report_months`) with `by: amazon_report`, the report's currency and its SHA-256. ⛔ The file
-    is never stored (it holds buyers' postcodes). Refusals name the problem: `unknownLayout`,
-    `numberFormat`, `dateFormat`, `monthGap`, `tooFewMonths`, `futureDates`, `mixedCurrencies`,
-    `currencyUnknown`, `noOrders`, `notAReport`, `emptyFile`, `fileTooLarge`, `notThisKind`. 409
-    `switchOff` while the feature switch is off.
+     Multipart field `file`: the Date Range (transaction) report CSV exactly as Seller Central downloads
+    it, in English (US, UK, Canada, Australia), German, French, Spanish, Italian or Japanese. Amounts
+    and dates are parsed by the report's own conventions and never translated. The engine sums net
+    proceeds (excluding transfers to the bank) and product sales per month in integer minor units over
+    the last up to 12 consecutive months, and stamps four measured values (`amazon_net_proceeds`,
+    `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`, `amazon_report_months`) with `by:
+    amazon_report`, the report's currency and its SHA-256. ⛔ The file is never stored (it holds buyers'
+    postcodes). Refusals name the problem: `unknownLayout`, `numberFormat`, `dateFormat`, `monthGap`,
+    `tooFewMonths`, `futureDates`, `mixedCurrencies`, `currencyUnknown`, `noOrders`, `notAReport`,
+    `emptyFile`, `fileTooLarge`, `notThisKind`. 409 `switchOff` while the feature switch is off.
 
     Args:
         listing_id (UUID):
@@ -134,17 +133,16 @@ def sync(
 ) -> Error | UploadMarketplaceListingAmazonReportResponse200 | None:
     """Add Amazon sales to your FBA listing from a Seller Central Date Range report.
 
-     s1014 L69 (docs/1068 §4). Multipart field `file`: the Date Range (transaction) report CSV exactly as
-    Seller Central downloads it, in English (US, UK, Canada, Australia), German, French, Spanish,
-    Italian or Japanese. Amounts and dates are parsed by the report's own conventions and never
-    translated. The engine sums net proceeds (excluding transfers to the bank) and product sales per
-    month in integer minor units over the last up to 12 consecutive months, and stamps four measured
-    values (`amazon_net_proceeds`, `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`,
-    `amazon_report_months`) with `by: amazon_report`, the report's currency and its SHA-256. ⛔ The file
-    is never stored (it holds buyers' postcodes). Refusals name the problem: `unknownLayout`,
-    `numberFormat`, `dateFormat`, `monthGap`, `tooFewMonths`, `futureDates`, `mixedCurrencies`,
-    `currencyUnknown`, `noOrders`, `notAReport`, `emptyFile`, `fileTooLarge`, `notThisKind`. 409
-    `switchOff` while the feature switch is off.
+     Multipart field `file`: the Date Range (transaction) report CSV exactly as Seller Central downloads
+    it, in English (US, UK, Canada, Australia), German, French, Spanish, Italian or Japanese. Amounts
+    and dates are parsed by the report's own conventions and never translated. The engine sums net
+    proceeds (excluding transfers to the bank) and product sales per month in integer minor units over
+    the last up to 12 consecutive months, and stamps four measured values (`amazon_net_proceeds`,
+    `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`, `amazon_report_months`) with `by:
+    amazon_report`, the report's currency and its SHA-256. ⛔ The file is never stored (it holds buyers'
+    postcodes). Refusals name the problem: `unknownLayout`, `numberFormat`, `dateFormat`, `monthGap`,
+    `tooFewMonths`, `futureDates`, `mixedCurrencies`, `currencyUnknown`, `noOrders`, `notAReport`,
+    `emptyFile`, `fileTooLarge`, `notThisKind`. 409 `switchOff` while the feature switch is off.
 
     Args:
         listing_id (UUID):
@@ -173,17 +171,16 @@ async def asyncio_detailed(
 ) -> Response[Error | UploadMarketplaceListingAmazonReportResponse200]:
     """Add Amazon sales to your FBA listing from a Seller Central Date Range report.
 
-     s1014 L69 (docs/1068 §4). Multipart field `file`: the Date Range (transaction) report CSV exactly as
-    Seller Central downloads it, in English (US, UK, Canada, Australia), German, French, Spanish,
-    Italian or Japanese. Amounts and dates are parsed by the report's own conventions and never
-    translated. The engine sums net proceeds (excluding transfers to the bank) and product sales per
-    month in integer minor units over the last up to 12 consecutive months, and stamps four measured
-    values (`amazon_net_proceeds`, `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`,
-    `amazon_report_months`) with `by: amazon_report`, the report's currency and its SHA-256. ⛔ The file
-    is never stored (it holds buyers' postcodes). Refusals name the problem: `unknownLayout`,
-    `numberFormat`, `dateFormat`, `monthGap`, `tooFewMonths`, `futureDates`, `mixedCurrencies`,
-    `currencyUnknown`, `noOrders`, `notAReport`, `emptyFile`, `fileTooLarge`, `notThisKind`. 409
-    `switchOff` while the feature switch is off.
+     Multipart field `file`: the Date Range (transaction) report CSV exactly as Seller Central downloads
+    it, in English (US, UK, Canada, Australia), German, French, Spanish, Italian or Japanese. Amounts
+    and dates are parsed by the report's own conventions and never translated. The engine sums net
+    proceeds (excluding transfers to the bank) and product sales per month in integer minor units over
+    the last up to 12 consecutive months, and stamps four measured values (`amazon_net_proceeds`,
+    `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`, `amazon_report_months`) with `by:
+    amazon_report`, the report's currency and its SHA-256. ⛔ The file is never stored (it holds buyers'
+    postcodes). Refusals name the problem: `unknownLayout`, `numberFormat`, `dateFormat`, `monthGap`,
+    `tooFewMonths`, `futureDates`, `mixedCurrencies`, `currencyUnknown`, `noOrders`, `notAReport`,
+    `emptyFile`, `fileTooLarge`, `notThisKind`. 409 `switchOff` while the feature switch is off.
 
     Args:
         listing_id (UUID):
@@ -215,17 +212,16 @@ async def asyncio(
 ) -> Error | UploadMarketplaceListingAmazonReportResponse200 | None:
     """Add Amazon sales to your FBA listing from a Seller Central Date Range report.
 
-     s1014 L69 (docs/1068 §4). Multipart field `file`: the Date Range (transaction) report CSV exactly as
-    Seller Central downloads it, in English (US, UK, Canada, Australia), German, French, Spanish,
-    Italian or Japanese. Amounts and dates are parsed by the report's own conventions and never
-    translated. The engine sums net proceeds (excluding transfers to the bank) and product sales per
-    month in integer minor units over the last up to 12 consecutive months, and stamps four measured
-    values (`amazon_net_proceeds`, `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`,
-    `amazon_report_months`) with `by: amazon_report`, the report's currency and its SHA-256. ⛔ The file
-    is never stored (it holds buyers' postcodes). Refusals name the problem: `unknownLayout`,
-    `numberFormat`, `dateFormat`, `monthGap`, `tooFewMonths`, `futureDates`, `mixedCurrencies`,
-    `currencyUnknown`, `noOrders`, `notAReport`, `emptyFile`, `fileTooLarge`, `notThisKind`. 409
-    `switchOff` while the feature switch is off.
+     Multipart field `file`: the Date Range (transaction) report CSV exactly as Seller Central downloads
+    it, in English (US, UK, Canada, Australia), German, French, Spanish, Italian or Japanese. Amounts
+    and dates are parsed by the report's own conventions and never translated. The engine sums net
+    proceeds (excluding transfers to the bank) and product sales per month in integer minor units over
+    the last up to 12 consecutive months, and stamps four measured values (`amazon_net_proceeds`,
+    `amazon_net_proceeds_monthly_avg`, `amazon_product_sales`, `amazon_report_months`) with `by:
+    amazon_report`, the report's currency and its SHA-256. ⛔ The file is never stored (it holds buyers'
+    postcodes). Refusals name the problem: `unknownLayout`, `numberFormat`, `dateFormat`, `monthGap`,
+    `tooFewMonths`, `futureDates`, `mixedCurrencies`, `currencyUnknown`, `noOrders`, `notAReport`,
+    `emptyFile`, `fileTooLarge`, `notThisKind`. 409 `switchOff` while the feature switch is off.
 
     Args:
         listing_id (UUID):

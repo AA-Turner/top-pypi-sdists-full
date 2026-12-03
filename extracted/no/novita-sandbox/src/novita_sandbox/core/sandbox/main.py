@@ -52,6 +52,13 @@ class SandboxBase:
         """Private property to access the envd token"""
         return self.__envd_access_token
 
+    def _set_envd_access_token(self, token: Optional[str]) -> None:
+        """Update URL signing and the headers used by existing envd RPC clients."""
+        if not isinstance(token, str) or not token:
+            return
+        self.__envd_access_token = token
+        self.connection_config.set_envd_access_token(token)
+
     @property
     def _mcp_token(self) -> Optional[str]:
         return self.__mcp_token

@@ -129,10 +129,9 @@ def sync_detailed(
 
     **Search rolls variants up.** `www.`, letter case and punycode/Unicode are folded on the **write**
     path, so they are already one row by the time you search — that is the fix for the production defect
-    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1 (docs/96 §1.4, D1328).
-    **Subdomains** stay separate rows, because an operator cares which host they hit, but a search for
-    `skokka.com` finds `blog.skokka.com` too and `rollup` gives the combined totals across the whole
-    match.
+    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1. **Subdomains** stay separate
+    rows, because an operator cares which host they hit, but a search for `skokka.com` finds
+    `blog.skokka.com` too and `rollup` gives the combined totals across the whole match.
 
     ⛔ **Paged by `offset`, not by cursor.** The shared cursor paginator is keyset over the sortable id,
     which is chronological; this list is ranked, and a keyset cursor cannot express that ordering.
@@ -200,10 +199,9 @@ def sync(
 
     **Search rolls variants up.** `www.`, letter case and punycode/Unicode are folded on the **write**
     path, so they are already one row by the time you search — that is the fix for the production defect
-    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1 (docs/96 §1.4, D1328).
-    **Subdomains** stay separate rows, because an operator cares which host they hit, but a search for
-    `skokka.com` finds `blog.skokka.com` too and `rollup` gives the combined totals across the whole
-    match.
+    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1. **Subdomains** stay separate
+    rows, because an operator cares which host they hit, but a search for `skokka.com` finds
+    `blog.skokka.com` too and `rollup` gives the combined totals across the whole match.
 
     ⛔ **Paged by `offset`, not by cursor.** The shared cursor paginator is keyset over the sortable id,
     which is chronological; this list is ranked, and a keyset cursor cannot express that ordering.
@@ -266,10 +264,9 @@ async def asyncio_detailed(
 
     **Search rolls variants up.** `www.`, letter case and punycode/Unicode are folded on the **write**
     path, so they are already one row by the time you search — that is the fix for the production defect
-    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1 (docs/96 §1.4, D1328).
-    **Subdomains** stay separate rows, because an operator cares which host they hit, but a search for
-    `skokka.com` finds `blog.skokka.com` too and `rollup` gives the combined totals across the whole
-    match.
+    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1. **Subdomains** stay separate
+    rows, because an operator cares which host they hit, but a search for `skokka.com` finds
+    `blog.skokka.com` too and `rollup` gives the combined totals across the whole match.
 
     ⛔ **Paged by `offset`, not by cursor.** The shared cursor paginator is keyset over the sortable id,
     which is chronological; this list is ranked, and a keyset cursor cannot express that ordering.
@@ -335,10 +332,9 @@ async def asyncio(
 
     **Search rolls variants up.** `www.`, letter case and punycode/Unicode are folded on the **write**
     path, so they are already one row by the time you search — that is the fix for the production defect
-    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1 (docs/96 §1.4, D1328).
-    **Subdomains** stay separate rows, because an operator cares which host they hit, but a search for
-    `skokka.com` finds `blog.skokka.com` too and `rollup` gives the combined totals across the whole
-    match.
+    where `cu-tv.com` showed 185 reflinks and `www.cu-tv.com` showed 1. **Subdomains** stay separate
+    rows, because an operator cares which host they hit, but a search for `skokka.com` finds
+    `blog.skokka.com` too and `rollup` gives the combined totals across the whole match.
 
     ⛔ **Paged by `offset`, not by cursor.** The shared cursor paginator is keyset over the sortable id,
     which is chronological; this list is ranked, and a keyset cursor cannot express that ordering.

@@ -50,7 +50,8 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
-    RetryPromptPart,
+    RetryFeedbackPart,
+    is_retry,
 )
 
 from agent_runtimes.agents.agent import AgentFactory, SessionAgent, app_capabilities
@@ -59,11 +60,11 @@ from agent_runtimes.agents.composer import mode_choice, profile_choice, run_effe
 from agent_runtimes.agents.enforcement import AgentRuleBlockedError, sentence_of
 from agent_runtimes.agents.forms import form_defaults, form_fields, refused_by
 from agent_runtimes.agents.guards import AgentCheckBlockedError, AgentChecksCapability
+from agent_runtimes.agents.loading import agent_id_of
 from agent_runtimes.agents.record import INCLUDED_BY, AgentRecorder
 from agent_runtimes.agents.rules import Decision
 from agent_runtimes.agents.uploads import accepts
 from agent_runtimes.specs.ui import SurfaceComponents
-from agent_runtimes.agents.loading import agent_id_of
 from agent_runtimes.types import AgentSpec
 from agent_runtimes.utils.ulid import new_ulid
 
@@ -721,9 +722,14 @@ class ToolCallSteps(AbstractCapability[Any]):
                     await self.session.channel.deliver(shown_step(step))
                 elif isinstance(event, FunctionToolResultEvent):
                     result = event.part
-                    if isinstance(result, RetryPromptPart):
+                    if is_retry(result):
+                        # A call asked again: its own return, `outcome="retried"`,
+                        # or the feedback on an answer the run could not use.
                         await self._ended(
-                            event.tool_call_id, error=result.model_response()
+                            event.tool_call_id,
+                            error=result.model_response()
+                            if isinstance(result, RetryFeedbackPart)
+                            else result.model_response_str(),
                         )
                     else:
                         await self._ended(event.tool_call_id, output=result.content)
@@ -1635,7 +1641,9 @@ class Session:
         """
         call = rule_call(tool, arguments)
         if not await self._allowed(f"{call} — {sentence_of(decision)}"):
-            raise AgentRuleBlockedError(decision, f"You refused {call}: it was not run.")
+            raise AgentRuleBlockedError(
+                decision, f"You refused {call}: it was not run."
+            )
 
     async def _ask_check(
         self, tool: str, arguments: Dict[str, Any], sentence: str

@@ -19,7 +19,7 @@ class HostingFinderRequest:
         Attributes:
             purpose (str | Unset): `single_site` | `store` | `app` | `developer` | `ai` | `lms` | `agency` | `reseller` |
                 `pbn` | `server`; anything else is read as not answered. Each purpose admits only the kinds of plan made for it
-                — a Footprint-Free plan is recommended for `pbn` and nothing else (D32720).
+                — a Footprint-Free plan is recommended for `pbn` and nothing else.
             cms (str | Unset): A key from `getPublicHostingFinderOptions`, or `static` / `none`.
             sites (int | Unset):
             monthly_visits (int | Unset):

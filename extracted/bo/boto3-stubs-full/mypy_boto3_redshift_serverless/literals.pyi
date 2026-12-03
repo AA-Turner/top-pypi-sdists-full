@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_redshift_serverless.literals import IdentityFederationModeType
+    from mypy_boto3_redshift_serverless.literals import ExpressS3TableGranularityType
 
-    data: IdentityFederationModeType = "DEFAULT"
+    data: ExpressS3TableGranularityType = "account"
     ```
 """
 
@@ -22,6 +22,7 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "ExpressS3TableGranularityType",
     "IdentityFederationModeType",
     "LakehouseIdcRegistrationType",
     "LakehouseRegistrationType",
@@ -60,6 +61,7 @@ __all__ = (
     "WorkgroupStatusType",
 )
 
+ExpressS3TableGranularityType = Literal["account", "workgroup"]
 IdentityFederationModeType = Literal["DEFAULT", "FEDERATED", "FEDERATED_WITH_GROUPS"]
 LakehouseIdcRegistrationType = Literal["Associate", "Disassociate"]
 LakehouseRegistrationType = Literal["Deregister", "Register"]
@@ -133,6 +135,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -212,6 +215,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",

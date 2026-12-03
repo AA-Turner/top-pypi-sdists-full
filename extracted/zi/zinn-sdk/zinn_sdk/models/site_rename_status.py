@@ -22,8 +22,7 @@ T = TypeVar("T", bound="SiteRenameStatus")
 class SiteRenameStatus:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         waiting_for (None | str): The domain the change is waiting for, or null.
         waiting_for_certificate (None | str): The domain whose certificate the change is securing before it switches, or
             null. The site still answers on its current domain while this is set. Only ever set when the domain resolves to

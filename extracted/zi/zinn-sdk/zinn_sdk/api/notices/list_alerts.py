@@ -72,9 +72,9 @@ def sync_detailed(
 ) -> Response[AlertList | Error]:
     """Every open alert for this customer, most urgent first.
 
-     docs/87. What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an
-    alerts bit somewhere like the other hosting platfroms do that has like an ! when something is open
-    and then a list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
+    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
+    list of them, like in other enterprise apps type of thing."*
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -132,9 +132,9 @@ def sync(
 ) -> AlertList | Error | None:
     """Every open alert for this customer, most urgent first.
 
-     docs/87. What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an
-    alerts bit somewhere like the other hosting platfroms do that has like an ! when something is open
-    and then a list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
+    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
+    list of them, like in other enterprise apps type of thing."*
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -187,9 +187,9 @@ async def asyncio_detailed(
 ) -> Response[AlertList | Error]:
     """Every open alert for this customer, most urgent first.
 
-     docs/87. What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an
-    alerts bit somewhere like the other hosting platfroms do that has like an ! when something is open
-    and then a list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
+    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
+    list of them, like in other enterprise apps type of thing."*
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or
@@ -245,9 +245,9 @@ async def asyncio(
 ) -> AlertList | Error | None:
     """Every open alert for this customer, most urgent first.
 
-     docs/87. What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an
-    alerts bit somewhere like the other hosting platfroms do that has like an ! when something is open
-    and then a list of them, like in other enterprise apps type of thing."*
+     What the bell in the dashboard header reads. ⚖️ Owner ask 2026-08-26: *"maybe have an alerts bit
+    somewhere like the other hosting platfroms do that has like an ! when something is open and then a
+    list of them, like in other enterprise apps type of thing."*
 
     Unions seven sources: the customer's live **notices** (maintenance, DNS drift, a lost delegation, a
     paused posting run, a stranded card, a new PHP build, a certificate lapsing), an **expired or

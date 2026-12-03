@@ -60,12 +60,6 @@ def _raise_if_legacy_mcp(mcp: Optional[McpServer], opts: dict) -> None:
         raise_if_legacy(opts, "Sandbox.create mcp")
 
 
-def _resolve_secure(secure: Optional[bool], opts: ApiParams) -> bool:
-    if secure is not None:
-        return secure
-    return not ConnectionConfig(**opts).is_legacy_domain
-
-
 class CloneResult:
     """
     Result of a sandbox clone operation.
@@ -264,7 +258,7 @@ class Sandbox(SandboxApi):
         :param timeout: Timeout for the sandbox in **seconds**, default to 300 seconds. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
-        :param secure: Envd is secured with access token and cannot be used without it, defaults to `True` on modern domains and `False` on legacy domains.
+        :param secure: Envd is secured with access token and cannot be used without it, defaults to `True`.
         :param allow_internet_access: Allow sandbox to access the internet, defaults to `True`. If set to `False`, it works the same as setting network `deny_out` to `[0.0.0.0/0]`.
         :param auto_pause: Automatically pause the sandbox after the timeout expires. Defaults to `False`. Use `lifecycle` for new code.
         :param mcp: MCP server to enable in the sandbox
@@ -474,6 +468,10 @@ class Sandbox(SandboxApi):
             **self.connection_config.get_api_params(**opts),
         )
         self._set_traffic_access_token(sandbox.traffic_access_token)
+        envd_access_token = sandbox.envd_access_token
+        if isinstance(envd_access_token, str) and envd_access_token:
+            self._set_envd_access_token(envd_access_token)
+            self._envd_api.headers["X-Access-Token"] = envd_access_token
 
         return self
 
@@ -717,7 +715,7 @@ class Sandbox(SandboxApi):
         :param auto_pause: Automatically pause the sandbox after the timeout expires. Defaults to `False`.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
-        :param secure: Envd is secured with access token and cannot be used without it, defaults to `True` on modern domains and `False` on legacy domains.
+        :param secure: Envd is secured with access token and cannot be used without it, defaults to `True`.
         :param allow_internet_access: Allow sandbox to access the internet, defaults to `True`.
         :param mcp: MCP server to enable in the sandbox
         :param volume_mounts: Dictionary mapping mount paths to Volume instances or volume names
@@ -944,7 +942,7 @@ class Sandbox(SandboxApi):
         allow_public_traffic: Optional[bool] = None,
         **opts: Unpack[ApiParams],
     ) -> bool:
-        success, traffic_access_token = SandboxApi._cls_reset_with_token(
+        success, traffic_access_token, envd_access_token = SandboxApi._cls_reset_with_tokens(
             sandbox_id=self.sandbox_id,
             resume=resume,
             secure=secure,
@@ -955,6 +953,9 @@ class Sandbox(SandboxApi):
         )
         if traffic_access_token is not None:
             self._set_traffic_access_token(traffic_access_token)
+        if envd_access_token:
+            self._set_envd_access_token(envd_access_token)
+            self._envd_api.headers["X-Access-Token"] = envd_access_token
         return success
 
     def resize(
@@ -1358,14 +1359,14 @@ class Sandbox(SandboxApi):
             envd_access_token = None
             traffic_access_token = None
         else:
-            secure = _resolve_secure(secure, opts)
+            resolved_secure = True if secure is None else bool(secure)
             response = SandboxApi._create_sandbox(
                 template=template or cls.default_template,
                 timeout=timeout or cls.default_sandbox_timeout,
                 auto_pause=auto_pause,
                 metadata=metadata,
                 env_vars=envs,
-                secure=secure,
+                secure=resolved_secure,
                 allow_internet_access=allow_internet_access,
                 mcp=mcp,
                 network=network,

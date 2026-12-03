@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyzx
-Version: 0.10.8
+Version: 0.10.9
 Summary: Library for quantum circuit rewriting and optimisation using the ZX-calculus
 Author-email: Quantomatic <john@vdwetering.name>
 License-Expression: Apache-2.0

@@ -74,10 +74,8 @@ async def watch_run_stream(
     """
     A run's AG-UI stream, passed through, that always ends with a statement.
 
-    A Preview run on Datalayer gave no answer for minutes and nothing in the
-    runtime's logs (PAP browser pass, 2026-10-12): a run that ends in error
-    says so only to the page (`RUN_ERROR`), and a stream cut before its end
-    said so to nobody. Here each end is logged with the agent and how long
+    A run that ends in error says so only to the page (`RUN_ERROR`), and a
+    stream cut before its end says so to nobody. Here each end is logged with the agent and how long
     the run took — an error with its message, a stream the page closed
     before the run ended — and a stream that ends without `RUN_FINISHED` or
     `RUN_ERROR` ends with a `RUN_ERROR` of its own: the page never waits for
@@ -253,6 +251,32 @@ def run_instructions(instructions: str | None) -> Iterator[None]:
         yield
     finally:
         _run_instructions.reset(token)
+
+
+#: The conversation store, and the scope in it, the runs started inside
+#: `run_conversation` hold their history with: a session's turn (the AG-UI
+#: adapter loads the thread's conversation, takes the client's new turn and
+#: saves what the run added). ``None`` outside one: the client holds the history.
+_run_conversation: contextvars.ContextVar[tuple[Any, str | None] | None] = (
+    contextvars.ContextVar("agui_run_conversation", default=None)
+)
+
+
+@contextmanager
+def run_conversation(store: Any, scope: str | None) -> Iterator[None]:
+    """Hold the history of the runs started inside this block in ``store``,
+    under ``scope`` (whose the conversation is): the thread is the conversation.
+    """
+    token = _run_conversation.set((store, scope))
+    try:
+        yield
+    finally:
+        _run_conversation.reset(token)
+
+
+def run_conversation_of() -> tuple[Any, str | None] | None:
+    """The store and scope the current run holds its history with, or ``None``."""
+    return _run_conversation.get()
 
 
 class AGUITransport(BaseTransport):
@@ -768,7 +792,7 @@ class AGUITransport(BaseTransport):
                 set_request_identities(identities_from_request)
                 set_request_user_jwt(metric_user_jwt_token)
                 # The run's frontend tools, which the page runs: a visitor
-                # calls them as anybody does (`apps.page_tools`). Set for the
+                # calls them as anybody does (`agents.page_tools`). Set for the
                 # whole request, as the identities are.
                 from ..agents.page_tools import tool_names_of, use_run_frontend_tools
 
@@ -842,6 +866,9 @@ class AGUITransport(BaseTransport):
                     told = "\n\n".join(
                         part for part in (_run_instructions.get(), header_told) if part
                     )
+                    # A session's turn: the store holds the thread's
+                    # conversation, and the adapter saves the run to it.
+                    held = _run_conversation.get()
                     response = await AGUIAdapter.dispatch_request(
                         request,
                         agent=pydantic_agent,
@@ -849,6 +876,14 @@ class AGUITransport(BaseTransport):
                         toolsets=runtime_toolsets,
                         on_complete=on_complete,
                         **({"instructions": told} if told else {}),
+                        **(
+                            {
+                                "conversation_store": held[0],
+                                "conversation_scope": held[1],
+                            }
+                            if held is not None
+                            else {}
+                        ),
                         **agui_kwargs,
                     )
 

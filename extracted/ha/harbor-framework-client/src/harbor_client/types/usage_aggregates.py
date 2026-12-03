@@ -12,8 +12,10 @@ class UsageAggregates(BaseModel):
 
     :param n_input_tokens: n_input_tokens
     :type n_input_tokens: SumAggregate
-    :param n_cached_input_tokens: n_cached_input_tokens
-    :type n_cached_input_tokens: SumAggregate
+    :param n_cache_read_input_tokens: n_cache_read_input_tokens
+    :type n_cache_read_input_tokens: SumAggregate
+    :param n_cache_write_input_tokens: n_cache_write_input_tokens
+    :type n_cache_write_input_tokens: SumAggregate
     :param n_output_tokens: n_output_tokens
     :type n_output_tokens: SumAggregate
     :param cost_usd: cost_usd
@@ -21,6 +23,7 @@ class UsageAggregates(BaseModel):
     """
 
     n_input_tokens: SumAggregate
-    n_cached_input_tokens: SumAggregate
+    n_cache_read_input_tokens: SumAggregate
+    n_cache_write_input_tokens: SumAggregate
     n_output_tokens: SumAggregate
     cost_usd: SumAggregate

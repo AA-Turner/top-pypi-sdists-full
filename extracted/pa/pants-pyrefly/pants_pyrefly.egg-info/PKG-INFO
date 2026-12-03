@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pants-pyrefly
-Version: 1.2.1
+Version: 1.2.2
 Summary: A Pants plugin that runs the Pyrefly type checker in the `check` goal.
 License: Apache-2.0
 Keywords: pants,pantsbuild,pants-plugin,pyrefly,typecheck
@@ -53,7 +53,7 @@ Add the plugin and enable its backend in `pants.toml`:
 
 ```toml
 [GLOBAL]
-plugins = ["pants-pyrefly==1.2.1"]
+plugins = ["pants-pyrefly==1.2.2"]
 backend_packages.add = [
     "pants.backend.python",
     "pants_pyrefly",
@@ -262,6 +262,7 @@ or interpreter constraints, each partition's config is printed under its own hea
 
 | Plugin version | Pants | Pyrefly (default) |
 | --- | --- | --- |
+| `1.2.2` | `2.27`–`2.33` | `1.5.1` |
 | `1.2.1` | `2.27`–`2.33` | `1.5.0` |
 | `1.2.0` | `2.27`–`2.33` | `1.4.1` |
 | `1.1.1` | `2.27`–`2.33` | `1.4.0` |
@@ -304,7 +305,7 @@ Selecting a denylisted version fails with the recorded reason rather than a gene
 `UnknownVersion`, and suggests the plugin's default:
 
 ```
-DenylistedPyreflyVersion: Pyrefly 1.2.1 is not supported by pants-pyrefly: <reason>. Set [pyrefly].version to a supported release (1.5.0).
+DenylistedPyreflyVersion: Pyrefly 1.2.1 is not supported by pants-pyrefly: <reason>. Set [pyrefly].version to a supported release (1.5.1).
 ```
 
 To use a denylisted version anyway, supply your own `[pyrefly].known_versions` entry for it on
@@ -465,6 +466,32 @@ The [compatibility workflow](.github/workflows/compat.yml) runs the script in se
 It runs on demand and as a required step of the release workflow, so if any job fails, nothing is
 published. It does not run on pull requests.
 
+### Security scanning
+
+The [CodeQL workflow](.github/workflows/codeql.yml) scans the Python sources and the workflows
+every night (07:43 UTC), and on demand. Findings appear in the repository's
+[Security tab](https://github.com/tague/pants-pyrefly/security/code-scanning). The run fails while
+any CodeQL alert is open, so it keeps failing each night until every alert is fixed or dismissed
+there. It is CodeQL's advanced setup; leave the repository's CodeQL default setup off, or this
+workflow's uploads are rejected.
+
+The [OSV workflow](.github/workflows/osv.yml) checks the locked dependencies and the pinned Pyrefly
+releases against the [OSV](https://osv.dev/) vulnerability database every night (08:13 UTC), on
+demand, and on pull requests that change a lockfile, the Pyrefly pins, or the scan. It uses
+[osv-scanner](https://github.com/google/osv-scanner), which cannot read Pants lockfiles, so
+`build-support/bin/osv_inputs.py OUT_DIR` first flattens every `build-support/lockfiles/*.lock`
+into a `requirements-<resolve>.txt` of exact pins, and writes a `requirements-pyrefly.txt` with
+one `pyrefly==X` line per supported Pyrefly release. The run fails on any advisory not accepted in
+[`osv-scanner.toml`](osv-scanner.toml), with the findings in the job summary; scheduled and manual
+runs also upload them to the Security tab. To accept an advisory that can't be fixed yet (for
+example, a version Pants itself pins), add an `[[IgnoredVulns]]` entry with its ID, a reason, and
+an `effectiveUntil` date. When that date passes, the advisory fails the run again, so re-check it:
+fix it if the fix is now reachable, or move the date. osv-scanner is pinned by version and sha256
+in the workflow; bump both by hand.
+
+Dependabot alerts (for the actions the workflows use) and secret scanning with push protection are
+on in the repository settings, and notify on their own.
+
 ## Releasing
 
 Add a `## X.Y.Z (date)` section to the [CHANGELOG](CHANGELOG.md), then push a `vX.Y.Z` tag. The
@@ -476,6 +503,10 @@ Once PyPI has the release, the workflow creates its
 [GitHub Release](https://github.com/tague/pants-pyrefly/releases), with that CHANGELOG section as
 the notes (`build-support/bin/release_notes.py` extracts it). A tag with no CHANGELOG section fails
 before anything is published.
+
+Only `v*` tags can deploy to the `pypi` environment, and a `v*` tag can't be moved or deleted once
+pushed (a repository ruleset; admins can bypass it). Releases are immutable, so fix a bad release
+with a new version rather than by re-tagging. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

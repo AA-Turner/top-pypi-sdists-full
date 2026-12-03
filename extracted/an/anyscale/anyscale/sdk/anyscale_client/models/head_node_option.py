@@ -38,7 +38,8 @@ class HeadNodeOption(object):
         'required_resources': 'PhysicalResources',
         'aws_advanced_configurations_json': 'object',
         'gcp_advanced_configurations_json': 'object',
-        'advanced_configurations_json': 'object'
+        'advanced_configurations_json': 'object',
+        'warm_pool': 'str'
     }
 
     attribute_map = {
@@ -47,10 +48,11 @@ class HeadNodeOption(object):
         'required_resources': 'required_resources',
         'aws_advanced_configurations_json': 'aws_advanced_configurations_json',
         'gcp_advanced_configurations_json': 'gcp_advanced_configurations_json',
-        'advanced_configurations_json': 'advanced_configurations_json'
+        'advanced_configurations_json': 'advanced_configurations_json',
+        'warm_pool': 'warm_pool'
     }
 
-    def __init__(self, name=None, instance_type=None, required_resources=None, aws_advanced_configurations_json=None, gcp_advanced_configurations_json=None, advanced_configurations_json=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, name=None, instance_type=None, required_resources=None, aws_advanced_configurations_json=None, gcp_advanced_configurations_json=None, advanced_configurations_json=None, warm_pool=None, local_vars_configuration=None):  # noqa: E501
         """HeadNodeOption - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -62,6 +64,7 @@ class HeadNodeOption(object):
         self._aws_advanced_configurations_json = None
         self._gcp_advanced_configurations_json = None
         self._advanced_configurations_json = None
+        self._warm_pool = None
         self.discriminator = None
 
         self.name = name
@@ -75,6 +78,8 @@ class HeadNodeOption(object):
             self.gcp_advanced_configurations_json = gcp_advanced_configurations_json
         if advanced_configurations_json is not None:
             self.advanced_configurations_json = advanced_configurations_json
+        if warm_pool is not None:
+            self.warm_pool = warm_pool
 
     @property
     def name(self):
@@ -215,6 +220,29 @@ class HeadNodeOption(object):
         """
 
         self._advanced_configurations_json = advanced_configurations_json
+
+    @property
+    def warm_pool(self):
+        """Gets the warm_pool of this HeadNodeOption.  # noqa: E501
+
+        The name of a warm pool in the cloud for this option's head to run on. Set instance_type to the pool's instance type. The pool sets the market and zones, and this option's advanced configurations apply over the pool's.  # noqa: E501
+
+        :return: The warm_pool of this HeadNodeOption.  # noqa: E501
+        :rtype: str
+        """
+        return self._warm_pool
+
+    @warm_pool.setter
+    def warm_pool(self, warm_pool):
+        """Sets the warm_pool of this HeadNodeOption.
+
+        The name of a warm pool in the cloud for this option's head to run on. Set instance_type to the pool's instance type. The pool sets the market and zones, and this option's advanced configurations apply over the pool's.  # noqa: E501
+
+        :param warm_pool: The warm_pool of this HeadNodeOption.  # noqa: E501
+        :type: str
+        """
+
+        self._warm_pool = warm_pool
 
     def to_dict(self):
         """Returns the model properties as a dict"""

@@ -101,7 +101,7 @@ def sync_detailed(
     changed; try again).
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAddPanelRequest): P3-008. `confirm` must be the server's exact name (checked
             server-side).
@@ -144,7 +144,7 @@ def sync(
     changed; try again).
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAddPanelRequest): P3-008. `confirm` must be the server's exact name (checked
             server-side).
@@ -182,7 +182,7 @@ async def asyncio_detailed(
     changed; try again).
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAddPanelRequest): P3-008. `confirm` must be the server's exact name (checked
             server-side).
@@ -223,7 +223,7 @@ async def asyncio(
     changed; try again).
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAddPanelRequest): P3-008. `confirm` must be the server's exact name (checked
             server-side).

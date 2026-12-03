@@ -106,7 +106,7 @@ def sync_detailed(
      Opens a **resumable upload** of a plugin or theme zip of up to **256 MB**. Use it for anything
     larger than a few megabytes, and always on a slow or unreliable connection. The file travels as
     small parts, each its own request, so no request comes near a timeout and a dropped connection costs
-    one part rather than the whole file (D28103).
+    one part rather than the whole file.
 
     The protocol: `start` (this call, declaring the file's size) → `PUT` every part
     (`uploadSiteWordPressUploadPart`, the platform decides `part_size`) → `complete` with the whole-file
@@ -117,7 +117,7 @@ def sync_detailed(
     not include uploading this kind. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteWordPressUploadBody):
 
@@ -152,7 +152,7 @@ def sync(
      Opens a **resumable upload** of a plugin or theme zip of up to **256 MB**. Use it for anything
     larger than a few megabytes, and always on a slow or unreliable connection. The file travels as
     small parts, each its own request, so no request comes near a timeout and a dropped connection costs
-    one part rather than the whole file (D28103).
+    one part rather than the whole file.
 
     The protocol: `start` (this call, declaring the file's size) → `PUT` every part
     (`uploadSiteWordPressUploadPart`, the platform decides `part_size`) → `complete` with the whole-file
@@ -163,7 +163,7 @@ def sync(
     not include uploading this kind. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteWordPressUploadBody):
 
@@ -193,7 +193,7 @@ async def asyncio_detailed(
      Opens a **resumable upload** of a plugin or theme zip of up to **256 MB**. Use it for anything
     larger than a few megabytes, and always on a slow or unreliable connection. The file travels as
     small parts, each its own request, so no request comes near a timeout and a dropped connection costs
-    one part rather than the whole file (D28103).
+    one part rather than the whole file.
 
     The protocol: `start` (this call, declaring the file's size) → `PUT` every part
     (`uploadSiteWordPressUploadPart`, the platform decides `part_size`) → `complete` with the whole-file
@@ -204,7 +204,7 @@ async def asyncio_detailed(
     not include uploading this kind. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteWordPressUploadBody):
 
@@ -237,7 +237,7 @@ async def asyncio(
      Opens a **resumable upload** of a plugin or theme zip of up to **256 MB**. Use it for anything
     larger than a few megabytes, and always on a slow or unreliable connection. The file travels as
     small parts, each its own request, so no request comes near a timeout and a dropped connection costs
-    one part rather than the whole file (D28103).
+    one part rather than the whole file.
 
     The protocol: `start` (this call, declaring the file's size) → `PUT` every part
     (`uploadSiteWordPressUploadPart`, the platform decides `part_size`) → `complete` with the whole-file
@@ -248,7 +248,7 @@ async def asyncio(
     not include uploading this kind. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteWordPressUploadBody):
 

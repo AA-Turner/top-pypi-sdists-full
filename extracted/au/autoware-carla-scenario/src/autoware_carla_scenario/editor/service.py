@@ -12,6 +12,8 @@ registered primitive is editable with no change to this module.
 
 from __future__ import annotations
 
+import errno
+import json
 import logging
 import math
 import os
@@ -87,7 +89,14 @@ from ..authoring.validator import (
     validate_document,
 )
 from ..serve_bind import check_port
-from .forms import field_present, parse_int_list, parse_params
+from .forms import (
+    field_present,
+    merge_params,
+    parse_int_list,
+    parse_params,
+    parse_records,
+)
+from .parameter_fields import PARAMETERS_FIELD, sweep_fields, sweep_from_rows
 from .form_values import float_field, int_field
 from .gate_fields import (
     GATE_CONSISTENCY_FIELDS,
@@ -600,16 +609,22 @@ class EditorService:
         return draft
 
     @staticmethod
-    def content(draft: Draft) -> tuple[str, dict[str, Any]]:
-        """What a save of *draft* stores, less its stamp and revision."""
-        return draft.document.title or draft.title, draft.document.to_yaml_dict()
+    def content(draft: Draft) -> tuple[str, str]:
+        """What a save of *draft* stores, less its stamp and revision.
+
+        The document as canonical JSON text rather than a dict: a document
+        keeps a NaN in its params (#2733), and a NaN is not equal to itself,
+        so two dicts of one unchanged document would compare different.
+        """
+        document = json.dumps(draft.document.to_yaml_dict(), sort_keys=True)
+        return draft.document.title or draft.title, document
 
     def save(
         self,
         draft: Draft,
         client: str = "",
         *,
-        unless_same_as: Optional[tuple[str, dict[str, Any]]] = None,
+        unless_same_as: Optional[tuple[str, str]] = None,
     ) -> Draft:
         """Normalise the layout and persist *draft*.
 
@@ -802,9 +817,13 @@ class EditorService:
                 except Exception as exc:  # pydantic validation
                     raise EditorError(f"Scenario id: {exc}") from exc
         if "timeout_seconds" in form:
-            document.timeout_seconds = _as_float(
+            document.timeout_seconds = _as_number_or_expression(
                 form["timeout_seconds"], "Timeout", document.timeout_seconds
             )
+        if "parameters_form" in form:
+            document.parameters = _parse_parameters(form)
+        if "sweep_form" in form:
+            document.sweep = _parse_sweep(document, form)
         if "route_yaml" in form:
             document.route = parse_route_yaml(str(form["route_yaml"]))
         if "gate_form" in form:
@@ -829,7 +848,18 @@ class EditorService:
         ):
             key = f"map_{attribute}"
             if key in form:
-                setattr(document.map, attribute, str(form[key]).strip() or None)
+                typed = str(form[key]).strip() or None
+                if (
+                    typed is not None
+                    and attribute != "source"
+                    and typed != getattr(before, attribute)
+                ):
+                    # The whole submission is refused, so the draft keeps
+                    # the path it had (#2759).  Only a path newly typed: the
+                    # browser posts every map field, so a bad one a draft
+                    # written by hand holds must not block editing the rest.
+                    _check_map_path(typed, _MAP_PATH_LABELS[attribute])
+                setattr(document.map, attribute, typed)
         if document.map.directory and document.map.directory != before.directory:
             self._adopt_directory(document, before)
         if document.map.source:
@@ -1479,6 +1509,7 @@ class EditorService:
         "ego": "ego",
         "vehicle": "npc",
         "motorcycle": "moto",
+        "bicycle": "bike",
         "pedestrian": "walker",
     }
 
@@ -1540,10 +1571,18 @@ class EditorService:
                 # refuses one beside a named blueprint; the inspector has no
                 # size field to clear it from, so naming the blueprint does.
                 entity.size = None
+        if "color" in form:
+            # Stored as written -- the validator says what a colour is --
+            # and blank for the blueprint's own.
+            entity.color = str(form["color"]).strip() or None
         if "initial_speed_kmh" in form:
-            entity.initial_speed_kmh = _as_float(
+            entity.initial_speed_kmh = _as_number_or_expression(
                 form["initial_speed_kmh"], "Initial speed", entity.initial_speed_kmh
             )
+
+        if entity.kind != "ego":
+            # The ego is in every run: its card offers no switch.
+            _apply_enabled(entity, form)
 
         if entity.kind == "ego" and "driven_by" in form:
             driven_by = str(form["driven_by"])
@@ -1726,7 +1765,7 @@ class EditorService:
         spec = get_constraint_spec(node.type)
         if spec is None:
             raise EditorError(f"Unknown constraint type {node.type!r}.")
-        node.params.update(_parse(spec.fields, form))
+        merge_params(spec.fields, node.params, _parse(spec.fields, form))
 
     def delete_constraint(self, document: ScenarioDocument, node_id: str) -> None:
         """Remove a constraint subtree from whichever search holds it."""
@@ -1818,7 +1857,8 @@ class EditorService:
         action.overrides = action.type in OVERRIDING_ACTIONS and is_checked(
             form, "overrides"
         )
-        action.params.update(_parse(spec.fields, form))
+        _apply_enabled(action, form)
+        merge_params(spec.fields, action.params, _parse(spec.fields, form))
 
     def delete_action(self, document: ScenarioDocument, action_id: str) -> None:
         """Remove an action, its trigger, and every condition that waited on it.
@@ -1968,7 +2008,7 @@ class EditorService:
         spec = get_condition_spec(node.type)
         if spec is None:
             raise EditorError(f"Unknown condition type {node.type!r}.")
-        node.params.update(_parse(spec.fields, form))
+        merge_params(spec.fields, node.params, _parse(spec.fields, form))
 
     def delete_condition(self, document: ScenarioDocument, node_id: str) -> None:
         """Remove a condition subtree from wherever it sits.
@@ -2116,6 +2156,131 @@ def _fill_phase_states(document: ScenarioDocument, phase: Any) -> None:
         SignalStateRef(group=name, state="red")
         for name in _signal_group_names(document)
     ]
+
+
+#: What the Scenario inspector calls each map path field, for its errors.
+_MAP_PATH_LABELS = {
+    "directory": "Map directory",
+    "xodr_path": "OpenDRIVE path",
+    "lanelet2_path": "Lanelet2 path",
+}
+
+
+def _check_map_path(value: str, label: str) -> None:
+    """Refuse a typed map path no file can have, with a user-facing error.
+
+    Stored, such a path made every later render of the draft a 500 -- each
+    one stats, expands or resolves it -- so the editor page never loaded again
+    (#2759): a NUL byte (``os.stat`` raises ``ValueError``), a ``~user`` that
+    names no user (``Path.expanduser`` raises ``RuntimeError``) and a path too
+    long for the OS (``is_file()`` raises ``OSError`` on Python 3.10-3.13).
+    The readers tolerate them too, for a draft written by hand; this says what
+    is wrong where the path was typed.
+
+    Raises:
+        EditorError: If *value* is one of those.
+    """
+    if "\x00" in value:
+        raise EditorError(f"{label}: a path cannot contain a NUL byte.")
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError as exc:
+        raise EditorError(f"{label}: {value!r} cannot be expanded: {exc}.") from exc
+    try:
+        os.stat(path)
+    except OSError as exc:
+        # Only the length is judged here: a path that does not exist (yet), or
+        # is outside the map roots, is the inspector's to explain.
+        if exc.errno == errno.ENAMETOOLONG:
+            raise EditorError(
+                f"{label}: the path is too long for this system "
+                f"({len(value)} characters)."
+            ) from exc
+    except ValueError as exc:
+        raise EditorError(f"{label}: {exc}.") from exc
+
+
+def _as_number_or_expression(raw: Any, label: str, fallback: Any) -> Any:
+    """*raw* as a number field that may hold an expression over the
+    document's parameters takes it: a ``${...}`` kept as written (the
+    validator checks it), anything else a number (:func:`_as_float`)."""
+    from ..authoring.parameters import is_expression  # noqa: PLC0415
+
+    if is_expression(raw):
+        return str(raw).strip()
+    return _as_float(raw, label, fallback if isinstance(fallback, float) else 0.0)
+
+
+def _apply_enabled(node: "Entity | ActionNode", form: Mapping[str, Any]) -> None:
+    """Apply the *Enabled* control of an entity's or an action's form.
+
+    The form says it showed one (``enabled_shown``), since a cleared checkbox
+    submits nothing.  An expression in ``enabled_when`` (``${obstructed ==
+    1}``) is stored as written -- the validator checks it -- and takes the
+    checkbox's place; with none, the checkbox decides.
+
+    Raises:
+        EditorError: When ``enabled_when`` holds something other than one
+            ``${...}`` expression.
+    """
+    from ..authoring.parameters import is_expression  # noqa: PLC0415
+
+    if "enabled_shown" not in form:
+        return
+    when = str(form.get("enabled_when") or "").strip()
+    if when:
+        if not is_expression(when):
+            raise EditorError(
+                f"Enabled when: {when!r} is not an expression; write it ${{...}}, "
+                "e.g. ${obstructed == 1}, or clear it and use the checkbox."
+            )
+        node.enabled = when
+        return
+    node.enabled = is_checked(form, "enabled")
+
+
+def _parse_parameters(form: Mapping[str, Any]) -> list[Any]:
+    """The Parameters table the inspector posts, its row button applied.
+
+    Raises:
+        EditorError: For a value the table cannot hold (a word in a number).
+    """
+    from ..authoring.models import DocumentParameter  # noqa: PLC0415
+
+    try:
+        rows = parse_records(PARAMETERS_FIELD, form)
+        return [DocumentParameter.model_validate(row) for row in rows]
+    except ValueError as exc:
+        raise EditorError(f"Parameters: {exc}") from exc
+
+
+def _parse_sweep(document: ScenarioDocument, form: Mapping[str, Any]) -> Any:
+    """The sweep the inspector's tables post, their row buttons applied;
+    ``None`` when they say nothing.
+
+    Raises:
+        EditorError: For a value a table cannot hold.
+    """
+    try:
+        rows = {
+            name: parse_records(spec, form) if field_present(spec, form) else []
+            for name, spec in sweep_fields(document).items()
+        }
+        samples = _optional_int(form.get("sweep_samples"), "Samples")
+        seed = _optional_int(form.get("sweep_seed"), "Seed")
+        return sweep_from_rows(rows, samples, seed)
+    except ValueError as exc:
+        raise EditorError(f"Sweep: {exc}") from exc
+
+
+def _optional_int(raw: Any, label: str) -> Optional[int]:
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        raise ValueError(f"{label} must be a whole number, got {text!r}") from None
 
 
 def _as_float(raw: Any, label: str, fallback: float) -> float:

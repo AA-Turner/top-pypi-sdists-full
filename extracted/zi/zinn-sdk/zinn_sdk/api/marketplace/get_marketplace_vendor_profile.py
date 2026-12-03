@@ -68,9 +68,9 @@ def sync_detailed(
      The one call a dashboard makes to decide what to render. `registered: false` is a normal answer, not
     an error — most customers are not sellers.
 
-    ⛔ D51530: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation
-    only — `registered: false` if it has no seller row, never another org's row. A named organisation
-    outside the caller's scope is `403`.
+    ⛔: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation only —
+    `registered: false` if it has no seller row, never another org's row. A named organisation outside
+    the caller's scope is `403`.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -104,9 +104,9 @@ def sync(
      The one call a dashboard makes to decide what to render. `registered: false` is a normal answer, not
     an error — most customers are not sellers.
 
-    ⛔ D51530: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation
-    only — `registered: false` if it has no seller row, never another org's row. A named organisation
-    outside the caller's scope is `403`.
+    ⛔: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation only —
+    `registered: false` if it has no seller row, never another org's row. A named organisation outside
+    the caller's scope is `403`.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -135,9 +135,9 @@ async def asyncio_detailed(
      The one call a dashboard makes to decide what to render. `registered: false` is a normal answer, not
     an error — most customers are not sellers.
 
-    ⛔ D51530: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation
-    only — `registered: false` if it has no seller row, never another org's row. A named organisation
-    outside the caller's scope is `403`.
+    ⛔: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation only —
+    `registered: false` if it has no seller row, never another org's row. A named organisation outside
+    the caller's scope is `403`.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -169,9 +169,9 @@ async def asyncio(
      The one call a dashboard makes to decide what to render. `registered: false` is a normal answer, not
     an error — most customers are not sellers.
 
-    ⛔ D51530: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation
-    only — `registered: false` if it has no seller row, never another org's row. A named organisation
-    outside the caller's scope is `403`.
+    ⛔: when `X-Zinn-Org` (or `org_id`) names an organisation, the answer is for THAT organisation only —
+    `registered: false` if it has no seller row, never another org's row. A named organisation outside
+    the caller's scope is `403`.
 
     Args:
         x_zinn_org (UUID | Unset):

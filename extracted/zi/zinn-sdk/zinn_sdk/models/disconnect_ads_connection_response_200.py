@@ -25,8 +25,7 @@ class DisconnectAdsConnectionResponse200:
         status (DisconnectAdsConnectionResponse200Status):
         forgotten (bool):
         deleted (DisconnectAdsConnectionResponse200Deleted):
-        revoke (AdsGrantRevokeOutcome): za-97: what Disconnect did with the person's grant at the network (docs/1006
-            §Connect).
+        revoke (AdsGrantRevokeOutcome): za-97: what Disconnect did with the person's grant at the network.
     """
 
     id: UUID

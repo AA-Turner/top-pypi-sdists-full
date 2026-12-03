@@ -873,16 +873,41 @@ def read_row_parents(
     gid: str,
 ) -> list[str]:
     """The row parents `gid` is built over: an UNNEST or a WINDOW skips a
-    condition-phase row stream, whose rows the condition already narrowed."""
+    condition-phase row stream, whose rows the condition already narrowed.
+    One whose value an atom `gid` applies reads is kept when another atom
+    thinned `gid`'s rows: the WHERE-scope rank ranks every row, and computed
+    inline it would rank only the rows kept."""
     skipped = _SKIPPED_CONDITION_STREAMS.get(attrs[gid].derivation, ())
+    gated = {
+        arg.address for atom in attrs[gid].condition_atoms for arg in atom.row_arguments
+    }
     return [
         pgid
         for pgid in row_parents(group_graph, group_edges, gid)
         if not (
             attrs[pgid].depth_label == DepthLabel.D1
             and attrs[pgid].derivation in skipped
+            and not (
+                gated & set(attrs[pgid].primary_members)
+                and _thinned_past(group_graph, attrs, gid, pgid)
+            )
         )
     ]
+
+
+def _thinned_past(
+    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str, twin: str
+) -> bool:
+    """An atom outside `twin`'s lineage filters the rows `gid` reads. One
+    reading the twin's value is the gate itself, tested after."""
+    twin_side = nx.ancestors(group_graph, twin) | {twin}
+    twin_values = set(attrs[twin].primary_members)
+    return any(
+        not {arg.address for arg in atom.row_arguments} & twin_values
+        for other in (nx.ancestors(group_graph, gid) | {gid}) - twin_side
+        if other in attrs
+        for atom in attrs[other].condition_atoms
+    )
 
 
 def _consumer_required_input_grain(
@@ -2694,6 +2719,16 @@ class RowProvider:
     minted: GroupBucket | None = None
 
 
+def _feeds_a_set(group_graph: nx.DiGraph, group_edges: EdgeMap, gid: str) -> bool:
+    """Some reader of `gid` is a set or feeds only sets."""
+    return any(
+        only_a_set(group_graph, group_edges, reader)
+        or feeds_only_sets(group_graph, group_edges, reader)
+        for reader in group_graph.successors(gid)
+        if reader != FINAL_NODE_ID
+    )
+
+
 def _regraft_candidate(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -2775,9 +2810,11 @@ def _regraft_candidate(
         full = covered >= needed
         # a redirect onto grouped rows keeps only their keys: a reader pairing
         # `gid` with other rows on its own grain finds none of it there
+        # Nor for FINAL off a group a set reads: its keys are the set's
+        # grouping, not `gid`'s (`Filters.regraft_keeps_paired_key`)
         if (
             full
-            and paired_downstream
+            and (paired_downstream or _feeds_a_set(group_graph, group_edges, candidate))
             and cattrs.derivation in GROUPING_DERIVATIONS
             and not pairing_keys(grain) <= sets.outputs_of(candidate)
         ):

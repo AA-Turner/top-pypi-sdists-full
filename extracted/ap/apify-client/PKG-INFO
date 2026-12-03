@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: apify_client
-Version: 3.5.1
+Version: 3.6.0
 Summary: Apify API client for Python
 Keywords: apify,api,client,automation,crawling,scraping
 Author: Apify Technologies s.r.o.
@@ -24,6 +24,7 @@ Requires-Dist: pydantic[email]>=2.11.0
 Requires-Dist: typing-extensions>=4.6.0
 Requires-Dist: brotli>=1.0.9 ; extra == 'brotli'
 Requires-Dist: httpx2>=2.0.0 ; extra == 'httpx2'
+Requires-Dist: backports-zstd>=1.0.0 ; python_full_version < '3.14' and extra == 'zstd'
 Requires-Python: >=3.11
 Project-URL: Apify Homepage, https://apify.com
 Project-URL: Homepage, https://docs.apify.com/api/client/python/
@@ -34,6 +35,7 @@ Project-URL: Issue Tracker, https://github.com/apify/apify-client-python/issues
 Project-URL: Source Code, https://github.com/apify/apify-client-python
 Provides-Extra: brotli
 Provides-Extra: httpx2
+Provides-Extra: zstd
 Description-Content-Type: text/markdown
 
 <h1 align="center">Apify API client for Python</h1>
@@ -65,6 +67,7 @@ Description-Content-Type: text/markdown
 - [Documentation](#documentation)
 - [Related projects](#related-projects)
 - [Support and community](#support-and-community)
+- [Supported versions](#supported-versions)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -93,6 +96,15 @@ Description-Content-Type: text/markdown
     pip install "apify-client[brotli]"
     # or
     uv add "apify-client[brotli]"
+    ```
+
+    To opt in to `zstd`, pass `compression='zstd'`. Python 3.14 and newer have it in the standard library when the
+    Python build includes zstd. On older versions, also install the optional extra:
+
+    ```bash
+    pip install "apify-client[zstd]"
+    # or
+    uv add "apify-client[zstd]"
     ```
 
     [Impit](https://github.com/apify/impit) is the default HTTP client and is installed automatically. To use the
@@ -260,6 +272,10 @@ The full documentation lives at **[docs.apify.com/api/client/python](https://doc
 
 - **Discord** — chat with the team and other users on the [Apify Discord server](https://discord.gg/jyEM2PRvMU).
 - **GitHub issues** — report a bug or request a feature in the repository's [issue tracker](https://github.com/apify/apify-client-python/issues).
+
+## Supported versions
+
+New features and bug fixes land in the latest major version. The previous major version keeps receiving fixes for high and critical severity vulnerabilities for 12 months after the next major is released, and reaches end of life after that. See the [security policy](https://github.com/apify/apify-client-python/security/policy) for the current status of each version and for how to report a vulnerability.
 
 ## Contributing
 

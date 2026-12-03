@@ -18,7 +18,7 @@ class InstallSiteWordPressPluginJsonBody:
             alphabet, enforced here so a path separator or a URL can never reach the box as a "slug". Example: wordfence.
         zip_ (str | Unset): A base64-encoded plugin zip, for small files only. The whole JSON body is capped at 32 MB,
             so base64 carries at most ~24 MB decoded — this field used to be the only door, which is why a 35 MB plugin
-            could not be uploaded at all (D28102). A larger body is refused `413` with a sentence naming the multipart door.
+            could not be uploaded at all. A larger body is refused `413` with a sentence naming the multipart door.
         activate (bool | Unset): Activate after installing. `false` puts the files in place and leaves the plugin
             switched off — what a staged rollout of something risky wants. Deliberately not the default: "installed but
             dormant" is the surprising outcome, so it has to be asked for. Default: True.

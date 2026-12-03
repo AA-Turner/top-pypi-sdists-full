@@ -39,10 +39,10 @@ class PaymentOptions:
                 saved card would add so account credit pays this whole order (`topUpAndPayOrder`); `null` when not offered
                 (settled, credit already covers it, a reseller's client, or the card rail cannot pay it).
             crypto_usd (None | PaymentOptionsCryptoUsdType0 | Unset): `getOrderPaymentOptions` only (owner 2026-11-18:
-                crypto is USD only at checkout, docs/311). `null` when crypto is not offered for this order or the order is
-                already USD. Otherwise either the EXACT USD quote a crypto payment would charge (`available: true`), which the
-                customer confirms by sending `total_minor` as `payOrder.expected_usd_total_minor`, or `available: false` with
-                why this order cannot be switched to USD (crypto stays offered; the screen shows `message`).
+                crypto is USD only at checkout). `null` when crypto is not offered for this order or the order is already USD.
+                Otherwise either the EXACT USD quote a crypto payment would charge (`available: true`), which the customer
+                confirms by sending `total_minor` as `payOrder.expected_usd_total_minor`, or `available: false` with why this
+                order cannot be switched to USD (crypto stays offered; the screen shows `message`).
     """
 
     gateways: list[str]

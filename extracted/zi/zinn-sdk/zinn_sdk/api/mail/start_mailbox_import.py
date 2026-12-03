@@ -106,7 +106,7 @@ def sync_detailed(
     import with `error_code: source_login_refused`. Audited. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxImportCreate): Body for `startMailboxImport`: how to sign in to the mailbox
             at the other provider. `password` is write-only and is never returned or stored outside
@@ -150,7 +150,7 @@ def sync(
     import with `error_code: source_login_refused`. Audited. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxImportCreate): Body for `startMailboxImport`: how to sign in to the mailbox
             at the other provider. `password` is write-only and is never returned or stored outside
@@ -189,7 +189,7 @@ async def asyncio_detailed(
     import with `error_code: source_login_refused`. Audited. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxImportCreate): Body for `startMailboxImport`: how to sign in to the mailbox
             at the other provider. `password` is write-only and is never returned or stored outside
@@ -231,7 +231,7 @@ async def asyncio(
     import with `error_code: source_login_refused`. Audited. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxImportCreate): Body for `startMailboxImport`: how to sign in to the mailbox
             at the other provider. `password` is write-only and is never returned or stored outside

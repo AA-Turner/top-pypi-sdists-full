@@ -74,6 +74,9 @@ class Running:
     kind: str = ""
     #: The agent spec a deployment's runtime names.
     agentspec_uid: str = ""
+    #: The agents on it and its sessions, as the Operator records them.
+    agents: list = field(default_factory=list)
+    sessions: int = 0
 
 
 ENVIRONMENTS = [
@@ -171,13 +174,13 @@ def test_only_environments_that_hold_an_agent_are_offered(
 
     lines = offer_lines(offer)
     assert lines[0] == "Credits: 100.00 left."
-    assert (
-        "1 of your environments say nothing about agents and are not listed: "
-        "--environment <name> to try one." in lines
-    )
+    assert "1 other environment hidden: --environment <name> to use one." in lines
     # The environments are offered in the picker, not here.
     assert not any("ai-agents-env —" in line for line in lines)
-    assert any(line.startswith("  ● runtime-9 — ai-agents-env, 1") for line in lines)
+    assert any(
+        line.startswith("  ● runtime-9 — no agent yet, 0 sessions, ai-agents-env, 1")
+        for line in lines
+    )
     # The cloud's models are listed once connected.
     assert lines[-1] == "Models: /models lists them once connected."
 
@@ -270,7 +273,7 @@ def test_attaching_launches_nothing_and_makes_the_agent_the_chosen_one(
     finally:
         back.relay.stop()
 
-    with pytest.raises(CloudRefused, match="No agent runtime named runtime-0"):
+    with pytest.raises(CloudRefused, match="No agent named runtime-0"):
         launch.launch_cloud("crawler", runtime="runtime-0", can_ask=False)
 
 
@@ -296,7 +299,7 @@ def test_an_agent_created_on_a_sandbox_s_runtime_relabels_it_through_the_operato
         return _Answer(200)
 
     monkeypatch.setattr(httpx, "post", post)
-    datalayer._urls = _Urls()  # type: ignore[attr-defined]
+    datalayer._urls = _Urls()
     sandbox = Running("runtime-9", "ai-agents-env", uid="01sbx", kind="sandbox")
     datalayer.running = [sandbox]
     monkeypatch.setattr(
@@ -336,7 +339,7 @@ def test_a_refused_relabel_is_said_and_the_relay_stopped(
         "post",
         lambda url, json, headers, timeout: _Answer(409, "an agent's runtime"),
     )
-    datalayer._urls = _Urls()  # type: ignore[attr-defined]
+    datalayer._urls = _Urls()
     datalayer.running = [
         Running("runtime-9", "ai-agents-env", uid="01sbx", kind="sandbox")
     ]
@@ -494,17 +497,105 @@ def test_a_runtime_gone_back_to_is_left_running_without_somebody_to_ask() -> Non
 # --- a cloud runtime, behind the relay --------------------------------------------
 
 
-class FakeRuntime:
-    """A cloud agent runtime: what the slash commands read, and who asked."""
+#: The ULID of the fake runtime's one agent, under which its sessions are
+#: addressed (``<agent_uid>:<session_uid>``).
+AGENT_UID = "01JRUNTIME9AGENTDEFAULT0000"
+#: What a runtime from before agent sessions said of itself.
+VERSION_WITHOUT_SESSIONS = "1.5.128"
 
-    def __init__(self, spec_id: str = "chat-agent", library: tuple = ()):
+
+class FakeRuntime:
+    """A cloud agent runtime of the current version: what the slash commands
+    read, who asked, and its one agent's sessions — each thread of the
+    prompt's AG-UI runs a session of the agent (``POST
+    /api/v1/agents/agents/default/ag-ui/``), opened at its first turn, listed
+    and read under the agent's ULID (``/api/v1/agents/<agent_uid>/sessions``).
+
+    ``sessions=False`` is a runtime from before agent sessions: an old version,
+    saying it keeps none, its agent listed without a ULID.
+    """
+
+    def __init__(
+        self, spec_id: str = "chat-agent", library: tuple = (), sessions: bool = True
+    ):
         self.spec_id = spec_id
         self.library = set(library) | {spec_id}
+        self.keeps_sessions = sessions
         self.seen: List[tuple[str, str, Optional[str]]] = []
         self.configured: List[dict] = []
         self.models_asked_for: List[Optional[str]] = []
+        #: The agent's sessions, by uid: each its turns (what was asked).
+        self.sessions: dict[str, dict] = {}
         self.server: Any = None
         self.url = ""
+
+    def _agent_listed(self) -> dict:
+        listed: dict = {"id": "default", "transport": "ag-ui"}
+        if self.keeps_sessions:
+            listed["agent_uid"] = AGENT_UID
+        return listed
+
+    def _session_said(self, uid: str) -> dict:
+        kept = self.sessions[uid]
+        return {
+            "uid": uid,
+            "address": f"{AGENT_UID}:{uid}",
+            "agent": "default",
+            "state": "open",
+            "locality": "cloud",
+            "turns": len(kept["turns"]),
+            "held": True,
+            "turn": "idle",
+        }
+
+    def _run(self, body: dict) -> Any:
+        """The agent's answer to one AG-UI run, its thread the session:
+        the ``ag_ui`` package's own events, as the real route streams them.
+        A turn asking ``fail`` is the agent's error.
+        """
+        from ag_ui.core import (
+            EventType,
+            RunErrorEvent,
+            RunFinishedEvent,
+            RunStartedEvent,
+            TextMessageContentEvent,
+            TextMessageEndEvent,
+            TextMessageStartEvent,
+        )
+        from ag_ui.encoder import EventEncoder
+        from starlette.responses import StreamingResponse
+
+        # Either spelling an AG-UI client sends, as the real route reads it.
+        thread = str(body.get("threadId") or body.get("thread_id") or "")
+        run = str(body.get("runId") or body.get("run_id") or "")
+        asked = str((body.get("messages") or [{}])[-1].get("content") or "")
+        self.sessions.setdefault(thread, {"turns": []})["turns"].append(asked)
+        encoder = EventEncoder()
+
+        def events() -> Any:
+            yield RunStartedEvent(
+                type=EventType.RUN_STARTED, thread_id=thread, run_id=run
+            )
+            if asked == "fail":
+                yield RunErrorEvent(type=EventType.RUN_ERROR, message="model down")
+                return
+            yield TextMessageStartEvent(
+                type=EventType.TEXT_MESSAGE_START, message_id="m", role="assistant"
+            )
+            yield TextMessageContentEvent(
+                type=EventType.TEXT_MESSAGE_CONTENT,
+                message_id="m",
+                delta=f"I am the runtime's agent, in session {thread}.",
+            )
+            yield TextMessageEndEvent(type=EventType.TEXT_MESSAGE_END, message_id="m")
+            yield RunFinishedEvent(
+                type=EventType.RUN_FINISHED, thread_id=thread, run_id=run
+            )
+
+        return StreamingResponse(
+            (encoder.encode(event) for event in events()),
+            media_type="text/event-stream",
+        )
 
     def app(self) -> Any:
         from starlette.applications import Starlette
@@ -512,10 +603,13 @@ class FakeRuntime:
         from starlette.responses import JSONResponse
         from starlette.routing import Route
 
+        from agent_runtimes._version import __version__
+
         prefix = "/agent-runtimes/pool/runtime-9"
         runtime = self
+        sessions_base = f"/api/v1/agents/{AGENT_UID}/sessions"
 
-        async def route(request: Request) -> JSONResponse:
+        async def route(request: Request) -> Any:
             path = request.url.path[len(prefix) :]
             runtime.seen.append(
                 (request.method, path, request.headers.get("authorization"))
@@ -525,6 +619,26 @@ class FakeRuntime:
             if path == "/health/startup":
                 return JSONResponse(
                     {"agent": {"id": "default", "model": "bedrock:claude"}}
+                )
+            if path == "/api/v1/agents/agents/default/ag-ui/":
+                if not runtime.keeps_sessions:
+                    return JSONResponse({"detail": f"no route {path}"}, status_code=404)
+                return runtime._run(await request.json())
+            if path == sessions_base and runtime.keeps_sessions:
+                return JSONResponse(
+                    {
+                        "sessions": [
+                            runtime._session_said(uid) for uid in runtime.sessions
+                        ]
+                    }
+                )
+            if path.startswith(f"{sessions_base}/") and runtime.keeps_sessions:
+                uid = path[len(sessions_base) + 1 :]
+                if uid in runtime.sessions:
+                    return JSONResponse(runtime._session_said(uid))
+                return JSONResponse(
+                    {"detail": f"No session {uid} of default is held here."},
+                    status_code=404,
                 )
             if path == "/api/v1/configure/models":
                 runtime.models_asked_for.append(request.query_params.get("agent_id"))
@@ -562,13 +676,19 @@ class FakeRuntime:
                     {"agent_spec_id": runtime.spec_id, "skills": ["pdf"]}
                 )
             if path == "/api/v1/runtime/status":
-                # What the prompt asks first: this one keeps no agent sessions,
-                # so its turns go to the plain AG-UI endpoint the fake serves.
-                return JSONResponse(
-                    {"status": "ready", "version": "1.5.128", "agent_sessions": False}
-                )
+                # What the prompt asks first: whether the runtime keeps its
+                # agent's conversations as sessions. One that does is of the
+                # current version; one that does not is from before them.
+                if runtime.keeps_sessions:
+                    said = {"version": __version__, "agent_sessions": True}
+                else:
+                    said = {
+                        "version": VERSION_WITHOUT_SESSIONS,
+                        "agent_sessions": False,
+                    }
+                return JSONResponse({"status": "ready", **said})
             if path == "/api/v1/runtime-agents":
-                return JSONResponse({"agents": [{"id": "default"}]})
+                return JSONResponse({"agents": [runtime._agent_listed()]})
             if path == "/api/v1/runtime-agents/default":
                 return JSONResponse(
                     {
@@ -603,7 +723,13 @@ class FakeRuntime:
             return JSONResponse({"detail": f"no route {path}"}, status_code=404)
 
         return Starlette(
-            routes=[Route("/{path:path}", route, methods=["GET", "POST", "PUT"])]
+            routes=[
+                Route(
+                    "/{path:path}",
+                    route,
+                    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                )
+            ]
         )
 
     def start(self) -> "FakeRuntime":
@@ -902,11 +1028,8 @@ def test_the_cli_says_the_setup_from_its_options() -> None:
 
 
 def test_agent_offers_the_seed_agents_the_catalogue_enables() -> None:
-    """agentspecs 0.0.187 (the user, 14 November 2026): the local picker offers
-    the agents the catalogue enables and lists, the eight seed
-    agents (the Traveller since 15 November 2026, the Data Analyst since
-    18 November 2026, the Functional Analyst since 19 November 2026, the Belgian
-    Federal Assistant since 29 November 2026); chat-agent, enabled and not
+    """The local picker offers the agents the catalogue enables and lists,
+    the eight seed agents; chat-agent, enabled and not
     listed, is the shipped default agentspec (no picker on Datalayer)."""
     from agent_runtimes.chat import cli
     from agent_runtimes.specs.agents import get_agent_spec, list_agentspecs
@@ -914,11 +1037,12 @@ def test_agent_offers_the_seed_agents_the_catalogue_enables() -> None:
     seed = [
         "accountant",
         "belgian-federal",
+        "blank",
+        "clouder",
         "data-analyst",
         "functional-analyst",
         "marketer",
         "shopper",
-        "steward-aws",
         "terra",
         "traveller",
     ]
@@ -927,3 +1051,19 @@ def test_agent_offers_the_seed_agents_the_catalogue_enables() -> None:
     assert simple is not None and simple.enabled and not simple.listed
     assert launch.SHIPPED_AGENTSPEC == "chat-agent"
     assert "chat-agent" in {spec.id for spec in list_agentspecs()}
+
+
+def test_a_running_runtime_is_named_with_its_agents_and_sessions() -> None:
+    named = Running(
+        "01m8v7d506phdfrsdy379djrgp",
+        "ai-agents-env",
+        name="open-check",
+        agents=[
+            {"agent_uid": "01A", "agent_spec_id": "data-analyst"},
+            {"agent_uid": "01B", "agent_spec_id": "data-analyst"},
+        ],
+        sessions=1,
+    )
+    assert launch.runtime_line(named) == (
+        "open-check (01m8v7d506phdfrsdy379djrgp) — data-analyst, 1 session, ai-agents-env"
+    )

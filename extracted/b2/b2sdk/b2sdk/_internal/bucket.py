@@ -15,6 +15,7 @@ import itertools
 import logging
 import pathlib
 from contextlib import suppress
+from email.utils import format_datetime
 from typing import Iterable, Sequence
 
 from .encryption.setting import EncryptionSetting, EncryptionSettingFactory
@@ -39,7 +40,11 @@ from .file_lock import (
 )
 from .file_version import DownloadVersion, FileIdAndName, FileVersion
 from .filter import Filter, FilterMatcher
-from .http_constants import LIST_FILE_NAMES_MAX_LIMIT
+from .http_constants import (
+    LARGE_FILE_SHA1,
+    LIST_FILE_NAMES_MAX_LIMIT,
+    SSE_C_KEY_ID_FILE_INFO_KEY_NAME,
+)
 from .progress import AbstractProgressListener, DoNothingProgressListener
 from .raw_api import LifecycleRule, NotificationRule, NotificationRuleResponse
 from .replication.setting import ReplicationConfiguration, ReplicationConfigurationFactory
@@ -93,7 +98,7 @@ class Bucket(metaclass=B2TraceMeta):
         :param str name: a bucket name
         :param str type_: a bucket type
         :param dict bucket_info: an info to store with a bucket
-        :param dict cors_rules: CORS rules to store with a bucket
+        :param list[dict] cors_rules: CORS rules to store with a bucket
         :param lifecycle_rules: lifecycle rules of the bucket
         :param int revision: a bucket revision number
         :param dict bucket_dict: a dictionary which contains bucket parameters
@@ -142,7 +147,7 @@ class Bucket(metaclass=B2TraceMeta):
 
         if isinstance(expires, dt.datetime):
             expires = expires.astimezone(dt.timezone.utc)
-            expires = dt.datetime.strftime(expires, '%a, %d %b %Y %H:%M:%S GMT')
+            expires = format_datetime(expires, usegmt=True)
 
         self._add_file_info_item(updated_file_info, 'b2-expires', expires)
         self._add_file_info_item(updated_file_info, 'b2-cache-control', cache_control)
@@ -194,7 +199,7 @@ class Bucket(metaclass=B2TraceMeta):
         self,
         bucket_type: str | None = None,
         bucket_info: dict | None = None,
-        cors_rules: dict | None = None,
+        cors_rules: list[dict] | None = None,
         lifecycle_rules: list[LifecycleRule] | None = None,
         if_revision_is: int | None = None,
         default_server_side_encryption: EncryptionSetting | None = None,
@@ -207,7 +212,7 @@ class Bucket(metaclass=B2TraceMeta):
 
         :param bucket_type: a bucket type, e.g. ``allPrivate`` or ``allPublic``
         :param bucket_info: an info to store with a bucket
-        :param cors_rules: CORS rules to store with a bucket
+        :param cors_rules: list of CORS rule dictionaries to store with a bucket
         :param lifecycle_rules: lifecycle rules to store with a bucket
         :param if_revision_is: revision number, update the info **only if** *revision* equals to *if_revision_is*
         :param default_server_side_encryption: default server side encryption settings (``None`` if unknown)
@@ -256,7 +261,7 @@ class Bucket(metaclass=B2TraceMeta):
 
         :param file_id: a file ID
         :param progress_listener: a progress listener object to use, or ``None`` to not track progress
-        :param range_: two integer values, start and end offsets
+        :param range_: two integer values, start and inclusive end offsets
         :param encryption: encryption settings (``None`` if unknown)
         """
         return self.api.download_file_by_id(
@@ -282,7 +287,7 @@ class Bucket(metaclass=B2TraceMeta):
 
         :param file_name: a file name
         :param progress_listener: a progress listener object to use, or ``None`` to not track progress
-        :param range_: two integer values, start and end offsets
+        :param range_: two integer values, start and inclusive end offsets
         :param encryption: encryption settings (``None`` if unknown)
         """
         url = self.api.session.get_download_url_by_name(self.name, file_name)
@@ -297,8 +302,8 @@ class Bucket(metaclass=B2TraceMeta):
         """
         Gets a file version's by ID.
 
-        :param str file_id: the id of the file who's info will be retrieved.
-        :rtype: generator[b2sdk.v2.FileVersion]
+        :param str file_id: the id of the file whose info will be retrieved.
+        :rtype: b2sdk.v2.FileVersion
         """
         return self.api.get_file_info(file_id)
 
@@ -306,7 +311,7 @@ class Bucket(metaclass=B2TraceMeta):
         """
         Gets a file's DownloadVersion by name.
 
-        :param str file_name: the name of the file who's info will be retrieved.
+        :param str file_name: the name of the file whose info will be retrieved.
         """
         try:
             return self.api.download_version_factory.from_response_headers(
@@ -398,9 +403,9 @@ class Bucket(metaclass=B2TraceMeta):
                             when ``True``, just returns info about the most recent versions
         :param recursive: if ``True``, list folders recursively
         :param fetch_count: how many entries to list per API call or ``None`` to use the default. Acceptable values: 1 - 10000
-        :param with_wildcard: Accepts "*", "?", "[]" and "[!]" in folder_to_list, similarly to what shell does.
+        :param with_wildcard: Accepts "*", "?", "[]" and "[!]" in path, similarly to what shell does.
                               As of 1.19.0 it can only be enabled when recursive is also enabled.
-                              Also, in this mode, folder_to_list is considered to be a filename or a pattern.
+                              Also, in this mode, path is considered to be a filename or a pattern.
         :param filters: list of filters to apply to the files returned by the server.
         :rtype: generator[tuple[b2sdk.v2.FileVersion, str]]
         :returns: generator of (file_version, folder_name) tuples
@@ -412,6 +417,8 @@ class Bucket(metaclass=B2TraceMeta):
         if with_wildcard and not recursive:
             raise ValueError('with_wildcard requires recursive to be turned on as well')
 
+        filter_matcher = FilterMatcher(filters)
+
         # check if path points to an object instead of a folder
         if path and not with_wildcard and not path.endswith('/'):
             file_versions = self.list_file_versions(path, 1 if latest_only else fetch_count)
@@ -420,7 +427,9 @@ class Bucket(metaclass=B2TraceMeta):
             path_pointed_to_file = False
             for file_version in file_versions:
                 path_pointed_to_file = True
-                if not latest_only or file_version.action == 'upload':
+                if filter_matcher.match(path) and (
+                    not latest_only or file_version.action == 'upload'
+                ):
                     yield file_version, None
             if path_pointed_to_file:
                 return
@@ -471,7 +480,6 @@ class Bucket(metaclass=B2TraceMeta):
         # "folder".   If the first search doesn't produce enough results,
         # then we keep calling list_file_names until we get all of the
         # names in this "folder".
-        filter_matcher = FilterMatcher(filters)
         current_dir = None
         start_file_name = prefix
         start_file_id = None
@@ -541,7 +549,7 @@ class Bucket(metaclass=B2TraceMeta):
         unfinished large file in the bucket, starting at the given file, filtering by prefix.
 
         :param str,None start_file_id: a file ID to start from or None to start from the beginning
-        :param int,None batch_size: max file count
+        :param int,None batch_size: the number of files to fetch at a time from the server
         :param str,None prefix: file name prefix filter
         :rtype: generator[b2sdk.v2.UnfinishedLargeFile]
         """
@@ -802,7 +810,8 @@ class Bucket(metaclass=B2TraceMeta):
                         value of ``recommended_upload_part_size`` is used. If that also is ``None``,
                         it will be determined automatically as "recommended upload size".
         :param read_size: size of a single read operation performed on the ``read_only_object``
-        :param unused_buffer_timeout_seconds: amount of time that a buffer can be idle before returning error
+        :param unused_buffer_timeout_seconds: maximum seconds to wait for a free buffer slot.
+                        If no slot becomes free, raise ``UnboundStreamBufferTimeout``.
         :param int,None custom_upload_timestamp: override object creation date, expressed as a number of milliseconds since epoch
         :param str,None cache_control: an optional cache control setting. Syntax based on the section 14.9 of RFC 2616.
             Example string value: 'public, max-age=86400, s-maxage=3600, no-transform'.
@@ -902,7 +911,8 @@ class Bucket(metaclass=B2TraceMeta):
         :param str file_name: the file name of the new B2 file
         :param str,None content_type: the MIME type, or ``None`` to accept the default based on file extension of the B2 file name
         :param dict,None file_info: a file info to store with the file or ``None`` to not store anything
-        :param min_part_size: lower limit of part size for the transfer planner, in bytes
+        :param min_part_size: lower limit of part size for the transfer planner, in bytes;
+            the account's recommended part size is used when larger
         :param b2sdk.v2.AbstractProgressListener,None progress_listener: a progress listener object to use, or ``None`` to not report progress
         :param b2sdk.v2.EncryptionSetting encryption: encryption settings (``None`` if unknown)
         :param b2sdk.v2.FileRetentionSetting file_retention: file retention setting
@@ -929,8 +939,7 @@ class Bucket(metaclass=B2TraceMeta):
             content_type=content_type,
             file_info=file_info,
             progress_listener=progress_listener,
-            # FIXME: Bucket.upload documents wrong logic
-            recommended_upload_part_size=min_part_size,
+            min_part_size=min_part_size,
             encryption=encryption,
             file_retention=file_retention,
             legal_hold=legal_hold,
@@ -1352,13 +1361,16 @@ class Bucket(metaclass=B2TraceMeta):
         response = self.api.session.hide_file(self.id_, file_name)
         return self.api.file_version_factory.from_api_response(response)
 
+    def _list_file_versions_for_unhide(self, file_name: str):
+        return self.list_file_versions(file_name=file_name, fetch_count=1)
+
     def unhide_file(self, file_name: str, bypass_governance: bool = False) -> FileIdAndName:
         """
         Unhide a file by deleting the "hide marker".
         """
 
         # get the latest file version
-        file_versions = self.list_file_versions(file_name=file_name, fetch_count=1)
+        file_versions = self._list_file_versions_for_unhide(file_name)
         latest_file_version = next(file_versions, None)
         if latest_file_version is None:
             raise FileNotPresent(bucket_name=self.name, file_id_or_name=file_name)
@@ -1434,7 +1446,39 @@ class Bucket(metaclass=B2TraceMeta):
             Example string value: 'gzip'.
         :param str,None content_language: an optional content language setting. Syntax based on the section 14.12 of RFC 2616.
             Example string value: 'mi, en_US'.
+
+        .. note::
+            When header overrides are provided without ``content_type``, source metadata is used
+            to preserve the content type and, if ``file_info`` is omitted, the source file info.
+            If the required source metadata is not supplied, fetching it requires the ``readFiles``
+            capability. Supplying ``source_content_type`` and either ``source_file_info`` or
+            destination ``file_info`` avoids that lookup.
+            For partial copies and other copies with a specified range, the inherited
+            ``large_file_sha1`` is omitted because it may not describe the copied bytes.
         """
+
+        if content_type is None and any(
+            value is not None
+            for value in (
+                cache_control,
+                expires,
+                content_disposition,
+                content_encoding,
+                content_language,
+            )
+        ):
+            if source_content_type is None or (file_info is None and source_file_info is None):
+                source_metadata = self.api.session.get_file_info_by_id(file_id)
+                if source_content_type is None:
+                    source_content_type = source_metadata['contentType']
+                if source_file_info is None:
+                    source_file_info = source_metadata['fileInfo']
+            content_type = source_content_type
+            if file_info is None:
+                file_info = source_file_info.copy()
+                file_info.pop(SSE_C_KEY_ID_FILE_INFO_KEY_NAME, None)
+                if offset or length:
+                    file_info.pop(LARGE_FILE_SHA1, None)
 
         copy_source = CopySource(
             file_id,
@@ -1549,7 +1593,7 @@ class Bucket(metaclass=B2TraceMeta):
         """
         Set notification rules for this bucket.
         """
-        return self.api.session.set_bucket_notification_rules(self.id_, rules)
+        return self.api.session.set_bucket_notification_rules(self.id_, list(rules))
 
 
 class BucketFactory:

@@ -89,7 +89,7 @@ def sync_detailed(
 
      Accepts a brief and returns the new draft **at once, in `generating`, with no files yet**. A durable
     workflow writes the site — a real multi-page site takes one to three minutes, which no request can
-    hold (D20191) — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
+    hold — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
     `listSiteBuilds` or `getSiteBuild` to watch it. Nothing is public until `publishSiteBuild` is
     called.
 
@@ -147,7 +147,7 @@ def sync(
 
      Accepts a brief and returns the new draft **at once, in `generating`, with no files yet**. A durable
     workflow writes the site — a real multi-page site takes one to three minutes, which no request can
-    hold (D20191) — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
+    hold — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
     `listSiteBuilds` or `getSiteBuild` to watch it. Nothing is public until `publishSiteBuild` is
     called.
 
@@ -200,7 +200,7 @@ async def asyncio_detailed(
 
      Accepts a brief and returns the new draft **at once, in `generating`, with no files yet**. A durable
     workflow writes the site — a real multi-page site takes one to three minutes, which no request can
-    hold (D20191) — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
+    hold — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
     `listSiteBuilds` or `getSiteBuild` to watch it. Nothing is public until `publishSiteBuild` is
     called.
 
@@ -256,7 +256,7 @@ async def asyncio(
 
      Accepts a brief and returns the new draft **at once, in `generating`, with no files yet**. A durable
     workflow writes the site — a real multi-page site takes one to three minutes, which no request can
-    hold (D20191) — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
+    hold — and the row settles to `drafted`, or to `failed` with a reason in `error`. Poll
     `listSiteBuilds` or `getSiteBuild` to watch it. Nothing is public until `publishSiteBuild` is
     called.
 

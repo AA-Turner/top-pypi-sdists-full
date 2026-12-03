@@ -99,7 +99,7 @@ def sync_detailed(
     `sites.view` — asking how fast your own page is changes nothing about it.
 
     **Returns `202`, never the measurement.** A Lighthouse run takes 10-30 seconds; holding the request
-    open is the uncached hot-path work CLAUDE.md 2.16 forbids and it times out behind Cloudflare. Poll
+    open is the uncached hot-path work forbids and it times out behind Cloudflare. Poll
     `getSiteVitalsCheck` with the returned `id` until `status` is `done` or `failed`.
 
     **A URL outside this site is a `404`, not a `403`.** A 403 would confirm that some other
@@ -131,7 +131,7 @@ def sync_detailed(
     count against it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VitalsCheckRequest):
 
@@ -168,7 +168,7 @@ def sync(
     `sites.view` — asking how fast your own page is changes nothing about it.
 
     **Returns `202`, never the measurement.** A Lighthouse run takes 10-30 seconds; holding the request
-    open is the uncached hot-path work CLAUDE.md 2.16 forbids and it times out behind Cloudflare. Poll
+    open is the uncached hot-path work forbids and it times out behind Cloudflare. Poll
     `getSiteVitalsCheck` with the returned `id` until `status` is `done` or `failed`.
 
     **A URL outside this site is a `404`, not a `403`.** A 403 would confirm that some other
@@ -200,7 +200,7 @@ def sync(
     count against it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VitalsCheckRequest):
 
@@ -232,7 +232,7 @@ async def asyncio_detailed(
     `sites.view` — asking how fast your own page is changes nothing about it.
 
     **Returns `202`, never the measurement.** A Lighthouse run takes 10-30 seconds; holding the request
-    open is the uncached hot-path work CLAUDE.md 2.16 forbids and it times out behind Cloudflare. Poll
+    open is the uncached hot-path work forbids and it times out behind Cloudflare. Poll
     `getSiteVitalsCheck` with the returned `id` until `status` is `done` or `failed`.
 
     **A URL outside this site is a `404`, not a `403`.** A 403 would confirm that some other
@@ -264,7 +264,7 @@ async def asyncio_detailed(
     count against it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VitalsCheckRequest):
 
@@ -299,7 +299,7 @@ async def asyncio(
     `sites.view` — asking how fast your own page is changes nothing about it.
 
     **Returns `202`, never the measurement.** A Lighthouse run takes 10-30 seconds; holding the request
-    open is the uncached hot-path work CLAUDE.md 2.16 forbids and it times out behind Cloudflare. Poll
+    open is the uncached hot-path work forbids and it times out behind Cloudflare. Poll
     `getSiteVitalsCheck` with the returned `id` until `status` is `done` or `failed`.
 
     **A URL outside this site is a `404`, not a `403`.** A 403 would confirm that some other
@@ -331,7 +331,7 @@ async def asyncio(
     count against it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VitalsCheckRequest):
 

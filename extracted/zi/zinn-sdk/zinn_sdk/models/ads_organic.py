@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AdsOrganic")
 
 @_attrs_define
 class AdsOrganic:
-    """za-191 / za-N3 (docs/1006 §78): paid beside organic for one Google Ads account, and the saver's thresholds.
+    """za-191 / za-N3: paid beside organic for one Google Ads account, and the saver's thresholds.
 
     Attributes:
         connection_id (UUID):

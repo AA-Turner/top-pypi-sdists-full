@@ -43,10 +43,9 @@ class AdsSiteTag:
         install (AdsSiteTagInstall):
         served (AdsSiteTagServed | Unset): za-126: the ids this site actually serves — its own, else the organisation's
             tracking hub's.
-        shield (AdsSiteTagShield | Unset): What the click shield has seen through this tag (SHIELDTAG,
-            docs/1006.d/features/za-316-shieldtag.md): when the last paid-click landing beacon arrived and the clicks scored
-            from it in 30 days. Set on the list and the single read; the tag protects a site we do not host as soon as it is
-            installed and the organisation has the shield.
+        shield (AdsSiteTagShield | Unset): What the click shield has seen through this tag: when the last paid-click
+            landing beacon arrived and the clicks scored from it in 30 days. Set on the list and the single read; the tag
+            protects a site we do not host as soon as it is installed and the organisation has the shield.
     """
 
     id: UUID

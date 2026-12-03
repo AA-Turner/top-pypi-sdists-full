@@ -109,7 +109,12 @@ _PIN_LINE_RE = re.compile(rb"(?m)^snapshot pinned\r?$")
 # 1.5.0-union.4 adds unionai/juicefs#52: a read or compaction that was
 # canceled (read-ahead nobody needs any more, a compaction cut short at
 # unmount) logs at DEBUG instead of WARNING; every other error still warns.
-_CLIENT_VERSION = "1.5.0-union.4"
+# 1.5.0-union.5 adds unionai/juicefs#54 and #55: a binary or JSON load (what
+# Volume.clone() runs) rebuilt nextChunk from whole slice IDs, writer-session
+# domain included, so a clone's counter landed past its 42-bit lane: the clone
+# could not be cloned again and its writers got ENOSPC. The load now compares
+# raw parts while the dumped counter is inside the lane.
+_CLIENT_VERSION = "1.5.0-union.5"
 
 
 # --- JuiceFS client mechanics ------------------------------------------------
@@ -568,6 +573,36 @@ def _read_staging_blocks(mount_path: str) -> Optional[int]:
         total += value
     # ``.stats`` was readable: even if it carried no staging gauge, that's a
     # definitive "nothing staged" (0), not "unknown" (None).
+    return total
+
+
+# Writes the client refused with ENOSPC during this mount, from the
+# ``fuse_ops_io_errors`` counter (``.stats`` renders its errno label into the
+# name). The one place the client returns ENOSPC is the slice allocator running
+# out of its writer session's 42-bit lane (juicefs pkg/meta NewSlice); volumes
+# are formatted without a capacity, so there is no other source. A FUSE
+# passthrough write lands in a staging file and is copied into the volume after
+# close(2) has already returned 0, so this refusal never reaches the writer: the
+# counter is the only trace of it.
+_REFUSED_WRITE_TOKEN = "fuse_ops_io_errors_ENOSPC"
+
+
+def _read_refused_writes(mount_path: str) -> Optional[int]:
+    """How many operations this mount's client refused with ENOSPC; ``None`` if ``.stats`` is unreadable."""
+    try:
+        with open(os.path.join(mount_path, ".stats")) as f:
+            raw = f.read()
+    except OSError:
+        return None
+    total = 0
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].endswith(_REFUSED_WRITE_TOKEN):
+            continue
+        try:
+            total += int(float(parts[-1]))
+        except ValueError:
+            continue
     return total
 
 
@@ -1136,6 +1171,12 @@ class JuiceFSVolumeBackend:
         ``False`` on timeout. See :func:`_drain_writeback`.
         """
         return await _drain_writeback.aio(mount_path, timeout=timeout)
+
+    def refused_writes(self, mount_path: str) -> Optional[int]:
+        """Operations the client at *mount_path* refused with ENOSPC since it
+        mounted, or ``None`` when that can't be read. See :func:`_read_refused_writes`.
+        """
+        return _read_refused_writes(mount_path)
 
     def query_stats_via_mount(self, mount_path: str) -> tuple[Optional[int], Optional[int]]:
         """Return ``(used_bytes, inode_count)`` by reading ``statvfs`` against

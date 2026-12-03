@@ -20,7 +20,7 @@ T = TypeVar("T", bound="TranslationBundle")
 class TranslationBundle:
     """
     Attributes:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         generated_at (datetime.datetime): When this bundle was assembled (server time).
         entries (TranslationBundleEntries): `object_ref` -> `field` -> the translated entry. Entries with no text yet
             are omitted rather than returned blank. Example: {'page:pricing': {'title': {'text': 'Tarification', 'status':

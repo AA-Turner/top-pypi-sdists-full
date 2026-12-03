@@ -15,6 +15,13 @@ class ModelPricing(BaseModel):
 
   output: float
 
+  train: float | None = None
+  """
+    Price of each token a training step trains on. Training runs also pay the input and
+    output prices for the tokens their rollouts sample. Null for models that cannot be
+    trained.
+    """
+
 
 class SupportedModelInfo(BaseModel):
   base_model_slug: BaseModelSlug

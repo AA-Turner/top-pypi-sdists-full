@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePurchase]:
     """Accept delivery — the act that releases the seller's money.
 
-     docs/82 §3. The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases
-    the vendor's payout. The warning belongs on the client, before the button is pressed — an endpoint
-    cannot warn anybody.
+     The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases the vendor's
+    payout. The warning belongs on the client, before the button is pressed — an endpoint cannot warn
+    anybody.
 
     Answers **200** on a replay as well as on the first call. The buyer's click and the auto-accept
     timer genuinely race, so acceptance converges rather than raising: a retried request from a client
@@ -119,9 +119,9 @@ def sync(
 ) -> Error | MarketplacePurchase | None:
     """Accept delivery — the act that releases the seller's money.
 
-     docs/82 §3. The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases
-    the vendor's payout. The warning belongs on the client, before the button is pressed — an endpoint
-    cannot warn anybody.
+     The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases the vendor's
+    payout. The warning belongs on the client, before the button is pressed — an endpoint cannot warn
+    anybody.
 
     Answers **200** on a replay as well as on the first call. The buyer's click and the auto-accept
     timer genuinely race, so acceptance converges rather than raising: a retried request from a client
@@ -155,9 +155,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePurchase]:
     """Accept delivery — the act that releases the seller's money.
 
-     docs/82 §3. The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases
-    the vendor's payout. The warning belongs on the client, before the button is pressed — an endpoint
-    cannot warn anybody.
+     The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases the vendor's
+    payout. The warning belongs on the client, before the button is pressed — an endpoint cannot warn
+    anybody.
 
     Answers **200** on a replay as well as on the first call. The buyer's click and the auto-accept
     timer genuinely race, so acceptance converges rather than raising: a retried request from a client
@@ -194,9 +194,9 @@ async def asyncio(
 ) -> Error | MarketplacePurchase | None:
     """Accept delivery — the act that releases the seller's money.
 
-     docs/82 §3. The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases
-    the vendor's payout. The warning belongs on the client, before the button is pressed — an endpoint
-    cannot warn anybody.
+     The buyer's **explicit act**, and it is FINAL: it ends the refund window and releases the vendor's
+    payout. The warning belongs on the client, before the button is pressed — an endpoint cannot warn
+    anybody.
 
     Answers **200** on a replay as well as on the first call. The buyer's click and the auto-accept
     timer genuinely race, so acceptance converges rather than raising: a retried request from a client

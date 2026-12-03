@@ -120,7 +120,7 @@ def sync_detailed(
     service migration: nothing is charged.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ManagedMigrationRequest | Unset): ⛔ Carries **no credentials, by design**. A staff-
@@ -177,7 +177,7 @@ def sync(
     service migration: nothing is charged.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ManagedMigrationRequest | Unset): ⛔ Carries **no credentials, by design**. A staff-
@@ -229,7 +229,7 @@ async def asyncio_detailed(
     service migration: nothing is charged.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ManagedMigrationRequest | Unset): ⛔ Carries **no credentials, by design**. A staff-
@@ -284,7 +284,7 @@ async def asyncio(
     service migration: nothing is charged.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ManagedMigrationRequest | Unset): ⛔ Carries **no credentials, by design**. A staff-

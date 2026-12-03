@@ -647,13 +647,34 @@ def _from_row_parents(
     if (
         not group.grain_components
         or _read_only_by_final(group_graph, attrs, gid)
-        or not any(
-            attrs[parent].derivation in (*GROUPING_DERIVATIONS, Derivation.WINDOW)
-            for parent in parents
-        )
+        or not any(_projects_rows(group_graph, attrs, parent) for parent in parents)
     ):
         return passed
     return passed & _determined(group.grain_components, environment)
+
+
+def _projects_rows(
+    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
+) -> bool:
+    """A parent whose rows stand at its own grain: a grouping or window
+    stage, or a filter beside one (`tree_form ? total > 3` at `species`
+    pairs its rows with the total there), so a consumer of it is projected
+    to its grain too (`Filters.row_stream_beside_projected_parent`). A set
+    it only tests membership in pairs no row with it
+    (`Filters.membership_set_projects_no_rows`)."""
+    group = attrs[gid]
+    if group.derivation in (*GROUPING_DERIVATIONS, Derivation.WINDOW):
+        return True
+    return (
+        group.derivation == Derivation.FILTER
+        and bool(group.grain_components)
+        and not _read_only_by_final(group_graph, attrs, gid)
+        and any(
+            _projects_rows(group_graph, attrs, c.parent_group_id)
+            for c in group.input_contracts
+            if c.channel == InputChannel.ROW_STREAM and c.parent_group_id in attrs
+        )
+    )
 
 
 def _read_only_by_final(
@@ -1064,6 +1085,22 @@ def _filter_output_keys(
     )
 
 
+def _delivered_value_grain(
+    group: GroupAttrs,
+    delivered: Sequence[BuildConcept],
+    held: frozenset[str],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """A filter's rows delivering a grouped value they carry (`count(tree_id)
+    by city, tree_form` beside `v0`) are keyed by that value's grain, held
+    or not among the filter's own columns: pairing on less fans the value
+    out (`Filters.delivered_value_pairs_on_its_grain`)."""
+    if group.derivation != Derivation.FILTER:
+        return frozenset()
+    grouped = [c.address for c in delivered if _grouped(c.address, environment)]
+    return lineage_pinned_grain(grouped, environment) & held
+
+
 def _looked_up_keys(
     keys: frozenset[str],
     identity: frozenset[str],
@@ -1190,6 +1227,7 @@ def plan_final_join(
             else frozenset()
         )
         | _filter_output_keys(attrs[gid], environment)
+        | _delivered_value_grain(attrs[gid], cover[gid], held_by(gid), environment)
         for gid in contributors
     }
     members = environment.all_scoped_join_group_members()
@@ -1309,7 +1347,9 @@ def plan_final_join(
         or pairing.kind == PairingKind.SCALAR
     )
     if columns:
-        pairings = tuple(_keyed_on_held(p, columns, carries) for p in pairings)
+        pairings = tuple(
+            _keyed_on_held(p, columns, carries, pins, environment) for p in pairings
+        )
     plan = JoinPlan(
         contributors,
         pins,
@@ -1332,21 +1372,31 @@ def _keyed_on_held(
     pairing: Pairing,
     columns: Mapping[str, frozenset[str]],
     carries: dict[str, frozenset[str]],
+    pins: Mapping[str, frozenset[str]],
+    environment: BuildEnvironment,
 ) -> Pairing:
     """A filter claims the select's grain but holds its groups' keys: where
     its node lacks a key of the pairing, the columns the keys determine and
     it holds key it in that key's place, for resolve drops a key a side lacks
-    (`Filters.built_filter_keys_its_groups`)."""
-    promoted = frozenset().union(
-        *(
-            pairing.implied & held & carries[other]
-            for side, other in (
-                (pairing.left, pairing.right),
-                (pairing.right, pairing.left),
-            )
-            if (held := columns.get(side)) is not None and pairing.keys - held
-        )
-    )
+    (`Filters.built_filter_keys_its_groups`). A key of its own rows the
+    missing one determines does too: `tree_form` for a claimed `tree_id`
+    (`Filters.claimed_key_pairs_on_held`)."""
+    promoted: frozenset[str] = frozenset()
+    for side, other in ((pairing.left, pairing.right), (pairing.right, pairing.left)):
+        held = columns.get(side)
+        if held is None or not (missing := pairing.keys - held):
+            continue
+        keyed = pairing.implied & held & carries[other]
+        # a key of the side's own rows the missing one determines: the other
+        # side looks it up off a key it carries
+        looked_up = (
+            strict_fd_closure(environment, missing)
+            & held
+            & pins[side]
+            & strict_fd_closure(environment, carries[other])
+        ) - pairing.keys
+        carries[other] |= looked_up
+        promoted |= keyed | looked_up
     if not promoted:
         return pairing
     return replace(

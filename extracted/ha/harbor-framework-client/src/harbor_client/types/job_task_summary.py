@@ -33,6 +33,8 @@ class JobTaskSummary(BaseModel):
     :type output_tokens: JobTaskSummaryOutputTokens
     :param cache_tokens: cache_tokens
     :type cache_tokens: JobTaskSummaryCacheTokens
+    :param cache_write_tokens: Cache-write input tokens, a subset of input_tokens. null means not reported; 0 means reported zero.
+    :type cache_write_tokens: JobTaskSummaryCacheWriteTokens
     :param cost_usd: cost_usd
     :type cost_usd: JobTaskSummaryCostUsd
     :param n_trials: n_trials
@@ -58,6 +60,9 @@ class JobTaskSummary(BaseModel):
     input_tokens: Optional[JobTaskSummaryInputTokens]
     output_tokens: Optional[JobTaskSummaryOutputTokens]
     cache_tokens: Optional[JobTaskSummaryCacheTokens]
+    cache_write_tokens: Optional[JobTaskSummaryCacheWriteTokens] = Field(
+        description="Cache-write input tokens, a subset of input_tokens. null means not reported; 0 means reported zero."
+    )
     cost_usd: Optional[JobTaskSummaryCostUsd]
     n_trials: int
     n_completed: int
@@ -110,6 +115,21 @@ JobTaskSummaryCacheTokens = Union[float, str]
 from pydantic import TypeAdapter
 
 JobTaskSummaryCacheTokens_adapter = TypeAdapter(JobTaskSummaryCacheTokens)
+
+
+JobTaskSummaryCacheWriteTokensOne = typing.Union[
+    typing.Literal["Infinity", "-Infinity", "NaN"], typing.Any
+]
+
+
+# Union type for JobTaskSummaryCacheWriteTokens
+# Pydantic will attempt to validate against each type in order
+JobTaskSummaryCacheWriteTokens = Union[float, str]
+# TypeAdapter for runtime validation of JobTaskSummaryCacheWriteTokens
+# This allows validation of Union types which are not directly instantiable
+from pydantic import TypeAdapter
+
+JobTaskSummaryCacheWriteTokens_adapter = TypeAdapter(JobTaskSummaryCacheWriteTokens)
 
 
 JobTaskSummaryCostUsdOne = typing.Union[

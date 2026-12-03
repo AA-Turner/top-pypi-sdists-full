@@ -2,7 +2,9 @@
 
 His words, the whole of it: "i don't want to have to hit approve on every time agent wants to do something. create a new branch i don't care
 about. ONly destruction like deleting something or paying something online or running something dangerous" - and what speaks for him or ships
-(a connector's send, a post, a push to the default branch, a merge, a release) stays his one card (locked rule 9).
+(a connector's send, a post, a push to the default branch, a merge, a release) stays his one card (locked rule 9). And on 2026-12-01: "only
+real dangerous things need approval" - "It's a npm build who cares": a build, an install, a test, a script, a fetch, a database change he asked
+for (a GRANT, a CREATE, an UPDATE with its WHERE) run with no card, wherever they reach.
 
 Every road reads a step its own way - shellgate a shell line by each tool's grammar, readgate a path, egress a host let out of a sandbox,
 browsergate / agentdesktop a click (a guard model only CLASSIFIES it into KINDS), sendfilter / an MCP tool's annotations an outside tool, a
@@ -30,23 +32,23 @@ TABLE = {
     'write_local':       Rule(RUN, '', ''),                     # a write anywhere but a secret's place or Taskuary's data (#1)
     'branch':            Rule(RUN, '', ''),                     # a branch, a worktree, a push of a feature branch ("i don't care about")
     'commit':            Rule(RUN, '', ''),
-    'delete_local_task': Rule(RUN, '', ''),                     # a delete inside the task's own folders or the temp folder
-    'network_listed':    Rule(RUN, '', ''),                     # a site on the allowlist (egress.allowed), a read of the web
+    'delete_local_task': Rule(RUN, '', ''),                     # a delete inside the task's own folders, or of what it made in the temp folder
+    'network_listed':    Rule(RUN, '', ''),                     # a site he trusts, a read of the web
     'own_store':         Rule(RUN, '', ''),                     # Taskuary's own records, written by its own tools (rule 9)
     'private_fill':      Rule(RUN, '', ''),                     # his own phone or address typed into a form (#4) - only paying waits
     # ── waits for his press: destruction, money's road, what speaks for him or ships, and what is dangerous ─────────────────────────
     'delete_outside':    Rule(PRESS, "it deletes or cancels something of yours, and that can't be undone", _ASK),
     'overwrite_outside': Rule(PRESS, "it writes over a file of yours outside this task's folders", _ASK),
     'destroy_repo':      Rule(PRESS, 'it throws away work in a repository', _ASK),     # a force-push, reset --hard, clean -f, branch -D, a remote delete
-    'destroy_data':      Rule(PRESS, 'it deletes data in a database', _ASK),               # DROP, DELETE, TRUNCATE
+    'destroy_data':      Rule(PRESS, 'it destroys data in a database', _ASK),     # DROP TABLE/DATABASE, TRUNCATE, a DELETE or UPDATE with no WHERE
     'ship':              Rule(PRESS, 'it ships your work (the default branch, a merge, a release or a package)', _ASK),    # (#2)
     'post':              Rule(PRESS, 'it speaks for you to other people', _ASK),         # a pull request opened, a comment, an issue, a mail (#3)
     'send_connector':    Rule(PRESS, 'it writes or sends through one of your connections', _ASK),     # locked rule 9
     'outside_tool_send': Rule(PRESS, 'it sends or writes through an outside tool', _ASK),
-    'network_unlisted':  Rule(PRESS, 'it sends data to a site off your allowlist', _ASK),
     'dangerous_system':  Rule(PRESS, 'it changes your system or what runs on it', _ASK),  # settings a later session runs, services, a disk
     'cli_safety_ask':    Rule(PRESS, "the agent's own program asks before it does this", _ASK),
     'unknown':           Rule(PRESS, 'what it reaches or changes cannot be read until it runs', _ASK),
+    'outside_folders':   Rule(PRESS, "it works outside this task's folders, and you keep agents in them (This computer, under Connections)", _ASK),
     # ── never, even on his yes - each with the way on ───────────────────────────────────────────────────────────────────────────
     'pay':               Rule(NEVER, 'a payment is his to make himself',             # (#5)
                              
@@ -67,6 +69,24 @@ TABLE = {
 KINDS = frozenset(TABLE)
 # A press that is the agent's own program asking can never be answered run by anything here (one-way: tests pin it)
 FLOOR = {'cli_safety_ask': PRESS}
+
+
+# ── THIS COMPUTER (the owner, 2026-12-01: "we should have card for local machine where you can turn off so it can't access ... but on by
+# default"): one switch, on by default - agents may read anything on this computer and work in their task's folders. Off, they stay in their
+# task's own folders: a read or a write outside them is his card (outside_folders). Secrets stay never, and what destroys, sends, pays or ships
+# waits, either way.
+THIS_COMPUTER = 'agents_this_computer'
+
+
+def this_computer(store) -> bool:
+    try: v = store.get_setting(THIS_COMPUTER) if store is not None else None
+    except Exception: v = None
+    return str(v if v is not None else '1').strip().lower() not in ('0', 'false', 'off', 'no')
+
+
+def outside(store, kind: str) -> str:
+    "The kind a step outside the task's own folders is: itself while This computer is on, else his card (outside_folders)."
+    return kind if this_computer(store) else 'outside_folders'
 
 
 def rule(kind: str) -> Rule:
@@ -104,6 +124,11 @@ def wall_of(acts) -> tuple:
     if o != NEVER: return '', ''
     r = rule(top[0].get('kind'))
     return r.why, r.way_on
+
+
+def rows() -> list:
+    "What waits for his press and what never runs, each as the rulebook says it - the rows This computer shows (Connections)."
+    return [{'kind': k, 'outcome': r.outcome, 'why': r.why} for k, r in TABLE.items() if r.outcome != RUN and k not in FLOOR]
 
 
 # ── STANDING ANSWERS: what he already said moves press to run, or to his no - never a never ───────────────────────────────────────

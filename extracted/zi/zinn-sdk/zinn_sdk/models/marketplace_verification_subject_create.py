@@ -23,9 +23,9 @@ class MarketplaceVerificationSubjectCreate:
         full_name (str):
         ownership_percent (int | Unset):
         is_authorised (bool | Unset):
-        first_name (str | Unset): DAC7 reports an individual seller's name as separate elements (docs/298 §2a). ⭐ Beside
-            `full_name`, not instead of it: that is the name as it appears on the identity DOCUMENT, which is what a
-            reviewer compares against a passport, and the two can legitimately differ.
+        first_name (str | Unset): DAC7 reports an individual seller's name as separate elements. ⭐ Beside `full_name`,
+            not instead of it: that is the name as it appears on the identity DOCUMENT, which is what a reviewer compares
+            against a passport, and the two can legitimately differ.
         last_name (str | Unset):
         date_of_birth (datetime.date | Unset): ⛔ Mandatory in HMRC's schema for an individual seller —
             `PersonParty_Type` declares `BirthInfo` without `minOccurs="0"` — so a file without one produces a return HMRC

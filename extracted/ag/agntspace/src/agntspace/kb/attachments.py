@@ -16,9 +16,13 @@ the wiki. So attaching does two things:
 
 The files of a scope (a base, a taxonomy folder, a project's bases, or the
 whole wiki) are the bases' ``library/`` sources plus their ``attachments/``.
-For a taxonomy folder: the library files filed under that taxonomy path
-(the thematic library layout mirrors the taxonomy) plus the attachments of
-the folder's articles.
+For a taxonomy folder: the library files the folder's ARTICLES name as their
+sources, the library files filed under that taxonomy path, and the
+attachments of the folder's articles. The articles decide, because where a
+file sits on disk is a filing layout, not what it is about: the type-date
+layout puts every image in ``library/image/<month>/``, so a rule that read
+only ``library/<taxonomy>/`` showed no image in any folder (2026-11-24, 484
+images, 0 in every folder).
 
 Deterministic file I/O and path mapping only (Rule 12). Every path that
 leaves this module is LOGICAL (``knowledge/<kb>/...``, forward slashes):
@@ -30,10 +34,11 @@ broken thumbnail (caught in the browser, 2026-11-22).
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from agntspace.infra.path_security import is_inside
 from agntspace.vault import file_ops
 
 ATTACHMENTS_DIR = "attachments"
@@ -166,12 +171,17 @@ def list_scope_files(
     kbs: Iterable[str],
     taxonomy_path: str | None = None,
     article_slugs: Iterable[str] | None = None,
+    source_names: Mapping[str, Iterable[str]] | None = None,
 ) -> list[WikiFile]:
     """The files of a wiki scope, newest first.
 
-    ``kbs``: the bases to read. ``taxonomy_path``: keep only library files
-    filed under that path (and below). ``article_slugs``: keep only those
-    articles' attachments (None keeps every attachment).
+    ``kbs``: the bases to read. ``taxonomy_path``: narrow the library to a
+    folder: a file is kept when it is filed under that path (and below) OR
+    its name is in ``source_names[kb]``, the source file names of the
+    folder's articles in that base (an article's ``sources:`` holds file
+    names, and a name is matched inside its own base only).
+    ``article_slugs``: keep only those articles' attachments (None keeps
+    every attachment).
     """
     root = Path(paths.root_dir).resolve()
     keep_slugs = set(article_slugs) if article_slugs is not None else None
@@ -180,8 +190,14 @@ def list_scope_files(
     for kb in kbs:
         kb_dir = _kb_dir(paths, kb)
         library = kb_dir / "library"
-        lib_base = library / tax if tax else library
-        for p in _walk_files(lib_base):
+        names = {str(n).lower() for n in (source_names or {}).get(kb, ())} if tax else set()
+        filed_under = library / tax if tax else None
+        # With source names to match, every library file is a candidate;
+        # without them only the folder's own directory can hold a match.
+        walk_base = library if (not tax or names) else library / tax
+        for p in _walk_files(walk_base):
+            if tax and p.name.lower() not in names and not is_inside(p, filed_under):
+                continue
             if (f := _describe(paths, root, p, kb=kb, source="library")) is not None:
                 out.append(f)
         attach_root = kb_dir / ATTACHMENTS_DIR

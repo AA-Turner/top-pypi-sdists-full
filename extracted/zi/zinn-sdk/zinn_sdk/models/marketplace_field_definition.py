@@ -36,13 +36,13 @@ class MarketplaceFieldDefinition:
             text and links have one value per listing, so a filter built on them offers every listing its own option and
             matches nothing else. A per-package field and a private field are both refused too — the first has no single
             value to match on, the second would be published by its own filter list.
-        public (bool | Unset): Defaults true, except for `domain`, `url` and `file`, which default **closed** — docs/83
-            §3's whole argument is that the domain is what the buyer is paying to learn.
+        public (bool | Unset): Defaults true, except for `domain`, `url` and `file`, which default **closed** — §3's
+            whole argument is that the domain is what the buyer is paying to learn.
         per_package (bool | Unset):
-        material (bool | Unset): Whether editing this field on a LIVE listing sends it back for review (docs/78 §4.3). ⛔
-            Defaults **true**, and the direction is the security property: if the default were "cosmetic", the evasion
-            writes itself — submit a clean listing, get it approved, then edit the description to whatever the content
-            policy would have refused. Marking a field cosmetic is an explicit act by the operator who added it.
+        material (bool | Unset): Whether editing this field on a LIVE listing sends it back for review. ⛔ Defaults
+            **true**, and the direction is the security property: if the default were "cosmetic", the evasion writes itself
+            — submit a clean listing, get it approved, then edit the description to whatever the content policy would have
+            refused. Marking a field cosmetic is an explicit act by the operator who added it.
         deprecated (bool | Unset): Hidden on the authoring form, still rendered on listings that already carry it. This
             is what replaces deleting a field.
         min_ (None | str | Unset):

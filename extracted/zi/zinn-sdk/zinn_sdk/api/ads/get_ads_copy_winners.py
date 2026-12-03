@@ -83,11 +83,11 @@ def sync_detailed(
     against the campaign's other ads at `confidence_pct`, with at least `min_clicks` clicks and
     `min_conversions` conversions over `lookback_days`) and offers each winner - its ad and keyword set
     - to the same org's other campaigns, countries and connected accounts on the same website,
-    translated in one batched call where the language differs and checked by the ad-quality gate
-    (docs/1006 §91). Copies are ordinary changes on the TARGET connection (`listAdsChanges`): approve-
-    first in mode `suggest`; approved at once with Undo in mode `auto` when that account's `campaigns`
-    class is Automatic. `pending` counts this account's copies waiting anywhere in the org. Read from
-    stored rows, never a network call in the request.
+    translated in one batched call where the language differs and checked by the ad-quality gate. Copies
+    are ordinary changes on the TARGET connection (`listAdsChanges`): approve-first in mode `suggest`;
+    approved at once with Undo in mode `auto` when that account's `campaigns` class is Automatic.
+    `pending` counts this account's copies waiting anywhere in the org. Read from stored rows, never a
+    network call in the request.
 
     Args:
         connection_id (UUID):
@@ -123,11 +123,11 @@ def sync(
     against the campaign's other ads at `confidence_pct`, with at least `min_clicks` clicks and
     `min_conversions` conversions over `lookback_days`) and offers each winner - its ad and keyword set
     - to the same org's other campaigns, countries and connected accounts on the same website,
-    translated in one batched call where the language differs and checked by the ad-quality gate
-    (docs/1006 §91). Copies are ordinary changes on the TARGET connection (`listAdsChanges`): approve-
-    first in mode `suggest`; approved at once with Undo in mode `auto` when that account's `campaigns`
-    class is Automatic. `pending` counts this account's copies waiting anywhere in the org. Read from
-    stored rows, never a network call in the request.
+    translated in one batched call where the language differs and checked by the ad-quality gate. Copies
+    are ordinary changes on the TARGET connection (`listAdsChanges`): approve-first in mode `suggest`;
+    approved at once with Undo in mode `auto` when that account's `campaigns` class is Automatic.
+    `pending` counts this account's copies waiting anywhere in the org. Read from stored rows, never a
+    network call in the request.
 
     Args:
         connection_id (UUID):
@@ -158,11 +158,11 @@ async def asyncio_detailed(
     against the campaign's other ads at `confidence_pct`, with at least `min_clicks` clicks and
     `min_conversions` conversions over `lookback_days`) and offers each winner - its ad and keyword set
     - to the same org's other campaigns, countries and connected accounts on the same website,
-    translated in one batched call where the language differs and checked by the ad-quality gate
-    (docs/1006 §91). Copies are ordinary changes on the TARGET connection (`listAdsChanges`): approve-
-    first in mode `suggest`; approved at once with Undo in mode `auto` when that account's `campaigns`
-    class is Automatic. `pending` counts this account's copies waiting anywhere in the org. Read from
-    stored rows, never a network call in the request.
+    translated in one batched call where the language differs and checked by the ad-quality gate. Copies
+    are ordinary changes on the TARGET connection (`listAdsChanges`): approve-first in mode `suggest`;
+    approved at once with Undo in mode `auto` when that account's `campaigns` class is Automatic.
+    `pending` counts this account's copies waiting anywhere in the org. Read from stored rows, never a
+    network call in the request.
 
     Args:
         connection_id (UUID):
@@ -196,11 +196,11 @@ async def asyncio(
     against the campaign's other ads at `confidence_pct`, with at least `min_clicks` clicks and
     `min_conversions` conversions over `lookback_days`) and offers each winner - its ad and keyword set
     - to the same org's other campaigns, countries and connected accounts on the same website,
-    translated in one batched call where the language differs and checked by the ad-quality gate
-    (docs/1006 §91). Copies are ordinary changes on the TARGET connection (`listAdsChanges`): approve-
-    first in mode `suggest`; approved at once with Undo in mode `auto` when that account's `campaigns`
-    class is Automatic. `pending` counts this account's copies waiting anywhere in the org. Read from
-    stored rows, never a network call in the request.
+    translated in one batched call where the language differs and checked by the ad-quality gate. Copies
+    are ordinary changes on the TARGET connection (`listAdsChanges`): approve-first in mode `suggest`;
+    approved at once with Undo in mode `auto` when that account's `campaigns` class is Automatic.
+    `pending` counts this account's copies waiting anywhere in the org. Read from stored rows, never a
+    network call in the request.
 
     Args:
         connection_id (UUID):

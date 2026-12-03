@@ -14,7 +14,7 @@ T = TypeVar("T", bound="AdsLandingPage")
 
 @_attrs_define
 class AdsLandingPage:
-    """One ad final URL's last daily check (LPDIAG2, docs/1006 §41).
+    """One ad final URL's last daily check.
 
     Attributes:
         url (str):

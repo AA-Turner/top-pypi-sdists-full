@@ -18,8 +18,7 @@ T = TypeVar("T", bound="SiteDeploy")
 class SiteDeploy:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         target (DeployTarget | None): Null when no target can be derived yet.
         status (DeployStatus): `idle` means the site has never been deployed. It is reported, never stored — a stored
             idle would be a second way to say "no deployments" that could contradict the first.

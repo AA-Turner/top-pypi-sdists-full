@@ -13,6 +13,8 @@ Usage::
     from mypy_boto3_acm_pca.client import ACMPCAClient
     from mypy_boto3_acm_pca.paginator import (
         ListCertificateAuthoritiesPaginator,
+        ListCertificateAuthorityAssociationsPaginator,
+        ListCertificateAuthorityReplicasPaginator,
         ListPermissionsPaginator,
         ListTagsPaginator,
     )
@@ -21,6 +23,8 @@ Usage::
     client: ACMPCAClient = session.client("acm-pca")
 
     list_certificate_authorities_paginator: ListCertificateAuthoritiesPaginator = client.get_paginator("list_certificate_authorities")
+    list_certificate_authority_associations_paginator: ListCertificateAuthorityAssociationsPaginator = client.get_paginator("list_certificate_authority_associations")
+    list_certificate_authority_replicas_paginator: ListCertificateAuthorityReplicasPaginator = client.get_paginator("list_certificate_authority_replicas")
     list_permissions_paginator: ListPermissionsPaginator = client.get_paginator("list_permissions")
     list_tags_paginator: ListTagsPaginator = client.get_paginator("list_tags")
     ```
@@ -36,6 +40,10 @@ from botocore.paginate import PageIterator, Paginator
 from .type_defs import (
     ListCertificateAuthoritiesRequestPaginateTypeDef,
     ListCertificateAuthoritiesResponseTypeDef,
+    ListCertificateAuthorityAssociationsRequestPaginateTypeDef,
+    ListCertificateAuthorityAssociationsResponseTypeDef,
+    ListCertificateAuthorityReplicasRequestPaginateTypeDef,
+    ListCertificateAuthorityReplicasResponseTypeDef,
     ListPermissionsRequestPaginateTypeDef,
     ListPermissionsResponseTypeDef,
     ListTagsRequestPaginateTypeDef,
@@ -48,7 +56,13 @@ else:
     from typing_extensions import Unpack
 
 
-__all__ = ("ListCertificateAuthoritiesPaginator", "ListPermissionsPaginator", "ListTagsPaginator")
+__all__ = (
+    "ListCertificateAuthoritiesPaginator",
+    "ListCertificateAuthorityAssociationsPaginator",
+    "ListCertificateAuthorityReplicasPaginator",
+    "ListPermissionsPaginator",
+    "ListTagsPaginator",
+)
 
 
 if TYPE_CHECKING:
@@ -69,6 +83,54 @@ class ListCertificateAuthoritiesPaginator(_ListCertificateAuthoritiesPaginatorBa
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/paginator/ListCertificateAuthorities.html#ACMPCA.Paginator.ListCertificateAuthorities.paginate)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/paginators/#listcertificateauthoritiespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListCertificateAuthorityAssociationsPaginatorBase = Paginator[
+        ListCertificateAuthorityAssociationsResponseTypeDef
+    ]
+else:
+    _ListCertificateAuthorityAssociationsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListCertificateAuthorityAssociationsPaginator(
+    _ListCertificateAuthorityAssociationsPaginatorBase
+):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/paginator/ListCertificateAuthorityAssociations.html#ACMPCA.Paginator.ListCertificateAuthorityAssociations)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/paginators/#listcertificateauthorityassociationspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListCertificateAuthorityAssociationsRequestPaginateTypeDef]
+    ) -> PageIterator[ListCertificateAuthorityAssociationsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/paginator/ListCertificateAuthorityAssociations.html#ACMPCA.Paginator.ListCertificateAuthorityAssociations.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/paginators/#listcertificateauthorityassociationspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListCertificateAuthorityReplicasPaginatorBase = Paginator[
+        ListCertificateAuthorityReplicasResponseTypeDef
+    ]
+else:
+    _ListCertificateAuthorityReplicasPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListCertificateAuthorityReplicasPaginator(_ListCertificateAuthorityReplicasPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/paginator/ListCertificateAuthorityReplicas.html#ACMPCA.Paginator.ListCertificateAuthorityReplicas)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/paginators/#listcertificateauthorityreplicaspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListCertificateAuthorityReplicasRequestPaginateTypeDef]
+    ) -> PageIterator[ListCertificateAuthorityReplicasResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/paginator/ListCertificateAuthorityReplicas.html#ACMPCA.Paginator.ListCertificateAuthorityReplicas.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/paginators/#listcertificateauthorityreplicaspaginator)
         """
 
 

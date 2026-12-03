@@ -72,9 +72,9 @@ def sync_detailed(
     """What has been paid out, and what is being held.
 
      ⭐ This is what makes a HELD payout something a seller can act on rather than money that silently did
-    not arrive. docs/82 §7a is explicit that an unverified vendor is told exactly why and what to do,
-    and a hold with no surface is the same as no hold at all from where they are standing — they simply
-    were not paid.
+    not arrive. is explicit that an unverified vendor is told exactly why and what to do, and a hold
+    with no surface is the same as no hold at all from where they are standing — they simply were not
+    paid.
 
     `hold_reason` is a NAMED code rather than prose, so a console can render an instruction per reason:
     "finish your verification" is a different action from "your balance is below this rail's minimum and
@@ -116,9 +116,9 @@ def sync(
     """What has been paid out, and what is being held.
 
      ⭐ This is what makes a HELD payout something a seller can act on rather than money that silently did
-    not arrive. docs/82 §7a is explicit that an unverified vendor is told exactly why and what to do,
-    and a hold with no surface is the same as no hold at all from where they are standing — they simply
-    were not paid.
+    not arrive. is explicit that an unverified vendor is told exactly why and what to do, and a hold
+    with no surface is the same as no hold at all from where they are standing — they simply were not
+    paid.
 
     `hold_reason` is a NAMED code rather than prose, so a console can render an instruction per reason:
     "finish your verification" is a different action from "your balance is below this rail's minimum and
@@ -155,9 +155,9 @@ async def asyncio_detailed(
     """What has been paid out, and what is being held.
 
      ⭐ This is what makes a HELD payout something a seller can act on rather than money that silently did
-    not arrive. docs/82 §7a is explicit that an unverified vendor is told exactly why and what to do,
-    and a hold with no surface is the same as no hold at all from where they are standing — they simply
-    were not paid.
+    not arrive. is explicit that an unverified vendor is told exactly why and what to do, and a hold
+    with no surface is the same as no hold at all from where they are standing — they simply were not
+    paid.
 
     `hold_reason` is a NAMED code rather than prose, so a console can render an instruction per reason:
     "finish your verification" is a different action from "your balance is below this rail's minimum and
@@ -197,9 +197,9 @@ async def asyncio(
     """What has been paid out, and what is being held.
 
      ⭐ This is what makes a HELD payout something a seller can act on rather than money that silently did
-    not arrive. docs/82 §7a is explicit that an unverified vendor is told exactly why and what to do,
-    and a hold with no surface is the same as no hold at all from where they are standing — they simply
-    were not paid.
+    not arrive. is explicit that an unverified vendor is told exactly why and what to do, and a hold
+    with no surface is the same as no hold at all from where they are standing — they simply were not
+    paid.
 
     `hold_reason` is a NAMED code rather than prose, so a console can render an instruction per reason:
     "finish your verification" is a different action from "your balance is below this rail's minimum and

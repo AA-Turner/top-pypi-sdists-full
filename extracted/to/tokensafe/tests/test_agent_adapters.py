@@ -80,15 +80,11 @@ class TestClaudeCodeAdapter(AdapterBase):
         })
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertIn("Mandatory Directives", out["hookSpecificOutput"]["additionalContext"])
-        # One-shot injection records no metrics on its own
-        # 6 tool mentions in the DIRECTIVES block: scoped_search, smart_read_file,
-        # get_architecture_graph, get_api_surface, context_budget, compact_conversation.
-        # Counted on the directives portion only: on a project cwd the optional
-        # cold-start brief appends the God Nodes banner (one more tokensafe: hint),
-        # which is gated and tested separately (test_session_brief).
+        # Sentinel for the one-shot DIRECTIVES block: the exact count tracks the
+        # routing bullets (the multi-root bullet adds the shorthand-name note).
         ctx = out["hookSpecificOutput"]["additionalContext"]
         directives_only = ctx.split("[TokenSafe Architecture")[0]
-        self.assertEqual(directives_only.count("tokensafe:"), 6)
+        self.assertEqual(directives_only.count("tokensafe:"), 7)
 
     def test_short_prompt_passes_through_clean(self):
         out = self._run_hook({
@@ -338,9 +334,31 @@ class TestCursorAdapter(AdapterBase):
             "hook_event_name": "beforeSubmitPrompt",
             "prompt": VERBOSE_PROMPT,
             "conversation_id": "cur_test",
+            "cwd": "/repo/cursor",
         })
         self.assertEqual(out, {"continue": True})
         self.assertEqual(self._summary()["breakdown"].get("PROMPT", {}).get("count", 0), 0)
+        from tokensafe.metrics import MetricsTracker
+        tr = MetricsTracker()
+        tr.record_event("mcp:cursor", "TOOL_CALL", 0, 0, {"tool": "scoped_search"})
+        turn = tr.get_turn_summary(root="/repo/cursor", session_id="mcp:cursor")
+        self.assertNotEqual(turn["basis"], "unknown")
+        self.assertEqual(turn["steps"], 1)
+
+    def test_kimi_prompt_hook_records_turn_start(self):
+        from hooks import kimi_hook
+        out = kimi_hook.handle("UserPromptSubmit", {
+            "prompt": "hello",
+            "session_id": "kimi_turn_test",
+            "cwd": "/repo/kimi",
+        })
+        self.assertIsInstance(out, dict)
+        from tokensafe.metrics import MetricsTracker
+        tr = MetricsTracker()
+        tr.record_event("mcp:kimi", "TOOL_CALL", 0, 0, {"tool": "scoped_search"})
+        turn = tr.get_turn_summary(root="/repo/kimi", session_id="mcp:kimi")
+        self.assertNotEqual(turn["basis"], "unknown")
+        self.assertEqual(turn["steps"], 1)
 
     def test_fail_open_emits_valid_allow_json(self):
         import subprocess

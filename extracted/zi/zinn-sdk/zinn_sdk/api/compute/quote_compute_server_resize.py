@@ -112,7 +112,7 @@ def sync_detailed(
     nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone
@@ -160,7 +160,7 @@ def sync(
     nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone
@@ -203,7 +203,7 @@ async def asyncio_detailed(
     nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone
@@ -249,7 +249,7 @@ async def asyncio(
     nothing.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone

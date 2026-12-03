@@ -25,11 +25,21 @@ class SftTrainingOptionsParam(TypedDict, total=False):
   num_steps: int | None
   """
   Number of optimizer steps to run. Training cycles through the dataset, reshuffling it after
-  each full pass. 0 only scores the held-out split at the starting weights.
+  each full pass. 0 only scores the test split at the starting weights.
   """
   batch_size: int | None
   """
   Max Context window x Batch size tokens are used per optimizer update
+  """
+  train_on_prior_turns: bool | None
+  """
+  Train on every assistant turn. Defaults to true; false trains only each trajectory's last
+  assistant message, keeping the earlier conversation as context.
+  """
+  loss_normalization: Literal["none", "batch", "datum"] | None
+  """
+  Normalize loss by the token-weight sum across the batch (batch), within each datum before
+  summing datum losses (datum), or leave weighted token losses unnormalized (none).
   """
   max_tokens_per_turn: int | None
   """

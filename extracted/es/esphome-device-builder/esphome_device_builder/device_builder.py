@@ -37,7 +37,9 @@ from .controllers.config import (
 from .controllers.desktop import DesktopController
 from .controllers.devices import DevicesController
 from .controllers.devices.import_upload import http_import_bundle as devices_http_import_bundle
+from .controllers.disk_usage import DiskUsageController
 from .controllers.editor import EditorController
+from .controllers.files import FilesController
 from .controllers.firmware import FirmwareController
 from .controllers.firmware.download import http_download as firmware_http_download
 from .controllers.labels import LabelsController
@@ -59,6 +61,11 @@ from .helpers.presence_gated_loop import PresenceGatedLoop
 from .helpers.secrets_state import write_secrets_locked
 from .helpers.startup_timing import StartupTimer
 from .helpers.subscriber_presence import SubscriberPresence
+from .helpers.uncancellable import (
+    quiesce_uncancellable,
+    resume_uncancellable,
+    run_to_completion,
+)
 from .models import EventType
 from .models.common import DashboardModel
 
@@ -88,6 +95,10 @@ _BACKGROUND_POLL_INTERVAL_SECONDS = 5
 # normal handler latency in this codebase and tight enough that a
 # bug in a slow handler can't silently extend shutdown to a minute.
 _SHUTDOWN_TIMEOUT_SECONDS = 5.0
+
+# Bounds the whole shutdown's wait for config writes still in flight; both
+# teardown passes share it.
+_WRITE_DRAIN_TIMEOUT = 30.0
 
 # Upper bound on the advertise chain's wait for ``notify_serving``.
 # Every production path opens the gate within milliseconds of
@@ -259,9 +270,11 @@ class DeviceBuilder:
         self.components: ComponentCatalog | None = None
         self.config: ConfigController | None = None
         self.devices: DevicesController | None = None
+        self.disk_usage: DiskUsageController | None = None
         self.automations: AutomationsController | None = None
         self.firmware: FirmwareController | None = None
         self.editor: EditorController | None = None
+        self.files: FilesController | None = None
         self.labels: LabelsController | None = None
         self.onboarding: OnboardingController | None = None
         self.remote_build_offloader: OffloaderController | None = None
@@ -349,9 +362,13 @@ class DeviceBuilder:
         couples the cache invalidation to the write, so a new secrets path can't
         forget that an open editor's ``!secret`` lint just went stale.
         """
-        result = await write_secrets_locked(self.secrets_write_lock, fn, *args)
-        self.invalidate_editor_cache()
-        return result
+
+        async def _write_then_invalidate() -> T:
+            result = await write_secrets_locked(self.secrets_write_lock, fn, *args)
+            self.invalidate_editor_cache()
+            return result
+
+        return await run_to_completion(_write_then_invalidate(), name="secrets.yaml write")
 
     def _install_default_executor(self) -> None:
         """Register the dashboard's executor as the loop's default.
@@ -423,6 +440,7 @@ class DeviceBuilder:
             self.automations,
             self.firmware,
             self.editor,
+            self.files,
             self.labels,
             self.onboarding,
             self.remote_build_offloader,
@@ -473,6 +491,8 @@ class DeviceBuilder:
         self.loop = asyncio.get_running_loop()
         # Re-arm the network-teardown latch so a restart-in-place teardown runs.
         self._network_stopped = False
+        # Reopen the config writes a previous teardown on this loop quiesced.
+        resume_uncancellable()
         # Pool itself was constructed in ``__init__`` (so callers
         # probing ``self._executor`` pre-start see the right value);
         # here we just register it as the loop's default. See
@@ -487,9 +507,11 @@ class DeviceBuilder:
         self.config = ConfigController(self)
         self.desktop = DesktopController(self)
         self.devices = DevicesController(self)
+        self.disk_usage = DiskUsageController(self)
         self.automations = AutomationsController(self)
         self.firmware = FirmwareController(self)
         self.editor = EditorController(self)
+        self.files = FilesController(self)
         self.labels = LabelsController(self)
         self.onboarding = OnboardingController(self)
         self.remote_build_offloader = OffloaderController(self)
@@ -507,47 +529,14 @@ class DeviceBuilder:
         self._mark_startup_phase("devices")
         await self.firmware.start()
         self._mark_startup_phase("firmware")
+        await self.disk_usage.start()
         await self.editor.start()
         self._mark_startup_phase("editor")
         await self.version_history.start()
         self._mark_startup_phase("history")
 
-        # Advertise this dashboard on mDNS so peer dashboards (and
-        # the future ESPHome Desktop welcome screen) can discover it.
-        # Reuses the state monitor's zeroconf instance so the
-        # responder count stays at one per process.
-        #
-        # Advertised in HA addon mode too: the addon runs with host
-        # networking, so the announce carries the host's LAN IP (the
-        # ``hassio`` Supervisor bridge is filtered out in
-        # ``_local_addresses``) and reaches peers. The advertise is
-        # discovery-only — it tells the Desktop a builder exists; it
-        # does not imply a peer-link receiver is bound (that stays
-        # default-off on the addon, see ``maybe_start`` below).
-        #
-        # Skipped only when zeroconf failed to bind — device
-        # discovery already fails soft here, the advertise follows
-        # the same rule.
         zeroconf = self.devices.zeroconf
-        if zeroconf is None:
-            _LOGGER.debug("Skipping dashboard mDNS advertise: zeroconf is unavailable")
-        else:
-            # ``dashboard_id`` makes the SRV target collision-free
-            # ({short_hostname}-{short_dashboard_id}.local) so two
-            # machines named ``mac`` on the same LAN advertise
-            # distinct targets, and the system's FQDN
-            # (``mac.koston.org``) can't leak through.
-            dashboard_identity = await get_or_create_dashboard_identity(
-                self.settings.config_dir,
-                self.peer_link_identity_store,
-            )
-            self._dashboard_advertiser = DashboardAdvertiser(
-                port=self.settings.port,
-                server_version=server_version,
-                esphome_version=esphome_version,
-                dashboard_id=dashboard_identity.dashboard_id,
-                on_ha_addon=self.settings.on_ha_addon,
-            )
+        await self._create_dashboard_advertiser(zeroconf)
 
         await self.remote_build_receiver.start()
 
@@ -589,6 +578,44 @@ class DeviceBuilder:
         """Unblock work gated on the listening socket being bound (mDNS advertise)."""
         self._serving_event.set()
 
+    async def _create_dashboard_advertiser(self, zeroconf: AsyncEsphomeZeroconf | None) -> None:
+        """Build the dashboard mDNS advertiser; registration waits for serving."""
+        # Advertise this dashboard on mDNS so peer dashboards (and
+        # the future ESPHome Desktop welcome screen) can discover it.
+        # Reuses the state monitor's zeroconf instance so the
+        # responder count stays at one per process.
+        #
+        # Advertised in HA addon mode too: the addon runs with host
+        # networking, so the announce carries the host's LAN IP (the
+        # ``hassio`` Supervisor bridge is filtered out in
+        # ``_local_addresses``) and reaches peers. The advertise is
+        # discovery-only — it tells the Desktop a builder exists; it
+        # does not imply a peer-link receiver is bound (that stays
+        # default-off on the addon, see ``maybe_start`` in ``start``).
+        #
+        # Skipped only when zeroconf failed to bind — device
+        # discovery already fails soft here, the advertise follows
+        # the same rule.
+        if zeroconf is None:
+            _LOGGER.debug("Skipping dashboard mDNS advertise: zeroconf is unavailable")
+            return
+        # ``dashboard_id`` makes the SRV target collision-free
+        # ({short_hostname}-{short_dashboard_id}.local) so two
+        # machines named ``mac`` on the same LAN advertise
+        # distinct targets, and the system's FQDN
+        # (``mac.koston.org``) can't leak through.
+        dashboard_identity = await get_or_create_dashboard_identity(
+            self.settings.config_dir,
+            self.peer_link_identity_store,
+        )
+        self._dashboard_advertiser = DashboardAdvertiser(
+            port=self.settings.port,
+            server_version=server_version,
+            esphome_version=esphome_version,
+            dashboard_id=dashboard_identity.dashboard_id,
+            on_ha_addon=self.settings.on_ha_addon,
+        )
+
     def _load_catalogs(self) -> None:
         """Load the board and component catalogs."""
         boards = BoardCatalog()
@@ -626,6 +653,10 @@ class DeviceBuilder:
         if self.devices is not None:
             # An expiring regen retry would schedule into the drained set.
             self.devices.state.regen.cancel_all_retry_timers()
+        await drain_tasks(self._background_tasks)
+        # Refuse new config writes and let the in-flight ones land (a task drained
+        # above may have abandoned one mid-way), then drain what they scheduled.
+        await quiesce_uncancellable(_WRITE_DRAIN_TIMEOUT)
         await drain_tasks(self._background_tasks)
         # Tear down the remote-build listener (if it was bound)
         # before the controller it depends on. Order matters less
@@ -665,6 +696,12 @@ class DeviceBuilder:
 
     async def _stop_local(self) -> None:
         """Flush local state (editor, version history, settings) and drain the executor pool."""
+        # Catches a write that outlived the network pass's wait (same deadline), or
+        # a stop() whose network pass failed before reaching it.
+        await quiesce_uncancellable(_WRITE_DRAIN_TIMEOUT)
+        await drain_tasks(self._background_tasks)
+        if self.disk_usage is not None:
+            await self.disk_usage.stop()
         if self.firmware is not None:
             self.firmware.stop()  # sync — no await; see FirmwareController.stop()
         if self.editor is not None:
@@ -814,6 +851,8 @@ class DeviceBuilder:
                 # Same rows follow_jobs would replay: created_at order,
                 # ``output`` dropped (fetched per-job via follow_job).
                 initial["firmware_jobs"] = self.firmware.jobs_snapshot()
+            if self.disk_usage is not None:
+                initial.update(self.disk_usage.initial_state())
             await client.send_event(message_id, "initial_state", initial)
             # Confirm subscription so the frontend can mark the WS
             # as live before the first event arrives.

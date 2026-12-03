@@ -1,1 +1,1 @@
-"""Settings: resolved client settings, device login and identity, key refusal, workspace limit."""
+"""Settings: resolved client settings, the hosted service's names, device login and identity, key refusal, workspace limit."""

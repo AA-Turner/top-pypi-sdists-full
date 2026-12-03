@@ -86,14 +86,13 @@ def sync_detailed(
 ) -> Response[AdsServerEventList | Error]:
     """The server events you sent, newest first, with what each connected network did.
 
-     Gated on `ads.view`. docs/1006.d/features/za-129-server-events.md, za-129. The newest 50 events sent
-    to `sendAdsServerEvents`, each with one `deliveries` row per connected ad account: `pending`
-    (waiting to upload), `uploaded`, `failed` (the network refused it; tried again later, `reason` says
-    why), `skipped` (no click id or hashed e-mail for that network, consent `DENIED` for a network that
-    cannot carry consent, no upload action for its kind, or older than the network's window), or
-    `waiting` (not yet fanned out). `networks` lists the accounts an event goes to (Google Ads,
-    Microsoft Advertising, Meta, X — never a disconnected one) and `waiting` counts events not yet
-    fanned out. The org is the caller's only org, or `org_id`.
+     Gated on `ads.view`. za-129. The newest 50 events sent to `sendAdsServerEvents`, each with one
+    `deliveries` row per connected ad account: `pending` (waiting to upload), `uploaded`, `failed` (the
+    network refused it; tried again later, `reason` says why), `skipped` (no click id or hashed e-mail
+    for that network, consent `DENIED` for a network that cannot carry consent, no upload action for its
+    kind, or older than the network's window), or `waiting` (not yet fanned out). `networks` lists the
+    accounts an event goes to (Google Ads, Microsoft Advertising, Meta, X — never a disconnected one)
+    and `waiting` counts events not yet fanned out. The org is the caller's only org, or `org_id`.
 
     Args:
         org_id (UUID | Unset):
@@ -124,14 +123,13 @@ def sync(
 ) -> AdsServerEventList | Error | None:
     """The server events you sent, newest first, with what each connected network did.
 
-     Gated on `ads.view`. docs/1006.d/features/za-129-server-events.md, za-129. The newest 50 events sent
-    to `sendAdsServerEvents`, each with one `deliveries` row per connected ad account: `pending`
-    (waiting to upload), `uploaded`, `failed` (the network refused it; tried again later, `reason` says
-    why), `skipped` (no click id or hashed e-mail for that network, consent `DENIED` for a network that
-    cannot carry consent, no upload action for its kind, or older than the network's window), or
-    `waiting` (not yet fanned out). `networks` lists the accounts an event goes to (Google Ads,
-    Microsoft Advertising, Meta, X — never a disconnected one) and `waiting` counts events not yet
-    fanned out. The org is the caller's only org, or `org_id`.
+     Gated on `ads.view`. za-129. The newest 50 events sent to `sendAdsServerEvents`, each with one
+    `deliveries` row per connected ad account: `pending` (waiting to upload), `uploaded`, `failed` (the
+    network refused it; tried again later, `reason` says why), `skipped` (no click id or hashed e-mail
+    for that network, consent `DENIED` for a network that cannot carry consent, no upload action for its
+    kind, or older than the network's window), or `waiting` (not yet fanned out). `networks` lists the
+    accounts an event goes to (Google Ads, Microsoft Advertising, Meta, X — never a disconnected one)
+    and `waiting` counts events not yet fanned out. The org is the caller's only org, or `org_id`.
 
     Args:
         org_id (UUID | Unset):
@@ -157,14 +155,13 @@ async def asyncio_detailed(
 ) -> Response[AdsServerEventList | Error]:
     """The server events you sent, newest first, with what each connected network did.
 
-     Gated on `ads.view`. docs/1006.d/features/za-129-server-events.md, za-129. The newest 50 events sent
-    to `sendAdsServerEvents`, each with one `deliveries` row per connected ad account: `pending`
-    (waiting to upload), `uploaded`, `failed` (the network refused it; tried again later, `reason` says
-    why), `skipped` (no click id or hashed e-mail for that network, consent `DENIED` for a network that
-    cannot carry consent, no upload action for its kind, or older than the network's window), or
-    `waiting` (not yet fanned out). `networks` lists the accounts an event goes to (Google Ads,
-    Microsoft Advertising, Meta, X — never a disconnected one) and `waiting` counts events not yet
-    fanned out. The org is the caller's only org, or `org_id`.
+     Gated on `ads.view`. za-129. The newest 50 events sent to `sendAdsServerEvents`, each with one
+    `deliveries` row per connected ad account: `pending` (waiting to upload), `uploaded`, `failed` (the
+    network refused it; tried again later, `reason` says why), `skipped` (no click id or hashed e-mail
+    for that network, consent `DENIED` for a network that cannot carry consent, no upload action for its
+    kind, or older than the network's window), or `waiting` (not yet fanned out). `networks` lists the
+    accounts an event goes to (Google Ads, Microsoft Advertising, Meta, X — never a disconnected one)
+    and `waiting` counts events not yet fanned out. The org is the caller's only org, or `org_id`.
 
     Args:
         org_id (UUID | Unset):
@@ -193,14 +190,13 @@ async def asyncio(
 ) -> AdsServerEventList | Error | None:
     """The server events you sent, newest first, with what each connected network did.
 
-     Gated on `ads.view`. docs/1006.d/features/za-129-server-events.md, za-129. The newest 50 events sent
-    to `sendAdsServerEvents`, each with one `deliveries` row per connected ad account: `pending`
-    (waiting to upload), `uploaded`, `failed` (the network refused it; tried again later, `reason` says
-    why), `skipped` (no click id or hashed e-mail for that network, consent `DENIED` for a network that
-    cannot carry consent, no upload action for its kind, or older than the network's window), or
-    `waiting` (not yet fanned out). `networks` lists the accounts an event goes to (Google Ads,
-    Microsoft Advertising, Meta, X — never a disconnected one) and `waiting` counts events not yet
-    fanned out. The org is the caller's only org, or `org_id`.
+     Gated on `ads.view`. za-129. The newest 50 events sent to `sendAdsServerEvents`, each with one
+    `deliveries` row per connected ad account: `pending` (waiting to upload), `uploaded`, `failed` (the
+    network refused it; tried again later, `reason` says why), `skipped` (no click id or hashed e-mail
+    for that network, consent `DENIED` for a network that cannot carry consent, no upload action for its
+    kind, or older than the network's window), or `waiting` (not yet fanned out). `networks` lists the
+    accounts an event goes to (Google Ads, Microsoft Advertising, Meta, X — never a disconnected one)
+    and `waiting` counts events not yet fanned out. The org is the caller's only org, or `org_id`.
 
     Args:
         org_id (UUID | Unset):

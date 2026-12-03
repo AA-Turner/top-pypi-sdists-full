@@ -78,9 +78,8 @@ def sync_detailed(
 ) -> Response[ListMarketplaceFreelancersResponse200]:
     """The freelancer directory — published profiles of approved Zinner® sellers.
 
-     s1006 (Q60), docs/10 §3d. Anonymous and read-only. Only profiles the freelancer published, and only
-    while their Zinner® account is approved — a suspended seller disappears from the directory at once.
-    Held for 60 seconds.
+     Anonymous and read-only. Only profiles the freelancer published, and only while their Zinner®
+    account is approved — a suspended seller disappears from the directory at once. Held for 60 seconds.
 
     Args:
         q (str | Unset):
@@ -120,9 +119,8 @@ def sync(
 ) -> ListMarketplaceFreelancersResponse200 | None:
     """The freelancer directory — published profiles of approved Zinner® sellers.
 
-     s1006 (Q60), docs/10 §3d. Anonymous and read-only. Only profiles the freelancer published, and only
-    while their Zinner® account is approved — a suspended seller disappears from the directory at once.
-    Held for 60 seconds.
+     Anonymous and read-only. Only profiles the freelancer published, and only while their Zinner®
+    account is approved — a suspended seller disappears from the directory at once. Held for 60 seconds.
 
     Args:
         q (str | Unset):
@@ -157,9 +155,8 @@ async def asyncio_detailed(
 ) -> Response[ListMarketplaceFreelancersResponse200]:
     """The freelancer directory — published profiles of approved Zinner® sellers.
 
-     s1006 (Q60), docs/10 §3d. Anonymous and read-only. Only profiles the freelancer published, and only
-    while their Zinner® account is approved — a suspended seller disappears from the directory at once.
-    Held for 60 seconds.
+     Anonymous and read-only. Only profiles the freelancer published, and only while their Zinner®
+    account is approved — a suspended seller disappears from the directory at once. Held for 60 seconds.
 
     Args:
         q (str | Unset):
@@ -197,9 +194,8 @@ async def asyncio(
 ) -> ListMarketplaceFreelancersResponse200 | None:
     """The freelancer directory — published profiles of approved Zinner® sellers.
 
-     s1006 (Q60), docs/10 §3d. Anonymous and read-only. Only profiles the freelancer published, and only
-    while their Zinner® account is approved — a suspended seller disappears from the directory at once.
-    Held for 60 seconds.
+     Anonymous and read-only. Only profiles the freelancer published, and only while their Zinner®
+    account is approved — a suspended seller disappears from the directory at once. Held for 60 seconds.
 
     Args:
         q (str | Unset):

@@ -162,7 +162,7 @@ def sync_detailed(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectionProbeRequest | Unset):
 
@@ -255,7 +255,7 @@ def sync(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectionProbeRequest | Unset):
 
@@ -343,7 +343,7 @@ async def asyncio_detailed(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectionProbeRequest | Unset):
 
@@ -434,7 +434,7 @@ async def asyncio(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ConnectionProbeRequest | Unset):
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import importlib.metadata
-from pathlib import Path
+import httpx2
 
 DOCS_URL = "https://docs.trajectory.ai"
 AUTHENTICATION_URL = f"{DOCS_URL}/authentication"
@@ -22,18 +21,27 @@ class GuideLinks:
     return [{"title": title, "url": f"{DOCS_URL}/{path}"} for title, path in pages]
 
 
-class BundledDocs:
-  @staticmethod
-  def path(relative: str) -> Path:
-    for file in importlib.metadata.files("trajectory-sdk") or []:
-      if str(file).endswith(f"share/doc/trajectory-sdk/{relative}"):
-        resource = Path(file.locate())
-        if resource.is_file():
-          return resource.resolve()
-    docs = Path(__file__).resolve().parents[4] / "docs"
-    local = docs / ".mintlify" / relative if relative.startswith("skills/") else docs / relative
-    if local.is_file():
-      return local
-    raise FileNotFoundError(
-      f"Bundled documentation {relative} is missing. Reinstall trajectory-sdk or read {DOCS_URL}."
-    )
+class DocsError(RuntimeError):
+  pass
+
+
+class PublishedDocs:
+  topics = {
+    "skill": ".well-known/skills/trajectory/SKILL.md",
+    "index": "llms.txt",
+    "capture": "guides/production-traces.md",
+    "onboarding": "guides/cli.md",
+  }
+
+  @classmethod
+  def fetch(cls, topic: str) -> dict[str, str]:
+    url = f"{DOCS_URL}/{cls.topics[topic]}"
+    try:
+      response = httpx2.get(url, timeout=10.0)
+      response.raise_for_status()
+    except httpx2.HTTPError as error:
+      raise DocsError(f"Could not load the published documentation at {url}.") from error
+    media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+    if media_type not in {"text/plain", "text/markdown"} or not response.text.strip():
+      raise DocsError(f"Expected Markdown or plain text at {url}.")
+    return {"url": url, "content": response.text}

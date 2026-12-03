@@ -25,8 +25,7 @@ patches.patch_endpoint_class(endpoint_class)
 
 # Import-on-first-use for everything that used to be imported eagerly here.
 # ``import agilicus`` no longer pulls the whole generated client (1030 API and
-# model classes), the CLI stack, or their dependencies (dateparser,
-# oauth2client, ...).  ``agilicus.X`` and ``from agilicus import X`` keep
+# model classes), the CLI stack, or their dependencies (dateparser, ...).  ``agilicus.X`` and ``from agilicus import X`` keep
 # working for every previously importable X; the first access pays the load.
 _LAZY_SUBMODULES = {
     "access": "agilicus.access",

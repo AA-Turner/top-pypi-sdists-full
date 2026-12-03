@@ -125,7 +125,7 @@ def sync_detailed(
     same open payment.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartOrderCardPaymentBody | Unset):
 
@@ -178,7 +178,7 @@ def sync(
     same open payment.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartOrderCardPaymentBody | Unset):
 
@@ -226,7 +226,7 @@ async def asyncio_detailed(
     same open payment.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartOrderCardPaymentBody | Unset):
 
@@ -277,7 +277,7 @@ async def asyncio(
     same open payment.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartOrderCardPaymentBody | Unset):
 

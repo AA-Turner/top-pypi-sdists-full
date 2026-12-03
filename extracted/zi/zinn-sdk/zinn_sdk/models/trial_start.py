@@ -23,8 +23,8 @@ class TrialStart:
             org trial on the wrong client is not a choice an API should make by picking the first row.
         auto_convert_opt_in (bool | Unset): ⛔ Defaults to false — the direction that cannot take money nobody agreed to.
             Default: False.
-        device_id (str | Unset): docs/1000 §1 — the dashboard's random per-browser id, used only by the free-trial abuse
-            guard ("same browser as an account that already had a trial"). Stored only as a keyed hash.
+        device_id (str | Unset): the dashboard's random per-browser id, used only by the free-trial abuse guard ("same
+            browser as an account that already had a trial"). Stored only as a keyed hash.
         campaign (str | Unset): ⚖️ A campaign-only trial (owner 2026-10-21 — the "Move from Zeabur" page's 30-day
             Developer Hosting trial, `zeabur`). Honoured only when an active template of that campaign is offered on the
             plan; otherwise the plan's public trial applies. A card-required template (`requires_card`) answers 422

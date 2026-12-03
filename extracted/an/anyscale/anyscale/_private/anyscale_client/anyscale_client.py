@@ -98,6 +98,8 @@ from anyscale.client.openapi_client.models import (
     OrganizationcollaboratorListResponse,
     OrganizationInvitation,
     PolicyResponse,
+    PrincipalLookupResult,
+    PrincipalRoleBindings,
     Project,
     ProjectBase,
     ProjectListResponse,
@@ -3247,6 +3249,64 @@ class AnyscaleClient(AnyscaleClientInterface):
             dry_run=dry_run,
         )
         return response.result
+
+    @handle_api_exceptions
+    def list_assignable_roles(
+        self,
+        resource_type: str,
+        resource_id: str,
+        *,
+        ids: List[str],
+        include_archived: bool = False,
+    ) -> List[RoleMetadata]:
+        return _every_row(
+            lambda count, token: (
+                self._internal_api_client.list_assignable_roles_api_v2_role_bindings_resource_type_resource_id_assignable_roles_get(
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    ids=ids,
+                    include_archived=include_archived,
+                    count=count,
+                    paging_token=token,
+                )
+            ),
+            None,
+            self.LIST_ENDPOINT_COUNT,
+        )
+
+    @handle_api_exceptions
+    def list_resource_principals(
+        self,
+        resource_type: str,
+        resource_id: str,
+    ) -> List[PrincipalRoleBindings]:
+        return _every_row(
+            lambda count, token: (
+                self._internal_api_client.list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get(
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    count=count,
+                    paging_token=token,
+                )
+            ),
+            None,
+            self.LIST_ENDPOINT_COUNT,
+        )
+
+    @handle_api_exceptions
+    def lookup_resource_principal(
+        self,
+        resource_type: str,
+        resource_id: str,
+        principal_id: str,
+    ) -> Optional[PrincipalLookupResult]:
+        response = self._internal_api_client.lookup_resource_principals_api_v2_role_bindings_resource_type_resource_id_principal_lookup_get(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            principal_id=principal_id,
+            count=1,
+        )
+        return response.results[0] if response.results else None
 
     @handle_api_exceptions
     def migrate_scim_permissions(

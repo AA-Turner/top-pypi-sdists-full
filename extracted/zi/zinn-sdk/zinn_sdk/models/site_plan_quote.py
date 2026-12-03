@@ -17,7 +17,7 @@ class SitePlanQuote:
     because a screen that renders a negative total as a charge is a screen that took money for a refund.
 
         Attributes:
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             current_price_minor (int): What the site's current plan costs for a whole period.
             new_price_minor (int): What the target plan costs for a whole period.
             unused_credit_minor (int): The unused remainder of the period already paid for, rounded in the customer's

@@ -1,5 +1,5 @@
 """TranscriptState: whether a coding agent's sessions upload as transcripts, and if not, why;
-SwitchedBy: who turned them off. One vocabulary for the CLI, the server, the dashboard and the app."""
+SwitchedBy: who turned them off. One vocabulary for the CLI, the server and the dashboard."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ class TranscriptState(StrEnum):
 
 
 class SwitchedBy(StrEnum):
-    """Who turned transcripts off: a person at a terminal, a coding agent (no terminal), the Probe app."""
+    """Who turned transcripts off: a person at a terminal, a coding agent (no terminal), an old desktop app
+    (`app`, still readable on stored rows)."""
 
     PERSON = "person"
     AGENT = "agent"

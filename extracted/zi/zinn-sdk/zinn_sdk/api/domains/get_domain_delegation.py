@@ -109,7 +109,7 @@ def sync_detailed(
     ⛔ `detected` is resolved from a **public recursive resolver**, not from the DNS vendor. Bunny's own
     `NameserversDetected` flag was measured returning `true` for a domain that is not registered at all,
     so a surface keyed off it tells a customer their domain is served before they have touched their
-    registrar (docs/72 D243).
+    registrar.
 
     A lookup that FAILED is a `503`, never `detected: false`: "not live yet" and "we could not check"
     lead a customer to opposite actions. A domain whose authoritative DNS we do not host is a `404`.
@@ -121,7 +121,7 @@ def sync_detailed(
     this domain's delegation* rather than *this one lookup failed*.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         not_hosted (GetDomainDelegationNotHosted | Unset):
 
@@ -160,7 +160,7 @@ def sync(
     ⛔ `detected` is resolved from a **public recursive resolver**, not from the DNS vendor. Bunny's own
     `NameserversDetected` flag was measured returning `true` for a domain that is not registered at all,
     so a surface keyed off it tells a customer their domain is served before they have touched their
-    registrar (docs/72 D243).
+    registrar.
 
     A lookup that FAILED is a `503`, never `detected: false`: "not live yet" and "we could not check"
     lead a customer to opposite actions. A domain whose authoritative DNS we do not host is a `404`.
@@ -172,7 +172,7 @@ def sync(
     this domain's delegation* rather than *this one lookup failed*.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         not_hosted (GetDomainDelegationNotHosted | Unset):
 
@@ -206,7 +206,7 @@ async def asyncio_detailed(
     ⛔ `detected` is resolved from a **public recursive resolver**, not from the DNS vendor. Bunny's own
     `NameserversDetected` flag was measured returning `true` for a domain that is not registered at all,
     so a surface keyed off it tells a customer their domain is served before they have touched their
-    registrar (docs/72 D243).
+    registrar.
 
     A lookup that FAILED is a `503`, never `detected: false`: "not live yet" and "we could not check"
     lead a customer to opposite actions. A domain whose authoritative DNS we do not host is a `404`.
@@ -218,7 +218,7 @@ async def asyncio_detailed(
     this domain's delegation* rather than *this one lookup failed*.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         not_hosted (GetDomainDelegationNotHosted | Unset):
 
@@ -255,7 +255,7 @@ async def asyncio(
     ⛔ `detected` is resolved from a **public recursive resolver**, not from the DNS vendor. Bunny's own
     `NameserversDetected` flag was measured returning `true` for a domain that is not registered at all,
     so a surface keyed off it tells a customer their domain is served before they have touched their
-    registrar (docs/72 D243).
+    registrar.
 
     A lookup that FAILED is a `503`, never `detected: false`: "not live yet" and "we could not check"
     lead a customer to opposite actions. A domain whose authoritative DNS we do not host is a `404`.
@@ -267,7 +267,7 @@ async def asyncio(
     this domain's delegation* rather than *this one lookup failed*.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         not_hosted (GetDomainDelegationNotHosted | Unset):
 

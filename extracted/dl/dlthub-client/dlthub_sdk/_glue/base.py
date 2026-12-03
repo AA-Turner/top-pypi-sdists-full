@@ -21,9 +21,9 @@ class Entity(Generic[M]):
     """Base for value objects.
 
     Subclasses declare ``@dataclass(frozen=True, repr=False)``, set ``_identity``
-    and ``_kind``, and must not use ``slots=True``; :meth:`_validate_class`
-    enforces all three. ``M`` is the transport mode, carried so navigation stays
-    in one mode.
+    and ``_kind``, and do not use ``slots=True``. :meth:`_validate_class` enforces
+    all three. ``M`` is the transport mode, carried so navigation stays in one
+    mode.
 
     ``_ctx`` is annotated here but is not a dataclass field, so it stays out of
     ``fields()``, ``asdict()``, equality and every derived schema.
@@ -58,7 +58,7 @@ class Entity(Generic[M]):
 
     @classmethod
     def _validate_class(cls) -> None:
-        """Check the conventions @dataclass hides until it has run.
+        """Check the conventions that @dataclass hides until it runs.
 
         Raises:
             TypeError: The subclass is not a frozen dataclass, shadows the base
@@ -71,27 +71,27 @@ class Entity(Generic[M]):
             raise TypeError(f"{cls.__name__} must be frozen=True")
         if cls.__repr__ is not Entity.__repr__:
             raise TypeError(
-                f"{cls.__name__} must be declared repr=False; the generated repr "
-                "shadows the identity repr and prints every field"
+                f"{cls.__name__} must be declared repr=False. The generated repr "
+                "shadows the identity repr and prints every field."
             )
         if "__slots__" in cls.__dict__:
-            raise TypeError(f"{cls.__name__} must not use slots=True; _ctx has no slot")
+            raise TypeError(
+                f"{cls.__name__} must not use slots=True, because _ctx has no slot"
+            )
         known = {f.name for f in dataclass_fields(cast(Any, cls))}
         unknown = [name for name in cls._identity if name not in known]
         if unknown:
             raise TypeError(f"{cls.__name__}._identity names unknown fields: {unknown}")
 
-    # Hidden from the type checker: a visible __getattr__ types every unknown
-    # attribute as Any, so reading a field an entity does not have would only
-    # fail at runtime.
+    # Hidden from mypy: a visible __getattr__ types every unknown attribute as Any.
     if not TYPE_CHECKING:
 
         def __getattr__(self, name: str) -> Any:
-            # Reached only when normal lookup fails, i.e. _ctx was never bound.
+            # Reached only when normal lookup fails, that is, _ctx was never bound.
             if name == "_ctx":
                 raise UnboundEntity(
-                    f"{type(self).__name__} was constructed directly; obtain it from "
-                    "the SDK so it carries a context"
+                    f"{type(self).__name__} was constructed directly, so it cannot "
+                    "call the runtime. Get it from the SDK instead."
                 )
             raise AttributeError(name)
 
@@ -104,9 +104,9 @@ class Entity(Generic[M]):
         return obj
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the entity's fields as a plain dict, without the context.
+        """Return the fields of the entity as a plain dict.
 
-        Values keep their Python types, so this is not JSON-ready.
+        Values keep their Python types, so the dict is not JSON-ready.
 
         Returns:
             One key per dataclass field.
@@ -119,9 +119,9 @@ class Entity(Generic[M]):
 
 
 class Namespace(Generic[M]):
-    """Base for the context-holding objects a caller navigates through.
+    """Base for the context-holding objects that a caller navigates through.
 
-    Holds ``_ctx`` openly; a namespace is never serialized.
+    It holds ``_ctx`` openly, because a namespace is never serialized.
     """
 
     def __init__(self, ctx: _Ctx[M]) -> None:

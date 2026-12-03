@@ -364,8 +364,9 @@ class Projects(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> DeleteAgentResponse:
-    """Delete a project and its specs after all runs and cleanup have finished. The request
-    succeeds if the project was already deleted.
+    """Delete a project and its specs after all runs and cleanup have finished. It disappears
+    at once, and its specs, datasets, runs, evaluations and deployments are deleted
+    permanently 30 days later. The request succeeds if the project was already deleted.
 
     Args:
       extra_headers: Send extra headers

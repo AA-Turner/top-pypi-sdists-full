@@ -142,6 +142,17 @@ class HorarioDeAtencion(BaseModel):
     activo: bool = Field(
         default=False, description="Si está apagado, el horario no se evalúa y manda el interruptor"
     )
+    # 0.6.116 / 0.6.57.28 — Seguimientos sólo en horario hábil (2026-12-02: Team Díaz Vélez recibió seguimientos de
+    # noche). El horario tiene dos usos que se prenden por separado: `activo` (el aviso de cerrado) y éste (los
+    # seguimientos automáticos esperan a que abra). Prendido por defecto; por cuenta, como toda la ausencia. Reemplaza
+    # el «sólo en horario» de cada seguimiento de motivo (`Seguimientos.solo_en_horario`), que deja de leerse.
+    para_seguimientos: bool = Field(
+        default=True,
+        description=(
+            "Los seguimientos automáticos salen sólo dentro de las franjas, aunque el aviso de cerrado (`activo`) "
+            "esté apagado. Sin franjas salen a cualquier hora"
+        ),
+    )
     timezone: str = Field(default="America/Argentina/Buenos_Aires")
     franjas: dict[DiaSemana, list[FranjaHoraria]] = Field(default_factory=dict)
 

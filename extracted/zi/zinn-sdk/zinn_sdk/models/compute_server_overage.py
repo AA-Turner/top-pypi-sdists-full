@@ -20,6 +20,10 @@ class ComputeServerOverage:
     charged for it.
 
         Attributes:
+            metering_active (bool | None): Whether the traffic meter runs right now (TRAFFIC-PACKS r8): the live state of
+                the `zinn-bandwidth-overage` schedule. `false` while it is on hold, when nothing is metered and no server is
+                powered off for traffic; `null` when it could not be read. Traffic is prepaid in every state: nothing is charged
+                automatically.
             price_per_tb (ComputeServerOveragePricePerTbType0 | None): ⚖️ Owner decision D73: what one TB beyond the
                 included traffic costs THIS customer (their price, never our cost), for a machine on our own cloud — the rate
                 the period is pinned to once metering has started, else the one it would be priced at. `null` for a machine on
@@ -43,6 +47,7 @@ class ComputeServerOverage:
             charges (list[OverageChargeAttempt]): Every threshold already raised this period, ascending.
     """
 
+    metering_active: bool | None
     price_per_tb: ComputeServerOveragePricePerTbType0 | None
     period: str
     overage_gb: float
@@ -56,6 +61,9 @@ class ComputeServerOverage:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.compute_server_overage_price_per_tb_type_0 import ComputeServerOveragePricePerTbType0  # noqa: PLC0415
+
+        metering_active: bool | None
+        metering_active = self.metering_active
 
         price_per_tb: dict[str, Any] | None
         if isinstance(self.price_per_tb, ComputeServerOveragePricePerTbType0):
@@ -94,6 +102,7 @@ class ComputeServerOverage:
 
         field_dict.update(
             {
+                "metering_active": metering_active,
                 "price_per_tb": price_per_tb,
                 "period": period,
                 "overage_gb": overage_gb,
@@ -115,6 +124,13 @@ class ComputeServerOverage:
         from ..models.overage_charge_attempt import OverageChargeAttempt  # noqa: PLC0415
 
         d = dict(src_dict)
+
+        def _parse_metering_active(data: object) -> bool | None:
+            if data is None:
+                return data
+            return cast(bool | None, data)
+
+        metering_active = _parse_metering_active(d.pop("metering_active"))
 
         def _parse_price_per_tb(data: object) -> ComputeServerOveragePricePerTbType0 | None:
             if data is None:
@@ -178,6 +194,7 @@ class ComputeServerOverage:
             charges.append(charges_item)
 
         compute_server_overage = cls(
+            metering_active=metering_active,
             price_per_tb=price_per_tb,
             period=period,
             overage_gb=overage_gb,

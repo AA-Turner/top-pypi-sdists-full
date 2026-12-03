@@ -108,8 +108,8 @@ def sync_detailed(
      Gated on `email_marketing.manage`. Reads at most 20 rows; nothing is saved.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PreviewCampaignSiteSourceBody):
 
     Raises:
@@ -143,8 +143,8 @@ def sync(
      Gated on `email_marketing.manage`. Reads at most 20 rows; nothing is saved.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PreviewCampaignSiteSourceBody):
 
     Raises:
@@ -173,8 +173,8 @@ async def asyncio_detailed(
      Gated on `email_marketing.manage`. Reads at most 20 rows; nothing is saved.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PreviewCampaignSiteSourceBody):
 
     Raises:
@@ -206,8 +206,8 @@ async def asyncio(
      Gated on `email_marketing.manage`. Reads at most 20 rows; nothing is saved.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PreviewCampaignSiteSourceBody):
 
     Raises:

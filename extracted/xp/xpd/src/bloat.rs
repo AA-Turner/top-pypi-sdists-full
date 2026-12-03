@@ -1,0 +1,737 @@
+//! Proactive Python bloat detectors wired into `xpd check`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use crate::settings::SizeRatchet;
+use crate::source::File;
+use crate::syntax::Node;
+
+/// Fixed maximum executable statements permitted in a single Python function.
+pub(crate) const MAX_FUNCTION_STATEMENTS: usize = 50;
+/// Fixed maximum executable statements permitted in a single Python module.
+pub(crate) const MAX_MODULE_STATEMENTS: usize = 300;
+/// Fewest repeated occurrences of a structurally identical statement group to flag.
+const MIN_REPEATED_GROUPS: usize = 3;
+/// Fewest statements per repeated group so replacing `k` groups (`k >= 3`) with `derived = {}`
+/// plus one `for` loop (`2 + s` statements) is strictly shorter than the `k * s` statements replaced.
+const MIN_GROUP_STATEMENTS: usize = 2;
+/// Maximum distinct varying parts printed in a `python/repeated-block` message.
+const MAX_PARTS_SHOWN: usize = 4;
+
+/// Statement counts computed once per Python file for size-ratchet rules.
+#[derive(Debug)]
+pub(crate) struct FileSizeSummary {
+    pub(crate) module_statements: usize,
+    pub(crate) functions: BTreeMap<String, usize>,
+}
+
+/// Whether a container's first string statement is a docstring excluded from statement counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeadingDocstring {
+    Skip,
+    Count,
+}
+
+/// Computes module and per-function executable statement counts for `root`.
+pub(crate) fn summarize_file_sizes(root: &Node<'_>) -> FileSizeSummary {
+    let module_statements = count_statements_in_container(root, LeadingDocstring::Skip);
+    let mut functions: BTreeMap<String, usize> = BTreeMap::new();
+    for node in root.dfs() {
+        if node.kind() == "function_definition"
+            && let Some(key) = function_key(&node)
+        {
+            let count = count_function_statements(&node);
+            functions
+                .entry(key)
+                .and_modify(|existing| *existing = (*existing).max(count))
+                .or_insert(count);
+        }
+    }
+    FileSizeSummary {
+        module_statements,
+        functions,
+    }
+}
+
+/// Returns the qualified name of `func` within its module (for example `ClassName.method`).
+pub(crate) fn function_key(func: &Node<'_>) -> Option<String> {
+    let mut parts = vec![func.field("name")?.text().into_owned()];
+    for ancestor in func.ancestors() {
+        if matches!(
+            &*ancestor.kind(),
+            "class_definition" | "function_definition"
+        ) && let Some(name) = ancestor.field("name")
+        {
+            parts.push(name.text().into_owned());
+        }
+    }
+    parts.reverse();
+    Some(parts.join("."))
+}
+
+/// Counts all executable statements inside `func`'s body, including nested blocks and functions,
+/// excluding comments and leading docstrings.
+pub(crate) fn count_function_statements(func: &Node<'_>) -> usize {
+    func.field("body").map_or(0, |body| {
+        count_statements_in_container(&body, LeadingDocstring::Skip)
+    })
+}
+
+/// Whether `kind` is an executable Python statement node in tree-sitter-python.
+fn is_statement_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "expression_statement"
+            | "return_statement"
+            | "delete_statement"
+            | "raise_statement"
+            | "pass_statement"
+            | "break_statement"
+            | "continue_statement"
+            | "global_statement"
+            | "nonlocal_statement"
+            | "assert_statement"
+            | "import_statement"
+            | "import_from_statement"
+            | "future_import_statement"
+            | "type_alias_statement"
+            | "exec_statement"
+            | "print_statement"
+            | "if_statement"
+            | "for_statement"
+            | "while_statement"
+            | "with_statement"
+            | "try_statement"
+            | "match_statement"
+            | "function_definition"
+            | "class_definition"
+    )
+}
+
+/// Recursively counts executable statements inside a `module` or `block` container.
+fn count_statements_in_container(container: &Node<'_>, docstring: LeadingDocstring) -> usize {
+    let mut total = 0;
+    let mut seen_code = false;
+    for child in container.named_children() {
+        let kind = child.kind();
+        if kind.contains("comment") {
+            continue;
+        }
+        if !seen_code && docstring == LeadingDocstring::Skip && is_docstring_statement(&child) {
+            seen_code = true;
+            continue;
+        }
+        seen_code = true;
+        total += count_statement_node(&child);
+    }
+    total
+}
+
+/// Counts one statement node and any nested statements inside its clauses or bodies.
+fn count_statement_node(node: &Node<'_>) -> usize {
+    let kind = node.kind();
+    if kind == "decorated_definition" {
+        return node
+            .named_children()
+            .filter(|child| matches!(&*child.kind(), "function_definition" | "class_definition"))
+            .map(|child| count_statement_node(&child))
+            .sum();
+    }
+    if !is_statement_kind(&kind) {
+        return 0;
+    }
+    let mut total = 1;
+    let body_docstring = if matches!(&*kind, "function_definition" | "class_definition") {
+        LeadingDocstring::Skip
+    } else {
+        LeadingDocstring::Count
+    };
+    for child in node.named_children() {
+        let child_kind = child.kind();
+        if child_kind == "block" {
+            total += count_statements_in_container(&child, body_docstring);
+        } else if matches!(
+            &*child_kind,
+            "elif_clause"
+                | "else_clause"
+                | "except_clause"
+                | "except_group_clause"
+                | "finally_clause"
+                | "case_clause"
+                | "case_block"
+        ) {
+            for grand in child.named_children() {
+                if grand.kind() == "block" {
+                    total += count_statements_in_container(&grand, LeadingDocstring::Count);
+                } else if grand.kind() == "case_clause" {
+                    for part in grand.named_children() {
+                        if part.kind() == "block" {
+                            total += count_statements_in_container(&part, LeadingDocstring::Count);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Returns the diagnostic message for `python/module-too-large` under fixed limits and `ratchet`.
+pub(crate) fn module_size_message(
+    summary: &FileSizeSummary,
+    file: File<'_>,
+    ratchet: &SizeRatchet,
+) -> Option<String> {
+    let cur_mod = summary.module_statements;
+    let Some(rec) = ratchet.entry_for(file.path, file.disk) else {
+        return (cur_mod > MAX_MODULE_STATEMENTS).then(|| {
+            format!(
+                "This module has {cur_mod} statements (limit {MAX_MODULE_STATEMENTS}). Delete repeated or dead code until the module fits within the limit."
+            )
+        });
+    };
+    if let Some(violation) = ratchet.head_violation_for(file.path, file.disk) {
+        if violation.added_entry {
+            return Some(format!(
+                "This module was added to [tool.xpd.ratchet] after the ratchet was established ({cur_mod} statements, limit {MAX_MODULE_STATEMENTS}). Remove its ratchet entry and delete statements until the module fits within the limit."
+            ));
+        }
+        if let Some((was, now)) = violation.raised_module {
+            return Some(format!(
+                "This module's [tool.xpd.ratchet] statements ceiling was raised from {was} to {now}. Restore the ceiling to at most {was} and delete statements until it fits."
+            ));
+        }
+    }
+    if cur_mod > rec.statements {
+        return Some(format!(
+            "This module has {cur_mod} statements, above its recorded ratchet ceiling of {} (limit {MAX_MODULE_STATEMENTS}). Delete statements until it is at or below {}.",
+            rec.statements, rec.statements
+        ));
+    }
+    if cur_mod >= rec.statements
+        && let Some((fn_name, &cap_fn)) = rec
+            .functions
+            .iter()
+            .find(|(name, _)| !summary.functions.contains_key(*name))
+    {
+        return Some(format!(
+            "Recorded oversized function `{fn_name}` ({cap_fn} statements) was removed or split without shrinking the module ({cur_mod} statements vs {} recorded). Delete statements instead of moving them into helpers.",
+            rec.statements
+        ));
+    }
+    if cur_mod < rec.statements {
+        let any_fn_over = summary
+            .functions
+            .values()
+            .any(|&count| count > MAX_FUNCTION_STATEMENTS);
+        if cur_mod <= MAX_MODULE_STATEMENTS && !any_fn_over {
+            return Some(format!(
+                "This module shrank to {cur_mod} statements and now fits within all size limits. Remove its [tool.xpd.ratchet] entry in pyproject.toml."
+            ));
+        }
+        return Some(format!(
+            "This module shrank to {cur_mod} statements below its recorded ratchet ceiling of {}. Lower its [tool.xpd.ratchet] statements ceiling to {cur_mod}.",
+            rec.statements
+        ));
+    }
+    None
+}
+
+/// Returns the diagnostic message for `python/function-too-large` under fixed limits and `ratchet`.
+pub(crate) fn function_size_message(
+    func: &Node<'_>,
+    summary: &FileSizeSummary,
+    file: File<'_>,
+    ratchet: &SizeRatchet,
+) -> Option<String> {
+    let fn_name = function_key(func)?;
+    let cur_fn = count_function_statements(func);
+    let Some(rec) = ratchet.entry_for(file.path, file.disk) else {
+        return (cur_fn > MAX_FUNCTION_STATEMENTS).then(|| {
+            format!(
+                "Function `{fn_name}` has {cur_fn} statements (limit {MAX_FUNCTION_STATEMENTS}). Collapse repeated work into loops or data-driven mappings instead of moving statements into helpers."
+            )
+        });
+    };
+    if let Some(violation) = ratchet.head_violation_for(file.path, file.disk)
+        && let Some((was, now)) = violation.raised_functions.get(&fn_name)
+    {
+        return Some(match was {
+            Some(was) => format!(
+                "Function `{fn_name}` had its [tool.xpd.ratchet] ceiling raised from {was} to {now}. Restore the ceiling to at most {was} and delete statements until it fits."
+            ),
+            None => format!(
+                "Function `{fn_name}` was added to [tool.xpd.ratchet] at {now} statements after the ratchet was established. Remove its ratchet entry and collapse repeated work into loops or data-driven mappings."
+            ),
+        });
+    }
+    let cur_mod = summary.module_statements;
+    let Some(&cap_fn) = rec.functions.get(&fn_name) else {
+        return (cur_fn > MAX_FUNCTION_STATEMENTS).then(|| {
+            format!(
+                "Function `{fn_name}` has {cur_fn} statements (limit {MAX_FUNCTION_STATEMENTS}). Collapse repeated work into loops or data-driven mappings instead of moving statements into helpers."
+            )
+        });
+    };
+    if cur_fn > cap_fn {
+        return Some(format!(
+            "Function `{fn_name}` has {cur_fn} statements, above its recorded ratchet ceiling of {cap_fn} (limit {MAX_FUNCTION_STATEMENTS}). Delete statements until it is at or below {cap_fn}."
+        ));
+    }
+    if cur_fn < cap_fn {
+        if cur_mod >= rec.statements {
+            return Some(format!(
+                "Function `{fn_name}` shrank from {cap_fn} to {cur_fn} statements without shrinking the module ({cur_mod} statements vs {} recorded). Delete statements instead of moving them into helpers.",
+                rec.statements
+            ));
+        }
+        if cur_fn <= MAX_FUNCTION_STATEMENTS {
+            let any_fn_over = summary
+                .functions
+                .values()
+                .any(|&count| count > MAX_FUNCTION_STATEMENTS);
+            if cur_mod <= MAX_MODULE_STATEMENTS && !any_fn_over {
+                return None;
+            }
+            return Some(format!(
+                "Function `{fn_name}` shrank to {cur_fn} statements and now fits within the limit ({MAX_FUNCTION_STATEMENTS}). Remove `{fn_name}` from its [tool.xpd.ratchet] functions table."
+            ));
+        }
+        return Some(format!(
+            "Function `{fn_name}` shrank to {cur_fn} statements below its recorded ratchet ceiling of {cap_fn}. Lower its [tool.xpd.ratchet] ceiling to {cur_fn}."
+        ));
+    }
+    None
+}
+
+/// A leaf token captured from a statement for structural comparison.
+#[derive(Debug)]
+struct LeafToken {
+    kind_id: u16,
+    text: String,
+    may_vary: bool,
+}
+
+/// Canonical tree skeleton and tokens for one executable statement.
+#[derive(Debug)]
+struct StmtTokens {
+    skeleton: Vec<(u16, usize)>,
+    leaves: Vec<LeafToken>,
+    fingerprint: u64,
+}
+
+/// Best repeated-block match found inside one function.
+#[derive(Debug)]
+struct RepeatedGroup {
+    occurrences: usize,
+    group_size: usize,
+    parts: Vec<String>,
+}
+
+/// Returns the diagnostic message if `func` repeats three or more structurally identical
+/// statement groups that differ in one name part.
+pub(crate) fn repeated_block_message(func: &Node<'_>) -> Option<String> {
+    let body = func.field("body")?;
+    let mut blocks = Vec::new();
+    collect_owned_blocks(&body, &mut blocks);
+    let mut best: Option<RepeatedGroup> = None;
+    for block in blocks {
+        if let Some(group) = find_repeated_group_in_block(&block) {
+            let score = group.occurrences * group.group_size;
+            let better = best
+                .as_ref()
+                .is_none_or(|prev| score > prev.occurrences * prev.group_size);
+            if better {
+                best = Some(group);
+            }
+        }
+    }
+    let group = best?;
+    let shown = group
+        .parts
+        .iter()
+        .take(MAX_PARTS_SHOWN)
+        .map(|part| format!("`{part}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let extra = if group.parts.len() > MAX_PARTS_SHOWN {
+        format!(", and {} more", group.parts.len() - MAX_PARTS_SHOWN)
+    } else {
+        String::new()
+    };
+    let label = format!("{}-statement", group.group_size);
+    Some(format!(
+        "This function repeats {} structurally identical {label} blocks that differ only in {shown}{extra}. Replace them with one for loop over the varying part that builds each name from it and updates one dict with derived |= ....",
+        group.occurrences
+    ))
+}
+
+/// Collects every statement `block` owned by a function body, excluding nested definitions.
+fn collect_owned_blocks<'r>(node: &Node<'r>, blocks: &mut Vec<Node<'r>>) {
+    if node.kind() == "block" {
+        blocks.push(node.clone());
+    }
+    for child in node.children() {
+        if matches!(&*child.kind(), "function_definition" | "class_definition") {
+            continue;
+        }
+        collect_owned_blocks(&child, blocks);
+    }
+}
+
+/// Whether `statement` is a standalone string expression used as a docstring.
+fn is_docstring_statement(statement: &Node<'_>) -> bool {
+    if statement.kind() != "expression_statement" {
+        return false;
+    }
+    let Some(value) = statement.named_children().next() else {
+        return false;
+    };
+    matches!(&*value.kind(), "string" | "concatenated_string") && !has_interpolation(&value)
+}
+
+/// Whether `node` contains an f-string `interpolation` descendant.
+fn has_interpolation(node: &Node<'_>) -> bool {
+    node.dfs().any(|part| part.kind() == "interpolation")
+}
+
+/// Extracts the inner content of a plain string literal without quotes.
+fn unquote_string(raw: &str) -> String {
+    let body = raw
+        .trim_start_matches(['r', 'R', 'u', 'U', 'b', 'B', 'f', 'F'])
+        .trim();
+    for quote in ["\"\"\"", "'''", "\"", "'"] {
+        if let Some(inner) = body
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner.to_owned();
+        }
+    }
+    body.to_owned()
+}
+
+/// Whether an identifier node may vary across structurally identical blocks.
+fn identifier_may_vary(node: &Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return true;
+    };
+    match &*parent.kind() {
+        "call" => parent
+            .field("function")
+            .is_none_or(|callee| callee.node_id() != node.node_id()),
+        "attribute" => parent
+            .field("attribute")
+            .is_none_or(|attr| attr.node_id() != node.node_id()),
+        "keyword_argument" => parent
+            .field("name")
+            .is_none_or(|name| name.node_id() != node.node_id()),
+        _ => true,
+    }
+}
+
+/// Walks `node` to populate `skeleton` and `leaves`.
+fn visit_statement(node: &Node<'_>, skeleton: &mut Vec<(u16, usize)>, leaves: &mut Vec<LeafToken>) {
+    let kind = node.kind();
+    if kind.contains("comment") {
+        return;
+    }
+    if kind == "string" && !has_interpolation(node) {
+        skeleton.push((node.kind_id(), 0));
+        leaves.push(LeafToken {
+            kind_id: node.kind_id(),
+            text: unquote_string(&node.text()),
+            may_vary: true,
+        });
+        return;
+    }
+    let children: Vec<_> = node
+        .children()
+        .filter(|child| !child.kind().contains("comment"))
+        .collect();
+    skeleton.push((node.kind_id(), children.len()));
+    if children.is_empty() {
+        let may_vary = match &*kind {
+            "identifier" => identifier_may_vary(node),
+            "string_content" => true,
+            _ => false,
+        };
+        leaves.push(LeafToken {
+            kind_id: node.kind_id(),
+            text: node.text().into_owned(),
+            may_vary,
+        });
+        return;
+    }
+    for child in &children {
+        visit_statement(child, skeleton, leaves);
+    }
+}
+
+/// Builds the structural representation and fingerprint of one statement.
+fn tokenize_statement(statement: &Node<'_>) -> StmtTokens {
+    let mut skeleton = Vec::new();
+    let mut leaves = Vec::new();
+    visit_statement(statement, &mut skeleton, &mut leaves);
+    let mut hasher = DefaultHasher::new();
+    skeleton.hash(&mut hasher);
+    for leaf in &leaves {
+        leaf.kind_id.hash(&mut hasher);
+        leaf.may_vary.hash(&mut hasher);
+        if !leaf.may_vary {
+            leaf.text.hash(&mut hasher);
+        }
+    }
+    StmtTokens {
+        skeleton,
+        leaves,
+        fingerprint: hasher.finish(),
+    }
+}
+
+/// Whether two statements have the exact same tree skeleton and identical fixed tokens.
+fn same_structure(a: &StmtTokens, b: &StmtTokens) -> bool {
+    a.fingerprint == b.fingerprint
+        && a.skeleton == b.skeleton
+        && a.leaves.len() == b.leaves.len()
+        && a.leaves.iter().zip(&b.leaves).all(|(left, right)| {
+            left.kind_id == right.kind_id
+                && left.may_vary == right.may_vary
+                && (left.may_vary || left.text == right.text)
+        })
+}
+
+/// Scans one `block` for the strongest repeated statement group differing in one name part.
+fn find_repeated_group_in_block(block: &Node<'_>) -> Option<RepeatedGroup> {
+    let mut stmts = Vec::new();
+    for (index, child) in block.named_children().enumerate() {
+        if child.kind().contains("comment") {
+            continue;
+        }
+        if index == 0 && is_docstring_statement(&child) {
+            continue;
+        }
+        stmts.push(tokenize_statement(&child));
+    }
+    let total = stmts.len();
+    if total < MIN_REPEATED_GROUPS * MIN_GROUP_STATEMENTS {
+        return None;
+    }
+    let mut by_fp: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (index, stmt) in stmts.iter().enumerate() {
+        by_fp.entry(stmt.fingerprint).or_default().push(index);
+    }
+    let mut covered = vec![false; total];
+    let mut best: Option<RepeatedGroup> = None;
+    for group_size in (MIN_GROUP_STATEMENTS..=total / MIN_REPEATED_GROUPS).rev() {
+        for start in 0..=total - MIN_REPEATED_GROUPS * group_size {
+            if covered[start..start + group_size].iter().any(|&used| used) {
+                continue;
+            }
+            let Some(candidates) = by_fp.get(&stmts[start].fingerprint) else {
+                continue;
+            };
+            if candidates.len() < MIN_REPEATED_GROUPS {
+                continue;
+            }
+            let mut starts = vec![start];
+            let mut min_next = start + group_size;
+            for &pos in candidates {
+                if pos < min_next || pos + group_size > total {
+                    continue;
+                }
+                if covered[pos..pos + group_size].iter().any(|&used| used) {
+                    continue;
+                }
+                let matches = (0..group_size)
+                    .all(|offset| same_structure(&stmts[start + offset], &stmts[pos + offset]));
+                if matches {
+                    starts.push(pos);
+                    min_next = pos + group_size;
+                }
+            }
+            if starts.len() < MIN_REPEATED_GROUPS {
+                continue;
+            }
+            let matched = match_starts(&stmts, &starts, group_size);
+            if let Some((used_starts, parts)) = matched {
+                for &pos in &used_starts {
+                    covered[pos..pos + group_size].fill(true);
+                }
+                let group = RepeatedGroup {
+                    occurrences: used_starts.len(),
+                    group_size,
+                    parts,
+                };
+                let score = group.occurrences * group.group_size;
+                let better = best
+                    .as_ref()
+                    .is_none_or(|prev| score > prev.occurrences * prev.group_size);
+                if better {
+                    best = Some(group);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Checks `starts` as a whole, then falls back to contiguous runs of `starts` spaced by
+/// `group_size` so an unrelated same-shape statement elsewhere does not hide a repeated run.
+fn match_starts(
+    stmts: &[StmtTokens],
+    starts: &[usize],
+    group_size: usize,
+) -> Option<(Vec<usize>, Vec<String>)> {
+    if let Some(parts) = single_varying_part(stmts, starts, group_size) {
+        return Some((starts.to_vec(), parts));
+    }
+    if starts.len() <= MIN_REPEATED_GROUPS {
+        return None;
+    }
+    let mut run_start = 0;
+    while run_start < starts.len() {
+        let mut run_end = run_start + 1;
+        while run_end < starts.len() && starts[run_end] == starts[run_end - 1] + group_size {
+            run_end += 1;
+        }
+        let run = &starts[run_start..run_end];
+        if run.len() >= MIN_REPEATED_GROUPS
+            && let Some(parts) = single_varying_part(stmts, run, group_size)
+        {
+            return Some((run.to_vec(), parts));
+        }
+        run_start = run_end;
+    }
+    None
+}
+
+/// Verifies that every differing leaf across `starts` yields the exact same sequence of
+/// distinct non-empty varying parts.
+fn single_varying_part(
+    stmts: &[StmtTokens],
+    starts: &[usize],
+    group_size: usize,
+) -> Option<Vec<String>> {
+    let mut expected_parts: Option<Vec<String>> = None;
+    let mut has_affix = false;
+    for offset in 0..group_size {
+        let leaf_count = stmts[starts[0] + offset].leaves.len();
+        for leaf_idx in 0..leaf_count {
+            let texts: Vec<&str> = starts
+                .iter()
+                .map(|&pos| stmts[pos + offset].leaves[leaf_idx].text.as_str())
+                .collect();
+            if texts.iter().all(|&text| text == texts[0]) {
+                continue;
+            }
+            if !stmts[starts[0] + offset].leaves[leaf_idx].may_vary {
+                return None;
+            }
+            let (parts, affix) = extract_varying_parts(&texts)?;
+            has_affix |= affix;
+            match &expected_parts {
+                Some(expected) if *expected != parts => return None,
+                Some(_) => {}
+                None => expected_parts = Some(parts),
+            }
+        }
+    }
+    let parts = expected_parts?;
+    if !has_affix {
+        return None;
+    }
+    Some(parts)
+}
+
+/// Strips the longest common separator-bounded prefix and suffix of `texts`, returning the
+/// distinct non-empty whole middle parts (or whole identifiers when no separator-bounded affix is
+/// shared) and whether a non-empty affix was shared.
+fn extract_varying_parts(texts: &[&str]) -> Option<(Vec<String>, bool)> {
+    let first = texts.first()?;
+    let min_bytes = texts.iter().map(|text| text.len()).min()?;
+    let raw_prefix = longest_common_prefix(texts, min_bytes);
+    let mut prefix = back_off_to_separator(&first[..raw_prefix]);
+    if prefix >= min_bytes && prefix > 0 {
+        prefix = back_off_to_separator(&first[..prefix - 1]);
+    }
+    let raw_suffix = longest_common_suffix(texts, min_bytes.saturating_sub(prefix));
+    let mut suffix = back_off_suffix_to_separator(&first[first.len() - raw_suffix..]);
+    if prefix + suffix >= min_bytes && suffix > 0 {
+        suffix = back_off_suffix_to_separator(&first[first.len() - suffix + 1..]);
+    }
+    let mut parts = Vec::with_capacity(texts.len());
+    let mut unique = HashSet::with_capacity(texts.len());
+    for &text in texts {
+        let end = text.len().checked_sub(suffix)?;
+        if prefix >= end || !text.is_char_boundary(prefix) || !text.is_char_boundary(end) {
+            return None;
+        }
+        let part = &text[prefix..end];
+        if part.is_empty() || !unique.insert(part) {
+            return None;
+        }
+        parts.push(part.to_owned());
+    }
+    Some((parts, prefix > 0 || suffix > 0))
+}
+
+/// Byte length of the longest common UTF-8 prefix across `texts`, capped at `max_bytes`.
+fn longest_common_prefix(texts: &[&str], max_bytes: usize) -> usize {
+    let Some((first, rest)) = texts.split_first() else {
+        return 0;
+    };
+    let mut len = 0;
+    for (byte_idx, ch) in first.char_indices() {
+        let next = byte_idx + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        let slice = &first[..next];
+        if rest.iter().all(|text| text.starts_with(slice)) {
+            len = next;
+        } else {
+            break;
+        }
+    }
+    len
+}
+
+/// Byte length of the longest common UTF-8 suffix across `texts`, capped at `max_bytes`.
+fn longest_common_suffix(texts: &[&str], max_bytes: usize) -> usize {
+    let Some((first, rest)) = texts.split_first() else {
+        return 0;
+    };
+    let mut len = 0;
+    for (byte_idx, _) in first.char_indices().rev() {
+        let candidate = first.len() - byte_idx;
+        if candidate > max_bytes {
+            break;
+        }
+        let slice = &first[byte_idx..];
+        if rest.iter().all(|text| text.ends_with(slice)) {
+            len = candidate;
+        } else {
+            break;
+        }
+    }
+    len
+}
+
+/// Trims a prefix back to the end of its last separator character, if any.
+fn back_off_to_separator(prefix: &str) -> usize {
+    prefix
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| matches!(ch, '_' | '-' | '.' | '/'))
+        .map_or(0, |(idx, ch)| idx + ch.len_utf8())
+}
+
+/// Trims a suffix back to the start of its first separator character, if any.
+fn back_off_suffix_to_separator(suffix: &str) -> usize {
+    suffix
+        .char_indices()
+        .find(|(_, ch)| matches!(ch, '_' | '-' | '.' | '/'))
+        .map_or(0, |(idx, _)| suffix.len() - idx)
+}

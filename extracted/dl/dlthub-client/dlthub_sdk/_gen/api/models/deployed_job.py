@@ -32,7 +32,7 @@ class DeployedJob:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.job_version_response import JobVersionResponse
+        from ..models.job_version_response import JobVersionResponse  # noqa: PLC0415
 
         job = self.job.to_dict()
 
@@ -65,8 +65,8 @@ class DeployedJob:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.job_response import JobResponse
-        from ..models.job_version_response import JobVersionResponse
+        from ..models.job_response import JobResponse  # noqa: PLC0415
+        from ..models.job_version_response import JobVersionResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         job = JobResponse.from_dict(d.pop("job"))

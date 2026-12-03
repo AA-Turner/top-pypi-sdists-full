@@ -26,8 +26,7 @@ class AgencyInvoice:
     registration, different number series, and money that never touches our balance.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             status (AgencyInvoiceStatus):
             currency (str):
             issue_date (datetime.date):
@@ -37,7 +36,7 @@ class AgencyInvoice:
             is_overdue (bool | Unset): ⭐ DERIVED from the due date and the status, never stored — so there is no sweep to
                 maintain a flag and nothing to go stale. A draft is never overdue however old it is: nobody has been asked to
                 pay it.
-            client_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            client_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             client_name (str | Unset):
             due_date (datetime.date | None | Unset):

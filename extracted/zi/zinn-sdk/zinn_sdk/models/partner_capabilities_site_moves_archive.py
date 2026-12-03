@@ -15,9 +15,9 @@ class PartnerCapabilitiesSiteMovesArchive:
     Attributes:
         formats (list[str]):
         layout (str):
-        max_bytes (int | None): Always `null`: a move has NO size limit (D28455). Room is made for a large archive (the
-            site's disk quota is raised, the target box is waited on); it is slower, never refused. `archive_too_large` is
-            no longer returned.
+        max_bytes (int | None): Always `null`: a move has NO size limit. Room is made for a large archive (the site's
+            disk quota is raised, the target box is waited on); it is slower, never refused. `archive_too_large` is no
+            longer returned.
     """
 
     formats: list[str]

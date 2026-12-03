@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TJobDefinitionIncrementalModeType0(str, Enum):
+class TJobDefinitionIncrementalModeType0(StrEnum):
     INTERVAL = "interval"
     PIPELINE = "pipeline"
 

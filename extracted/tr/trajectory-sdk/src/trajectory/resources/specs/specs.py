@@ -19,6 +19,7 @@ from trajectory.resources.specs.diagnostics.diagnostics import (
 )
 from trajectory.resources.specs.images import Images, ImagesWithRawResponse
 from trajectory.resources.specs.ingestion import Ingestion, IngestionWithRawResponse
+from trajectory.resources.specs.operations import Operations, OperationsWithRawResponse
 from trajectory.resources.specs.runtimes import Runtimes, RuntimesWithRawResponse
 from trajectory.resources.specs.tasks import Tasks, TasksWithRawResponse
 from trajectory.resources.specs.tools import Tools, ToolsWithRawResponse
@@ -49,6 +50,10 @@ class Specs(APIResource):
   @cached_property
   def ingestion(self) -> Ingestion:
     return Ingestion(self._client)
+
+  @cached_property
+  def operations(self) -> Operations:
+    return Operations(self._client)
 
   @cached_property
   def details(self) -> Details:
@@ -212,7 +217,8 @@ class Specs(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> DeleteBenchmarkResponse:
-    """Delete this spec version.
+    """Delete this spec version. It disappears at once, and its tasks and files are deleted
+    permanently 30 days later.
 
     Args:
       extra_headers: Send extra headers
@@ -456,6 +462,10 @@ class SpecsWithRawResponse:
   @cached_property
   def ingestion(self) -> IngestionWithRawResponse:
     return IngestionWithRawResponse(self._resource.ingestion)
+
+  @cached_property
+  def operations(self) -> OperationsWithRawResponse:
+    return OperationsWithRawResponse(self._resource.operations)
 
   @cached_property
   def details(self) -> DetailsWithRawResponse:

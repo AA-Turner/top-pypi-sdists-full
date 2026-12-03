@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import glob
 import os
+from importlib import metadata
 
 import pytest
+from packaging.version import Version
 
-from skbuild.utils import to_unix_path
-
+from . import to_unix_path
 from .pytest_helpers import check_sdist_content, check_wheel_content
+
+# scikit-build-core >=1.0.3 reports CMake inputs via get_source_files(), so
+# sdists automatically include them.
+CORE_SDIST_HAS_CMAKE_SOURCES = Version(metadata.version("scikit-build-core")) >= Version("1.0.3")
 
 
 def check_whls(project_name):
@@ -38,7 +43,8 @@ def check_whls(project_name):
     check_wheel_content(whls[0], expected_distribution_name, expected_content)
 
 
-def check_sdist(proj, base=""):
+def check_sdist(proj):
+    base = ""
     sdists_tar = glob.glob("dist/*.tar.gz")
     sdists_zip = glob.glob("dist/*.zip")
     assert sdists_tar or sdists_zip
@@ -62,6 +68,8 @@ def check_sdist(proj, base=""):
         ),
         to_unix_path(os.path.join(proj, base, "hello2/hello2_include_from_manifest.txt")),
     ]
+    if CORE_SDIST_HAS_CMAKE_SOURCES:
+        expected_content.append(to_unix_path(os.path.join(proj, "CMakeLists.txt")))
 
     sdist_archive = f"dist/{proj}.zip"
     if sdists_tar:
@@ -79,14 +87,3 @@ def test_include_exclude_data(project_setup_py_test):
 def test_hello_sdist(project_setup_py_test):
     with project_setup_py_test("test-include-exclude-data", ["sdist"]):
         check_sdist("test_include_exclude_data-0.1.0")
-
-
-def test_include_exclude_data_with_base(project_setup_py_test):
-    with project_setup_py_test("test-include-exclude-data-with-base", ["bdist_wheel"]):
-        check_whls("test_include_exclude_data_with_base-0.1.0")
-
-
-@pytest.mark.nosetuptoolsscm
-def test_hello_sdist_with_base(project_setup_py_test):
-    with project_setup_py_test("test-include-exclude-data-with-base", ["sdist"]):
-        check_sdist("test_include_exclude_data_with_base-0.1.0", base="src")

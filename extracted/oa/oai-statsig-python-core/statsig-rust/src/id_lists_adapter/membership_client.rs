@@ -161,7 +161,8 @@ fn decode_membership_body(
 }
 
 /// Use the manifest's gateway prefix for the sibling membership endpoint.
-/// Without a configured primary, only the OpenAI default is trusted.
+/// Sending an actual unit ID requires an explicitly configured SDK-facing SFP.
+/// The default manifest CDN does not serve membership lookups.
 pub(crate) fn membership_url(sdk_key: &str, configured: Option<&str>) -> Option<Url> {
     if !(sdk_key.starts_with("secret-") || sdk_key.starts_with("server-"))
         || sdk_key.len() > 512
@@ -171,10 +172,10 @@ pub(crate) fn membership_url(sdk_key: &str, configured: Option<&str>) -> Option<
     {
         return None;
     }
-    let mut url = http_url(
-        configured.unwrap_or(crate::networking::DEFAULT_CDN_ID_LISTS_MANIFEST_URL_PREFIX),
-    )?;
-    if configured.is_none() && url.origin().ascii_serialization() != "https://statsigcdn.openai.com"
+    let mut url = http_url(configured?)?;
+    if url
+        .host_str()
+        .is_some_and(|host| host.trim_end_matches('.') == "statsigcdn.openai.com")
     {
         return None;
     }

@@ -19,13 +19,12 @@ class Mailbox:
     """One mailbox. Never carries a password — see `MailboxCreated`.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         address (str): The full address.
         local (str): The part before the `@`.
         quota_mb (int): This mailbox's size in MB. `0` means no cap.
-        used_mb (int): How much of it is used, as the mail backend last reported it (#932). Refreshed by the hourly
-            reconcile, so it is a recent figure rather than a live one.
+        used_mb (int): How much of it is used, as the mail backend last reported it. Refreshed by the hourly reconcile,
+            so it is a recent figure rather than a live one.
         percent_used (int): How full, 0-100. Always `0` for an uncapped mailbox — a percentage of "no limit" is
             meaningless, not zero-ish. Read `usage_checked_at` before showing it: this is also `0` for a mailbox that has
             never been measured, and rendering "0% full" for "not measured yet" would be a confident lie.

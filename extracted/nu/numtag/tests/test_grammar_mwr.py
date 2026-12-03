@@ -123,6 +123,8 @@ def test_mwr_prefix_addends_and_a_lone_hundred(text, expected):
     ("सौ में सूं पांच भाग", [("सौ में सूं पांच भाग", "0.05", F)]),
     # बटा before a lone सौ: 24/100
     ("चौबीस बटा सौ हिस्सो", [("चौबीस बटा सौ", "0.24", F)]),
+    # Bahal p. 60 prints "1½ डोड, डोडौ"
+    ("डोडौ सेर घी", [("डोडौ", "1.5", F)]),
     # a half before a feminine noun: 1/2
     ("आधी रोटी", [("आधी", "0.5", F)]),
 ])
@@ -214,3 +216,8 @@ def test_mwr_a_lakh_count_before_kirod(text, expected):
 ])
 def test_mwr_a_count_of_lakhs_counts_kirod(text, expected):
     assert read(text, "mwr") == expected
+
+
+def test_mwr_arab_and_baarai_stay_words_without_a_number_word():
+    assert read("म्हैं अरब देस गयो हो", "mwr") == []
+    assert read("वो बारै गयो", "mwr") == []

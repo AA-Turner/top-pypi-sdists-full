@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hepunits
-Version: 2.4.7
+Version: 2.5.0
 Summary: Units and constants in the HEP system of units
 Project-URL: Homepage, https://github.com/scikit-hep/hepunits
 Author-email: Eduardo Rodrigues <eduardo.rodrigues@cern.ch>
@@ -15,7 +15,6 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -23,7 +22,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Provides-Extra: all
 Requires-Dist: pint<0.25.1; extra == 'all'
 Requires-Dist: pytest-cov>=6; extra == 'all'
@@ -47,12 +46,12 @@ Description-Content-Type: text/x-rst
 
 
 ``hepunits`` collects the most commonly used units and constants in the
-HEP System of Units, as derived from the basic units originally defined by the `CLHEP`_ project,
+HEP System of Units, as derived from the base units originally defined by the `CLHEP`_ project,
 which are *not* the same as the SI system of units:
 
-    ===================   ================== ====
-    Quantity              Name               Unit
-    ===================   ================== ====
+    ===================   ================== ======
+    Quantity              Name               Symbol
+    ===================   ================== ======
     Length                millimeter         mm
     Time                  nanosecond         ns
     Energy                Mega electron Volt MeV
@@ -62,14 +61,13 @@ which are *not* the same as the SI system of units:
     Luminous intensity    candela            cd
     Plane angle           radian             rad
     Solid angle           steradian          sr
-    ===================   ================== ====
+    ===================   ================== ======
 
+The HEP System of Units is largely based on the International System of Units (`SI`_)
 
-It is largely based on the international system of units (`SI`_)
-
-    ===================   ========   ====
-    Quantity              Name       Unit
-    ===================   ========   ====
+    ===================   ========   ======
+    Quantity              Name       Symbol
+    ===================   ========   ======
     Length                meter      m
     Time                  second     s
     Mass                  kilogram   kg
@@ -77,17 +75,20 @@ It is largely based on the international system of units (`SI`_)
     Temperature           kelvin     K
     Amount of substance   mole       mol
     Luminous intensity    candela    cd
-    ===================   ========   ====
+    ===================   ========   ======
 
 but augments it with handy definitions, changing the basic length and time units.
 
 This HEP system of units is in use in many software libraries such as GEANT4 and Gaudi.
 
-Note that many units are now *exact*, such as the speed of light in vacuum.
-The package is in agreement with the values in the 2020 Particle Data Group review.
+The versions 2.* of the package take the values of all defined constants, which are *exact*,
+from `CODATA 2022`_, These constant values have been adopted by the Particle Data Group
+for the 2026 edition (`PDG 2026`_).
 
 .. _CLHEP: http://proj-clhep.web.cern.ch/proj-clhep/
 .. _SI: http://www.physics.nist.gov/cuu/Units/index.html
+.. _CODATA 2022: https://physics.nist.gov/Constants
+.. _PDG 2026: https://pdg.lbl.gov/2026/reviews/rpp2026-rev-phys-constants.pdf
 
 
 Installation

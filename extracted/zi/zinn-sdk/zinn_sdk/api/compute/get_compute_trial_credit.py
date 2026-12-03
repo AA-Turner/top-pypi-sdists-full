@@ -88,8 +88,7 @@ def sync_detailed(
 
      Whether the organisation may claim the trial credit now (and if not, why), the amount a claim gives
     in its billing currency, and what is left of a claimed one. The credit pays only for the trial
-    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal
-    (docs/1124).
+    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal.
 
     Args:
         org_id (UUID | Unset):
@@ -122,8 +121,7 @@ def sync(
 
      Whether the organisation may claim the trial credit now (and if not, why), the amount a claim gives
     in its billing currency, and what is left of a claimed one. The credit pays only for the trial
-    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal
-    (docs/1124).
+    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal.
 
     Args:
         org_id (UUID | Unset):
@@ -151,8 +149,7 @@ async def asyncio_detailed(
 
      Whether the organisation may claim the trial credit now (and if not, why), the amount a claim gives
     in its billing currency, and what is left of a claimed one. The credit pays only for the trial
-    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal
-    (docs/1124).
+    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal.
 
     Args:
         org_id (UUID | Unset):
@@ -183,8 +180,7 @@ async def asyncio(
 
      Whether the organisation may claim the trial credit now (and if not, why), the amount a claim gives
     in its billing currency, and what is left of a claimed one. The credit pays only for the trial
-    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal
-    (docs/1124).
+    products (the entry VPS, managed Redis and Kubernetes nodes), never for GPU servers or bare metal.
 
     Args:
         org_id (UUID | Unset):

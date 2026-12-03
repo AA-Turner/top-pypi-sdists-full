@@ -8,9 +8,9 @@ They carry no display logic — views decide how to render them.
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-# Other libraries
-from dlt._workspace.deployment._run_typing import TRunBannerInfo as _OSSRunBannerInfo
-from dlt.common.typing import NotRequired, TypedDict
+# Current package
+from dlthub_dlt_shim import NotRequired, TypedDict
+from dlthub_dlt_shim.deployment import TRunBannerInfo as _OSSRunBannerInfo
 
 
 class FileDelta(TypedDict):
@@ -31,10 +31,12 @@ SyncLoggingLevel = Literal["silent", "minimal", "full"]
 class SyncResult(TypedDict):
     """Result of a deployment or configuration sync operation."""
 
-    # would_create is the dry-run analogue of created: local package differs
-    # from latest remote, so a real run would have uploaded.
+    # `would_create` is `created` on a dry run: the local package differs from the
+    # latest upload.
     status: Literal["no_changes", "not_found", "created", "would_create"]
     data: NotRequired[dict[str, Any]]
+    # the warnings of the requirements export, for a deployment sync that exported them
+    warnings: NotRequired[list[str]]
 
 
 class JobResultInfo(TypedDict):
@@ -66,9 +68,27 @@ class RuntimeInfo(TypedDict):
     deployment_date: NotRequired[datetime]
     configuration_version: NotRequired[int]
     configuration_date: NotRequired[datetime]
-    # Profiles predefined on the server, keyed by access level name
-    # (e.g. {"DATA_WRITE": "prod", "DATA_READ": "access"}).
-    predefined_profiles: NotRequired[dict[str, str]]
+    # Absent on dlt before 1.33.
+    environment: NotRequired[str]
+    # The profiles of the environment. Absent on dlt before 1.33.
+    profiles: NotRequired[list["ProfileAccessInfo"]]
+
+
+class ProfileAccessInfo(TypedDict):
+    """A profile and its data access: `none`, `read` or `write`."""
+
+    name: str
+    data_access: str
+
+
+class JobAccessInfo(TypedDict):
+    """The profile that a job runs under and the data access of the job: `none`, `read`
+    or `write`."""
+
+    profile: str
+    data_access: str
+    # Absent on dlt before 1.33, and for a profile that no local environment declares.
+    environment: NotRequired[str]
 
 
 class WorkspaceInfo(TypedDict):
@@ -76,8 +96,7 @@ class WorkspaceInfo(TypedDict):
 
     id: str
     name: str
-    # `description` accepts None because the server returns `null` for
-    # workspaces created without one; tests routinely pass `description=None`.
+    # the server returns `null` for a workspace without a description
     description: NotRequired[Optional[str]]
     role: NotRequired[str]
     predefined_profiles: NotRequired[dict[str, str]]
@@ -102,12 +121,23 @@ class WorkspaceChoice(TypedDict):
 
 
 class OrganizationGroup(TypedDict):
-    """One org section in the workspace picker — bold header + owned workspaces."""
+    """One organization section of the workspace picker: a bold header and the owned
+    workspaces. Workspaces numbered below `create_id` list before the create row.
+    `create_id` is `None` when the caller cannot create workspaces in the
+    organization."""
 
     organization_id: str
     organization_name: str
-    create_id: int
+    create_id: Optional[int]
     workspaces: list[WorkspaceChoice]
+
+
+class ConnectChoices(TypedDict):
+    """What a connect offers: the workspaces to connect and the organizations to create
+    one in."""
+
+    workspaces: list[WorkspaceInfo]
+    create_in: list[OrganizationInfo]
 
 
 class CreateInOrgChoice(TypedDict):
@@ -118,7 +148,7 @@ class CreateInOrgChoice(TypedDict):
 
 
 class CallerIdentity(TypedDict):
-    """Who the credential acts as, from the org membership."""
+    """Who the credential acts as, from the organization membership."""
 
     email: str
     user_id: str
@@ -126,7 +156,7 @@ class CallerIdentity(TypedDict):
 
 
 class CallerInfo(TypedDict):
-    """Identity and memberships of any principal (from org endpoints)."""
+    """Identity and memberships of any principal (from the organization endpoints)."""
 
     workspaces: list[WorkspaceInfo]
     organizations: list[OrganizationInfo]
@@ -157,10 +187,12 @@ class ConnectedWorkspaceInfo(TypedDict):
     workspace_id: str
     workspace_name: NotRequired[str]
     organization_name: NotRequired[str]
-    # true if workspace was automatically connected without explicit args
+    # true if the auto-connect created the workspace
     auto: NotRequired[bool]
     # true if this connect call also created the workspace just now
     created: NotRequired[bool]
+    # the dlt environment the connection is stored for
+    environment: NotRequired[str]
 
 
 # Mirror of `dlt_runtime_common.schemas.TriggerStatus` — kept local so the CLI
@@ -180,9 +212,12 @@ TriggerStatus = Literal[
 
 
 class RuntimeRunBannerInfo(_OSSRunBannerInfo):
-    """OSS run banner extended with the remote run's web UI URL."""
+    """The dlt run banner, with the URL of the job run in the dltHub web app, its data
+    access and its environment."""
 
     run_url: NotRequired[str]
+    data_access: NotRequired[str]
+    environment: NotRequired[str]
 
 
 class TriggerSkipInfo(TypedDict):
@@ -191,12 +226,11 @@ class TriggerSkipInfo(TypedDict):
     job_ref: str
     status: TriggerStatus
     trigger: str
-    # Local script concurrency setting (from manifest `execute.concurrency`).
-    # Only known on the launch/serve path; absent on the bulk `trigger` path.
+    # `execute.concurrency` of the job in the deployment manifest. Known on the run and
+    # serve path only, absent on the bulk `trigger` path.
     concurrency: NotRequired[int]
-    # Web UI URL for interactive jobs — shown alongside the concurrency hint
-    # so the user can jump to the already-running notebook/app.
+    # the URL of the active data app of an interactive job, for the concurrency hint
     web_url: NotRequired[str]
-    # Server-supplied per-upstream reasons for the skip (e.g. which upstreams
-    # failed the freshness check). Populated for `skipped_fresh`.
+    # The reasons of the server for the skip, one per upstream job, for example the
+    # failed freshness checks. Set for `skipped_fresh`.
     reasons: NotRequired[list[str]]

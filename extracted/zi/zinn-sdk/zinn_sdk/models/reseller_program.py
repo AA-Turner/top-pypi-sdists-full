@@ -21,8 +21,7 @@ T = TypeVar("T", bound="ResellerProgram")
 class ResellerProgram:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (ResellerProgramStatus): Set by Zinn®, never by the reseller. `pending` can price but not sell.
         billing_day (int): Day of month the wholesale statement closes. Capped at 28 so every month has one — an anchor
             that moves double-bills at the seam.

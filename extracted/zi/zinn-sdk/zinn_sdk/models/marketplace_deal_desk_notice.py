@@ -12,9 +12,8 @@ T = TypeVar("T", bound="MarketplaceDealDeskNotice")
 
 @_attrs_define
 class MarketplaceDealDeskNotice:
-    """s1014 L69 (docs/1068 §9d, owner Q17) — which of these negotiations our deal desk is helping with, free. Only THAT it
-    is assisted; stage, notes and assignee are staff-only. Empty while the deal-desk switch is off for these
-    organisations.
+    """which of these negotiations our deal desk is helping with, free. Only THAT it is assisted; stage, notes and assignee
+    are staff-only. Empty while the deal-desk switch is off for these organisations.
 
         Attributes:
             assisted_thread_ids (list[UUID]):

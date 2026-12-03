@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tenki
-Version: 1.7.0
+Version: 1.8.0
 Summary: Luxor AI Python SDK: cloud sandboxes (microVMs) for AI agents and code execution on Luxor Agent Cloud
 Project-URL: Homepage, https://luxor.ai
 Project-URL: Documentation, https://luxor.ai/docs/sandbox/sdk
@@ -131,7 +131,7 @@ The server may reject options from later milestones, including wake-on-connect a
 
 `pause()` returns once the sandbox is `PAUSED`: the memory checkpoint is on the host and the RBD rootfs image is finalized.
 Ceph and R2 replication continue in the background after it returns.
-It raises an error carrying the rollback reason if a verified rollback restores `RUNNING`.
+It requests the pause asynchronously and polls like `wait_paused()` for up to 180 seconds, raising `PauseFailedError` if a verified rollback restores `RUNNING`.
 `pause_async()` returns after the service durably accepts the request and moves the sandbox to `PAUSING` on a node that supports asynchronous pause.
 Acceptance does not mean the VM has stopped, so call `wait_paused()` before resuming or relying on the checkpoint.
 It returns at `PAUSED` and raises `PauseFailedError` if a verified rollback restores `RUNNING`.
@@ -412,6 +412,11 @@ sb.exec("sh", "-c", "echo hi")
 sb.exec(["sh", "-c", "echo hi"])  # equivalent
 ```
 
+Pass `max_output_bytes` to keep at most that many bytes of each of stdout and stderr.
+The command keeps running and the rest is dropped; `result.stdout_truncated` and `result.stderr_truncated` say whether anything was.
+`start` takes the same cap: iterating `proc.stdout` still yields every chunk, and only what `wait()` returns is capped.
+The default, `None` or `0`, keeps all output, and a negative value raises `InvalidArgumentError` before the command runs.
+
 `start` returns a live process:
 
 ```python
@@ -566,6 +571,14 @@ sb = client.create(
   rejected with `InvalidArgument`.
 - `max_duration` caps total lifetime; `sb.extend(seconds)` pushes the deadline
   (`sb.info.timeout_at`) while running.
+- Without `max_duration`, a session times out 30 minutes after creation;
+  activity does not extend it. `max_duration` at create, or
+  `update(sticky=False, max_duration=...)`, is capped at 24 hours and returns
+  `MAX_DURATION_CAPPED`. One `sb.extend()` call adds at most 24 hours; a longer
+  request is truncated without a warning. `sb.extend()` can be called
+  repeatedly; total lifetime is not capped.
+- At timeout, a used session is paused and kept for its pause retention; a
+  never-used or tailnet-attached session is terminated.
 - `sticky=True` runs the session until it is terminated, for keep-warm use
   cases. It discards `max_duration`. Manual pause and resume do not clear
   sticky.

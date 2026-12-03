@@ -106,8 +106,8 @@ def sync_detailed(
     with `409` (`refusal.campaigns.thresholdsLocked`). Audited as `email_marketing.thresholds.update`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingDeliverabilityWrite): Only the fields sent change; `null` clears an
             override (back to the platform default).
 
@@ -145,8 +145,8 @@ def sync(
     with `409` (`refusal.campaigns.thresholdsLocked`). Audited as `email_marketing.thresholds.update`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingDeliverabilityWrite): Only the fields sent change; `null` clears an
             override (back to the platform default).
 
@@ -179,8 +179,8 @@ async def asyncio_detailed(
     with `409` (`refusal.campaigns.thresholdsLocked`). Audited as `email_marketing.thresholds.update`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingDeliverabilityWrite): Only the fields sent change; `null` clears an
             override (back to the platform default).
 
@@ -216,8 +216,8 @@ async def asyncio(
     with `409` (`refusal.campaigns.thresholdsLocked`). Audited as `email_marketing.thresholds.update`.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EmailMarketingDeliverabilityWrite): Only the fields sent change; `null` clears an
             override (back to the platform default).
 

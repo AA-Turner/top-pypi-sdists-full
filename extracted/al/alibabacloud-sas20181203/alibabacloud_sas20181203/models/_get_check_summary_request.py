@@ -16,19 +16,19 @@ class GetCheckSummaryRequest(DaraModel):
         vendors: List[str] = None,
     ):
         # Specifies whether to return the statistics information of check items, including the number of check items published by the system and the number of check items currently owned by the user. Default value: **false**. Valid values:
-        # - **true**: Returns the statistics.
-        # - **false**: Does not return the statistics.
+        # - **true**: Returns the statistics information.
+        # - **false**: Does not return the statistics information.
         self.is_item_statistic = is_item_statistic
-        # The language of the request and response messages.
+        # The language of the request and response.
         # - **zh**: Chinese
         # - **en**: English
         self.lang = lang
-        # The ID of the Alibaba Cloud account of the member accounts in the resource folder.
-        # >You can invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
+        # The ID of the member accounts in the resource folder (Alibaba Cloud account).
+        # > You can invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain the value of this parameter.
         self.resource_directory_account_id = resource_directory_account_id
         # The list of task sources.
         self.task_sources = task_sources
-        # The list of cloud providers.
+        # The list of cloud service providers.
         self.vendors = vendors
 
     def validate(self):

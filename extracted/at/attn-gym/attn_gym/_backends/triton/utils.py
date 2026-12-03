@@ -6,6 +6,7 @@ from collections.abc import Sequence
 import torch
 import triton
 import triton.language as tl
+from torch._subclasses.fake_tensor import is_fake
 from triton.language.extra import libdevice
 
 # Kernels fold natural-log inputs into the faster exp2 with ``exp(x) == exp2(x * LOG2_E)``.
@@ -38,6 +39,31 @@ def exp2(x, FASTMATH: tl.constexpr = True):
     if FASTMATH:
         return tl.math.exp2(x)
     return libdevice.exp2(x)
+
+
+@triton.jit
+def prefetch_l2(pointers):
+    """Request the cache lines at ``pointers`` into L2 without holding registers.
+
+    Pass one in-bounds pointer per 128-byte line.
+    """
+    tl.inline_asm_elementwise(
+        "prefetch.global.L2 [$1]; mov.u32 $0, 0;",
+        "=r,l",
+        [pointers],
+        dtype=tl.int32,
+        is_pure=False,
+        pack=1,
+    )
+
+
+@triton.jit
+def offset_strides(strides, USE_INT64_OFFSETS: tl.constexpr):
+    """Select address width before multiplying runtime strides and indices."""
+    result = ()
+    for axis in tl.static_range(len(strides)):
+        result += (tl.cast(strides[axis], tl.int64 if USE_INT64_OFFSETS else tl.int32),)
+    return result
 
 
 @triton.jit
@@ -94,8 +120,9 @@ def fixed_tree_sum(x):
 
 @triton.jit
 def _document_ids(CuQ, query, num_documents, USE_INT64_OFFSETS: tl.constexpr):
-    low = tl.full(query.shape, 0, tl.int32)
-    high = tl.full(query.shape, num_documents, tl.int32)
+    # The document count can exceed int32 even when the packed token offsets fit.
+    high = tl.full(query.shape, 0, tl.int32) + num_documents
+    low = tl.zeros_like(high)
     remaining = num_documents
     # A runtime logarithmic loop works for both scalar queries and vectorized bounds.
     # Right-sided search skips empty documents and returns N for inactive capacity.
@@ -142,29 +169,40 @@ def requires_int64_offsets(*tensors: torch.Tensor | None) -> bool:
     return False
 
 
-def can_use_tensor_descriptor(tensor: torch.Tensor) -> bool:
-    """Return whether a tensor satisfies Triton tensor-descriptor layout constraints."""
-    if not tensor.is_cuda:
+def can_use_tensor_descriptor(tensor: torch.Tensor, *, require_address: bool = False) -> bool:
+    """Check descriptor layout, optionally requiring a verifiably aligned runtime address."""
+    if not tensor.is_cuda or not 1 <= tensor.ndim <= 5:
         return False
 
     element_size = tensor.element_size()
-    storage_is_aligned = (
-        torch.compiler.is_compiling() or tensor.storage_offset() * element_size % 16 == 0
-    )
-    return (
-        tensor.shape[-1] <= 256
-        and tensor.stride(-1) == 1
-        and storage_is_aligned
-        and all(stride * element_size % 16 == 0 for stride in tensor.stride()[:-1])
-    )
+    if (
+        tensor.shape[-1] > 256
+        or tensor.stride(-1) != 1
+        or any(size == 0 for size in tensor.shape)
+        or any(stride * element_size % 16 for stride in tensor.stride()[:-1])
+    ):
+        return False
+
+    # Dynamo preflights descriptor metadata; the address is only known at launch.
+    if torch.compiler.is_compiling():
+        return not require_address
+    if is_fake(tensor):
+        return not require_address and tensor.storage_offset() * element_size % 16 == 0
+    # A DLPack import may start at a misaligned address even with zero storage_offset.
+    return tensor.data_ptr() % 16 == 0
 
 
 def can_use_tma(tensor: torch.Tensor) -> bool:
-    """Return whether a compatible descriptor can use hardware TMA."""
+    """Return whether a real tensor can be passed to Triton's hardware TMA path."""
+    if not can_use_tensor_descriptor(tensor, require_address=True):
+        return False
+    # Triton passes global extents to the kernel as signed i32. cuTensorMapEncodeTiled
+    # needs outer byte strides < 2**40, even for singletons. Zero broadcasts are legal.
+    element_size = tensor.element_size()
     return (
-        tensor.is_cuda
-        and torch.cuda.get_device_capability(tensor.device)[0] >= 9
-        and can_use_tensor_descriptor(tensor)
+        torch.cuda.get_device_capability(tensor.device)[0] >= 9
+        and all(size < 2**31 for size in tensor.shape)
+        and all(stride * element_size < 2**40 for stride in tensor.stride()[:-1])
     )
 
 

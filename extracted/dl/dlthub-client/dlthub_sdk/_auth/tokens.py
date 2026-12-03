@@ -1,4 +1,4 @@
-"""Reading claims off an access token."""
+"""The claims of an access token, read without verification."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from jwt import PyJWTError
 from dlthub_sdk._auth.types import TokenClaims
 from dlthub_sdk.errors import NotAuthenticated
 
-#: Treat a token this close to expiry as already expired, so a call cannot race
-#: the deadline between the check and the request reaching the platform.
+#: A token this close to expiry counts as expired, so a call cannot race the
+#: deadline between the check and the arrival of the request at the runtime.
 EXPIRY_MARGIN_SECONDS = 60
 
 
@@ -28,8 +28,8 @@ def decode_token(token: str | bytes) -> TokenClaims:
         Its claims.
 
     Raises:
-        NotAuthenticated: The token does not decode, or omits a claim the
-            platform always sets.
+        NotAuthenticated: The token does not decode, or omits a claim that the
+            runtime always sets.
     """
     raw = token.encode("utf-8") if isinstance(token, str) else token
     try:
@@ -44,7 +44,7 @@ def decode_token(token: str | bytes) -> TokenClaims:
             },
         )
     except PyJWTError as e:
-        raise NotAuthenticated("token could not be decoded") from e
+        raise NotAuthenticated("the access token did not decode") from e
 
     flags = payload.get("feature_flags") or []
     try:
@@ -55,21 +55,23 @@ def decode_token(token: str | bytes) -> TokenClaims:
             feature_flags=tuple(f for f in flags if isinstance(f, str)),
         )
     except (KeyError, TypeError) as e:
-        raise NotAuthenticated("token is missing a required claim") from e
+        raise NotAuthenticated(
+            "the access token has no value for a required claim"
+        ) from e
 
 
 def is_expiring(
     claims: TokenClaims, *, margin_seconds: int = EXPIRY_MARGIN_SECONDS
 ) -> bool:
-    """Whether a token is expired, or close enough that it should be refreshed.
+    """Return whether a token is expired or expires within the margin.
 
     Args:
-        claims: The token's claims.
-        margin_seconds: Treat expiry this many seconds early.
+        claims: The claims of the token.
+        margin_seconds: How many seconds early the expiry counts.
 
     Returns:
-        ``True`` when it should be refreshed. A token carrying no ``exp`` never
-        expires on its own, so this is ``False``.
+        ``True`` when the caller must refresh it. A token with no ``exp`` never
+        expires on its own, so the result is ``False``.
     """
     if claims.expires_at is None:
         return False

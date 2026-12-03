@@ -68,10 +68,10 @@ def sync_detailed(
 ) -> Response[CouponQuote | Error]:
     """Preview what a discount code takes off a guest basket.
 
-     The guest checkout's coupon preview (docs/1311). Unauthenticated and budgeted per visitor (a few
-    dozen checks an hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout`
-    before any account exists and the placed order is priced from the cart. Once-per-customer is judged
-    at placement, against the new organization.
+     The guest checkout's coupon preview. Unauthenticated and budgeted per visitor (a few dozen checks an
+    hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout` before any account
+    exists and the placed order is priced from the cart. Once-per-customer is judged at placement,
+    against the new organization.
 
     Args:
         body (CouponQuoteRequest):
@@ -102,10 +102,10 @@ def sync(
 ) -> CouponQuote | Error | None:
     """Preview what a discount code takes off a guest basket.
 
-     The guest checkout's coupon preview (docs/1311). Unauthenticated and budgeted per visitor (a few
-    dozen checks an hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout`
-    before any account exists and the placed order is priced from the cart. Once-per-customer is judged
-    at placement, against the new organization.
+     The guest checkout's coupon preview. Unauthenticated and budgeted per visitor (a few dozen checks an
+    hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout` before any account
+    exists and the placed order is priced from the cart. Once-per-customer is judged at placement,
+    against the new organization.
 
     Args:
         body (CouponQuoteRequest):
@@ -131,10 +131,10 @@ async def asyncio_detailed(
 ) -> Response[CouponQuote | Error]:
     """Preview what a discount code takes off a guest basket.
 
-     The guest checkout's coupon preview (docs/1311). Unauthenticated and budgeted per visitor (a few
-    dozen checks an hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout`
-    before any account exists and the placed order is priced from the cart. Once-per-customer is judged
-    at placement, against the new organization.
+     The guest checkout's coupon preview. Unauthenticated and budgeted per visitor (a few dozen checks an
+    hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout` before any account
+    exists and the placed order is priced from the cart. Once-per-customer is judged at placement,
+    against the new organization.
 
     Args:
         body (CouponQuoteRequest):
@@ -163,10 +163,10 @@ async def asyncio(
 ) -> CouponQuote | Error | None:
     """Preview what a discount code takes off a guest basket.
 
-     The guest checkout's coupon preview (docs/1311). Unauthenticated and budgeted per visitor (a few
-    dozen checks an hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout`
-    before any account exists and the placed order is priced from the cart. Once-per-customer is judged
-    at placement, against the new organization.
+     The guest checkout's coupon preview. Unauthenticated and budgeted per visitor (a few dozen checks an
+    hour, fail-closed). A DISPLAY only: the code is re-checked by `publicCheckout` before any account
+    exists and the placed order is priced from the cart. Once-per-customer is judged at placement,
+    against the new organization.
 
     Args:
         body (CouponQuoteRequest):

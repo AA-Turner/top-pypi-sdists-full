@@ -400,7 +400,7 @@ class CostExplorerClient(BaseClient):
         Retrieves the reservation coverage for your account, which you can use to see
         how much of your Amazon Elastic Compute Cloud, Amazon Relational Database
         Service, Amazon ElastiCache, Amazon MemoryDB, Amazon Redshift, Amazon
-        Elasticsearch Service, or Amazon OpenSearch Service usage is covered by a r...
+        Elasticsearch Service, or Amazon OpenSearch Service usage a reservation cov...
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ce/client/get_reservation_coverage.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ce/client/#get_reservation_coverage)

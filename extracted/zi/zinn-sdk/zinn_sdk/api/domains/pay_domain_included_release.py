@@ -84,7 +84,7 @@ def sync_detailed(
     409 names the top-up. Audit-logged. Requires `domains.dns.manage` and `billing.payment.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -119,7 +119,7 @@ def sync(
     409 names the top-up. Audit-logged. Requires `domains.dns.manage` and `billing.payment.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -149,7 +149,7 @@ async def asyncio_detailed(
     409 names the top-up. Audit-logged. Requires `domains.dns.manage` and `billing.payment.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -182,7 +182,7 @@ async def asyncio(
     409 names the top-up. Audit-logged. Requires `domains.dns.manage` and `billing.payment.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

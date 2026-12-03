@@ -4,6 +4,7 @@ import importlib.metadata
 import math
 import platform
 import socket
+import ssl
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -40,6 +41,13 @@ class ApprovedToken(BaseModel):
 
 
 class DeviceAuth:
+  _TLS_GUIDANCE = (
+    "TLS certificate verification failed. If your organization inspects HTTPS traffic, "
+    "ask IT for an approved CA certificate and trust configuration. Use an approved CA bundle "
+    "with SSL_CERT_FILE or a certificate directory with SSL_CERT_DIR. "
+    "Do not disable certificate verification."
+  )
+
   def __init__(
     self,
     base_url: str,
@@ -119,9 +127,13 @@ class DeviceAuth:
           timeout=min(15, remaining),
         )
       except AuthError as error:
+        tls_guidance = (
+          f" {self._TLS_GUIDANCE}" if self._is_certificate_verification_error(error) else ""
+        )
         raise AuthError(
           "login_redemption_uncertain",
-          "The login response was lost. A key may have been issued; review and revoke the CLI key in the web app, then run tj login again.",
+          "The login response was lost. A key may have been issued; review and revoke the CLI key in the web app, then run tj login again."
+          + tls_guidance,
         ) from error
       if response.status_code == 429:
         interval = max(interval, self._retry_after(response))
@@ -199,9 +211,30 @@ class DeviceAuth:
     try:
       return self._http.send(request, auth=None, follow_redirects=False)
     except httpx2.HTTPError as error:
-      raise AuthError(
-        "auth_connection_failed", "Could not reach the API. Check your connection and API URL."
-      ) from error
+      message = (
+        self._TLS_GUIDANCE
+        if self._is_certificate_verification_error(error)
+        else "Could not reach the API. Check your connection and API URL."
+      )
+      raise AuthError("auth_connection_failed", message) from error
+
+  @staticmethod
+  def _is_certificate_verification_error(error: BaseException) -> bool:
+    pending = [error]
+    seen: set[int] = set()
+    while pending:
+      current = pending.pop()
+      if id(current) in seen:
+        continue
+      seen.add(id(current))
+      if isinstance(current, ssl.SSLCertVerificationError):
+        return True
+      # httpcore2 can suppress display of a context with `raise ... from None`.
+      # Inspect both links even when an explicit cause is present.
+      for linked in (current.__cause__, current.__context__):
+        if linked is not None:
+          pending.append(linked)
+    return False
 
   @staticmethod
   def _check_response(response: httpx2.Response) -> None:

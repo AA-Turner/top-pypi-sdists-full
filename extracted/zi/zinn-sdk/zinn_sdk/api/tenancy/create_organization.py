@@ -91,10 +91,10 @@ def sync_detailed(
     """Create an organization.
 
      Creates a child organization under the caller's org (reseller creating a client, etc.). Send an
-    `Idempotency-Key` so retries never create duplicates (docs/09 §2). A client org needs the parent's
-    plan to sell client accounts: a `client_orgs` cap with room, a reseller plan or trial, the
-    `client_management` grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099, docs/319 §6a). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
+    client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
+    grant (agency and reseller plans) or an active reseller programme; otherwise 422
+    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -129,10 +129,10 @@ def sync(
     """Create an organization.
 
      Creates a child organization under the caller's org (reseller creating a client, etc.). Send an
-    `Idempotency-Key` so retries never create duplicates (docs/09 §2). A client org needs the parent's
-    plan to sell client accounts: a `client_orgs` cap with room, a reseller plan or trial, the
-    `client_management` grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099, docs/319 §6a). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
+    client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
+    grant (agency and reseller plans) or an active reseller programme; otherwise 422
+    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -162,10 +162,10 @@ async def asyncio_detailed(
     """Create an organization.
 
      Creates a child organization under the caller's org (reseller creating a client, etc.). Send an
-    `Idempotency-Key` so retries never create duplicates (docs/09 §2). A client org needs the parent's
-    plan to sell client accounts: a `client_orgs` cap with room, a reseller plan or trial, the
-    `client_management` grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099, docs/319 §6a). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
+    client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
+    grant (agency and reseller plans) or an active reseller programme; otherwise 422
+    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -198,10 +198,10 @@ async def asyncio(
     """Create an organization.
 
      Creates a child organization under the caller's org (reseller creating a client, etc.). Send an
-    `Idempotency-Key` so retries never create duplicates (docs/09 §2). A client org needs the parent's
-    plan to sell client accounts: a `client_orgs` cap with room, a reseller plan or trial, the
-    `client_management` grant (agency and reseller plans) or an active reseller programme; otherwise 422
-    `FEATURE_NOT_INCLUDED` (P4-099, docs/319 §6a). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
+    `Idempotency-Key` so retries never create duplicates. A client org needs the parent's plan to sell
+    client accounts: a `client_orgs` cap with room, a reseller plan or trial, the `client_management`
+    grant (agency and reseller plans) or an active reseller programme; otherwise 422
+    `FEATURE_NOT_INCLUDED` (P4-099). A full cap answers 422 `ALLOWANCE_EXCEEDED`.
 
     Args:
         idempotency_key (UUID | Unset):

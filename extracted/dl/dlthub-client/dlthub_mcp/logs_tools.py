@@ -1,7 +1,7 @@
-"""Read-only tools over what a run printed.
+"""Read-only tools over what a job run printed.
 
-Both read the run's *stored* log, which the platform consolidates once the run
-ends, so neither answers for a run still in flight.
+Both tools read the stored log of the job run. The runtime stores the log after the
+job run ends, so neither tool reads a job run that is still running.
 """
 
 from __future__ import annotations
@@ -11,25 +11,24 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Optional
 
-# Other libraries
-from dlt.common.typing import Annotated
-
 # Current package
+from dlthub_dlt_shim import Annotated
+from dlthub_dlt_shim.mcp_context import TEnvironmentArgument, with_mcp_tool_telemetry
 from dlthub_mcp._access import CONTEXT_READ
 from dlthub_mcp._client import tool, workspace
 from dlthub_mcp._log_search import MAX_MATCHES, LogSearchResult, search
 
-#: Trailing lines returned when the caller does not say, and the ceiling.
+#: Default number of trailing lines returned, and the maximum.
 LOG_LINES = 200
 MAX_LOG_LINES = 5_000
 
 
 @dataclass(frozen=True)
 class RunLogTail:
-    """The end of a run's log.
+    """The end of the log of a job run.
 
     Attributes:
-        run_id: The run the lines came from.
+        run_id: The job run the lines came from.
         lines: The trailing lines, oldest first.
         first_line_number: The 1-based position of ``lines[0]`` in the whole
             log, so a quote can be placed. ``None`` when the log is empty.
@@ -44,41 +43,39 @@ class RunLogTail:
     truncated: bool
 
 
+@with_mcp_tool_telemetry()
 @tool
-def dlthub_get_run_logs(
-    run_id: str, max_lines: int = LOG_LINES
+def dlthub_get_job_run_logs(
+    job_run_id: str,
+    max_lines: int = LOG_LINES,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[RunLogTail, CONTEXT_READ]:
-    """The tail of what a run printed, where a traceback usually is.
+    """Get the last lines of the log of a job run, where tracebacks usually are.
 
-    Reach for this to quote an actual error instead of reporting that something
-    failed. Returns the LAST lines; ``truncated`` says whether earlier ones
-    exist, and ``dlthub_grep_run_logs`` searches the whole log when they do. An
-    empty result means the run stored nothing, which is worth reporting rather
-    than guessing around.
-
-    Only stored logs: the platform consolidates a run's log after it ends, so
-    this reports the run as having no log until then.
+    The result gives the position of the lines, the total line count and whether
+    earlier lines exist. The runtime stores the log only after the job run ends.
+    `dlthub_grep_job_run_logs` searches the whole log.
 
     Args:
-        run_id: The run's uuid, from ``dlthub_list_runs``.
-        max_lines: How many trailing lines to return, at most 5000. Raise it
-            when a traceback looks cut off at the top.
+        job_run_id: Job run ID from `dlthub_list_job_runs`.
+        max_lines: Trailing lines, at most 5000.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The trailing lines, where they sit in the log, and whether more precede
-        them.
+        The tail of the log.
 
     Raises:
-        Exception: A ``ToolError`` when the run has no stored log yet.
+        Exception: A ``ToolError`` when the job run has no stored log yet.
     """
     limit = max(1, min(max_lines, MAX_LOG_LINES))
     kept: deque[str] = deque(maxlen=limit)
     total = 0
-    for line in workspace().job_runs.get(id=run_id).logs():
+    for line in workspace().job_runs.get(id=job_run_id).logs():
         kept.append(line.content)
         total += 1
     return RunLogTail(
-        run_id=run_id,
+        run_id=job_run_id,
         lines=tuple(kept),
         first_line_number=total - len(kept) + 1 if kept else None,
         total_lines=total,
@@ -86,9 +83,10 @@ def dlthub_get_run_logs(
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
-def dlthub_grep_run_logs(
-    run_id: str,
+def dlthub_grep_job_run_logs(
+    job_run_id: str,
     pattern: str,
     ignore_case: bool = False,
     invert: bool = False,
@@ -100,48 +98,40 @@ def dlthub_grep_run_logs(
     before: Optional[int] = None,
     after: Optional[int] = None,
     max_matches: int = MAX_MATCHES,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[LogSearchResult, CONTEXT_READ]:
-    r"""Search a run's WHOLE log, not just the tail ``dlthub_get_run_logs`` returns.
+    """Search the whole stored log of a job run with a Python regex, like grep.
 
-    Reach for this when a log is long and you know roughly what you are after —
-    an exception type, a table name, a load id. Matches carry 1-based line
-    numbers, so a position can be quoted, and ``match_count`` is exact even when
-    the matches themselves were capped.
-
-    The options are grep's, by their grep names: ``ignore_case`` is ``-i``,
-    ``context`` is ``-C``, and so on. The pattern is not grep's, though — it is
-    a Python regular expression, so ``\d`` and ``\w`` work, and a POSIX class
-    like ``[[:digit:]]`` is refused rather than quietly matching nothing.
+    Each match carries its 1-based line number. The match count is exact, also when
+    the tool returns fewer matches. The tool refuses POSIX classes such as
+    `[[:digit:]]`. The runtime stores the log only after the job run ends.
 
     Args:
-        run_id: The run's uuid, from ``dlthub_list_runs``.
-        pattern: A Python regular expression, or a literal string when
-            ``fixed``.
-        ignore_case: Match regardless of case.
-        invert: Return the lines that did *not* match.
-        word: Require whole-word matches, so ``run`` does not match ``running``.
-        line_regexp: Require the pattern to match the entire line.
-        fixed: Treat the pattern as a literal string. Reach for this when the
-            text contains regex characters you mean literally.
-        count_only: Report how many lines matched and return none of them.
-            Cheapest way to ask whether something appears at all.
-        context: Lines of context on both sides of each match, at most 50.
-        before: Lines of context above each match, overriding ``context``.
-        after: Lines of context below each match, overriding ``context``. Pass
-            0 to suppress the side ``context`` would have set.
-        max_matches: Cap on matches returned, at most 2000.
+        job_run_id: Job run ID from `dlthub_list_job_runs`.
+        pattern: Python regex, or a literal with `fixed`.
+        ignore_case: grep -i.
+        invert: grep -v.
+        word: grep -w.
+        line_regexp: grep -x.
+        fixed: grep -F.
+        count_only: grep -c.
+        context: grep -C, at most 50.
+        before: grep -B, at most 50. Overrides `context`.
+        after: grep -A, at most 50. Overrides `context`.
+        max_matches: Matches to return, at most 2000. `match_count` stays exact.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The matches with their line numbers and any context asked for, plus the
-        exact total.
+        The matches and the exact total.
 
     Raises:
         Exception: A ``ToolError`` when the pattern is unusable or too slow to
-            finish, or the run has no stored log yet.
+            finish, or the job run has no stored log yet.
     """
-    lines = [line.content for line in workspace().job_runs.get(id=run_id).logs()]
+    lines = [line.content for line in workspace().job_runs.get(id=job_run_id).logs()]
     return search(
-        run_id,
+        job_run_id,
         lines,
         pattern,
         ignore_case=ignore_case,
@@ -156,4 +146,4 @@ def dlthub_grep_run_logs(
     )
 
 
-__tools__ = (dlthub_get_run_logs, dlthub_grep_run_logs)
+__tools__ = (dlthub_get_job_run_logs, dlthub_grep_job_run_logs)

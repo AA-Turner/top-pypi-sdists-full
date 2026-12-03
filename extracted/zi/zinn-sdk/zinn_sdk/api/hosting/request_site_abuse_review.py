@@ -95,10 +95,10 @@ def sync_detailed(
     """Request a review of a suspension for abuse.
 
      Requires `sites.view` on the site's org. One pending review per report; a second request, or a site
-    not held by an abuse report, is refused with 422 (docs/1093 §9).
+    not held by an abuse report, is refused with 422.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RequestSiteAbuseReviewBody | Unset):
 
@@ -131,10 +131,10 @@ def sync(
     """Request a review of a suspension for abuse.
 
      Requires `sites.view` on the site's org. One pending review per report; a second request, or a site
-    not held by an abuse report, is refused with 422 (docs/1093 §9).
+    not held by an abuse report, is refused with 422.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RequestSiteAbuseReviewBody | Unset):
 
@@ -162,10 +162,10 @@ async def asyncio_detailed(
     """Request a review of a suspension for abuse.
 
      Requires `sites.view` on the site's org. One pending review per report; a second request, or a site
-    not held by an abuse report, is refused with 422 (docs/1093 §9).
+    not held by an abuse report, is refused with 422.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RequestSiteAbuseReviewBody | Unset):
 
@@ -196,10 +196,10 @@ async def asyncio(
     """Request a review of a suspension for abuse.
 
      Requires `sites.view` on the site's org. One pending review per report; a second request, or a site
-    not held by an abuse report, is refused with 422 (docs/1093 §9).
+    not held by an abuse report, is refused with 422.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RequestSiteAbuseReviewBody | Unset):
 

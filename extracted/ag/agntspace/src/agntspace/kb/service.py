@@ -815,6 +815,20 @@ class IngestFrozenError(RuntimeError):
     """
 
 
+def _library_path_pattern(rel: str) -> re.Pattern[str]:
+    """``library/<rel>`` as a whole path: not followed by a character that
+    could continue a file name, so ``a/x.md`` never matches ``a/x.md.bak``."""
+    return re.compile(re.escape(f"library/{rel}") + r"(?![\w.\-%])")
+
+
+def _names_library_path(text: str, rel: str) -> bool:
+    return _library_path_pattern(rel).search(text) is not None
+
+
+def _replace_library_path(text: str, old: str, new: str) -> str:
+    return _library_path_pattern(old).sub(lambda _m: f"library/{new}", text)
+
+
 class KnowledgeBaseService:
     """Manages personal knowledge bases — full LLM Wiki implementation."""
 
@@ -846,6 +860,9 @@ class KnowledgeBaseService:
         self._automation_db = automation_db
         self._orchestrator: object | None = None  # injected post-hoc for activity tracking
         self._activity: object | None = None  # injected post-hoc by main.py
+        # The content index over every base's library (sources.db); opened on
+        # first use by ``_library_index()``.
+        self._library_index_obj: object | None = None
         self._decisions: object | None = None  # DecisionLogger, injected by main.py
         self._graph: object | None = None  # KnowledgeGraph, injected by main.py
         self._contract: object | None = None  # ContractEnforcer, injected by main.py
@@ -3594,6 +3611,254 @@ class KnowledgeBaseService:
             log.debug("filed-copy check failed for %s/%s", slug, fname, exc_info=True)
         return False
 
+    def _library_index(self):
+        """The content index over every base's library (``sources.db``)."""
+        index = self._library_index_obj
+        if index is None:
+            from agntspace.kb.library_index import LibraryIndex
+
+            index = LibraryIndex(Path(self._reader.paths.root_dir) / "agntspace" / "sources.db")
+            self._library_index_obj = index
+        return index
+
+    def _ingested_copy_of(self, slug: str, state: dict, raw_file: Path) -> tuple[str, str] | None:
+        """The library file of this base whose BYTES equal ``raw_file``'s and
+        which this base ingested, as ``(path under library/, sha256)``.
+
+        The name the file arrived under plays no part: a clipping, a channel
+        photo and a re-uploaded attachment get a new name on every arrival.
+        "Ingested" means the filed copy's own name is in ``processed_hashes``;
+        an explicit re-ingest clears that map, and must then find nothing
+        here. Any error answers ``None``: the file is ingested as before.
+        """
+        import sqlite3
+
+        try:
+            library = self._reader.paths.resolve(f"{base_path(slug)}/library")
+            done = state.get("processed_hashes", {})
+            for copy in self._library_index().find_identical(slug, library, raw_file):
+                if copy.name in done:
+                    return copy.rel_path, copy.sha256
+        except (OSError, sqlite3.Error):
+            log.debug("content lookup failed for %s/%s", slug, raw_file.name, exc_info=True)
+        return None
+
+    def _library_duplicate_groups(self, slug: str) -> tuple[Path, list[list]]:
+        library = self._reader.paths.resolve(f"{base_path(slug)}/library")
+        return library, self._library_index().duplicate_groups(slug, library)
+
+    def library_duplicates(self, slug: str) -> dict:
+        """How many files this base's library holds more than once, and what
+        the fold would do about it.
+
+        ``groups`` distinct files, ``extra_copies`` copies beyond one each,
+        ``extra_bytes`` their size, ``links_to_repoint`` the wiki pages and
+        records that point at a copy that would be moved. Read-only.
+        """
+        library, groups = self._library_duplicate_groups(slug)
+        plan = self._library_fold_plan(slug, groups)
+        extra_bytes = 0
+        for rel in plan["move"]:
+            try:
+                extra_bytes += (library / rel).stat().st_size
+            except OSError:
+                continue
+        return {
+            "kb": slug,
+            "groups": len(groups),
+            "extra_copies": len(plan["move"]),
+            "extra_bytes": extra_bytes,
+            "links_to_repoint": len({page for pages in plan["pages"].values() for page in pages}),
+            "records_to_repoint": len(plan["records"]),
+            "examples": [[c.rel_path for c in g] for g in sorted(groups, key=len, reverse=True)[:5]],
+        }
+
+    def _library_fold_plan(self, slug: str, groups: list[list]) -> dict:
+        """Which copy of each file stays, which move, and what points at the
+        ones that move. ONE rule, read by the card's summary and by the fold,
+        so the card cannot promise more than the fold does.
+
+        The copy kept is the one most wiki pages already point at (fewest
+        links to change); a tie goes to the first by path, which under the
+        type-date layout is the earliest month.
+        """
+        candidates = {copy.rel_path for group in groups for copy in group}
+        pages, records = self._library_references(slug, candidates)
+        keep_of: dict[str, str] = {}
+        move: list[str] = []
+        for group in groups:
+            paths = sorted(copy.rel_path for copy in group)
+            keep = max(paths, key=lambda p: (len(pages.get(p, ())), -paths.index(p)))
+            for rel in paths:
+                if rel != keep:
+                    keep_of[rel] = keep
+                    move.append(rel)
+        return {
+            "move": move,
+            "keep_of": keep_of,
+            "pages": {rel: pages[rel] for rel in move if rel in pages},
+            "records": {name: rel for name, rel in records.items() if rel in keep_of},
+        }
+
+    def _library_references(self, slug: str, candidates: set[str]) -> tuple[dict[str, list[Path]], dict[str, str]]:
+        """What points at each of ``candidates`` (paths under ``library/``):
+        the wiki pages whose text names it, and the base's own records, as
+        ``({rel: [page, ...]}, {source name: rel})``."""
+        from urllib.parse import quote
+
+        records: dict[str, str] = {}
+        state = self._read_compile_state(slug)
+        for name, entry in (state.get("sources") or {}).items():
+            recorded = str((entry or {}).get("library_path") or "").replace("\\", "/")
+            recorded = recorded.split("library/", 1)[-1]
+            if recorded in candidates:
+                records[name] = recorded
+        pages: dict[str, list[Path]] = {}
+        needles = {rel: (rel, quote(rel)) for rel in candidates}
+        wiki = self._reader.paths.resolve(f"{base_path(slug)}/wiki")
+        if wiki.is_dir():
+            for page in sorted(wiki.rglob("*.md")):
+                # Live pages only. ``.history/`` holds earlier versions of a
+                # page, and one of those naming a copy is not a link to it.
+                if any(part.startswith(".") for part in page.relative_to(wiki).parts):
+                    continue
+                try:
+                    text = page.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if "library/" not in text:
+                    continue
+                for rel, forms in needles.items():
+                    if any(_names_library_path(text, form) for form in forms):
+                        pages.setdefault(rel, []).append(page)
+        return pages, records
+
+    def _repoint_page(self, page: Path, replacements: dict[str, str]) -> bool:
+        """Change every link in ``page`` from a copy that will move to the
+        copy that stays. The two files are byte-identical, so the page shows
+        the same thing. The page keeps its modified time: this is a change of
+        address, and search, the graph and "recent" all read that time as
+        "the article changed"."""
+        from urllib.parse import quote
+
+        try:
+            before = page.read_text(encoding="utf-8")
+            stat = page.stat()
+        except OSError:
+            return False
+        after = before
+        for old, keep in replacements.items():
+            for form_old, form_keep in ((old, keep), (quote(old), quote(keep))):
+                after = _replace_library_path(after, form_old, form_keep)
+        if after == before:
+            return True
+        try:
+            self._writer.write(self._to_logical(page), after, trust_reason="library_duplicate_repoint")
+            os.utime(page, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        except Exception:  # noqa: BLE001 - a page that cannot be rewritten keeps its copy; the fold reports it
+            log.warning("could not repoint library links in %s", page, exc_info=True)
+            return False
+        return True
+
+    def fold_library_duplicates(self, slug: str) -> dict:
+        """Keep one copy of every file this base's library holds more than
+        once and MOVE the others to ``.archives/library-duplicates/<date>/``.
+
+        First the wiki pages and the base's records that point at a copy
+        about to move are pointed at the copy that stays. Then a copy is
+        moved only when nothing points at it any more, so a page that could
+        not be rewritten keeps its copy and no link breaks. Nothing is
+        unlinked.
+        """
+        import shutil
+
+        library, groups = self._library_duplicate_groups(slug)
+        plan = self._library_fold_plan(slug, groups)
+
+        # 1. Pages: one rewrite per page, whatever number of copies it names.
+        per_page: dict[Path, dict[str, str]] = {}
+        for rel, pages in plan["pages"].items():
+            for page in pages:
+                per_page.setdefault(page, {})[rel] = plan["keep_of"][rel]
+        repointed = sum(1 for page, repl in per_page.items() if self._repoint_page(page, repl))
+
+        # 2. The base's own records.
+        if plan["records"]:
+            state = self._read_compile_state(slug)
+            for name, rel in plan["records"].items():
+                entry = (state.get("sources") or {}).get(name)
+                if isinstance(entry, dict):
+                    entry["library_path"] = f"library/{plan['keep_of'][rel]}"
+            self._write_compile_state(slug, state)
+
+        # 3. Move what nothing points at any more.
+        still_pages, still_records = self._library_references(slug, set(plan["move"]))
+        still = set(still_pages) | set(still_records.values())
+        archive = (
+            self._reader.paths.resolve(f"{base_path(slug)}/.archives/library-duplicates")
+            / datetime.now(UTC).strftime("%Y-%m-%d")
+        )
+        moved: list[str] = []
+        moved_bytes = 0
+        for rel in plan["move"]:
+            if rel in still:
+                continue
+            source = library / rel
+            target = archive / rel
+            try:
+                size = source.stat().st_size
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    target = target.with_name(f"{target.stem}.{len(moved)}{target.suffix}")
+                shutil.move(str(source), str(target))
+            except OSError:
+                log.warning("KB %s: could not archive duplicate %s", slug, rel, exc_info=True)
+                continue
+            moved.append(rel)
+            moved_bytes += size
+        self._library_index().reconcile(slug, library)
+        return {
+            "kb": slug,
+            "groups": len(groups),
+            "moved": len(moved),
+            "moved_bytes": moved_bytes,
+            "pages_repointed": repointed,
+            "records_repointed": len(plan["records"]),
+            "kept_because_referenced": len(plan["move"]) - len(moved),
+            "archived_to": self._to_logical(archive) if moved else "",
+            "moved_paths": moved,
+        }
+
+    def holds_file(self, path: Path) -> bool:
+        """Does any base's library hold an ingested file with these bytes?
+
+        The watcher asks this before it delivers a root file again because
+        its modified time moved: a sync tool or an editor touches the time
+        without changing a byte.
+        """
+        try:
+            slugs = [kb["slug"] for kb in self.list_kbs()]
+        except Exception:  # noqa: BLE001 - listing bases must never break the watcher's scan
+            log.debug("holds_file: could not list bases", exc_info=True)
+            return False
+        for slug in slugs:
+            if self._ingested_copy_of(slug, self._read_compile_state(slug), path) is not None:
+                return True
+        return False
+
+    def arrival_recorded(self, name: str) -> bool:
+        """Did a file of this name arrive and prove to be one a base already
+        held under another name? The watcher's "is this root file dealt
+        with" check looks for the name in the libraries, and such a file's
+        name is in none of them."""
+        import sqlite3
+
+        try:
+            return self._library_index().arrival_named(name)
+        except (OSError, sqlite3.Error):
+            log.debug("arrival lookup failed for %s", name, exc_info=True)
+            return False
+
     def _filed_copy_is_identical(self, slug: str, state: dict, fname: str, raw_file: Path) -> bool:
         """Is ``raw_file`` byte-for-byte a copy already filed in this base's
         library under the same name?
@@ -3785,6 +4050,50 @@ class KnowledgeBaseService:
             rules = load_rules(getattr(self, "_skill_loader", None))
             self._dup_title_rules = rules
         return rules
+
+    def _source_file_of(self, logical_path: str) -> str:
+        """The ``source_file`` a wiki page records, or ``""``."""
+        try:
+            if not self._reader.exists(logical_path):
+                return ""
+            return str(self._reader.read(logical_path).metadata.get("source_file") or "")
+        except Exception:  # noqa: BLE001 - an unreadable page records nothing
+            log.debug("could not read %s for its source_file", logical_path, exc_info=True)
+            return ""
+
+    def _source_page_for(self, kb_slug: str, fname: str, source_display: str, known_source: bool) -> str:
+        """Where the source page of ``fname`` is, or where to write it.
+
+        A source has ONE page, and the page says whose it is in
+        ``source_file``. It used to be looked for only at
+        ``wiki/sources/<stem>.md``. Pages are later moved into the taxonomy
+        (``wiki/digests/...``), so a re-ingest found nothing there and wrote
+        a second page; and two files sharing a stem (``X.md``, ``X.png``)
+        wrote over each other's.
+
+        ``known_source``: the base ingested a file of this name before, so
+        its page may have been moved; only then is the wiki searched.
+        """
+        from agntspace.vault.writer import title_to_filename
+
+        wiki = f"{base_path(kb_slug)}/wiki"
+        flat = f"{wiki}/sources/{source_display}.md"
+        owner = self._source_file_of(flat)
+        if owner == fname:
+            return flat
+        if known_source:
+            self._reader.invalidate_list_cache()
+            prefix = wiki + "/"
+            for path in sorted(self._to_logical(p) for p in self._reader.list_files(wiki, "**/*.md")):
+                if any(part.startswith((".", "_")) for part in path[len(prefix):].split("/")):
+                    continue
+                if self._source_file_of(path) == fname:
+                    return path
+        if owner:
+            # The flat name is another source's page: name this one after
+            # the whole file name, extension included.
+            return f"{wiki}/sources/{title_to_filename(Path(fname).name)}.md"
+        return flat
 
     def _find_subject_article(
         self, kb_slug: str, title: str, entity_type: str | None, article_path: str,
@@ -6223,11 +6532,22 @@ class KnowledgeBaseService:
                 # 2 to 10 times, 70 extra copies, each one a repeat of the
                 # vision calls and, for a clipping, of its picture downloads.
                 # Checked here so none of that work starts.
-                if fname in state["processed_hashes"] and await asyncio.to_thread(
-                    self._filed_copy_is_identical, slug, state, fname, raw_file,
-                ):
+                #
+                # 2026-11-24: decided by the BYTES, whatever name the file
+                # arrived under. The check used to require the same name, and
+                # the web clipper, channel photos, news and attachments name
+                # every arrival afresh, so for them it never fired.
+                filed = await asyncio.to_thread(self._ingested_copy_of, slug, state, raw_file)
+                if filed is not None:
+                    filed_rel, filed_sha = filed
+                    filed_name = filed_rel.rsplit("/", 1)[-1]
+                    if filed_name != fname:
+                        await asyncio.to_thread(
+                            self._library_index().record_arrival, slug, filed_sha, fname,
+                            filed_as=filed_rel, outcome="already_filed",
+                        )
                     await self._skip_unchanged(
-                        slug, raw_file, fname, str(state["processed_hashes"][fname]), skipped,
+                        slug, raw_file, fname, str(state["processed_hashes"][filed_name]), skipped,
                         basis="identical_file",
                     )
                     continue
@@ -6451,40 +6771,13 @@ class KnowledgeBaseService:
                     self._write_compile_state(slug, state)
                     continue
 
-                # Check if this is an updated version of an existing file (same stem, different hash)
-                existing_entry = next(
-                    (existing_name for existing_name in all_hashes if Path(existing_name).stem == Path(fname).stem and existing_name != fname),
-                    None,
-                )
-                if existing_entry:
-                    log.info("KB %s: %s appears to be an update of %s — replacing", slug, fname, existing_entry)
-                    # Clean up old source summary if the slug changed
-                    old_source_slug = Path(existing_entry).stem.lower().replace(" ", "-")
-                    new_source_slug = Path(fname).stem.lower().replace(" ", "-")
-                    if old_source_slug != new_source_slug:
-                        old_page = self._resolve(f"{base}/wiki/sources") / f"{old_source_slug}.md"
-                        if old_page.exists():
-                            old_page.unlink()
-                            log.info("KB %s: cleaned up orphaned source page %s", slug, old_source_slug)
-                    # Also clean up pages the old source produced
-                    old_provenance = state.get("sources", {}).get(existing_entry, {})
-                    for old_page_path in old_provenance.get("produced_pages", []):
-                        if old_page_path.startswith("sources/"):
-                            continue  # handled above
-                        full = self._resolve(f"{base}/wiki") / f"{old_page_path}.md"
-                        if full.exists():
-                            existing_page = self._reader.read(self._to_logical(full))
-                            references = existing_page.metadata.get("sources") or []
-                            if isinstance(references, str):
-                                references = [references]
-                            if any(source != existing_entry for source in references):
-                                log.info("KB %s: retained shared page %s during source replacement", slug, old_page_path)
-                                continue
-                            full.unlink()
-                            log.info("KB %s: cleaned up old produced page %s", slug, old_page_path)
-                    # Remove old hash and provenance
-                    del all_hashes[existing_entry]
-                    state.get("sources", {}).pop(existing_entry, None)
+                # A file that shares its name stem with a known source but
+                # has another extension (``X.png`` after ``X.md``) is ANOTHER
+                # source. Until 2026-11-24 it was taken for a new version of
+                # the first: that one's source page and every article only it
+                # had produced were unlinked, with no archive. A new version
+                # of a file is the same NAME with other bytes, and that path
+                # rewrites the source's own page in place.
 
                 # type_focus already set from classification above
 
@@ -7245,7 +7538,10 @@ class KnowledgeBaseService:
                 vault_source_line = f"- Original: `{vault_src}`\n" if vault_src else ""
 
                 # Preserve date_created from existing source page (don't overwrite on re-ingest)
-                source_path = f"{base}/wiki/sources/{source_display}.md"
+                source_path = await asyncio.to_thread(
+                    self._source_page_for, slug, fname, source_display,
+                    fname in state.get("sources", {}) or fname in state.get("processed_hashes", {}),
+                )
                 original_date = date_str
                 if self._reader.exists(source_path):
                     try:
@@ -7359,7 +7655,9 @@ class KnowledgeBaseService:
                     source_page += "\n\n" + _mentions_view[1] + "\n"
                 source_page += _extracted_shadow_section(source_text)
                 await self._writer.awrite(source_path, source_page)
-                wiki_updates.append(f"created sources/{source_display}")
+                # The page's real place under wiki/, which is not always
+                # sources/<stem> (a moved page, a shared stem).
+                wiki_updates.append(f"created {source_path[len(base) + len('/wiki/'):-3]}")
 
                 # Process CREATE/UPDATE wiki actions
                 created_entities: list[str] = []

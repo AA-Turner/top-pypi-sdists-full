@@ -42,7 +42,9 @@ class WorkspaceVariablesResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.scope_variables_response import ScopeVariablesResponse
+        from ..models.scope_variables_response import (
+            ScopeVariablesResponse,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         scopes = []

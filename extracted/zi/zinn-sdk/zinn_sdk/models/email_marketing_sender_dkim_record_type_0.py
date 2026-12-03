@@ -13,8 +13,8 @@ T = TypeVar("T", bound="EmailMarketingSenderDkimRecordType0")
 
 @_attrs_define
 class EmailMarketingSenderDkimRecordType0:
-    """Pool senders only (kind pool, docs/1052 §10b): the TXT record the From domain publishes so Zinn® sending can DKIM-
-    sign as that domain. The selector is per organisation. Null for your own SMTP, or when the key could not be read.
+    """Pool senders only (kind pool): the TXT record the From domain publishes so Zinn® sending can DKIM-sign as that
+    domain. The selector is per organisation. Null for your own SMTP, or when the key could not be read.
 
         Attributes:
             name (str):

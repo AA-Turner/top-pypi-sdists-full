@@ -42,13 +42,15 @@ def _auth_block_is_fresh(stamped_at: str | None) -> bool:
 
 
 def _env_fingerprints(environ=None) -> set:
-    """The fingerprints this process's environment credential goes by: its `PROBE_TOKEN`'s
-    and its `PROBE_INGEST_TOKEN`'s alone (an ingest-only job's queue is named by it,
-    `Client._credential_queue_name`). ``environ``: another process's variables."""
+    """The fingerprints this process's environment credential goes by: its `PROBE_TOKEN`'s (or a
+    forwarded `PROBE_RUN_TOKEN`'s, `read_env_token`) and its `PROBE_INGEST_TOKEN`'s alone (an
+    ingest-only job's queue is named by it, `Client._credential_queue_name`). ``environ``:
+    another process's variables."""
+    from ....settings.settings import read_env_token
     from ..drain.credentials import credential_fingerprint
 
     env = os.environ if environ is None else environ
-    token = env.get("PROBE_TOKEN") or None
+    token = read_env_token(env)
     ingest = env.get("PROBE_INGEST_TOKEN") or None
     return {fp for fp in (credential_fingerprint(token, None), credential_fingerprint(None, ingest)) if fp}
 
@@ -449,7 +451,9 @@ def _worker_env() -> dict:
         base = env.get("PROBE_BASE_URL") or stored_base
     except Exception:  # noqa: BLE001 -- an unreadable config: inherit, as before
         return env
-    if base.rstrip("/") != stored_base.rstrip("/"):
+    from ....settings.hosted import is_same_service
+
+    if not is_same_service(base, stored_base):
         return env
     for var, field in (("PROBE_TOKEN", "token"), ("PROBE_INGEST_TOKEN", "ingest_token")):
         if env.get(var) and env[var] == stored.get(field):

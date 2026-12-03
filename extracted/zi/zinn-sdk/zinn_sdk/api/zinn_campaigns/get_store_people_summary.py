@@ -61,8 +61,8 @@ def sync_detailed(
 ) -> Response[Error | StorePeopleSummary]:
     """The store plugin reads how many people it has synced per source, for its daily reconcile.
 
-     Store token only (docs/1297 §9.5 rule 1). Per source (`wp_user`, `woo_customer`, …): the number of
-    people this store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
+     Store token only (rule 1). Per source (`wp_user`, `woo_customer`, …): the number of people this
+    store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
     `sha256("<source>:<external_id>")`, as 16 hex digits). The plugin compares both with its own and re-
     queues any gap; its health panel shows `synced N of M`.
 
@@ -89,8 +89,8 @@ def sync(
 ) -> Error | StorePeopleSummary | None:
     """The store plugin reads how many people it has synced per source, for its daily reconcile.
 
-     Store token only (docs/1297 §9.5 rule 1). Per source (`wp_user`, `woo_customer`, …): the number of
-    people this store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
+     Store token only (rule 1). Per source (`wp_user`, `woo_customer`, …): the number of people this
+    store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
     `sha256("<source>:<external_id>")`, as 16 hex digits). The plugin compares both with its own and re-
     queues any gap; its health panel shows `synced N of M`.
 
@@ -113,8 +113,8 @@ async def asyncio_detailed(
 ) -> Response[Error | StorePeopleSummary]:
     """The store plugin reads how many people it has synced per source, for its daily reconcile.
 
-     Store token only (docs/1297 §9.5 rule 1). Per source (`wp_user`, `woo_customer`, …): the number of
-    people this store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
+     Store token only (rule 1). Per source (`wp_user`, `woo_customer`, …): the number of people this
+    store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
     `sha256("<source>:<external_id>")`, as 16 hex digits). The plugin compares both with its own and re-
     queues any gap; its health panel shows `synced N of M`.
 
@@ -139,8 +139,8 @@ async def asyncio(
 ) -> Error | StorePeopleSummary | None:
     """The store plugin reads how many people it has synced per source, for its daily reconcile.
 
-     Store token only (docs/1297 §9.5 rule 1). Per source (`wp_user`, `woo_customer`, …): the number of
-    people this store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
+     Store token only (rule 1). Per source (`wp_user`, `woo_customer`, …): the number of people this
+    store has synced and the XOR of each one's 64-bit id hash (the first 8 bytes of
     `sha256("<source>:<external_id>")`, as 16 hex digits). The plugin compares both with its own and re-
     queues any gap; its health panel shows `synced N of M`.
 

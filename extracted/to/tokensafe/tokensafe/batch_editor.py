@@ -23,6 +23,7 @@ Key capabilities:
 import os
 import re
 import stat
+import hashlib
 import sys
 import difflib
 import shlex
@@ -672,18 +673,11 @@ def resolve_auto_verify(base_dir: str, files: Optional[List[str]] = None) -> Tup
     return argv, note
 
 
-_DOC_ASSET_EXTS = frozenset({
-    ".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc",
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
-})
-_DOC_BASENAMES = frozenset({"license", "notice", "authors", "changelog", "contributing", ".gitignore"})
-
-
 def _is_doc_or_asset(rel: str) -> bool:
-    name = os.path.basename(str(rel)).lower()
-    if name in _DOC_BASENAMES:
-        return True
-    return os.path.splitext(name)[1] in _DOC_ASSET_EXTS
+    """Delegates to the shared narrow classifier (docs + binary assets)."""
+    from tokensafe.file_kinds import is_doc_or_asset
+
+    return is_doc_or_asset(rel)
 
 
 _MODULE_PROBE_CACHE: Dict[Tuple[str, str, str], bool] = {}
@@ -1313,12 +1307,25 @@ def _execute_batch_edits_impl(
             # record the real line so the move is reported, never silent.
             if relocation:
                 relocated_hunks.append({"hunk": hunk_idx + 1, **relocation})
+            # The hunk -> lines map: where each hunk actually landed and how
+            # far it moved the rest of the file. A plain (unranged) hunk still
+            # reports its line: the target's position in the current text.
+            span = max(1, _count_lines(str(target)))
+            effective_start = None
             if s_val is not None:
                 effective_start = int(relocation["actual_line"]) if relocation else s_val - shift
-                span = max(1, _count_lines(str(target)))
+            elif relocation:
+                effective_start = int(relocation["actual_line"])
+            else:
+                found_at = current_text.find(str(target))
+                if found_at >= 0:
+                    effective_start = current_text.count("\n", 0, found_at) + 1
+            if effective_start is not None:
                 line_shifts.append({
+                    "hunk": hunk_idx + 1,
                     "start": effective_start,
                     "end": effective_start + span - 1,
+                    "lines": max(0, _count_lines(str(replacement))) if str(replacement) else 0,
                     "delta": _count_lines(new_text) - _count_lines(current_text),
                 })
 
@@ -1457,14 +1464,21 @@ def _execute_batch_edits_impl(
                 # Register the restore point before any byte of this file changes.
                 backups.append((abs_p, orig_bytes, p_info["new_content"].encode("utf-8")))
                 os.makedirs(os.path.dirname(abs_p), exist_ok=True)
-                _write_atomic(abs_p, p_info["new_content"], orig_mode)
+                # A created file must be readable by the project's tools: mkstemp's
+                # 0600 default left every new source file owner-only.
+                _write_atomic(abs_p, p_info["new_content"], orig_mode if orig_mode is not None else 0o644)
                 written_info = {
                     "path": p_info["rel_path"],
                     "hunks": p_info["hunk_count"],
                     "noop_hunks": p_info.get("noop_hunks", 0),
                     "clamped_hunks": p_info.get("clamped_hunks", 0),
                     "is_create": not existed,
+                    # Post-write content hash: the next read/call can use it as
+                    # the version instead of guessing from mtime.
+                    "version": hashlib.sha256(p_info["new_content"].encode("utf-8")).hexdigest(),
                 }
+                if p_info.get("line_shifts"):
+                    written_info["line_shifts"] = p_info["line_shifts"]
                 if p_info.get("relocated"):
                     written_info["relocated"] = p_info["relocated"]
                 applied_files_info.append(written_info)
@@ -1485,8 +1499,11 @@ def _execute_batch_edits_impl(
                 "noop_hunks": p_info.get("noop_hunks", 0),
                 "clamped_hunks": p_info.get("clamped_hunks", 0),
                 "is_create": p_info["is_create"],
+                "version": hashlib.sha256(p_info["new_content"].encode("utf-8")).hexdigest(),
                 "dry_run": True
             }
+            if p_info.get("line_shifts"):
+                dry_info["line_shifts"] = p_info["line_shifts"]
             if p_info.get("relocated"):
                 dry_info["relocated"] = p_info["relocated"]
             applied_files_info.append(dry_info)
@@ -1495,11 +1512,15 @@ def _execute_batch_edits_impl(
     if release_locks is not None:
         release_locks()
     if not dry_run and applied_files_info:
-        # The process just changed source files: the warm graph must re-index on
-        # the next observe/search instead of serving pre-edit symbols.
+        # The process just changed source files: re-index exactly those paths
+        # instead of dirtying the whole graph (a full invalidate re-walks the repo).
         try:
             from tokensafe.graph_engine import GraphEngine
-            GraphEngine.invalidate(cwd or ".")
+            changed_paths = [str(info.get("path") or "") for info in applied_files_info]
+            if any(changed_paths):
+                GraphEngine.invalidate_paths(cwd or ".", changed_paths)
+            else:
+                GraphEngine.invalidate(cwd or ".")
         except Exception:
             pass
     if not dry_run:

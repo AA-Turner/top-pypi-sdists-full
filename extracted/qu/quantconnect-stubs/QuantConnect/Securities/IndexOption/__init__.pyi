@@ -114,6 +114,10 @@ class IndexOptionSymbolProperties(QuantConnect.Securities.Option.OptionSymbolPro
         ...
 
 
+class IndexOptionCache(QuantConnect.Securities.Option.OptionCache):
+    """Index option specific caching support"""
+
+
 class IndexOption(QuantConnect.Securities.Option.Option):
     """Index Options security"""
 
@@ -144,9 +148,5 @@ class IndexOption(QuantConnect.Securities.Option.Option):
         :param data: Market price data
         """
         ...
-
-
-class IndexOptionCache(QuantConnect.Securities.Option.OptionCache):
-    """Index option specific caching support"""
 
 

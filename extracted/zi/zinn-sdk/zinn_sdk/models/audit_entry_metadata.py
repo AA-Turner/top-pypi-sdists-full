@@ -14,7 +14,7 @@ class AuditEntryMetadata:
     """Action-specific context. Never contains secrets. An organisation's own reader receives only the keys published for
     that row's `action`: an action with no published keys answers `{}`, and staff-entered free text (a reason, a note)
     is never included. `action`, `target`, `actor` and `ts` are always returned. (Changed 2026-10-11: this object used
-    to be returned unfiltered, which exposed internal staff notes; see the API changelog in docs/09.)
+    to be returned unfiltered, which exposed internal staff notes, see the API changelog)
 
     """
 

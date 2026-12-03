@@ -52,10 +52,11 @@ class PublicOwnCloudComputeTier:
                 from the bandwidth ladder the meter bills from, so the page and the invoice are one figure. A city the ladder
                 does not price is absent, never `0`. Charged automatically at thresholds, never in advance.
             bandwidth_tb_by_location (list[PublicOwnCloudIncluded]): ⚖️ Q342 (2026-10-08): the traffic this size INCLUDES
-                each month in each city, in TB of 2^40 bytes — read from the network provider's own included-traffic figure for
-                this machine type there, which is exactly where `overage_per_tb` starts to be billed (e.g. 20 TB in Europe and 1
-                TB in Singapore for the same VPS size). Empty when the provider's rate card cannot be read — never a guessed
-                figure. `bandwidth_tb` is the single legacy figure and is not the allowance per city.
+                each month in each city, in decimal TB (10^12 bytes, the unit the meter counts and a 1 TB pack adds), rounded
+                down to 0.01 TB: the CUSTOMER's allowance, 90 % of the network provider's own included-traffic figure for this
+                machine type there (gap 13), the line the machine is powered off at unless a traffic pack is added (e.g. 19.79
+                TB in Europe and 0.98 TB in Singapore for the same VPS size). Empty when the provider's rate card cannot be read
+                — never a guessed figure. `bandwidth_tb` is the single legacy figure and is not the allowance per city.
             alternative (None | PublicOwnCloudComputeTierAlternativeType1): s1014 AIREGIONS: on a `sold_out` size, the plan
                 a visitor can order now instead (same product line, GPU only for GPU, closest size, matched by the stock watch).
                 `null` on a size that is on sale, or when nothing comparable is available.

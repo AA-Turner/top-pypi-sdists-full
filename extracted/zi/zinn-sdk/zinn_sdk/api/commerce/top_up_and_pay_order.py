@@ -108,18 +108,18 @@ def sync_detailed(
 ) -> Response[Error | TopUpAndPayResult]:
     """Add account credit with a saved card, then pay the whole order from credit.
 
-     DAY-0842 (docs/544 §"Top up inside checkout"). When account credit covers part of an order, the
-    customer may buy the missing credit instead of paying the remainder by card. ONE card charge happens
-    here, the credit top-up (an untaxed voucher, like `POST /v1/wallet/top-ups`), idempotent on
-    `idempotency_key`: a repeated key never charges again. Once the top-up is captured the order is paid
-    from credit with `payOrder`'s `credit_only` path in the same request (the order was taxed when it
-    was placed). Offered only when `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor`
-    must be at least its `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the
-    top-up's `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME
-    request again (same key) to pay.
+     When account credit covers part of an order, the customer may buy the missing credit instead of
+    paying the remainder by card. ONE card charge happens here, the credit top-up (an untaxed voucher,
+    like `POST /v1/wallet/top-ups`), idempotent on `idempotency_key`: a repeated key never charges
+    again. Once the top-up is captured the order is paid from credit with `payOrder`'s `credit_only`
+    path in the same request (the order was taxed when it was placed). Offered only when
+    `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor` must be at least its
+    `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the top-up's
+    `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME request
+    again (same key) to pay.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TopUpAndPayRequest):
 
@@ -151,18 +151,18 @@ def sync(
 ) -> Error | TopUpAndPayResult | None:
     """Add account credit with a saved card, then pay the whole order from credit.
 
-     DAY-0842 (docs/544 §"Top up inside checkout"). When account credit covers part of an order, the
-    customer may buy the missing credit instead of paying the remainder by card. ONE card charge happens
-    here, the credit top-up (an untaxed voucher, like `POST /v1/wallet/top-ups`), idempotent on
-    `idempotency_key`: a repeated key never charges again. Once the top-up is captured the order is paid
-    from credit with `payOrder`'s `credit_only` path in the same request (the order was taxed when it
-    was placed). Offered only when `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor`
-    must be at least its `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the
-    top-up's `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME
-    request again (same key) to pay.
+     When account credit covers part of an order, the customer may buy the missing credit instead of
+    paying the remainder by card. ONE card charge happens here, the credit top-up (an untaxed voucher,
+    like `POST /v1/wallet/top-ups`), idempotent on `idempotency_key`: a repeated key never charges
+    again. Once the top-up is captured the order is paid from credit with `payOrder`'s `credit_only`
+    path in the same request (the order was taxed when it was placed). Offered only when
+    `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor` must be at least its
+    `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the top-up's
+    `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME request
+    again (same key) to pay.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TopUpAndPayRequest):
 
@@ -189,18 +189,18 @@ async def asyncio_detailed(
 ) -> Response[Error | TopUpAndPayResult]:
     """Add account credit with a saved card, then pay the whole order from credit.
 
-     DAY-0842 (docs/544 §"Top up inside checkout"). When account credit covers part of an order, the
-    customer may buy the missing credit instead of paying the remainder by card. ONE card charge happens
-    here, the credit top-up (an untaxed voucher, like `POST /v1/wallet/top-ups`), idempotent on
-    `idempotency_key`: a repeated key never charges again. Once the top-up is captured the order is paid
-    from credit with `payOrder`'s `credit_only` path in the same request (the order was taxed when it
-    was placed). Offered only when `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor`
-    must be at least its `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the
-    top-up's `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME
-    request again (same key) to pay.
+     When account credit covers part of an order, the customer may buy the missing credit instead of
+    paying the remainder by card. ONE card charge happens here, the credit top-up (an untaxed voucher,
+    like `POST /v1/wallet/top-ups`), idempotent on `idempotency_key`: a repeated key never charges
+    again. Once the top-up is captured the order is paid from credit with `payOrder`'s `credit_only`
+    path in the same request (the order was taxed when it was placed). Offered only when
+    `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor` must be at least its
+    `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the top-up's
+    `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME request
+    again (same key) to pay.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TopUpAndPayRequest):
 
@@ -230,18 +230,18 @@ async def asyncio(
 ) -> Error | TopUpAndPayResult | None:
     """Add account credit with a saved card, then pay the whole order from credit.
 
-     DAY-0842 (docs/544 §"Top up inside checkout"). When account credit covers part of an order, the
-    customer may buy the missing credit instead of paying the remainder by card. ONE card charge happens
-    here, the credit top-up (an untaxed voucher, like `POST /v1/wallet/top-ups`), idempotent on
-    `idempotency_key`: a repeated key never charges again. Once the top-up is captured the order is paid
-    from credit with `payOrder`'s `credit_only` path in the same request (the order was taxed when it
-    was placed). Offered only when `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor`
-    must be at least its `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the
-    top-up's `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME
-    request again (same key) to pay.
+     When account credit covers part of an order, the customer may buy the missing credit instead of
+    paying the remainder by card. ONE card charge happens here, the credit top-up (an untaxed voucher,
+    like `POST /v1/wallet/top-ups`), idempotent on `idempotency_key`: a repeated key never charges
+    again. Once the top-up is captured the order is paid from credit with `payOrder`'s `credit_only`
+    path in the same request (the order was taxed when it was placed). Offered only when
+    `getOrderPaymentOptions.top_up_and_pay` is not null; `amount_minor` must be at least its
+    `amount_minor`. When the bank asks for 3-D Secure the answer is `202` with the top-up's
+    `client_secret` and `publishable_key`: run Stripe's `handleNextAction`, then send the SAME request
+    again (same key) to pay.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (TopUpAndPayRequest):
 

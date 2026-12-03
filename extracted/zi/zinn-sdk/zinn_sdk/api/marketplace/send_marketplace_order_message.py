@@ -83,10 +83,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceMessage]:
     """Send a message on an order.
 
-     docs/133 D26. The on-platform contact policy applies and is **proportionate**: a message may be sent
-    as written, sent and flagged quietly, sent with contact details masked, or held for review. There is
-    no rung that refuses to send — a hard block is what generates the false positives honest sellers
-    leave over, and they do not complain first.
+     The on-platform contact policy applies and is **proportionate**: a message may be sent as written,
+    sent and flagged quietly, sent with contact details masked, or held for review. There is no rung
+    that refuses to send — a hard block is what generates the false positives honest sellers leave over,
+    and they do not complain first.
 
     After an order exists, exchanging details is often the work itself — a guest post needs the target
     URL and the anchor, an asset transfer needs the registrar and the DNS — so the policy leans far less
@@ -126,10 +126,10 @@ def sync(
 ) -> Error | MarketplaceMessage | None:
     """Send a message on an order.
 
-     docs/133 D26. The on-platform contact policy applies and is **proportionate**: a message may be sent
-    as written, sent and flagged quietly, sent with contact details masked, or held for review. There is
-    no rung that refuses to send — a hard block is what generates the false positives honest sellers
-    leave over, and they do not complain first.
+     The on-platform contact policy applies and is **proportionate**: a message may be sent as written,
+    sent and flagged quietly, sent with contact details masked, or held for review. There is no rung
+    that refuses to send — a hard block is what generates the false positives honest sellers leave over,
+    and they do not complain first.
 
     After an order exists, exchanging details is often the work itself — a guest post needs the target
     URL and the anchor, an asset transfer needs the registrar and the DNS — so the policy leans far less
@@ -164,10 +164,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceMessage]:
     """Send a message on an order.
 
-     docs/133 D26. The on-platform contact policy applies and is **proportionate**: a message may be sent
-    as written, sent and flagged quietly, sent with contact details masked, or held for review. There is
-    no rung that refuses to send — a hard block is what generates the false positives honest sellers
-    leave over, and they do not complain first.
+     The on-platform contact policy applies and is **proportionate**: a message may be sent as written,
+    sent and flagged quietly, sent with contact details masked, or held for review. There is no rung
+    that refuses to send — a hard block is what generates the false positives honest sellers leave over,
+    and they do not complain first.
 
     After an order exists, exchanging details is often the work itself — a guest post needs the target
     URL and the anchor, an asset transfer needs the registrar and the DNS — so the policy leans far less
@@ -205,10 +205,10 @@ async def asyncio(
 ) -> Error | MarketplaceMessage | None:
     """Send a message on an order.
 
-     docs/133 D26. The on-platform contact policy applies and is **proportionate**: a message may be sent
-    as written, sent and flagged quietly, sent with contact details masked, or held for review. There is
-    no rung that refuses to send — a hard block is what generates the false positives honest sellers
-    leave over, and they do not complain first.
+     The on-platform contact policy applies and is **proportionate**: a message may be sent as written,
+    sent and flagged quietly, sent with contact details masked, or held for review. There is no rung
+    that refuses to send — a hard block is what generates the false positives honest sellers leave over,
+    and they do not complain first.
 
     After an order exists, exchanging details is often the work itself — a guest post needs the target
     URL and the anchor, an asset transfer needs the registrar and the DNS — so the policy leans far less

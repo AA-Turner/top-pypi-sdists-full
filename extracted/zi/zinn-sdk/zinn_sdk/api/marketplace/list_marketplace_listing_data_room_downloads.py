@@ -70,8 +70,8 @@ def sync_detailed(
 ) -> Response[Error | ListMarketplaceListingDataRoomDownloadsResponse200]:
     """Who downloaded what from your listing's data room (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `watermark` is the exact text stamped on that
-    copy, so a leaked copy names the row that made it.
+     Your own listing only. `watermark` is the exact text stamped on that copy, so a leaked copy names
+    the row that made it.
 
     Args:
         listing_id (UUID):
@@ -102,8 +102,8 @@ def sync(
 ) -> Error | ListMarketplaceListingDataRoomDownloadsResponse200 | None:
     """Who downloaded what from your listing's data room (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `watermark` is the exact text stamped on that
-    copy, so a leaked copy names the row that made it.
+     Your own listing only. `watermark` is the exact text stamped on that copy, so a leaked copy names
+    the row that made it.
 
     Args:
         listing_id (UUID):
@@ -129,8 +129,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ListMarketplaceListingDataRoomDownloadsResponse200]:
     """Who downloaded what from your listing's data room (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `watermark` is the exact text stamped on that
-    copy, so a leaked copy names the row that made it.
+     Your own listing only. `watermark` is the exact text stamped on that copy, so a leaked copy names
+    the row that made it.
 
     Args:
         listing_id (UUID):
@@ -159,8 +159,8 @@ async def asyncio(
 ) -> Error | ListMarketplaceListingDataRoomDownloadsResponse200 | None:
     """Who downloaded what from your listing's data room (seller).
 
-     s1014 L69 (docs/1068 §7, Q12). Your own listing only. `watermark` is the exact text stamped on that
-    copy, so a leaked copy names the row that made it.
+     Your own listing only. `watermark` is the exact text stamped on that copy, so a leaked copy names
+    the row that made it.
 
     Args:
         listing_id (UUID):

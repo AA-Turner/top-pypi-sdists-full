@@ -13,12 +13,15 @@ from sqlbuild._native import (
     ModelPlanEntry,
     OnSchemaChange,
     TableType,
+    error_code,
+    error_help,
     fit_auxiliary_relation_name,
     future_cursor_cap_warning,
     maximum_start_cap_warning,
 )
 from sqlbuild._native import cursor_parse as parse
 from sqlbuild._native import cursor_render as render
+from sqlbuild._native import cursor_sentinel_from_token as sentinel_from_token
 from sqlbuild._native import cursor_sentinel_to_token as sentinel_to_token
 from sqlbuild.adapter.contract.classes.base_adapter import BaseAdapter
 from sqlbuild.adapter.contract.classes.statement_recorder import StatementRecorder
@@ -31,6 +34,7 @@ from sqlbuild.adapter.relations.main.resolve_relation_location_qualified_name im
     resolve_relation_location_qualified_name,
 )
 from sqlbuild.adapter.type_system.main.types_equal import types_equal
+from sqlbuild.cursor_algebra.types import BoundSentinel
 from sqlbuild.diagnostics.main.diagnostics_context import diagnostics_context
 from sqlbuild.errors.contracts.exceptions import ExecutorInputError
 from sqlbuild.executor.auditing.main._audit_failure_message import audit_failure_message
@@ -46,11 +50,11 @@ from sqlbuild.executor.run._helpers.execution.hook_phases import (
 from sqlbuild.executor.run._helpers.execution.results import (
     build_failed_result,
     build_skipped_result,
+    write_fingerprint_or_failure,
 )
 from sqlbuild.executor.run._helpers.execution.schema import inspect_runtime_relation_schema
 from sqlbuild.executor.run._helpers.execution.staging import create_intermediate_table
 from sqlbuild.executor.run._helpers.execution.table_config import model_output_config
-from sqlbuild.executor.run._helpers.reuse.fingerprinting import try_write_fingerprint
 from sqlbuild.executor.run._helpers.validation.contracts import validate_runtime_contract
 from sqlbuild.executor.run._helpers.validation.cursor_bounds import (
     build_runtime_cursor_spec,
@@ -61,7 +65,11 @@ from sqlbuild.executor.run._helpers.validation.cursor_bounds import (
     substitute_cursor_sentinels,
 )
 from sqlbuild.executor.run._helpers.validation.type_enforcement import enforce_types_staged
-from sqlbuild.executor.run.constants import DELTA_RELATION_SUFFIX, RUN_ROWS_OUTSIDE_WINDOW_CODE
+from sqlbuild.executor.run.constants import (
+    DELTA_RELATION_SUFFIX,
+    RUN_ROWS_OUTSIDE_WINDOW_CODE,
+    RUN_STAGING_FAILED_CODE,
+)
 from sqlbuild.executor.run.exceptions import EmptyCursorInputsError
 from sqlbuild.executor.run.models import (
     BoundViewGuard,
@@ -70,6 +78,7 @@ from sqlbuild.executor.run.models import (
     ModelExecutionResult,
     ModelMaterializationContext,
     PostHookPhaseOutcome,
+    TableLifecycleState,
 )
 from sqlbuild.executor.run.types import ExecutionPhase
 from sqlbuild.executor.scheduling.types import ExecutionStatus
@@ -82,6 +91,7 @@ from sqlbuild.runtime.observability.main.canonicalize_operation_adapter import (
 )
 
 _DEFAULT_ON_SCHEMA_CHANGE: OnSchemaChange = OnSchemaChange.APPEND_NEW_COLUMNS
+_NOTHING_WRITTEN: str = "No rows from this {unit} were written"
 _SCHEMA_CHANGING_POLICIES: frozenset[OnSchemaChange] = frozenset(
     {OnSchemaChange.APPEND_NEW_COLUMNS, OnSchemaChange.SYNC_ALL_COLUMNS}
 )
@@ -394,12 +404,12 @@ def execute_incremental_entry(
     if post_hook_outcome.failure is not None:
         return post_hook_outcome.failure
     if post_hook_outcome.skipped:
-        with diagnostics_context(sqlbuild_phase="cleanup", sqlbuild_action_name="drop_delta"):
-            adapter.drop_table(
-                connection=connection,
-                destination=delta_qualified,
-                statement_recorder=statement_recorder,
-            )
+        _drop_delta(
+            adapter=adapter,
+            connection=connection,
+            delta_qualified=delta_qualified,
+            statement_recorder=statement_recorder,
+        )
         return build_skipped_result(
             entry=entry,
             warnings=warnings,
@@ -409,25 +419,22 @@ def execute_incremental_entry(
             promoted_relation=target_qualified,
         )
 
-    warnings.extend(
-        try_write_fingerprint(
-            entry=entry,
+    fingerprint_warnings: tuple[str, ...] | ModelExecutionResult = write_fingerprint_or_failure(
+        context=context,
+        promoted_relation=target_qualified,
+        warnings=warnings,
+        audit_results=audit_results,
+        statement_recorder=statement_recorder,
+        hook_results=hook_results,
+        cleanup=lambda: _drop_delta(
             adapter=adapter,
             connection=connection,
-            run_id=context.run_id,
-            query_change_tracking=context.query_change_tracking,
-            fingerprint_writes=context.fingerprint_writes,
-            model_audits=context.model_audits,
-            audit_results=tuple(audit_results),
-        )
-    )
-
-    with diagnostics_context(sqlbuild_phase="cleanup", sqlbuild_action_name="drop_delta"):
-        adapter.drop_table(
-            connection=connection,
-            destination=delta_qualified,
+            delta_qualified=delta_qualified,
             statement_recorder=statement_recorder,
-        )
+        ),
+    )
+    if isinstance(fingerprint_warnings, ModelExecutionResult):
+        return fingerprint_warnings
 
     return ModelExecutionResult(
         model_name=entry.name,
@@ -444,7 +451,7 @@ def execute_incremental_entry(
             effective_bounds.maximum_start_safety if effective_bounds is not None else None
         ),
         audit_results=tuple(audit_results),
-        warning_messages=tuple(warnings),
+        warning_messages=tuple(warnings) + fingerprint_warnings,
         lifecycle_events=statement_recorder.snapshot(),
         hook_results=tuple(hook_results),
     )
@@ -908,11 +915,20 @@ def refuse_rows_outside_window(
     unit: str,
     window: str,
 ) -> int | None:
-    """Count a window-replaced delete_insert's staged rows; refuse any outside the delete window."""
+    """Count staged rows and refuse those a window-replaced load or cursor append excludes."""
 
     entry: ModelPlanEntry = context.entry
     cursor_column: str | None = entry.cursor_column
     cursor_start, cursor_end = cursor_window
+    if _is_cursor_append(entry=entry) and _is_bounded(token=cursor_end, sentinel=BoundSentinel.END):
+        _refuse_rows_past_window_end(
+            context=context,
+            staged_qualified=delta_qualified,
+            cursor_end=cursor_end or "",
+            unit=unit,
+            window=window,
+        )
+        return None
     if (
         entry.incremental_strategy != IncrementalStrategy.DELETE_INSERT
         or cursor_column is None
@@ -962,12 +978,195 @@ def refuse_rows_outside_window(
         f"model '{entry.name}' produced rows outside the {unit} window {window}: "
         f"{'; '.join(found)}. "
         f"A {unit} replaces only rows inside its window, so later runs would duplicate or lose "
-        f"these rows. No rows from this {unit} were written",
+        f"these rows. {_NOTHING_WRITTEN.format(unit=unit)}",
         code=RUN_ROWS_OUTSIDE_WINDOW_CODE,
         help=(
             "set cursor to an output column that carries the input's cursor unchanged, or drop "
             f"these rows on purpose by filtering the model's output on {cursor_column} >= "
             f"__cursor_start() AND {cursor_column} < __cursor_end()"
+        ),
+    )
+
+
+def first_build_window_refusal(
+    *,
+    context: ModelMaterializationContext,
+    built_qualified: str,
+    promoted: bool,
+    state: TableLifecycleState,
+) -> ModelExecutionResult | None:
+    """Fail a first build whose rows its cursor window excludes; drop a target it already wrote."""
+
+    try:
+        with diagnostics_context(sqlbuild_phase="dml", sqlbuild_action_name="check_window"):
+            _check_first_build_rows_in_window(context=context, staged_qualified=built_qualified)
+    except Exception as exc:
+        if not promoted:
+            return build_failed_result(
+                entry=context.entry,
+                phase=ExecutionPhase.STAGING,
+                error=exc,
+                staging_relation=built_qualified,
+                warnings=state.warnings,
+                audit_results=state.audit_results,
+                statement_recorder=state.statement_recorder,
+                hook_results=state.hook_results,
+            )
+        drop_error: Exception | None = _drop_refused_target(
+            context=context, target_qualified=built_qualified, state=state
+        )
+        failure: ExecutorInputError = ExecutorInputError(
+            _replaced_target_message(
+                refusal=exc, target_qualified=built_qualified, drop_error=drop_error
+            ),
+            code=error_code(error=exc, fallback_code=RUN_STAGING_FAILED_CODE),
+            help=error_help(exc),
+        )
+        vars(failure)["failed_sql"] = getattr(exc, "failed_sql", None)
+        return build_failed_result(
+            entry=context.entry,
+            phase=ExecutionPhase.STAGING,
+            error=failure,
+            promoted_relation=None if drop_error is None else built_qualified,
+            warnings=state.warnings,
+            audit_results=state.audit_results,
+            statement_recorder=state.statement_recorder,
+            hook_results=state.hook_results,
+        )
+    return None
+
+
+def _drop_refused_target(
+    *, context: ModelMaterializationContext, target_qualified: str, state: TableLifecycleState
+) -> Exception | None:
+    """Drop a refused immediate build's target, returning the error if the drop failed."""
+
+    try:
+        with diagnostics_context(sqlbuild_phase="cleanup", sqlbuild_action_name="drop_target"):
+            context.adapter.drop_table(
+                connection=context.connection,
+                destination=target_qualified,
+                statement_recorder=state.statement_recorder,
+            )
+    except Exception as exc:
+        return exc
+    return None
+
+
+def _replaced_target_message(
+    *, refusal: Exception, target_qualified: str, drop_error: Exception | None
+) -> str:
+    """The refusal of a build that already replaced its target, ending with what became of it."""
+
+    message: str = str(refusal)
+    reason: str = message.removesuffix(_NOTHING_WRITTEN.format(unit="build"))
+    if reason == message:
+        reason = f"{message}. "
+    replaced: str = f"This build had already replaced {target_qualified}"
+    if drop_error is None:
+        return f"{reason}{replaced}, so it was dropped and the next run builds it from the start"
+    return (
+        f"{reason}{replaced}, and dropping it failed: {drop_error}. Drop {target_qualified} "
+        "before the next run, or that run starts from the refused rows' cursor"
+    )
+
+
+def _check_first_build_rows_in_window(
+    *, context: ModelMaterializationContext, staged_qualified: str
+) -> None:
+    """Refuse a first build whose staged rows the next run's window would skip or never replace."""
+
+    entry: ModelPlanEntry = context.entry
+    cursor_start, cursor_end = _window_tokens(entry.cursor_bounds)
+    window_replaced: bool = (
+        entry.incremental_strategy == IncrementalStrategy.DELETE_INSERT
+        and entry.incremental_mode != IncrementalMode.MICROBATCH
+        and not _cursor_replacement_key(
+            entry=entry, unique_key=entry.replace_key or entry.unique_key
+        )
+    )
+    if (
+        entry.cursor_column is None
+        or not (_is_cursor_append(entry=entry) or window_replaced)
+        or not _is_bounded(token=cursor_end, sentinel=BoundSentinel.END)
+    ):
+        return
+    window: str = f"{cursor_start}..{cursor_end}"
+    if window_replaced and _is_bounded(token=cursor_start, sentinel=BoundSentinel.START):
+        refuse_rows_outside_window(
+            context=context,
+            delta_qualified=staged_qualified,
+            cursor_window=(cursor_start, cursor_end),
+            unit="build",
+            window=window,
+        )
+        return
+    _refuse_rows_past_window_end(
+        context=context,
+        staged_qualified=staged_qualified,
+        cursor_end=cursor_end or "",
+        unit="build",
+        window=window,
+    )
+
+
+def _is_cursor_append(*, entry: ModelPlanEntry) -> bool:
+    """Whether the next run of `entry` starts from the largest cursor it wrote."""
+
+    return (
+        entry.incremental_strategy == IncrementalStrategy.APPEND
+        and entry.incremental_mode != IncrementalMode.MICROBATCH
+        and entry.cursor_column is not None
+    )
+
+
+def _is_bounded(*, token: str | None, sentinel: BoundSentinel) -> bool:
+    """Whether a rendered window bound is a concrete value rather than absent or unbounded."""
+
+    return token is not None and sentinel_from_token(token=token) != sentinel
+
+
+def _refuse_rows_past_window_end(
+    *,
+    context: ModelMaterializationContext,
+    staged_qualified: str,
+    cursor_end: str,
+    unit: str,
+    window: str,
+) -> None:
+    """Refuse staged cursor rows at or past the window end, where the next run starts."""
+
+    entry: ModelPlanEntry = context.entry
+    cursor_column: str = entry.cursor_column or ""
+    adapter: Any = context.adapter
+    column: str = adapter.render_identifier(cursor_column)
+    operand: str = adapter.render_cursor_operand(expression=column, cursor_type=entry.cursor_type)
+    end_literal: str = adapter.render_cursor_bound_literal(
+        value=cursor_end, cursor_type=entry.cursor_type
+    )
+    row: Any = adapter.execute(
+        connection=context.connection,
+        sql=(
+            f"SELECT COUNT(*), COUNT(CASE WHEN {operand} >= {end_literal} THEN 1 END), "
+            f"{adapter.render_cursor_bound(function='MAX', operand=operand)} "
+            f"FROM {staged_qualified}"
+        ),
+    ).fetchone()
+    ahead: int = int(row[1])
+    if ahead == 0:
+        return
+    cursor_type: str = entry.cursor_type or CursorType.TIMESTAMP
+    raise ExecutorInputError(
+        f"model '{entry.name}' produced rows past the end of the {unit} window {window}: "
+        f"{ahead} rows with {cursor_column} at or after its end, staged {cursor_column} up to "
+        f"{render(value=parse(raw=row[2], cursor_type=cursor_type))}. "
+        f"The next run starts from the largest {cursor_column} written, so it would skip the "
+        f"input rows before it. {_NOTHING_WRITTEN.format(unit=unit)}",
+        code=RUN_ROWS_OUTSIDE_WINDOW_CODE,
+        help=(
+            "set cursor to an output column that carries the input's cursor unchanged, or drop "
+            f"these rows on purpose by filtering the model's output on {cursor_column} < "
+            "__cursor_end()"
         ),
     )
 
@@ -1047,3 +1246,20 @@ def _execute_dml(
         )
 
     raise ExecutorInputError(f"unsupported incremental strategy: {strategy}")
+
+
+def _drop_delta(
+    *,
+    adapter: BaseAdapter,
+    connection: Any,
+    delta_qualified: str,
+    statement_recorder: StatementRecorder,
+) -> None:
+    """Drop the delta relation once the target no longer needs it."""
+
+    with diagnostics_context(sqlbuild_phase="cleanup", sqlbuild_action_name="drop_delta"):
+        adapter.drop_table(
+            connection=connection,
+            destination=delta_qualified,
+            statement_recorder=statement_recorder,
+        )

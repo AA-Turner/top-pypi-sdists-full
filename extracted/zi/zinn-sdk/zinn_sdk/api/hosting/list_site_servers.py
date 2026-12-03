@@ -130,22 +130,22 @@ def sync_detailed(
     server and connected panel carry the name the customer gave them.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         search (str | Unset):
@@ -201,22 +201,22 @@ def sync(
     server and connected panel carry the name the customer gave them.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         search (str | Unset):
@@ -267,22 +267,22 @@ async def asyncio_detailed(
     server and connected panel carry the name the customer gave them.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         search (str | Unset):
@@ -336,22 +336,22 @@ async def asyncio(
     server and connected panel carry the name the customer gave them.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        status (SiteStatus | Unset): A site's lifecycle state (docs/04 §3). A newly created site
-            is `pending` until the provisioning workflow picks it up; `deleted` is terminal.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        status (SiteStatus | Unset): A site's lifecycle state. A newly created site is `pending`
+            until the provisioning workflow picks it up; `deleted` is terminal.
 
-            `restricted` and `quarantined` are the graduated **enforcement** rungs (docs/12 §6, #558)
-            — states a site is put into because of a signal about it, rather than points in its own
-            lifecycle. A `restricted` site **is still serving**: it has lost outbound mail, cron and
-            every state-changing HTTP method (so writes, logins and checkout are refused), which is
-            the rung a compromised site is put on while its owner cleans it. A `quarantined` site is
-            offline **and** execution-disabled, with its files held as evidence — used for a confirmed
+            `restricted` and `quarantined` are the graduated **enforcement** rungs — states a site is
+            put into because of a signal about it, rather than points in its own lifecycle. A
+            `restricted` site **is still serving**: it has lost outbound mail, cron and every state-
+            changing HTTP method (so writes, logins and checkout are refused), which is the rung a
+            compromised site is put on while its owner cleans it. A `quarantined` site is offline
+            **and** execution-disabled, with its files held as evidence — used for a confirmed
             compromise, and reached immediately for confirmed phishing.
 
-            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: docs/12
-            §6 reverses quarantine after "cleanup **and review**", and the next clean scan completes
-            the promotion.
+            ⛔ Recovery from `quarantined` lands on `restricted`, never straight on `active`: reverses
+            quarantine after "cleanup **and review**", and the next clean scan completes the
+            promotion.
         product_line (str | Unset):
         group (UUID | Unset):
         search (str | Unset):

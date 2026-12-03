@@ -27,12 +27,12 @@ class PartnerCapabilitiesHostingOrders:
     Attributes:
         trial (PartnerCapabilitiesHostingOrdersTrial): The card-free trial on `createPartnerHostingOrder` (`trial:
             true`). Every value is derived.
-        resource_boosts (PartnerCapabilitiesHostingOrdersResourceBoosts): The performance-boost contract (`docs/866`
-            §3). `codes` are the add-on codes to order — with the plan on `createPartnerHostingOrder` (the boost applies to
-            the site that order creates, so `site` is required) or later on `createPartnerAddonOrder`. One level per order;
-            a higher level replaces a lower one and credits the lower one's unused days as account credit; removal
-            (`cancelPartnerBoost`) is effective at the end of the paid month with no refund; a trialing subscription is
-            refused. `site_resources` and `cancel` say whether those routes are served, derived from the mounted routes.
+        resource_boosts (PartnerCapabilitiesHostingOrdersResourceBoosts): The performance-boost contract. `codes` are
+            the add-on codes to order — with the plan on `createPartnerHostingOrder` (the boost applies to the site that
+            order creates, so `site` is required) or later on `createPartnerAddonOrder`. One level per order; a higher level
+            replaces a lower one and credits the lower one's unused days as account credit; removal (`cancelPartnerBoost`)
+            is effective at the end of the paid month with no refund; a trialing subscription is refused. `site_resources`
+            and `cancel` say whether those routes are served, derived from the mounted routes.
         addon_orders (bool): Whether `createPartnerAddonOrder` is served. Derived from the mounted route, never typed.
         addon_order_refusal_codes (list[str]): Every `details[0].code` an add-on order can be refused with.
         version (int): The hosting-order contract in force. `4` added `purchase_id` / `purchase_status` to every

@@ -119,7 +119,7 @@ def sync_detailed(
     Cacheable: strong `ETag` plus `Cache-Control: public, max-age=300, stale-while-revalidate=86400`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (str):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
@@ -183,7 +183,7 @@ def sync(
     Cacheable: strong `ETag` plus `Cache-Control: public, max-age=300, stale-while-revalidate=86400`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (str):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
@@ -242,7 +242,7 @@ async def asyncio_detailed(
     Cacheable: strong `ETag` plus `Cache-Control: public, max-age=300, stale-while-revalidate=86400`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (str):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):
@@ -304,7 +304,7 @@ async def asyncio(
     Cacheable: strong `ETag` plus `Cache-Control: public, max-age=300, stale-while-revalidate=86400`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (str):
         x_zinn_build_token (str | Unset):
         if_none_match (str | Unset):

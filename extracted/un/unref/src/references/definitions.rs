@@ -23,15 +23,23 @@ impl<'a> Walker<'_, '_> {
             return;
         }
         self.references.has_all = true;
+        let scope = self.scope;
         for name in names {
-            self.references.reads.insert(Read {
+            let read = Read {
                 owner: self.owner,
                 root: name.into(),
                 attributes: Vec::new(),
                 reads_object: true,
                 called: None,
                 passed: false,
+            };
+            // A name that the module imports is re-exported: the read in the scope is a read of the
+            // import, of the name only, as an import does not read the object.
+            self.scopes[scope].reads.push(Read {
+                reads_object: false,
+                ..read.clone()
             });
+            self.references.reads.insert(read);
         }
     }
 
@@ -410,14 +418,17 @@ impl<'a> Walker<'_, '_> {
         function: Option<Index>,
     ) -> Definition {
         let (line, column) = self.positions.line_column(position);
+        let qualified = |outer: Index, separator| {
+            [
+                self.definitions[outer.get()].qualified_name.as_str(),
+                separator,
+                name,
+            ]
+            .concat()
+        };
         let qualified_name = match (class, function) {
-            (Some(class), _) => format!("{}.{name}", self.definitions[class.get()].qualified_name),
-            (None, Some(function)) => {
-                format!(
-                    "{}{LOCALS}{name}",
-                    self.definitions[function.get()].qualified_name
-                )
-            }
+            (Some(class), _) => qualified(class, "."),
+            (None, Some(function)) => qualified(function, LOCALS),
             (None, None) => name.to_string(),
         };
         Definition {

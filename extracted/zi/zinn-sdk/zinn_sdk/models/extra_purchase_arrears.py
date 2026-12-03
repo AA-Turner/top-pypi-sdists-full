@@ -24,7 +24,7 @@ class ExtraPurchaseArrears:
         state (ExtraPurchaseArrearsState):
         freezes_on (datetime.date):
         frozen_at (datetime.datetime | None):
-        amount_owed (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        amount_owed (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         orders (list[ExtraPurchaseArrearsOrdersItem]):
     """
 

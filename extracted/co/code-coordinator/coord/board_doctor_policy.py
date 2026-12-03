@@ -109,6 +109,15 @@ way, each wired below via :func:`_register_auto_action`:
   reactive `coord merge` auto-drain tick already dispatches through the
   instant IT raises a conflict — this is the periodic net for a STANDING
   conflict that tick never revisits.
+* ``CAUSE_MERGE_GATE_DISAGREEMENT`` (minted by `coord.board_doctor.
+  _reclassify_merge_gate_disagreement`, #4269) — a `blocked` drive-queue row
+  whose `last_reason` is the #1526 review/merge-gate divergence a drive
+  exits on: its OWN cached `review_verdict == "approve"` contradicting
+  `coord merge`'s refusal. `_merge_gate_disagreement_retry` reuses the SAME
+  `merge` wrapper `CAUSE_MERGE_PENDING_STUCK`/`CAUSE_MERGE_NEVER_ATTEMPTED`
+  already use, then removes the drive-queue row once the merge actually
+  lands (never automatic for a drive-queue row the way it is for a
+  merge-queue one — see that function's own docstring).
 
 Every other mechanical cause stays off this allow-list until it has the
 same kind of reviewed, narrowly-scoped evidence behind it — a wrong
@@ -221,6 +230,7 @@ from coord.board_doctor import (
     CAUSE_CEILING_BLOCKED_MERGEABLE,
     CAUSE_CONFLICT_FIX_HEAD_UNMOVED,
     CAUSE_LATCH_STALE_MERGEABLE,
+    CAUSE_MERGE_GATE_DISAGREEMENT,
     CAUSE_MERGE_NEVER_ATTEMPTED,
     CAUSE_MERGE_PENDING_STUCK,
     CAUSE_NEXT_ACTION_UNPERFORMED,
@@ -778,6 +788,91 @@ def _merge_pending_stuck_row(row: StuckRow) -> bool:
         return True
 
     return _run_mechanical_action("merge", row, _body)
+
+
+def _merge_gate_disagreement_retry(row: StuckRow) -> bool:
+    """#4269: re-run ``coord merge --only`` once for a `blocked` drive-queue
+    row this sweep traced to the #1526 review/merge-gate divergence, then
+    remove the row once the merge actually lands so a dependent with
+    ``--after`` on it resumes immediately.
+
+    Calls the SAME ``merge`` wrapper :data:`CAUSE_MERGE_PENDING_STUCK`/
+    :data:`CAUSE_MERGE_NEVER_ATTEMPTED` already use
+    (:func:`_merge_pending_stuck_row`'s own body, via
+    `coord.board_doctor_permissions.dispatch_investigator_action`) — every
+    live gate (review approval bound to current content, CI green,
+    mergeable) is re-confirmed LIVE by `coord.merge_queue.process()` itself
+    the moment it runs, including #4269's own fix
+    (:func:`coord.merge_queue._review_covers_chain` honoring
+    ``review_scoped_work_id``) — a fresh conflict or CI failure is reported
+    ``acted=False``, never treated as this call's own failure.
+    ``allow_fix_dispatch=False`` for the same #3902 reason
+    :func:`_merge_pending_stuck_row` already documents: this mechanical-tier
+    cause must never let the merge's own post-``process()`` fan-out start an
+    ungated worker leg on this call's behalf.
+
+    Unlike those two sibling causes — both MERGE-QUEUE rows that simply stop
+    matching :func:`coord.board_doctor.merge_queue_rows` once their entry
+    flips to ``MERGED`` — *row* here is a DRIVE-QUEUE row
+    (:data:`CAUSE_MERGE_GATE_DISAGREEMENT` only ever fires on one; see
+    `coord.board_doctor._reclassify_merge_gate_disagreement`): nothing
+    reconciles its own ``blocked`` state just because the PR it names
+    merges. `coord.board_doctor_permissions.sweep_drive_queue_remove` —
+    the same authorized removal :func:`_requeue_ceiling_blocked_mergeable`/
+    :func:`_requeue_after_prereqs_landed` already reach for (there, as half
+    of a remove-then-re-add; here, outright, since the row's whole job —
+    land this merge — is now done) — is called immediately after a
+    confirmed merge, in its own ``try``/``except`` so a removal failure
+    (e.g. a still-armed #1757 deploy gate the removal guard refuses to
+    release) can never mask the merge's own already-confirmed success: a
+    row the removal leaves behind re-diagnoses fresh next sweep, almost
+    certainly to `queue_diagnose.CAUSE_PR_MERGED` (already #3760-handled)
+    rather than this cause again, since the divergence this cause exists
+    for is resolved the moment the merge lands.
+    """
+    def _body() -> bool:
+        parsed = _parse_row_key(row.key)
+        if parsed is None:
+            return False
+        repo_name, issue_number = parsed
+
+        resolved = _resolve_board_and_config_for_mechanical_action(
+            repo_name, issue_number, action="merge",
+        )
+        if resolved is None:
+            return False
+        board, config = resolved
+
+        from coord import github_ops as gh_ops  # noqa: PLC0415
+
+        result = dispatch_investigator_action(
+            "merge", repo_name, issue_number, board, config, gh_ops,
+            reason=_SWEEP_REASON, actor="sweep", allow_fix_dispatch=False,
+        )
+        if not result["acted"]:
+            return _warn_noop("merge", repo_name, issue_number, result["detail"])
+
+        try:
+            removal = dispatch_sweep_action(
+                "drive_queue_remove", repo_name, issue_number,
+            )
+        except Exception:  # noqa: BLE001 — the merge already landed; see docstring
+            _log.warning(
+                "board-doctor: merge landed for %s#%s but the drive-queue "
+                "row removal raised — a later sweep will reconcile it",
+                repo_name, issue_number, exc_info=True,
+            )
+        else:
+            if not removal.get("removed"):
+                _log.warning(
+                    "board-doctor: merge landed for %s#%s but the "
+                    "drive-queue row was not removed (%s) — a later sweep "
+                    "will reconcile it",
+                    repo_name, issue_number, removal,
+                )
+        return True
+
+    return _run_mechanical_action("merge_gate_disagreement_retry", row, _body)
 
 
 def _restage_stale_gate_row(row: StuckRow, *, stage: str) -> bool:
@@ -1524,6 +1619,17 @@ _register_auto_action(
     CAUSE_MERGE_NEVER_ATTEMPTED,
     "merge",
     _merge_pending_stuck_row,
+)
+# #4269: a `blocked` DRIVE-queue row the sweep traced to the #1526
+# review/merge-gate divergence — `_merge_gate_disagreement_retry` reuses the
+# SAME `merge` action name/dispatcher chain the two causes above do, plus an
+# explicit `drive_queue_remove` once the merge lands (see its own docstring
+# for why that extra step is needed here and not for the merge-queue-native
+# causes above).
+_register_auto_action(
+    CAUSE_MERGE_GATE_DISAGREEMENT,
+    "merge",
+    _merge_gate_disagreement_retry,
 )
 # #4045: a row whose live gates already name a dispatchable `next_action`
 # that nothing has performed — `_perform_next_action_unperformed` re-derives
@@ -3437,6 +3543,329 @@ def _sealed_confined_lines(
     return failing_files
 
 
+def _ci_red_mechanic_bypass(row: StuckRow, repo_name: str, issue_number: int) -> bool:
+    """quadraui#3200's shape (#4262): a `CAUSE_CI_RED`/`CAUSE_INTEGRATION_RED`
+    row whose drive-queue entry already hit the #2972 fix-round ceiling —
+    and has no fresh #3847 environmental evidence to rebudget on — still
+    gets ONE #4094 mechanic leg when its CURRENT live CI failure triages
+    `BUCKET_MECHANICAL` (a ratchet/readme_truth/wire-types-staleness shape
+    a regeneration script fixes in one run, never the design decision the
+    ceiling exists to stop blindly relaunching).
+
+    Triages the SAME way `coord.ci_fix.triage_ci_failure` triages the
+    merge-queue's own CI-red edge (#2096: one classifier, fed the same
+    `coord.ci_github.build_ci_failure_detail` evidence) — never a second,
+    independently-derived verdict for the identical question. Resolves
+    *repo_name*#*issue_number*'s own branch/PR/CI-store the same best-effort
+    way :func:`_sealed_confined_lines` already does: no branch recorded, no
+    open PR, no CI store configured, no failing job, or any `gh`/network
+    read failing along the way all degrade to ``False`` — "no mechanic leg
+    fired", never a crash, and never a different outcome than if this
+    function did not exist.
+
+    Spends NEITHER the #3847 lifetime rebudget NOR `coord.ci_fix.
+    MAX_CI_FIX_DISPATCHES` — bounded only by `coord.board_doctor_
+    permissions._mechanic_leg_already_attempted_at_sha` (one mechanic leg
+    per head SHA), enforced inside :func:`dispatch_mechanic_leg_for_triage`
+    itself, the one gated entry point every triage-first edge shares.
+    Caller (:func:`_investigate`) must call this BEFORE consulting
+    :func:`_fixit_rebudget_eligible`, and fall straight through to that
+    existing rebudget-or-alert decision on a ``False`` return, exactly as
+    if this function did not exist.
+    """
+    if row.cause not in _CI_SHAPED_INVESTIGATE_CAUSES:
+        return False
+
+    try:
+        from coord.commands._common import resolve_and_load_config  # noqa: PLC0415
+
+        config = resolve_and_load_config(None)
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+    if not _triage_tier_enabled(repo_name, config):
+        return False
+
+    try:
+        from coord import github_ops  # noqa: PLC0415
+        from coord.branch_model import resolve_base_branch_for_issue_number  # noqa: PLC0415
+        from coord.ci_fix import DiffStat, triage_ci_failure  # noqa: PLC0415
+        from coord.ci_github import build_ci_failure_detail  # noqa: PLC0415
+        from coord.ci_store import build_ci_store  # noqa: PLC0415
+        from coord.overlap_predict import parse_declared_files  # noqa: PLC0415
+        from coord.state import build_board  # noqa: PLC0415
+
+        repo_cfg = config.repo(repo_name)
+        if repo_cfg is None or not getattr(repo_cfg, "github", None):
+            return False
+        branch = _issue_branch(build_board(), repo_name, issue_number)
+        if not branch:
+            return False
+        pr = github_ops.find_pr_for_branch(repo_cfg.github, branch)
+        pr_number = pr.get("number") if pr else None
+        if not pr_number:
+            return False
+        branch_sha = github_ops.get_pr_head_sha(repo_cfg.github, int(pr_number))
+        if not branch_sha:
+            return False
+        ci_cfg = config.ci_store
+        ci_store = build_ci_store(
+            ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
+        )
+        detail = build_ci_failure_detail(ci_store, repo_cfg.github, int(pr_number))
+        if detail is None:
+            return False
+
+        target_branch = resolve_base_branch_for_issue_number(
+            repo_cfg, repo_cfg.github, issue_number,
+        )
+        diff_text = github_ops.get_compare_diff(repo_cfg.github, target_branch, branch)
+        files = tuple(github_ops.diff_file_paths(diff_text)) if diff_text else ()
+        issue_body = str((github_ops.get_issue(repo_cfg.github, issue_number) or {}).get("body") or "")
+        declared_files = parse_declared_files(issue_body)
+
+        verdict = triage_ci_failure(
+            detail=detail, diff_stat=DiffStat(files=files), declared_files=declared_files,
+        )
+
+        from coord.failure_triage import BUCKET_MECHANICAL  # noqa: PLC0415
+
+        if verdict is None or verdict.bucket != BUCKET_MECHANICAL:
+            return False
+
+        board = build_board()
+        dispatched = dispatch_mechanic_leg_for_triage(
+            repo_name, issue_number, board, config,
+            verdict=verdict, branch_sha=branch_sha, cause=CAUSE_CI_TRIAGE_MECHANICAL,
+        )
+        if not dispatched:
+            return False
+
+        import click  # noqa: PLC0415
+
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        record_audit(
+            tier="operational",
+            category="board_doctor",
+            event_type="ci_fix_triage_mechanical",
+            actor="daemon",
+            summary=(
+                f"board-doctor bypassed the fix-round ceiling for a mechanical "
+                f"{row.cause} verdict: {repo_name}#{issue_number}"
+            ),
+            repo=repo_name,
+            issue=issue_number,
+            details={
+                "via": verdict.via, "diagnosis": verdict.diagnosis, "branch_sha": branch_sha,
+            },
+        )
+        click.echo(
+            f"warning: board-doctor bypassed the fix-round ceiling for "
+            f"{repo_name}#{issue_number} — its current live {row.cause} failure "
+            "triaged BUCKET_MECHANICAL (#4262); dispatched one mechanic leg "
+            "(#4094) bounded by the one-per-SHA budget, spending neither the "
+            "#3847 rebudget nor MAX_CI_FIX_DISPATCHES",
+            err=True,
+        )
+        return True
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+
+
+#: #4282: cap on `coord ci rerun ... --failed`-triggered reruns for ONE
+#: infra-triaged `CAUSE_CI_RED`/`CAUSE_INTEGRATION_RED` row, scoped to a
+#: single head SHA — reuses `coord.merge_queue.MAX_CI_INFRA_RERUNS`, the
+#: SAME budget `coord.merge_queue`'s own `ci_infra_rerun` remedy spends for
+#: the merge-queue's identical shape, rather than inventing a second,
+#: independently-tuned number for the same underlying action (#2096).
+#: Tracked via this module's own per-row convergence counter
+#: (:func:`coord.state.record_board_doctor_observation`), namespaced by
+#: the head SHA so a fresh commit always starts a fresh budget — no new
+#: DB column needed.
+_CI_INFRA_RERUN_NAMESPACE = "ci_infra_rerun"
+
+
+def _ci_infra_rerun_counter_key(row: "StuckRow", branch_sha: str) -> str:
+    return f"{row.key}::{_CI_INFRA_RERUN_NAMESPACE}:{branch_sha}"
+
+
+def _ci_red_infra_rerun_bypass(row: StuckRow, repo_name: str, issue_number: int) -> bool:
+    """#4282 (quadraui#3204): a `CAUSE_CI_RED`/`CAUSE_INTEGRATION_RED` row
+    whose CURRENT live CI failure is a lost/cancelled runner — never a
+    code defect — gets a plain `coord ci rerun ... --failed` instead of an
+    ordinary fix-it leg. A worker has nothing to change for an infra
+    failure; dispatching one anyway (or just converging silently once the
+    #2972 ceiling and #3769 convergence limit are both exhausted) is
+    exactly how quadraui#3200 sat `converged-noop` for 32 consecutive
+    hourly sweeps while a single rerun was all it needed.
+
+    Runs BEFORE the #2972/#3454 fix-round ceiling check in `_investigate`
+    — unlike :func:`_ci_red_mechanic_bypass`, which only matters once that
+    ceiling has already fired — because an infra-caused CI failure spends
+    no fix-round budget at all; the ceiling's own state is irrelevant to
+    whether this fires.
+
+    Declines (``False``) when *repo_name*/*issue_number* already has a
+    running/pending work-like assignment or a live `coord drive` session
+    (:func:`coord.board_doctor_permissions._in_flight_work_detail`, the
+    SAME in-flight check `sweep_dispatch_fixit_leg` itself uses, #2096) —
+    a rerun while a worker is actively changing the branch would race that
+    leg's own in-flight commit, and the row's own staleness is what proves
+    "no live leg" in the first place, same as every other auto-tier
+    handler in this module.
+
+    Resolves *repo_name*#*issue_number*'s own branch/PR/CI-store the same
+    best-effort way :func:`_ci_red_mechanic_bypass` already does: no
+    branch recorded, no open PR, no CI store configured, no failing job,
+    or any `gh`/network read failing along the way all degrade to
+    ``False`` — "no rerun fired", never a crash, and never a different
+    outcome than if this function did not exist. Classifies via
+    :func:`coord.failure_triage.ci_log_infra_verdict` — the SAME
+    classifier `coord.ci_fix.triage_ci_failure` calls for the identical
+    question (#2096) — fed *detail*'s own check/job/step name + log
+    excerpt text AND its `verdictless_job` field (job/step METADATA,
+    #1892/#4282: "never assigned a runner" or "died on the first `Set up
+    job` step"), never a log-text-emptiness guess: a failing check's log
+    excerpt is already filtered down to rustc/`##[error]`/Rust-test-
+    harness shapes (`coord.ci_github._extract_relevant_log_lines`), so a
+    real failure in any other framework matches none of those and comes
+    back empty too — emptiness alone would misclassify it as infra.
+
+    Past :data:`_CI_INFRA_RERUN_NAMESPACE`'s per-head-SHA cap
+    (`coord.merge_queue.MAX_CI_INFRA_RERUNS`), escalates ONCE via
+    :func:`_alert_fallback` naming the still-failing job(s) instead of
+    silently converging forever — #4282's own complaint was exactly that
+    silence — and returns ``True`` either way (a rerun fired, or an
+    escalation did) so `_investigate` never falls through to dispatch an
+    ordinary fix-it leg against an infra-only failure.
+    """
+    if row.cause not in _CI_SHAPED_INVESTIGATE_CAUSES:
+        return False
+
+    try:
+        from coord.commands._common import resolve_and_load_config  # noqa: PLC0415
+
+        config = resolve_and_load_config(None)
+        if not _triage_tier_enabled(repo_name, config):
+            return False
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+
+    try:
+        from coord import github_ops  # noqa: PLC0415
+        from coord.board_doctor_permissions import _in_flight_work_detail  # noqa: PLC0415
+        from coord.ci_github import build_ci_failure_detail  # noqa: PLC0415
+        from coord.ci_store import build_ci_store  # noqa: PLC0415
+        from coord.failure_triage import BUCKET_INFRA, ci_log_infra_verdict  # noqa: PLC0415
+        from coord.merge_queue import MAX_CI_INFRA_RERUNS  # noqa: PLC0415
+        from coord.state import (  # noqa: PLC0415
+            board_doctor_row_state,
+            build_board,
+            record_board_doctor_observation,
+        )
+
+        repo_cfg = config.repo(repo_name)
+        if repo_cfg is None or not getattr(repo_cfg, "github", None):
+            return False
+
+        board = build_board()
+        if _in_flight_work_detail(repo_name, issue_number, board, verb="a CI infra rerun") is not None:
+            return False
+
+        branch = _issue_branch(board, repo_name, issue_number)
+        if not branch:
+            return False
+        pr = github_ops.find_pr_for_branch(repo_cfg.github, branch)
+        pr_number = pr.get("number") if pr else None
+        if not pr_number:
+            return False
+        branch_sha = github_ops.get_pr_head_sha(repo_cfg.github, int(pr_number))
+        if not branch_sha:
+            return False
+        ci_cfg = config.ci_store
+        ci_store = build_ci_store(
+            ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
+        )
+        detail = build_ci_failure_detail(ci_store, repo_cfg.github, int(pr_number))
+        if detail is None:
+            return False
+
+        log_text = "\n".join(
+            p for p in (detail.check_name, detail.job_name, detail.step_name, detail.log_excerpt)
+            if p
+        )
+        verdict = ci_log_infra_verdict(log_text, verdictless_job=detail.verdictless_job)
+        if verdict is None or verdict.bucket != BUCKET_INFRA:
+            return False
+
+        counter_key = _ci_infra_rerun_counter_key(row, branch_sha)
+        prior = board_doctor_row_state(row.queue, counter_key) or None
+        attempts_already = int(prior.get("count", 0)) if prior else 0
+
+        import click  # noqa: PLC0415
+
+        if attempts_already >= MAX_CI_INFRA_RERUNS:
+            failing = detail.check_name or detail.job_name or "the failing check"
+            detail_line = (
+                f"CI-infra rerun cap reached ({attempts_already}/"
+                f"{MAX_CI_INFRA_RERUNS}) for head SHA {branch_sha[:12]} on "
+                f"PR #{pr_number} — {failing!r} is still red after every "
+                "rerun this module is permitted to spend (#4282); needs a "
+                "human look at the runner/job itself, not another "
+                f"`coord ci rerun {repo_name} {pr_number}`."
+            )
+            escalated = _alert_fallback(row, detail=detail_line)
+            click.echo(
+                f"warning: board-doctor CI-infra rerun cap reached for "
+                f"{repo_name}#{issue_number} (head {branch_sha[:12]}) — "
+                f"{'escalated' if escalated else 'could not escalate'}",
+                err=True,
+            )
+            return True
+
+        authorize_sweep_action("ci_rerun")
+        rerun_failed_for_pr = getattr(ci_store, "rerun_failed_for_pr", None)
+        if rerun_failed_for_pr is None:
+            return False
+        rerun_ok = bool(rerun_failed_for_pr(repo_cfg.github, int(pr_number)))
+        if not rerun_ok:
+            return False
+
+        record_board_doctor_observation(row.queue, counter_key, _CI_INFRA_RERUN_NAMESPACE)
+
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        record_audit(
+            tier="operational",
+            category="board_doctor",
+            event_type="ci_infra_rerun",
+            actor="daemon",
+            summary=(
+                f"board-doctor reran CI for {repo_name}#{issue_number} — its "
+                f"current live {row.cause} failure triaged BUCKET_INFRA "
+                f"({attempts_already + 1}/{MAX_CI_INFRA_RERUNS} reruns spent "
+                f"for head SHA {branch_sha[:12]})"
+            ),
+            repo=repo_name,
+            issue=issue_number,
+            details={
+                "via": verdict.via, "diagnosis": verdict.diagnosis,
+                "branch_sha": branch_sha, "pr_number": pr_number,
+            },
+        )
+        click.echo(
+            f"warning: board-doctor reran CI for {repo_name}#{issue_number} "
+            f"— its current live {row.cause} failure triaged BUCKET_INFRA "
+            "(#4282); triggered `gh run rerun --failed` via `coord ci "
+            f"rerun`'s seam ({attempts_already + 1}/{MAX_CI_INFRA_RERUNS} "
+            "reruns spent for this head SHA)",
+            err=True,
+        )
+        return True
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+
+
 def _design_decision_options(sealed_lines: tuple[str, ...]) -> tuple[DiagnosisOption, ...]:
     """#3883 point 4's two choices — never a mechanical fix, since a sealed
     oracle only EVER changes for a human-approved reason (#944). Neither is
@@ -3664,6 +4093,15 @@ def _investigate(row: StuckRow) -> bool:
         return False
     repo_name, issue_number = parsed
 
+    # #4282: an infra-triaged CI failure (a lost/cancelled runner) spends
+    # no fix-round budget at all, so this runs BEFORE the #2972/#3454
+    # ceiling check below — unlike `_ci_red_mechanic_bypass`, which only
+    # matters once that ceiling has already fired. A plain CI rerun (or,
+    # past its own per-head-SHA cap, one escalation) is the whole
+    # remedy; nothing past this point is relevant to that question.
+    if _ci_red_infra_rerun_bypass(row, repo_name, issue_number):
+        return True
+
     import click  # noqa: PLC0415
 
     from coord.commands._common import ConfigError, resolve_and_load_config  # noqa: PLC0415
@@ -3671,6 +4109,15 @@ def _investigate(row: StuckRow) -> bool:
 
     ceiling_bypassed = False
     if fix_round_ceiling_blocked_for_issue(repo_name, issue_number):
+        # #4262: a mechanical verdict on the row's CURRENT live CI failure
+        # bypasses the ceiling unconditionally, checked BEFORE
+        # `_fixit_rebudget_eligible` — it spends neither that lifetime
+        # rebudget nor `MAX_CI_FIX_DISPATCHES`, so it must fire even for a
+        # row the rebudget check below would otherwise refuse (the
+        # quadraui#3200 shape: already ceiling-blocked AND already spent
+        # its one lifetime rebudget leg).
+        if _ci_red_mechanic_bypass(row, repo_name, issue_number):
+            return True
         if not _fixit_rebudget_eligible(row, repo_name, issue_number):
             if _run_mechanical_action(
                 "auto_split", row, lambda: _try_auto_split(repo_name, issue_number),
@@ -5347,6 +5794,76 @@ def _covering_escalation_remedy_refused_now(
     return fix_round_ceiling_blocked_for_issue(repo_name, issue_number)
 
 
+#: #4264: the stalled-root guarantee's own re-notify cadence. Flat, never
+#: exponential — unlike `coord.state.BOARD_DOCTOR_BACKOFF_INITIAL_HOURS`'s
+#: 1h->2h->4h...24h-cap schedule (which belongs to the ORDINARY per-row
+#: alert path and keeps growing the longer a row stays escalated), this
+#: guarantee exists precisely so an operator who missed (or dismissed) an
+#: early-morning push hears again a bounded number of hours later, not
+#: whenever an unrelated exponential clock happens to reach them.
+STALLED_ROOT_REDELIVER_INTERVAL_HOURS = 6.0
+
+
+def root_push_due(
+    *, last_delivered_at: float | None, now: float, redeliver_interval_hours: float,
+) -> bool:
+    """#4264: pure guarantee-delivery clock — has enough time passed since
+    *last_delivered_at* (a push CONFIRMED delivered, never merely recorded
+    in ``drive_escalations``) to push again?
+
+    ``None`` means never delivered — always due. No clock, no I/O: callers
+    supply *now*/*last_delivered_at* themselves, which is what lets this be
+    asserted directly rather than through a fake clock.
+    """
+    if last_delivered_at is None:
+        return True
+    return (now - last_delivered_at) >= max(0.0, redeliver_interval_hours) * 3600.0
+
+
+def _covering_escalation_delivered_at(repo_name: str, issue_number: int) -> float | None:
+    """Best-effort: when did `coord.notifier`'s own pipeline last actually
+    PUSH the ``drive:{repo}#{issue}`` halted-drive event to the operator's
+    phone — as opposed to merely recording it in ``drive_escalations``?
+
+    Reads `coord.notifier.store`'s ledger directly: that is the one place
+    a CONFIRMED delivery (`coord.notifier.service.deliver`'s
+    ``record_delivered``) is actually stamped. ``drive_escalations``' own
+    ``created_at`` answers a different question — "how long has this exact
+    reason held unbroken" (#3413) — and says nothing about whether a phone
+    ever buzzed, which is exactly the ambiguity #4264's incident turned on
+    ("the covering escalation never pushed... or pushed once, long
+    before"). Returns ``None`` on ANY failure (notifier state unavailable,
+    never delivered, no matching ledger entry) — "unknown" is the honest
+    answer for a log line, never a crash.
+    """
+    try:
+        from coord.notifier.models import CONDITION_DRIVE_HALTED  # noqa: PLC0415
+        from coord.notifier.store import load_state  # noqa: PLC0415
+
+        ledger_key = f"drive:{repo_name}#{issue_number}:{CONDITION_DRIVE_HALTED}"
+        record = load_state().ledger.get(ledger_key)
+        if not record:
+            return None
+        fired_at = float(record.get("fired_at") or 0.0)
+        return fired_at or None
+    except Exception:  # noqa: BLE001 — best-effort annotation only, see docstring
+        return None
+
+
+def _format_delivered_at(delivered_at: float | None) -> str:
+    """Human-readable form of :func:`_covering_escalation_delivered_at`'s
+    return value for a log line — never raises on a malformed timestamp."""
+    if delivered_at is None:
+        return "never delivered to the phone (drive_escalations record only)"
+    import datetime as _dt  # noqa: PLC0415
+
+    try:
+        stamp = _dt.datetime.fromtimestamp(delivered_at, tz=_dt.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return "never delivered to the phone (drive_escalations record only)"
+    return stamp.strftime("%Y-%m-%dT%H:%MZ")
+
+
 def _covering_escalation_names_concrete_action(existing: Mapping[str, Any]) -> bool:
     """Does *existing* — a different-stage escalation `write_drive_escalation`
     is weighing deferring to — actually tell an operator what to do next?
@@ -5422,6 +5939,18 @@ def write_drive_escalation(
                     err=True,
                 )
             elif row is None or not _covering_escalation_remedy_refused_now(existing, row):
+                # #4264: the overnight incident this logs for was 16 rows
+                # reading `action=alert-skipped` every hour with no trace
+                # of WHICH escalation covered them or whether it had ever
+                # actually reached the phone — so the only honest fix was
+                # to print both right here, every time this path defers.
+                click.echo(
+                    f"action=alert-skipped repo={repo_name} "
+                    f"issue={issue_number} covering_stage="
+                    f"{existing.get('stage')!r} covering_delivered_at="
+                    f"{_format_delivered_at(_covering_escalation_delivered_at(repo_name, issue_number))}",
+                    err=True,
+                )
                 return ALERT_SKIPPED
             else:
                 click.echo(
@@ -5555,7 +6084,7 @@ def escalation_alert_dispatcher(row: StuckRow) -> bool | str:
         click.echo(f"warning: could not record board-doctor escalation: {exc}", err=True)
         return False
 
-    return write_drive_escalation(
+    result = write_drive_escalation(
         repo_name,
         issue_number,
         stage=stage,
@@ -5564,6 +6093,146 @@ def escalation_alert_dispatcher(row: StuckRow) -> bool | str:
         proposed_command=proposed_command,
         row=row,
     )
+    if result == ALERT_SKIPPED and row.queue == "drive-queue":
+        # #4264: a skip here means a DIFFERENT stage's escalation currently
+        # "owns" this row's slot — but that escalation's own delivery
+        # schedule (if it has one at all) is now the only thing standing
+        # between this stall and a human, which is exactly the overnight
+        # incident this guarantee exists to close. Strictly additive: it
+        # never changes what this function returns, only whether a push
+        # also goes out on the side for a genuine root.
+        _ensure_stalled_root_guarantee(row, repo_name, issue_number, proposed_command)
+    return result
+
+
+@dataclass(frozen=True)
+class _RootBlockingProfile:
+    """What a live drive-queue read says about one (repo, issue) row,
+    for the #4264 stalled-root guarantee only."""
+
+    #: Stuck for its OWN reason, not cascading off a pre-req that is —
+    #: `coord.drive_queue.is_unsatisfiable_prereq_reason` already answers
+    #: this; a cascaded dependent never qualifies for its own push (#2096:
+    #: the same root/dependent distinction `coord.board_doctor.
+    #: idle_fleet_root_rows` already draws, not a second one).
+    is_root: bool
+    #: Transitive ``after=`` dependents (`coord.board_doctor.
+    #: _transitive_dependent_count`) — 0 for a root nothing else is
+    #: chained behind.
+    blocked_dependents: int
+    #: True when NOTHING in this row's repo is ``running`` right now —
+    #: the `coord.board_doctor.idle_fleet_root_rows` condition, reused
+    #: rather than re-derived.
+    repo_idle: bool
+    #: True once *at least* :data:`STALLED_ROOT_MIN_STUCK_SECONDS` have
+    #: passed since ``last_reason`` was last (re)written — the issue's own
+    #: "for more than 60 minutes" bar. ``reason_at`` unset (a row predating
+    #: #2133, or one whose ``last_reason`` has never been written) reads as
+    #: ``True`` here: an unknown age must never permanently block the one
+    #: guarantee this module exists to make, the same "unknown degrades
+    #: toward alerting, not away from it" posture every other best-effort
+    #: read in this module already takes.
+    stuck_long_enough: bool
+
+
+#: #4264's own "for more than 60 minutes" bar — read by
+#: :func:`_root_blocking_profile`, never re-derived at each call site.
+STALLED_ROOT_MIN_STUCK_SECONDS = 3600.0
+
+
+def _root_blocking_profile(repo_name: str, issue_number: int) -> "_RootBlockingProfile | None":
+    """Live drive-queue read backing the #4264 guarantee: is (*repo_name*,
+    *issue_number*) a genuine root, and if so how many other rows does it
+    block?
+
+    Mirrors `coord.board_doctor.idle_fleet_root_rows`'s own root
+    definition exactly (#2096: one question, one answer) instead of a
+    second, narrower one. Returns ``None`` when the entry cannot be found
+    at all (removed from the queue since this sweep classified *row*) or
+    is no longer ``blocked``/``parked`` — the guarantee has nothing left
+    to act on, which is not an error.
+    """
+    import time  # noqa: PLC0415
+
+    from coord.board_doctor import _transitive_dependent_count  # noqa: PLC0415
+    from coord.drive_queue import (  # noqa: PLC0415
+        STATE_BLOCKED,
+        STATE_PARKED,
+        STATE_RUNNING,
+        entries_from_rows,
+        is_unsatisfiable_prereq_reason,
+    )
+    from coord.state import list_drive_queue  # noqa: PLC0415
+
+    try:
+        entries = [e for e in entries_from_rows(list_drive_queue()) if e.repo == repo_name]
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return None
+    target = next((e for e in entries if e.issue == issue_number), None)
+    if target is None or target.state not in (STATE_BLOCKED, STATE_PARKED):
+        return None
+    dependents_of: dict[str, list[str]] = {}
+    for entry in entries:
+        for dep in entry.after:
+            dependents_of.setdefault(dep, []).append(entry.key)
+    stuck_long_enough = (
+        target.reason_at is None
+        or (time.time() - target.reason_at) >= STALLED_ROOT_MIN_STUCK_SECONDS
+    )
+    return _RootBlockingProfile(
+        is_root=not is_unsatisfiable_prereq_reason(target.last_reason),
+        blocked_dependents=_transitive_dependent_count(target.key, dependents_of),
+        repo_idle=not any(e.state == STATE_RUNNING for e in entries),
+        stuck_long_enough=stuck_long_enough,
+    )
+
+
+def _ensure_stalled_root_guarantee(
+    row: StuckRow, repo_name: str, issue_number: int, proposed_command: str,
+) -> None:
+    """#4264: when `write_drive_escalation` just deferred to a covering,
+    different-stage escalation, guarantee this root still gets its OWN
+    delivered push — independent of whether that covering escalation ever
+    reaches the phone, or already did so long ago.
+
+    Fires only for a genuine root (:attr:`_RootBlockingProfile.is_root`)
+    stuck for more than :data:`STALLED_ROOT_MIN_STUCK_SECONDS`
+    (:attr:`_RootBlockingProfile.stuck_long_enough`) that either blocks at
+    least one other row or sits in a repo with nothing running (the
+    issue's own two trigger conditions) — never for a cascaded dependent,
+    which is what keeps this at exactly one push per root no matter how
+    many dependents are ALSO hitting ``action=alert-skipped`` this same
+    sweep: each of THEIR `_root_blocking_profile` calls reports
+    ``is_root=False`` and returns here without ever reaching
+    :func:`coord.notify.ensure_stalled_root_push`.
+
+    Never raises and never surfaces a return value — a best-effort
+    guarantee layered on top of the ordinary (possibly skipped) alert,
+    exactly like every other annotation `escalation_alert_dispatcher`
+    computes along the way (sealed-path detection, diagnosis options).
+    """
+    import click  # noqa: PLC0415
+
+    try:
+        profile = _root_blocking_profile(repo_name, issue_number)
+        if profile is None or not profile.is_root or not profile.stuck_long_enough:
+            return
+        if profile.blocked_dependents < 1 and not profile.repo_idle:
+            return
+        from coord import notify  # noqa: PLC0415
+
+        notify.ensure_stalled_root_push(
+            row,
+            blocked_dependents=profile.blocked_dependents,
+            proposed_command=proposed_command,
+            other_delivered_at=_covering_escalation_delivered_at(repo_name, issue_number),
+        )
+    except Exception as exc:  # noqa: BLE001 — best-effort guarantee only
+        click.echo(
+            f"warning: could not evaluate the #4264 stalled-root guarantee "
+            f"for {repo_name}#{issue_number}: {exc}",
+            err=True,
+        )
 
 
 def dismiss_resolved_escalation(queue: str, key: str) -> None:
@@ -5577,9 +6246,20 @@ def dismiss_resolved_escalation(queue: str, key: str) -> None:
     `plan.blocked`) is left untouched, since its cause has nothing to do
     with the board-doctor row going away. Never raises — a best-effort
     cleanup failing must not take the sweep down with it.
+
+    #4264: also clears the stalled-root guarantee's own
+    ``(stalled-root:<repo>)`` bookkeeping row for this exact ``(repo_name,
+    issue_number)``, if one exists — `coord.notify.ensure_stalled_root_push`
+    stamps it under the SAME issue number as the real row, never a
+    synthetic one, specifically so this lookup can find it. Without this, a
+    root that stops being stuck (fixed, removed, or simply outlived) would
+    leave a "stalled root" escalation open forever in `escalate list`,
+    `drive-queue status` and the PWA, none of which would ever learn it
+    resolved.
     """
     import click  # noqa: PLC0415
 
+    from coord.notify import STALLED_ROOT_GUARD_REPO_PREFIX  # noqa: PLC0415
     from coord.state import dismiss_drive_escalation, get_drive_escalation  # noqa: PLC0415
 
     parsed = _parse_row_key(key)
@@ -5593,6 +6273,19 @@ def dismiss_resolved_escalation(queue: str, key: str) -> None:
             dismiss_drive_escalation(repo_name, issue_number)
     except Exception as exc:  # noqa: BLE001 — best-effort, never crash the sweep
         click.echo(f"warning: could not dismiss board-doctor escalation: {exc}", err=True)
+
+    try:
+        guard_repo = f"{STALLED_ROOT_GUARD_REPO_PREFIX}{repo_name})"
+        guard_existing = get_drive_escalation(guard_repo, issue_number)
+        if (
+            guard_existing is not None
+            and guard_existing.get("stage") == "board-doctor:stalled-root"
+        ):
+            dismiss_drive_escalation(guard_repo, issue_number)
+    except Exception as exc:  # noqa: BLE001 — best-effort, never crash the sweep
+        click.echo(
+            f"warning: could not dismiss #4264 stalled-root escalation: {exc}", err=True,
+        )
 
 
 # ── #3881: a starting recommendation for the investigator session ──────────

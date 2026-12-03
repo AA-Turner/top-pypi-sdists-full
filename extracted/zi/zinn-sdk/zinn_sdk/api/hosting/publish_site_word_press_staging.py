@@ -138,7 +138,7 @@ def sync_detailed(
     platform has no WordPress to manage. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteWordPressStagingPublishRequest | Unset): How much of the staging copy to publish
             over the live site.
@@ -208,7 +208,7 @@ def sync(
     platform has no WordPress to manage. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteWordPressStagingPublishRequest | Unset): How much of the staging copy to publish
             over the live site.
@@ -273,7 +273,7 @@ async def asyncio_detailed(
     platform has no WordPress to manage. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteWordPressStagingPublishRequest | Unset): How much of the staging copy to publish
             over the live site.
@@ -341,7 +341,7 @@ async def asyncio(
     platform has no WordPress to manage. Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteWordPressStagingPublishRequest | Unset): How much of the staging copy to publish
             over the live site.

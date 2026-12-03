@@ -13,8 +13,8 @@ T = TypeVar("T", bound="BillingAddress")
 
 @_attrs_define
 class BillingAddress:
-    """A billing address. Everything is optional **except** `country`, which tax determination needs (docs/34 §2.2).
-    `country` is an ISO 3166-1 alpha-2 code, uppercased by the server.
+    """A billing address. Everything is optional **except** `country`, which tax determination needs. `country` is an ISO
+    3166-1 alpha-2 code, uppercased by the server.
 
         Attributes:
             country (str): ISO 3166-1 alpha-2 (e.g. GB). Uppercased by the server. Example: GB.

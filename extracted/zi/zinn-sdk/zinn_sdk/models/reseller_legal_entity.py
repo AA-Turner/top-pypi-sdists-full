@@ -23,8 +23,7 @@ class ResellerLegalEntity:
             country (str): ISO 3166-1 alpha-2. Stored uppercase.
             number_prefix (str): The prefix in every invoice number you issue (`AG-INV-2026-000123`). Globally unique across
                 all companies on the platform, and frozen once you have issued an invoice.
-            id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             company_number (str | Unset):
             address_line1 (str | Unset):
             address_line2 (str | Unset):

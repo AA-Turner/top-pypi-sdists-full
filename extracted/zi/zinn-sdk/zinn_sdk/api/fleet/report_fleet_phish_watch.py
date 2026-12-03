@@ -77,12 +77,11 @@ def sync_detailed(
 ) -> Response[Error | WorkerPhishWatchResult]:
     """The box's upload watch graded freshly written site files as suspicious.
 
-     A worker box's on-box upload watch (docs/1093 §8) scores a site's document root with the phishing
-    detector the moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A
-    **trigger, never a verdict**: the engine starts its own scan of THIS box's sites at the reported
-    document roots and acts only on that scan, exactly as the hourly sweep would. Unknown document roots
-    and other boxes' sites are ignored. Answers at once (`202`); one scan per box and document-root set
-    per two minutes.
+     A worker box's on-box upload watch scores a site's document root with the phishing detector the
+    moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A **trigger, never
+    a verdict**: the engine starts its own scan of THIS box's sites at the reported document roots and
+    acts only on that scan, exactly as the hourly sweep would. Unknown document roots and other boxes'
+    sites are ignored. Answers at once (`202`); one scan per box and document-root set per two minutes.
 
     Args:
         body (WorkerPhishWatchRequest):
@@ -113,12 +112,11 @@ def sync(
 ) -> Error | WorkerPhishWatchResult | None:
     """The box's upload watch graded freshly written site files as suspicious.
 
-     A worker box's on-box upload watch (docs/1093 §8) scores a site's document root with the phishing
-    detector the moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A
-    **trigger, never a verdict**: the engine starts its own scan of THIS box's sites at the reported
-    document roots and acts only on that scan, exactly as the hourly sweep would. Unknown document roots
-    and other boxes' sites are ignored. Answers at once (`202`); one scan per box and document-root set
-    per two minutes.
+     A worker box's on-box upload watch scores a site's document root with the phishing detector the
+    moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A **trigger, never
+    a verdict**: the engine starts its own scan of THIS box's sites at the reported document roots and
+    acts only on that scan, exactly as the hourly sweep would. Unknown document roots and other boxes'
+    sites are ignored. Answers at once (`202`); one scan per box and document-root set per two minutes.
 
     Args:
         body (WorkerPhishWatchRequest):
@@ -144,12 +142,11 @@ async def asyncio_detailed(
 ) -> Response[Error | WorkerPhishWatchResult]:
     """The box's upload watch graded freshly written site files as suspicious.
 
-     A worker box's on-box upload watch (docs/1093 §8) scores a site's document root with the phishing
-    detector the moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A
-    **trigger, never a verdict**: the engine starts its own scan of THIS box's sites at the reported
-    document roots and acts only on that scan, exactly as the hourly sweep would. Unknown document roots
-    and other boxes' sites are ignored. Answers at once (`202`); one scan per box and document-root set
-    per two minutes.
+     A worker box's on-box upload watch scores a site's document root with the phishing detector the
+    moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A **trigger, never
+    a verdict**: the engine starts its own scan of THIS box's sites at the reported document roots and
+    acts only on that scan, exactly as the hourly sweep would. Unknown document roots and other boxes'
+    sites are ignored. Answers at once (`202`); one scan per box and document-root set per two minutes.
 
     Args:
         body (WorkerPhishWatchRequest):
@@ -178,12 +175,11 @@ async def asyncio(
 ) -> Error | WorkerPhishWatchResult | None:
     """The box's upload watch graded freshly written site files as suspicious.
 
-     A worker box's on-box upload watch (docs/1093 §8) scores a site's document root with the phishing
-    detector the moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A
-    **trigger, never a verdict**: the engine starts its own scan of THIS box's sites at the reported
-    document roots and acts only on that scan, exactly as the hourly sweep would. Unknown document roots
-    and other boxes' sites are ignored. Answers at once (`202`); one scan per box and document-root set
-    per two minutes.
+     A worker box's on-box upload watch scores a site's document root with the phishing detector the
+    moment files in it are written, and the agent posts every MEDIUM/HIGH grade here. A **trigger, never
+    a verdict**: the engine starts its own scan of THIS box's sites at the reported document roots and
+    acts only on that scan, exactly as the hourly sweep would. Unknown document roots and other boxes'
+    sites are ignored. Answers at once (`202`); one scan per box and document-root set per two minutes.
 
     Args:
         body (WorkerPhishWatchRequest):

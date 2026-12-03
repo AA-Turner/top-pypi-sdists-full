@@ -25,10 +25,13 @@
  * decimated by R and claimed D (see the CHANGELOG for the measurement).
  *
  * **INPUT AMPLITUDE IS BOUNDED whenever the plan contains a CIC stage** —
- * that is, any decimation by 8 or more: |Re| and |Im| <= 2.0, clipped beyond
- * that, before any filtering.  The bound is `CIC_PAPR_HEADROOM` (6 dB above
- * unity), which is there so a pulse-shaped waveform's PEAKS have somewhere to
- * sit above its unit average; see cic_core.h.  `stages` is how you tell: a
+ * that is, any decimation by 8 or more: |Re| and |Im| under
+ * dp_RateConverter_get_full_scale(), CIC_PAPR_WIDE (12 dB above unity) as
+ * built, clipped at and beyond that, before any filtering.  The headroom is
+ * there so a waveform's PEAKS have somewhere to sit above its unit average,
+ * and it and the word under it are settings
+ * (dp_RateConverter_set_cic_precision(), dp_RateConverter_set_cic_headroom_
+ * bits()); see cic_core.h.  `stages` is how you tell: a
  * plan naming `CIC(...)` is not scale-free, every other plan is.  This is the
  * one property of this object a caller cannot infer from an output that is
  * finite and looks plausible — an overdriven RRC-BPSK waveform matched-filters
@@ -98,6 +101,24 @@ typedef enum
 typedef struct
 {
   double         rate;                        /**< current rate ratio        */
+  double ctrl_rate_max; /**< Config: the most the terminal stage's steered
+                             rate, its rate plus the control, may reach on
+                             the control path: the mirror of the lower clamp
+                             (RESAMP_CTRL_RATE_MIN). +INFINITY, the default,
+                             is no bound, so a converter nobody bounds runs
+                             as before. A timing loop's owner sets it once,
+                             after create, to its outputs per symbol `m`:
+                             one input then yields at most `m` outputs
+                             (`ceil(rate + ctrl)`), and two on-time strobes
+                             need `m + 1`, so `rate + ctrl <= m` keeps one
+                             strobe per input (doppler#3289). The bound is
+                             exact only where 2^32 / ctrl_rate_max is an
+                             integer (a power of two): the terminal stage
+                             steps by floor(2^32 / delta), so at another
+                             value a steer at the bound can yield one output
+                             more. ratesync_rate_bound() gives the value a
+                             loop owner sets. Never set by a setter, so it
+                             is not in the blob. */
   int            compensate;                  /**< CIC droop-comp flag       */
   int            n_stages;                    /**< active stage count        */
   rc_stage_t     stage_types[RC_MAX_STAGES];  /**< stage type per slot       */
@@ -119,13 +140,53 @@ typedef struct
       samples per symbol, where its matched filter degenerates to a 2-3 tap
       sum.  Read by the binding, which turns it into a UserWarning. */
   bool narrow_pulse;
+  /* The word every CIC stage the plan builds is given
+     (dp_RateConverter_set_cic_precision(),
+     dp_RateConverter_set_cic_headroom_bits()): kept here so a re-plan
+     builds its CIC the same way, and so a plan with no CIC still answers. */
+  uint32_t cic_precision;     /**< CIC_PRECISION_16, _32 or _64          */
+  uint32_t cic_headroom_bits; /**< bits of the word above unit amplitude */
   /* ── Pre-terminal AGC (NULL = off, which is the default and what every
      constructor builds).  See dp_RateConverter_enable_agc(). ─────────────── */
   dp_agc_state_t *agc;          /**< NULL when off — one branch per sample  */
   double       bank_sps;     /**< symbol period on the terminal's grid   */
-  double       bank_e0;      /**< sum h(t)^2 on that grid; the bank's
-                                  own normaliser, and the AGC's reference */
+  double       bank_e0;      /**< what an arm returns for one unit symbol
+                                  before scaling: sum h(t)^2 on that grid
+                                  for the RRC, the sum of the tap weights
+                                  (bank_sps) for the rectangle; the
+                                  sampled bank's normalizer (an optimum
+                                  bank is normalized per arm instead), and
+                                  the AGC's reference                     */
   double       agc_ref_db;   /**< derived: 10*log10(bank_e0 / bank_sps)  */
+  double       bank_delay;   /**< where the matched bank's content sits
+                                  behind the newest sample in its delay
+                                  line, in terminal-stage inputs: the mean,
+                                  over the arms an unsteered stream at the
+                                  terminal rate visits, of each arm's
+                                  centroid plus its lag, from the taps as
+                                  built (config; 0 with no pulse)         */
+  /* The tables beside a matched bank of an optimum kind (docs/design/
+     ratesync-timing.md, 9.1), num_phases rows each; NULL on the sampled
+     arms (RC_ARM_SAMPLED) and with no pulse. Config, derived at build
+     from the plan's response and never in a blob. */
+  float  *ml_dh; /**< the derivative in the timing, in SYMBOLS, of each
+                      arm scaled to unit noise gain, positive tau a symbol
+                      arriving later than the arm assumes: num_phases x
+                      taps */
+  double *ml_c;  /**< per arm, the factor from THIS bank's y to the
+                      unit-noise arm the detector reads. The rectangle's:
+                      sqrt(q'R^-1 q) on RC_ARM_SYMBOL, 1 on
+                      RC_ARM_UNIT_NOISE. The root-raised cosine's, whose
+                      bank b is the sampled one: 1 / sqrt(b' R b)     */
+  uint64_t reader_gen; /**< changes whenever anything a reader of the
+                            output model or the eyes holds may have
+                            (RateConverter_private.h, dp_rc_reader_t): a
+                            committed rebuild of the plan and a successful
+                            set_state(). 1 at create, never 0; not state,
+                            never in a blob, and reset() keeps it */
+  int arm_scale; /**< RC_ARM_SAMPLED, RC_ARM_SYMBOL or
+                      RC_ARM_UNIT_NOISE, set at create; config, never in
+                      a blob                                         */
   double       agc_bn_sym;   /**< requested bandwidth, cycles/SYMBOL     */
   double       agc_alpha;    /**< detector EMA coefficient               */
   struct
@@ -170,7 +231,47 @@ typedef struct
 dp_RateConverter_state_t *dp_RateConverter_create (double rate, int compensate);
 
 /**
- * @brief Create a rate converter whose terminal stage IS a matched filter.
+ * @brief Create a rate converter whose terminal stage IS a matched filter,
+ *        on the sampled arms.
+ *
+ * dp_RateConverter_create_matched_scaled() with RC_ARM_SAMPLED, the arms
+ * Gardner and the DTTL read; that function documents the cascade, the
+ * parameters and the other arm kinds.
+ *
+ * @param rate       As dp_RateConverter_create_matched_scaled().
+ * @param compensate As dp_RateConverter_create_matched_scaled().
+ * @param pulse      As dp_RateConverter_create_matched_scaled().
+ * @param beta       As dp_RateConverter_create_matched_scaled().
+ * @param span       As dp_RateConverter_create_matched_scaled().
+ * @param pulse_sps  As dp_RateConverter_create_matched_scaled().
+ * @param num_phases As dp_RateConverter_create_matched_scaled().
+ * @return As dp_RateConverter_create_matched_scaled().
+ */
+dp_RateConverter_state_t *
+dp_RateConverter_create_matched (double rate, int compensate, int pulse,
+                              double beta, size_t span, double pulse_sps,
+                              size_t num_phases);
+
+/** @name Which arms a matched bank is built from
+ *  (dp_RateConverter_create_matched_scaled()).
+ *  @{ */
+/** The pulse sampled at each arm's lag: what
+ *  dp_RateConverter_create_matched() builds, and what Gardner and the
+ *  DTTL read (docs/design/ratesync-timing.md, 9.1). No ml_c or ml_dh. */
+#define RC_ARM_SAMPLED 0
+/** The rectangle's optimum arm for each edge position, scaled to return
+ *  the symbol: a unit symbol at the arm's designed position comes back
+ *  as 1. */
+#define RC_ARM_SYMBOL 1
+/** The rectangle's optimum arms scaled to unit noise gain, so `|y|^2`
+ *  peaks at the true timing (docs/design/ratesync-timing.md, "The arm's
+ *  scale is part of the detector"). */
+#define RC_ARM_UNIT_NOISE 2
+/** @} */
+
+/**
+ * @brief Create a rate converter whose terminal stage IS a matched filter,
+ *        choosing which arms the bank is built from.
  *
  * Plans the same cheap cascade as dp_RateConverter_create(), then puts a
  * pulse-shaped polyphase bank on the **terminal** stage instead of the default
@@ -204,8 +305,8 @@ dp_RateConverter_state_t *dp_RateConverter_create (double rate, int compensate);
  * taps per arm and no extra pass over the data. Folded or appended agree to
  * within 0.6 dB, i.e. the fold gives up nothing to a separate comp FIR.
  *
- * @note Keep the INPUT inside +-2.0 whenever the plan contains a CIC stage —
- * see the file header.  The clip is silent, and it costs 25 dB of the EVM
+ * @note Keep the INPUT inside dp_RateConverter_get_full_scale() whenever the
+ * plan contains a CIC stage — see the file header.  The clip is silent, and it costs 25 dB of the EVM
  * quoted above for reasons that have nothing to do with the matched filter.
  *
  * @param rate       Output-to-input sample rate ratio (finite and > 0,
@@ -217,6 +318,14 @@ dp_RateConverter_state_t *dp_RateConverter_create (double rate, int compensate);
  *                   bank here, not appended as a stage).
  * @param pulse      RC_PULSE_RRC / RC_PULSE_IANDD. RC_PULSE_NONE is invalid
  *                   here — use dp_RateConverter_create() for a plain conversion.
+ *                   The RRC's arms are the pulse sampled at each arm's
+ *                   fraction of an input interval. The rectangle's are an
+ *                   integral over exactly one symbol: interior taps weigh
+ *                   1 and each edge tap weighs the share of its own input
+ *                   interval that lies inside the symbol, so the output
+ *                   follows the sampling instant continuously and a
+ *                   constant input returns the constant on any grid.
+ *                   That is RC_ARM_SAMPLED; see @p arms.
  * @param beta       RRC roll-off in `[0, 1]` (ignored for the rectangle).
  * @param span       One-sided RRC span in symbols (ignored for the rectangle,
  *                   whose support is always exactly one symbol).
@@ -229,19 +338,53 @@ dp_RateConverter_state_t *dp_RateConverter_create (double rate, int compensate);
  *                   resampler's 32-bit phase word can address. Sets the
  *                   fractional timing resolution to `1/num_phases` of an
  *                   output period.
+ * @param arms       RC_ARM_SAMPLED (what dp_RateConverter_create_matched()
+ *                   builds) samples the pulse at each arm's lag.
+ *                   RC_ARM_SYMBOL and RC_ARM_UNIT_NOISE give the rectangle
+ *                   the optimum arm for each edge position, h = R^-1 q from
+ *                   the plan's own response, with the tables ml_c and
+ *                   ml_dh beside the bank: RC_ARM_SYMBOL has every arm
+ *                   return the symbol, and RC_ARM_UNIT_NOISE has every arm
+ *                   pass white input noise at unit power. The optimum arm's
+ *                   eye is its designed position (Cauchy-Schwarz on the
+ *                   unit-noise output), and the group delay reads it there;
+ *                   a detector that reads a derivative needs these arms,
+ *                   and Gardner and the DTTL read the sampled ones
+ *                   (docs/design/ratesync-timing.md, 9.1). The
+ *                   root-raised cosine's arms are its sampled ones under
+ *                   every kind; RC_ARM_SYMBOL and RC_ARM_UNIT_NOISE put
+ *                   ml_c and ml_dh beside them, the same for both.
  * @return Non-NULL on success; NULL on a bad parameter (a larger
- *         @p num_phases is refused before its bank is built) or OOM.
+ *         @p num_phases is refused before its bank is built), an
+ *         @p arms that is none of the three, or OOM.
+ *
+ * White noise of unit power through unit-noise arms, with nothing ahead
+ * of the bank, comes out at unit power:
+ *
+ * @code
+ * >>> import numpy as np
+ * >>> from doppler.resample import MatchedRateConverter
+ * >>> rng = np.random.default_rng(1)
+ * >>> b = 2 * rng.integers(0, 2, (2, 1 << 16)) - 1
+ * >>> x = ((b[0] + 1j * b[1]) / np.sqrt(2)).astype(np.complex64)
+ * >>> mf = MatchedRateConverter(0.99, compensate=0, pulse="iandd",
+ * ...                           pulse_sps=4, arms="unit_noise")
+ * >>> y = mf.execute(x)
+ * >>> round(float(np.mean(np.abs(y[64:]) ** 2)), 2)
+ * 1.0
+ * @endcode
  */
-dp_RateConverter_state_t *
-dp_RateConverter_create_matched (double rate, int compensate, int pulse,
-                              double beta, size_t span, double pulse_sps,
-                              size_t num_phases);
+dp_RateConverter_state_t *dp_RateConverter_create_matched_scaled (
+    double rate, int compensate, int pulse, double beta, size_t span,
+    double pulse_sps, size_t num_phases, int arms);
+
 
 /**
  * @brief Has any planned CIC stage clipped its input since the last reset?
  *
- * The cascade inherits cic_core's input bound (|Re|, |Im| <= 2.0) whenever the
- * plan contains a CIC — any decimation by 8 or more — and the clip does not
+ * The cascade inherits cic_core's input bound, dp_RateConverter_get_full_
+ * scale(), whenever the plan contains a CIC — any decimation by 8 or more —
+ * and the clip does not
  * show up in the samples: the output stays finite and plausible, merely
  * distorted.  This is the only reliable way to find out, and it is free (the
  * boundary comparisons run on every sample regardless).
@@ -253,6 +396,75 @@ dp_RateConverter_create_matched (double rate, int compensate, int pulse,
  * @return 1 if any CIC stage has clipped, else 0.
  */
 bool dp_RateConverter_get_clipped (const dp_RateConverter_state_t *s);
+
+/**
+ * @brief Choose the input word of every CIC stage this converter plans,
+ *        with that word's headroom, and reset the converter.
+ *
+ * dp_cic_set_precision() on each CIC stage, now and after any re-plan
+ * (dp_RateConverter_set_rate()): CIC_PRECISION_16 is a 16-bit word at full
+ * scale CIC_PAPR_16, CIC_PRECISION_32 a 32-bit word and CIC_PRECISION_64,
+ * what a converter is built with, the widest the stage's registers have
+ * left, both at full scale CIC_PAPR_WIDE. A plan with no CIC stage keeps
+ * the setting for a re-plan that has one.
+ *
+ * @param s          Pointer to a valid dp_RateConverter_state_t.
+ * @param precision  CIC_PRECISION_16, CIC_PRECISION_32 or CIC_PRECISION_64.
+ * @return DP_OK, or DP_ERR_INVALID with nothing changed.
+ * @code
+ * >>> from doppler.resample import RateConverter
+ * >>> rc = RateConverter(rate=1 / 64)
+ * >>> rc.stages, rc.cic_precision, rc.full_scale
+ * (['CIC(64)'], 64, 4.0)
+ * >>> rc.cic_precision = 16
+ * >>> rc.full_scale, rc.step
+ * (2.0, 6.103515625e-05)
+ * >>> RateConverter(rate=0.5).full_scale     # no CIC: no bound
+ * inf
+ * @endcode
+ */
+int dp_RateConverter_set_cic_precision (dp_RateConverter_state_t *s,
+                                     uint32_t                  precision);
+
+/** @brief The precision this converter gives its CIC stages.
+ *  @param s  Pointer to a valid dp_RateConverter_state_t.
+ *  @return CIC_PRECISION_16, CIC_PRECISION_32 or CIC_PRECISION_64. */
+uint32_t dp_RateConverter_get_cic_precision (const dp_RateConverter_state_t *s);
+
+/**
+ * @brief Set the headroom of every CIC stage this converter plans, and
+ *        reset the converter.
+ *
+ * dp_cic_set_headroom_bits() on each CIC stage, now and after any re-plan:
+ * full scale becomes `2^bits` and the step doubles with each bit.
+ * dp_RateConverter_set_cic_precision() puts it back to the precision's own.
+ *
+ * @param s     Pointer to a valid dp_RateConverter_state_t.
+ * @param bits  Bits of headroom, 0 to CIC_HEADROOM_BITS_MAX.
+ * @return DP_OK, or DP_ERR_INVALID with nothing changed.
+ */
+int dp_RateConverter_set_cic_headroom_bits (dp_RateConverter_state_t *s,
+                                         uint32_t                  bits);
+
+/** @brief The headroom this converter gives its CIC stages, in bits.
+ *  @param s  Pointer to a valid dp_RateConverter_state_t.
+ *  @return Bits of the CIC's input word above unit amplitude. */
+uint32_t
+dp_RateConverter_get_cic_headroom_bits (const dp_RateConverter_state_t *s);
+
+/** @brief The input bound of this plan: a component at or beyond it is
+ *         clipped.
+ *  @param s  Pointer to a valid dp_RateConverter_state_t.
+ *  @return The CIC stage's full scale (dp_cic_get_full_scale()); infinity
+ *          for a plan with no CIC stage, which is scale-free. */
+double dp_RateConverter_get_full_scale (const dp_RateConverter_state_t *s);
+
+/** @brief The input step of this plan: a component smaller than it reads
+ *         zero.
+ *  @param s  Pointer to a valid dp_RateConverter_state_t.
+ *  @return The CIC stage's step (dp_cic_get_step()); 0 for a plan with no
+ *          CIC stage. */
+double dp_RateConverter_get_step (const dp_RateConverter_state_t *s);
 
 /**
  * @brief Is this converter's rectangular matched filter degenerately narrow?
@@ -352,26 +564,145 @@ double dp_RateConverter_get_count_lag (const dp_RateConverter_state_t *s);
  * @brief The converter's group delay, in its INPUT samples: where in the
  *        input timeline an output sample's content sits.
  *
- * Output `k` of a fresh stream carries the input at index
- * `k / rate - group_delay`. The signal's delay, where get_count_lag() is
- * the output count's: a caller putting the output against the input's own
- * timeline -- a test that knows where a chip was transmitted and asks
- * where it was received -- subtracts this. Each stage's delay in its own
- * For a plan of one resampler stage -- what every rate from about 0.5 up
- * builds -- it is that stage's dp_resamp_get_execute_delay(). Any other
- * plan returns NaN rather than a number nothing has checked: the halfband
- * and CIC stages publish no delay of their own, and no rate builds two
- * resampler stages to check a cross-stage sum on (doppler#3119).
+ * Output `k` of a fresh stream that nothing steers carries the input at
+ * index `k / rate - group_delay`. The signal's delay, where get_count_lag()
+ * is the output count's: a caller putting the output against the input's
+ * own timeline -- a test that knows where a chip was transmitted and asks
+ * where it was received, or one converter's timing carried to another on
+ * the same input -- subtracts this.
+ *
+ * It is the sum of each stage's own delay, in that stage's input samples,
+ * divided by the rate the stages before it have applied:
+ *
+ *  - a halfband: dp_hbdecim_get_group_delay();
+ *  - a CIC: dp_cic_get_group_delay(), and with its droop compensator the
+ *    compensator's center, `(taps - 1) / 2` CIC outputs;
+ *  - a Resampler on a plain plan: dp_resamp_get_execute_delay();
+ *  - a matched plan's terminal stage: one input (an output is formed before
+ *    the sample offered with it loads) plus where the bank's content sits
+ *    behind the newest loaded sample. That is read from the bank's taps as
+ *    built -- each arm's centroid plus the arm's own lag, averaged over the
+ *    arms a stream at this rate visits -- so the pulse, a truncated tail,
+ *    the rectangle's interval-averaged edge taps and a folded droop
+ *    compensator are all in it without a case for each. The arms of a real
+ *    bank differ a little, so single outputs sit either side of the figure:
+ *    by 0.02 of a terminal-stage input for a root-raised cosine of span 8
+ *    at 4 samples a symbol.
+ *
+ * Every plan answers. On a matched plan the figure is execute()'s with no
+ * control applied; a loop steering the terminal stage moves the timing by
+ * what it has accumulated, which is that loop's to report.
  * @param s State. Must be non-NULL.
- * @return The group delay in input samples, or NaN for any plan but one
- *         resampler stage.
+ * @return The group delay in input samples.
  * @code
- * dp_RateConverter_state_t *rc = dp_RateConverter_create (1.344, 0);
- * printf ("%d\n", dp_RateConverter_get_group_delay (rc) > 0.0);  // 1
+ * dp_RateConverter_state_t *rc = dp_RateConverter_create (0.25, 0);
+ * // two halfbands of 19 taps: 18 + 18 / 0.5
+ * printf ("%.1f\n", dp_RateConverter_get_group_delay (rc));  // 54.0
  * dp_RateConverter_destroy (rc);
  * @endcode
  */
 double dp_RateConverter_get_group_delay (const dp_RateConverter_state_t *s);
+
+/**
+ * @brief The converter's memory, in its INPUT samples: how many inputs
+ *        after create or reset until an output depends on nothing but the
+ *        input.
+ *
+ * Before that, an output still carries what the delay lines held at the
+ * start: zeros for the filters, and for a CIC the registers' own startup
+ * values, which come out as a burst near full scale (doppler#3365). A
+ * caller that measures the output (a power, an estimate, a level) starts
+ * after `ceil (memory * rate) + 1` outputs.
+ *
+ * It is the sum of each stage's own memory, in that stage's input samples,
+ * divided by the rate the stages before it have applied (a stage's input
+ * is clean only once the stages ahead of it are):
+ *
+ *  - a halfband of `N` taps: `2 N - 1`, the reach of its two delay lines;
+ *  - a CIC of ratio `R`: `CIC_N * (R - 1) + 1`, the length of its
+ *    response, and with its droop compensator that filter's
+ *    `(taps - 1) * R` more;
+ *  - a Resampler: its taps plus the one input an output is formed ahead
+ *    of; on a plain plan that decimates, where the registers run at the
+ *    output rate, that many OUTPUTS.
+ *
+ * @param s State. Must be non-NULL.
+ * @return The memory in input samples.
+ * @code
+ * dp_RateConverter_state_t *rc = dp_RateConverter_create (0.25, 0);
+ * // two halfbands of 19 taps: 37 + 37 / 0.5
+ * printf ("%.1f\n", dp_RateConverter_get_memory (rc));  // 111.0
+ * dp_RateConverter_destroy (rc);
+ * @endcode
+ */
+double dp_RateConverter_get_memory (const dp_RateConverter_state_t *s);
+
+/**
+ * @brief Taps dp_RateConverter_response() writes for one output.
+ *
+ * @param s  Must be non-NULL.
+ * @return The length of a matched plan's response at the converter's input
+ *         rate; 0 for a plan with no matched terminal stage, which has no
+ *         response here, and when memory is refused.
+ */
+size_t dp_RateConverter_response_len (const dp_RateConverter_state_t *s);
+
+/**
+ * @brief What each of a run of outputs is, as a filter on the input: the
+ *        plan's response, from the stages' definitions.
+ *
+ * Output `k` of an unsteered stream from a fresh converter is
+ *
+ *     y[k] = sum_j h_k[j] * x[newest_k - j]
+ *
+ * and this writes `h_k` and `newest_k` for `k = k0 .. k0 + n - 1`. Nothing
+ * is run through the converter: the taps are the halfbands' coefficients,
+ * the CIC's `CIC_N` boxcars of `R` inputs, a droop compensator's taps and
+ * the terminal bank's arm, composed at the input's rate, and `newest_k`
+ * follows the instants each stage forms an output at and the terminal
+ * stage's own accumulator arithmetic. Each output has its own filter
+ * because each reads its own arm of the bank; at a whole decimation they
+ * are all one.
+ *
+ * It is the linear response at the gains the stages have. It leaves out
+ * what is not linear or not there by default: a CIC's step and its clip
+ * (dp_RateConverter_get_step(), dp_RateConverter_get_full_scale()),
+ * single-precision rounding, and a pre-terminal AGC's gain
+ * (dp_RateConverter_enable_agc()).
+ *
+ * What it is for: the noise at the output. White input noise of variance
+ * `s2` comes out with covariance `s2 * sum_j h_i[j] h_k[j + newest_k -
+ * newest_i]` between outputs `i` and `k`, which is what a threshold on a
+ * statistic of the output is derived from.
+ *
+ * Held by test_RateConverter_core.c (`test_response`): on eleven plans the
+ * outputs of a random input are the response's sums over that input.
+ *
+ * @param s       Must be non-NULL, a matched plan
+ *                (dp_RateConverter_create_matched()).
+ * @param k0      The first output's index, counted from create or reset.
+ * @param n       How many outputs.
+ * @param h       Receives `n` rows of dp_RateConverter_response_len()
+ *                taps, row-major.
+ * @param newest  Receives each output's newest input index, counted from
+ *                create or reset.
+ * @return DP_OK; DP_ERR_INVALID for a plan with no matched terminal
+ *         stage, or DP_ERR_MEMORY (nothing is written either way).
+ * @code
+ * // the rectangle at 8 samples a symbol, to 4: a halfband, then the bank
+ * dp_RateConverter_state_t *rc =
+ *     dp_RateConverter_create_matched (4.0 / 8.0, 1, RC_PULSE_IANDD, 0.35, 8,
+ *                                   4.0, 1024);
+ * double  h[64];   // dp_RateConverter_response_len (rc) is 48
+ * int64_t newest;
+ * dp_RateConverter_response (rc, 100, 1, h, &newest);
+ * printf ("%zu %lld\n", dp_RateConverter_response_len (rc),
+ *         (long long)newest);   // 48 199
+ * dp_RateConverter_destroy (rc);
+ * @endcode
+ */
+int dp_RateConverter_response (const dp_RateConverter_state_t *s, uint64_t k0,
+                            size_t n, double *h, int64_t *newest);
 /**
  * @brief Label of stage @p i, e.g. "CIC(8)+FIR" or "Resampler(0.923,rrc)".
  *
@@ -444,6 +775,12 @@ size_t dp_RateConverter_bank_shape_value (const dp_RateConverter_state_t *s,
  * symbols at `bank_sps` samples per symbol the pre-terminal average power is
  * `bank_e0 / bank_sps` and that is the reference. No caller supplies a level;
  * read it back with dp_RateConverter_agc_ref_db().
+ *
+ * @note On an optimum bank (RC_ARM_SYMBOL, RC_ARM_UNIT_NOISE) each arm is
+ * normalized by its own `q'R^-1 q`, not by `bank_e0`. The reference is
+ * still the pre-terminal level of unit-amplitude symbols, so an
+ * RC_ARM_SYMBOL bank returns unit symbols; an RC_ARM_UNIT_NOISE bank
+ * returns them at `sqrt(q'R^-1 q)` for the arm, its unit-noise output.
  *
  * @note This levels signal PLUS noise, so at finite Es/N0 the symbols land
  * slightly low — about 0.95x amplitude at 10 dB Es/N0, i.e. 0.91x Gardner
@@ -619,8 +956,8 @@ void dp_RateConverter_reset (dp_RateConverter_state_t *s);
 /** State-blob magic: FOURCC 'RCVT'. */
 #define RC_STATE_MAGIC DP_FOURCC ('R', 'C', 'V', 'T')
 /** State-blob layout version; 2 adds the optional pre-terminal AGC part,
- *  3 the rate reject key. */
-#define RC_STATE_VERSION 3u
+ *  3 the rate reject key, 4 the word its CIC stages are given. */
+#define RC_STATE_VERSION 4u
 
 /**
  * @brief Bytes dp_RateConverter_get_state() writes for @p s (envelope +
@@ -831,6 +1168,126 @@ size_t dp_RateConverter_execute_ctrl_push_tap (dp_RateConverter_state_t *s,
                                             size_t max_out,
                                             float _Complex *pre_out,
                                             int *n_pre);
+
+/**
+ * @brief dp_RateConverter_execute_ctrl_push_tap(), also returning each
+ *        output's derivative-bank value, its arm and the factor to the
+ *        unit-noise arm: what the derivative-bank detector reads.
+ *
+ * The derivative-bank detector (docs/design/ratesync-timing.md, §2 and
+ * §9.1) forms `Re{ conj(c_u y) dy }`. `y` is this converter's output, the
+ * symbol on a bank built RC_ARM_SYMBOL, so the unit-noise arm the
+ * detector reads is `c_u y`, with `dy` the derivative of that unit-noise
+ * arm (the table `ml_dh`, attached to the terminal stage at build). This
+ * returns all three for every output, so a detector holds no table of its
+ * own:
+ *
+ *   - `out[j]`, bit for bit the tap call's output;
+ *   - `dout[j]`, the terminal stage's second bank at the same arm over the
+ *     same delay line (dp_resamp_execute_ctrl_push_pair());
+ *   - `arm[j]`, that arm's index;
+ *   - `cu[j]`, the factor from `out[j]` to the unit-noise arm: `ml_c` at
+ *     the arm, which the build stores as exactly that factor. The
+ *     rectangle's is `c_u` on a converter built RC_ARM_SYMBOL and 1 on
+ *     one built RC_ARM_UNIT_NOISE, whose bank already is the unit-noise
+ *     arm; the root-raised cosine's bank is the sampled one under either,
+ *     so its factor is 1 / sqrt(b' R b) under both.
+ *
+ * A converter with no derivative table (dp_RateConverter_has_derivative()
+ * is 0: the sampled arms, no pulse, or a plan with no fractional tail)
+ * writes 0 to `dout` and `cu`, so a detector that reads them anyway sees
+ * no error. A detector checks the predicate when it is built; this
+ * per-sample call cannot refuse without dropping the input.
+ *
+ * @param s        Must be non-NULL.
+ * @param x        One input sample.
+ * @param ctrl     As dp_RateConverter_execute_ctrl_push_tap().
+ * @param out      Output samples.
+ * @param dout     Derivative-bank values, parallel to @p out. Must be
+ *                 non-NULL.
+ * @param arm      Arm indices, parallel to @p out. Must be non-NULL.
+ * @param cu       Factors to the unit-noise arm, parallel to @p out. Must
+ *                 be non-NULL.
+ * @param max_out  Capacity of @p out, @p dout, @p arm and @p cu.
+ * @param pre_out  As dp_RateConverter_execute_ctrl_push_tap(); may be NULL.
+ * @param n_pre    As dp_RateConverter_execute_ctrl_push_tap(); may be NULL.
+ * @return Number of outputs written.
+ */
+size_t dp_RateConverter_execute_ctrl_push_pair (
+    dp_RateConverter_state_t *s, float _Complex x, double ctrl,
+    float _Complex *out, float _Complex *dout, uint32_t *arm, double *cu,
+    size_t max_out, float _Complex *pre_out, int *n_pre);
+
+/**
+ * @brief Whether the converter carries the derivative bank the paired call
+ *        reads: its tables were built (a matched converter's on an optimum
+ *        kind) and attached to a fractional terminal stage.
+ *
+ * What a derivative-bank detector checks when it is built, and refuses to
+ * build on when 0.
+ *
+ * @param s  Must be non-NULL.
+ * @return 1 or 0.
+ */
+int dp_RateConverter_has_derivative (const dp_RateConverter_state_t *s);
+
+/**
+ * @brief Where the unit-noise arms' output power on random data, averaged
+ *        over the arms and over the phases each arm covers, peaks, in
+ *        symbols past the instant dp_RateConverter_get_group_delay()
+ *        names: the eye a derivative detector is built around.
+ *
+ * The eye's instant, in input samples after a symbol's center, is
+ * `get_group_delay() + data_eye * S`, `S` the input samples a symbol
+ * (`pulse_sps / rate`); positive is later. The power is |c_u y|², the
+ * unit-noise arm's, as a function of where the symbol falls, with the arms
+ * held fixed. On each arm, dy is a central difference quotient, per symbol
+ * of timing, of the unit-noise arm about its designed place, with each side
+ * scaled to unit noise. Where the derivative-bank detector's mean error,
+ * over the arms a steered loop visits, is zero is not computed here, and it
+ * can differ from this offset (#3509). No closed loop is run here.
+ *
+ * Computed from the tables the converter holds, with no signal run: the
+ * argmax over `delta` of
+ * `sum_arms sum_n (c_a h_a' q_{n - delta})^2`, `h_a` the arm, `c_a` its
+ * factor to unit noise gain and `q` the symbol as the stages ahead of the
+ * bank deliver it, over every neighbor `n` the arm's window reaches, then
+ * referred to the group delay's instant. The arms are picked by truncating
+ * the phase: the identity is for a stream whose phase visits them evenly,
+ * as a steered loop's does. An unsteered stream whose terminal rate is
+ * exactly one stays on arm 0 and reads `0.5 / (num_phases * bank_sps)`
+ * symbol less.
+ *
+ * Use the sum. Where outputs land exactly on an arm boundary (33.65 input
+ * samples a symbol at one output a symbol, say) the group delay and this
+ * offset each depend on the build's rounding, in opposite directions
+ * (#3480); the eye's instant, `get_group_delay() + data_eye * S`, does
+ * not.
+ *
+ * The value depends on `num_phases`, which sets the arms and how far a
+ * truncated phase falls past one: at 16 input samples a symbol and two
+ * outputs, the rectangle reads 0.0002 on 1024 arms and 0.0039 on 64. For
+ * the root-raised cosine it is not near zero: the group delay names the
+ * centroid of the arms' taps, which sits up to 0.026 symbol from the
+ * pulse's center (span 4). Its cost grows with the arms and the stages
+ * ahead of the bank (tens of milliseconds, about 0.7 s at 4096 samples a
+ * symbol on 4096 arms): read it once, when a detector is built, not on the
+ * data path.
+ *
+ * @param s  Must be non-NULL.
+ * @return The offset in symbols; NaN for a converter with no derivative
+ *         table (dp_RateConverter_has_derivative() is 0), and when memory
+ *         is refused.
+ *
+ * @code
+ * dp_RateConverter_state_t *rc = dp_RateConverter_create_matched_scaled (
+ *     2.0 / 16.0, 1, RC_PULSE_IANDD, 0.0, 1, 2.0, 1024, RC_ARM_UNIT_NOISE);
+ * // two outputs a symbol behind a CIC: the data eye is the designed place
+ * printf ("%d\n", fabs (dp_RateConverter_get_data_eye (rc)) < 0.001);  // 1
+ * dp_RateConverter_destroy (rc);
+ * @endcode
+ */
+double dp_RateConverter_get_data_eye (const dp_RateConverter_state_t *s);
 
 /**
  * @brief Samples per symbol on the terminal stage's grid — the rate the

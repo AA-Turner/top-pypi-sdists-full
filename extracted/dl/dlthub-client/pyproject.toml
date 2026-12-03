@@ -1,6 +1,6 @@
 [project]
 name = "dlthub-client"
-version = "0.28.8"
+version = "0.33.1"
 description = "dltHub Runtime client: the dlthub CLI commands, MCP tools and the dlthub_sdk Python SDK"
 authors = [{ name = "dltHub Inc.", email = "services@dlthub.com" }]
 requires-python = ">=3.11, <3.15"
@@ -26,6 +26,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
 ]
+# no dlt: `dlt[hub]` installs this package, and only dlthub_dlt_shim imports dlt
 dependencies = [
     "httpx>=0.26.0",
     "packaging>=23.0",
@@ -50,9 +51,11 @@ Documentation = "https://dlthub.com/docs/hub/introduction"
 
 [dependency-groups]
 dev = [
-    # dlt is a dev dependency. set the minimal supported version
+    # dlt is a dev dependency. set the minimal supported version: the first dlt
+    # whose `hub` extra installs any newer dlthub-client
     # tests should run on minimal, lockfile and maximal versions
-    "dlt>=1.27.1",
+    # the pre-release upper bound lets uv lock and upgrade to dlt pre-releases
+    "dlt>=1.28.2,<2.0.0a0",
     "pytest>=9.0.3,<10",
     "ruff>=0.2.1",
     "mypy>=1.8.0",
@@ -92,10 +95,15 @@ constraint-dependencies = [
     "starlette>=1.3.1",
 ]
 
+[tool.uv.sources]
+# dlt 1.33.0 before it ships to PyPI
+dlt = { url = "https://github.com/dlt-hub/dlt/archive/refs/tags/1.33.0.zip" }
+
 # mark as OSS dlt extension
 [project.entry-points.dlt]
 # must belong to dlt-plugins
 dlthub_client = "dlt_runtime.__plugin__"
+dlthub_mcp = "dlthub_mcp.__plugin__"
 
 
 [tool.pytest.ini_options]
@@ -118,7 +126,7 @@ markers = [
 
 
 [tool.coverage.run]
-source = ["dlt_runtime", "dlthub_sdk", "dlthub_mcp"]
+source = ["dlt_runtime", "dlthub_dlt_shim", "dlthub_sdk", "dlthub_mcp"]
 branch = true
 omit = [
     "*/dlthub_sdk/_gen/*",
@@ -141,19 +149,23 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-packages = ["dlt_runtime", "dlthub_mcp", "dlthub_sdk"]
+packages = ["dlt_runtime", "dlthub_dlt_shim", "dlthub_mcp", "dlthub_sdk"]
 # hatchling follows .gitignore and will include all files in gitindex under `dlt`
 include = [
     "LICENSE.txt",
     "README.md",
 ]
+# the SDK's lint config
+exclude = ["dlthub_sdk/ruff.toml"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["dlt_runtime", "dlthub_mcp", "dlthub_sdk"]
+packages = ["dlt_runtime", "dlthub_dlt_shim", "dlthub_mcp", "dlthub_sdk"]
 include = [
     "LICENSE.txt",
     "README.md",
 ]
+# the SDK's lint config
+exclude = ["dlthub_sdk/ruff.toml"]
 
 
 [tool.mypy]
@@ -213,14 +225,14 @@ convention = "google"
 # PLC0415: the MCP server is an optional extra — a tool module and the sdk are
 # imported when a feature is requested, not when the plugin is loaded.
 "dlthub_mcp/__init__.py" = ["PLC0415"]
+"dlthub_mcp/__plugin__.py" = ["PLC0415"]
 "dlthub_mcp/_client.py" = ["PLC0415"]
-# D105: a dunder's docstring is not what an IDE shows on hover.
-# D107: constructor args belong in the class docstring (Google convention,
-#       enforced the other way by pydoclint DOC301).
-# TID251: the SDK owns _gen and _glue; the ban exists to keep `dlt_runtime` off
-# them, and test fixtures build generated models on purpose.
-"dlthub_sdk/**" = ["D105", "D107", "TID251"]
+# PLC0415: dlt loads the plugins on every start, and a dlt module that only one
+# dlt release has can be imported only where that release is known to be installed.
+# TID251: the one package that imports dlt.
+"dlthub_dlt_shim/**" = ["D", "PLC0415", "TID251"]
 "dlt_runtime/**" = ["D"]
+# TID251: test fixtures build dlt workspaces and generated models on purpose.
 "tests/**" = ["D", "TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -230,23 +242,25 @@ convention = "google"
 # consumer, since only the CLI has a human to log in.
 "dlthub_sdk._gen".msg = "Use the dlthub_sdk public API; _gen is private to the SDK"
 "dlthub_sdk._glue".msg = "Use the dlthub_sdk public API; _glue is private to the SDK"
-"typing.TypedDict".msg = "Use dlt.common.typing.TypedDict instead"
-"typing.NotRequired".msg = "Use dlt.common.typing.NotRequired instead"
-"typing.ParamSpec".msg = "Use dlt.common.typing.ParamSpec instead"
-"typing.Concatenate".msg = "Use dlt.common.typing.Concatenate instead"
-"typing.TypeAlias".msg = "Use dlt.common.typing.TypeAlias instead"
-"typing.Self".msg = "Use dlt.common.typing.Self instead"
-"typing.Never".msg = "Use dlt.common.typing.Never instead"
-"typing.Unpack".msg = "Use dlt.common.typing.Unpack instead"
-"typing.Annotated".msg = "Use dlt.common.typing.Annotated instead"
-"typing.get_original_bases".msg = "Use dlt.common.typing.get_original_bases instead"
-"typing_extensions.NotRequired".msg = "Use dlt.common.typing.NotRequired instead"
+"dlt".msg = "Import dlt only in dlthub_dlt_shim, the compatibility layer between dlt releases"
+"typing.TypedDict".msg = "Use dlthub_dlt_shim.TypedDict instead"
+"typing.NotRequired".msg = "Use dlthub_dlt_shim.NotRequired instead"
+"typing.ParamSpec".msg = "Re-export dlt.common.typing.ParamSpec from dlthub_dlt_shim and use that"
+"typing.Concatenate".msg = "Re-export dlt.common.typing.Concatenate from dlthub_dlt_shim and use that"
+"typing.TypeAlias".msg = "Re-export dlt.common.typing.TypeAlias from dlthub_dlt_shim and use that"
+"typing.Self".msg = "Re-export dlt.common.typing.Self from dlthub_dlt_shim and use that"
+"typing.Never".msg = "Re-export dlt.common.typing.Never from dlthub_dlt_shim and use that"
+"typing.Unpack".msg = "Re-export dlt.common.typing.Unpack from dlthub_dlt_shim and use that"
+"typing.Annotated".msg = "Use dlthub_dlt_shim.Annotated instead"
+"typing.get_original_bases".msg = "Re-export dlt.common.typing.get_original_bases from dlthub_dlt_shim and use that"
+"typing_extensions.NotRequired".msg = "Use dlthub_dlt_shim.NotRequired instead"
 
 [tool.isort]
 extend_skip = [
     "dlthub_sdk/_gen",
+    ".venv-lowest-dlt",
 ]
-known_first_party = ["dlt_runtime", "dlthub_mcp", "dlthub_sdk"]
+known_first_party = ["dlt_runtime", "dlthub_dlt_shim", "dlthub_mcp", "dlthub_sdk"]
 known_dlt_runtime_common = ["dlt_runtime_common"]
 sections = ["FUTURE", "STDLIB", "THIRDPARTY", "DLT_RUNTIME_COMMON", "FIRSTPARTY", "LOCALFOLDER"]
 default_section = "THIRDPARTY"

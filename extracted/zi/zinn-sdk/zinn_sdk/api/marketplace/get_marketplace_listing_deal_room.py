@@ -68,9 +68,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListingDealRoom]:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     s1014 L69 (docs/1068 §6, owner Q10 + Q19). `available` is false while the switch is off or the
-    listing is not a business for sale (websites, Shopify stores, Amazon FBA, Etsy shops, domains).
-    `signatures` lists the buyer organisations that signed this listing's NDA. Your own listing only.
+     `available` is false while the switch is off or the listing is not a business for sale (websites,
+    Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
+    signed this listing's NDA. Your own listing only.
 
     Args:
         listing_id (UUID):
@@ -101,9 +101,9 @@ def sync(
 ) -> Error | MarketplaceListingDealRoom | None:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     s1014 L69 (docs/1068 §6, owner Q10 + Q19). `available` is false while the switch is off or the
-    listing is not a business for sale (websites, Shopify stores, Amazon FBA, Etsy shops, domains).
-    `signatures` lists the buyer organisations that signed this listing's NDA. Your own listing only.
+     `available` is false while the switch is off or the listing is not a business for sale (websites,
+    Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
+    signed this listing's NDA. Your own listing only.
 
     Args:
         listing_id (UUID):
@@ -129,9 +129,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListingDealRoom]:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     s1014 L69 (docs/1068 §6, owner Q10 + Q19). `available` is false while the switch is off or the
-    listing is not a business for sale (websites, Shopify stores, Amazon FBA, Etsy shops, domains).
-    `signatures` lists the buyer organisations that signed this listing's NDA. Your own listing only.
+     `available` is false while the switch is off or the listing is not a business for sale (websites,
+    Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
+    signed this listing's NDA. Your own listing only.
 
     Args:
         listing_id (UUID):
@@ -160,9 +160,9 @@ async def asyncio(
 ) -> Error | MarketplaceListingDealRoom | None:
     """Your business listing's deal-room choice (NDA, hidden identity) and who has signed.
 
-     s1014 L69 (docs/1068 §6, owner Q10 + Q19). `available` is false while the switch is off or the
-    listing is not a business for sale (websites, Shopify stores, Amazon FBA, Etsy shops, domains).
-    `signatures` lists the buyer organisations that signed this listing's NDA. Your own listing only.
+     `available` is false while the switch is off or the listing is not a business for sale (websites,
+    Shopify stores, Amazon FBA, Etsy shops, domains). `signatures` lists the buyer organisations that
+    signed this listing's NDA. Your own listing only.
 
     Args:
         listing_id (UUID):

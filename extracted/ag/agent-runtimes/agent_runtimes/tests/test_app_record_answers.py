@@ -8,8 +8,7 @@ answered in time — whether a rule or a Gate asked. An agent that names
 a Track keeps its record as the Track says.
 """
 
-import asyncio
-from typing import Any
+from typing import Any, Dict
 
 import pytest
 from pydantic_ai.messages import ToolCallPart
@@ -144,60 +143,48 @@ def test_an_application_naming_a_track_keeps_its_record_as_the_track_says() -> N
 
 
 def test_a_run_starts_in_the_record_at_once() -> None:
-    sent: list = []
-
-    async def send(body: dict) -> None:
-        sent.append(body)
-
-    async def run() -> None:
-        recorder = AgentRecorder(app=recorder_of_triage([]).app, send=send)
-        recorder.start("s-2")
-        recorder.ran("s-2")
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
-    asyncio.run(run())
-    assert [e["kind"] for e in sent[0]["entries"]] == ["session", "run"]
-    assert sent[0]["entries"][1]["summary"] == "Inbox Triage is working"
+    recorder = AgentRecorder(app=recorder_of_triage([]).app)
+    recorder.start("s-2")
+    recorder.ran("s-2")
+    kept = recorder.entries_of("s-2")
+    assert [e["kind"] for e in kept] == ["session", "run"]
+    assert kept[1]["summary"] == "Inbox Triage is working"
 
 
 def test_a_start_that_names_no_agent_names_its_applications() -> None:
-    """Every start that gave no facts — a harness's session, a schedule's
-    tick, a question asked — wrote an opening naming an agent of ``""``, and
-    the record listed such a session nowhere (run1, 29 November 2026: a Code
-    Explainer's sessions). The agent's agent is named, without its
+    """A start that gives no facts — a harness's session, a schedule's
+    tick, a question asked — names the agent's agent, without its
     version; what the facts do say is kept; an agent with no agent
     names itself, as the record's re-index does."""
-    sent: list = []
-
-    async def send(body: dict) -> None:
-        sent.append(body)
-
-    async def settle() -> None:
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
     explainer = AGENT_CATALOGUE["code-explainer"]
-    bare = AgentSpec.model_validate({**explainer.model_dump(), "id": "bare", "extends": ""})
+    bare = AgentSpec.model_validate(
+        {**explainer.model_dump(), "id": "bare", "extends": ""}
+    )
 
-    async def started(spec: AgentSpec, session: str, **facts: Any) -> None:
-        recorder = AgentRecorder(app=spec, send=send)
+    def started(spec: AgentSpec, session: str, **facts: Any) -> Dict[str, Any]:
+        recorder = AgentRecorder(app=spec)
         recorder.start(session, **facts)
         recorder.ran(session)
-        await settle()
+        return recorder.entries_of(session)[0]["payload"]
 
-    async def run() -> None:
-        await started(explainer, "s-5")
-        await started(
+    openings = [
+        started(explainer, "s-5"),
+        started(
             explainer,
             "s-6",
-            facts={"agent": "", "title": "Explain it", "runs_on": {"kind": "runtime", "uid": "rt-9"}},
-        )
-        await started(bare, "s-7")
-
-    asyncio.run(run())
-    openings = [body["entries"][0]["payload"] for body in sent]
-    assert [opening["agent"] for opening in openings] == ["code-explainer", "code-explainer", "bare"]
+            facts={
+                "agent": "",
+                "title": "Explain it",
+                "runs_on": {"kind": "runtime", "uid": "rt-9"},
+            },
+        ),
+        started(bare, "s-7"),
+    ]
+    assert [opening["agent"] for opening in openings] == [
+        "code-explainer",
+        "code-explainer",
+        "bare",
+    ]
     assert openings[1]["title"] == "Explain it"
     assert openings[1]["runs_on"] == {"kind": "runtime", "uid": "rt-9"}
 
@@ -207,66 +194,43 @@ def test_a_swapped_in_recorder_goes_on_with_the_session_without_a_second_opening
 ):
     """After a swap the new agent's recorder adopts the session another
     recorder started on this runtime: no second opening, which said an agent of
-    ``""`` and had the record refuse every later entry (r1, 21 October 2026).
+    ``""`` and had the record refuse every later entry.
     A resume still writes its own opening."""
-    sent: list = []
-
-    async def send(body: dict) -> None:
-        sent.append(body)
-
-    async def settle() -> None:
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
-    async def run() -> None:
-        app = recorder_of_triage([]).app
-        first = AgentRecorder(app=app, send=send)
-        first.start(
-            "s-3",
-            facts={"agent": "coding-agent-claude-code", "harness": "claude-code"},
-        )
-        first.ran("s-3")
-        await settle()
-        second = AgentRecorder(app=app, send=send)
-        second.start("s-3")
-        second.ran("s-3")
-        await settle()
-        third = AgentRecorder(app=app, send=send)
-        third.start("s-3", resumed=True, facts={"agent": "world-clock"})
-        third.ran("s-3")
-        await settle()
-
-    asyncio.run(run())
-    kinds = [[e["kind"] for e in body["entries"]] for body in sent]
+    app = recorder_of_triage([]).app
+    first = AgentRecorder(app=app)
+    first.start(
+        "s-3",
+        facts={"agent": "coding-agent-claude-code", "harness": "claude-code"},
+    )
+    first.ran("s-3")
+    second = AgentRecorder(app=app)
+    second.start("s-3")
+    second.ran("s-3")
+    third = AgentRecorder(app=app)
+    third.start("s-3", resumed=True, facts={"agent": "world-clock"})
+    third.ran("s-3")
+    kept = [recorder.entries_of("s-3") for recorder in (first, second, third)]
+    kinds = [[e["kind"] for e in entries] for entries in kept]
     assert kinds == [["session", "run"], ["run"], ["session", "run"]]
-    assert sent[0]["entries"][0]["payload"]["agent"] == "coding-agent-claude-code"
-    assert sent[2]["entries"][0]["payload"]["agent"] == "world-clock"
-    assert sent[2]["entries"][0]["payload"]["resumed"] is True
+    assert kept[0][0]["payload"]["agent"] == "coding-agent-claude-code"
+    assert kept[2][0]["payload"]["agent"] == "world-clock"
+    assert kept[2][0]["payload"]["resumed"] is True
 
 
 def test_a_swapped_in_recorder_keeps_the_sessions_opener() -> None:
-    """The new agent's turns after a swap are sent with the session's opener,
-    so the person's read of the session has them (r1, 22 October 2026: a
-    Codex turn after a swap had its `turn` row left out of the read)."""
-    sent: list = []
-
-    async def send(body: dict) -> None:
-        sent.append(body)
-
-    async def run() -> None:
-        app = recorder_of_triage([]).app
-        first = AgentRecorder(app=app, send=send)
-        first.opened("s-4", "ada", "Ada")
-        first.start("s-4", facts={"agent": "coding-agent-claude-code"})
-        first.ran("s-4")
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        second = AgentRecorder(app=app, send=send)
-        second.start("s-4")
-        assert second.opener("s-4") == "ada"
-        second.ran("s-4")
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
-    asyncio.run(run())
-    assert [body.get("opened_by") for body in sent] == ["ada", "ada"]
+    """The new agent's turns after a swap are kept with the session's opener,
+    so the person's read of the session has them."""
+    app = recorder_of_triage([]).app
+    first = AgentRecorder(app=app)
+    first.opened("s-4", "ada", "Ada")
+    first.start("s-4", facts={"agent": "coding-agent-claude-code"})
+    first.ran("s-4")
+    second = AgentRecorder(app=app)
+    second.start("s-4")
+    assert second.opener("s-4") == "ada"
+    second.ran("s-4")
+    assert [
+        entry["opened_by"]
+        for recorder in (first, second)
+        for entry in recorder.entries_of("s-4")
+    ] == ["ada", "ada", "ada"]

@@ -39,6 +39,10 @@ def sync_detailed(
 ) -> Response[Any]:
     """get backend version
 
+     The edition and version (e.g. `EE v1.893.0`) for an authenticated caller. Without
+    credentials it answers 200 with the edition alone (`EE` or `CE`), so it stays usable as a
+    liveness probe.
+
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
@@ -61,6 +65,10 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
 ) -> Response[Any]:
     """get backend version
+
+     The edition and version (e.g. `EE v1.893.0`) for an authenticated caller. Without
+    credentials it answers 200 with the edition alone (`EE` or `CE`), so it stays usable as a
+    liveness probe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

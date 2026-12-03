@@ -111,8 +111,8 @@ def sync_detailed(
     serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardsBrandWrite): What a Boards customer may set. ⛔ `panel_hostname` and
             `sending_domain` are absent deliberately and are refused by name if sent — they are agency
             capabilities.
@@ -160,8 +160,8 @@ def sync(
     serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardsBrandWrite): What a Boards customer may set. ⛔ `panel_hostname` and
             `sending_domain` are absent deliberately and are refused by name if sent — they are agency
             capabilities.
@@ -204,8 +204,8 @@ async def asyncio_detailed(
     serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardsBrandWrite): What a Boards customer may set. ⛔ `panel_hostname` and
             `sending_domain` are absent deliberately and are refused by name if sent — they are agency
             capabilities.
@@ -251,8 +251,8 @@ async def asyncio(
     serve is configuration that silently does nothing.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BoardsBrandWrite): What a Boards customer may set. ⛔ `panel_hostname` and
             `sending_domain` are absent deliberately and are refused by name if sent — they are agency
             capabilities.

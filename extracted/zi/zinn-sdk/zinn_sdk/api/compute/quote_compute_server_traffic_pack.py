@@ -102,7 +102,7 @@ def sync_detailed(
     the expiry note every purchase surface shows. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeTrafficPackQuoteRequest):
 
@@ -138,7 +138,7 @@ def sync(
     the expiry note every purchase surface shows. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeTrafficPackQuoteRequest):
 
@@ -169,7 +169,7 @@ async def asyncio_detailed(
     the expiry note every purchase surface shows. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeTrafficPackQuoteRequest):
 
@@ -203,7 +203,7 @@ async def asyncio(
     the expiry note every purchase surface shows. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeTrafficPackQuoteRequest):
 

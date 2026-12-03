@@ -22,6 +22,7 @@ from numbers import Real
 from typing import Any
 
 import numpy as np
+import pandas as pd
 from scipy.interpolate import interp1d
 
 #: The interpolations filled by the vectorised two-point pass: a distance-weighted blend of
@@ -284,6 +285,115 @@ def shifted(arr: Any, axis: int, periods: int, fill: Any) -> Any:
             parts = [pad, kept] if periods > 0 else [kept, pad]
             result = np.concatenate(parts, axis=axis)
     return result
+
+
+def diff_axis(values: Any, n: int, axis: int = 0, nodata: Any = None) -> Any:
+    """The discrete ``n``-th difference along ``axis``, gaps excluded; the axis shortens by ``n``.
+
+    The shared home for the along-axis difference. The declared sentinel and ``NaN`` are mapped
+    to ``NaN`` first (:func:`gaps_as_nan`), so a difference that touches a gap is itself ``NaN``
+    rather than a number computed against a sentinel; the caller restores its own sentinel into
+    those gaps if it declares one. ``np.diff`` dispatches on a dask array, so a lazy cube stays
+    deferred.
+
+    A follow-up converges the NetCDF ``_Diff`` op's float path onto this kernel; today it is the
+    :class:`~pyramids.dataset.DatasetCollection` path.
+
+    Args:
+        values: The data array.
+        n: The order — how many times the difference is taken. ``0`` returns the gaps-as-NaN
+            values unchanged.
+        axis: The axis to difference along.
+        nodata: Sentinel to treat as a gap alongside ``NaN``, or ``None``.
+
+    Returns:
+        The differences, with ``axis`` shortened by ``n``; gaps are ``NaN``.
+
+    Raises:
+        ValueError: ``n`` is negative, or not below ``values.shape[axis]`` (which would leave
+            nothing of the axis).
+    """
+    if n < 0:
+        raise ValueError(f"diff: n must be non-negative, got {n}.")
+    size = values.shape[axis]
+    if n >= size:
+        raise ValueError(
+            f"diff: order {n} would leave nothing of an axis of length {size}; pass n below "
+            f"{size}."
+        )
+    data = gaps_as_nan(values, nodata)
+    if n == 0:
+        return data
+    return np.diff(data, n=n, axis=axis)
+
+
+def cumsum_axis(
+    values: Any, axis: int = 0, nodata: Any = None, skipna: bool = True
+) -> Any:
+    """The running total along ``axis``, which keeps the axis length.
+
+    The shared home for the along-axis cumulative sum. With ``skipna`` (the default) a gap adds
+    nothing and holds the total so far, and a step **before the first valid cell stays a gap**
+    (``NaN``) — a total of nothing this does not invent as ``0``. Without it the stored values
+    add up as numpy adds them, sentinel and ``NaN`` included. ``np.cumsum`` / ``np.nancumsum``
+    dispatch on a dask array, so a lazy cube stays deferred.
+
+    A follow-up converges the NetCDF ``_CumSum`` op's skip-gaps path onto this kernel; today it
+    is the :class:`~pyramids.dataset.DatasetCollection` path.
+
+    Args:
+        values: The data array.
+        axis: The axis to total along.
+        nodata: Sentinel to treat as a gap alongside ``NaN``, or ``None``. Ignored when
+            ``skipna`` is ``False``.
+        skipna: Skip gaps (``True``) or add the stored values as they are (``False``).
+
+    Returns:
+        The running total. With ``skipna`` it is float with gaps as ``NaN``; without it, numpy's
+        own type for the sum.
+    """
+    if not skipna:
+        return np.cumsum(values, axis=axis)
+    data = gaps_as_nan(values, nodata)
+    with warnings.catch_warnings():
+        # nancumsum warns on an all-NaN slice; the seen-mask below turns that into a NaN anyway.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        total = np.nancumsum(data, axis=axis)
+    seen = np.cumsum(~np.isnan(data), axis=axis) > 0
+    return np.where(seen, total, np.nan)
+
+
+def cumprod_axis(
+    values: Any, axis: int = 0, nodata: Any = None, skipna: bool = True
+) -> Any:
+    """The running product along ``axis``, which keeps the axis length — ``cumsum_axis``'s twin.
+
+    With ``skipna`` (the default) a gap multiplies by nothing and holds the product so far, and a
+    step **before the first valid cell stays a gap** (``NaN``) — a product of nothing this does
+    not invent as ``1``. Without it the stored values multiply as numpy does, sentinel and
+    ``NaN`` included. ``np.cumprod`` / ``np.nancumprod`` dispatch on a dask array, so a lazy cube
+    stays deferred.
+
+    Args:
+        values: The data array.
+        axis: The axis to multiply along.
+        nodata: Sentinel to treat as a gap alongside ``NaN``, or ``None``. Ignored when
+            ``skipna`` is ``False``.
+        skipna: Skip gaps (``True``) or multiply the stored values as they are (``False``).
+
+    Returns:
+        The running product. With ``skipna`` it is float with gaps as ``NaN``; without it,
+        numpy's own type for the product.
+    """
+    if not skipna:
+        return np.cumprod(values, axis=axis)
+    data = gaps_as_nan(values, nodata)
+    with warnings.catch_warnings():
+        # nancumprod warns on an all-NaN slice; the seen-mask below turns that into a NaN anyway.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        product = np.nancumprod(data, axis=axis)
+    seen = np.cumsum(~np.isnan(data), axis=axis) > 0
+    return np.where(seen, product, np.nan)
 
 
 def window_members(position: int, size: int, window: int, center: bool) -> list[int]:
@@ -1073,6 +1183,110 @@ def count_axis(arr: Any, axis: int, how: str, skipna: bool, ndv: Any) -> Any:
         else:
             result = test(arr != 0, axis=axis).astype(np.uint8)
     return result
+
+
+def rolling_axis(
+    values: Any,
+    window: Any,
+    how: str = "mean",
+    *,
+    axis: int = 0,
+    center: bool = False,
+    min_periods: int | None = None,
+    nodata: Any = None,
+    q: float | None = None,
+) -> Any:
+    """A moving-window statistic along ``axis``, which keeps the axis length.
+
+    Each step becomes the ``how`` statistic of the window of steps it owns — the window ends at
+    the step, or is centred on it, cut where it would run off the axis, so the steps at an edge
+    own fewer cells. Gaps (``NaN`` and the declared sentinel) are skipped, and a step whose
+    window holds fewer than ``min_periods`` valid cells is ``NaN``. ``np.take`` / :func:`reduce_axis`
+    / :func:`count_axis` / ``np.stack`` all dispatch on a dask array, so a lazy cube stays deferred.
+
+    The shared home for the statistic path of the along-axis rolling reduction. A follow-up
+    converges the NetCDF ``_Rolling`` op's statistic path onto this kernel; today it is the
+    :class:`~pyramids.dataset.DatasetCollection` path. The ``count`` / ``all`` / ``any`` window
+    reducers are NetCDF-container-specific (their no-data is an integer / flag sentinel, not
+    ``NaN``) and are deliberately **not** handled here.
+
+    Args:
+        values: The data array.
+        window: Steps per window (a positive integer).
+        how: The per-window statistic — a key of :data:`REDUCERS` (``mean``/``sum``/``min``/
+            ``max``/``std``/``var``/``median``/``prod``/``quantile``).
+        axis: The axis to roll along.
+        center: Centre each window on its step rather than ending it there.
+        min_periods: Valid cells a window needs before its step holds a value; defaults to
+            ``window`` (so an edge window with any gap is ``NaN``).
+        nodata: Sentinel to skip alongside ``NaN``, or ``None``.
+        q: The quantile for ``how="quantile"``.
+
+    Returns:
+        The rolled statistic, the axis length unchanged; a short / too-gappy window is ``NaN``.
+
+    Raises:
+        ValueError: ``window`` or ``min_periods`` is not a valid positive window size.
+        KeyError: ``how`` is not a statistic in :data:`REDUCERS`.
+    """
+    window = _check_window(window, caller="rolling")
+    min_periods = _check_min_periods(min_periods, window)
+    size = values.shape[axis]
+    steps = []
+    with warnings.catch_warnings():
+        # An all-gap window makes `reduce_axis` run its reducer over an all-NaN slice, which
+        # numpy warns on; the `valid >= min_periods` gate below then forces that step to NaN, so
+        # the warning is noise. `reduce_axis` suppresses it for its own call, but a reducer
+        # reached by a route that does not (or a future `how`) would surface it here — the block
+        # wraps the loop that does the reducing, not just the final `np.stack`.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for position in range(size):
+            members = window_members(position, size, window, center)
+            block = np.take(values, members, axis=axis)
+            value = reduce_axis(block, axis, how, True, nodata, q)
+            valid = count_axis(block, axis, "count", True, nodata)
+            steps.append(np.where(valid >= min_periods, value, np.nan))
+        return np.stack(steps, axis=axis)
+
+
+def rolling_exp_axis(
+    values: Any, alpha: float, how: str = "mean", *, axis: int = 0, nodata: Any = None
+) -> Any:
+    """An exponentially-weighted moving reduction along ``axis``, which keeps the axis length.
+
+    The shared home for the along-axis EWM. ``rolling_axis``'s infinite-window counterpart:
+    every earlier step is weighted, decaying geometrically, as pandas' **adjusted** EWM —
+    ``y[i] = Σ_k (1-alpha)^k x[i-k] / Σ_k (1-alpha)^k`` over ``k = 0..i`` — not the bare
+    recursion (``adjust=False``). The cube's cells are reshaped to columns and run through one
+    ``pandas.DataFrame.ewm`` call, no per-cell loop.
+
+    A gap (``NaN`` or the declared sentinel) contributes nothing and the decay carries through
+    it, so every later step still answers; but **the gap step itself stays a gap** (``NaN``),
+    not the value ``ewm`` would carry into it — an unobserved scene must not become fabricated
+    data. ``std`` / ``var`` are ``NaN`` at the first step (one step has no spread).
+
+    A follow-up converges the NetCDF ``_RollingExp`` op onto this kernel; today it is both that
+    op and the :class:`~pyramids.dataset.DatasetCollection` path.
+
+    Args:
+        values: The data array.
+        alpha: The smoothing factor, ``0 < alpha <= 1``; larger forgets faster.
+        how: The reduction — ``"mean"`` (default), ``"sum"``, ``"std"`` or ``"var"``.
+        axis: The axis to smooth along.
+        nodata: Sentinel to treat as a gap alongside ``NaN``, or ``None``.
+
+    Returns:
+        The smoothed values, the same shape as ``values``; a step that was a gap stays ``NaN``.
+    """
+    data = np.asarray(gaps_as_nan(values, nodata))
+    moved = np.moveaxis(data, axis, 0)
+    columns = moved.reshape(moved.shape[0], -1).astype("float64")
+    window = pd.DataFrame(columns).ewm(alpha=alpha)
+    reduced = np.asarray(getattr(window, how)(), dtype="float64")
+    smoothed = np.moveaxis(reduced.reshape(moved.shape), 0, axis)
+    # Re-mask the steps that were gaps: ewm carries the previous value through one, and leaving
+    # that finite would blank the gap marker the result still declares.
+    return np.where(np.isnan(data), np.nan, smoothed)
 
 
 def reduce_groups(

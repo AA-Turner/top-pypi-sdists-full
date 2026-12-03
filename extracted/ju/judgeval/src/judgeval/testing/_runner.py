@@ -9,6 +9,11 @@ An agent keeps what Judgment runs in a ``.judgment/`` folder at its root:
 ``judgeval test run`` plays every suite in ``judgment.json``, or the ones named
 with ``--suite``, and fails when a case fails. For anything this does not
 cover, call ``client.test_runs.run`` from your own script.
+
+To play each case in a process of its own, such as a container, hand the cases
+over as files. ``judgeval test start --out DIR`` starts the runs and writes one
+file per case. Where a file is delivered, ``judgeval test play FILE`` runs the
+agent on its case and ``judgeval test result FILE`` waits for the score.
 """
 
 from __future__ import annotations
@@ -18,17 +23,43 @@ import os
 import re
 import runpy
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Tuple, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    TextIO,
+    Tuple,
+    TypedDict,
+    cast,
+)
 
-from judgeval.testing import CaseResult, RunCase
+from judgeval.testing import (
+    _POLL_SECONDS,
+    CaseResult,
+    EnvironmentDefinition,
+    RunCase,
+    RunStage,
+    StartedCase,
+    play_case,
+)
 
 if TYPE_CHECKING:
     from judgeval import Judgeval
 
 CONFIG_DIR = ".judgment"
 
-RUN_TEMPLATE = '''"""How Judgment's test suites run this agent. `judgeval test run` calls run() once per case."""
+RUN_TEMPLATE = '''"""How Judgment's test suites run this agent.
+
+`judgeval test run` calls run() below once per test case, and Judgment grades
+the trace each call produces.
+"""
 
 # Your agent's entry point, already traced with judgeval. Import it from the
 # agent's root folder: files next to this one are not importable.
@@ -38,14 +69,22 @@ from my_agent import run_agent
 def run(case, environment):
     """Run the agent on one case. May be async.
 
-    `case["input"]` is what the case sends the agent. `environment` is the
-    definition of the test environment the case names, or None: load its
-    `seed` here. Tool functions marked @judgeval.testing.mockable answer from
-    its canned results on their own.
+    `case` is the test case: `case["input"]` is what it sends the agent and
+    `case["case_id"]` identifies it.
+
+    `environment` is the definition of the test environment the case names in
+    its `metadata.environment`, as `{"seed": ..., "tools": ...}` with either
+    key optional, or None when it names none.
+    `judgeval.testing.current_environment()` returns this same dict anywhere
+    inside this call: that is how tool functions marked
+    @judgeval.testing.mockable find their canned results under "tools".
 
     Cases run several at a time, each in its own thread, so keep per-case
     state out of module globals, or pass --concurrency 1.
     """
+    # Put the data this case expects in place before the agent runs, e.g.:
+    # if environment and "seed" in environment:
+    #     my_database.load(environment["seed"])
     return run_agent(case["input"])
 '''
 
@@ -54,8 +93,17 @@ class RunnerError(Exception):
     """Something the person running the command can fix; shown without a traceback."""
 
 
+def refuse_existing(root: Path) -> None:
+    """Raise if ``init`` would replace a file, before anything is asked or created."""
+    folder = root / CONFIG_DIR
+    paths = [folder / "judgment.json", folder / "run.py"]
+    if existing := [str(path) for path in paths if path.exists()]:
+        raise FileExistsError(f"Already exists: {', '.join(existing)}")
+
+
 def init(root: Path, project: str, suites: List[str]) -> List[Path]:
     """Write the ``.judgment/`` folder's two files. Refuses to replace either."""
+    refuse_existing(root)
     folder = root / CONFIG_DIR
     files = {
         folder / "judgment.json": json.dumps(
@@ -64,8 +112,6 @@ def init(root: Path, project: str, suites: List[str]) -> List[Path]:
         + "\n",
         folder / "run.py": RUN_TEMPLATE,
     }
-    if existing := [str(path) for path in files if path.exists()]:
-        raise FileExistsError(f"Already exists: {', '.join(existing)}")
     folder.mkdir(exist_ok=True)
     for path, text in files.items():
         path.write_text(text, encoding="utf-8")
@@ -169,30 +215,103 @@ def run_url(client: Judgeval, suite_id: str, run_id: str) -> Optional[str]:
     )
 
 
-def _link(client: Judgeval, suite_id: str, label: str, run_id: str) -> str:
-    url = run_url(client, suite_id, run_id)
-    return f"[{label}]({url})" if url else f"{label} `{run_id}`"
+#: A link's label, and the run's page or, when the app's address is unknown, its ID.
+Link = Tuple[str, str]
 
 
-def report(
-    name: str, results: List[CaseResult], case_names: Dict[str, str], links: List[str]
-) -> str:
-    """One suite's result as Markdown: the pass count, then each failed check."""
-    # A case with no checks has passed None: it neither passed nor failed.
-    passed = sum(result["passed"] is True for result in results)
-    lines = [f"### {name}: {passed}/{len(results)} passed ({', '.join(links)})"]
+def _link(client: Judgeval, suite_id: str, label: str, run_id: str) -> Link:
+    return label, run_url(client, suite_id, run_id) or run_id
+
+
+def _failed_checks(
+    results: List[CaseResult], case_names: Dict[str, str]
+) -> Iterator[Tuple[str, List[Tuple[str, str]]]]:
+    """Each failed case's name with, per failed check, what was expected and the judge's reason."""
     for result in results:
         if result["passed"] is not False:
             continue
-        lines.append(f"- **{case_names.get(result['case_id'], result['case_id'])}**")
+        checks = []
         for check in result["checks"]:
             if not check["passed"]:
                 judge = check.get("judge_name") or check["judge_id"]
                 got = check["error_message"] or check["judge_output"]
-                lines.append(
-                    f"  - {judge}: expected {check['op']} `{check['expected']}`, got `{got}`"
+                checks.append(
+                    (
+                        f"{judge}: expected {check['op']} `{check['expected']}`, got `{got}`",
+                        check.get("reason") or "",
+                    )
                 )
+        yield case_names.get(result["case_id"], result["case_id"]), checks
+
+
+def report(
+    name: str, results: List[CaseResult], case_names: Dict[str, str], links: List[Link]
+) -> str:
+    """One suite's result as Markdown: the pass count, then each failed check."""
+    # A case with no checks has passed None: it neither passed nor failed.
+    passed = sum(result["passed"] is True for result in results)
+    linked = ", ".join(
+        f"[{label}]({target})" if "://" in target else f"{label} `{target}`"
+        for label, target in links
+    )
+    lines = [f"### {name}: {passed}/{len(results)} passed ({linked})"]
+    for case, checks in _failed_checks(results, case_names):
+        lines.append(f"- **{case}**")
+        for expected, reason in checks:
+            lines.append(f"  - {expected}")
+            if reason:
+                lines.append(f"    - {reason}")
     return "\n".join(lines)
+
+
+def summary(
+    name: str, results: List[CaseResult], case_names: Dict[str, str], links: List[Link]
+) -> str:
+    """One suite's result as plain text for a terminal or a CI log."""
+    passed = sum(result["passed"] is True for result in results)
+    failed = sum(result["passed"] is False for result in results)
+    counts = f"{passed} passed, {failed} failed"
+    if unchecked := len(results) - passed - failed:
+        counts += f", {unchecked} with no checks"
+    lines = [f"{name}: {counts}, {len(results)} total"]
+    for case, checks in _failed_checks(results, case_names):
+        lines.append(f"  FAILED {case}")
+        for expected, reason in checks:
+            lines.append(f"    {expected.replace('`', '')}")
+            if reason:
+                lines.append(f"      {reason}")
+    lines += [f"  {label.capitalize()}: {target}" for label, target in links]
+    return "\n".join(lines)
+
+
+@contextmanager
+def progress(
+    name: str, stream: Optional[TextIO] = None
+) -> Iterator[Callable[[RunStage, int, int], None]]:
+    """Show a suite's progress on stderr as its cases are run and scored.
+
+    On a terminal one line is rewritten in place and cleared at the end, where
+    the summary takes over. Anywhere else each change is its own plain line.
+    """
+    stream = stream or sys.stderr
+    live = stream.isatty()
+    last = ""
+
+    def show(stage: RunStage, done: int, total: int) -> None:
+        nonlocal last
+        line = f"{name}: {done}/{total} cases {stage}"
+        if line == last:
+            return
+        last = line
+        stream.write(f"\r\033[K{line}" if live else f"{line}\n")
+        stream.flush()
+
+    try:
+        yield show
+    finally:
+        if live and last:
+            stream.write("\r\033[K")
+            stream.flush()
 
 
 def run_suite(
@@ -202,9 +321,12 @@ def run_suite(
     run_case: RunCase,
     retry_failures: bool,
     **run_options: Any,
-) -> Tuple[str, int]:
-    """Run one suite. Returns its report and how many cases failed."""
-    finished = client.test_runs.run(suite_id, run_case, **run_options)
+) -> Tuple[str, str, int]:
+    """Run one suite. Returns its Markdown report, its plain summary and how many cases failed."""
+    with progress(name) as show:
+        finished = client.test_runs.run(
+            suite_id, run_case, **run_options, on_progress=show
+        )
     results = finished["results"]
     links = [_link(client, suite_id, "run", finished["run_id"])]
     failed_ids = [r["case_id"] for r in results if r["passed"] is False]
@@ -212,12 +334,14 @@ def run_suite(
         # The agent and the judges are both models, so one retry of the failed
         # cases separates a flaky case from a real failure. Only cases that
         # failed: the server's last_failures also matches cases with no checks.
-        retry = client.test_runs.run(
-            suite_id,
-            run_case,
-            **run_options,
-            case_filter={"kind": "case_ids", "case_ids": failed_ids},
-        )
+        with progress(f"{name}, retry of failed cases") as show:
+            retry = client.test_runs.run(
+                suite_id,
+                run_case,
+                **run_options,
+                case_filter={"kind": "case_ids", "case_ids": failed_ids},
+                on_progress=show,
+            )
         links.append(_link(client, suite_id, "retry of failed cases", retry["run_id"]))
         retried = {result["case_id"]: result for result in retry["results"]}
         results = [retried.get(result["case_id"], result) for result in results]
@@ -234,15 +358,54 @@ def run_suite(
         if failures
         else {}
     )
-    return report(name, results, case_names, links), failures
+    return (
+        report(name, results, case_names, links),
+        summary(name, results, case_names, links),
+        failures,
+    )
 
 
-def _emit(text: str) -> None:
-    """Print a suite's report and add it to the GitHub Actions job summary."""
+def _emit(markdown: str, text: str) -> None:
+    """Print a suite's summary and add its report to the GitHub Actions job summary."""
     print(text, end="\n\n", flush=True)
     if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
-        with open(summary_path, "a", encoding="utf-8") as summary:
-            summary.write(text + "\n\n")
+        with open(summary_path, "a", encoding="utf-8") as step_summary:
+            step_summary.write(markdown + "\n\n")
+
+
+def _wanted_suites(root: Path, suites: List[str]) -> Tuple[str, List[str]]:
+    """The project name, and the suites named or else the ones in ``judgment.json``."""
+    project, configured = load_config(root)
+    wanted = suites or configured
+    if not wanted:
+        raise RunnerError(
+            f'No test suites to run: list them under "suites" in {CONFIG_DIR}/judgment.json '
+            "or pass --suite."
+        )
+    return project, wanted
+
+
+def _load_traced_run(root: Path, project: str) -> RunCase:
+    """``.judgment/run.py``'s ``run``, with a tracer active for the traces it produces."""
+    from judgeval import Tracer
+    from judgeval.trace.judgment_tracer_provider import JudgmentTracerProvider
+
+    run_case = load_run(root)
+    # An agent that sets up its own tracer on import keeps it. Otherwise test
+    # traces go to a development environment, apart from production traffic.
+    if JudgmentTracerProvider.get_instance().get_active_tracer() is None:
+        Tracer.init(project_name=project, environment="development")
+    return run_case
+
+
+def _run_options(candidate: Optional[str]) -> Dict[str, Any]:
+    """What a run records about what is being tested and what started it."""
+    meta = ci_metadata()
+    return {
+        "candidate": candidate or meta.get("sha"),
+        "candidate_meta": meta,
+        "trigger": "ci" if os.getenv("CI", "").lower() in ("true", "1") else "manual",
+    }
 
 
 def run_suites(
@@ -253,36 +416,135 @@ def run_suites(
     concurrency: int,
 ) -> int:
     """Run the named suites, or every suite in ``judgment.json``. Returns how many cases failed."""
-    from judgeval import Judgeval, Tracer
-    from judgeval.trace.judgment_tracer_provider import JudgmentTracerProvider
+    from judgeval import Judgeval
 
-    project, configured = load_config(root)
-    wanted = suites or configured
-    if not wanted:
-        raise RunnerError(
-            f'No test suites to run: list them under "suites" in {CONFIG_DIR}/judgment.json '
-            "or pass --suite."
-        )
-    run_case = load_run(root)
-    # An agent that sets up its own tracer on import keeps it. Otherwise test
-    # traces go to a development environment, apart from production traffic.
-    if JudgmentTracerProvider.get_instance().get_active_tracer() is None:
-        Tracer.init(project_name=project, environment="development")
-
+    project, wanted = _wanted_suites(root, suites)
+    run_case = _load_traced_run(root, project)
     client = Judgeval(project_name=project)
-    meta = ci_metadata()
-    run_options = {
-        "candidate": candidate or meta.get("sha"),
-        "candidate_meta": meta,
-        "trigger": "ci" if os.getenv("CI", "").lower() in ("true", "1") else "manual",
-        "max_concurrency": concurrency,
-    }
+    run_options = {**_run_options(candidate), "max_concurrency": concurrency}
     failures = 0
     for suite_id, name in resolve_suites(client, wanted).items():
         # Reported as each suite finishes, so a later suite's error loses nothing.
-        suite_report, failed = run_suite(
+        markdown, text, failed = run_suite(
             client, suite_id, name, run_case, retry_failures, **run_options
         )
-        _emit(suite_report)
+        _emit(markdown, text)
         failures += failed
     return failures
+
+
+class HandedOverCase(TypedDict):
+    """One case of a started run, as the file another process plays it from."""
+
+    run_id: str
+    case: StartedCase
+    #: The definition of the test environment the case names, or ``None``.
+    environment: Optional[EnvironmentDefinition]
+
+
+def hand_over(
+    client: Judgeval, suite_id: str, name: str, out: Path, **run_options: Any
+) -> str:
+    """Start a run of one suite and write ``<case ID>.json`` per case into ``out``.
+
+    Returns a line saying how many cases were written and where the run is.
+    """
+    run = client.test_runs.start(suite_id, **run_options)
+    environments = run.get("environments", {})
+    out.mkdir(parents=True, exist_ok=True)
+    for case in run["cases"]:
+        name_and_version = case.get("environment")
+        handed_over: HandedOverCase = {
+            "run_id": run["run_id"],
+            "case": case,
+            "environment": environments[name_and_version]["definition"]
+            if name_and_version
+            else None,
+        }
+        # "x": never replace a case file that another run wrote.
+        with open(out / f"{case['case_id']}.json", "x", encoding="utf-8") as file:
+            file.write(json.dumps(handed_over))
+    _, where = _link(client, suite_id, "run", run["run_id"])
+    return f"{name}: {len(run['cases'])} cases in {out}, run {where}"
+
+
+def start_suites(
+    root: Path, suites: List[str], candidate: Optional[str], out: Path
+) -> Iterator[str]:
+    """Hand over the named suites, or every suite in ``judgment.json``. Yields a line per suite."""
+    from judgeval import Judgeval
+
+    if out.exists() and any(out.iterdir()):
+        raise RunnerError(
+            f"{out} is not empty. Give `--out` a new or empty folder, so no case "
+            "file from another run is played."
+        )
+    project, wanted = _wanted_suites(root, suites)
+    client = Judgeval(project_name=project)
+    run_options = _run_options(candidate)
+    for suite_id, name in resolve_suites(client, wanted).items():
+        yield hand_over(client, suite_id, name, out, **run_options)
+
+
+def read_case(path: Path) -> HandedOverCase:
+    """The case in a file that ``hand_over`` wrote."""
+    if not path.is_file():
+        raise RunnerError(
+            f"No test case file at {path}. `judgeval test start --out` writes them."
+        )
+    try:
+        return cast(HandedOverCase, json.loads(path.read_text(encoding="utf-8")))
+    except json.JSONDecodeError as error:
+        raise RunnerError(f"{path} is not valid JSON: {error}") from error
+
+
+def play(root: Path, path: Path) -> None:
+    """Run the agent on the case in a handed-over file, through ``.judgment/run.py``."""
+    from judgeval import Tracer
+
+    project, _ = load_config(root)
+    handed_over = read_case(path)
+    run_case = _load_traced_run(root, project)
+    play_case(
+        handed_over["run_id"], handed_over["case"], handed_over["environment"], run_case
+    )
+    if not Tracer.force_flush():
+        raise RunnerError(
+            "Not every span was sent to Judgment; the case may never be scored."
+        )
+
+
+def wait_for_result(
+    client: Judgeval, handed_over: HandedOverCase, timeout_seconds: float
+) -> CaseResult:
+    """The handed-over case's result, once Judgment has scored its trace."""
+    run_id, case_id = handed_over["run_id"], handed_over["case"]["case_id"]
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        # ponytail: fetches every case's result to read one, so N waiting
+        # processes make N requests of N rows per poll. Filter by case on the
+        # results route once suites are large enough for that to matter.
+        result: CaseResult = next(
+            r
+            for r in client.test_runs.results(run_id)["results"]
+            if r["case_id"] == case_id
+        )
+        if result["scored_at"]:
+            return result
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"Case {case_id} of run {run_id} is unscored after {timeout_seconds:.0f}s, "
+                "which usually means it was not played or produced no trace."
+            )
+        time.sleep(_POLL_SECONDS)
+
+
+def failed_check_lines(result: CaseResult) -> List[str]:
+    """One failed case as plain text: per failed check, what was expected, then the judge's reason."""
+    lines = []
+    for _, checks in _failed_checks([result], {}):
+        for expected, reason in checks:
+            lines.append(expected.replace("`", ""))
+            if reason:
+                lines.append(f"  {reason}")
+    return lines

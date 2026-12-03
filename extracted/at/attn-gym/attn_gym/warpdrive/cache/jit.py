@@ -25,6 +25,7 @@ import pickle
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,7 +82,11 @@ class _CacheEntry:
         return self.object_path.with_suffix(".trace")
 
 
-class CacheLockError(RuntimeError):
+class CacheStorageError(RuntimeError):
+    """Raised when the disk cache cannot be locked or written."""
+
+
+class CacheLockError(CacheStorageError):
     """Raised when a persistent cache entry cannot be locked."""
 
 
@@ -303,11 +308,11 @@ _PLAIN_TYPES = frozenset({int, bool, str, bytes, type(None), torch.dtype, torch.
 
 @functools.cache
 def _target_key(target: CompileTarget) -> bytes:
-    """Pickle a target once; it is fixed for the process but keys every launch."""
+    """Pickle each target once for the in-process launch keys."""
     return pickle.dumps(target, protocol=pickle.HIGHEST_PROTOCOL)
 
 
-def _fast_key(item: Any) -> tuple[Any, ...] | None:
+def fast_key(item: Any) -> tuple[Any, ...] | None:
     """Key a plain static value without pickling, or return None to use the pickled key.
 
     Each value is tagged with its type, so values equal across types (``True == 1``) stay
@@ -322,8 +327,12 @@ def _fast_key(item: Any) -> tuple[Any, ...] | None:
         case float() if not math.isnan(item):
             return (item_type, item.hex())
         case tuple() if item_type is tuple:  # NamedTuples keep their type via the pickled key.
-            parts = tuple(map(_fast_key, item))
+            parts = tuple(map(fast_key, item))
             return None if None in parts else (tuple, *parts)
+        case _ if hasattr(item_type, "__cute_runtime_key__"):
+            # An object with a cheap in-process key (a warpdrive kernel) keys on it instead of
+            # its full compile key; the class tags it, as the module and name do on disk.
+            return (item_type, item.__cute_runtime_key__())
         case _:
             return None
 
@@ -356,10 +365,17 @@ def jit_cache(
     it) and ``__cute_restore_trace__(record)`` gets the record of the build restored on every
     call served from memory or disk.
 
+    A first argument with a ``__cute_memo__`` dict (a warpdrive kernel) remembers the build
+    it was served, keyed by the remaining arguments, so the next call with the same object is a
+    dictionary lookup. The object replaces that dict whenever anything its key reads changes;
+    switching that object's target goes through the normal cache lookup. ``cache_clear()``
+    and a fork remove this function's entries from the memos of all live arguments.
+
     Args:
         persistent: False keeps only the process-local cache.
         lock_timeout: Seconds to wait for another process's lock on an entry before compiling
-            without the disk cache (``precompile`` raises ``CacheLockError`` instead).
+            without the disk cache. ``precompile`` raises ``CacheLockError`` instead, and
+            its base ``CacheStorageError`` for any failure to lock or write the entry.
         extra_sources: Inputs import analysis cannot see, such as files read while tracing or
             code outside the package.
         cache_key: Explicit structural key computed from the arguments, used instead of them.
@@ -388,6 +404,11 @@ def jit_cache(
     cache_pid = os.getpid()
     hits = 0
     misses = 0
+    # Tags this function's entries in argument memos; replaced on cache_clear or fork.
+    memo_token = object()
+    # Arguments whose memos hold entries under memo_token, by id, for retire_memos to empty; a
+    # collected argument drops out.
+    memo_owners: dict[int, weakref.ref] = {}
 
     def reset_after_fork() -> None:
         nonlocal cache_pid, hits, misses, state_lock
@@ -395,6 +416,7 @@ def jit_cache(
         if current_pid == cache_pid:
             return
         state_lock = threading.RLock()
+        retire_memos()
         memory_cache.clear()
         runtime_cache.clear()
         static_cache.clear()
@@ -441,7 +463,9 @@ def jit_cache(
             if built[1] is not None:
                 _publish_records(built[1], entry.trace_path)
             _publish_compiled(built[0], entry.object_path)
-        except Exception:
+        except Exception as error:
+            if strict and isinstance(error, OSError):
+                raise CacheStorageError(f"could not write {entry.object_path}") from error
             if strict:
                 raise
             logger.warning(
@@ -492,8 +516,60 @@ def jit_cache(
                 misses += 1
             return compiled
         target = get_compile_target()
+        memo = getattr(args[0], "__cute_memo__", None) if args and cache_key is None else None
+        if memo is None or kwargs:
+            return lookup(args, kwargs, target)
+        rest = fast_key(args[1:]) if len(args) > 1 else ()
+        if rest is None:
+            return lookup(args, kwargs, target)
+        with state_lock:
+            last_target, builds = memo.get(memo_token, (None, None))
+            if last_target is not target:
+                builds = {}
+                if track_owner(args[0]):
+                    memo[memo_token] = (target, builds)
+            compiled = builds.get(rest)
+            if compiled is not None:
+                hits += 1
+                return compiled
+        compiled = lookup(args, kwargs, target)
+        with state_lock:
+            # A target switch or retirement during lookup detaches this dict from the owner.
+            builds[rest] = compiled
+        return compiled
+
+    def track_owner(owner: Any) -> bool:
+        owner_id = id(owner)
+        if owner_id not in memo_owners:
+
+            def forget(ref: weakref.ref) -> None:
+                # Before the first child lookup, the lock may still be held by a parent thread.
+                if os.getpid() != cache_pid:
+                    return
+                with state_lock:
+                    if memo_owners.get(owner_id) is ref:
+                        del memo_owners[owner_id]
+
+            try:
+                memo_owners[owner_id] = weakref.ref(owner, forget)
+            except TypeError:  # an owner retirement cannot reach keeps no memo
+                return False
+        return True
+
+    def retire_memos() -> None:
+        nonlocal memo_token, memo_owners
+        retired, memo_token = memo_token, object()
+        owners, memo_owners = memo_owners, {}
+        for ref in owners.values():
+            owner = ref()
+            memo = getattr(owner, "__cute_memo__", None)
+            if memo is not None:
+                memo.pop(retired, None)
+
+    def lookup(args: tuple[Any, ...], kwargs: dict[str, Any], target: CompileTarget) -> T:
+        nonlocal hits
         key_args, key_kwargs = key_arguments(args, kwargs)
-        runtime_key = _fast_key((key_args, tuple(key_kwargs.items())))
+        runtime_key = fast_key((key_args, tuple(key_kwargs.items())))
         if runtime_key is None:
             runtime_key = _make_runtime_key(key_args, key_kwargs, target)
         else:
@@ -616,6 +692,7 @@ def jit_cache(
         nonlocal hits, misses
         reset_after_fork()
         with state_lock:
+            retire_memos()
             memory_cache.clear()
             runtime_cache.clear()
             static_cache.clear()

@@ -1,9 +1,11 @@
 """Actions that execute side effects in response to conditions during scenarios."""
 
+from .arrive_together import ArrivalStart, ArriveTogetherAction, MeetingPoint
 from .base import BaseAction, TickTiming
 from .communication_loss import CommunicationLossAction
 from .despawn import DespawnAction
 from .emergency import EmergencyAction
+from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
 from .environment import EnvironmentAction
 from .lane_change import LaneChangeAction, LaneChangeDirection
@@ -20,18 +22,23 @@ from .traffic_signal import TrafficLightTarget, TrafficSignalAction
 from .traffic_signal_controller import TrafficSignalControllerAction
 from .turn import TurnAction, TurnDirection
 from .turn_indicator import TurnIndicatorAction
+from .vehicle_lights import VehicleLightsAction
 from .background_traffic import TrafficSinkAction, TrafficSourceAction
 from .traffic_parameters import TrafficParametersAction
 from .walk_straight import WalkStraightAction
 
 __all__ = [
     "BaseAction",
+    "ArriveTogetherAction",
+    "ArrivalStart",
     "CommunicationLossAction",
     "DespawnAction",
     "EmergencyAction",
+    "FollowSpeedAction",
     "SpawnAction",
     "EnvironmentAction",
     "LaneChangeAction",
+    "MeetingPoint",
     "LaneChangeDirection",
     "PerceptionFaultInjectionAction",
     "PlayMotionAction",
@@ -51,5 +58,6 @@ __all__ = [
     "TrafficParametersAction",
     "TrafficSinkAction",
     "TrafficSourceAction",
+    "VehicleLightsAction",
     "WalkStraightAction",
 ]

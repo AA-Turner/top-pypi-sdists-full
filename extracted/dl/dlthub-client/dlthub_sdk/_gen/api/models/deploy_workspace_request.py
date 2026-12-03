@@ -85,7 +85,7 @@ class DeployWorkspaceRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.deploy_workspace_request_jobs_item import (
-            DeployWorkspaceRequestJobsItem,
+            DeployWorkspaceRequestJobsItem,  # noqa: PLC0415
         )
 
         d = dict(src_dict)

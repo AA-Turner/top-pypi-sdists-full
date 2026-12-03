@@ -28,7 +28,7 @@ programmatic usage.
 
 from __future__ import annotations
 
-import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import rich_click as click
@@ -59,6 +59,32 @@ CLICK_CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 console = Console(file=safe_stream())
 
 
+@dataclass(slots=True)
+class _TracebackChoice:
+    """Whether :func:`main` shows a full traceback for an error: click's parsed ``--traceback`` flag.
+
+    :func:`main` hands one to click as the context object; the root callback records the flag as
+    click parsed it (the last of ``--traceback``/``--no-traceback`` wins). Until that callback runs
+    it holds click's own default, so an error raised before it shows a traceback; a usage error
+    click raises there is shown as click's message, never with a traceback.
+
+    Attributes:
+        show: True to print the rich traceback with locals, False for the one-line error.
+    """
+
+    show: bool = True
+
+    def choose(self, *, show: bool) -> None:
+        """Record the parsed flag; showing tracebacks also installs rich's handler for uncaught ones.
+
+        Args:
+            show: The ``--traceback/--no-traceback`` flag as click parsed it.
+        """
+        self.show = show
+        if show:
+            install_rich_traceback(show_locals=True)
+
+
 @click.group(
     help=__init__conf__.title,
     context_settings=CLICK_CONTEXT_SETTINGS,
@@ -77,8 +103,10 @@ console = Console(file=safe_stream())
 )
 @click.pass_context
 def cli(ctx: click.Context, *, traceback: bool) -> None:
-    """Root command storing global flags.
+    """Root command recording the traceback flag.
 
+    Records ``--traceback/--no-traceback`` as click parsed it (the last one wins) for :func:`main`,
+    which passes the context object; a direct invocation (``CliRunner``) has none and ignores it.
     When invoked without a subcommand, checks if any test environment is active.
 
     Examples
@@ -89,9 +117,9 @@ def cli(ctx: click.Context, *, traceback: bool) -> None:
     >>> result.exit_code in (0, 1)
     True
     """
-    # Store traceback preference in context
-    ctx.ensure_object(dict)
-    ctx.obj["traceback"] = traceback
+    choice = ctx.find_object(_TracebackChoice)
+    if choice is not None:
+        choice.choose(show=traceback)
 
     # If no subcommand, run the check command by default
     if ctx.invoked_subcommand is None:
@@ -335,22 +363,21 @@ def main(
     Hello World
     0
     """
-    # Check if --no-traceback flag is in arguments (default is to show traceback)
-    argv_list = list(argv) if argv else sys.argv[1:]
-    show_traceback = "--no-traceback" not in argv_list
-
-    # Install rich traceback with locals if requested
-    if show_traceback:
-        install_rich_traceback(show_locals=True)
-
+    # click's own parse decides --traceback/--no-traceback (last one wins); a raw scan of argv
+    # would also read an option's value or the interpreter's arguments for main([]).
+    choice = _TracebackChoice()
     try:
         # Use standalone_mode=False to catch exceptions ourselves
-        cli(args=argv, standalone_mode=False, prog_name=__init__conf__.shell_command)
+        cli(args=argv, standalone_mode=False, prog_name=__init__conf__.shell_command, obj=choice)
         return 0
     except SystemExit as e:
         return e.code if isinstance(e.code, int) else (1 if e.code else 0)
+    except click.ClickException as exc:
+        # A usage error click raises while parsing, before the root callback records the flag.
+        exc.show()
+        return exc.exit_code
     except Exception as exc:
-        if show_traceback:
+        if choice.show:
             # Show full rich traceback with locals
             tb = Traceback.from_exception(
                 type(exc),

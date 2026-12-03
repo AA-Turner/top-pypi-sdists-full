@@ -1,6 +1,7 @@
 #include "doppler/dll/dll_core.h"
 #include "doppler/clib_common.h"
 
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -954,13 +955,24 @@ dp_dll_configure (dp_dll_state_t *state, double bn, double zeta)
   return DP_OK;
 }
 
-/* Output bound: emitted symbols <= x_len; the binding sizes the buffer to the
- * input length, so 0 (== "caller sizes") is the correct sentinel. */
+/* The most partials one call on x_len samples can emit (see the header for
+ * the derivation and what holds it): segments x min(x_len, floor(2 x_len / P)
+ * + 1), P = sf x sps. A period closes on a forward wrap of the code NCO; the
+ * +1 is a call that starts just before one, and the 2 is a declared headroom
+ * on the code rate. The product is checked: a bound that wrapped would be a
+ * small capacity, the failure this exists to prevent. */
 size_t
-dp_dll_steps_max_out (dp_dll_state_t *state)
+dp_dll_steps_max_out (dp_dll_state_t *state, size_t x_len)
 {
-  (void)state;
-  return 0; /* one prompt per code period, so prompts <= inputs */
+  const double p      = (double)state->sf * state->sps;
+  double       closes = floor (2.0 * (double)x_len / p) + 1.0;
+  if (closes > (double)x_len)
+    closes = (double)x_len; /* one wrap a sample at most; 0 for no samples */
+  const size_t per = state->segments > 1 ? state->segments : 1;
+  size_t       bound;
+  if (!dp_size_mul ((size_t)closes, per, &bound))
+    return SIZE_MAX;
+  return bound;
 }
 
 /* The block kernel with the telemetry decision as a compile-time literal:
@@ -1075,11 +1087,47 @@ dll_block (dp_dll_state_t *s, const float _Complex *x, size_t x_len, size_t *n)
   return 1;
 }
 
+/* Debug builds hold dp_dll_steps_max_out() to its own derivation (#3282).
+ * The bound covers a loop whose code rate stays within its headroom, at most
+ * twice nominal; past that the header accepts a drop as the price of a rate
+ * the bound does not assume. So an emission refused while the caller's
+ * capacity is at least the bound AND the rate has stayed within the headroom
+ * all call can only mean the bound is wrong: that aborts. The rate is read
+ * at entry and after each steer, the only places it changes within a call:
+ * the increment's one writer is dll_set_inc(), called only by dll_steer(),
+ * and this kernel reaches dll_steer() three ways -- dll_update() at one
+ * segment, the look-back's steer at several, and aid_look()'s window steer
+ * once a symbol period is set. A steer site that skipped the re-read would
+ * keep a rate the aid had pushed past the headroom reading as inside it,
+ * and abort on a drop the header accepts (#3385's coverage run, an aided
+ * Dll at rate aid 4).
+ * Release builds compile all of it away. */
+#ifndef NDEBUG
+static int
+dll_rate_in_headroom (const dp_dll_state_t *s)
+{
+  return nco_word_to_norm (s->code_nco.phase_inc) <= 2.0 * s->inv_tsamps;
+}
+#define DLL_BOUND_ENTER(state, x_len)                                         \
+  const size_t dbg_bound = dp_dll_steps_max_out ((state), (x_len));           \
+  int          dbg_in    = dll_rate_in_headroom (state)
+#define DLL_BOUND_STEERED(state) (dbg_in &= dll_rate_in_headroom (state))
+#define DLL_BOUND_REFUSED(max_out)                                            \
+  assert (!(dbg_in && (max_out) >= dbg_bound)                                 \
+          && "dp_dll_steps: an emission was refused within the headroom "     \
+             "dp_dll_steps_max_out() covers: the bound is wrong")
+#else
+#define DLL_BOUND_ENTER(state, x_len) ((void)0)
+#define DLL_BOUND_STEERED(state) ((void)0)
+#define DLL_BOUND_REFUSED(max_out) ((void)0)
+#endif
+
 static JM_FORCEINLINE size_t
 dll_steps_impl (dp_dll_state_t *state, const float _Complex *x, size_t x_len,
                 float _Complex *out, size_t max_out, int tlm_on)
 {
   size_t emitted = 0;
+  DLL_BOUND_ENTER (state, x_len);
   /* segments == 1: coherent full-epoch integrate-and-dump (one prompt/period).
    */
   if (state->segments <= 1)
@@ -1123,9 +1171,12 @@ dll_steps_impl (dp_dll_state_t *state, const float _Complex *x, size_t x_len,
              look-back's winner is this epoch's own raw prompt sum. */
           state->win_p = state->acc_p;
           dll_update (state);
+          DLL_BOUND_STEERED (state);
           lock_look (state, prompt, noise);
           if (emitted < max_out)
             out[emitted++] = prompt;
+          else
+            DLL_BOUND_REFUSED (max_out);
           state->acc_e = 0.0f;
           state->acc_p = 0.0f;
           state->acc_l = 0.0f;
@@ -1205,9 +1256,13 @@ dll_steps_impl (dp_dll_state_t *state, const float _Complex *x, size_t x_len,
           float _Complex part  = state->acc_p / (float)state->seg_norm;
           float _Complex noise = state->acc_o / (float)state->seg_norm;
           if (state->sym_period > 0.0)
-            aid_look (state, part, noise,
-                      state->acc_e / (float)state->seg_norm,
-                      state->acc_l / (float)state->seg_norm);
+            {
+              /* the symbol aid steers here, once per symbol window */
+              aid_look (state, part, noise,
+                        state->acc_e / (float)state->seg_norm,
+                        state->acc_l / (float)state->seg_norm);
+              DLL_BOUND_STEERED (state);
+            }
           else
             lock_look (state, part, noise);
           state->chunk_p[state->seg_idx] = state->acc_p;
@@ -1310,6 +1365,7 @@ dll_steps_impl (dp_dll_state_t *state, const float _Complex *x, size_t x_len,
                   double best_mag = best_abs * tsamps;
                   dll_steer (state, (double)me * me, (double)ml * ml,
                              best_mag * best_mag);
+                  DLL_BOUND_STEERED (state);
                 }
 
               /* Output: this epoch's own natural chunk sums, each over the
@@ -1346,9 +1402,13 @@ dll_steps_impl (dp_dll_state_t *state, const float _Complex *x, size_t x_len,
               const double lvl
                   = state->out_level > 0.0 ? state->out_level : 1.0;
               for (size_t k = 0; k < w; k++)
-                if (emitted < max_out)
-                  out[emitted++]
-                      = state->chunk_p[k] / (float)(state->seg_norm * lvl);
+                {
+                  if (emitted < max_out)
+                    out[emitted++]
+                        = state->chunk_p[k] / (float)(state->seg_norm * lvl);
+                  else
+                    DLL_BOUND_REFUSED (max_out);
+                }
 
               /* Step 6 (Python: `backward_sums = partial_sums[::-1]
                  .cumsum()`, returned for the NEXT call's own

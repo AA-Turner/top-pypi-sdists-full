@@ -100,9 +100,9 @@ def sync_detailed(
     log, which would read as "your build printed nothing". Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        deployment_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        deployment_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (int | Unset):  Default: 0.
 
@@ -144,9 +144,9 @@ def sync(
     log, which would read as "your build printed nothing". Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        deployment_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        deployment_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (int | Unset):  Default: 0.
 
@@ -183,9 +183,9 @@ async def asyncio_detailed(
     log, which would read as "your build printed nothing". Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        deployment_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        deployment_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (int | Unset):  Default: 0.
 
@@ -225,9 +225,9 @@ async def asyncio(
     log, which would read as "your build printed nothing". Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        deployment_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        deployment_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (int | Unset):  Default: 0.
 

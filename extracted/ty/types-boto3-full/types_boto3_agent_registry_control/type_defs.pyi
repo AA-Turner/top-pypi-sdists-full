@@ -27,13 +27,16 @@ from .literals import (
     AgentCoreRuntimeServerProtocolType,
     AssociationApprovalStatusType,
     AssociationStatusType,
+    AutoDetectionScopeType,
     AutoDetectionStatusType,
     BotCategoryType,
     ClaimMatchOperatorTypeType,
     CustomMetadataSchemaComplianceStatusType,
     EndpointIpAddressTypeType,
     InboundTokenClaimValueTypeType,
+    QuarantineStatusType,
     RecordTypeType,
+    RecordVisibilityConfigurationChangeType,
     RegistryAuthorizerTypeType,
     RegistryFilterNameType,
     RegistryRecordCredentialProviderTypeType,
@@ -96,6 +99,7 @@ __all__ = (
     "CreateRegistryRecordResponseTypeDef",
     "CreateRegistryRequestTypeDef",
     "CreateRegistryResponseTypeDef",
+    "CurrentRecordVisibilityConfigurationTypeDef",
     "CustomClaimValidationTypeOutputTypeDef",
     "CustomClaimValidationTypeTypeDef",
     "CustomClaimValidationTypeUnionTypeDef",
@@ -119,11 +123,15 @@ __all__ = (
     "DescriptorsOutputTypeDef",
     "DescriptorsTypeDef",
     "DescriptorsUnionTypeDef",
+    "DevOpsAgentAgentSpaceSourceDetailsOutputTypeDef",
+    "DevOpsAgentAgentSpaceSourceDetailsTypeDef",
+    "DevOpsAgentAgentSpaceSourceDetailsUnionTypeDef",
     "DisassociatePublisherRequestTypeDef",
     "DiscoveryConfigurationOutputTypeDef",
     "DiscoveryConfigurationTypeDef",
     "DiscoveryConfigurationUnionTypeDef",
     "DomainChallengeTypeDef",
+    "EksDeploymentSourceDetailsTypeDef",
     "EmptyResponseMetadataTypeDef",
     "EncryptionConfigurationTypeDef",
     "GetPublisherRequestTypeDef",
@@ -160,6 +168,7 @@ __all__ = (
     "McpToolsDescriptorTypeDef",
     "OAuth2AuthorizationDataTypeDef",
     "PaginatorConfigTypeDef",
+    "PendingRecordVisibilityConfigurationTypeDef",
     "PrivateEndpointOutputTypeDef",
     "PrivateEndpointOverrideOutputTypeDef",
     "PrivateEndpointOverrideTypeDef",
@@ -173,7 +182,16 @@ __all__ = (
     "PublisherAssociationTypeDef",
     "PublisherSummaryTypeDef",
     "PublisherTypeDef",
+    "QuarantineRegisteredWorkloadRequestTypeDef",
+    "QuarantineRegisteredWorkloadResponseTypeDef",
+    "QuickAgentSourceDetailsOutputTypeDef",
+    "QuickAgentSourceDetailsTypeDef",
+    "QuickAgentSourceDetailsUnionTypeDef",
     "RecordTypeSchemaOverrideTypeDef",
+    "RecordVisibilityConfigurationDeleteTypeDef",
+    "RecordVisibilityConfigurationPutTypeDef",
+    "RecordVisibilityConfigurationStateTypeDef",
+    "RecordVisibilityConfigurationUpdateTypeDef",
     "RegistryFilterTypeDef",
     "RegistryRecordArtifactDownloadTypeDef",
     "RegistryRecordArtifactUploadTypeDef",
@@ -188,6 +206,7 @@ __all__ = (
     "RegistryRecordOAuthCredentialProviderOutputTypeDef",
     "RegistryRecordOAuthCredentialProviderTypeDef",
     "RegistryRecordOAuthCredentialProviderUnionTypeDef",
+    "RegistryRecordPublisherAssociationTypeDef",
     "RegistryRecordSummaryTypeDef",
     "RegistryRecordSynchronizedSourceTypeDef",
     "RegistrySummaryTypeDef",
@@ -204,6 +223,9 @@ __all__ = (
     "SubmitRegistryRecordForApprovalRequestTypeDef",
     "SubmitRegistryRecordForApprovalResponseTypeDef",
     "TagResourceRequestTypeDef",
+    "TimestampTypeDef",
+    "UnquarantineRegisteredWorkloadRequestTypeDef",
+    "UnquarantineRegisteredWorkloadResponseTypeDef",
     "UntagResourceRequestTypeDef",
     "UpdatePublisherAssociationApprovalStatusRequestTypeDef",
     "UpdateRegistryRecordRequestTypeDef",
@@ -300,7 +322,7 @@ class ClaimMatchValueTypeOutputTypeDef(TypedDict):
     matchValueStringList: NotRequired[list[str]]
 
 class AutoDetectionConfigurationTypeDef(TypedDict):
-    scope: Literal["ORGANIZATION"]
+    scope: AutoDetectionScopeType
     enabled: bool
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
@@ -319,6 +341,10 @@ class DomainChallengeTypeDef(TypedDict):
 class EncryptionConfigurationTypeDef(TypedDict):
     kmsKeyArn: str
 
+class CurrentRecordVisibilityConfigurationTypeDef(TypedDict):
+    document: str
+    revision: str
+
 class CustomDescriptorTypeDef(TypedDict):
     data: NotRequired[str]
 
@@ -336,8 +362,22 @@ class DeleteRegistryRecordRequestTypeDef(TypedDict):
 class DeleteRegistryRequestTypeDef(TypedDict):
     registryId: str
 
+class DevOpsAgentAgentSpaceSourceDetailsOutputTypeDef(TypedDict):
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+TimestampTypeDef = Union[datetime, str]
+
 class DisassociatePublisherRequestTypeDef(TypedDict):
     recordArn: str
+
+class EksDeploymentSourceDetailsTypeDef(TypedDict):
+    clusterArn: str
+    namespace: str
+    deploymentName: str
+    workloadType: str
+    serviceAccountName: NotRequired[str]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 class GetPublisherRequestTypeDef(TypedDict):
     publisherArn: str
@@ -353,6 +393,12 @@ class WaiterConfigTypeDef(TypedDict):
 class RegistryRecordArtifactDownloadTypeDef(TypedDict):
     sha256: NotRequired[str]
     downloadUrl: NotRequired[str]
+
+class RegistryRecordPublisherAssociationTypeDef(TypedDict):
+    publicIdentifier: str
+    publisherArn: str
+    status: AssociationStatusType
+    statusReason: NotRequired[str]
 
 class GetRegistryRequestTypeDef(TypedDict):
     registryId: str
@@ -414,6 +460,10 @@ class McpToolsDescriptorTypeDef(TypedDict):
     data: NotRequired[str]
     dataSchemaVersion: NotRequired[str]
 
+class PendingRecordVisibilityConfigurationTypeDef(TypedDict):
+    change: RecordVisibilityConfigurationChangeType
+    document: NotRequired[str]
+
 class SelfManagedLatticeResourceTypeDef(TypedDict):
     resourceConfigurationIdentifier: NotRequired[str]
 
@@ -421,6 +471,22 @@ class ProvenanceSummaryTypeDef(TypedDict):
     relation: Literal["DETECTED_FROM"]
     sourceId: str
     sourceType: NotRequired[SourceTypeType]
+
+class QuarantineRegisteredWorkloadRequestTypeDef(TypedDict):
+    registryId: str
+    recordId: str
+    reason: str
+
+class QuickAgentSourceDetailsOutputTypeDef(TypedDict):
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+class RecordVisibilityConfigurationDeleteTypeDef(TypedDict):
+    revision: NotRequired[str]
+
+class RecordVisibilityConfigurationPutTypeDef(TypedDict):
+    document: str
+    revision: NotRequired[str]
 
 class RegistryRecordIamCredentialProviderTypeDef(TypedDict):
     roleArn: NotRequired[str]
@@ -457,6 +523,10 @@ class SubmitRegistryRecordForApprovalRequestTypeDef(TypedDict):
 class TagResourceRequestTypeDef(TypedDict):
     resourceArn: str
     tags: Mapping[str, str]
+
+class UnquarantineRegisteredWorkloadRequestTypeDef(TypedDict):
+    registryId: str
+    recordId: str
 
 class UntagResourceRequestTypeDef(TypedDict):
     resourceArn: str
@@ -527,12 +597,28 @@ class ListTagsForResourceResponseTypeDef(TypedDict):
     tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class QuarantineRegisteredWorkloadResponseTypeDef(TypedDict):
+    registryArn: str
+    recordArn: str
+    recordId: str
+    quarantineStatus: QuarantineStatusType
+    reason: str
+    quarantineRequestedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class SubmitRegistryRecordForApprovalResponseTypeDef(TypedDict):
     registryArn: str
     recordArn: str
     recordId: str
     status: RegistryRecordStatusType
     updatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UnquarantineRegisteredWorkloadResponseTypeDef(TypedDict):
+    registryArn: str
+    recordArn: str
+    recordId: str
+    quarantineStatus: QuarantineStatusType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class UpdateRegistryRecordStatusResponseTypeDef(TypedDict):
@@ -625,6 +711,14 @@ class CustomMetadataSchemaConfigurationTypeDef(TypedDict):
     defaultSchema: NotRequired[str]
     recordTypeSchemaOverrides: NotRequired[Sequence[RecordTypeSchemaOverrideTypeDef]]
 
+class DevOpsAgentAgentSpaceSourceDetailsTypeDef(TypedDict):
+    createdAt: NotRequired[TimestampTypeDef]
+    updatedAt: NotRequired[TimestampTypeDef]
+
+class QuickAgentSourceDetailsTypeDef(TypedDict):
+    createdAt: NotRequired[TimestampTypeDef]
+    updatedAt: NotRequired[TimestampTypeDef]
+
 class GetRegistryRecordRequestWaitTypeDef(TypedDict):
     registryId: str
     recordId: str
@@ -671,6 +765,10 @@ ManagedVpcResourceUnionTypeDef = Union[ManagedVpcResourceTypeDef, ManagedVpcReso
 class McpServerAdditionalDataTypeDef(TypedDict):
     tools: NotRequired[McpToolsDescriptorTypeDef]
 
+class RecordVisibilityConfigurationStateTypeDef(TypedDict):
+    current: NotRequired[CurrentRecordVisibilityConfigurationTypeDef]
+    pending: NotRequired[PendingRecordVisibilityConfigurationTypeDef]
+
 class PrivateEndpointOutputTypeDef(TypedDict):
     selfManagedLatticeResource: NotRequired[SelfManagedLatticeResourceTypeDef]
     managedVpcResource: NotRequired[ManagedVpcResourceOutputTypeDef]
@@ -690,7 +788,13 @@ class RegistryRecordSummaryTypeDef(TypedDict):
     createdByAutoDetection: NotRequired[bool]
     createdBy: NotRequired[str]
     provenanceSummaryList: NotRequired[list[ProvenanceSummaryTypeDef]]
+    publisherAssociation: NotRequired[RegistryRecordPublisherAssociationTypeDef]
     customMetadataSchemaComplianceStatus: NotRequired[CustomMetadataSchemaComplianceStatusType]
+    quarantineStatus: NotRequired[QuarantineStatusType]
+
+class RecordVisibilityConfigurationUpdateTypeDef(TypedDict):
+    put: NotRequired[RecordVisibilityConfigurationPutTypeDef]
+    delete: NotRequired[RecordVisibilityConfigurationDeleteTypeDef]
 
 class RegistryRecordCredentialProviderUnionOutputTypeDef(TypedDict):
     oauthCredentialProvider: NotRequired[RegistryRecordOAuthCredentialProviderOutputTypeDef]
@@ -745,6 +849,12 @@ class ListPublishersResponseTypeDef(TypedDict):
 
 CustomMetadataSchemaConfigurationUnionTypeDef = Union[
     CustomMetadataSchemaConfigurationTypeDef, CustomMetadataSchemaConfigurationOutputTypeDef
+]
+DevOpsAgentAgentSpaceSourceDetailsUnionTypeDef = Union[
+    DevOpsAgentAgentSpaceSourceDetailsTypeDef, DevOpsAgentAgentSpaceSourceDetailsOutputTypeDef
+]
+QuickAgentSourceDetailsUnionTypeDef = Union[
+    QuickAgentSourceDetailsTypeDef, QuickAgentSourceDetailsOutputTypeDef
 ]
 
 class PrivateEndpointTypeDef(TypedDict):
@@ -842,11 +952,13 @@ class AgentCoreGatewaySourceDetailsOutputTypeDef(TypedDict):
     authorizerType: NotRequired[str]
     authorizerConfiguration: NotRequired[AuthorizerConfigurationOutputTypeDef]
     workloadIdentityDetails: NotRequired[WorkloadIdentityDetailsTypeDef]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 class AgentCoreRuntimeSourceDetailsOutputTypeDef(TypedDict):
     protocolConfiguration: NotRequired[AgentCoreRuntimeProtocolConfigurationTypeDef]
     authorizerConfiguration: NotRequired[AuthorizerConfigurationOutputTypeDef]
     workloadIdentityDetails: NotRequired[WorkloadIdentityDetailsTypeDef]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 class DiscoveryConfigurationOutputTypeDef(TypedDict):
     authorizerConfiguration: NotRequired[AuthorizerConfigurationOutputTypeDef]
@@ -900,6 +1012,9 @@ class CustomJWTAuthorizerConfigurationTypeDef(TypedDict):
 class SourceDetailsOutputTypeDef(TypedDict):
     agentcoreRuntime: NotRequired[AgentCoreRuntimeSourceDetailsOutputTypeDef]
     agentcoreGateway: NotRequired[AgentCoreGatewaySourceDetailsOutputTypeDef]
+    quickAgent: NotRequired[QuickAgentSourceDetailsOutputTypeDef]
+    devopsAgentAgentSpace: NotRequired[DevOpsAgentAgentSpaceSourceDetailsOutputTypeDef]
+    eksDeployment: NotRequired[EksDeploymentSourceDetailsTypeDef]
 
 class GetRegistryResponseTypeDef(TypedDict):
     name: str
@@ -913,6 +1028,7 @@ class GetRegistryResponseTypeDef(TypedDict):
     status: RegistryStatusType
     statusReason: str
     autoDetection: AutoDetectionTypeDef
+    recordVisibilityConfigurationState: RecordVisibilityConfigurationStateTypeDef
     createdAt: datetime
     updatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
@@ -941,6 +1057,7 @@ class UpdateRegistryResponseTypeDef(TypedDict):
     status: RegistryStatusType
     statusReason: str
     autoDetection: AutoDetectionTypeDef
+    recordVisibilityConfigurationState: RecordVisibilityConfigurationStateTypeDef
     createdAt: datetime
     updatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1023,6 +1140,11 @@ class GetRegistryRecordResponseTypeDef(TypedDict):
     createdBy: str
     customMetadata: dict[str, Any]
     customMetadataSchemaComplianceStatus: CustomMetadataSchemaComplianceStatusType
+    quarantineStatus: QuarantineStatusType
+    quarantinedBy: str
+    quarantinedAt: datetime
+    quarantineReason: str
+    publisherAssociation: RegistryRecordPublisherAssociationTypeDef
     artifact: RegistryRecordArtifactDownloadTypeDef
     synchronizedSource: RegistryRecordSynchronizedSourceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1046,6 +1168,10 @@ class UpdateRegistryRecordResponseTypeDef(TypedDict):
     createdBy: str
     customMetadata: dict[str, Any]
     customMetadataSchemaComplianceStatus: CustomMetadataSchemaComplianceStatusType
+    quarantineStatus: QuarantineStatusType
+    quarantinedBy: str
+    quarantinedAt: datetime
+    quarantineReason: str
     authorizationData: AuthorizationDataTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1084,11 +1210,13 @@ class AgentCoreGatewaySourceDetailsTypeDef(TypedDict):
     authorizerType: NotRequired[str]
     authorizerConfiguration: NotRequired[AuthorizerConfigurationUnionTypeDef]
     workloadIdentityDetails: NotRequired[WorkloadIdentityDetailsTypeDef]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 class AgentCoreRuntimeSourceDetailsTypeDef(TypedDict):
     protocolConfiguration: NotRequired[AgentCoreRuntimeProtocolConfigurationTypeDef]
     authorizerConfiguration: NotRequired[AuthorizerConfigurationUnionTypeDef]
     workloadIdentityDetails: NotRequired[WorkloadIdentityDetailsTypeDef]
+    workloadIdentityTemplateArn: NotRequired[str]
 
 class UpdatedAuthorizerConfigurationTypeDef(TypedDict):
     optionalValue: NotRequired[AuthorizerConfigurationUnionTypeDef]
@@ -1123,6 +1251,7 @@ class CreateRegistryRequestTypeDef(TypedDict):
     approvalConfiguration: NotRequired[ApprovalConfigurationUnionTypeDef]
     customMetadataSchemaConfiguration: NotRequired[CustomMetadataSchemaConfigurationUnionTypeDef]
     autoDetectionConfiguration: NotRequired[AutoDetectionConfigurationTypeDef]
+    recordVisibilityConfiguration: NotRequired[str]
 
 class AgentSkillsAdditionalDataTypeDef(TypedDict):
     skillMd: NotRequired[AgentSkillsMdDescriptorTypeDef]
@@ -1165,6 +1294,9 @@ class UpdatedSignatureAgentCardDescriptorFieldsTypeDef(TypedDict):
 class SourceDetailsTypeDef(TypedDict):
     agentcoreRuntime: NotRequired[AgentCoreRuntimeSourceDetailsUnionTypeDef]
     agentcoreGateway: NotRequired[AgentCoreGatewaySourceDetailsUnionTypeDef]
+    quickAgent: NotRequired[QuickAgentSourceDetailsUnionTypeDef]
+    devopsAgentAgentSpace: NotRequired[DevOpsAgentAgentSpaceSourceDetailsUnionTypeDef]
+    eksDeployment: NotRequired[EksDeploymentSourceDetailsTypeDef]
 
 class UpdateRegistryRequestTypeDef(TypedDict):
     registryId: str
@@ -1174,6 +1306,7 @@ class UpdateRegistryRequestTypeDef(TypedDict):
     approvalConfiguration: NotRequired[UpdatedApprovalConfigurationTypeDef]
     customMetadataSchemaConfiguration: NotRequired[UpdatedCustomMetadataSchemaConfigurationTypeDef]
     autoDetectionConfiguration: NotRequired[UpdatedAutoDetectionConfigurationTypeDef]
+    recordVisibilityConfiguration: NotRequired[RecordVisibilityConfigurationUpdateTypeDef]
 
 class AgentSkillsDefinitionDescriptorTypeDef(TypedDict):
     data: NotRequired[str]
@@ -1240,9 +1373,9 @@ class CreateRegistryRecordRequestTypeDef(TypedDict):
     registryId: str
     name: str
     recordType: RecordTypeType
-    descriptors: DescriptorsUnionTypeDef
     displayName: NotRequired[str]
     description: NotRequired[str]
+    descriptors: NotRequired[DescriptorsUnionTypeDef]
     artifact: NotRequired[RegistryRecordArtifactUploadTypeDef]
     recordVersion: NotRequired[str]
     clientToken: NotRequired[str]

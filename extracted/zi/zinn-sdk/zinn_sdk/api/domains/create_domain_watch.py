@@ -83,9 +83,9 @@ def sync_detailed(
     clears `removed_at`, and it must be a deliberate act by the customer rather than a side effect of a
     provision.
 
-    ⛔ **Which org (D51530).** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the
-    caller's one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403`
-    for the header); a caller in several orgs who names none gets `422` rather than a guess.
+    ⛔ **Which org.** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the caller's
+    one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403` for the
+    header); a caller in several orgs who names none gets `422` rather than a guess.
 
     Args:
         body (DomainWatchCreate):
@@ -126,9 +126,9 @@ def sync(
     clears `removed_at`, and it must be a deliberate act by the customer rather than a side effect of a
     provision.
 
-    ⛔ **Which org (D51530).** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the
-    caller's one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403`
-    for the header); a caller in several orgs who names none gets `422` rather than a guess.
+    ⛔ **Which org.** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the caller's
+    one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403` for the
+    header); a caller in several orgs who names none gets `422` rather than a guess.
 
     Args:
         body (DomainWatchCreate):
@@ -164,9 +164,9 @@ async def asyncio_detailed(
     clears `removed_at`, and it must be a deliberate act by the customer rather than a side effect of a
     provision.
 
-    ⛔ **Which org (D51530).** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the
-    caller's one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403`
-    for the header); a caller in several orgs who names none gets `422` rather than a guess.
+    ⛔ **Which org.** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the caller's
+    one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403` for the
+    header); a caller in several orgs who names none gets `422` rather than a guess.
 
     Args:
         body (DomainWatchCreate):
@@ -205,9 +205,9 @@ async def asyncio(
     clears `removed_at`, and it must be a deliberate act by the customer rather than a side effect of a
     provision.
 
-    ⛔ **Which org (D51530).** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the
-    caller's one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403`
-    for the header); a caller in several orgs who names none gets `422` rather than a guess.
+    ⛔ **Which org.** The org named by body `org_id`, else by the `X-Zinn-Org` header, else the caller's
+    one org. A named org outside the caller's scope is refused (`404` for body `org_id`, `403` for the
+    header); a caller in several orgs who names none gets `422` rather than a guess.
 
     Args:
         body (DomainWatchCreate):

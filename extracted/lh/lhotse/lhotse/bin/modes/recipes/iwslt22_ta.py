@@ -25,7 +25,7 @@ from lhotse.utils import Pathlike
 )
 @click.option(
     "--langs",
-    default="",
+    default="ta,eng",
     help="Comma-separated list of language abbreviations for source and target languages",
 )
 def iwslt22_ta(
@@ -52,6 +52,6 @@ def iwslt22_ta(
         splits,
         output_dir=output_dir,
         num_jobs=num_jobs,
-        clean=normalize_text,
+        normalize_text=normalize_text,
         langs=langs_list,
     )

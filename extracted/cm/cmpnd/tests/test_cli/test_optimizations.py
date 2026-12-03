@@ -16,6 +16,7 @@ from cmpnd.cli.api_client import ApiClient, CliError
 from cmpnd.cli.commands import optimizations, top
 from cmpnd.cli.commands.optimizations import (
     handle_cancel,
+    handle_candidate,
     handle_candidates,
     handle_compare,
     handle_compare_failed_examples,
@@ -319,6 +320,11 @@ class TestOptimizationsContinue:
             returned = handle_continue(_client_with_account(mock_client), args)
         return returned, m_start, m_wait
 
+    def test_it_takes_a_proposal_budget(self, mock_client):
+        _, m_start, _ = self._run(mock_client, ["--max-proposals", "5"])
+        kwargs = m_start.call_args.kwargs
+        assert (kwargs["max_proposals"], kwargs["max_metric_calls"], kwargs["auto"]) == (5, None, None)
+
     def test_it_waits_and_prints_the_best_program_as_optimize_does(self, mock_client, capsys):
         returned, m_start, m_wait = self._run(
             mock_client, ["--candidate", "ca_U0IdawjhyJbz", "--max-metric-calls", "30"]
@@ -424,6 +430,38 @@ class TestOptimizationsContinue:
             handle_continue(_client_with_account(mock_client), args)
         m_start.assert_not_called()
 
+    def test_lm_overrides_set_the_students_settings_and_name_themselves(self, mock_client, capsys):
+        """`--lm-override` builds `cmpnd.LMOverrides` as `cmpnd deploy` does, and the receipt names them."""
+        tuned = {**_STARTED, "lm_overrides": {"reasoning_effort": "high", "max_tokens": 2000}}
+        _, m_start, _ = self._run(
+            mock_client,
+            ["--lm-override", "reasoning_effort=high", "--lm-override", "max_tokens=2000", "--auto", "light", "--json"],
+            started=tuned,
+        )
+        overrides = m_start.call_args.kwargs["lm_overrides"]
+        assert overrides == cmpnd.LMOverrides(reasoning_effort="high", max_tokens=2000)
+        out, err = capsys.readouterr()
+        assert "with the student settings max_tokens=2000, reasoning_effort=high" in err
+        assert json.loads(out)["lm_overrides"] == {"reasoning_effort": "high", "max_tokens": 2000}
+
+    def test_a_continuation_with_no_lm_overrides_sends_none(self, mock_client, capsys):
+        _, m_start, _ = self._run(mock_client, ["--auto", "light"])
+        assert m_start.call_args.kwargs["lm_overrides"] is None
+        assert "student settings" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (["--lm-override", "temprature=0.2"], "temperature"),
+            (["--lm-override", "max_tokens=lots"], "max_tokens takes an integer"),
+        ],
+        ids=["an unknown key", "a value of the wrong type"],
+    )
+    def test_an_lm_override_the_parser_cannot_read_is_refused(self, argv, message, capsys):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["optimizations", "continue", "op_abc", "--auto", "light", *argv])
+        assert message in capsys.readouterr().err
+
     def test_a_continuation_with_no_model_sends_none(self, mock_client, capsys):
         _, m_start, _ = self._run(mock_client, ["--auto", "light"])
         kwargs = m_start.call_args.kwargs
@@ -528,6 +566,66 @@ class TestOptimizationsContinue:
         m_start.assert_not_called()
 
 
+class TestOptimizationsDeploy:
+    """`deploy` asks for the version that runs one candidate and prints its id."""
+
+    _ANSWER = {"deployment_id": "d_version", "status": "pending", "program_id": "p_1", "created": True}
+
+    def _deploy(self, monkeypatch, argv, status=201, body=None):
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(status, json=self._ANSWER if body is None else body)
+
+        real = _http.new_client
+        monkeypatch.setattr(_http, "new_client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+        args = _build_parser().parse_args(["optimizations", "deploy", "op_abc", *argv])
+        assert args.func is optimizations.handle_deploy
+        return optimizations.handle_deploy(ApiClient("ct_test_key", "http://serve.test"), args), seen
+
+    def test_it_posts_the_route_and_prints_the_version(self, monkeypatch, capsys):
+        returned, seen = self._deploy(monkeypatch, ["--candidate", "ca_one"])
+        assert returned is None
+        (request,) = seen
+        assert (request.method, request.url.path) == ("POST", "/api/v1/optimizations/op_abc/candidates/ca_one/deploy")
+        out, err = capsys.readouterr()
+        assert out.strip() == "d_version"
+        assert (
+            "Created d_version from ca_one of op_abc. To send runs to it, point a tag at it: "
+            "`cmpnd programs tag <program> <tag> d_version`." in err
+        )
+
+    def test_the_tag_hint_comes_from_the_hint_helper(self, monkeypatch):
+        real = top.hint_programs
+        with mock.patch.object(top, "hint_programs", autospec=True, side_effect=real) as hint:
+            self._deploy(monkeypatch, ["--candidate", "ca_one"])
+        hint.assert_called_once_with("tag", "<program>", "<tag>", "d_version")
+
+    def test_an_existing_version_says_so(self, monkeypatch, capsys):
+        self._deploy(monkeypatch, ["--candidate", "ca_one"], status=200, body={**self._ANSWER, "created": False})
+        out, err = capsys.readouterr()
+        assert out.strip() == "d_version"
+        assert "ca_one already has a deployment, d_version." in err
+
+    def test_json_prints_the_answer(self, monkeypatch):
+        returned, _ = self._deploy(monkeypatch, ["--candidate", "ca_one", "--json"])
+        assert returned == self._ANSWER
+
+    def test_a_refusal_is_a_cli_error(self, monkeypatch):
+        body = {"error": "optimization op_abc did not start from a deployment", "error_code": "no_deployment"}
+        with pytest.raises(CliError, match="did not start from a deployment"):
+            self._deploy(monkeypatch, ["--candidate", "ca_one"], status=409, body=body)
+
+    def test_a_missing_candidate_is_refused_before_any_request(self, monkeypatch):
+        def fail(**kw):
+            raise AssertionError("a request went out")
+
+        monkeypatch.setattr(_http, "new_client", fail)
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["optimizations", "deploy", "op_abc"])
+
+
 class TestOptimizationsDelete:
     def test_calls_correct_endpoint(self, mock_client):
         mock_client.delete.return_value = None
@@ -535,6 +633,39 @@ class TestOptimizationsDelete:
         result = handle_delete(mock_client, args)
         mock_client.delete.assert_called_once_with("/api/v1/optimizations/op_abc")
         assert result == {"deleted": "op_abc"}
+
+    def test_parses_from_the_command_line(self):
+        args = _build_parser().parse_args(["optimizations", "delete", "op_abc"])
+        assert args.func is handle_delete
+        assert args.id == "op_abc"
+
+    def test_help_states_which_runs_can_be_deleted(self, capsys):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["optimizations", "--help"])
+        listing = " ".join(capsys.readouterr().out.split())
+        assert "completed, cancelled, failed, interrupted or paused" in listing
+        assert "Cancel a running, pausing or queued run" in listing
+
+    def test_a_run_in_progress_surfaces_serves_message(self, monkeypatch):
+        sent: list[httpx.Request] = []
+        refusal = {
+            "error": "optimization run is running; cancel it before you delete it",
+            "error_code": "optimization_in_progress",
+            "code": "optimization_in_progress",
+            "status": "running",
+            "optimization_id": "op_abc",
+        }
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(409, json=refusal)
+
+        real = httpx.Client
+        monkeypatch.setattr(httpx, "Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle)))
+        client = ApiClient(api_key="test-key", endpoint="http://localhost:3000")
+        with pytest.raises(CliError, match="cancel it before you delete it"):
+            handle_delete(client, argparse.Namespace(id="op_abc"))
+        assert [(r.method, r.url.path) for r in sent] == [("DELETE", "/api/v1/optimizations/op_abc")]
 
 
 class TestOptimizationsCompare:
@@ -719,6 +850,19 @@ class TestOptimizationsListText:
         header, row = capsys.readouterr().out.splitlines()[:2]
         assert row[header.index("BEST") :].split()[0] == "0.000", row
 
+    def test_a_run_shows_its_proposals_beside_its_metric_calls(self, mock_client, capsys):
+        """A run with a proposal budget reads K/N, one that reported only its count reads
+        K, and one that reported neither reads a dash."""
+        budgeted = {**_OPEN_RUN, "max_proposals": 10, "current_proposals": 3}
+        counted = {**_SETTLED_RUN, "max_proposals": None, "current_proposals": 7}
+        mock_client.post.return_value = {"optimization_runs": [budgeted, counted, _SETTLED_RUN]}
+        handle_list(mock_client, _text(["list", "--text"]))
+        lines = capsys.readouterr().out.splitlines()
+        header = lines[0]
+        assert "PROPOSALS" in header, header
+        column = header.index("PROPOSALS")
+        assert [line[column:].split()[0] for line in lines[1:4]] == ["3/10", "7", "-"]
+
     def test_a_run_past_its_budget_says_why(self, mock_client, capsys):
         """The budget stops the search between iterations, so a settled run can count more
         metric calls than its budget. The table says so under the rows."""
@@ -894,9 +1038,101 @@ class TestOptimizationsCandidatesText:
         assert "0.557" in child and "accepted" in child, child
         assert "open" in table, "an open run's list says it grows"
 
+    def test_each_candidate_names_its_version(self, mock_client, capsys):
+        payload = json.loads(json.dumps(self._CANDIDATES))
+        payload["candidates"][0]["deployment_id"] = None
+        payload["candidates"][1]["deployment_id"] = "d_version"
+        mock_client.get.return_value = payload
+        handle_candidates(mock_client, _text(["candidates", "op_1", "--text"]))
+        lines = capsys.readouterr().out.splitlines()
+        assert "DEPLOYMENT" in next(line for line in lines if "CANDIDATE" in line)
+        assert "d_version" in next(line for line in lines if "ca_nextAAAAAAAA" in line)
+        assert "d_" not in next(line for line in lines if "ca_seedAAAAAAAA" in line)
+
     def test_full_prints_each_candidates_first_instruction_line(self, mock_client, capsys):
         payload = json.loads(json.dumps(self._CANDIDATES))
         payload["candidates"][1]["instructions"] = {"predict": "Spot rising trends.\nThen rank them."}
         mock_client.get.return_value = payload
         handle_candidates(mock_client, _text(["candidates", "op_1", "--full", "--text"]))
         assert "Spot rising trends." in capsys.readouterr().out
+
+
+class TestOptimizationsCandidate:
+    """`cmpnd optimizations candidate` prints one candidate as the candidate route answers it."""
+
+    _CANDIDATE = {
+        "optimization_run_id": "op_1",
+        "candidate_id": "ca_mergeAAAAAAA",
+        "idx": 3,
+        "is_seed": False,
+        "is_winner": False,
+        "letter": "A",
+        "picks": ["most_accurate"],
+        "parents": [{"candidate_id": "ca_leftAAAAAAAA", "idx": 1}, {"candidate_id": "ca_rightAAAAAAA", "idx": 2}],
+        "proposed_in_iteration": 6,
+        "reflection_model_name": "openai/gpt-4o",
+        "proposer": "InstructionProposer()",
+        "accuracy": 80.0,
+        "vs_seed": {"won": 3, "lost": 1, "verdict": "gain"},
+        "usage": {"traced_examples": 5, "median_latency_ms": 812.0, "mean_cost_usd": 0.0004},
+        "diff_base": {"kind": "winner", "kinds": ["parent", "winner"], "candidate_id": "ca_leftAAAAAAAA", "idx": 1},
+        "diff_bases": [
+            {"kind": "parent", "kinds": ["parent", "winner"], "candidate_id": "ca_leftAAAAAAAA", "idx": 1},
+            {"kind": "seed", "kinds": ["seed"], "candidate_id": "ca_seedAAAAAAAA", "idx": 0},
+        ],
+        "diff": [
+            {
+                "component": "respond",
+                "base": "Be terse.",
+                "candidate": "Be terse and exact.",
+                "changed": True,
+                "is_code": False,
+            },
+            {"component": "rank", "base": "Rank them.", "candidate": "Rank them.", "changed": False, "is_code": False},
+        ],
+        "diff_recorded": True,
+        "examples": [
+            {"example_id": "2", "score": 1.0, "base_score": 0.0},
+            {"example_id": "3", "score": 0.0, "base_score": 1.0},
+        ],
+    }
+
+    def test_reads_the_candidate_route(self, mock_client):
+        mock_client.get.return_value = self._CANDIDATE
+        result = handle_candidate(mock_client, _text(["candidate", "op_1", "ca_mergeAAAAAAA"]))
+        mock_client.get.assert_called_once_with("/api/v1/optimizations/op_1/candidates/ca_mergeAAAAAAA", params=None)
+        assert result == self._CANDIDATE
+
+    def test_diff_picks_the_base(self, mock_client):
+        mock_client.get.return_value = self._CANDIDATE
+        handle_candidate(mock_client, _text(["candidate", "op_1", "ca_mergeAAAAAAA", "--diff", "winner"]))
+        mock_client.get.assert_called_once_with(
+            "/api/v1/optimizations/op_1/candidates/ca_mergeAAAAAAA", params={"diff": "winner"}
+        )
+
+    def test_diff_takes_only_the_three_bases(self, capsys):
+        with pytest.raises(SystemExit):
+            _text(["candidate", "op_1", "ca_mergeAAAAAAA", "--diff", "parent2"])
+        assert "invalid choice" in capsys.readouterr().err
+
+    def test_text_names_the_parents_the_base_and_what_changed(self, mock_client, capsys):
+        mock_client.get.return_value = self._CANDIDATE
+        assert handle_candidate(mock_client, _text(["candidate", "op_1", "ca_mergeAAAAAAA", "--text"])) is None
+        out = capsys.readouterr().out
+        for want in (
+            "ca_mergeAAAAAAA",
+            "candidate 3",
+            "A",
+            "ca_leftAAAAAAAA (1)",
+            "ca_rightAAAAAAA (2)",
+            "iteration 6",
+            "openai/gpt-4o",
+            "80.0%",
+            "gain: better on 3, worse on 1",
+            "against ca_leftAAAAAAAA (1), the parent and winner",
+            "--diff seed",
+            "Be terse and exact.",
+            "better on 1, worse on 1",
+        ):
+            assert want in out, (want, out)
+        assert "Rank them." not in out, "an unchanged component prints no text"

@@ -9,6 +9,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from probe.sdk.hardware.resources.gpu import read_device_mask
+
 #: `disaggregation_mode` of an engine that serves only part of each request (prefill or decode).
 PD_MODES = frozenset({"prefill", "decode"})
 
@@ -45,14 +47,15 @@ def read_engine_devices(server_args: Any, environ: Mapping[str, str] = os.enviro
     ordinals_per_group = [[base + group * tp * pp * step + pp_rank * tp_per_node + tp_rank * step
                            for pp_rank in range(pp_per_node) for tp_rank in range(tp_per_node)]
                           for group in range(dp if is_routed else 1)]  # fmt: skip
-    visible = [entry.strip() for entry in environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if entry.strip()]
+    visible = [entry.strip() for entry in (read_device_mask(environ) or "").split(",") if entry.strip()]
     groups = tuple(",".join(_to_visible(ordinal, visible) for ordinal in ordinals) for ordinals in ordinals_per_group)
     mode = str(getattr(server_args, "disaggregation_mode", "") or "").lower()
     return EngineDevices(groups=groups, is_routed=is_routed, is_partial=nnodes > 1 or mode in PD_MODES)
 
 
 def _to_visible(ordinal: int, visible: list[str]) -> str:
-    """A CUDA ordinal as the device it names: its `CUDA_VISIBLE_DEVICES` entry, else the physical index."""
+    """A CUDA ordinal as the device it names: its device-mask entry (HIP's on AMD, else CUDA's), else the physical
+    index."""
     if not visible:
         return str(ordinal)
     if ordinal >= len(visible):

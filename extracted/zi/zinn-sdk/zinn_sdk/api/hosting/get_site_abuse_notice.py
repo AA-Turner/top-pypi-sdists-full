@@ -79,10 +79,10 @@ def sync_detailed(
     """Whether this site is suspended for an abuse report, and the review state.
 
      Requires `sites.view` on the site's org. Carries the abuse class and the report's customer-safe
-    summary only; the complainant's text is never returned (docs/1093 §9).
+    summary only; the complainant's text is never returned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -112,10 +112,10 @@ def sync(
     """Whether this site is suspended for an abuse report, and the review state.
 
      Requires `sites.view` on the site's org. Carries the abuse class and the report's customer-safe
-    summary only; the complainant's text is never returned (docs/1093 §9).
+    summary only; the complainant's text is never returned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -140,10 +140,10 @@ async def asyncio_detailed(
     """Whether this site is suspended for an abuse report, and the review state.
 
      Requires `sites.view` on the site's org. Carries the abuse class and the report's customer-safe
-    summary only; the complainant's text is never returned (docs/1093 §9).
+    summary only; the complainant's text is never returned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -171,10 +171,10 @@ async def asyncio(
     """Whether this site is suspended for an abuse report, and the review state.
 
      Requires `sites.view` on the site's org. Carries the abuse class and the report's customer-safe
-    summary only; the complainant's text is never returned (docs/1093 §9).
+    summary only; the complainant's text is never returned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

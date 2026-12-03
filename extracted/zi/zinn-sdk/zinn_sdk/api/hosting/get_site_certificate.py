@@ -75,9 +75,9 @@ def sync_detailed(
 
      Whether this site is served over HTTPS **on its own name**, and if not, why not.
 
-    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME (owner
-    ruling 2026-09-07, `docs/537`), because not every site sits behind a CDN and a site with DNS pointed
-    straight at our fleet needs a publicly-trusted certificate of its own.
+    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME,
+    because not every site sits behind a CDN and a site with DNS pointed straight at our fleet needs a
+    publicly-trusted certificate of its own.
 
     ⛔ `state` is never simply "no". `issued` / `pending` / `failed` with a reason are three different
     facts, and the failure directions are asymmetric: behind Cloudflare Full (strict) an uncovered host
@@ -94,7 +94,7 @@ def sync_detailed(
     domain rather than one certificate each.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -125,9 +125,9 @@ def sync(
 
      Whether this site is served over HTTPS **on its own name**, and if not, why not.
 
-    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME (owner
-    ruling 2026-09-07, `docs/537`), because not every site sits behind a CDN and a site with DNS pointed
-    straight at our fleet needs a publicly-trusted certificate of its own.
+    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME,
+    because not every site sits behind a CDN and a site with DNS pointed straight at our fleet needs a
+    publicly-trusted certificate of its own.
 
     ⛔ `state` is never simply "no". `issued` / `pending` / `failed` with a reason are three different
     facts, and the failure directions are asymmetric: behind Cloudflare Full (strict) an uncovered host
@@ -144,7 +144,7 @@ def sync(
     domain rather than one certificate each.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -170,9 +170,9 @@ async def asyncio_detailed(
 
      Whether this site is served over HTTPS **on its own name**, and if not, why not.
 
-    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME (owner
-    ruling 2026-09-07, `docs/537`), because not every site sits behind a CDN and a site with DNS pointed
-    straight at our fleet needs a publicly-trusted certificate of its own.
+    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME,
+    because not every site sits behind a CDN and a site with DNS pointed straight at our fleet needs a
+    publicly-trusted certificate of its own.
 
     ⛔ `state` is never simply "no". `issued` / `pending` / `failed` with a reason are three different
     facts, and the failure directions are asymmetric: behind Cloudflare Full (strict) an uncovered host
@@ -189,7 +189,7 @@ async def asyncio_detailed(
     domain rather than one certificate each.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -218,9 +218,9 @@ async def asyncio(
 
      Whether this site is served over HTTPS **on its own name**, and if not, why not.
 
-    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME (owner
-    ruling 2026-09-07, `docs/537`), because not every site sits behind a CDN and a site with DNS pointed
-    straight at our fleet needs a publicly-trusted certificate of its own.
+    Sites on our own fleet are served a per-vhost certificate the platform obtains itself by ACME,
+    because not every site sits behind a CDN and a site with DNS pointed straight at our fleet needs a
+    publicly-trusted certificate of its own.
 
     ⛔ `state` is never simply "no". `issued` / `pending` / `failed` with a reason are three different
     facts, and the failure directions are asymmetric: behind Cloudflare Full (strict) an uncovered host
@@ -237,7 +237,7 @@ async def asyncio(
     domain rather than one certificate each.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

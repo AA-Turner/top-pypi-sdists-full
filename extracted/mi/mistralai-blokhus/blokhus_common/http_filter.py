@@ -13,7 +13,7 @@ class HttpRequestFilter(WireModel):
     """A case-insensitive HTTP predicate; exactly one field must be set.
 
     Host predicates match the validated hostname. URL predicates match the full
-    HTTP URL. A matching top-level block filter rejects the request with HTTP 404.
+    HTTP URL. A matching top-level block filter refuses the request without a response.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
@@ -46,7 +46,6 @@ class HttpRequestFilter(WireModel):
 
 
 def _within_budget(root: HttpRequestFilter) -> HttpRequestFilter:
-    """Bound the filter the node compiles: node count, depth, and pattern bytes."""
     pending = [(root, 1)]
     nodes = pattern_bytes = 0
     while pending:

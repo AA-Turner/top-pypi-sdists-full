@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TExposeSpecInterfaceType0(str, Enum):
+class TExposeSpecInterfaceType0(StrEnum):
     GUI = "gui"
     MCP = "mcp"
     REST_API = "rest_api"

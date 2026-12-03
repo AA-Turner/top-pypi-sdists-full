@@ -18,7 +18,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -28,8 +28,9 @@ class AccessGraphEntitlementType(BaseModel):
     """ # noqa: E501
     type_id: StrictStr = Field(description="A unique identifier for this entitlement type.")
     type_label: StrictStr = Field(description="A human-readable label for this entitlement type.")
-    resource_type_id: StrictStr = Field(description="This must be the same string as a type_id from the declared resource types")
-    __properties: ClassVar[List[str]] = ["type_id", "type_label", "resource_type_id"]
+    resource_type_id: Optional[StrictStr] = Field(default='', description="Legacy single resource type of this entitlement type. Use `resource_type_ids` instead, which can name every resource type the entitlement lands on.")
+    resource_type_ids: Optional[List[StrictStr]] = Field(default=None, description="The resource types entitlements of this type land on. Each must be the same string as a type_id from the declared resource types; a tenant-wide entitlement type lists `ACCESS_GRAPH_GLOBAL_RESOURCE`. One entitlement held on several kinds of resource is one entitlement type listing all of them, not one type per resource type.")
+    __properties: ClassVar[List[str]] = ["type_id", "type_label", "resource_type_id", "resource_type_ids"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -84,7 +85,8 @@ class AccessGraphEntitlementType(BaseModel):
         _obj = cls.model_validate({
             "type_id": obj.get("type_id"),
             "type_label": obj.get("type_label"),
-            "resource_type_id": obj.get("resource_type_id")
+            "resource_type_id": obj.get("resource_type_id") if obj.get("resource_type_id") is not None else '',
+            "resource_type_ids": obj.get("resource_type_ids")
         })
         return _obj
 

@@ -17,11 +17,15 @@ from attn_gym.linear.kda.api import (
     KernelOptions,
     ReplayState,
     chunk_kda,
+    copy_replay_tails,
     paged_chunk_kda,
     recurrent_kda,
     recurrent_kda_decode,
 )
-from attn_gym.linear.kda.constants import MAX_GATE_LOWER_BOUND_MAGNITUDE
+from attn_gym.linear.kda.constants import (
+    MAX_GATE_LOWER_BOUND_MAGNITUDE,
+    WARPDRIVE_MAX_GATE_LOWER_BOUND_MAGNITUDE,
+)
 from attn_gym.linear.kda.gate import bound_gate
 from attn_gym.linear.kda.masking import (
     active_token_mask,
@@ -35,7 +39,8 @@ _BACKEND_EXPORTS = {
     # Staged primitives around the affine state boundary (stages.py) and the all-gather recipe
     # over them. Ownership plans live in attn_gym.linear.context_parallel.
     "ChunkKDASaved": "attn_gym.linear.kda.stages",
-    "ChunkKDACudnnSaved": "attn_gym.linear.kda.stages",
+    "ChunkKDAWarpdriveSaved": "attn_gym.linear.kda.stages",
+    "ChunkKDACudnnSaved": "attn_gym.linear.kda.stages",  # deprecated alias
     "chunk_kda_prepare": "attn_gym.linear.kda.stages",
     "chunk_kda_prepare_backward": "attn_gym.linear.kda.stages",
     "context_parallel_kda": "attn_gym.linear.kda.context_parallel",
@@ -56,9 +61,11 @@ __all__ = sorted(  # noqa: PLE0605 -- backend exports resolve lazily
         "KernelOptions",
         "ReplayState",
         "MAX_GATE_LOWER_BOUND_MAGNITUDE",
+        "WARPDRIVE_MAX_GATE_LOWER_BOUND_MAGNITUDE",
         "active_token_mask",
         "bound_gate",
         "chunk_kda",
+        "copy_replay_tails",
         "mask_inactive_token_gradients",
         "mask_inactive_tokens",
         "paged_chunk_kda",

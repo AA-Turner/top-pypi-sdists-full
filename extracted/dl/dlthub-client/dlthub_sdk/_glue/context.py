@@ -35,8 +35,8 @@ from dlthub_sdk._glue.urls import DEFAULT_BASE_URL
 from dlthub_sdk.errors import ScopeMissing, WaitTimeout
 
 if TYPE_CHECKING:
-    # Typing only: importing the transport here would pull every generated
-    # operation it wraps into `import dlthub_sdk`.
+    # Typing only: a runtime import of the transport pulls every generated
+    # operation that it wraps into `import dlthub_sdk`.
     # Current package
     from dlthub_sdk._gen.api.types import Unset
     from dlthub_sdk._glue.transport import AnyTransport, AsyncTransport, Transport
@@ -60,13 +60,12 @@ P_co = TypeVar("P_co", covariant=True)
 
 PAGE_SIZE = 100
 
-#: The platform caps a count here, so a count equal to it means "at least this
+#: The runtime caps a count here, so a count equal to it means "at least this
 #: many", not exactly this many.
 COUNT_CEILING = 10_001
 
-#: How a poll backs off. A run may finish in seconds or take hours, so the first
-#: few checks are quick and the interval then grows to a ceiling — a short run is
-#: noticed almost at once without a long one costing thousands of requests.
+#: A poll starts fast and backs off to a ceiling: a short job run returns at once,
+#: and a long one costs few requests.
 POLL_FIRST_DELAY = 1.0
 POLL_GROWTH = 1.5
 POLL_MAX_DELAY = 10.0
@@ -78,13 +77,13 @@ Listing = Callable[["AnyTransport", int, int], "_PageOf[P] | Awaitable[_PageOf[P
 
 
 def _total(_ctx: _Ctx[Any], page: _PageOf[object]) -> int:
-    # Shaped like a parse so `run` can drive it; the context goes unused.
+    # Shaped like a parse so `run` can drive it. The context goes unused.
     return int(page.total or 0)
 
 
 @dataclass
 class _Cursor:
-    """How far a walk has got, so both modes share the arithmetic.
+    """The position of a walk, so both modes share the arithmetic.
 
     Attributes:
         at: The next row to ask the server for.
@@ -99,8 +98,8 @@ class _Cursor:
         """Whether another page is worth fetching.
 
         Returns:
-            False once the caller's limit is satisfied, so ``limit=0`` fetches
-            nothing at all.
+            False when the limit of the caller is satisfied, so ``limit=0``
+            fetches nothing at all.
         """
         return self.remaining is None or self.remaining > 0
 
@@ -121,14 +120,14 @@ class _Cursor:
             total: How many rows the server says match.
 
         Returns:
-            True when the walk is over — an empty page ends it, so a server that
-            keeps reporting more than it returns cannot loop forever.
+            True when the walk is over. An empty page ends it, so a server that
+            reports more rows than it returns cannot loop forever.
         """
         self.at += rows
         if self.remaining is not None:
             self.remaining -= rows
-        # The platform rejects an offset at or past the ceiling, so a saturated
-        # total ends the walk there: the rows beyond it need a narrower filter.
+        # The runtime rejects an offset at or past the ceiling, so a saturated total
+        # ends the walk there. The rows beyond it need a narrower filter.
         return not rows or self.at >= min(total, COUNT_CEILING)
 
 
@@ -137,8 +136,8 @@ class _Backoff:
     """When to poll next, so both modes share the arithmetic.
 
     Attributes:
-        deadline: Monotonic time the caller's patience runs out, or ``None``.
-        delay: What the next sleep will be, before the deadline clamps it.
+        deadline: Monotonic time when the wait of the caller ends, or ``None``.
+        delay: The next sleep, before the deadline clamps it.
     """
 
     deadline: float | None
@@ -157,8 +156,8 @@ class _Backoff:
         """Take the next sleep and grow the one after it.
 
         Returns:
-            Seconds to wait, never past the deadline — so a timeout is not
-            overshot by most of an interval.
+            Seconds to wait, never past the deadline, so a wait does not
+            overshoot a timeout by most of an interval.
         """
         wait = self.delay
         self.delay = min(self.delay * POLL_GROWTH, POLL_MAX_DELAY)
@@ -183,7 +182,7 @@ class _PageOf(Protocol[P_co]):
 class _Ctx(Generic[M]):
     """Transport plus the scope resolved so far.
 
-    :meth:`narrow` copies the scope and keeps the transport, so navigating never
+    :meth:`narrow` copies the scope and keeps the transport, so navigation never
     rebuilds a client.
     """
 
@@ -196,10 +195,11 @@ class _Ctx(Generic[M]):
 
     @cached_property
     def is_async(self) -> bool:
-        """Whether this context's transport awaits.
+        """Whether the transport of this context awaits.
 
-        Read off the lifecycle method, which is the only name the two protocols
-        spell differently, so renaming an operation cannot break detection.
+        The SDK reads it from the lifecycle method, the only name that the two
+        protocols spell differently. So a renamed operation cannot break the
+        detection.
 
         Returns:
             True for an async transport.
@@ -216,17 +216,17 @@ class _Ctx(Generic[M]):
     ) -> _Ctx[M]:
         """Return a context with the given scope applied on top of this one.
 
-        Omitted values are inherited. Scope only ever widens: passing ``None``
-        inherits rather than clears.
+        Omitted values are inherited. Scope values only accumulate: ``None`` keeps
+        the current value.
 
         Args:
             organization_id: Organization to scope to, if any.
             workspace_id: Workspace to scope to, if any.
-            dataplane_url: Data plane the workspace lives on, if known.
+            dataplane_url: Data plane of the workspace, if known.
             job_id: Job to scope to, if any.
 
         Returns:
-            A narrowed context sharing this one's transport.
+            A narrowed context that shares the transport of this one.
         """
         return replace(
             self,
@@ -264,7 +264,7 @@ class _Ctx(Generic[M]):
         return parse(self, cast("P", call(self.transport)))
 
     def count(self, listing: Listing[object]) -> int | Awaitable[int]:
-        """Ask how many rows a listing would yield, without fetching them.
+        """Ask how many rows a listing yields, without reading them.
 
         Args:
             listing: The collection's listing, as passed to :meth:`page`.
@@ -284,14 +284,14 @@ class _Ctx(Generic[M]):
         limit: int | None = None,
         offset: int = 0,
     ) -> Iterable[R] | AsyncIterable[R]:
-        """Walk limit/offset pages lazily, parsing each row as it is yielded.
+        """Walk limit/offset pages lazily, and parse each row when it is yielded.
 
         Args:
             listing: The collection's listing.
             parse: An entity's ``_from_payload``, which this context is passed to.
-            limit: Stop after this many rows. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many rows, server-side.
+            limit: The most rows to return. ``None`` returns every row up to row
+                10,100, where the runtime stops paging.
+            offset: The number of rows that the runtime skips first.
 
         Returns:
             An ``Iterable`` of entities, or an ``AsyncIterable`` when async.
@@ -299,8 +299,8 @@ class _Ctx(Generic[M]):
         Raises:
             ValueError: ``limit`` or ``offset`` is negative.
         """
-        # Validated out here, not in the generators: a generator body would not
-        # run until the caller started iterating.
+        # Validated here, not in the generators: a generator body runs only when
+        # the iteration starts.
         if limit is not None and limit < 0:
             raise ValueError(f"limit must not be negative, got {limit}")
         if offset < 0:
@@ -323,7 +323,7 @@ class _Ctx(Generic[M]):
             cursor: Advanced by the number of rows the page held.
 
         Returns:
-            The page's entities, and whether the walk is over.
+            The entities of the page, and whether the walk is over.
         """
         rows = list(page.items or [])
         parsed = [parse(self, row) for row in rows]
@@ -364,7 +364,7 @@ class _Ctx(Generic[M]):
         open_: Callable[[AnyTransport], Iterator[P] | AsyncIterator[P]],
         parse: Callable[[_Ctx[Any], P], R],
     ) -> Iterable[R] | AsyncIterable[R]:
-        """Walk an open response body lazily, parsing each row as it arrives.
+        """Walk an open response body lazily, and parse each row when it arrives.
 
         Unlike :meth:`page` there is no cursor: the server decides when the body
         ends, so nothing is asked for twice.
@@ -407,14 +407,14 @@ class _Ctx(Generic[M]):
     ) -> R | Awaitable[R]:
         """Read something repeatedly until it settles.
 
-        Always reads once before sleeping, so the answer is fresh even when the
-        caller already knew it had settled.
+        It always reads once before it sleeps, so the answer is fresh even when
+        the caller already knew that it settled.
 
         Args:
             call: Receives the transport, returns its payload (or an awaitable).
             parse: An entity's ``_from_payload``, which this context is passed to.
             settled: Whether a parsed value is the final one.
-            timeout: Give up after this many seconds. ``None`` waits indefinitely.
+            timeout: The most seconds to wait. ``None`` waits indefinitely.
             subject: What is being waited on, for the timeout message.
 
         Returns:
@@ -424,7 +424,7 @@ class _Ctx(Generic[M]):
             WaitTimeout: The deadline passed while it was still unsettled.
             ValueError: ``timeout`` is negative.
         """
-        # Validated out here, not in the coroutine, which would not run until awaited.
+        # Validated here, not in the coroutine, which runs only when awaited.
         if timeout is not None and timeout < 0:
             raise ValueError(f"timeout must not be negative, got {timeout}")
         backoff = _Backoff(
@@ -453,7 +453,7 @@ class _Ctx(Generic[M]):
             time.sleep(backoff.sleep_for())
 
     def close(self) -> None | Awaitable[None]:
-        """Close the transport's connections.
+        """Close the connections of the transport.
 
         Returns:
             ``None``, or a coroutine to await when async.
@@ -467,39 +467,43 @@ class _Ctx(Generic[M]):
         """Return the workspace in scope.
 
         Returns:
-            The workspace id.
+            The workspace ID.
 
         Raises:
             ScopeMissing: No workspace in scope.
         """
         if self.workspace_id is None:
-            raise ScopeMissing("no workspace in scope; reach this through a workspace")
+            raise ScopeMissing(
+                "no workspace in scope. Reach this object through a workspace."
+            )
         return self.workspace_id
 
     def require_dataplane(self) -> str:
         """Return the data plane URL of the workspace in scope.
 
         Returns:
-            The data plane's base URL.
+            The base URL of the data plane.
 
         Raises:
             ScopeMissing: No workspace in scope, so no data plane is known.
         """
         if self.dataplane_url is None:
-            raise ScopeMissing("no data plane in scope; reach this through a workspace")
+            raise ScopeMissing(
+                "no data plane in scope. Reach this object through a workspace."
+            )
         return self.dataplane_url
 
     def require_organization(self) -> str:
         """Return the organization in scope.
 
         Returns:
-            The organization id.
+            The organization ID.
 
         Raises:
             ScopeMissing: No organization in scope.
         """
         if self.organization_id is None:
-            raise ScopeMissing("no organization in scope; pass organization_id")
+            raise ScopeMissing("no organization in scope. Pass organization_id.")
         return self.organization_id
 
     def scope_repr(self) -> str:

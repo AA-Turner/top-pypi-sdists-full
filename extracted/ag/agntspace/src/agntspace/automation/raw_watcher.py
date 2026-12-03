@@ -592,7 +592,11 @@ class RawWatcher:
     def _save_state(self) -> None:
         """Persist known files and their sizes to disk."""
         try:
-            self._state_path.write_text(
+            # Written beside the file, then renamed over it. A process
+            # killed during a plain write left half a file; the loader read
+            # that as "no state" and delivered every root file again.
+            tmp = self._state_path.with_name(self._state_path.name + ".tmp")
+            tmp.write_text(
                 json.dumps({
                     "known_files": list(self._known_files),
                     "known_sizes": self._known_sizes,
@@ -601,6 +605,7 @@ class RawWatcher:
                 }),
                 encoding="utf-8",
             )
+            os.replace(tmp, self._state_path)
         except Exception:
             log.debug("Could not save watcher state", exc_info=True)
 
@@ -1363,6 +1368,12 @@ class RawWatcher:
 
         def _has_library_evidence_in_any_kb(filename: str, stem: str) -> bool:
             """Walk every KB's library AND quarantine dirs for matching name/stem."""
+            # A file that proved to be one a base already holds under
+            # ANOTHER name has no name in any library. Its arrival is
+            # recorded instead; without this it stayed "new" and was copied
+            # into the inbox again every cycle.
+            if self._arrival_recorded(filename):
+                return True
             kb_root = self._resolve("knowledge")
             if not kb_root.is_dir():
                 return False
@@ -1447,6 +1458,17 @@ class RawWatcher:
 
         return successfully_known, unverified_skipped, unverified_paths
 
+    def _content_already_held(self, path: Path) -> bool:
+        """Does a base's library already hold these bytes? Asked of the
+        knowledge service; a watcher built without one (tools, tests of
+        other helpers) answers no and behaves as before."""
+        ask = getattr(self._kb, "holds_file", None)
+        return bool(ask(path)) if callable(ask) else False
+
+    def _arrival_recorded(self, name: str) -> bool:
+        ask = getattr(self._kb, "arrival_recorded", None)
+        return bool(ask(name)) if callable(ask) else False
+
     def _sync_detect_modifications(self, candidates: set[str]) -> set[str]:
         """Sync helper — return the subset of *candidates* whose mtime/size
         signals a content change since the last ingest.
@@ -1469,6 +1491,17 @@ class RawWatcher:
             old_mtime = self._known_mtimes.get(fpath)
             old_size = self._known_sizes.get(fpath, -1)
             if old_mtime is not None and st.st_mtime > old_mtime:
+                # A later modified time is not a change. Sync tools and
+                # editors touch it without changing a byte, and each touch
+                # used to deliver the file again (2026-11-24: one photo filed
+                # in four month folders). The bytes decide.
+                if st.st_size > 0 and self._content_already_held(Path(fpath)):
+                    log.info("Inbox watcher: %s was touched (mtime %s → %s) but its content is "
+                             "already in a library; not delivered again",
+                             Path(fpath).name, old_mtime, st.st_mtime)
+                    self._known_mtimes[fpath] = st.st_mtime
+                    self._known_sizes[fpath] = st.st_size
+                    continue
                 log.info("Inbox watcher: file modified (mtime %s → %s), re-processing: %s",
                          old_mtime, st.st_mtime, Path(fpath).name)
                 modified.add(fpath)

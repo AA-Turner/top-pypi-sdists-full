@@ -10,13 +10,9 @@ from loguru import logger
 from . import outcomes, skills
 from .llm import build_llm
 from .people_pages import splice
+from . import shipped
 
-SYSTEM = ("You add what the work shows about one KIND of work to the skill the owner keeps for it. Return 1 to 6 "
-          "markdown bullet lines, each one fact about how this work goes - what makes a close come open again, what to settle before "
-          "closing, and how the owner wants it written where HIS EDITS show it: what he changed in an agent's draft before he sent it, "
-          "said as the rule it shows and never as the one letter it came from - each ending with the evidence ids in brackets like "
-          "[ev: out12, rv15]. Only what the numbers, the lines and the edits support; never a number the facts do not carry, never a "
-          "name or figure out of one letter. Return nothing at all when they say nothing yet.")
+SYSTEM = shipped.prompt('skill-facts')
 EDITS_MAX, EDIT_CHARS = 6, 700
 SEEN = 'skill_edits_seen'           # {skill: the newest of his edits a proposal already read} - one edit is put to him once
 
@@ -40,11 +36,9 @@ def _seen(store) -> dict:
 
 def edits(store, slug: str, after: int = None) -> list:
     """What he changed before sending, on tasks worked from skill `slug`: [{'rid', 'draft', 'sent'}], newest first - a letter that went
-    (DeliveryState sent) whose words are not the draft's. `after`: only edits newer than that review (none: than the last a proposal read)."""
+    (its send confirmed) whose words are not the draft's. `after`: only edits newer than that review (none: than the last a proposal read)."""
     after = _seen(store).get(slug, 0) if after is None else after
-    rows = store._rows("SELECT rv.ReviewId, rv.DraftText, rv.FinalText, t.Tags FROM review rv JOIN task t ON t.TaskId=rv.TaskId "
-                       "WHERE rv.Kind<>'action' AND rv.ReviewId>? AND IFNULL(rv.DeliveryState,'')='sent' AND IFNULL(rv.DraftText,'')<>'' "
-                       "AND IFNULL(rv.FinalText,'')<>'' AND rv.FinalText<>rv.DraftText AND t.Tags LIKE ? ORDER BY rv.ReviewId DESC LIMIT 40", (int(after), f'%:{slug}%'))
+    rows = store.sent_edits(after, f'%:{slug}%')
     same = lambda a, b: ' '.join(str(a).split()) == ' '.join(str(b).split())          # a change of spacing alone is no edit of his
     return [{'rid': r['ReviewId'], 'draft': r['DraftText'], 'sent': r['FinalText']} for r in rows
             if skills.of_task(r) == slug and not same(r['DraftText'], r['FinalText'])][:EDITS_MAX]

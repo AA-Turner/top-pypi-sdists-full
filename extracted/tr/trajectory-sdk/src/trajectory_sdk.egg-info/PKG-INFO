@@ -1,9 +1,10 @@
 Metadata-Version: 2.4
 Name: trajectory-sdk
-Version: 0.11.5
+Version: 0.11.10
 Summary: Generated Trajectory API client and high-level workflows
 Project-URL: Homepage, https://www.trajectory.ai/
 Project-URL: Documentation, https://docs.trajectory.ai
+Project-URL: Repository, https://github.com/Trajectorylabs/trajectory-python
 Project-URL: Cookbook, https://github.com/Trajectorylabs/trajectory-cookbook
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
@@ -36,7 +37,7 @@ npx skills add https://docs.trajectory.ai --skill trajectory --skill agent-feedb
 ```
 
 `trajectory` guides SDK work; `agent-feedback` handles authorized product feedback.
-See [coding-agent setup](https://docs.trajectory.ai/coding-agents) for updates and SDK-bundled copies.
+See [coding-agent setup](https://docs.trajectory.ai/coding-agents) for installation and updates.
 
 ## Start here
 
@@ -46,7 +47,10 @@ The [Trajectory docs](https://docs.trajectory.ai) cover the SDK. Start with the
 [evaluate](https://docs.trajectory.ai/guides/evaluations),
 [train](https://docs.trajectory.ai/guides/training), and
 [deploy](https://docs.trajectory.ai/guides/deployments).
-The SDK also installs these guides next to the skill. The [cookbook](https://github.com/Trajectorylabs/trajectory-cookbook)
+`tj docs --topic onboarding` fetches the published CLI guide. With `--json`, it returns
+`url` and `content`. Scripts that previously read `path` or `directory` can use `content`
+directly or fetch another Markdown URL from the [documentation index](https://docs.trajectory.ai/llms.txt).
+The [cookbook](https://github.com/Trajectorylabs/trajectory-cookbook)
 has worked integrations for different harnesses and graders.
 
 ## Quick start

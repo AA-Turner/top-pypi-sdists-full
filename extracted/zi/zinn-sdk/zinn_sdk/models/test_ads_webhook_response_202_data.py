@@ -17,7 +17,7 @@ class TestAdsWebhookResponse202Data:
     """
     Attributes:
         delivery_id (UUID):
-        event (AdsWebhookEventName): A Zinn® Ads webhook event (za-192, docs/1006 §70).
+        event (AdsWebhookEventName): A Zinn® Ads webhook event.
     """
 
     delivery_id: UUID

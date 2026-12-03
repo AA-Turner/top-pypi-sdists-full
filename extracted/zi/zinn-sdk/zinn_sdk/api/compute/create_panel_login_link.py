@@ -117,7 +117,7 @@ def sync_detailed(
     Every mint is written to the audit trail with the actor and the panel — never the URL.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreatePanelLoginLinkBody | Unset):
 
@@ -169,7 +169,7 @@ def sync(
     Every mint is written to the audit trail with the actor and the panel — never the URL.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreatePanelLoginLinkBody | Unset):
 
@@ -216,7 +216,7 @@ async def asyncio_detailed(
     Every mint is written to the audit trail with the actor and the panel — never the URL.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreatePanelLoginLinkBody | Unset):
 
@@ -266,7 +266,7 @@ async def asyncio(
     Every mint is written to the audit trail with the actor and the panel — never the URL.
 
     Args:
-        connection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CreatePanelLoginLinkBody | Unset):
 

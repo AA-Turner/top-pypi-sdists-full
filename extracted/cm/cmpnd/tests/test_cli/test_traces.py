@@ -307,9 +307,7 @@ class TestTracesUpdate:
         mock_client.patch.return_value = {"trace_id": "t-1", "dropped_labels": ["k127", "k128"]}
         args = _build_parser().parse_args(["traces", "update", "t-1", "--label", "k127=v", "--label", "k128=v"])
         assert args.func(mock_client, args) == {"trace_id": "t-1", "dropped_labels": ["k127", "k128"]}
-        err = capsys.readouterr().err
-        assert "the trace will not hold 2 label(s), as a trace holds at most 128 keys: k127, k128." in err
-        assert "--remove KEY" in err
+        assert "warning: serve dropped 2 label(s) it cannot store: k127, k128." in capsys.readouterr().err
 
     def test_the_user_cap_of_keys_goes_out_as_one_fact(self, mock_client):
         mock_client.patch.return_value = {"trace_id": "t-1", "dropped_labels": []}
@@ -330,7 +328,7 @@ class TestTracesUpdate:
         ("status", "error"),
         [
             (422, "labels: key 'cmpnd.x' is in the reserved cmpnd.* namespace"),
-            (409, "fact_id f was already accepted on this trace with other labels"),
+            (403, "this key may not write traces"),
         ],
     )
     def test_a_server_refusal_prints_its_message(self, monkeypatch: pytest.MonkeyPatch, capsys, status, error):

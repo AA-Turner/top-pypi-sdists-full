@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class LogSource(str, Enum):
+class LogSource(StrEnum):
     RUNNER = "runner"
     SETUP = "setup"
     USER = "user"

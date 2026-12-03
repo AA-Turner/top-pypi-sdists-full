@@ -1,4 +1,4 @@
-//! Remote membership comparisons share a cache on the native user, scoped to its SDK.
+//! Remote membership lookups share a cache on the native user, scoped to its SDK.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use arc_swap::{ArcSwap, ArcSwapOption, RefCnt};
 use parking_lot::{Condvar, Mutex};
 
+use crate::id_lists_adapter::IdListManifest;
 use crate::id_lists_adapter::membership_client::{
-    MembershipAnswer, MembershipRevision, lookup_membership,
+    MembershipAnswer, MembershipRevision, lookup_membership, membership_url,
 };
 use crate::networking::NetworkClient;
 use crate::observability::ops_stats::OpsStatsForInstance;
@@ -18,8 +19,18 @@ use crate::user::fast_statsig_user::FastStatsigUser;
 use crate::user::statsig_user_internal::InternalUserRef;
 use crate::{Statsig, StatsigOptions};
 
-use super::remote_id_list_allowlist::{RemoteIdListAllowlist, canonical_id_type};
-use super::remote_id_list_metrics::{LocalFallbackCounts, RemoteIdListMetrics, rpc_result_label};
+use super::remote_id_list_metrics::{RemoteIdListMetrics, rpc_result_label};
+pub(crate) use super::remote_id_list_revisions::ObservedList;
+use crate::user::unit_id::{USER_ID_TYPE, is_user_id_type};
+
+/// The primary unit has a reserved canonical key. Custom keys preserve case.
+fn canonical_id_type(id_type: &str) -> &str {
+    if is_user_id_type(id_type) {
+        USER_ID_TYPE
+    } else {
+        id_type
+    }
+}
 
 const SERVE_WAIT: Duration = Duration::from_millis(100);
 
@@ -38,78 +49,41 @@ impl StatsigUserInternal<'_, '_> {
 
 type MembershipWait = fn(&mut (dyn FnMut() + Send));
 
-enum MembershipNetwork {
-    Shared(Arc<NetworkClient>),
-    Owned {
-        sdk_key: String,
-        options: Arc<StatsigOptions>,
-        client: OwnedMembershipClient,
-    },
-}
-
-#[derive(Default)]
-struct OwnedMembershipClient {
-    initialization: OnceLock<()>,
-    published: OnceLock<Option<Box<NetworkClient>>>,
-}
-
-impl OwnedMembershipClient {
-    fn get_or_init(&self, build: impl FnOnce() -> NetworkClient) -> Option<&NetworkClient> {
-        self.initialization.get_or_init(|| {
-            // Build outside the publication slot so shutdown can seal it immediately.
-            let network = Box::new(build());
-            let _ = self.published.set(Some(network));
-        });
-        self.published.get()?.as_deref()
-    }
-
-    fn shutdown(&self) {
-        if let Some(network) = self.published.get_or_init(|| None) {
-            network.shutdown();
-        }
-    }
-}
-
 pub(crate) struct RemoteIdListResolver {
-    endpoint: String,
-    network: MembershipNetwork,
-    allowlist: RemoteIdListAllowlist,
+    endpoint: Option<String>,
+    network: Arc<NetworkClient>,
     closed: AtomicBool,
-    revisions: super::remote_id_list_revisions::RemoteIdListRevisions,
+    pub(super) revisions: super::remote_id_list_revisions::RemoteIdListRevisions,
     revision_deadline: Mutex<Option<tokio::time::Instant>>,
     wait_with_binding: OnceLock<MembershipWait>,
     metrics: RemoteIdListMetrics,
     runtime: Weak<StatsigRuntime>,
+    io_id: OnceLock<tokio::runtime::Id>,
 }
 
 impl RemoteIdListResolver {
     pub(super) fn new(
-        options: &Arc<StatsigOptions>,
-        ops: &Arc<OpsStatsForInstance>,
-        endpoint: url::Url,
         sdk_key: &str,
+        options: &StatsigOptions,
+        ops: &Arc<OpsStatsForInstance>,
         runtime: &Arc<StatsigRuntime>,
-        network: Option<Arc<NetworkClient>>,
-        allowlist: RemoteIdListAllowlist,
+        network: Arc<NetworkClient>,
     ) -> Self {
-        runtime.prepare_owned_runtime();
+        // Remote files stay off the worker even if the endpoint is unavailable.
+        let url = options
+            .id_lists_url
+            .as_deref()
+            .filter(|_| options.disable_network != Some(true));
         Self {
-            endpoint: endpoint.into(),
-            network: match network {
-                Some(network) => MembershipNetwork::Shared(network),
-                None => MembershipNetwork::Owned {
-                    sdk_key: sdk_key.to_owned(),
-                    options: Arc::clone(options),
-                    client: OwnedMembershipClient::default(),
-                },
-            },
-            allowlist,
+            endpoint: membership_url(sdk_key, url).map(Into::into),
+            network,
             closed: AtomicBool::new(false),
             revisions: Default::default(),
             revision_deadline: Mutex::new(None),
             wait_with_binding: OnceLock::new(),
             metrics: RemoteIdListMetrics::new(options, ops),
             runtime: Arc::downgrade(runtime),
+            io_id: OnceLock::new(),
         }
     }
 
@@ -117,35 +91,18 @@ impl RemoteIdListResolver {
         self.closed.load(Ordering::Acquire)
     }
 
-    fn network_for_lookup(&self) -> Option<&NetworkClient> {
-        if self.is_closed() {
-            return None;
-        }
-        match &self.network {
-            MembershipNetwork::Shared(client) => Some(client),
-            MembershipNetwork::Owned {
-                sdk_key,
-                options,
-                client,
-            } => client.get_or_init(|| NetworkClient::with_sdk_headers(sdk_key, options)),
-        }
-    }
-
-    pub(super) fn session(
-        self: &Arc<Self>,
-        deadline: Option<Instant>,
-    ) -> Option<RemoteIdListSession<'_>> {
-        (!self.is_closed()).then(|| RemoteIdListSession {
+    pub(super) fn session(self: &Arc<Self>, deadline: Option<Instant>) -> RemoteIdListSession<'_> {
+        RemoteIdListSession {
             client: self,
             deadline,
             cache: OnceLock::new(),
-            unconfirmed: HashMap::new(),
-        })
+            unconfirmed: Vec::new(),
+        }
     }
 
     pub(crate) fn observe_manifest_poll(
         &self,
-        manifest: Option<&crate::id_lists_adapter::IdListManifest>,
+        manifest: Option<&IdListManifest>,
         max_age: Option<Duration>,
     ) {
         if let Some(max_age) = max_age {
@@ -154,34 +111,35 @@ impl RemoteIdListResolver {
             if manifest.is_some() {
                 *deadline = Some(now + max_age);
             } else if deadline.take_if(|expires| now > *expires).is_some() {
-                self.revisions.clear();
+                self.revisions.expire();
             }
         }
         if let Some(manifest) = manifest {
-            self.observe_manifest(manifest);
+            self.revisions.update(manifest);
         }
     }
 
-    fn observe_manifest(&self, manifest: &crate::id_lists_adapter::IdListManifest) {
-        self.revisions.update(self.allowlist.list_names(), |name| {
-            manifest
-                .get(name)?
-                .metadata
-                .file_version()
-                .membership_revision()
-        });
+    pub(crate) async fn prepare_runtime(&self, manifest: &IdListManifest) {
+        if self.io_id.get().is_none()
+            && self.endpoint.is_some()
+            && manifest.values().any(|row| row.is_remote())
+        {
+            let Some(runtime) = self.runtime.upgrade() else {
+                return;
+            };
+            if let Some(id) = runtime.try_prepare_owned_runtime(SERVE_WAIT).await {
+                let _ = self.io_id.set(id);
+            }
+        }
     }
 
     pub(super) fn shutdown(&self) {
         self.closed.store(true, Ordering::Release);
-        if let MembershipNetwork::Owned { client, .. } = &self.network {
-            client.shutdown();
-        }
     }
 }
 
 enum CachedLookup {
-    Ready(Option<bool>),
+    Ready(bool),
     Pending {
         entry: Arc<MembershipCacheEntry>,
         start: bool,
@@ -192,6 +150,7 @@ enum CachedLookup {
 struct CompletedMembership {
     is_member: bool,
     reusable: bool,
+    completed_at: Instant,
 }
 
 /// Replacing the entry for a changed identity or manifest revision leaves
@@ -202,9 +161,7 @@ struct MembershipCacheEntry {
     id: String,
     observed_revision: Option<Arc<MembershipRevision>>,
     answer: OnceLock<Option<CompletedMembership>>,
-    runtime_id: OnceLock<tokio::runtime::Id>,
     wait_lock: Mutex<()>,
-    fallbacks: LocalFallbackCounts,
     completed: Condvar,
 }
 
@@ -214,7 +171,7 @@ pub(crate) struct RemoteIdListSession<'a> {
     deadline: Option<Instant>,
     cache: OnceLock<Arc<RemoteIdListCache>>,
     // Only a pending or uncorroborated reply needs evaluation-local retention.
-    unconfirmed: HashMap<String, Arc<MembershipCacheEntry>>,
+    unconfirmed: Vec<(Arc<MembershipCacheEntry>, Option<bool>)>,
 }
 
 impl RemoteIdListSession<'_> {
@@ -223,85 +180,119 @@ impl RemoteIdListSession<'_> {
             .get_or_init(|| RemoteIdListCache::for_user(user, self.client))
     }
 
+    pub(crate) fn observed(&self, name: &str) -> Option<ObservedList> {
+        self.client.revisions.get(name)
+    }
+
     pub(crate) fn lookup(
         &mut self,
         user: &StatsigUserInternal<'_, '_>,
         list: &str,
         id_type: &str,
         id: &str,
-        local: Option<bool>,
+        revision: Option<&Arc<MembershipRevision>>,
     ) -> Option<bool> {
+        let client = self.client;
+        if id.is_empty()
+            || id_type.trim().is_empty()
+            || client.is_closed()
+            || client.endpoint.is_none()
+        {
+            client.metrics.record(list, "unavailable");
+            return None;
+        }
         let id_type = canonical_id_type(id_type);
-        let cached = self
+        // Keep a single answer within an evaluation, even when it cannot be cached.
+        if let Some((_, answer)) = self
             .unconfirmed
-            .get(list)
-            .filter(|entry| entry.id_type == id_type && entry.id == id)
-            .and_then(|entry| entry.cached_lookup(true));
-        let lookup = match cached {
-            Some(lookup) => lookup,
-            None if self.client.allowlist.allows(list, id_type) => {
-                self.cache_for(user)
-                    .entry_for(self.client, list, id_type, id)
-            }
-            None => return None,
-        };
-        let (entry, start) = match lookup {
-            CachedLookup::Ready(Some(member)) => {
-                self.client.metrics.record_cache_hit(list, local, member);
+            .iter()
+            .find(|(e, _)| e.list == list && e.id_type == id_type && e.id == id)
+        {
+            return *answer;
+        }
+        let (entry, start) = match self.cache_for(user).entry_for(revision, list, id_type, id) {
+            CachedLookup::Ready(member) => {
+                client.metrics.record(list, "cache_hit");
                 return Some(member);
-            }
-            CachedLookup::Ready(None) => {
-                self.client
-                    .metrics
-                    .record_cache_miss(list, local, Some(None));
-                return None;
             }
             CachedLookup::Pending { entry, start } => (entry, start),
         };
+        client.metrics.record(list, "cache_miss");
         let deadline = *self
             .deadline
             .get_or_insert_with(|| Instant::now() + SERVE_WAIT);
-        if start {
-            entry.start(self.client);
+        let answer = self.start_and_wait(&entry, start, deadline);
+        let ready = answer
+            .flatten()
+            .filter(|reply| reply.completed_at <= deadline);
+        client.metrics.record(
+            list,
+            if ready.is_some() {
+                "answered"
+            } else if answer.is_none() {
+                "pending"
+            } else {
+                "unavailable"
+            },
+        );
+        let result = ready.map(|reply| reply.is_member);
+        if !ready.is_some_and(|reply| reply.reusable) {
+            self.unconfirmed.push((entry, result));
         }
-        let mut answer = entry.answer.get().copied();
-        if answer.is_none() && deadline > Instant::now() && entry.can_block_caller() {
-            let mut wait = || {
-                entry.wait_until(deadline);
-                // Reacquiring the binding's runtime lock can take longer than the wait budget.
-                answer = entry.answer.get().copied();
+        result
+    }
+
+    fn start_and_wait(
+        &self,
+        entry: &Arc<MembershipCacheEntry>,
+        start: bool,
+        deadline: Instant,
+    ) -> Option<Option<CompletedMembership>> {
+        let current = tokio::runtime::Handle::try_current()
+            .ok()
+            .map(|handle| handle.id());
+        // Never wait on the reactor that must submit and complete this request.
+        let (lock_deadline, deadline) = match (current, self.client.io_id.get()) {
+            (Some(id), Some(io)) if id == *io => {
+                let now = Instant::now();
+                (now, now)
+            }
+            (Some(_), None) => (Instant::now(), deadline),
+            _ => (deadline, deadline),
+        };
+        let client = self.client;
+        let mut answer = None;
+        let mut lookup = || {
+            // Re-read the live handle after a process reset or fork.
+            let io = StatsigRuntime::try_get_owned_runtime_handle(lock_deadline);
+            let wait_deadline = match &io {
+                Some(io) if Some(io.id()) != current => deadline,
+                _ => Instant::now(),
             };
-            match self.client.wait_with_binding.get() {
-                Some(wait_with_binding) => wait_with_binding(&mut wait),
-                None => wait(),
+            if start {
+                entry.start(client, io.as_ref(), wait_deadline);
             }
-        }
-        let comparison = answer.map(|reply| reply.map(|answer| answer.is_member));
-        let metrics = &self.client.metrics;
-        metrics.record_cache_miss(list, local, comparison);
-        if answer.is_none() && metrics.is_enabled() {
-            entry.fallbacks.add(local);
-            // Completion may already have drained the counters before this increment.
-            if let Some(Some(ready)) = entry.answer.get() {
-                metrics.record_completed_fallbacks(list, &entry.fallbacks, ready.is_member);
+            if entry.answer.get().is_none() && wait_deadline > Instant::now() {
+                entry.wait_until(wait_deadline);
             }
+            answer = entry.answer.get().copied();
+        };
+        match client.wait_with_binding.get() {
+            Some(wait_with_binding) if deadline > Instant::now() => wait_with_binding(&mut lookup),
+            _ => lookup(),
         }
-        if !matches!(
-            answer,
-            Some(Some(CompletedMembership { reusable: true, .. }))
-        ) {
-            self.unconfirmed.insert(list.to_owned(), entry);
-        }
-        comparison.flatten()
+        answer
     }
 }
 
 /// A user may share this slot with its clones before any SDK has claimed it.
 pub(crate) type SharedMembershipCache = Arc<ArcSwapOption<RemoteIdListCache>>;
 
+type EntriesByUnit = Arc<Vec<Arc<MembershipCacheEntry>>>;
+
 pub(crate) struct RemoteIdListCache {
     owner: Weak<RemoteIdListResolver>,
-    lists: ArcSwap<HashMap<String, Arc<MembershipCacheEntry>>>,
+    lists: ArcSwap<HashMap<String, EntriesByUnit>>,
 }
 
 impl RemoteIdListCache {
@@ -345,23 +336,22 @@ impl RemoteIdListCache {
 
     fn entry_for(
         &self,
-        client: &RemoteIdListResolver,
+        observed_revision: Option<&Arc<MembershipRevision>>,
         list: &str,
         id_type: &str,
         id: &str,
     ) -> CachedLookup {
         loop {
             let lists = self.lists.load();
-            let observed_revision = client.revisions.get(list);
             if let Some(lookup) = lists
                 .get(list)
+                .and_then(|entries| entries.iter().find(|entry| entry.id_type == id_type))
                 .filter(|entry| {
-                    entry.id_type == id_type
-                        && entry.id == id
+                    entry.id == id
                         && entry.observed_revision.as_ref().map(Arc::as_ptr)
-                            == observed_revision.as_ref().map(Arc::as_ptr)
+                            == observed_revision.map(Arc::as_ptr)
                 })
-                .and_then(|entry| entry.cached_lookup(false))
+                .and_then(|entry| entry.cached_lookup())
             {
                 return lookup;
             }
@@ -369,16 +359,20 @@ impl RemoteIdListCache {
                 list: list.into(),
                 id_type: id_type.into(),
                 id: id.into(),
-                observed_revision,
+                observed_revision: observed_revision.cloned(),
                 answer: OnceLock::new(),
-                runtime_id: OnceLock::new(),
                 wait_lock: Mutex::default(),
-                fallbacks: LocalFallbackCounts::default(),
                 completed: Condvar::new(),
             });
             // The writer that publishes the pending entry owns starting its request.
             let mut next = (**lists).clone();
-            next.insert(list.into(), entry.clone());
+            let entries = Arc::make_mut(next.entry(list.into()).or_default());
+            entries.retain(|other| {
+                other.id_type != id_type
+                    && other.observed_revision.as_ref().map(Arc::as_ptr)
+                        == entry.observed_revision.as_ref().map(Arc::as_ptr)
+            });
+            entries.push(entry.clone());
             if Arc::ptr_eq(&lists, &self.lists.compare_and_swap(&lists, Arc::new(next))) {
                 return CachedLookup::Pending { entry, start: true };
             }
@@ -387,26 +381,15 @@ impl RemoteIdListCache {
 }
 
 impl MembershipCacheEntry {
-    fn cached_lookup(self: &Arc<Self>, same_evaluation: bool) -> Option<CachedLookup> {
+    fn cached_lookup(self: &Arc<Self>) -> Option<CachedLookup> {
         match self.answer.get() {
-            Some(Some(answer)) if same_evaluation || answer.reusable => {
-                Some(CachedLookup::Ready(Some(answer.is_member)))
-            }
-            Some(None) if same_evaluation => Some(CachedLookup::Ready(None)),
+            Some(Some(answer)) if answer.reusable => Some(CachedLookup::Ready(answer.is_member)),
             None => Some(CachedLookup::Pending {
                 entry: self.clone(),
                 start: false,
             }),
             Some(_) => None,
         }
-    }
-
-    fn can_block_caller(&self) -> bool {
-        // Avoid waiting on the reactor that must complete the request.
-        let Ok(current) = tokio::runtime::Handle::try_current() else {
-            return true;
-        };
-        self.runtime_id.get().is_some_and(|io| current.id() != *io)
     }
 
     fn wait_until(&self, deadline: Instant) {
@@ -416,28 +399,29 @@ impl MembershipCacheEntry {
         }
     }
 
-    fn start(self: &Arc<Self>, client: &Arc<RemoteIdListResolver>) {
+    fn start(
+        self: &Arc<Self>,
+        client: &Arc<RemoteIdListResolver>,
+        io: Option<&tokio::runtime::Handle>,
+        deadline: Instant,
+    ) {
         // Wake waiters on cancellation or spawn failure, including SDK shutdown.
         let client = client.clone();
-        let completion_client = client.clone();
-        let task = scopeguard::guard(self.clone(), move |entry| {
-            entry.finish(completion_client.as_ref(), None)
-        });
+        let task = scopeguard::guard(self.clone(), |entry| entry.finish(None));
         let Some(runtime) = client.runtime.upgrade() else {
             return;
         };
-        let Some(io) = runtime.try_get_owned_runtime_handle() else {
+        let Some(io) = io else {
             return;
         };
-        let _ = self.runtime_id.set(io.id());
-        runtime.try_spawn_on(&io, "id_list_membership_lookup", async move {
-            let Some(network) = client.network_for_lookup() else {
+        runtime.try_spawn_on(io, deadline, "id_list_membership_lookup", async move {
+            let (false, Some(endpoint)) = (client.is_closed(), client.endpoint.as_deref()) else {
                 return;
             };
             let rpc_start = client.metrics.rpc_start();
             let result = lookup_membership(
-                network,
-                &client.endpoint,
+                &client.network,
+                endpoint,
                 &task.list,
                 &task.id_type,
                 &task.id,
@@ -446,17 +430,18 @@ impl MembershipCacheEntry {
             let elapsed = rpc_start.map(|start| start.elapsed());
             let outcome = rpc_result_label(&result);
             let entry = scopeguard::ScopeGuard::into_inner(task);
-            entry.finish(&client, result.ok().flatten());
+            entry.finish(result.ok().flatten());
             client
                 .metrics
                 .record_rpc_latency(&entry.list, elapsed, outcome);
         });
     }
 
-    fn finish(&self, client: &RemoteIdListResolver, response: Option<MembershipAnswer>) {
-        // This lookup can compare any reply. Reuse across evaluations requires a matching revision.
+    fn finish(&self, response: Option<MembershipAnswer>) {
+        // Serve any answer. A matching revision lets later calls reuse it.
         let answer = response.map(|response| CompletedMembership {
             is_member: response.is_member,
+            completed_at: Instant::now(),
             reusable: response.revision.is_some()
                 && response.revision.as_ref() == self.observed_revision.as_deref(),
         });
@@ -466,17 +451,19 @@ impl MembershipCacheEntry {
         }
         drop(guard);
         self.completed.notify_all();
-        if let Some(answer) = answer {
-            client.metrics.record_completed_fallbacks(
-                &self.list,
-                &self.fallbacks,
-                answer.is_member,
-            );
-        }
     }
 }
 
 impl Statsig {
+    pub(crate) fn remote_id_list_session(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Option<RemoteIdListSession<'_>> {
+        self.remote_id_list_resolver
+            .as_ref()
+            .map(|resolver| resolver.session(deadline))
+    }
+
     /// Whether binding evaluations can encounter a remote membership wait.
     #[doc(hidden)]
     pub fn has_remote_id_list_resolver(&self) -> bool {

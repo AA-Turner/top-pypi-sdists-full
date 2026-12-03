@@ -16,7 +16,7 @@ T = TypeVar("T", bound="MarketplaceListingDealRoom")
 
 @_attrs_define
 class MarketplaceListingDealRoom:
-    """s1014 L69 (docs/1068 §6) — the seller's deal-room choice for one listing.
+    """the seller's deal-room choice for one listing.
 
     Attributes:
         available (bool):

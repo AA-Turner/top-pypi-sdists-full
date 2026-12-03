@@ -25,12 +25,12 @@ class AccelerateWp:
         status (AccelerateWpStatus): Where the premium subscription sits in its lifecycle. Distinct from the tier,
             because a site can be on the premium tier while still in its trial.
         trial_ends_at (datetime.datetime | None): End of the per-site trial while trialing, else null.
-        price_minor (int): Monthly price in integer minor units (CLAUDE.md §2.8). A flat integer plus code pair rather
-            than a nested `MoneyAmount`, matching the shape the dashboard already consumes (docs/40 §7.3). Converted from
-            the USD catalog price into the caller's currency.
+        price_minor (int): Monthly price in integer minor units. A flat integer plus code pair rather than a nested
+            `MoneyAmount`, matching the shape the dashboard already consumes. Converted from the USD catalog price into the
+            caller's currency.
         currency (str): ISO-4217 code the price_minor above is expressed in.
         features (list[str]): Stable machine identifiers for the premium features, localized by the client. Never human-
-            readable text — that would put untranslatable English in front of every non-English locale (CLAUDE.md §2.7).
+            readable text — that would put untranslatable English in front of every non-English locale.
     """
 
     premium_available: bool

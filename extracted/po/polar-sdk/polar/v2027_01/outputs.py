@@ -17,6 +17,7 @@ from polar.v2027_01.literals import (
     DiscountDuration,
     DiscountType,
     DisputeStatus,
+    Environment,
     EventSource,
     FileServiceTypes,
     FilterConjunction,
@@ -28,6 +29,7 @@ from polar.v2027_01.literals import (
     MetricType,
     OrderBillingReason,
     OrderStatus,
+    OrganizationPaymentUnavailableReason,
     OrganizationSocialPlatforms,
     OrganizationStatus,
     PaymentProcessor,
@@ -123,13 +125,6 @@ class AmbiguousExternalMeterID:
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
-class AmbiguousExternalWebhookEndpointID:
-    error: typing.Literal["AmbiguousExternalWebhookEndpointID"]
-
-    detail: str
-
-
-@dataclasses.dataclass(kw_only=True, slots=True)
 class AttachedCustomField:
     """Schema of a custom field attached to a resource."""
 
@@ -195,6 +190,8 @@ class AuthorizeResponseOrganization:
             "products:write": "Create or modify products",
             "benefits:read": "Read benefits",
             "benefits:write": "Create or modify benefits",
+            "catalogs:read": "Read catalogs",
+            "catalogs:write": "Publish catalog changes",
             "events:read": "Read events",
             "events:write": "Create events",
             "meters:read": "Read meters",
@@ -278,6 +275,8 @@ class AuthorizeResponseUser:
             "products:write": "Create or modify products",
             "benefits:read": "Read benefits",
             "benefits:write": "Create or modify benefits",
+            "catalogs:read": "Read catalogs",
+            "catalogs:write": "Publish catalog changes",
             "events:read": "Read events",
             "events:write": "Create events",
             "meters:read": "Read meters",
@@ -3411,6 +3410,12 @@ class CheckoutOrganization:
     allow_customer_updates: bool
     """Whether customers can update their subscriptions from the customer portal."""
 
+    payment_ready: bool
+    """Whether the organization can accept payments."""
+
+    payment_unavailable_reason: OrganizationPaymentUnavailableReason | None
+    """Why the organization can't accept payments."""
+
 
 @dataclasses.dataclass(kw_only=True, slots=True)
 class CheckoutProduct:
@@ -3662,6 +3667,8 @@ class CheckoutPublic:
     payment_method_types: list[str]
     """Payment method types to offer in the payment form."""
 
+    ucp: UCP
+
 
 @dataclasses.dataclass(kw_only=True, slots=True)
 class CheckoutPublicConfirmed:
@@ -3841,6 +3848,8 @@ class CheckoutPublicConfirmed:
 
     payment_method_types: list[str]
     """Payment method types to offer in the payment form."""
+
+    ucp: UCP
 
     customer_session_token: str | None
 
@@ -4783,6 +4792,9 @@ class CustomerOrder:
     tax_amount: int
     """Sales tax amount in cents."""
 
+    tax_behavior: TaxBehavior | None
+    """Tax behavior of the order. `inclusive` means the price includes tax, `exclusive` means tax is added on top. `null` if tax was not calculated."""
+
     total_amount: int
     """Amount in cents, after discounts and taxes."""
 
@@ -4806,6 +4818,8 @@ class CustomerOrder:
     """The name of the customer that should appear on the invoice. """
 
     billing_address: Address | None
+
+    tax_id: list[typing.Any] | None
 
     invoice_number: str | None
     """The invoice number associated with this order. `null` while the order is in `draft` status; assigned at finalize."""
@@ -4844,6 +4858,14 @@ class CustomerOrder:
 
     description: str
     """A summary description of the order."""
+
+    is_payment_required: bool
+    """Whether the order has a positive amount due after discounts, taxes, and applied balance."""
+
+    is_payment_setup_required: bool
+    """Whether a payment method must be set up for future subscription charges, even if the order has no amount due."""
+
+    payment_processor_metadata: dict[str, str]
 
     refundable_amount: int
     """Amount in cents that can still be refunded (net, before taxes). Accounts for any applied customer balance and previous refunds."""
@@ -5397,6 +5419,9 @@ class CustomerStateBenefitGrant:
     benefit_id: str
     """The ID of the benefit concerned by this grant."""
 
+    external_benefit_id: str | None
+    """The external ID of the benefit concerned by this grant, if any. It stays the same across benefit versions."""
+
     benefit_type: BenefitType
     """The type of the benefit concerned by this grant."""
 
@@ -5497,6 +5522,9 @@ class CustomerStateMeter:
     meter_id: str
     """The ID of the meter."""
 
+    external_meter_id: str | None
+    """The external ID of the meter, if any. It stays the same across meter versions."""
+
     consumed_units: float
     """The number of consumed units."""
 
@@ -5562,6 +5590,9 @@ class CustomerStateSubscription:
 
     product_id: str
     """The ID of the subscribed product."""
+
+    external_product_id: str | None
+    """The external ID of the subscribed product, if any. It stays the same across product versions."""
 
     discount_id: str | None
     """The ID of the applied discount, if any."""
@@ -6024,9 +6055,6 @@ class DiscountFixedOnceForeverDuration:
     id: str
     """The ID of the object."""
 
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
-
     metadata: MetadataOutputType
 
     name: str
@@ -6073,9 +6101,6 @@ class DiscountFixedOnceForeverDurationBase:
 
     id: str
     """The ID of the object."""
-
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
 
     metadata: MetadataOutputType
 
@@ -6127,9 +6152,6 @@ class DiscountFixedRepeatDuration:
     id: str
     """The ID of the object."""
 
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
-
     metadata: MetadataOutputType
 
     name: str
@@ -6179,9 +6201,6 @@ class DiscountFixedRepeatDurationBase:
     id: str
     """The ID of the object."""
 
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
-
     metadata: MetadataOutputType
 
     name: str
@@ -6229,9 +6248,6 @@ class DiscountPercentageOnceForeverDuration:
     id: str
     """The ID of the object."""
 
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
-
     metadata: MetadataOutputType
 
     name: str
@@ -6278,9 +6294,6 @@ class DiscountPercentageOnceForeverDurationBase:
 
     id: str
     """The ID of the object."""
-
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
 
     metadata: MetadataOutputType
 
@@ -6332,9 +6345,6 @@ class DiscountPercentageRepeatDuration:
     id: str
     """The ID of the object."""
 
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
-
     metadata: MetadataOutputType
 
     name: str
@@ -6383,9 +6393,6 @@ class DiscountPercentageRepeatDurationBase:
 
     id: str
     """The ID of the object."""
-
-    external_id: str | None
-    """An ID from your own system to reference this resource. It must be unique within the organization for this type of resource."""
 
     metadata: MetadataOutputType
 
@@ -7495,6 +7502,13 @@ class ListResourceOrganization:
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
+class ListResourceOrganizationDomain:
+    items: list[OrganizationDomain]
+
+    pagination: Pagination
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
 class ListResourcePayment:
     items: list[Payment]
 
@@ -7548,6 +7562,13 @@ class ListResourceWithCursorPaginationEvent:
     items: list[Event]
 
     pagination: CursorPagination
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class ManualRetryLimitExceeded:
+    error: typing.Literal["ManualRetryLimitExceeded"]
+
+    detail: str
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
@@ -8180,13 +8201,6 @@ class MetricsTotals:
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
-class MissingBillingDetails:
-    error: typing.Literal["MissingBillingDetails"]
-
-    detail: str
-
-
-@dataclasses.dataclass(kw_only=True, slots=True)
 class MissingInvoiceBillingDetails:
     error: typing.Literal["MissingInvoiceBillingDetails"]
 
@@ -8203,13 +8217,6 @@ class NotOpenCheckout:
 @dataclasses.dataclass(kw_only=True, slots=True)
 class NotPermitted:
     error: typing.Literal["NotPermitted"]
-
-    detail: str
-
-
-@dataclasses.dataclass(kw_only=True, slots=True)
-class NotTrialEndedSubscription:
-    error: typing.Literal["NotTrialEndedSubscription"]
 
     detail: str
 
@@ -8270,6 +8277,9 @@ class Order:
     tax_amount: int
     """Sales tax amount in cents."""
 
+    tax_behavior: TaxBehavior | None
+    """Tax behavior of the order. `inclusive` means the price includes tax, `exclusive` means tax is added on top. `null` if tax was not calculated."""
+
     total_amount: int
     """Amount in cents, after discounts and taxes."""
 
@@ -8293,6 +8303,8 @@ class Order:
     """The name of the customer that should appear on the invoice. """
 
     billing_address: Address | None
+
+    tax_id: list[typing.Any] | None
 
     invoice_number: str | None
     """The invoice number associated with this order. `null` while the order is in `draft` status; assigned at finalize."""
@@ -8465,6 +8477,13 @@ class OrderNotDraft:
 @dataclasses.dataclass(kw_only=True, slots=True)
 class OrderNotEligibleForInvoice:
     error: typing.Literal["OrderNotEligibleForInvoice"]
+
+    detail: str
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class OrderNotEligibleForRetry:
+    error: typing.Literal["OrderNotEligibleForRetry"]
 
     detail: str
 
@@ -8938,9 +8957,6 @@ class Organization:
     dispute_settings: OrganizationDisputeSettings
     """Settings related to disputes"""
 
-    embed_hosts: list[str]
-    """Hosts allowed to embed this organization's checkout. An entry is a host and an optional port, without a scheme: HTTPS is always allowed, and HTTP too for local hosts — `localhost`, any `.localhost` or `.local` name, and loopback or private addresses. `*.example.com` matches any subdomain, but not `example.com` itself. An app origin such as `chrome-extension://abcdef` carries its scheme, having no host to match on."""
-
     country: CountryAlpha2 | None = None
     """Two-letter country code (ISO 3166-1 alpha-2)."""
 
@@ -9063,6 +9079,57 @@ class OrganizationDisputeSettings:
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
+class OrganizationDomain:
+    created_at: str
+    """Creation timestamp of the object."""
+
+    modified_at: str | None
+    """Last modification timestamp of the object."""
+
+    id: str
+    """The ID of the object."""
+
+    domain: str
+    """Domain name."""
+
+    verified_at: str | None
+    """When Polar verified the domain. `null` while pending."""
+
+    verification_record_name: str
+    """Name of the DNS TXT record that proves ownership."""
+
+    verification_record_value: str | None
+    """Value of the DNS TXT record that proves ownership."""
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class OrganizationDomainAlreadyExists:
+    error: typing.Literal["OrganizationDomainAlreadyExists"]
+
+    detail: str
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class OrganizationDomainVerificationFailed:
+    error: typing.Literal["OrganizationDomainVerificationFailed"]
+
+    detail: str
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class OrganizationDomainVerifiedElsewhere:
+    error: typing.Literal["OrganizationDomainVerifiedElsewhere"]
+
+    detail: str
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class OrganizationEmbedHosts:
+    hosts: list[str]
+    """Hosts allowed to embed this organization's checkout. An entry is a host and an optional port, without a scheme: HTTPS is always allowed, and HTTP too for local hosts — `localhost`, any `.localhost` or `.local` name, and loopback or private addresses. `*.example.com` matches any subdomain, but not `example.com` itself. An app origin such as `chrome-extension://abcdef` carries its scheme, having no host to match on."""
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
 class OrganizationFeatureSettings:
     issue_funding_enabled: bool = False
     """If this organization has issue funding enabled"""
@@ -9100,17 +9167,11 @@ class OrganizationFeatureSettings:
     merchant_migration_enabled: bool = False
     """If this organization can migrate its billing from another provider (e.g. Stripe) to Polar."""
 
-    staged_events_ingest_enabled: bool = False
-    """If this organization's ingested events are queued in `staged_events` and moved to `events` out of band."""
-
     config_as_code_enabled: bool = False
     """If this organization can manage its configuration from a declarative config document."""
 
     reducer_billing_enabled: bool = False
     """If this organization's metered usage is billed from the reducer instead of the legacy billing entries."""
-
-    lemon_squeezy_migration_enabled: bool = False
-    """If this organization can migrate its billing from Lemon Squeezy to Polar."""
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)
@@ -9137,6 +9198,8 @@ class OrganizationSubscriptionSettings:
 
     benefit_revocation_grace_period: int
 
+    trial_ended_reactivation_period: int | None = None
+
     prevent_trial_abuse: bool
 
     allow_customer_updates: bool
@@ -9159,6 +9222,13 @@ class PauseResumeNotAllowed:
 @dataclasses.dataclass(kw_only=True, slots=True)
 class PaymentActionRequired:
     error: typing.Literal["PaymentActionRequired"]
+
+    detail: str
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class PaymentAlreadyInProgress:
+    error: typing.Literal["PaymentAlreadyInProgress"]
 
     detail: str
 
@@ -11313,6 +11383,60 @@ class TrialAlreadyRedeemed:
     error: typing.Literal["TrialAlreadyRedeemed"]
 
     detail: str
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class UCP:
+    """Universal Commerce Protocol metadata."""
+
+    version: str
+    """Version of the Universal Commerce Protocol."""
+
+    payment_handlers: dict[str, list[UCPPaymentHandler]]
+    """Payment handlers an agent can pay with, keyed by handler name."""
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class UCPCardInstrument:
+    type: typing.Literal["card"] = "card"
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class UCPLinkInstrument:
+    type: typing.Literal["link"] = "link"
+
+    config: UCPStripeBusinessProfile
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class UCPPaymentHandler:
+    """A payment handler, as defined by the Universal Commerce Protocol."""
+
+    id: str
+
+    version: str
+
+    spec: str
+
+    schema: str
+
+    available_instruments: list[UCPCardInstrument | UCPLinkInstrument]
+
+    config: UCPStripePaymentHandlerConfig
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class UCPStripeBusinessProfile:
+    business_profile: str
+    """ID of the Stripe business profile."""
+
+
+@dataclasses.dataclass(kw_only=True, slots=True)
+class UCPStripePaymentHandlerConfig:
+    business_profile: str
+    """ID of the Stripe business profile."""
+
+    environment: Environment
 
 
 @dataclasses.dataclass(kw_only=True, slots=True)

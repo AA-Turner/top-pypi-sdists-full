@@ -20,7 +20,7 @@ T = TypeVar("T", bound="AdsAcquisitionQuality")
 
 @_attrs_define
 class AdsAcquisitionQuality:
-    """Customer quality by advert on one connection (za-215, docs/1006 §45).
+    """Customer quality by advert on one connection.
 
     Attributes:
         as_of (datetime.datetime | None):

@@ -18,6 +18,8 @@ from harbor_client.transfers import (
     UploadFile,
 )
 
+from test_contract import SPEC, example
+
 pytestmark = pytest.mark.unit
 
 
@@ -30,6 +32,11 @@ def grant(method="GET", **extra):
         "expires_at": "2099-01-01T00:00:00Z",
         **extra,
     }
+
+
+def wire(schema_name, **values):
+    """The contract's minimal schema_name object, with the values a test exercises."""
+    return {**example(SPEC["components"]["schemas"][schema_name]), **values}
 
 
 class Api:
@@ -706,19 +713,20 @@ def test_generated_sdk_negotiates_transfers_without_forwarding_harbor_credential
     tmp_path,
 ):
     from harbor_client import HarborAPIClient
-    from harbor_client.validation import ContractTransport
+    from harbor_client.validation import API_VERSION, ContractTransport
 
     resource_id = "00000000-0000-4000-8000-000000000001"
     upload_id = "00000000-0000-4000-8000-000000000002"
     file_id = "00000000-0000-4000-8000-000000000003"
     request_id = "00000000-0000-4000-8000-000000000004"
-    receipt = {
-        "id": upload_id,
-        "kind": "job",
-        "resource_id": resource_id,
-        "state": "completed",
-        "result": {"id": resource_id},
-    }
+    receipt = wire(
+        "StorageUploadReceipt",
+        id=upload_id,
+        kind="job",
+        resource_id=resource_id,
+        state="completed",
+        result=wire("StorageResultUploadResult", id=resource_id),
+    )
     metadata = {
         "job_id": resource_id,
         "job_name": "Example",
@@ -735,7 +743,7 @@ def test_generated_sdk_negotiates_transfers_without_forwarding_harbor_credential
         import json
 
         assert request.headers["authorization"] == "Bearer harbor-test-token"
-        assert request.headers["Harbor-API-Version"] == "2026-09-10.preview"
+        assert request.headers["Harbor-API-Version"] == API_VERSION
         route = request.url.path.removeprefix("/functions/v1/api")
         calls.append(route)
         body = json.loads(request.read()) if request.content else {}
@@ -744,15 +752,24 @@ def test_generated_sdk_negotiates_transfers_without_forwarding_harbor_credential
             assert body["metadata"] == metadata
             expected = body["files"][0]
             assert expected["sha256"] == hashlib.sha256(payload).hexdigest()
+            upload = wire("StorageHttpTransfer", **grant("PUT"))
             return httpx.Response(
                 200,
-                json={
-                    **receipt,
-                    "state": "pending",
-                    "result": None,
-                    "expires_at": "2099-01-01T00:00:00Z",
-                    "files": [{**expected, "id": file_id, "upload": grant("PUT")}],
-                },
+                json=wire(
+                    "StorageUploadSession",
+                    **{
+                        **receipt,
+                        "state": "pending",
+                        "result": None,
+                        "expires_at": "2099-01-01T00:00:00Z",
+                        "files": [
+                            wire(
+                                "StorageUploadFile",
+                                **{**expected, "id": file_id, "upload": upload},
+                            )
+                        ],
+                    },
+                ),
             )
         if route == f"/v1/storage/uploads/{upload_id}/complete":
             assert not body
@@ -761,28 +778,16 @@ def test_generated_sdk_negotiates_transfers_without_forwarding_harbor_credential
             assert request.url.params["artifact_type"] == "archive"
             assert not body
             return httpx.Response(
-                200, json=grant(size_bytes=len(payload), version="object-version")
+                200,
+                json=wire(
+                    "StorageDownload",
+                    **grant(size_bytes=len(payload), version="object-version"),
+                ),
             )
         assert route == f"/v1/jobs/{resource_id}/copy"
         assert body == {}
         return httpx.Response(
-            200,
-            json={
-                "job_id": file_id,
-                "job_name": "Copied example",
-                "already_existed": False,
-                "overwritten": False,
-                "n_trials": 0,
-                "n_trials_skipped": 0,
-                "n_objects_total": 1,
-                "n_objects_done": 0,
-                "n_objects": 1,
-                "n_copied": 1,
-                "n_already_copied": 0,
-                "n_failed": 0,
-                "n_remaining": 0,
-                "complete": True,
-            },
+            200, json=wire("StorageCopyResult", job_id=file_id, complete=True)
         )
 
     def storage_wire(request):
@@ -797,7 +802,7 @@ def test_generated_sdk_negotiates_transfers_without_forwarding_harbor_credential
         transport=ContractTransport(httpx.MockTransport(api_wire))
     ) as http:
         client = HarborAPIClient(
-            harbor_api_version="2026-09-10.preview",
+            harbor_api_version=API_VERSION,
             token="harbor-test-token",
             httpx_client=http,
         )

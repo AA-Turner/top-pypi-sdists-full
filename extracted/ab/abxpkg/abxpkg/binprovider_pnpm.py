@@ -7,15 +7,14 @@ import os
 import shlex
 import sys
 import tempfile
-import urllib.parse
-import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar, Self, cast
 
-from platformdirs import user_cache_path
-from pydantic import Field, TypeAdapter, computed_field, model_validator
+from .config import user_cache_path
+from pydantic import Field, computed_field, model_validator
 
+from .base_types import _HOST_BIN_PATH_ADAPTER, _INSTALL_ARGS_ADAPTER, _BIN_NAME_ADAPTER
 from .base_types import (
     BinName,
     BinProviderName,
@@ -59,6 +58,9 @@ class PnpmProvider(BinProvider):
         "env",
         "npm",
     )
+    # pnpm's npm package prepares its platform-native executable in install.js;
+    # disabling that bootstrap leaves a non-executable placeholder launcher.
+    INSTALLER_POSTINSTALL_SCRIPTS: ClassVar[bool | None] = True
     FIRST_WRITER_ENV_KEYS: ClassVar[frozenset[str]] = frozenset(
         {"NODE_MODULES_DIR", "NODE_MODULE_DIR"},
     )
@@ -193,7 +195,7 @@ class PnpmProvider(BinProvider):
             return ("puppeteer", "@puppeteer/browsers")
         if str(bin_name) in {"browsers", "puppeteer-browsers"}:
             return ("@puppeteer/browsers",)
-        return TypeAdapter(InstallArgs).validate_python(
+        return _INSTALL_ARGS_ADAPTER.validate_python(
             super().default_install_args_handler(bin_name, **context)
             or [str(bin_name)],
         )
@@ -274,19 +276,23 @@ class PnpmProvider(BinProvider):
         super().setup_PATH(no_cache=no_cache)
 
     def exec_env_providers(self) -> list[BinProvider]:
-        providers = super().exec_env_providers()
+        # The package's module directory must win over the npm installation
+        # used to bootstrap pnpm, whether Node is managed or supplied by PATH.
+        providers = [
+            self,
+            *(
+                provider
+                for provider in super().exec_env_providers()
+                if provider is not self
+            ),
+        ]
         managed_lib_dir = self._managed_lib_dir()
         if managed_lib_dir is not None:
             from .binprovider_node import NodeProvider
 
             node_provider = NodeProvider(install_root=managed_lib_dir / "node")
             if node_provider.bin_dir and (node_provider.bin_dir / "node").is_file():
-                # Keep package modules first while its managed Node PATH wins
-                # over host bootstrap projections used by lifecycle children.
-                providers = [
-                    self,
-                    *(provider for provider in providers if provider is not self),
-                ]
+                # Include managed Node for lifecycle children as well.
                 self._append_unique_provider(providers, node_provider)
         return providers
 
@@ -1043,7 +1049,7 @@ class PnpmProvider(BinProvider):
             if not os.access(entry, os.R_OK):
                 continue
             try:
-                cli_paths[entry.name] = TypeAdapter(HostBinPath).validate_python(entry)
+                cli_paths[entry.name] = _HOST_BIN_PATH_ADAPTER.validate_python(entry)
             except ValueError:
                 continue
         return cli_paths
@@ -1065,11 +1071,11 @@ class PnpmProvider(BinProvider):
         if link_path.is_file() and not link_path.is_symlink():
             try:
                 if link_path.read_text() == wrapper:
-                    return TypeAdapter(HostBinPath).validate_python(link_path)
+                    return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
             except OSError:
                 pass
         self._write_executable_wrapper(link_path, wrapper)
-        return TypeAdapter(HostBinPath).validate_python(link_path)
+        return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
 
     @staticmethod
     def _write_executable_wrapper(path: Path, contents: str) -> None:
@@ -1127,11 +1133,11 @@ class PnpmProvider(BinProvider):
         if link_path.is_file() and not link_path.is_symlink():
             try:
                 if link_path.read_text() == wrapper:
-                    return TypeAdapter(HostBinPath).validate_python(link_path)
+                    return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
             except OSError:
                 pass
         self._write_executable_wrapper(link_path, wrapper)
-        return TypeAdapter(HostBinPath).validate_python(link_path)
+        return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
 
     def default_search_handler(
         self,
@@ -1167,6 +1173,10 @@ class PnpmProvider(BinProvider):
                     overrides={self.name: {"install_args": [pkg_name]}},
                 ),
             )
+
+        # Registry search uses HTTP; loading or installing through the CLI does not.
+        import urllib.parse
+        import urllib.request
 
         registry_url = (
             "https://registry.npmjs.org/-/v1/search?text="
@@ -1275,11 +1285,11 @@ class PnpmProvider(BinProvider):
             self._raise_proc_error("install", install_args, proc)
         package = self.get_package_names(bin_name, install_args)[0]
         linked_bin_path = self._linked_bin_path(
-            TypeAdapter(BinName).validate_python(bin_name),
+            _BIN_NAME_ADAPTER.validate_python(bin_name),
         )
         if package and (linked_bin_path is None or not linked_bin_path.exists()):
             self._refresh_pnpm_exec_link(
-                TypeAdapter(BinName).validate_python(bin_name),
+                _BIN_NAME_ADAPTER.validate_python(bin_name),
                 package,
                 no_cache=no_cache,
                 require_declared=False,
@@ -1451,7 +1461,7 @@ class PnpmProvider(BinProvider):
                 PATH=str(self.bin_dir) if self.bin_dir else self.PATH,
             )
             if alt_abspath:
-                resolved_abspath = TypeAdapter(HostBinPath).validate_python(
+                resolved_abspath = _HOST_BIN_PATH_ADAPTER.validate_python(
                     alt_abspath,
                 )
                 if str(alt_bin_name) == str(bin_name) or self.bin_dir is None:
@@ -1463,11 +1473,11 @@ class PnpmProvider(BinProvider):
             if package_abspath.is_file():
                 return self._refresh_bin_link(
                     bin_name,
-                    TypeAdapter(HostBinPath).validate_python(package_abspath),
+                    _HOST_BIN_PATH_ADAPTER.validate_python(package_abspath),
                 )
         package_json = package_dir / "package.json"
         if package_json.is_file():
-            return TypeAdapter(HostBinPath).validate_python(package_json)
+            return _HOST_BIN_PATH_ADAPTER.validate_python(package_json)
         return self._refresh_pnpm_exec_link(
             bin_name,
             package or str(bin_name),

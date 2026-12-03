@@ -1,6 +1,6 @@
 """The SDK's enum base and the entity vocabulary.
 
-A leaf module: it imports nothing else from the package, so any module may name
+A leaf module: it imports nothing else from the package, so any module can name
 :class:`EntityKind`.
 """
 
@@ -15,28 +15,28 @@ class StrEnum(enum.StrEnum):
 
     @classmethod
     def _missing_(cls, value: object) -> StrEnum | None:
-        # A member the platform added must not crash an older SDK. None lets Enum
+        # A member that the runtime added must not crash an older SDK. None lets Enum
         # raise its own ValueError for an enum without an UNKNOWN.
         return cls.__members__.get("UNKNOWN")
 
 
 class EntityKind(StrEnum):
-    """The things the platform addresses.
+    """The things that the runtime addresses.
 
     One vocabulary for error messages, reprs and context scope, so no call site
     spells out ``"workspace"``.
 
     Attributes:
         ORGANIZATION: An organization.
-        WORKSPACE: A workspace within an organization.
-        JOB: A deployed job within a workspace.
+        WORKSPACE: A workspace in an organization.
+        JOB: A deployed job in a workspace.
         JOB_RUN: One execution of a job.
         PIPELINE_RUN: One dlt pipeline run inside a job run, as telemetry saw it.
-        DATAPLANE: A data plane a workspace can live on.
-        DEPLOYMENT: A version of the code a workspace runs.
-        CONFIGURATION: A version of the settings a workspace runs with.
-        VARIABLE: A configuration value a run reads.
-        UNKNOWN: A kind this SDK version does not know.
+        DATAPLANE: A data plane that holds workspaces.
+        DEPLOYMENT: A version of the code that a workspace runs.
+        CONFIGURATION: A version of the settings files that a workspace runs with.
+        VARIABLE: A value that the runtime gives to the job runs of a workspace.
+        UNKNOWN: A kind that this SDK version does not know.
     """
 
     ORGANIZATION = "organization"

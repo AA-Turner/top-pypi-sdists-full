@@ -94,7 +94,10 @@ class Sandbox:
         name: The service it stands in for, such as ``"Gmail"`` or
             ``"Payments"``. Shown on every call it answers.
         match: Chooses the calls it answers, from the same span metadata a
-            mock override's ``match`` receives.
+            mock override's ``match`` receives. Beneath a ``trace`` root every
+            call's ``trace_function_key`` is the root's, so match on
+            ``span_name``, the name ``node(name=...)`` gives a call. A custom
+            sandbox that answers no calls in a replay item warns once.
         handle: ``handle(state, call)`` answers one call and may change
             ``state``. ``call`` carries the call's ``node``, ``inputs`` and
             ``kwargs``. What it returns is the call's result.
@@ -346,6 +349,16 @@ class SandboxSession:
                 store.write_states(snapshot)
             except Exception:
                 continue
+
+    def unanswered_sandboxes(self) -> list[str]:
+        with self._lock:
+            return [
+                sandbox.name
+                for sandbox in self.sandboxes
+                if sandbox.match is not _never
+                and not is_live_sandbox(sandbox)
+                and sandbox.name not in self._reports
+            ]
 
     def find_named(self, name: str) -> Sandbox | None:
         return next(

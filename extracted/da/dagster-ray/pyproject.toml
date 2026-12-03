@@ -1,12 +1,7 @@
-
 [project]
 name = "dagster-ray"
-version = "0.4.8"
+version = "0.4.9"
 description = "Dagster integration library for Ray"
-authors = [
-    {name = "Daniel Gafni", email = "danielgafni16@gmail.com"},
-]
-license = {text = "Apache-2.0"}
 requires-python = ">=3.10,<3.15"
 readme = "README.md"
 keywords = [
@@ -25,12 +20,18 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-
 dependencies = [
     "dagster>=1.12.0",
     "eval-type-backport>=0.2.2 ; python_full_version < '3.10'",
     "tenacity>=8.0.0",
 ]
+
+[[project.authors]]
+name = "Daniel Gafni"
+email = "danielgafni16@gmail.com"
+
+[project.license]
+text = "Apache-2.0"
 
 [project.urls]
 GitHub = "https://github.com/danielgafni/dagster-ray"
@@ -38,15 +39,9 @@ Documentation = "https://danielgafni.github.io/dagster-ray/"
 Changelog = "https://github.com/danielgafni/dagster-ray/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-run_launcher = [
-    "ray[client]>=2.58.0"
-]
-executor = [
-    "ray[client]>=2.58.0"
-]
-pipes = [
-    "ray[client]>=2.58.0"
-]
+run_launcher = ["ray[client]>=2.58.0"]
+executor = ["ray[client]>=2.58.0"]
+pipes = ["ray[client]>=2.58.0"]
 kuberay = [
     "pyyaml",
     "kubernetes>=20.0.0",
@@ -77,14 +72,14 @@ dev = [
     "mike>=2.1.3",
     "prek>=0.3.6",
     "dagger-pytest-otel>=0.3.1",
+    "dagster-postgres>=0.28.0",
 ]
 docs = [
-    "zensical==0.0.57",
+    "zensical==0.0.74; python_full_version >= '3.11'",
     "griffe>=1.14.0",
     "griffe-inherited-docstrings>=1.1.2",
     "griffe-pydantic>=1.3.0",
     "mike>=2.1.3",
-    # "mkdocs>=1.6.1",
     "mkdocs-gen-files>=0.5.0",
     "mkdocs-github-admonitions-plugin>=0.1.1",
     "mkdocs-literate-nav>=0.6.2",
@@ -93,30 +88,32 @@ docs = [
     "mkdocstrings[python]>=0.30.0",
 ]
 
-
 [tool.uv]
-# grpcio 1.84.0 breaks Ray Client in the test Ray pods: the client server's per-connection
-# process dies right after it is forked. 1.75.1 works and is the first release with Python 3.14 wheels.
-constraint-dependencies = ["grpcio<1.76", "grpcio-health-checking<1.76"]
+constraint-dependencies = [
+    "grpcio<1.76",
+    "grpcio-health-checking<1.76",
+]
 
 [tool.uv.build-backend]
 module-root = "src"
+
+[tool.uv.sources.griffe-pydantic]
+git = "https://github.com/danielgafni/griffe-pydantic.git"
+branch = "feat/configurable-bases"
 
 [tool.pytest.ini_options]
 addopts = "-vvv --capture=no --log-disable=faker -m 'not kuberay_auth'"
 log_cli = true
 log_level = "INFO"
-markers = [
-    "kuberay_auth: tests requiring an auth-enabled RayCluster; run in a separate invocation to avoid overloading minikube",
-]
-pythonpath = ["."]  # adds current directory to PYTHONPATH so `tests` can be imported
+markers = ["kuberay_auth: tests requiring an auth-enabled RayCluster; run in a separate invocation to avoid overloading minikube"]
+pythonpath = ["."]
 
 [tool.ruff]
 target-version = "py310"
 line-length = 120
 src = [
     "src",
-    "tests"
+    "tests",
 ]
 exclude = [
     ".bzr",
@@ -140,20 +137,37 @@ exclude = [
     "node_modules",
     "venv",
 ]
+
 [tool.ruff.lint]
-extend-select = ["I", "TID252", "TID253", "UP", "FA100", "FA102", "PYI044", "F404"]
+extend-select = [
+    "I",
+    "TID252",
+    "TID253",
+    "UP",
+    "FA100",
+    "FA102",
+    "PYI044",
+    "F404",
+]
 ignore = [
-    "FA100",  # from __future__ import annotations breaks pydantic
-    "FA102" # from __future__ import annotations breaks pydantic
+    "FA100",
+    "FA102",
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["dagster_ray", "tests", "mkdocs_dagster_ray"]
+known-first-party = [
+    "dagster_ray",
+    "tests",
+    "mkdocs_dagster_ray",
+]
 
 [tool.ruff.lint.flake8-tidy-imports]
-# Disallow all relative imports.
 ban-relative-imports = "all"
-banned-module-level-imports = ["ray", "kubernetes", "torch"]
+banned-module-level-imports = [
+    "ray",
+    "kubernetes",
+    "torch",
+]
 
 [tool.pyright]
 pythonVersion = "3.10"
@@ -178,8 +192,6 @@ reportMissingTypeStubs = false
 reportIncompatibleMethodOverride = true
 reportIncompatibleVariableOverride = true
 reportOverlappingOverload = true
-# reportPrivateUsage = "warning"
-
 include = [
     "src",
     "tests",
@@ -209,6 +221,3 @@ exclude = [
 
 [tool.pytest_env]
 RAY_ENABLE_UV_RUN_RUNTIME_ENV = "0"
-
-[tool.uv.sources]
-griffe-pydantic = { git = "https://github.com/danielgafni/griffe-pydantic.git", branch = "feat/configurable-bases" }

@@ -20,8 +20,7 @@ class TicketAttachment:
     when the malware scan has passed. `pending`, `infected` and `error` are all not-downloadable — including for staff.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             filename (str): The name the uploader's machine gave it. ⛔ Display only — it is attacker-controlled text and is
                 never used to build a storage path.
             content_type (str):

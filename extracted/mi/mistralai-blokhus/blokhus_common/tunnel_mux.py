@@ -12,7 +12,7 @@ SUBPROTOCOLS = (SUBPROTOCOL_V2, SUBPROTOCOL)
 MAX_STREAMS_HEADER = "x-blokhus-mux-max-streams"
 HEADER_BYTES = 6
 MAX_DATA_BYTES = 65536
-# Protocol, not tuning: both peers assume this credit before any WINDOW_UPDATE.
+# WARNING: Protocol, not tuning: both peers assume this credit before any WINDOW_UPDATE.
 INITIAL_STREAM_WINDOW = 262144
 MAX_STREAM_WINDOW = 16 * 1024 * 1024
 MUX_WINDOW_GROWTH_BUDGET = 64 * 1024 * 1024
@@ -238,7 +238,6 @@ def output_data(stream_id: int, offset: int, payload: bytes) -> Frame:
 
 
 def split_output(frame: Frame) -> tuple[int, memoryview]:
-    """Return the output offset and a view of the data, which isn't copied."""
     if frame.type is not FrameType.DATA or frame.flags != OUTPUT_OFFSET_FLAG:
         raise MuxProtocolError(
             f"{frame.type.name} without an output offset", frame.stream_id
@@ -248,17 +247,14 @@ def split_output(frame: Frame) -> tuple[int, memoryview]:
 
 
 def input_ack(stream_id: int, offset: int, credit: int = 0) -> Frame:
-    """Ack written input and return `credit`, which replaces WINDOW_UPDATE."""
     return Frame(FrameType.ACK, stream_id, _INPUT_ACK.pack(offset, credit))
 
 
 def output_ack(stream_id: int, offset: int, window: int, credit: int = 0) -> Frame:
-    """Ack delivered output and return `credit`, which replaces WINDOW_UPDATE."""
     return Frame(FrameType.ACK, stream_id, _OUTPUT_ACK.pack(offset, window, credit))
 
 
 def parse_input_ack(frame: Frame) -> tuple[int, int]:
-    """Return the input offset the node wrote and the credit returned."""
     if frame.type is not FrameType.ACK or len(frame.payload) != _INPUT_ACK.size:
         raise MuxProtocolError(f"{frame.type.name} is no input ack", frame.stream_id)
     offset, credit = _INPUT_ACK.unpack(frame.payload)
@@ -268,7 +264,6 @@ def parse_input_ack(frame: Frame) -> tuple[int, int]:
 
 
 def parse_output_ack(frame: Frame) -> tuple[int, int, int]:
-    """Return the delivered offset, the receive window and the credit returned."""
     if frame.type is not FrameType.ACK or len(frame.payload) != _OUTPUT_ACK.size:
         raise MuxProtocolError(f"{frame.type.name} is no output ack", frame.stream_id)
     offset, window, credit = _OUTPUT_ACK.unpack(frame.payload)
@@ -352,7 +347,6 @@ class StreamReceiveWindow:
         self._buffered = 0
         self._unreturned = 0
         self._received_since_growth = 0
-        # Credit returns wait for this many bytes, or half the window if smaller.
         self.return_bytes = MAX_DATA_BYTES
 
     @property
@@ -361,7 +355,6 @@ class StreamReceiveWindow:
 
     @property
     def available(self) -> int:
-        """Credit the sender has not used yet."""
         return self._credit.available
 
     def on_data(self, n: int) -> None:
@@ -373,7 +366,6 @@ class StreamReceiveWindow:
         assert 0 < n <= self._buffered, f"{n} delivered of {self._buffered} buffered"
         self._buffered -= n
         self._unreturned += n
-        # The window is the limiter only if the reader keeps up with a full window.
         if (
             self._buffered == 0
             and self._received_since_growth >= self._window
@@ -393,7 +385,6 @@ class StreamReceiveWindow:
         return increment
 
     def flush(self) -> int:
-        """Return all unreturned credit now, for an ack that is sent anyway."""
         increment, self._unreturned = self._unreturned, 0
         if increment:
             self._credit.grant(increment)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: FlywheelIC
-Version: 1.3.3
+Version: 1.3.4
 Summary: Portable process tooling for agent-driven delivery — scripts, playbooks, and templates.
 Author: whiteout59
 License-Expression: Apache-2.0
@@ -178,7 +178,7 @@ framework's workflows by SemVer tag.
 For adopter and intern repos, the normal contract is:
 
 ```yaml
-uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.3
+uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.4
 with:
   install_from_local: false
 ```
@@ -186,7 +186,7 @@ with:
 `install_from_local: true` is reserved for framework-internal validation where
 this repository dogfoods unreleased HEAD code. Adopter and intern repos should
 normally use `install_from_local: false` or omit it and accept the default.
-The `@v1.3.3` reusable workflows install `FlywheelIC==1.3.3` from PyPI by
+The `@v1.3.4` reusable workflows install `FlywheelIC==1.3.4` from PyPI by
 default. Reusable workflow install paths should not use unpinned
 `pip install FlywheelIC`.
 
@@ -223,7 +223,7 @@ intern controlled-test checklist, see
 | `stories-dir` | No | `docs/stories` | Relative path to the stories directory. |
 | `phase-regex` | No | `^phase\d+$` | Regex for phase directory matching. Empty string (`""`) disables phase labeling entirely. |
 | `repo-url` | No | *(auto)* | Override repo URL. Normally derived from `GITHUB_SERVER_URL` + `GITHUB_REPOSITORY` (GHA-native). |
-| `flywheel_version` | No | `1.3.3` | Advanced override for the FlywheelIC PyPI package version installed when `install_from_local` is `false`. Omit in normal adopter/intern callers; the reusable workflow ref owns the default. |
+| `flywheel_version` | No | `1.3.4` | Advanced override for the FlywheelIC PyPI package version installed when `install_from_local` is `false`. Omit in normal adopter/intern callers; the reusable workflow ref owns the default. |
 | `install_from_local` | No | `false` | Use `false` in adopter/intern repos. Use `true` only for framework-internal HEAD validation. |
 
 ### Per-tenant discovery
@@ -297,7 +297,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.4
     with:
       project_key: MYPROJ
       mode: ${{ github.event.inputs.mode || 'since-ref' }}
@@ -347,7 +347,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/sync.yml@v1.3.4
     # ... with: / secrets: as above
 ```
 
@@ -374,7 +374,7 @@ on:
 
 jobs:
   build-and-register:
-    uses: invoice-cloud/Flywheel/.github/workflows/build-and-register.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/build-and-register.yml@v1.3.4
     with:
       playbook_body_path: "methodology/playbooks/router-base.body.md"
       bindings_path: ".flywheel/playbook-bindings.yml"
@@ -497,9 +497,9 @@ value from the Devin API after the session completes.
    variables > Actions > New repository secret) — the only supported ACU
    credential.
 3. Pin the framework version in the caller's `uses:` line, for example
-   `uses: invoice-cloud/Flywheel/.github/workflows/populate-story-acus.yml@v1.3.3`.
+   `uses: invoice-cloud/Flywheel/.github/workflows/populate-story-acus.yml@v1.3.4`.
    Do not pass `flywheel_version` for normal adopter/intern repos; the reusable
-   workflow owns the matching `FlywheelIC==1.3.3` install.
+   workflow owns the matching `FlywheelIC==1.3.4` install.
 
 The caller fires on merged PRs that touch story files, invokes the
 reusable `populate-story-acus.yml` workflow, and opens a follow-on PR

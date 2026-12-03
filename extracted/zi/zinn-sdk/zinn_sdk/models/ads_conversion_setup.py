@@ -20,7 +20,7 @@ T = TypeVar("T", bound="AdsConversionSetup")
 
 @_attrs_define
 class AdsConversionSetup:
-    """One ad account's conversion setup (za-12, docs/1006 §80).
+    """One ad account's conversion setup.
 
     Attributes:
         connection_id (UUID):

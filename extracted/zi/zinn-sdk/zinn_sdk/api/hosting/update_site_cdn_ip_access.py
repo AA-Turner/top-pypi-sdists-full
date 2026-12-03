@@ -105,12 +105,15 @@ def sync_detailed(
 
      Each entry is an IPv4 or IPv6 address or a CIDR range; entries are normalised and de-duplicated. An
     address may not be on both lists. A range wider than /8 (IPv4) or /16 (IPv6), including `0.0.0.0/0`
-    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). An empty list removes that
-    rule. A site on a shared preview zone is refused with `422`. Audited as
-    `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
+    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). `block_asns` is optional:
+    when absent the site's network list is kept as it is. A reserved or private AS number is refused
+    with `422`; a search crawler's network (Google, Microsoft, Yandex, Apple) with
+    `refusal.edge.asnBlockProtectedSearch` and the edge's own with `refusal.edge.asnBlockProtectedEdge`,
+    both `{asn}`. An empty list removes that rule. A site on a shared preview zone is refused with
+    `422`. Audited as `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnIpAccessUpdate):
 
@@ -144,12 +147,15 @@ def sync(
 
      Each entry is an IPv4 or IPv6 address or a CIDR range; entries are normalised and de-duplicated. An
     address may not be on both lists. A range wider than /8 (IPv4) or /16 (IPv6), including `0.0.0.0/0`
-    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). An empty list removes that
-    rule. A site on a shared preview zone is refused with `422`. Audited as
-    `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
+    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). `block_asns` is optional:
+    when absent the site's network list is kept as it is. A reserved or private AS number is refused
+    with `422`; a search crawler's network (Google, Microsoft, Yandex, Apple) with
+    `refusal.edge.asnBlockProtectedSearch` and the edge's own with `refusal.edge.asnBlockProtectedEdge`,
+    both `{asn}`. An empty list removes that rule. A site on a shared preview zone is refused with
+    `422`. Audited as `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnIpAccessUpdate):
 
@@ -178,12 +184,15 @@ async def asyncio_detailed(
 
      Each entry is an IPv4 or IPv6 address or a CIDR range; entries are normalised and de-duplicated. An
     address may not be on both lists. A range wider than /8 (IPv4) or /16 (IPv6), including `0.0.0.0/0`
-    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). An empty list removes that
-    rule. A site on a shared preview zone is refused with `422`. Audited as
-    `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
+    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). `block_asns` is optional:
+    when absent the site's network list is kept as it is. A reserved or private AS number is refused
+    with `422`; a search crawler's network (Google, Microsoft, Yandex, Apple) with
+    `refusal.edge.asnBlockProtectedSearch` and the edge's own with `refusal.edge.asnBlockProtectedEdge`,
+    both `{asn}`. An empty list removes that rule. A site on a shared preview zone is refused with
+    `422`. Audited as `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnIpAccessUpdate):
 
@@ -215,12 +224,15 @@ async def asyncio(
 
      Each entry is an IPv4 or IPv6 address or a CIDR range; entries are normalised and de-duplicated. An
     address may not be on both lists. A range wider than /8 (IPv4) or /16 (IPv6), including `0.0.0.0/0`
-    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). An empty list removes that
-    rule. A site on a shared preview zone is refused with `422`. Audited as
-    `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
+    and `::/0`, is refused with `422` (`refusal.edge.ipAccessRangeTooWide`). `block_asns` is optional:
+    when absent the site's network list is kept as it is. A reserved or private AS number is refused
+    with `422`; a search crawler's network (Google, Microsoft, Yandex, Apple) with
+    `refusal.edge.asnBlockProtectedSearch` and the edge's own with `refusal.edge.asnBlockProtectedEdge`,
+    both `{asn}`. An empty list removes that rule. A site on a shared preview zone is refused with
+    `422`. Audited as `site.cdn.ip_access_updated`. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnIpAccessUpdate):
 

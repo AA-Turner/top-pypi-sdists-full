@@ -1,7 +1,7 @@
-"""Where the web UI lives, derived from the control-plane URL.
+"""Where the dltHub web app is, derived from the control-plane URL.
 
-Mirrors ``dlt_runtime/urls.py`` and ``web/src/misc/routes.tsx``; the three must
-agree on the host split, so change them together.
+It mirrors ``dlt_runtime/urls.py`` and ``web/src/misc/routes.tsx``. The three
+must agree on the host split, so a change goes to all three.
 
 A leaf module: it imports nothing else from the package.
 """
@@ -12,8 +12,8 @@ from __future__ import annotations
 import re
 from urllib.parse import quote, urlparse
 
-#: Lives here rather than beside the transport so `context` can name it without
-#: importing the transport, which would drag every generated operation in.
+#: Here and not in the transport, so `context` can name it without importing the
+#: transport and every generated operation with it.
 DEFAULT_BASE_URL = "https://api.dlthub.com"
 
 _LEGACY_BASE_URL = re.compile(
@@ -37,15 +37,14 @@ def normalize_base_url(url: str) -> str:
 
 
 def web_ui_base(base_url: str) -> str:
-    """Return the web UI origin for a control-plane URL.
+    """Return the origin of the dltHub web app for a control-plane URL.
 
     Args:
         base_url: The control-plane base URL.
 
     Returns:
-        The web origin: the API host without its ``api.`` prefix, except in
-        production, where ``dlthub.com`` serves marketing and the app lives on
-        ``app.dlthub.com``.
+        The web origin: the API host without its ``api.`` prefix. In production,
+        ``dlthub.com`` serves marketing and the web app is on ``app.dlthub.com``.
     """
     parsed = urlparse(normalize_base_url(base_url))
     bare = parsed.netloc.removeprefix("api.")
@@ -60,7 +59,7 @@ def segment(value: str) -> str:
         value: The raw value.
 
     Returns:
-        The value with every reserved character encoded, so a ref containing a
-        slash cannot forge a path.
+        The value with every reserved character encoded, so a ref with a slash
+        cannot forge a path.
     """
     return quote(value, safe="")

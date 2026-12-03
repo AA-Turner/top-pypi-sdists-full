@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
 from ..models.pipeline_run_status import PipelineRunStatus
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.recent_pipeline_run_response import RecentPipelineRunResponse
+
 
 T = TypeVar("T", bound="DatasetStatsResponse")
 
@@ -37,6 +40,8 @@ class DatasetStatsResponse:
         latest_pipeline_run_id (None | Unset | UUID): ID of the most recent pipeline run in the time range.
         latest_status (None | PipelineRunStatus | str | Unset): Status of the most recent pipeline run in the time
             range.
+        recent_pipeline_runs (list[RecentPipelineRunResponse] | None | Unset): The dataset's newest runs in the time
+            range, newest first. Included only when `recent_pipeline_runs_limit` is requested; null otherwise.
         table_count (int | Unset): Distinct user tables ever seen in a dataset of this name (all time, `_dlt_*`
             excluded). Default: 0.
     """
@@ -55,6 +60,7 @@ class DatasetStatsResponse:
     latest_pipeline_run_at: datetime.datetime | None | Unset = UNSET
     latest_pipeline_run_id: None | Unset | UUID = UNSET
     latest_status: None | PipelineRunStatus | str | Unset = UNSET
+    recent_pipeline_runs: list[RecentPipelineRunResponse] | None | Unset = UNSET
     table_count: int | Unset = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -117,6 +123,20 @@ class DatasetStatsResponse:
         else:
             latest_status = self.latest_status
 
+        recent_pipeline_runs: list[dict[str, Any]] | None | Unset
+        if isinstance(self.recent_pipeline_runs, Unset):
+            recent_pipeline_runs = UNSET
+        elif isinstance(self.recent_pipeline_runs, list):
+            recent_pipeline_runs = []
+            for recent_pipeline_runs_type_0_item_data in self.recent_pipeline_runs:
+                recent_pipeline_runs_type_0_item = (
+                    recent_pipeline_runs_type_0_item_data.to_dict()
+                )
+                recent_pipeline_runs.append(recent_pipeline_runs_type_0_item)
+
+        else:
+            recent_pipeline_runs = self.recent_pipeline_runs
+
         table_count = self.table_count
 
         field_dict: dict[str, Any] = {}
@@ -145,6 +165,8 @@ class DatasetStatsResponse:
             field_dict["latest_pipeline_run_id"] = latest_pipeline_run_id
         if latest_status is not UNSET:
             field_dict["latest_status"] = latest_status
+        if recent_pipeline_runs is not UNSET:
+            field_dict["recent_pipeline_runs"] = recent_pipeline_runs
         if table_count is not UNSET:
             field_dict["table_count"] = table_count
 
@@ -152,6 +174,10 @@ class DatasetStatsResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.recent_pipeline_run_response import (
+            RecentPipelineRunResponse,  # noqa: PLC0415
+        )
+
         d = dict(src_dict)
         dataset_name = d.pop("dataset_name")
 
@@ -212,7 +238,7 @@ class DatasetStatsResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                latest_pipeline_run_at_type_0 = isoparse(data)
+                latest_pipeline_run_at_type_0 = datetime.datetime.fromisoformat(data)
 
                 return latest_pipeline_run_at_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -261,6 +287,38 @@ class DatasetStatsResponse:
 
         latest_status = _parse_latest_status(d.pop("latest_status", UNSET))
 
+        def _parse_recent_pipeline_runs(
+            data: object,
+        ) -> list[RecentPipelineRunResponse] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                recent_pipeline_runs_type_0 = []
+                _recent_pipeline_runs_type_0 = data
+                for (
+                    recent_pipeline_runs_type_0_item_data
+                ) in _recent_pipeline_runs_type_0:
+                    recent_pipeline_runs_type_0_item = (
+                        RecentPipelineRunResponse.from_dict(
+                            recent_pipeline_runs_type_0_item_data
+                        )
+                    )
+
+                    recent_pipeline_runs_type_0.append(recent_pipeline_runs_type_0_item)
+
+                return recent_pipeline_runs_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[RecentPipelineRunResponse] | None | Unset, data)
+
+        recent_pipeline_runs = _parse_recent_pipeline_runs(
+            d.pop("recent_pipeline_runs", UNSET)
+        )
+
         table_count = d.pop("table_count", UNSET)
 
         dataset_stats_response = cls(
@@ -278,6 +336,7 @@ class DatasetStatsResponse:
             latest_pipeline_run_at=latest_pipeline_run_at,
             latest_pipeline_run_id=latest_pipeline_run_id,
             latest_status=latest_status,
+            recent_pipeline_runs=recent_pipeline_runs,
             table_count=table_count,
         )
 

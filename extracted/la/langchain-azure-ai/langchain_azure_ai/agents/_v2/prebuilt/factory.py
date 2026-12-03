@@ -407,10 +407,13 @@ class AgentServiceFactory(BaseModel):
         """Validate required environment values."""
         values["project_endpoint"] = get_project_endpoint(values)
 
+        # Copy so that neither the shared default nor the caller's dict changes.
+        client_kwargs = dict(values["client_kwargs"])
         if values["api_version"]:
-            values["client_kwargs"]["api_version"] = values["api_version"]
+            client_kwargs["api_version"] = values["api_version"]
 
-        values["client_kwargs"]["user_agent"] = "langchain-azure-ai"
+        client_kwargs["user_agent"] = "langchain-azure-ai"
+        values["client_kwargs"] = client_kwargs
 
         return values
 
@@ -528,6 +531,11 @@ class AgentServiceFactory(BaseModel):
         that references it.  The node itself does not perform any creation; it
         only holds a reference to the existing agent and handles request/response
         building.
+
+        The state schema of the graph that the node is added to must have the
+        fields of ``AgentServiceAgentState``, for example by using
+        ``AgentServiceAgentState`` or a subclass of it.
+        :meth:`create_prompt_agent` adds them to a custom schema itself.
 
         Args:
             name: The name of the agent.

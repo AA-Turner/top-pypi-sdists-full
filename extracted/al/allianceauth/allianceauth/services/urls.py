@@ -10,8 +10,6 @@ urlpatterns = [
     # Services
     path('services/', include(([
         path('', views.services_view, name='services'),
-        # Tools
-        path('tool/fleet_formatter_tool/', views.fleet_formatter_view, name='fleet_format_tool'),
     ], 'services'), namespace='services')),
 ]
 

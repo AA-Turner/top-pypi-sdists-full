@@ -24,10 +24,8 @@ T = TypeVar("T", bound="AgencyBoardActivity")
 class AgencyBoardActivity:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         verb (str): A stable machine key (`card.created`, `question.answered`). The engine never stores a rendered
             English sentence — the console translates this (§2.7).
         created_at (datetime.datetime): When the FIRST occurrence happened. Never rewritten by a fold.

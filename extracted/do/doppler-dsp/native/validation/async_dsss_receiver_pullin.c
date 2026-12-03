@@ -151,10 +151,26 @@
  * count and, printed, at one fewer; `# carrier_lock_segments`: the
  * count at every segment count tried, with its delay.
  *
+ * `--windows W` prints, a draw, the symbol errors in each of the first
+ * PI_WINDOWS_N windows of W symbols from the hand-over (`# windows`): the
+ * first symbol of the tracking generation the draw ends on, read at the
+ * end of its first block, so up to one block (about 1.1 symbols) late.
+ * They are scored under the alignment the scoring found. The pooled error
+ * rate starts at the alignment marker past the declared lock (all five
+ * flags sustained), hundreds of symbols after the hand-over, so a
+ * demodulator still pulling in its timing over its first few hundred
+ * symbols is outside it; this is where that transient is read. The row
+ * also gives the declared lock's symbol (`lock_sym`) and the hand-over's
+ * (`h0`). It is how the corrected rectangle bank's longer timing pull-in
+ * was found and measured (doppler#3364): at 2.2 GHz, 10 dB, the errors
+ * per 25 symbols from the lock fall to zero after about 200 symbols on
+ * the coverage-weighted arms and after about 50 on the sampled ones (the
+ * sampled arms are main's rc_tap_w before #3362, a one-line swap).
+ *
  * Usage:  validate_async_dsss_receiver_pullin [--check] [--emit]
  *             [--draws N] [--secs S] [--shard i/n] [--spc N]
  *             [--bn-carrier BN|rule]
- *             [--design]
+ *             [--design] [--windows W]
  *             [--fc GHZ] [--esn0 DB] [--rate HZ_S]   (a slice of the grid)
  *             [--no-emitter | --expect-broken [--carrier-null]]
  *                                                  (the C12 controls)
@@ -434,8 +450,15 @@ static double pi_bn_car = NAN;
    sustains;
    --expect-broken asserts a draw does not work (the carrier loop opened
    through --bn-carrier). Each prints its verdict to stderr. */
-static int pi_no_emitter    = 0;
-static int pi_expect_broken = 0;
+/* --check: the run CI makes, where a claim that degrades to "not asserted"
+   is a failure, not a print (check_cell). */
+static int pi_check      = 0;
+static int pi_no_emitter = 0;
+/* --windows W: the errors per W symbols from the declared lock, a draw (the
+   header's `--windows`); 0 is off. */
+#define PI_WINDOWS_N 20u
+static size_t pi_windows       = 0;
+static int    pi_expect_broken = 0;
 /* --carrier-null (async-dsss-receiver-measurements.md §4.11, proposal ii): at
    the entry to tracking, the first carrier loop's NCO is moved K / T off the
    hand-over (K the Dll's partials a code period, T the code period), where
@@ -624,7 +647,7 @@ pi_live_align (const dp_air_t *air, size_t first_in, double secs,
       if (ns < PI_LV_START + 2 * guard)
         return;
       const size_t at
-          = dp_ber_marker_place (*truth, *n_truth, 2, PI_LV_START, 0,
+          = dp_ber_marker_place (*truth, *n_truth, syms, ns, 2, PI_LV_START, 0,
                                  DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
       mk->t0 = at == SIZE_MAX ? *n_truth : at;
       *sy    = dp_ber_sync (syms, ns, *truth, *n_truth, mk, 2, DP_BER_LAG_SPAN,
@@ -648,7 +671,7 @@ pi_live_align (const dp_air_t *air, size_t first_in, double secs,
       *next             = ns + PI_LV_RESYNC;
       dp_ber_marker_t m = *mk;
       const size_t    at
-          = dp_ber_marker_place (*truth, *n_truth, 2, ns - guard, 0,
+          = dp_ber_marker_place (*truth, *n_truth, syms, ns, 2, ns - guard, 0,
                                  DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1);
       m.t0                   = at == SIZE_MAX ? *n_truth : at;
       const dp_ber_sync_t s2 = dp_ber_sync (syms, ns, *truth, *n_truth, &m, 2,
@@ -684,8 +707,9 @@ pi_end_verdict (const float complex *syms, size_t ns, const uint8_t *truth,
 {
   const size_t    guard  = (size_t)DP_BER_LAG_SPAN + DP_BER_SYNC_SYMS;
   dp_ber_marker_t mk_end = *mk;
-  const size_t    at_end = dp_ber_marker_place (
-      truth, n_truth, 2, ns - guard, 0, DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1);
+  const size_t    at_end
+      = dp_ber_marker_place (truth, n_truth, syms, ns, 2, ns - guard, 0,
+                             DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1);
   mk_end.t0         = at_end == SIZE_MAX ? n_truth : at_end;
   dp_ber_sync_t end = dp_ber_sync (syms, ns, truth, n_truth, &mk_end, 2,
                                    DP_BER_LAG_SPAN, DP_BER_SYNC_PFA);
@@ -763,11 +787,14 @@ pi_end_controls (const float complex *syms, size_t ns, const uint8_t *truth,
   DP_CHECK_MSG (!u && !sl, "control: a clean end the sync cannot place is "
                            "accepted on its tail");
   /* The end marker pi_end_verdict places on the stream one symbol
-     shorter: it depends on the truth and the length only. */
+     shorter. The placement reads the received symbols' noise, so it is
+     predicted on that length and then checked on the stream the control
+     builds: a drop is one symbol, and the prediction must be where the
+     verdict looks or the control tests nothing. */
   const size_t guard = (size_t)DP_BER_LAG_SPAN + DP_BER_SYNC_SYMS;
   const size_t t_end
-      = dp_ber_marker_place (truth, n_truth, 2, ns - 1 - guard, 0,
-                             DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1);
+      = dp_ber_marker_place (truth, n_truth, syms, ns - 1, 2, ns - 1 - guard,
+                             0, DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1);
   const long     win = (long)t_end - sy->lag; /* its first rx symbol */
   float complex *f   = dp_xmalloc (ns * sizeof *f);
   for (int force = 0; force < 2; force++)
@@ -782,6 +809,15 @@ pi_end_controls (const float complex *syms, size_t ns, const uint8_t *truth,
       const size_t at = (size_t)at_l;
       memcpy (f, syms, at * sizeof *f);
       memcpy (f + at, syms + at + 1, (ns - at - 1) * sizeof *f);
+      if (!force
+          && dp_ber_marker_place (truth, n_truth, f, ns - 1, 2, ns - 1 - guard,
+                                  0, DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1)
+                 != t_end)
+        {
+          DP_CHECK_MSG (0, "the control's end marker is where the verdict "
+                           "places it");
+          break;
+        }
       pi_end_verdict (f, ns - 1, truth, n_truth, mk, sy, esn0, force, &u, &sl,
                       &te);
       printf ("  end verdict's failing cases: a symbol dropped %zu before "
@@ -1741,7 +1777,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
         {
           dp_ber_marker_t mk = { NULL, DP_BER_SYNC_SYMS, 0, 0, 0 };
           size_t          at = dp_ber_marker_place (
-              truth, n_truth, 2, lock_sym + DP_BER_LAG_SPAN, 0,
+              truth, n_truth, syms, ns, 2, lock_sym + DP_BER_LAG_SPAN, 0,
               DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
           mk.t0            = at == SIZE_MAX ? n_truth : at;
           dp_ber_sync_t sy = dp_ber_sync (syms, ns, truth, n_truth, &mk, 2,
@@ -1767,8 +1803,32 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
               dp_ber_t     acc;
               dp_ber_init (&acc, 2, ULONG_MAX);
               dp_ber_score (&acc, syms, lo, ns, truth, n_truth, &mk, &sy);
-              d->errors  = acc.errors;
-              d->scored  = acc.symbols;
+              d->errors = acc.errors;
+              d->scored = acc.symbols;
+              if (pi_windows)
+                {
+                  size_t h0 = SIZE_MAX;
+                  for (size_t b = 0; b < n_blk && h0 == SIZE_MAX; b++)
+                    if (s_gen[b] == gen && s_end[b] != SIZE_MAX)
+                      h0 = s_end[b];
+                  printf ("# windows fc %.1f esn0 %g rate %g seed %u "
+                          "lock_sym %zu h0 %zu w %zu:",
+                          fc / 1e9, esn0, rate_mag, (unsigned)seed, lock_sym,
+                          h0, pi_windows);
+                  for (size_t k = 0; h0 != SIZE_MAX && k < PI_WINDOWS_N; k++)
+                    {
+                      const size_t a = h0 + k * pi_windows;
+                      if (a + pi_windows > ns)
+                        break;
+                      dp_ber_t w;
+                      dp_ber_init (&w, 2, ULONG_MAX);
+                      dp_ber_score (&w, syms, a, a + pi_windows, truth,
+                                    n_truth, &mk, &sy);
+                      printf (" %lu", (unsigned long)w.errors);
+                      dp_ber_free (&w);
+                    }
+                  printf ("\n");
+                }
               d->evm_db  = dp_test_evm_db_hard (syms + lo, ns - lo);
               d->m2m4_db = dp_test_m2m4_snr_db (syms + lo, ns - lo);
               dp_ber_free (&acc);
@@ -2074,6 +2134,13 @@ check_cell (const draw_t *ds, size_t n)
      enough, so the line says so and asserts nothing. */
   const double bound
       = dp_ber_theory_ser (2, pow (10.0, (ds[0].esn0 - PI_MARGIN_DB) / 10.0));
+  /* In --check the cell is one whose bound a 20 s draw resolves (10 dB,
+     about 3,900 symbols): scoring fewer, e.g. a lock that came late, would
+     drop the claim to a print and leave the check green on nothing. */
+  if (pi_check)
+    DP_CHECK_MSG (sc > 0 && 3.0 / (double)sc < bound,
+                  "--check scores enough symbols to resolve its error-rate "
+                  "claim");
   if (sc > 0 && 3.0 / (double)sc >= bound)
     printf ("  %.1f GHz %4.1f dB: the error-rate claim needs %.2e symbols "
             "to resolve its bound (%.2e), %lu scored: not asserted\n",
@@ -2231,6 +2298,42 @@ pi_design (const double fcs[2], const double esn0s[4])
     }
   DP_CHECK_MSG (pe[0].n_pass > 0 && pe[0].timing_max > 0.0,
                 "the pass model has passes in scope");
+
+  /* The pool scene's pass table (pool-constellation-scene.md §5.1): one row
+     per in-scope pass, then the three spreads of §5.2 per carrier and over
+     both. (a) between passes at their peaks, (b) within one pass, peak to
+     mask, (c) instantaneous, the shortest peak against the longest mask. */
+  static dp_s415_pass_row_t prow[64];
+  const size_t              np = dp_s415_pass_table (prow, 64);
+  printf ("# pass_table\ncarrier_ghz,alt_km,el_deg,dur_s,peak_km,mask_km,"
+          "worst30_db\n");
+  for (size_t i = 0; i < np; i++)
+    printf ("%.1f,%.0f,%.2f,%.1f,%.1f,%.1f,%.3f\n", prow[i].fc_hz / 1e9,
+            prow[i].alt_km, prow[i].el_deg, prow[i].dur_s, prow[i].peak_km,
+            prow[i].mask_km, prow[i].worst30_db);
+  printf ("# spreads\ncarrier_ghz,a_between_peaks_db,b_within_pass_db,"
+          "c_instantaneous_db,passes\n");
+  for (int c = -1; c < 2; c++)
+    {
+      /* c = -1 is both carriers; 0 and 1 are the carriers. */
+      double pmin = INFINITY, pmax = 0.0, mmax = 0.0, bmax = 0.0;
+      size_t n = 0;
+      for (size_t i = 0; i < np; i++)
+        {
+          if (c >= 0 && prow[i].carrier != c)
+            continue;
+          n++;
+          pmin = fmin (pmin, prow[i].peak_km);
+          pmax = fmax (pmax, prow[i].peak_km);
+          mmax = fmax (mmax, prow[i].mask_km);
+          bmax = fmax (bmax, 20.0 * log10 (prow[i].mask_km / prow[i].peak_km));
+        }
+      if (!n)
+        continue;
+      printf ("%s,%.2f,%.2f,%.2f,%zu\n",
+              c < 0 ? "both" : (c == 0 ? "2.2" : "2.8"),
+              20.0 * log10 (pmax / pmin), bmax, 20.0 * log10 (mmax / pmin), n);
+    }
 
   /* Carrier-only pre-compensation (owner 11-17: "Assume it only corrects
      carrier - worst-case"): the code clock keeps the raw pass's Doppler.
@@ -2501,6 +2604,7 @@ main (int argc, char **argv)
   for (int i = 1; i < argc; i++)
     {
       check |= strcmp (argv[i], "--check") == 0;
+      pi_check = check;
       emit |= strcmp (argv[i], "--emit") == 0;
       if (strcmp (argv[i], "--draws") == 0 && i + 1 < argc)
         draws = (unsigned)strtoul (argv[++i], NULL, 10);
@@ -2550,6 +2654,8 @@ main (int argc, char **argv)
         pi_carrier_null = 1;
       else if (strcmp (argv[i], "--fine-k1") == 0)
         pi_fine_k1 = 1;
+      else if (strcmp (argv[i], "--windows") == 0 && i + 1 < argc)
+        pi_windows = (size_t)strtoul (argv[++i], NULL, 10);
       else if (strcmp (argv[i], "--design") == 0)
         design = 1;
       else if (strcmp (argv[i], "--shard") == 0 && i + 1 < argc)

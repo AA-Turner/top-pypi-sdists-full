@@ -79,13 +79,12 @@ def sync_detailed(
     """Read this subscription's crypto auto-renew choice.
 
      Whether the subscription renews by a crypto payment link that NOWPayments e-mails before each
-    renewal (`docs/1032`). `available` is `false` while staff have the feature switched off or the
-    processor login is not configured — the dashboard hides the choice then. Requires
-    `billing.payment.manage`.
+    renewal. `available` is `false` while staff have the feature switched off or the processor login is
+    not configured — the dashboard hides the choice then. Requires `billing.payment.manage`.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -114,13 +113,12 @@ def sync(
     """Read this subscription's crypto auto-renew choice.
 
      Whether the subscription renews by a crypto payment link that NOWPayments e-mails before each
-    renewal (`docs/1032`). `available` is `false` while staff have the feature switched off or the
-    processor login is not configured — the dashboard hides the choice then. Requires
-    `billing.payment.manage`.
+    renewal. `available` is `false` while staff have the feature switched off or the processor login is
+    not configured — the dashboard hides the choice then. Requires `billing.payment.manage`.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -144,13 +142,12 @@ async def asyncio_detailed(
     """Read this subscription's crypto auto-renew choice.
 
      Whether the subscription renews by a crypto payment link that NOWPayments e-mails before each
-    renewal (`docs/1032`). `available` is `false` while staff have the feature switched off or the
-    processor login is not configured — the dashboard hides the choice then. Requires
-    `billing.payment.manage`.
+    renewal. `available` is `false` while staff have the feature switched off or the processor login is
+    not configured — the dashboard hides the choice then. Requires `billing.payment.manage`.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -177,13 +174,12 @@ async def asyncio(
     """Read this subscription's crypto auto-renew choice.
 
      Whether the subscription renews by a crypto payment link that NOWPayments e-mails before each
-    renewal (`docs/1032`). `available` is `false` while staff have the feature switched off or the
-    processor login is not configured — the dashboard hides the choice then. Requires
-    `billing.payment.manage`.
+    renewal. `available` is `false` while staff have the feature switched off or the processor login is
+    not configured — the dashboard hides the choice then. Requires `billing.payment.manage`.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

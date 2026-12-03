@@ -1,4 +1,4 @@
-"""Telemetry — what the platform observed of the pipelines a run executed."""
+"""Telemetry: what the runtime recorded about the pipeline runs of job runs."""
 
 from __future__ import annotations
 
@@ -43,29 +43,29 @@ DEFAULT_WINDOW = timedelta(days=7)
 
 
 def _refuse_unfilterable(status: PipelineRunStatus | None) -> None:
-    """Refuse a status the platform ignores rather than let it match nothing.
+    """Refuse a status that the runtime ignores, which otherwise matches nothing.
 
     Args:
         status: What the caller asked to filter on.
 
     Raises:
-        ValueError: The platform cannot filter on it.
+        ValueError: The runtime cannot filter on it.
     """
     if status is None or status in FILTERABLE_STATUSES:
         return
     filterable = ", ".join(sorted(s.value for s in FILTERABLE_STATUSES))
-    raise ValueError(f"the platform filters on {filterable} only, not {status.value!r}")
+    raise ValueError(f"the runtime filters on {filterable} only, not {status.value!r}")
 
 
 def _wire_moment(moment: datetime) -> datetime:
     """Convert a timestamp to UTC and drop the zone, as these reads require.
 
-    The endpoints refuse an offset outright. A naive value is refused rather
-    than assumed to be UTC: ``datetime.now()`` is local, and reading it as UTC
-    would shift the window by the caller's offset and still look plausible.
+    The endpoints refuse an offset outright. The SDK refuses a naive value and does
+    not assume UTC. ``datetime.now()`` is local, so a read as UTC shifts the window
+    by the offset of the caller and still looks plausible.
 
     Args:
-        moment: The timestamp to send. Must carry a zone.
+        moment: The timestamp to send, with a zone.
 
     Returns:
         The same instant, expressed as UTC, without a zone.
@@ -75,9 +75,9 @@ def _wire_moment(moment: datetime) -> datetime:
     """
     if moment.tzinfo is None:
         raise ValueError(
-            f"pass an aware datetime, got the naive {moment!r} — a naive value "
-            "names no instant. Use datetime.now(timezone.utc), or attach the "
-            "zone it was meant in with .replace(tzinfo=...)"
+            f"the SDK got the naive datetime {moment!r}, which names no instant. "
+            "Pass an aware datetime, for example datetime.now(timezone.utc). Or "
+            "attach its zone with .replace(tzinfo=...)."
         )
     return moment.astimezone(timezone.utc).replace(tzinfo=None)
 
@@ -85,7 +85,7 @@ def _wire_moment(moment: datetime) -> datetime:
 def _window(
     since: datetime | None, until: datetime | None
 ) -> tuple[datetime, datetime]:
-    """The window a read covers, defaulted and made ready for the wire.
+    """Return the window that a read covers, with defaults, ready for the wire.
 
     Args:
         since: Start of the window, or ``None`` for `DEFAULT_WINDOW` before the end.
@@ -101,7 +101,7 @@ def _window(
 
 @dataclass(frozen=True)
 class TelemetryStatus:
-    """How current the platform's telemetry is for one workspace."""
+    """How current the telemetry of the runtime is for one workspace."""
 
     updated_at: datetime | None
     """When a pipeline run in the workspace was last recorded or updated; `None` when
@@ -121,7 +121,7 @@ class TelemetryStatus:
 
 
 class Telemetry(Namespace[M]):
-    """One workspace's telemetry, read from the data plane."""
+    """The telemetry of one workspace, read from the data plane."""
 
     @overload
     def status(self: Telemetry[Sync]) -> TelemetryStatus: ...
@@ -132,18 +132,18 @@ class Telemetry(Namespace[M]):
     def status(self) -> TelemetryStatus | Awaitable[TelemetryStatus]:
         """Return when a pipeline run in this workspace was last recorded or updated.
 
-        If that is older than the window you read, empty results may mean
-        telemetry is behind rather than that nothing ran.
+        If that time is older than the window of a read, empty results can mean
+        that telemetry is behind, not that nothing ran.
 
         Returns:
-            The status; awaitable in async mode.
+            The status. Async mode returns an awaitable.
 
         Raises:
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -156,10 +156,10 @@ class Telemetry(Namespace[M]):
 
     @property
     def pipeline_runs(self) -> PipelineRuns[M]:
-        """The dlt pipeline runs telemetry recorded here.
+        """The dlt pipeline runs that telemetry recorded in this workspace.
 
         Returns:
-            This workspace's pipeline runs.
+            The pipeline runs of this workspace.
         """
         return PipelineRuns(self._ctx)
 
@@ -205,29 +205,31 @@ class Telemetry(Namespace[M]):
         The window holds the pipeline runs whose start falls in ``[since, until)``.
 
         Args:
-            pipeline_name: Narrow to one pipeline.
-            latest_status: Narrow to pipelines whose most recent run ended this
-                way. Only ``SUCCEEDED`` and ``FAILED`` are filterable.
-            destination: Narrow to pipelines most recently writing here.
+            pipeline_name: Only this pipeline.
+            latest_status: Only pipelines whose latest pipeline run ended with this
+                status. Only ``SUCCEEDED`` and ``FAILED`` are filterable.
+            destination: Only pipelines whose latest pipeline run wrote to this
+                destination.
             since: Start of the window, zone-aware. Defaults to seven days
                 before ``until``.
             until: End of the window, zone-aware. Defaults to now.
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of per-pipeline activity; async-iterable in async mode.
+            An iterable of per-pipeline activity. Async mode returns an async
+            iterable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
-            ValueError: A status the platform cannot filter on, a naive
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
+            ValueError: A status that the runtime cannot filter on, a naive
                 ``since`` or ``until``, or a negative ``limit`` or ``offset``.
         """
         _refuse_unfilterable(latest_status)
@@ -289,34 +291,36 @@ class Telemetry(Namespace[M]):
         limit: int | None = None,
         offset: int = 0,
     ) -> Iterable[DatasetActivity] | AsyncIterable[DatasetActivity]:
-        """Yield one row per dataset written to in the window.
+        """Yield one row per dataset that a pipeline run wrote to in the window.
 
         The window holds the pipeline runs whose start falls in ``[since, until)``.
 
         Args:
-            dataset_name: Narrow to one dataset.
-            latest_status: Narrow to datasets whose most recent run ended this
-                way. Only ``SUCCEEDED`` and ``FAILED`` are filterable.
-            destination: Narrow to datasets most recently written here.
+            dataset_name: Only this dataset.
+            latest_status: Only datasets whose latest pipeline run ended with this
+                status. Only ``SUCCEEDED`` and ``FAILED`` are filterable.
+            destination: Only datasets whose latest pipeline run wrote to this
+                destination.
             since: Start of the window, zone-aware. Defaults to seven days
                 before ``until``.
             until: End of the window, zone-aware. Defaults to now.
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of per-dataset activity; async-iterable in async mode.
+            An iterable of per-dataset activity. Async mode returns an async
+            iterable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
-            ValueError: A status the platform cannot filter on, a naive
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
+            ValueError: A status that the runtime cannot filter on, a naive
                 ``since`` or ``until``, or a negative ``limit`` or ``offset``.
         """
         _refuse_unfilterable(latest_status)
@@ -345,40 +349,41 @@ class Telemetry(Namespace[M]):
 class PipelineRunStatus(StrEnum):
     """What became of one dlt pipeline run.
 
-    The platform records a run once dlt reports it finished, so only
-    ``SUCCEEDED`` and ``FAILED`` occur; ``UNKNOWN`` covers values added later.
+    The runtime records a pipeline run after dlt reports that it finished, so only
+    ``SUCCEEDED`` and ``FAILED`` occur. ``UNKNOWN`` covers values added later.
     """
 
     SUCCEEDED = "succeeded"
-    """No dlt step raised an exception; some load jobs may still have failed."""
+    """No dlt step raised an exception. A load job can still fail with this status."""
     FAILED = "failed"
     """Stopped on an error. ``error_step`` says where."""
     UNKNOWN = "unknown"
-    """A status this SDK version does not know."""
+    """A status that this SDK version does not know."""
 
 
-#: The only statuses the platform accepts as a filter.
+#: The only statuses that the runtime accepts as a filter.
 FILTERABLE_STATUSES = frozenset({PipelineRunStatus.SUCCEEDED, PipelineRunStatus.FAILED})
 
 
 @dataclass(frozen=True)
 class PipelineTable:
-    """One table a pipeline run wrote, and what reached it."""
+    """One table that a pipeline run wrote, and what reached it."""
 
     table_name: str
     """Name of the table."""
     schema_name: str
-    """The schema it sits in."""
+    """The schema of the table."""
     rows_extracted: int | None
     """Rows the extract step wrote for this table; `None` when not extracted."""
     rows_loaded: int | None
-    """Rows that dlt prepared for loading for this table (normalized rows). dlt does not
-    report per-row load counts, so this is set even when loading failed.
+    """Rows that dlt prepared for loading for this table (normalized rows), once its
+    load job completed. dlt does not report per-row load counts; `None` when the load
+    job failed or never ran.
     """
     bytes_loaded: int | None
     """Bytes that dlt prepared for loading for this table (size of the normalized
-    files). dlt does not report per-row load counts, so this is set even when loading
-    failed.
+    files), once its load job completed. `None` when the load job failed or never
+    ran.
     """
     load_job_state: str | None
     """`completed` or `failed`; `None` when the table was not loaded."""
@@ -400,9 +405,9 @@ class PipelineTable:
 
 @dataclass(frozen=True)
 class LoadPackage:
-    """One load package a pipeline run produced.
+    """One load package that a pipeline run produced.
 
-    A run loads in packages, so a partial failure shows up here as some
+    A pipeline run loads in packages, so a partial failure appears here as some
     packages complete and others not.
     """
 
@@ -429,7 +434,7 @@ class LoadPackage:
     is_pending: bool
     """Whether it is still waiting to be loaded."""
     has_schema_migration: bool
-    """Whether loading it changed the destination's schema."""
+    """Whether its load changed the schema of the destination."""
     completed_at: datetime | None
     """When dlt completed the package, UTC; `None` while not completed."""
 
@@ -451,15 +456,14 @@ class LoadPackage:
 
 @dataclass(frozen=True)
 class PipelineRunTrace:
-    """The dlt trace one pipeline run produced."""
+    """The dlt trace that one pipeline run produced."""
 
     pipeline_run_id: str
     """The pipeline run it belongs to."""
     trace: Mapping[str, Any]
-    """The trace exactly as dlt wrote it — per-step timings, the resolved config, and
-    the exception when a step raised. Left opaque: the platform stores and returns it
-    verbatim and declares no shape for it, as with the definitions
-    ``Jobs.deploy_manifest`` accepts.
+    """The trace exactly as dlt wrote it: per-step timings, the resolved config, and
+    the exception of a failed step. The runtime stores it verbatim and declares no
+    shape for it, so the SDK leaves it opaque.
     """
 
 
@@ -467,10 +471,10 @@ class PipelineRunTrace:
 class PipelineRun(Entity[M]):
     """One dlt pipeline run, as telemetry recorded it.
 
-    A job run executes whatever pipelines its job calls, so one run can
-    produce several of these. Addressed by its own uuid, which is *not* a job
-    run id. Get one from :meth:`PipelineRuns.list` or
-    :attr:`PipelineRunSummary.pipeline_run_id`.
+    A job run runs every pipeline that its job calls, so one job run can produce
+    several of these. A pipeline run has its own UUID, which is *not* a job run
+    ID. :meth:`PipelineRuns.list` and :attr:`PipelineRunSummary.pipeline_run_id`
+    give one.
     """
 
     id: str
@@ -530,15 +534,15 @@ class PipelineRun(Entity[M]):
     def trace(self: PipelineRun[Async]) -> Awaitable[PipelineRunTrace]: ...
 
     def trace(self) -> PipelineRunTrace | Awaitable[PipelineRunTrace]:
-        """Read the dlt trace this pipeline run produced.
+        """Read the dlt trace that this pipeline run produced.
 
         Returns:
-            The trace; awaitable in async mode.
+            The trace. Async mode returns an awaitable.
 
         Raises:
-            NotFound: No trace was stored. A pipeline run the platform never
-                linked to a job run has none.
-            ScopeMissing: Reached without a workspace in scope.
+            NotFound: The runtime stored no trace. A pipeline run that the runtime
+                never linked to a job run has none.
+            ScopeMissing: No workspace in scope.
         """
         return PipelineRuns(self._ctx).trace(id=self.id)
 
@@ -588,7 +592,7 @@ class PipelineRun(Entity[M]):
 
 
 def _count(value: Any) -> int:
-    """Narrow a counter the generated model may leave unset.
+    """Narrow a counter that the generated model can leave unset.
 
     Args:
         value: What the payload carries.
@@ -601,7 +605,7 @@ def _count(value: Any) -> int:
 
 @dataclass(frozen=True)
 class PipelineActivity:
-    """How one pipeline has been doing over a window."""
+    """The activity of one pipeline over a window."""
 
     pipeline_name: str
     """Name of the dlt pipeline."""
@@ -610,8 +614,8 @@ class PipelineActivity:
     succeeded_pipeline_run_count: int
     """Pipeline runs in the range with status `succeeded`."""
     failed_pipeline_run_count: int
-    """How many did not. Derived, since the platform reports the successes and the
-    total.
+    """How many did not succeed. The SDK derives it, because the runtime reports the
+    successes and the total.
     """
     success_ratio: float
     """Succeeded ÷ total, from 0 to 1."""
@@ -677,7 +681,7 @@ class DatasetActivity:
     succeeded_pipeline_run_count: int
     """Pipeline runs in the range with status `succeeded`."""
     failed_pipeline_run_count: int
-    """How many did not. Derived, as for a pipeline."""
+    """How many did not succeed. The SDK derives it, as for a pipeline."""
     success_ratio: float
     """Succeeded ÷ total, from 0 to 1."""
     total_rows_loaded: int
@@ -724,10 +728,10 @@ class DatasetActivity:
 
 
 class PipelineRuns(Collection[M]):
-    """The dlt pipeline runs telemetry recorded for one workspace.
+    """The dlt pipeline runs that telemetry recorded for one workspace.
 
     Every read covers a time window, which defaults to the last seven days.
-    There is no ``count()``; walk :meth:`list`.
+    There is no ``count()``. :meth:`list` is the only read of many.
     """
 
     _entity = PipelineRun
@@ -739,25 +743,25 @@ class PipelineRuns(Collection[M]):
     def get(self: PipelineRuns[Async], *, id: str) -> Awaitable[PipelineRun[Async]]: ...
 
     def get(self, *, id: str) -> PipelineRun[Any] | Awaitable[PipelineRun[Any]]:
-        """Return one pipeline run by id, in full.
+        """Return one pipeline run by ID, in full.
 
         Args:
-            id: The pipeline run's uuid, from :meth:`PipelineRuns.list` or
-                :attr:`PipelineRunSummary.pipeline_run_id`. A job run id will
-                not do — they are different things.
+            id: The UUID of the pipeline run, from :meth:`PipelineRuns.list` or
+                :attr:`PipelineRunSummary.pipeline_run_id`. A job run ID does not
+                work here, because it is a different ID.
 
         Returns:
-            The pipeline run; awaitable in async mode.
+            The pipeline run. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such pipeline run in this workspace.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            NotFound: The pipeline run does not exist in this workspace.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -777,20 +781,20 @@ class PipelineRuns(Collection[M]):
     def trace(self: PipelineRuns[Async], *, id: str) -> Awaitable[PipelineRunTrace]: ...
 
     def trace(self, *, id: str) -> PipelineRunTrace | Awaitable[PipelineRunTrace]:
-        """Read one pipeline run's dlt trace, without reading the run itself.
+        """Read the dlt trace of one pipeline run, without reading the pipeline run.
 
         Args:
-            id: The pipeline run's uuid.
+            id: The UUID of the pipeline run.
 
         Returns:
-            The trace; awaitable in async mode.
+            The trace. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotFound: No such pipeline run, or it has no stored trace. One the
-                platform never linked to a job run has none.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotFound: The pipeline run does not exist or has no stored trace. A
+                pipeline run that the runtime never linked to a job run has none.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -860,34 +864,34 @@ class PipelineRuns(Collection[M]):
         The window holds the pipeline runs whose start falls in ``[since, until)``.
 
         Args:
-            job_run_id: Narrow to the pipelines one job run executed.
-            pipeline_name: Narrow to one pipeline.
-            status: Narrow to one outcome. Only ``SUCCEEDED`` and ``FAILED`` are
-                filterable.
-            dataset: Narrow to runs that wrote to one dataset.
-            destination: Narrow to runs that wrote to one destination.
-            empty_only: True for succeeded runs that extracted nothing to load.
-                False for every other run, failed ones included. ``None`` for
-                both.
+            job_run_id: Only the pipeline runs of this job run.
+            pipeline_name: Only this pipeline.
+            status: Only pipeline runs with this status. Only ``SUCCEEDED`` and
+                ``FAILED`` are filterable.
+            dataset: Only pipeline runs that wrote to this dataset.
+            destination: Only pipeline runs that wrote to this destination.
+            empty_only: True for succeeded pipeline runs that extracted nothing to
+                load. False for every other pipeline run, failed ones included.
+                ``None`` for both.
             since: Start of the window, zone-aware. Defaults to seven days
                 before ``until``.
             until: End of the window, zone-aware. Defaults to now.
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of pipeline runs; async-iterable in async mode.
+            An iterable of pipeline runs. Async mode returns an async iterable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
-            ValueError: A status the platform cannot filter on, a naive
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
+            ValueError: A status that the runtime cannot filter on, a naive
                 ``since`` or ``until``, or a negative ``limit`` or ``offset``.
         """
         _refuse_unfilterable(status)

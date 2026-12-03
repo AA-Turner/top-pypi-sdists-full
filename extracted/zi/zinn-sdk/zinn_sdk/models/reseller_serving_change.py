@@ -21,8 +21,7 @@ T = TypeVar("T", bound="ResellerServingChange")
 class ResellerServingChange:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ResellerServingChangeKind):
         state (ResellerServingChangeState):
         error_code (None | ResellerServingChangeErrorCodeType1 | ResellerServingChangeErrorCodeType2Type1 |

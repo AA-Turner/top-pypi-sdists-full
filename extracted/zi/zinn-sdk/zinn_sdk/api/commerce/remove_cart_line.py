@@ -73,9 +73,9 @@ def sync_detailed(
      Deletes one line. A line id from another cart or tenant is a `404`.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        line_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        line_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -109,9 +109,9 @@ def sync(
      Deletes one line. A line id from another cart or tenant is a `404`.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        line_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        line_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -140,9 +140,9 @@ async def asyncio_detailed(
      Deletes one line. A line id from another cart or tenant is a `404`.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        line_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        line_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -174,9 +174,9 @@ async def asyncio(
      Deletes one line. A line id from another cart or tenant is a `404`.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        line_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        line_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

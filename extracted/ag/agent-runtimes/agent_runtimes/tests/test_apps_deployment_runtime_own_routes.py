@@ -3,7 +3,7 @@
 
 """A runtime that serves a deployment answers only the agent's own routes.
 
-the release gates, decided 14 October 2026: a deployment's kept
+the release gates: a deployment's kept
 runtime — and the one a hosted page launched for it — answers anybody but the
 pod itself on the agent's own routes only (its sessions, its chat, its
 page's plugins and files, its computer, what it remembers, what ai-agents keeps
@@ -36,9 +36,9 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount, WebSocketRoute
 from starlette.testclient import WebSocketDenialResponse
 
-from agent_runtimes.app import create_app
-from agent_runtimes.agents.principal import OWN_ROUTES_ONLY
 from agent_runtimes.agents.anonymous_shared import OwnRoutesOnly, path_answered
+from agent_runtimes.agents.principal import OWN_ROUTES_ONLY
+from agent_runtimes.app import create_app
 from agent_runtimes.models.models import remember_agentspec_instance
 
 SHIPPED = "shop-shipped"
@@ -55,6 +55,9 @@ OWN = {
     # The chat's reads of its models (ChatView: useConfig, the model list).
     ("GET", "/api/v1/configure"),
     ("GET", "/api/v1/configure/models"),
+    # Its agents' ids and ULIDs, what a session is addressed under (a read;
+    # making an agent, POST, stays refused).
+    ("GET", "/api/v1/runtime-agents"),
     # Its page's plugins (AgentRuntimePlugins).
     ("GET", "/api/v1/agents/{app_id}/plugins/state"),
     ("GET", "/api/v1/agents/{app_id}/plugins/frontend-extensions"),
@@ -76,38 +79,39 @@ OWN = {
     ("GET", "/api/v1/agents/current"),
     ("POST", "/api/v1/agents/decide"),
     ("POST", "/api/v1/agents/feedback"),
-    # Each person's own sessions and chat; the session's operations
-    # are the person's own too.
-    ("POST", "/api/v1/agents/sessions"),
-    ("POST", "/api/v1/agents/sessions/{uid}/clone"),
-    ("GET", "/api/v1/agents/sessions/{uid}/export"),
-    ("POST", "/api/v1/agents/sessions/import"),
-    ("POST", "/api/v1/agents/sessions/{uid}/agent"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/title"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/archived"),
-    ("GET", "/api/v1/agents/sessions"),
-    ("GET", "/api/v1/agents/sessions/{uid}"),
-    ("GET", "/api/v1/agents/sessions/{uid}/messages"),
-    ("POST", "/api/v1/agents/sessions/{uid}/messages"),
-    ("POST", "/api/v1/agents/sessions/{uid}/press"),
-    ("POST", "/api/v1/agents/sessions/{uid}/page"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/settings"),
-    ("GET", "/api/v1/agents/sessions/{uid}/switches"),
-    ("PUT", "/api/v1/agents/sessions/{uid}/switches"),
-    ("POST", "/api/v1/agents/sessions/{uid}/window"),
+    # Each person's own sessions and chat, under the agent's ULID; the
+    # session's operations are the person's own too.
+    ("POST", "/api/v1/agents/{agent_uid}/sessions"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}"),
+    # Renamed, and ended for good: deleted, its export answered.
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}"),
+    ("DELETE", "/api/v1/agents/{agent_uid}/sessions/{session_uid}"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/fork"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/conversation"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/conversation"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/agent"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/messages"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/messages"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/press"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/page"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/settings"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/switches"),
+    ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/switches"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/window"),
     # A turn said, and the person speaking over the agent.
-    ("POST", "/api/v1/agents/sessions/{uid}/audio"),
-    ("POST", "/api/v1/agents/sessions/{uid}/interrupt"),
-    ("POST", "/api/v1/agents/sessions/{uid}/stop"),
-    ("POST", "/api/v1/agents/sessions/{uid}/end"),
-    # A session the person opened, deleted for good (an open one refused).
-    ("DELETE", "/api/v1/agents/sessions/{uid}"),
-    ("POST", "/api/v1/agents/sessions/logout"),
-    ("POST", "/api/v1/agents/sessions/{uid}/resume"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/audio"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/interrupt"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/stop"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/logout"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/resume"),
     # A person's rules on their running session.
-    ("GET", "/api/v1/agents/sessions/{uid}/rules"),
-    ("POST", "/api/v1/agents/sessions/{uid}/rules"),
-    ("DELETE", "/api/v1/agents/sessions/{uid}/rules/{name}"),
+    ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/rules"),
+    ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/rules"),
+    ("DELETE", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/rules/{name}"),
+    # The whole agent's conversations: the platform's alone, refused by the route.
+    ("GET", "/api/v1/agents/{agent_uid}/conversations"),
+    ("PUT", "/api/v1/agents/{agent_uid}/conversations"),
     ("POST", "/api/v1/agents/agents/{agent}/ag-ui/"),
     ("WS", "/api/v1/agents/ui"),
     ("POST", "/api/v1/agents/agents/{agent}/files"),
@@ -299,8 +303,10 @@ def test_the_pod_itself_reaches_every_route_of_a_deployments_runtime(
     app: FastAPI, deployment: None
 ) -> None:
     """The companion (inference token, declared secrets) and the sandbox's MCP proxy calls."""
-    assert TestClient(app, client=OUTSIDE).get("/api/v1/runtime-agents").status_code == 404
-    assert TestClient(app, client=POD).get("/api/v1/runtime-agents").status_code == 200
+    assert (
+        TestClient(app, client=OUTSIDE).get("/api/v1/runtime/status").status_code == 404
+    )
+    assert TestClient(app, client=POD).get("/api/v1/runtime/status").status_code == 200
     for method, path in (
         ("PUT", "/api/v1/configure/inference/token"),
         ("POST", "/api/v1/mcp/proxy/x/tools/y"),
@@ -324,5 +330,9 @@ def test_the_refusal_is_said_to_a_page_with_cors(
 
 
 def test_the_studio_tools_and_configure_are_not_the_applications() -> None:
-    for path in ("/api/v1/agents/configure", "/api/v1/agents/build", "/api/v1/agents/eject"):
+    for path in (
+        "/api/v1/agents/configure",
+        "/api/v1/agents/build",
+        "/api/v1/agents/eject",
+    ):
         assert not path_answered("POST", path)

@@ -322,6 +322,25 @@ main (void)
      construction. At sps = 8 with an inclusive bound the rule reaches its
      cap. */
   {
+    /* settle_time: the two loops' figures, each from its own bandwidth,
+       added. The bandwidths differ so that a getter reading one of them
+       twice, or dropping a term, is red; each was sabotaged so. */
+    dp_mpsk_receiver_state_t *st = dp_mpsk_receiver_create (
+        2, SPS, 4u, MPSK_RX_PULSE_IANDD, 0.35, 8, 0.01, 0.707, 0.005, 0.3, 0.0,
+        0, MPSK_RX_NUM_PHASES, 1, MPSK_RX_AGC_BW_RATIO);
+    DP_CHECK (st != NULL);
+    if (st)
+      {
+        const double t = dp_loop_filter_settle_time (
+            0.005, 0.707, DP_LOOP_FILTER_SETTLE_EPS);
+        const double c = dp_loop_filter_settle_time (
+            0.01, 0.707, DP_LOOP_FILTER_SETTLE_EPS);
+        DP_CHECK (dp_mpsk_receiver_get_settle_time (st) == t + c);
+        DP_CHECK_NEAR (dp_mpsk_receiver_get_settle_time (st), 778.47, 0.01);
+        dp_mpsk_receiver_destroy (st);
+      }
+  }
+  {
     /* The loop filter's own domain, once per loop: the private check this
        replaced took an infinite bandwidth (doppler#2103). */
     DP_CHECK (dp_mpsk_receiver_create (4, SPS, 0u, MPSK_RX_PULSE_IANDD, 0.35,
@@ -739,6 +758,41 @@ main (void)
     printf ("    freq_est across the lock edge: fwd %.6f -> %.6f   "
             "rev %.6f -> %.6f\n",
             f_pre, f_post, f_drop_pre, f_drop_post);
+    dp_mpsk_receiver_destroy (rx);
+  }
+
+  /* sync_locked is the timing loop's own decision (doppler#3350): the
+     getter reads the detector on `sync.lock` at every symbol, from 0 on a
+     fresh receiver to 1 once timing locks, and back to 0 on reset. The
+     carrier's flag declares on a different statistic with different verify
+     counts, so the record holds a symbol where the two disagree, and there
+     a getter that read the carrier's decision is red. */
+  {
+    const double bn   = 0.01;
+    const double foff = dp_test_freq_offset_inside_bw (bn, 4, 4.0) / SPS;
+    dp_mpsk_receiver_state_t *rx
+        = RX (4, SPS, M_OUT, MPSK_RX_PULSE_IANDD, bn, 0.65, 0.0);
+    DP_REQUIRE (rx != NULL);
+    make_mpsk (tx, idx, 4, foff, 30.0, 61u);
+    DP_CHECK (dp_mpsk_receiver_get_sync_locked (rx) == 0);
+    const size_t chunk   = (size_t)SPS; /* one symbol */
+    int          seen_up = 0, differs = 0, agrees = 1;
+    for (size_t i = 0; i + chunk <= NSAMP; i += chunk)
+      {
+        (void)dp_mpsk_receiver_steps (rx, tx + i, chunk, out, NSYM);
+        const int up = dp_mpsk_receiver_get_sync_locked (rx);
+        agrees &= up == rx->l.timing.lock.locked;
+        seen_up |= up;
+        /* the precondition reads the detectors, not the face */
+        differs |= rx->l.timing.lock.locked != rx->l.car_lock.locked;
+      }
+    DP_CHECK (agrees);
+    DP_CHECK (seen_up);
+    /* the negative control's precondition: a symbol that tells them apart */
+    DP_REQUIRE (differs);
+    DP_CHECK (dp_mpsk_receiver_get_sync_locked (rx) == 1);
+    dp_mpsk_receiver_reset (rx);
+    DP_CHECK (dp_mpsk_receiver_get_sync_locked (rx) == 0);
     dp_mpsk_receiver_destroy (rx);
   }
 
@@ -2322,6 +2376,79 @@ main (void)
     free (x);
     dp_mpsk_receiver_destroy (a);
     dp_mpsk_receiver_destroy (b);
+  }
+
+  /* One strobe per input (doppler#3289): the front end's converter holds
+     the steered rate at or under m_out, so one input yields at most m_out
+     terminal outputs and two strobes, which need m_out + 1, never share it.
+     Forced to exactly m_out the bound is reached; forced to m_out + 0.5 it
+     holds; and a free-running receiver on a clean stream never reaches it.
+     At m_out 2: the step folds at most four outputs (ys[4]) and the rest
+     wait as the converter's debt, so at m_out 4 no call can see the five two
+     strobes need; m_out is even, so the overwrite was reachable only at
+     m_out 2. The bound there is ratesync_rate_bound(2) = 2.
+     Sabotage: the bound removed (the front end left at +INFINITY) -> at
+     m_out + 0.5 an input yields m_out + 1 and holds two strobes, red. */
+  {
+    const size_t MO = 2; /* m_out: where the overwrite is reachable */
+    /* its own stimulus: main's tx and idx are freed by here */
+    float _Complex *stx  = malloc (NSAMP * sizeof *stx);
+    int            *sidx = malloc (NSYM * sizeof *sidx);
+    DP_CHECK (stx && sidx);
+    make_mpsk (stx, sidx, 2, 0.0, 30.0, 91u);
+    const double over[2] = { 0.0, 0.5 };
+    for (size_t v = 0; v < 2; v++)
+      {
+        dp_mpsk_receiver_state_t *rx
+            = RX (2, SPS, MO, MPSK_RX_PULSE_IANDD, 0.01, 0.65, 0.0);
+        DP_CHECK (rx != NULL);
+        if (!rx)
+          break;
+        const double ctrl = (double)MO + over[v] - rx->l.timing.term_rate;
+        size_t       most = 0, shared = 0;
+        for (size_t i = 0; i < NSAMP; i++)
+          {
+            rx->l.timing.ctrl = ctrl; /* forced */
+            const size_t o0   = rx->l.timing.out_count;
+            float _Complex y;
+            (void)mpsk_receiver_step_ted (rx, stx[i], &y,
+                                          RATESYNC_TED_GARDNER);
+            const size_t o1      = rx->l.timing.out_count;
+            size_t       strobes = 0;
+            for (size_t k = o0; k < o1; k++)
+              strobes += k % MO == 0;
+            most = o1 - o0 > most ? o1 - o0 : most;
+            shared += strobes > 1;
+          }
+        DP_CHECK_MSG (
+            most == MO && shared == 0,
+            "MpskReceiver: the rate bound holds one strobe an input");
+        if (most != MO || shared)
+          DP_TEST_ERR ("  m_out + %.1f: up to %zu outputs an input, %zu "
+                       "inputs held two strobes\n",
+                       over[v], most, shared);
+        dp_mpsk_receiver_destroy (rx);
+      }
+    dp_mpsk_receiver_state_t *rx
+        = RX (2, SPS, MO, MPSK_RX_PULSE_IANDD, 0.01, 0.65, 0.0);
+    DP_CHECK (rx != NULL);
+    if (rx)
+      {
+        double worst = 0.0;
+        for (size_t i = 0; i < NSAMP; i++)
+          {
+            float _Complex y;
+            (void)mpsk_receiver_step_ted (rx, stx[i], &y,
+                                          RATESYNC_TED_GARDNER);
+            const double st = rx->l.timing.term_rate + rx->l.timing.ctrl;
+            worst           = st > worst ? st : worst;
+          }
+        DP_CHECK_MSG (worst < (double)MO,
+                      "MpskReceiver: tracking never reaches the rate bound");
+        dp_mpsk_receiver_destroy (rx);
+      }
+    free (stx);
+    free (sidx);
   }
 
   DP_TEST_END ("test_mpsk_receiver_core");

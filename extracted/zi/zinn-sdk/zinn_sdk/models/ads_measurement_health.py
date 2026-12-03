@@ -20,7 +20,7 @@ T = TypeVar("T", bound="AdsMeasurementHealth")
 
 @_attrs_define
 class AdsMeasurementHealth:
-    """ADSOPT (za-253, docs/1006 §ADSOPT) — what the audit's measurement-health step stored.
+    """what the audit's measurement-health step stored.
 
     Attributes:
         connection_id (UUID):

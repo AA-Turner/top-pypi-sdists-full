@@ -18,8 +18,8 @@ T = TypeVar("T", bound="ChatAgentReindex")
 class ChatAgentReindex:
     """
     Attributes:
-        agent (ChatAgent): One site's AI chat agent (W42-L, `docs/594`). Everything a visitor sees is the customer's own
-            branding — this product is white-label by default.
+        agent (ChatAgent): One site's AI chat agent. Everything a visitor sees is the customer's own branding — this
+            product is white-label by default.
         runs (list[ChatAgentReindexRunsItem]):
     """
 

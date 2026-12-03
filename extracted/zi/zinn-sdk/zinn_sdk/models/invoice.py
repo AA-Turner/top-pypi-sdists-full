@@ -23,35 +23,33 @@ T = TypeVar("T", bound="Invoice")
 
 @_attrs_define
 class Invoice:
-    """A legal billing document — an invoice or a credit note (docs/34 §1). An immutable snapshot with a gapless, per-
-    entity number, a captured tax treatment and frozen FX rates; a reprint years later is byte-identical to the
-    original. Amounts are integer minor units (§2.8); the margin/registrar-cost fields on the underlying order are never
-    exposed (§2.4).
+    """A legal billing document — an invoice or a credit note. An immutable snapshot with a gapless, per-entity number, a
+    captured tax treatment and frozen FX rates; a reprint years later is byte-identical to the original. Amounts are
+    integer minor units (§2.8); the margin/registrar-cost fields on the underlying order are never exposed (§2.4).
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            document_type (InvoiceDocumentType): Which kind of legal document this is (docs/34 §1.3). An `invoice` is what
-                we bill; a `credit_note` is what we un-bill — it carries its own `ZD-CRN` series number and names the invoice it
-                credits in `credits_invoice_id`.
-            number (str): The gapless legal document number (docs/34 §1.2), allocated per legal entity, series and year.
-                Credit notes use the separate `ZD-CRN` series. Example: ZD-INV-2026-000123.
-            status (InvoiceStatus): A billing document's payment state, read off the document itself (docs/34 §4.1). `paid`
-                — money captured; `due` — issued and still owed; `overdue` — past its due date unpaid; `refunded` — the money
-                went back; `credited` — the whole of it has been un-billed by credit notes, and a credit note itself always
-                reads `credited`.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            document_type (InvoiceDocumentType): Which kind of legal document this is. An `invoice` is what we bill; a
+                `credit_note` is what we un-bill — it carries its own `ZD-CRN` series number and names the invoice it credits in
+                `credits_invoice_id`.
+            number (str): The gapless legal document number, allocated per legal entity, series and year. Credit notes use
+                the separate `ZD-CRN` series. Example: ZD-INV-2026-000123.
+            status (InvoiceStatus): A billing document's payment state, read off the document itself. `paid` — money
+                captured; `due` — issued and still owed; `overdue` — past its due date unpaid; `refunded` — the money went back;
+                `credited` — the whole of it has been un-billed by credit notes, and a credit note itself always reads
+                `credited`.
 
-                ⛔ `canceled` was removed in #710. It was reachable only while this endpoint projected `Order` rows: a canceled
-                order is never invoiced, so no legal document can carry that state. `overdue` and `credited` are the two members
-                that arrived with the real `Invoice` model. Of the five, `due`/`paid`/`credited` are produced today; `overdue`
-                and `refunded` are declared because the column can hold them and this endpoint serves that column — dunning does
-                not yet write either.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+                ⛔ `canceled` was removed. It was reachable only while this endpoint projected `Order` rows: a canceled order is
+                never invoiced, so no legal document can carry that state. `overdue` and `credited` are the two members that
+                arrived with the real `Invoice` model. Of the five, `due`/`paid`/`credited` are produced today; `overdue` and
+                `refunded` are declared because the column can hold them and this endpoint serves that column — dunning does not
+                yet write either.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             subtotal_minor (int):
             tax_minor (int):
             discount_minor (int):
             total_minor (int):
-            pdf_url (None | str): A short-lived PDF link once rendered (docs/34 §4.2); null until then.
+            pdf_url (None | str): A short-lived PDF link once rendered; null until then.
             lines (list[InvoiceLine]):
             payments (list[Payment]): Payment attempts against the order this document bills, so a customer can see how an
                 invoice was settled. Empty for a document with no order.

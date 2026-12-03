@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: unstructured
-Version: 0.27.38
+Version: 0.27.39
 Summary: A library that prepares raw documents for downstream ML tasks.
 Project-URL: Homepage, https://github.com/Unstructured-IO/unstructured
 Author-email: Unstructured Technologies <devops@unstructuredai.io>
@@ -17,8 +17,9 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: <3.14,>=3.11
+Requires-Python: <3.15,>=3.11
 Requires-Dist: beautifulsoup4<5.0.0,>=4.14.3
 Requires-Dist: certifi>=2026.10.19
 Requires-Dist: charset-normalizer<4.0.0,>=3.4.4
@@ -60,8 +61,9 @@ Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system == 'Windows' and
 Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'all-docs'
 Requires-Dist: python-docx<2.0.0,>=1.2.0; extra == 'all-docs'
 Requires-Dist: python-pptx<2.0.0,>=1.0.2; extra == 'all-docs'
-Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows') and extra == 'all-docs'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'all-docs'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system == 'Windows' and python_version >= '3.12' and python_version < '3.13') and extra == 'all-docs'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.19; (platform_system != 'Windows' and python_version >= '3.14') and extra == 'all-docs'
 Requires-Dist: unstructured-pytesseract<1.0.0,>=0.3.15; extra == 'all-docs'
 Requires-Dist: xlrd<3.0.0,>=2.0.1; extra == 'all-docs'
 Provides-Extra: audio
@@ -89,8 +91,9 @@ Requires-Dist: pdfminer-six<20270000,>=20251230; extra == 'image'
 Requires-Dist: pi-heif<2.0.0,>=1.2.0; extra == 'image'
 Requires-Dist: pikepdf<11.0.0,>=10.3.0; extra == 'image'
 Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'image'
-Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows') and extra == 'image'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'image'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system == 'Windows' and python_version >= '3.12' and python_version < '3.13') and extra == 'image'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.19; (platform_system != 'Windows' and python_version >= '3.14') and extra == 'image'
 Requires-Dist: unstructured-pytesseract<1.0.0,>=0.3.15; extra == 'image'
 Provides-Extra: ingest
 Requires-Dist: unstructured-ingest[airtable,astradb,azure,azure-ai-search,bedrock,biomed,box,chroma,confluence,couchbase,databricks-volumes,delta-table,discord,dropbox,elasticsearch,gcs,github,gitlab,google-drive,hubspot,huggingface,jira,kafka,kdbai,milvus,mongodb,notion,octoai,onedrive,openai,opensearch,outlook,pinecone,postgres,qdrant,reddit,remote,s3,salesforce,sftp,sharepoint,singlestore,slack,vectara,vertexai,voyageai,weaviate,wikipedia]<2.0.0,>=1.4.0; (platform_system != 'Windows') and extra == 'ingest'
@@ -111,8 +114,9 @@ Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system == 'Windows' and
 Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'local-inference'
 Requires-Dist: python-docx<2.0.0,>=1.2.0; extra == 'local-inference'
 Requires-Dist: python-pptx<2.0.0,>=1.0.2; extra == 'local-inference'
-Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows') and extra == 'local-inference'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'local-inference'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system == 'Windows' and python_version >= '3.12' and python_version < '3.13') and extra == 'local-inference'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.19; (platform_system != 'Windows' and python_version >= '3.14') and extra == 'local-inference'
 Requires-Dist: unstructured-pytesseract<1.0.0,>=0.3.15; extra == 'local-inference'
 Requires-Dist: xlrd<3.0.0,>=2.0.1; extra == 'local-inference'
 Provides-Extra: md
@@ -125,9 +129,9 @@ Provides-Extra: org
 Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system != 'Windows') and extra == 'org'
 Requires-Dist: pypandoc-binary<2.0.0,>=1.16.2; (platform_system == 'Windows' and python_version < '3.13') and extra == 'org'
 Provides-Extra: paddleocr
-Requires-Dist: paddlepaddle<4.0.0,>=3.3.0; (platform_machine != 'aarch64' and platform_system != 'Windows') and extra == 'paddleocr'
+Requires-Dist: paddlepaddle<4.0.0,>=3.3.0; (platform_machine != 'aarch64' and platform_system != 'Windows' and python_version < '3.14') and extra == 'paddleocr'
 Requires-Dist: paddlepaddle<4.0.0,>=3.3.0; (platform_system == 'Windows' and python_version < '3.13') and extra == 'paddleocr'
-Requires-Dist: unstructured-paddleocr==2.10.0; extra == 'paddleocr'
+Requires-Dist: unstructured-paddleocr==2.10.0; (python_version < '3.14') and extra == 'paddleocr'
 Provides-Extra: pdf
 Requires-Dist: google-cloud-vision<4.0.0,>=3.12.1; extra == 'pdf'
 Requires-Dist: pdf2image<2.0.0,>=1.17.0; extra == 'pdf'
@@ -135,8 +139,9 @@ Requires-Dist: pdfminer-six<20270000,>=20251230; extra == 'pdf'
 Requires-Dist: pi-heif<2.0.0,>=1.2.0; extra == 'pdf'
 Requires-Dist: pikepdf<11.0.0,>=10.3.0; extra == 'pdf'
 Requires-Dist: pypdf<7.0.0,>=6.9.1; extra == 'pdf'
-Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows') and extra == 'pdf'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system != 'Windows' and python_version < '3.14') and extra == 'pdf'
 Requires-Dist: unstructured-inference<2.0.0,>=1.6.12; (platform_system == 'Windows' and python_version >= '3.12' and python_version < '3.13') and extra == 'pdf'
+Requires-Dist: unstructured-inference<2.0.0,>=1.6.19; (platform_system != 'Windows' and python_version >= '3.14') and extra == 'pdf'
 Requires-Dist: unstructured-pytesseract<1.0.0,>=0.3.15; extra == 'pdf'
 Provides-Extra: ppt
 Requires-Dist: python-pptx<2.0.0,>=1.0.2; extra == 'ppt'

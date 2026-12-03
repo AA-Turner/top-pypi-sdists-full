@@ -1105,6 +1105,19 @@ def normalize_capability(raw: str) -> str:
     return _CAPABILITY_ALIASES.get(name, name)
 
 
+#: The three quadraui backends that denote a genuinely native UI surface,
+#: post-:func:`normalize_capability`. Single shared set (#4285) for every
+#: caller that needs to answer "is this capability a native backend" —
+#: `coord.dispatch.backend_capability_from_title` (a title's leading
+#: `[win]`/`[macos]`/`[gtk]` tag) and `coord.config.is_native_visible`
+#: (a `capability_rules` match) both import it rather than keeping their
+#: own copy, so the two can't silently drift apart (#2096, "one question,
+#: one answer"). Lives alongside `normalize_capability` because every
+#: caller normalizes a raw capability string before comparing it against
+#: this set.
+KNOWN_BACKEND_CAPABILITIES: frozenset[str] = frozenset({"windows", "macos", "gtk"})
+
+
 def capable_machines(
     capability: str, repo_name: str, machines: Sequence[Any],
 ) -> list[str]:
@@ -1326,6 +1339,14 @@ def upstream_parked_keys(decisions: Sequence[Mapping[str, Any]]) -> set[str]:
     key's park is no longer current is to see that a LATER entry for the
     same key recorded something else instead (an operator reopening it
     with a fresh resolution, for instance).
+
+    Also the one disposition :func:`coord.drive_queue.
+    is_merged_partial_remainder_upstream_parked` (#4268) reads: a key
+    here is the ONE merged-partial shape that leaves its own issue open
+    FOREVER (every other disposition closes it once the remainder has
+    somewhere to live), which is exactly why a predicted/order-only
+    ``after=`` edge to it needs this specific read, not a bare
+    ``facts.open``, to ever release.
     """
     latest: dict[str, Mapping[str, Any]] = {}
     for entry in decisions:

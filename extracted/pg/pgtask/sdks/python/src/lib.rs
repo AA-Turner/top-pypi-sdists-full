@@ -13,7 +13,7 @@ use pgtask::{
         EnqueueRequest, HandlerVersion, QueueName, RetryPolicy, SignalName, StepName, Task, TaskId, TaskName,
         TaskResult,
     },
-    postgres::{Store, StoreConfig, TaskResultWait},
+    postgres::{Store, StoreConfig, TaskChanges, TaskResultWait},
     worker::{HandlerError, HandlerRegistry, TaskContext, Worker, WorkerConfig},
 };
 use pyo3::{
@@ -25,6 +25,7 @@ use pyo3::{
 use pythonize::{depythonize, pythonize};
 use serde::Deserialize;
 use serde_json::Value;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio_util::sync::CancellationToken;
 
 pub use pgtask::core::{STORAGE_PROTOCOL_MAX_VERSION, STORAGE_PROTOCOL_MIN_VERSION, STORAGE_PROTOCOL_VERSION};
@@ -36,6 +37,22 @@ create_exception!(_native, NonRetryableError, PyException);
 struct PythonClient {
     config: StoreConfig,
     store: Store,
+}
+
+#[pyclass(name = "TaskChanges")]
+struct PythonTaskChanges {
+    changes: Arc<tokio::sync::Mutex<TaskChanges>>,
+}
+
+#[pymethods]
+impl PythonTaskChanges {
+    fn wait<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let changes = self.changes.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            changes.lock().await.wait().await;
+            Ok(())
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -193,6 +210,33 @@ impl PythonClient {
         })
     }
 
+    fn task_snapshot<'py>(&self, py: Python<'py>, task_id: &str) -> PyResult<Bound<'py, PyAny>> {
+        let store = self.store.clone();
+        let task_id = task_id.parse().map_err(value_error)?;
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            // Read the result first. A finished task writes no more checkpoints, so a snapshot that
+            // reports the task as finished always carries all of them.
+            let Some(result) = store.task_result(task_id).await.map_err(runtime_error)? else {
+                return result_to_python(None);
+            };
+            let checkpoints = store.task_checkpoints(task_id).await.map_err(runtime_error)?;
+            let mut value = serde_json::to_value(result).map_err(runtime_error)?;
+            value["checkpoints"] = serde_json::to_value(checkpoints).map_err(runtime_error)?;
+            Python::attach(|py| pythonize(py, &value).map(Bound::unbind).map_err(value_error))
+        })
+    }
+
+    fn task_changes<'py>(&self, py: Python<'py>, task_id: &str) -> PyResult<Bound<'py, PyAny>> {
+        let store = self.store.clone();
+        let task_id = task_id.parse().map_err(value_error)?;
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let changes = store.task_changes(task_id).await.map_err(runtime_error)?;
+            Ok(PythonTaskChanges {
+                changes: Arc::new(tokio::sync::Mutex::new(changes)),
+            })
+        })
+    }
+
     fn emit_signal<'py>(
         &self,
         py: Python<'py>,
@@ -278,7 +322,7 @@ impl PythonTaskContext {
     ) -> PyResult<Bound<'py, PyAny>> {
         let context = self.inner.clone();
         let step_name = StepName::new(name).map_err(value_error)?;
-        let wake_at = wake_at.parse().map_err(value_error)?;
+        let wake_at = OffsetDateTime::parse(wake_at, &Rfc3339).map_err(value_error)?;
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             context
                 .sleep_until(&step_name, occurrence, wake_at)
@@ -703,6 +747,7 @@ fn handler_error(error: &HandlerError) -> PyErr {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     pgtask::otel::configure_propagation();
     module.add_class::<PythonClient>()?;
+    module.add_class::<PythonTaskChanges>()?;
     module.add_class::<PythonTaskContext>()?;
     module.add_class::<PythonWorker>()?;
     module.add("TaskSuspended", module.py().get_type::<TaskSuspended>())?;

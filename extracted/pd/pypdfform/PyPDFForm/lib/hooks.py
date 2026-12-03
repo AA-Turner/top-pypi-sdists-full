@@ -67,6 +67,15 @@ from .default_appearance import (
     change_font_size,
     read_default_appearance,
 )
+from .errors import (
+    InvalidInputValueError,
+    InvalidOperationValueError,
+    PyPDFFormError,
+    UnsupportedFeatureValueError,
+    field_label,
+    name_field,
+    naming_field,
+)
 from .middleware.dropdown import Dropdown, DropdownOption
 from .middleware.text import Text
 from .patterns import (
@@ -121,7 +130,7 @@ class ClearedSelection(NamedTuple):
         read (bool): Whether the field's widget is the one its key gives
             access to, as the wrapper reads it.
         error (ValueError): The error to raise if the field still inherits
-            its value after the operation.
+            its value after the operation, which names the field.
     """
 
     name: str
@@ -146,7 +155,8 @@ def check_cleared_selections(pdf: bytes, cleared: list[ClearedSelection]) -> Non
             give a value of its own or remove.
 
     Raises:
-        ValueError: The error of the first field that still inherits a value.
+        ValueError: The error of the first field that still inherits a value,
+            which names the field.
     """
     if not cleared:
         return
@@ -179,9 +189,11 @@ def trigger_widget_hooks(
     This function iterates through the annotations on each page of the PDF and,
     if a widget is associated with an annotation and has hooks to trigger,
     it executes those hooks. Only annotations that `get_widget_type` reads as
-    widgets, as `build_widgets` does, are changed, so another annotation with
-    the same `/T`, such as a note, keeps its entries. Hooks are functions
-    defined in this module that
+    widgets of the widget's type, as `build_widgets` does, are changed, so
+    another annotation with the same `/T`, such as a note, keeps its entries,
+    and so does a field of another type with the same short name, such as a
+    checkbox with the short name of a radio group, as for filling. Hooks are
+    functions defined in this module that
     modify the annotation dictionary, allowing for dynamic changes to the form field's
     appearance or behavior. Hooks that change the default appearance also get
     the AcroForm dictionary, for its default. The widgets of a dropdown field
@@ -233,39 +245,46 @@ def trigger_widget_hooks(
                 continue
 
             # only the widgets the key gives access to, so not another
-            # annotation with the same /T, such as a note
-            widget_type = get_widget_type(annot)
-            if widget_type is None:
+            # annotation with the same /T, such as a note, or a field of
+            # another type with the same short name
+            if get_widget_type(annot) is not type(widget):
                 continue
+            widget_type = type(widget)
 
             drawn = widget_type in (Text, Dropdown) and any(
                 hook in APPEARANCE_HOOKS for hook, _ in widget.hooks_to_trigger
             )
             # read before any hook runs, since the widgets of a field share
             # the entries that a hook changes on the field
-            before = (
-                _get_drawn_state(annot, acroform, generate_appearance_streams)
-                if drawn
-                else None
-            )
+            with naming_field(field_label(key, widget)):
+                before = (
+                    _get_drawn_state(annot, acroform, generate_appearance_streams)
+                    if drawn
+                    else None
+                )
             targets.append((annot, key, widget, before))
 
     selections = _read_selections(targets)
 
-    for annot, _, widget, _ in targets:
-        for hook, value in widget.hooks_to_trigger:
-            function = getattr(sys.modules[__name__], hook)
-            if hook in DEFAULT_APPEARANCE_HOOKS:
-                function(annot, value, acroform)
-            else:
-                function(annot, value)
+    for annot, key, widget, _ in targets:
+        with naming_field(field_label(key, widget)):
+            for hook, value in widget.hooks_to_trigger:
+                function = getattr(sys.modules[__name__], hook)
+                if hook in DEFAULT_APPEARANCE_HOOKS:
+                    function(annot, value, acroform)
+                else:
+                    function(annot, value)
 
     _move_selections(selections, targets, cleared)
 
-    for annot, _, _, before in targets:
-        if before is not None and before != _get_drawn_state(
-            annot, acroform, generate_appearance_streams
-        ):
+    for annot, key, widget, before in targets:
+        if before is None:
+            continue
+        with naming_field(field_label(key, widget)):
+            changed = before != _get_drawn_state(
+                annot, acroform, generate_appearance_streams
+            )
+        if changed:
             remove_appearance(annot)
 
     with BytesIO() as f:
@@ -296,13 +315,11 @@ def _read_selections(targets: list) -> dict:
         choices = [
             value for hook, value in widget.hooks_to_trigger if hook == CHOICES_HOOK
         ]
-        if choices and get_widget_type(annot) is Dropdown:
-            selections[id(get_widget_field(annot))] = (
-                annot,
-                key,
-                read_dropdown(annot),
-                choices,
-            )
+        # only dropdowns queue choices, and their targets are dropdowns
+        if choices:
+            with naming_field(field_label(key, widget)):
+                selection = read_dropdown(annot)
+            selections[id(get_widget_field(annot))] = (annot, key, selection, choices)
 
     return selections
 
@@ -314,7 +331,8 @@ def _move_selections(
     Moves the selection of each dropdown field once, as `_move_dropdown_selection` does.
 
     The widgets of a field share its selection, so it moves once, after every
-    hook has run.
+    hook has run. An error names the field, including one collected in
+    `cleared`.
 
     Args:
         selections (dict): The fields, as `_read_selections` returns them.
@@ -324,16 +342,20 @@ def _move_selections(
             raise.
 
     Raises:
-        ValueError: If a cleared selection still inherits a value, or the
-            `/Parent` chain has a cycle before one is found, without
-            `cleared`.
+        InvalidOperationError: If a cleared selection still inherits a value,
+            without `cleared`. It is also a `ValueError`.
+        UnsupportedFeatureError: If the `/Parent` chain has a cycle before
+            one is found, without `cleared`. It is also a `ValueError`.
     """
     # the widget each key gives access to, the last, as the wrapper reads it
     read_by_key = {key: annot for annot, key, _, _ in targets}
+    widget_by_key = {key: widget for _, key, widget, _ in targets}
     for annot, key, before, choices in selections.values():
         try:
             _move_dropdown_selection(annot, before, choices)
         except ValueError as error:
+            if isinstance(error, PyPDFFormError):
+                name_field(error, field_label(key, widget_by_key[key]))
             if cleared is None:
                 raise
             cleared.append(
@@ -502,10 +524,10 @@ def _remove_field_entry(
         value = read(annot)
     except ValueError as error:
         msg = f"Cannot remove {key}: the /Parent chain of the field has a cycle."
-        raise ValueError(msg) from error
+        raise UnsupportedFeatureValueError(msg) from error
     if value is not None:
         msg = f"Cannot remove {key}: a parent field shared with other fields sets it."
-        raise ValueError(msg)
+        raise InvalidOperationValueError(msg)
 
 
 def _update_default_appearance(
@@ -539,7 +561,7 @@ def _update_default_appearance(
     entry = resolve_inherited_entry(annot, DA, acroform)
     if entry.value is None:
         msg = "Cannot change /DA: neither the field nor the form sets one."
-        raise ValueError(msg)
+        raise UnsupportedFeatureValueError(msg)
 
     result = change(entry.value)
     entry.target[NameObject(DA)] = (
@@ -594,7 +616,7 @@ def update_text_field_font(
             f"Cannot change the font: {font!r} is not a registered font, a font "
             "of the PDF, or a font resource name starting with '/'."
         )
-        raise ValueError(msg)
+        raise InvalidInputValueError(msg)
     _update_default_appearance(annot, acroform, lambda da: change_font(da, font))
 
 
@@ -735,8 +757,8 @@ def _normalize_geometry_value(val: int | float) -> float:
     """
     Normalizes scalar geometry to a float before modifying an annotation.
 
-    Values are validated when they are assigned to the widget, by
-    `Widget.validate_geometry_value`.
+    Values are validated when they are assigned to the widget, by its
+    `PROPERTY_RULES`.
 
     Args:
         val (int | float): The coordinate or dimension to normalize.
@@ -785,9 +807,10 @@ def update_dropdown_choices(annot: DictionaryObject, val: tuple) -> None:
     fields can share, are not changed. String choices
     use the same export and display value. Two-item sequences are written as
     `[export, display]` PDF option arrays from the user-facing
-    `(display, export)` order. Annotations of other types, such as a text
-    field with the same short name, are left unchanged. The selection moves
-    once all options are written, as `_move_dropdown_selection` describes.
+    `(display, export)` order. `trigger_widget_hooks` calls it only for
+    dropdown annotations, so a text field with the same short name keeps its
+    entries. The selection moves once all options are written, as
+    `_move_dropdown_selection` describes.
 
     Args:
         annot (DictionaryObject): The annotation dictionary for the dropdown field.
@@ -797,10 +820,9 @@ def update_dropdown_choices(annot: DictionaryObject, val: tuple) -> None:
         ValueError: If the `/Parent` chain has a cycle before any options are
             found.
     """
-    if get_widget_type(annot) is Dropdown:
-        resolve_inherited_entry(annot, Opt, None).target[NameObject(Opt)] = ArrayObject(
-            [DropdownOption.from_choice(each).to_pdf() for each in val]
-        )
+    resolve_inherited_entry(annot, Opt, None).target[NameObject(Opt)] = ArrayObject(
+        [DropdownOption.from_choice(each).to_pdf() for each in val]
+    )
 
 
 def _move_dropdown_selection(

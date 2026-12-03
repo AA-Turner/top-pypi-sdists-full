@@ -31,10 +31,9 @@ class ErrorError:
             SDK/CLI answer, not a translated string. Example: The requested organization does not exist or is not in scope..
         request_id (str): Correlation ID; quote it in support requests. Example: req_0190f1a23b4c.
         details (list[ErrorDetail] | Unset): Field-level validation problems, when applicable.
-        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️ `CLAUDE.md` §57,
-            owner ruling 2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether
-            **their own** account with that provider needs attention, and link that provider's own status board in a new
-            tab.
+        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling
+            2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether **their own**
+            account with that provider needs attention, and link that provider's own status board in a new tab.
 
             ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
             their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named:
@@ -42,8 +41,8 @@ class ErrorError:
             to blame, and gives them nothing they can act on. The registry behind this is default-deny, so an unregistered
             vendor is silent rather than exposed.
         refusal (Refusal | Unset): A refusal's message KEY and the values its sentence interpolates, so the surface that
-            has the reader's locale renders it — `CLAUDE.md` §2.7/§2.19 ("no hardcoded user-facing strings", "no English-
-            only anything ever ships").
+            has the reader's locale renders it.19 ("no hardcoded user-facing strings", "no English-only anything ever
+            ships").
 
             ⭐ The seam is §57's, reused rather than reinvented: the engine decides a key plus parameters and the client
             renders `t(key, params)` from its own catalogue, exactly as it already does for `VendorFailure.message_key`. The

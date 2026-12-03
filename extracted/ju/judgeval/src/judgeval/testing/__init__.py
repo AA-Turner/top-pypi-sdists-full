@@ -14,7 +14,7 @@ import functools
 import inspect
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from typing import (
@@ -135,6 +135,9 @@ class FinishedRun(TypedDict):
 #: the test environment it names, or ``None`` when it names none. May be async.
 RunCase = Callable[[StartedCase, Optional[EnvironmentDefinition]], Any]
 
+#: What ``TestRunsFactory.run`` reports progress on: cases played, then cases scored.
+RunStage = Literal["ran", "scored"]
+
 #: Seconds between checks on whether a run's cases are scored.
 _POLL_SECONDS = 5
 
@@ -193,8 +196,8 @@ def current_environment() -> Optional[EnvironmentDefinition]:
 def use_environment(definition: Optional[EnvironmentDefinition]) -> Iterator[None]:
     """Run the block in a test environment.
 
-    ``client.test_runs.run`` does this around each case. Use it when you play
-    the cases yourself, around the call that runs your agent on one case.
+    ``client.test_runs.run`` does this around each case. To play a case
+    yourself, call ``play_case``, which also tags the trace with the case.
     """
     token = _ENVIRONMENT.set(definition)
     try:
@@ -203,15 +206,45 @@ def use_environment(definition: Optional[EnvironmentDefinition]) -> Iterator[Non
         _ENVIRONMENT.reset(token)
 
 
+def play_case(
+    run_id: str,
+    case: StartedCase,
+    definition: Optional[EnvironmentDefinition],
+    run_case: RunCase,
+) -> None:
+    """Run your agent on one case of a started run, in this thread.
+
+    Tags the trace with the run and the case, and runs ``run_case`` in the
+    case's test environment. ``client.test_runs.run`` does this for each
+    case; call it yourself to play a case somewhere that method cannot reach,
+    such as a container that was handed one case.
+    """
+    from judgeval.trace import Tracer
+
+    with Tracer.test_case(run_id, case["case_id"]), use_environment(definition):
+        result = run_case(case, definition)
+        if inspect.iscoroutine(result):
+            asyncio.run(result)
+
+
 @overload
 def mockable(func: _Tool) -> _Tool: ...
 
 
 @overload
-def mockable(*, name: str) -> Callable[[_Tool], _Tool]: ...
+def mockable(
+    *,
+    name: Optional[str] = None,
+    raises: Optional[Callable[[str], BaseException]] = None,
+) -> Callable[[_Tool], _Tool]: ...
 
 
-def mockable(func: Optional[_Tool] = None, *, name: Optional[str] = None) -> Any:
+def mockable(
+    func: Optional[_Tool] = None,
+    *,
+    name: Optional[str] = None,
+    raises: Optional[Callable[[str], BaseException]] = None,
+) -> Any:
     """Let a test environment answer this tool instead of running it.
 
     While a test case runs in an environment that has a matching rule for the
@@ -222,6 +255,16 @@ def mockable(func: Optional[_Tool] = None, *, name: Optional[str] = None) -> Any
     defaults included; ``**kwargs`` counts as one parameter. The tool's name
     is the function's name unless ``name`` is given. Works on sync and async
     functions, not on generators.
+
+    A tool that fails by raising takes ``raises``: a canned
+    ``{"error": message}`` then raises ``raises(message)`` instead of being
+    returned, so the call fails the way the real tool does.
+
+    ```python
+    @mockable(raises=ToolError)
+    def get_menu(restaurant: str) -> dict:
+        return menu_api.get(restaurant)  # raises ToolError when the API is down
+    ```
 
     ```python
     @Tracer.observe(span_type="tool")
@@ -254,7 +297,10 @@ def mockable(func: Optional[_Tool] = None, *, name: Optional[str] = None) -> Any
                 # Not a call the tool accepts: let the tool raise its own error.
                 return NO_MATCH
             bound.apply_defaults()
-            return canned_tool_result(definition, tool_name, bound.arguments)
+            result = canned_tool_result(definition, tool_name, bound.arguments)
+            if raises and isinstance(result, dict) and result.keys() == {"error"}:
+                raise raises(str(result["error"]))
+            return result
 
         if inspect.iscoroutinefunction(tool):
 
@@ -719,7 +765,7 @@ class TestRunsFactory(ProjectScopedFactory):
     A case that names a test environment carries it as ``case["environment"]``,
     a key of ``run["environments"]``. ``run`` plays each case in its
     environment, so tools marked ``@mockable`` answer from it. If you play the
-    cases yourself, wrap each one in ``use_environment``.
+    cases yourself, play each one with ``play_case``.
     """
 
     __slots__ = ()
@@ -772,6 +818,7 @@ class TestRunsFactory(ProjectScopedFactory):
         trigger: Optional[Literal["manual", "ci", "schedule", "api"]] = None,
         max_concurrency: int = 4,
         timeout_seconds: float = 900,
+        on_progress: Optional[Callable[[RunStage, int, int], None]] = None,
     ) -> FinishedRun:
         """Start a run, play every case through your agent, and wait for the scores.
 
@@ -795,6 +842,10 @@ class TestRunsFactory(ProjectScopedFactory):
         A case with no checks has ``passed`` ``None``: it neither passed nor
         failed.
 
+        ``on_progress(stage, done, total)`` is called as the run moves along:
+        with ``"ran"`` when the run starts and after each case is played, and
+        with ``"scored"`` each time the scores are checked.
+
         ```python
         def run_case(case, environment):
             support_agent(case["input"])
@@ -817,6 +868,9 @@ class TestRunsFactory(ProjectScopedFactory):
         )
         run_id = run["run_id"]
         environments = run.get("environments", {})
+        total = len(run["cases"])
+        progress = on_progress or (lambda stage, done, total: None)
+        progress("ran", 0, total)
 
         def run_one(case: StartedCase) -> None:
             name = case.get("environment")
@@ -824,10 +878,7 @@ class TestRunsFactory(ProjectScopedFactory):
             definition = (
                 copy.deepcopy(environments[name]["definition"]) if name else None
             )
-            with Tracer.test_case(run_id, case["case_id"]), use_environment(definition):
-                result = run_case(case, definition)
-                if inspect.iscoroutine(result):
-                    asyncio.run(result)
+            play_case(run_id, case, definition, run_case)
 
         with ThreadPoolExecutor(max_concurrency) as pool:
             # A worker thread starts with an empty context, where no tracer is
@@ -836,6 +887,8 @@ class TestRunsFactory(ProjectScopedFactory):
                 case["case_id"]: pool.submit(copy_context().run, run_one, case)
                 for case in run["cases"]
             }
+            for done, _ in enumerate(as_completed(futures.values()), 1):
+                progress("ran", done, total)
         if not Tracer.force_flush():
             judgeval_logger.warning(
                 "Not every span was sent to Judgment; some cases may never be scored."
@@ -854,6 +907,7 @@ class TestRunsFactory(ProjectScopedFactory):
 
         deadline = time.monotonic() + timeout_seconds
         while (summary := self.get(run_id))["cases_scored"] < summary["cases_total"]:
+            progress("scored", summary["cases_scored"], summary["cases_total"])
             if time.monotonic() > deadline:
                 total = summary["cases_total"]
                 raise TimeoutError(
@@ -862,6 +916,7 @@ class TestRunsFactory(ProjectScopedFactory):
                     f"{summary['cases_scored']}/{total} cases are scored"
                 )
             time.sleep(_POLL_SECONDS)
+        progress("scored", summary["cases_scored"], summary["cases_total"])
         return {
             "run_id": run_id,
             "summary": summary,
@@ -923,5 +978,6 @@ __all__ = (
     "canned_tool_result",
     "current_environment",
     "mockable",
+    "play_case",
     "use_environment",
 )

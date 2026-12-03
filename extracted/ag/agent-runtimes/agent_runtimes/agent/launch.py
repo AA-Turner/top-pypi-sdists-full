@@ -3,8 +3,7 @@
 
 """Where ``agent`` runs its agent: on this machine, or on Datalayer.
 
-Launching ``agent`` asks one question more than it used to — *where?* — and,
-for Datalayer, the few a cloud runtime needs: the environment, how long to
+Launching ``agent`` asks *where?* and, for Datalayer, the few a cloud runtime needs: the environment, how long to
 reserve it for and what that costs at most. When the conversation ends it
 asks whether to stop the runtime, which is billed until its reservation ends.
 
@@ -200,7 +199,7 @@ def select_choices(choices: list[tuple]) -> list[Any]:
 
     A choice with a reason why not is drawn grey with that reason, and
     cannot be picked: a separator row, since questionary prefixes its
-    disabled choices with ``- `` (the user, 13 November 2026: grey, no ``-``).
+    disabled choices with ``- ``: grey, no ``-``.
     """
     import questionary
 
@@ -425,11 +424,11 @@ class CloudRefused(Exception):
 
 
 def runtime_said(*, cloud: bool, app: bool) -> str:
-    """What `agent` runs, said with where and what: ``cloud agent runtime``,
-    ``cloud app runtime``, ``local agent runtime``, ``local app runtime``.
+    """What `agent` runs, said with where and what: ``cloud agent``,
+    ``cloud app``, ``local agent``, ``local app``.
     Every message about stopping it, or having stopped it, says it so.
     """
-    return f"{'cloud' if cloud else 'local'} {'app' if app else 'agent'} runtime"
+    return f"{'cloud' if cloud else 'local'} {'app' if app else 'agent'}"
 
 
 def stopping_said(*, cloud: bool, app: bool) -> str:
@@ -471,7 +470,7 @@ class CloudLaunch:
 
     @property
     def said(self) -> str:
-        """What it is, in words: ``cloud agent runtime`` or ``cloud app runtime``."""
+        """What it is, in words: ``cloud agent`` or ``cloud app``."""
         return runtime_said(cloud=True, app=self.app)
 
     @property
@@ -626,6 +625,29 @@ def read_offer(client: Any) -> CloudOffer:
     return CloudOffer(environments, running, read_credits(client))
 
 
+def runtime_line(runtime: Any) -> str:
+    """A running runtime as the workspace names it: its name and uid, the
+    agents on it and its sessions (as the Operator records them), its
+    environment and the minutes it has left.
+    """
+    uid = str(getattr(runtime, "runtime_name", "") or "")
+    name = str(getattr(runtime, "name", "") or "")
+    named = f"{name} ({uid})" if name and name != uid else uid
+    specs = sorted(
+        {
+            str(agent.get("agent_spec_id") or "")
+            for agent in getattr(runtime, "agents", None) or []
+            if agent.get("agent_spec_id")
+        }
+    )
+    agents = ", ".join(specs) if specs else "no agent yet"
+    count = int(getattr(runtime, "sessions", 0) or 0)
+    sessions = f"{count} session" + ("" if count == 1 else "s")
+    left = minutes_left(getattr(runtime, "expired_at", None))
+    remaining = f", {left} min left" if left is not None else ""
+    return f"{named} — {agents}, {sessions}, {runtime.environment}{remaining}"
+
+
 def offer_lines(offer: CloudOffer) -> list[str]:
     """What Datalayer offers, as the lines shown before anything is chosen."""
     lines: list[str] = []
@@ -635,21 +657,17 @@ def offer_lines(offer: CloudOffer) -> list[str]:
         lines.append(f"Credits: {offer.credits:,.2f} left.")
     silent = [env for env in offer.environments if not declares_capabilities(env)]
     if silent:
+        # Hidden: they declare no capabilities, so whether they run an agent is not known.
         lines.append(
-            f"{len(silent)} of your environments say nothing about agents and are not "
-            "listed: --environment <name> to try one."
+            f"{len(silent)} other environment{'' if len(silent) == 1 else 's'} hidden: "
+            "--environment <name> to use one."
         )
     running = offer.agent_runtimes
     if running:
-        lines.append("Running agent runtimes:")
-        for runtime in running:
-            left = minutes_left(getattr(runtime, "expired_at", None))
-            remaining = f", {left} min left" if left is not None else ""
-            lines.append(
-                f"  ● {runtime.runtime_name} — {runtime.environment}{remaining}"
-            )
+        lines.append("Running agents:")
+        lines.extend(f"  ● {runtime_line(runtime)}" for runtime in running)
     else:
-        lines.append("Running agent runtimes: none.")
+        lines.append("Running agents: none.")
     lines.append("Models: /models lists them once connected.")
     return lines
 
@@ -885,17 +903,10 @@ def choose_running(
     new = "__new__"
     choices = []
     for runtime in agents:
-        left = minutes_left(getattr(runtime, "expired_at", None))
-        remaining = f", {left} min left" if left is not None else ""
-        choices.append(
-            (
-                f"Reconnect to {runtime.runtime_name} — {runtime.environment}{remaining}",
-                runtime.runtime_name,
-            )
-        )
-    choices.append(("Launch a new runtime", new))
+        choices.append((f"Reconnect to {runtime_line(runtime)}", runtime.runtime_name))
+    choices.append(("Launch a new agent", new))
     answer = (ask or _select)(
-        "You have agent runtimes running on Datalayer.", choices, choices[0][1]
+        "You have agents running on Datalayer.", choices, choices[0][1]
     )
     if answer is None:
         raise KeyboardInterrupt
@@ -1075,7 +1086,7 @@ def find_running(offer: CloudOffer, name: str) -> Any:
             return runtime
     listed = ", ".join(str(r.runtime_name) for r in offer.agent_runtimes) or "none"
     raise CloudRefused(
-        f"No agent runtime named {name} is running on Datalayer (running: {listed})."
+        f"No agent named {name} is running on Datalayer (running: {listed})."
     )
 
 
@@ -1217,7 +1228,7 @@ def launch_cloud(
             )
             if back is not None:
                 return back
-            status(f"{again.runtime_name} does not answer: launching a new runtime.")
+            status(f"{again.runtime_name} does not answer: launching a new agent.")
     chosen = choose_environment(
         offer.environments, environment=environment, can_ask=asking
     )
@@ -1369,7 +1380,7 @@ def finish_cloud(
     if not stop:
         launch.relay.stop()
         say(
-            f"Kept: reach it again with `agent connect {build_url(launch)}`; stop it with `agent runtimes terminate {launch.runtime_name}`."
+            f"Left running: reach it again with `agent connect {build_url(launch)}`; stop it with `agent runtimes terminate {launch.runtime_name}`."
         )
         return
     if launch.stop():

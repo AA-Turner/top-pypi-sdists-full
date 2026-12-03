@@ -19,7 +19,7 @@ T = TypeVar("T", bound="PublicSupportAnswer")
 class PublicSupportAnswer:
     """
     Attributes:
-        deflection_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        deflection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         answer (TicketDeflectionAnswer): The AI answer in front of the ticket form (s1014 L39). ⛔ Never blocks the
             ticket: the form always offers "Still need help? Send it to the team" beside it.

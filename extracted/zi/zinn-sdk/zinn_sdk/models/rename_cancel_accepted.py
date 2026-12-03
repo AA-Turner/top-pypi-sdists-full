@@ -16,8 +16,7 @@ T = TypeVar("T", bound="RenameCancelAccepted")
 class RenameCancelAccepted:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         domain (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
         status (RenameCancelAcceptedStatus): `cancelling` — the waiting change is undoing the new name's zones and will
             end; the site stays on its current address.

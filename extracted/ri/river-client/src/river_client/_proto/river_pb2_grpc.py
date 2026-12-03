@@ -142,6 +142,11 @@ class RiverServiceStub(object):
                 request_serializer=river__pb2.RetrieveSamplingResultsRequest.SerializeToString,
                 response_deserializer=river__pb2.SamplingResult.FromString,
                 _registered_method=True)
+        self.SubscribeSamplingResults = channel.stream_stream(
+                '/river.api.v1.RiverService/SubscribeSamplingResults',
+                request_serializer=river__pb2.SamplingSubscriptionRequest.SerializeToString,
+                response_deserializer=river__pb2.SamplingSubscriptionResponse.FromString,
+                _registered_method=True)
         self.ChatCompleteFromBase = channel.unary_unary(
                 '/river.api.v1.RiverService/ChatCompleteFromBase',
                 request_serializer=river__pb2.ChatCompleteFromBaseRequest.SerializeToString,
@@ -166,6 +171,21 @@ class RiverServiceStub(object):
                 '/river.api.v1.RiverService/SaveWeights',
                 request_serializer=river__pb2.SaveWeightsRequest.SerializeToString,
                 response_deserializer=river__pb2.AsyncResponse.FromString,
+                _registered_method=True)
+        self.CreateCheckpointImport = channel.unary_unary(
+                '/river.api.v1.RiverService/CreateCheckpointImport',
+                request_serializer=river__pb2.CreateCheckpointImportRequest.SerializeToString,
+                response_deserializer=river__pb2.CreateCheckpointImportResponse.FromString,
+                _registered_method=True)
+        self.CommitCheckpointImport = channel.unary_unary(
+                '/river.api.v1.RiverService/CommitCheckpointImport',
+                request_serializer=river__pb2.CommitCheckpointImportRequest.SerializeToString,
+                response_deserializer=river__pb2.CommitCheckpointImportResponse.FromString,
+                _registered_method=True)
+        self.AbortCheckpointImport = channel.unary_unary(
+                '/river.api.v1.RiverService/AbortCheckpointImport',
+                request_serializer=river__pb2.AbortCheckpointImportRequest.SerializeToString,
+                response_deserializer=river__pb2.AbortCheckpointImportResponse.FromString,
                 _registered_method=True)
         self.RetrieveFuture = channel.unary_unary(
                 '/river.api.v1.RiverService/RetrieveFuture',

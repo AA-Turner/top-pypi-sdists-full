@@ -44,14 +44,14 @@ if TYPE_CHECKING:
 
 
 def _injected_dataplane_url() -> str | None:
-    """The plane URL the runtime injected, if this process is a platform run.
+    """Return the data plane URL that the runtime injected into this job run.
 
-    A run on an external provider cannot resolve the plane's public subdomain,
-    so the runtime tells it where the plane is and that outranks the address the
-    API reports.
+    A job run on an external provider cannot resolve the public subdomain of the
+    data plane. So the runtime gives it the data plane URL, which wins over the
+    address that the API reports.
 
     Returns:
-        The injected plane URL, or ``None`` outside a platform run.
+        The injected data plane URL, or ``None`` outside a job run.
     """
     return os.environ.get("RUNTIME__DATAPLANE_BASE_URL") or None
 
@@ -83,7 +83,7 @@ class WorkspaceMember:
 
 @dataclass(frozen=True)
 class WorkspaceCaller:
-    """Who the token belongs to, and what they may do in one workspace."""
+    """Who the token belongs to, and what the caller can do in one workspace."""
 
     email: str
     """The email of the current user."""
@@ -91,8 +91,9 @@ class WorkspaceCaller:
     """The ID of the current user."""
     organization_membership_id: str
     """The ID of the organization member in the parent organization."""
+    # doc: sdk
     organization_id: str
-    """Unique ID (a UUID)."""
+    """The ID of the parent organization."""
     organization_role: str
     """The role of the user in the parent organization."""
     workspace_role: str
@@ -112,7 +113,7 @@ class WorkspaceCaller:
 
 @dataclass(frozen=True, repr=False)
 class Workspace(Entity[M]):
-    """A workspace: the unit a job is deployed into."""
+    """A workspace: the unit that holds deployed jobs."""
 
     id: str
     """Unique ID (a UUID)."""
@@ -132,9 +133,7 @@ class Workspace(Entity[M]):
     API keys.
     """
     predefined_profiles: Mapping[str, str]
-    """Profile names the platform offers for this workspace, keyed by access level.
-    Empty when it declares none.
-    """
+    """Deprecated and always empty. A job definition declares its data access."""
     created_at: datetime
     """When it was created."""
     archived_at: datetime | None
@@ -165,23 +164,23 @@ class Workspace(Entity[M]):
     def update(
         self, *, name: str | Keep = KEEP, description: str | None | Keep = KEEP
     ) -> Workspace[Any] | Awaitable[Workspace[Any]]:
-        """Change the workspace's name, its description, or both.
+        """Change the name of the workspace, its description, or both.
 
         Args:
-            name: New name. Omit to leave it unchanged.
-            description: New description. Pass ``None`` to clear it, omit to
-                leave it unchanged.
+            name: New name. :data:`KEEP`, the default, leaves it unchanged.
+            description: New description. ``None`` clears it, and :data:`KEEP`
+                leaves it unchanged.
 
         Returns:
-            A fresh snapshot; awaitable in async mode.
+            A fresh snapshot. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The current state does not allow the call, for example an
+                archived workspace. `code` and `message` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The workspace no longer exists.
         """
         workspace_id = self.id
@@ -202,15 +201,16 @@ class Workspace(Entity[M]):
         """Freeze the workspace: its schedules stop and it refuses changes.
 
         Returns:
-            A fresh snapshot with ``archived_at`` set; awaitable in async mode.
+            A fresh snapshot with ``archived_at`` set. Async mode returns an
+            awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The workspace is already archived, or a job run in it is still
+                active. `code` and `message` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The workspace no longer exists.
         """
         workspace_id = self.id
@@ -229,13 +229,13 @@ class Workspace(Entity[M]):
         """Reopen an archived workspace and restart its schedules.
 
         Returns:
-            A fresh snapshot with ``archived_at`` cleared; awaitable in async mode.
+            A fresh snapshot with ``archived_at`` cleared. Async mode returns an
+            awaitable.
 
         Raises:
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            Conflict: The workspace is not archived.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The workspace no longer exists.
         """
         workspace_id = self.id
@@ -257,19 +257,19 @@ class Workspace(Entity[M]):
     def members(
         self, *, limit: int | None = None, offset: int = 0
     ) -> Iterable[WorkspaceMember] | AsyncIterable[WorkspaceMember]:
-        """Who has access to this workspace, and in what role.
+        """Yield the members of this workspace, with their roles.
 
         Args:
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of members; async-iterable in async mode.
+            An iterable of members. Async mode returns an async iterable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             ValueError: A negative ``limit`` or ``offset``.
         """
         workspace_id = self.id
@@ -290,18 +290,18 @@ class Workspace(Entity[M]):
     def me(self: Workspace[Async]) -> Awaitable[WorkspaceCaller]: ...
 
     def me(self) -> WorkspaceCaller | Awaitable[WorkspaceCaller]:
-        """Who the caller is here, and what they may do.
+        """Return who the caller is in this workspace, and what the caller can do.
 
-        One call, and it answers for an API key as well as a user token. Also
-        records this workspace as the caller's most recent one, so
-        :meth:`Runtime.me` then reports its organization as `latest_organization`.
+        It works for an API key and for a user token. It also records this
+        workspace as the latest one of the caller, so :meth:`Runtime.me` then
+        reports its organization as `latest_organization`.
 
         Returns:
-            The caller's identity and roles; awaitable in async mode.
+            The identity and roles of the caller. Async mode returns an awaitable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The workspace no longer exists.
         """
         workspace_id = self.id
@@ -312,10 +312,10 @@ class Workspace(Entity[M]):
 
     @property
     def dashboard_url(self) -> str:
-        """Where this workspace's dashboard lives in the web UI.
+        """The page of this workspace in the dltHub web app.
 
-        Derived from the control-plane URL given at connect time, so it points
-        at whichever environment this client talks to.
+        The SDK derives it from the control-plane URL given at connect time, so it
+        points at the same runtime as this client.
 
         Returns:
             An absolute URL.
@@ -330,14 +330,14 @@ class Workspace(Entity[M]):
         through :attr:`telemetry`.
 
         Returns:
-            A collection scoped to this workspace; narrow to one job with the
-            ``job_id`` argument on its methods.
+            A collection scoped to this workspace. The ``job_id`` argument of its
+            methods selects one job.
         """
         return JobRuns(self._ctx)
 
     @property
     def deployments(self) -> Deployments[M]:
-        """The versions of code this workspace has been given.
+        """The code versions uploaded to this workspace.
 
         Returns:
             A collection scoped to this workspace.
@@ -346,7 +346,7 @@ class Workspace(Entity[M]):
 
     @property
     def configurations(self) -> Configurations[M]:
-        """The versions of configuration this workspace has been given.
+        """The configuration versions uploaded to this workspace.
 
         Returns:
             A collection scoped to this workspace.
@@ -355,16 +355,16 @@ class Workspace(Entity[M]):
 
     @property
     def telemetry(self) -> Telemetry[M]:
-        """What the platform observed of the pipelines this workspace ran.
+        """What the runtime recorded about the pipeline runs of this workspace.
 
         Returns:
-            This workspace's telemetry, read from its data plane.
+            The telemetry of this workspace, read from its data plane.
         """
         return Telemetry(self._ctx)
 
     @property
     def variables(self) -> Variables[M]:
-        """The variables this workspace's job runs read.
+        """The variables that the job runs of this workspace read.
 
         Returns:
             The variables of this workspace, in all their scopes.
@@ -411,7 +411,7 @@ class Workspace(Entity[M]):
 
 
 class Workspaces(Collection[M]):
-    """Workspace lookup, scoped by the context it is reached through."""
+    """The workspaces of an organization, scoped by the context that reaches them."""
 
     _entity = Workspace
 
@@ -451,23 +451,23 @@ class Workspaces(Collection[M]):
         """Create a workspace in an organization.
 
         Args:
-            name: Name for the new workspace. Names need not be unique.
+            name: Name of the new workspace. Names do not have to be unique.
             description: Free-text description, or ``None`` for none.
             organization_id: Overrides the organization in scope. Required when
                 the context carries none.
 
         Returns:
-            The new workspace, scoped so its jobs are reachable; awaitable in
-            async mode.
+            The new workspace, scoped so that its jobs are reachable. Async mode
+            returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such organization.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The organization has no data plane yet, or a trial organization
+                already has its workspace. `code` and `message` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            NotFound: The organization does not exist.
             ScopeMissing: No organization in scope and none passed.
         """
         org_id = organization_id or self._ctx.require_organization()
@@ -485,20 +485,20 @@ class Workspaces(Collection[M]):
     def get(self: Workspaces[Async], *, id: str) -> Awaitable[Workspace[Async]]: ...
 
     def get(self, *, id: str) -> Workspace[Any] | Awaitable[Workspace[Any]]:
-        """Return one workspace by id.
+        """Return one workspace by ID.
 
         Args:
-            id: The workspace uuid.
+            id: The workspace UUID.
 
         Returns:
-            The workspace; awaitable in async mode.
+            The workspace. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such workspace.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            NotFound: The workspace does not exist.
         """
         return self._ctx.run(
             lambda t: t.get_workspace(workspace_id=id), Workspace._from_payload
@@ -513,9 +513,9 @@ class Workspaces(Collection[M]):
     ) -> Awaitable[int]: ...
 
     def count(self, *, organization_id: str | None = None) -> int | Awaitable[int]:
-        """Count the workspaces of one organization, without fetching them.
+        """Count the workspaces of one organization, without reading them.
 
-        Counts the live (unarchived) workspaces of the organization that the
+        It counts the live (unarchived) workspaces of the organization that the
         caller can see.
 
         Args:
@@ -523,14 +523,15 @@ class Workspaces(Collection[M]):
                 the context carries none.
 
         Returns:
-            The workspace count; awaitable in async mode. Saturates at 10,001.
+            The workspace count, which saturates at 10,001. Async mode returns an
+            awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such organization.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            NotFound: The organization does not exist.
             ScopeMissing: No organization in scope and none passed.
         """
         return self._ctx.count(self._listing(organization_id))
@@ -560,28 +561,27 @@ class Workspaces(Collection[M]):
         limit: int | None = None,
         offset: int = 0,
     ) -> Iterable[Workspace[Any]] | AsyncIterable[Workspace[Any]]:
-        """Yield the workspaces of one organization, paging lazily.
+        """Yield the workspaces of one organization, page by page.
 
-        Yields the live (unarchived) workspaces of the organization that the
-        caller can see. Errors from the platform are raised when iteration
-        begins.
+        It yields the live (unarchived) workspaces of the organization that the
+        caller can see. Errors from the runtime raise when the iteration starts.
 
         Args:
             organization_id: Overrides the organization in scope. Required when
                 the context carries none.
-            limit: Return at most this many workspaces. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many workspaces, server-side.
+            limit: The most workspaces to return. ``None`` returns every workspace up
+                to item 10,100, where the runtime stops paging.
+            offset: The number of workspaces that the runtime skips first.
 
         Returns:
-            An iterable of workspaces; async-iterable in async mode.
+            An iterable of workspaces. Async mode returns an async iterable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such organization.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            NotFound: The organization does not exist.
             ScopeMissing: No organization in scope and none passed.
             ValueError: A negative `limit` or `offset`.
         """

@@ -10,6 +10,7 @@ from typing import (
     Callable,
     Iterator,
     Mapping,
+    NoReturn,
     Optional,
     Sequence,
     Set,
@@ -21,26 +22,12 @@ from uuid import UUID
 
 # Other libraries
 import yaml
-from dlt._workspace._workspace_context import active
-from dlt._workspace.cli import echo as fmt
-from dlt._workspace.cli.exceptions import CliCommandInnerException
-from dlt._workspace.cli.utils import open_url, track_command as dlt_track_command
-from dlt._workspace.deployment import DEFAULT_DEPLOYMENT_MODULE
-from dlt._workspace.deployment._run_helpers import (
-    promote_deployment_arg,
-    resolve_selector,
-    select_single_job,
-    warn_missing_profiles,
-)
-from dlt._workspace.deployment._run_views import pick_one_job
-from dlt._workspace.deployment._trigger_helpers import humanize_trigger, is_selector
-from dlt._workspace.deployment.exceptions import AmbiguousJobSelector
-from dlt._workspace.deployment.typing import TTrigger
 
 # Current package
 from dlt_runtime import runtime as _runtime_module, urls
 from dlt_runtime._loopback_pages import _LOOPBACK_ERROR_HTML, _LOOPBACK_SUCCESS_HTML
 from dlt_runtime._runtime_command_helpers import (  # noqa: F401
+    _active_orgs,
     _change_workspace_variables,
     _default_dashboard_manifest_bundle,
     _do_deploy_manifest,
@@ -61,8 +48,13 @@ from dlt_runtime._runtime_command_helpers import (  # noqa: F401
     _fetch_workspace_variables,
     _fetch_workspaces,
     _generate_local_manifest,
+    _get_connect_choices,
     _get_latest_run,
+    _get_other_environment_of_name,
+    _get_other_environment_workspace_ids,
+    _get_warnings_naming_job,
     _get_workspace_name,
+    _get_workspace_named,
     _get_workspace_org_name,
     _group_workspaces_by_org,
     _is_recently_finished_terminal,
@@ -70,16 +62,15 @@ from dlt_runtime._runtime_command_helpers import (  # noqa: F401
     _org_label,
     _raise_cross_org,
     _resolve_effective_org_id,
+    _resolve_job_access,
     _resolve_job_ref_from_server,
     _resolve_run_id_by_number,
     _resolve_selectors_to_jobs,
     _resolve_trigger_selectors,
-    _resolve_workspace_id,
+    _resolve_workspace_by_id,
     _run_id_from_ref,
-    _scope_caller_info_to_org,
     _should_hide_log_line,
-    _sole_active_org_id,
-    _validate_pinned_org_id,
+    export_requirements_manifest,
     requires_auth,
     requires_workspace,
 )
@@ -90,8 +81,10 @@ from dlt_runtime._runtime_command_views import (
     _print_bulk_cancel_result,
     _print_configuration_info,
     _print_configurations,
+    _print_deploy_plan_summary,
     _print_deploy_result,
     _print_deployment_info,
+    _print_deployment_info_header,
     _print_deployments,
     _print_device_flow_interactive,
     _print_device_flow_start,
@@ -115,8 +108,8 @@ from dlt_runtime._runtime_command_views import (
     _print_variables,
     _print_waiting_for_auth,
     _print_workspace_connected,
+    _print_workspace_name_taken,
     _print_workspaces,
-    _prompt_create_missing_workspace_in_org,
     _prompt_new_workspace,
     _prompt_region_selection,
     _prompt_variable_value,
@@ -143,31 +136,59 @@ from dlt_runtime.strings import (
     JOB_NO_SELECTOR_MATCH,
     JOB_SCHEDULE_TOGGLE_FAILED,
     LOGIN_CANCELLED_RESUME_HINT,
+    NO_ACTIVE_ORGANIZATIONS,
+    NO_ORGANIZATION_TO_CREATE_IN,
     PERSONAL_API_KEY_CONNECT_REQUIRES_NAME,
+    PICKER_NOT_OWNED_NOTE,
+    UNSCOPED_MULTI_ORG_ERROR,
     VARIABLE_SECRET_NEEDS_VALUE,
     WORKSPACE_API_KEY_CANNOT_CREATE,
     WORKSPACE_API_KEY_NO_ACCESS,
     WORKSPACE_API_KEY_ORG_MISMATCH,
-    WORKSPACE_API_KEY_PIN_MISMATCH,
+    WORKSPACE_API_KEY_WORKSPACE_MISMATCH,
     WORKSPACE_API_KEY_WRONG_ORG,
     WORKSPACE_API_KEY_WRONG_WORKSPACE,
-    WORKSPACE_CONNECT_CREATE_DECLINED,
     WORKSPACE_CREATE_REQUIRES_NAME,
     WORKSPACE_NAME_ALREADY_EXISTS,
-    WORKSPACE_NAME_NOT_FOUND,
+    WORKSPACE_NAME_NOT_OWNED,
+    WORKSPACE_OF_OTHER_ENVIRONMENT,
 )
 from dlt_runtime.typing import (
     CallerInfo,
+    ConnectChoices,
     ConnectedWorkspaceInfo,
     CreateInOrgChoice,
     DeviceFlowStartResult,
     LoginResult,
+    OrganizationInfo,
     RuntimeRunBannerInfo,
     SyncLoggingLevel,
     SyncResult,
     TriggerSkipInfo,
     TriggerStatus,
     WorkspaceInfo,
+)
+from dlthub_dlt_shim import get_current_environment
+from dlthub_dlt_shim.deployment import (
+    AmbiguousJobSelector,
+    ManifestImportError,
+    TTrigger,
+    get_deployment_module,
+    humanize_trigger,
+    is_selector,
+    pick_one_job,
+    promote_deployment_arg,
+    resolve_selector,
+    select_single_job,
+    warn_missing_profiles,
+)
+from dlthub_dlt_shim.workspace import (
+    CliCommandInnerException,
+    active,
+    fmt,
+    json as json_dlt,
+    open_url,
+    track_command as dlt_track_command,
 )
 from dlthub_sdk import (
     JobRun,
@@ -224,11 +245,11 @@ def _show_final_run_status(
     *,
     workspace: Workspace[Sync],
 ) -> None:
-    """Fetch + render the run's current status after the follow loop exits.
+    """Fetch and show the current status of the run after the follow loop exits.
 
-    Exits the process with code 1 when the run finished in FAILED or CANCELLED;
-    non-terminal statuses (after Ctrl+C / stream errors) are printed as-is and
-    do not affect the exit code.
+    Exits the process with code 1 when the run finished in FAILED or CANCELLED. A
+    non-terminal status, after Ctrl+C or a stream error, prints as is and does not
+    change the exit code.
     """
     fresh = _fetch_run_detail(UUID(run.id), workspace=workspace)
     _print_run_final_status(fresh)
@@ -240,8 +261,8 @@ def track_command(**kwargs: Any) -> Callable[[Any], Any]:
     """Telemetry decorator that keeps the command's own signature visible.
 
     `with_telemetry` replaces it with `(*f_args, **f_kwargs)` and sets no
-    `__wrapped__`, which would hide what a command declares from
-    `@requires_workspace`, whose injection reads exactly that.
+    `__wrapped__`. That hides what a command declares from `@requires_workspace`,
+    whose injection reads exactly that.
 
     Args:
         **kwargs: Forwarded to the dlt decorator.
@@ -411,8 +432,8 @@ def _await_loopback_callback(server: _LoopbackServer, expected_state: str) -> st
                 raise CliCommandInnerException(
                     cmd="dlthub",
                     msg=(
-                        "Login timed out before the browser completed. "
-                        "Re-run, or use `dlthub login --device`."
+                        "The login timed out before the browser completed it. Run the"
+                        " command again, or run `dlthub login --device`."
                     ),
                 )
             server.handle_request()
@@ -497,7 +518,8 @@ def _perform_login(
     force_device: bool = False,
     not_logged_in_hint: bool = False,
 ) -> Union[tuple[CliSession, LoginResult], DeviceFlowStartResult]:
-    """Authenticate via resume / existing token / loopback / device flow. Returns auth service + result."""
+    """Authenticate with a resumed device flow, the stored token, the loopback login or
+    the device flow. Returns the session and the result, or the started device flow."""
     session = CliSession(run_context=active())
     web_ui_url = urls.web_ui_base()
 
@@ -505,8 +527,8 @@ def _perform_login(
         raise CliCommandInnerException(
             cmd="dlthub",
             msg=(
-                "Login is disabled while an API key is configured. Remove the "
-                "configured API key to login via device flow."
+                "Login is disabled while an API key is configured. Remove the"
+                " configured API key to log in."
             ),
         )
 
@@ -520,8 +542,7 @@ def _perform_login(
             resumed_auth, web_ui_url, is_new_login=True
         )
 
-    # if token expired, auth_info remains None. `RuntimeNotAuthenticated` is
-    # ignored here - it will be handled in execute() catch all if re raised later
+    # an expired token leaves `auth_info` as None, and the login below replaces it
     auth_info: Optional[AuthInfo] = None
     try:
         auth_info = session.authenticate()
@@ -551,7 +572,7 @@ def _perform_login(
     if not fmt.is_interactive():
         return _start_device_flow()
 
-    # Interactive: open the browser to the code-complete URL and poll.
+    # Interactive: open the browser on the verification URL with the code, then poll.
     flow = _start_device_flow()
     _print_device_flow_interactive(
         flow["verification_uri_complete"],
@@ -624,7 +645,8 @@ def workspace_connect(
     *,
     session: CliSession,
 ) -> None:
-    """Connect this project to a remote workspace by name/ID, or `--create` a new one"""
+    """Connect the local workspace to a remote workspace by name or ID, or create one
+    with `--create`."""
     if session.principal_kind() is PrincipalKind.SERVICE_ACCOUNT:
         if create:
             raise CliCommandInnerException(
@@ -640,117 +662,67 @@ def workspace_connect(
         raise CliCommandInnerException(
             cmd="workspace", msg=PERSONAL_API_KEY_CONNECT_REQUIRES_NAME
         )
-    # Persists workspace_id (always) + organization_id (write-once) to
-    # [runtime], plus workspace name to [workspace.settings] in
-    # .dlt/config.toml. Org precedence: pinned org in config > --org-id flag >
-    # sole active org > none (multi-org picker / non-interactive error).
-    caller_info = session.fetch_caller_info()
-    pinned_org_id = session.organization_id
-    effective_org_id = _resolve_effective_org_id(caller_info, pinned_org_id, org_id)
+    _connect(session, workspace, org_id, create=create)
 
-    # Scope visible workspaces to the effective org (for picker, name lookup,
-    # and ambiguity detection).
-    scoped_caller_info = (
-        _scope_caller_info_to_org(caller_info, effective_org_id)
-        if effective_org_id
-        else caller_info
+
+def _connect_workspace_with_picker(session: CliSession) -> None:
+    """Connect a remote workspace for a command that needs one: through the picker, or
+    by creating one when there is nothing to pick."""
+    _connect(session, None, None, auto=True)
+
+
+def _connect(
+    session: CliSession,
+    workspace: Optional[str],
+    org_id: Optional[str],
+    *,
+    create: bool = False,
+    auto: bool = False,
+) -> None:
+    """Connect a workspace by ID, create one with `--create`, or let the user choose.
+
+    The choice lists the workspaces named `workspace`, or all of them when it is
+    `None`. The connection goes into the environment.
+    """
+    caller_info = session.fetch_caller_info()
+    connected_org_id = session.organization_id
+    # the connected organization, else --org-id. None means every organization.
+    effective_org_id = _resolve_effective_org_id(caller_info, connected_org_id, org_id)
+    other_environment_ids = _get_other_environment_workspace_ids(caller_info)
+    choices = _get_connect_choices(
+        caller_info, effective_org_id, other_environment_ids, workspace
     )
 
+    by_id = None
+    if workspace is not None and not create:
+        try:
+            by_id = _resolve_workspace_by_id(caller_info, workspace)
+        except WorkspaceNotFound as e:
+            raise CliCommandInnerException(cmd="workspace", msg=str(e)) from e
     if create:
-        # Explicit create: workspace name is required, must not already exist.
         if workspace is None:
             raise CliCommandInnerException(
-                cmd="workspace",
-                msg=WORKSPACE_CREATE_REQUIRES_NAME,
+                cmd="workspace", msg=WORKSPACE_CREATE_REQUIRES_NAME
             )
-        if any(ws["name"] == workspace for ws in scoped_caller_info["workspaces"]):
-            org_label = (
-                _org_label(caller_info, effective_org_id)
-                if effective_org_id
-                else "your organization"
-            )
-            raise CliCommandInnerException(
-                cmd="workspace",
-                msg=WORKSPACE_NAME_ALREADY_EXISTS.format(
-                    name=workspace, org_label=org_label
-                ),
-            )
-        create_org_id = _resolve_create_org_or_raise(
-            caller_info,
-            effective_org_id,
-            workspace=workspace,
-        )
+        org = _get_single_create_org(caller_info, choices)
         workspace_id = _create_workspace(
-            session,
-            caller_info,
-            workspace,
-            create_org_id,
+            session, caller_info, workspace, org["id"], organization_name=org["name"]
         )
         created = True
-    elif workspace is None:
-        # No args. Bootstrap path on zero owned workspaces in scope (the only
-        # auto-create CLI path); otherwise fire the picker.
-        owned = [
-            ws for ws in scoped_caller_info["workspaces"] if ws.get("role") == "owner"
-        ]
-        if not owned:
-            workspace_id = _create_workspace_with_default_name(
-                session,
-                caller_info,
-                effective_org_id,
-            )
-            created = True
-        else:
-            workspace_id, created = _select_or_create_workspace(
-                session, scoped_caller_info
-            )
+    elif by_id is not None:
+        workspace_id, created = by_id["id"], False
     else:
-        # connect to existing workspace
-        created = False
-        if effective_org_id:
-            # if requested workspace is in other org - notify user
-            cross_org_match = next(
-                (
-                    ws
-                    for ws in caller_info["workspaces"]
-                    if ws["id"] == workspace
-                    and ws.get("organization_id")
-                    and ws.get("organization_id") != effective_org_id
-                ),
-                None,
-            )
-            if cross_org_match is not None:
-                _raise_cross_org(caller_info, cross_org_match, effective_org_id)
-        try:
-            workspace_id = _resolve_workspace_id(scoped_caller_info, workspace)
-        except WorkspaceNotFound as e:
-            if e.is_uuid:
-                raise CliCommandInnerException(
-                    cmd="workspace",
-                    msg=(
-                        f"Workspace '{workspace}' not found among your "
-                        "owned workspaces."
-                    ),
-                ) from e
-            connect_create_org_id = effective_org_id or _sole_active_org_id(caller_info)
-            if not fmt.is_interactive() or connect_create_org_id is None:
-                raise CliCommandInnerException(
-                    cmd="workspace",
-                    msg=WORKSPACE_NAME_NOT_FOUND.format(name=workspace),
-                ) from e
-            if not _prompt_create_missing_workspace_in_org(
-                workspace, _org_label(caller_info, connect_create_org_id)
-            ):
-                raise CliCommandInnerException(
-                    cmd="workspace",
-                    msg=WORKSPACE_CONNECT_CREATE_DECLINED.format(name=workspace),
-                ) from e
-            workspace_id = _create_workspace(
-                session, caller_info, workspace, connect_create_org_id
-            )
-            created = True
+        workspace_id, created = _choose_workspace(
+            session, caller_info, choices, workspace
+        )
 
-    # CLI never overwrites a pinned `organization_id`.
+    if environment := other_environment_ids.get(workspace_id):
+        _raise_other_environment_workspace(
+            _get_workspace_name(caller_info["workspaces"], workspace_id)
+            or workspace_id,
+            environment,
+        )
+    # the CLI never changes the connected organization
     resolved_ws = next(
         (ws for ws in caller_info["workspaces"] if ws["id"] == workspace_id), None
     )
@@ -760,7 +732,12 @@ def workspace_connect(
         and resolved_ws.get("organization_id")
         and resolved_ws.get("organization_id") != effective_org_id
     ):
-        _raise_cross_org(caller_info, resolved_ws, effective_org_id)
+        _raise_cross_org(
+            caller_info,
+            resolved_ws,
+            effective_org_id,
+            from_connected_org=connected_org_id is not None,
+        )
 
     session.write_connection(
         workspace_id,
@@ -774,22 +751,86 @@ def workspace_connect(
     info: ConnectedWorkspaceInfo = {"workspace_id": workspace_id}
     if created:
         info["created"] = True
+        if auto:
+            info["auto"] = True
     if ws_name:
         info["workspace_name"] = ws_name
     org_name = _get_workspace_org_name(caller_info["workspaces"], workspace_id)
     if org_name:
         info["organization_name"] = org_name
-    _print_workspace_connected(info)
+    _report_connected(info)
+
+
+def _choose_workspace(
+    session: CliSession,
+    caller_info: CallerInfo,
+    choices: ConnectChoices,
+    name: Optional[str],
+) -> tuple[str, bool]:
+    """Pick the workspace to connect, and return `(id, created)`.
+
+    The workspace is the one that `name` matches. Without workspaces, it is a new one in
+    the only organization that allows it. Otherwise the user chooses.
+    """
+    workspaces, create_in = choices["workspaces"], choices["create_in"]
+    if name is not None and len(workspaces) == 1:
+        return workspaces[0]["id"], False
+    if not workspaces and len(create_in) == 1:
+        org = create_in[0]
+        workspace_id = _create_workspace(
+            session,
+            caller_info,
+            name or _default_workspace_name(),
+            org["id"],
+            organization_name=org["name"],
+        )
+        return workspace_id, True
+    if not workspaces and not create_in:
+        _raise_no_organization_to_create_in(caller_info)
+    return _select_or_create_workspace(
+        session, caller_info, choices, name or _default_workspace_name()
+    )
+
+
+def _get_single_create_org(
+    caller_info: CallerInfo, choices: ConnectChoices
+) -> OrganizationInfo:
+    """Return the only organization where `--create` can create a workspace.
+
+    Raises when there is none. With several, prints the commands that name each one,
+    then raises.
+    """
+    if len(choices["create_in"]) == 1:
+        return choices["create_in"][0]
+    if not choices["create_in"]:
+        _raise_no_organization_to_create_in(caller_info)
+    _print_org_groups_non_interactive(_group_workspaces_by_org(caller_info, choices))
+    raise RuntimeClientException(UNSCOPED_MULTI_ORG_ERROR)
+
+
+def _raise_no_organization_to_create_in(caller_info: CallerInfo) -> NoReturn:
+    raise CliCommandInnerException(
+        cmd="workspace",
+        msg=NO_ORGANIZATION_TO_CREATE_IN
+        if _active_orgs(caller_info)
+        else NO_ACTIVE_ORGANIZATIONS,
+    )
 
 
 def _connect_bound_workspace(
     session: CliSession, workspace: Optional[str], org_id: Optional[str]
 ) -> None:
-    """Pin the workspace the API key is bound to; an argument or existing pin may only confirm it."""
-    workspaces = session.fetch_caller_info()["workspaces"]
+    """Connect the workspace of the workspace API key. An argument or an existing
+    connection can only name the same workspace."""
+    caller_info = session.fetch_caller_info()
+    workspaces = caller_info["workspaces"]
     if not workspaces:
         raise CliCommandInnerException(cmd="workspace", msg=WORKSPACE_API_KEY_NO_ACCESS)
     bound = workspaces[0]
+    if environment := _get_other_environment_workspace_ids(caller_info).get(
+        bound["id"]
+    ):
+        _raise_other_environment_workspace(bound["name"], environment)
     if workspace is not None and workspace not in (bound["id"], bound["name"]):
         raise CliCommandInnerException(
             cmd="workspace",
@@ -811,17 +852,17 @@ def _connect_bound_workspace(
     if session.has_workspace() and session.workspace_id != bound["id"]:
         raise CliCommandInnerException(
             cmd="workspace",
-            msg=WORKSPACE_API_KEY_PIN_MISMATCH.format(
+            msg=WORKSPACE_API_KEY_WORKSPACE_MISMATCH.format(
                 workspace_id=session.workspace_id,
                 bound_workspace_id=bound["id"],
             ),
         )
-    pinned_org_id = session.organization_id
-    if pinned_org_id is not None and pinned_org_id != bound["organization_id"]:
+    connected_org_id = session.organization_id
+    if connected_org_id is not None and connected_org_id != bound["organization_id"]:
         raise CliCommandInnerException(
             cmd="workspace",
             msg=WORKSPACE_API_KEY_ORG_MISMATCH.format(
-                organization_id=pinned_org_id,
+                organization_id=connected_org_id,
                 key_org_name=bound["organization_name"],
                 key_org_id=bound["organization_id"],
             ),
@@ -835,35 +876,36 @@ def _connect_bound_workspace(
     org_name = bound.get("organization_name")
     if org_name:
         info["organization_name"] = org_name
+    _report_connected(info)
+
+
+def _report_connected(info: ConnectedWorkspaceInfo) -> None:
+    """Print the connection and the environment that stores it."""
+    if environment := get_current_environment():
+        info["environment"] = environment["name"]
     _print_workspace_connected(info)
 
 
-def _raise_unscoped_multi_org_error(caller_info: CallerInfo) -> None:
-    """Render the picker layout in non-interactive mode and raise."""
-    groups = _group_workspaces_by_org(caller_info)
-    _print_org_groups_non_interactive(groups)
-    raise RuntimeClientException(
-        "You belong to multiple organizations and no `organization_id` is "
-        "pinned. Re-run `dlthub workspace connect` with `--org-id <UUID>` "
-        "(see commands above), or run `dlthub workspace connect` without a "
-        "workspace argument to use the interactive picker."
+def _raise_other_environment_workspace(name: str, environment: str) -> NoReturn:
+    raise CliCommandInnerException(
+        cmd="workspace",
+        msg=WORKSPACE_OF_OTHER_ENVIRONMENT.format(name=name, environment=environment),
     )
 
 
-def _resolve_create_org_or_raise(
-    caller_info: CallerInfo,
-    effective_org_id: Optional[str],
-    *,
-    workspace: str,
-) -> str:
-    """Choose the org id new-workspace creation will use, or raise."""
-    if effective_org_id:
-        return effective_org_id
-    sole = _sole_active_org_id(caller_info)
-    if sole:
-        return sole
-    _raise_unscoped_multi_org_error(caller_info)
-    raise AssertionError("unreachable")
+def _raise_workspace_name_taken(caller_info: CallerInfo, ws: WorkspaceInfo) -> NoReturn:
+    """Raise the error for a name that a workspace already has.
+
+    The message says to connect that workspace, by ID when the caller does not own it.
+    """
+    org_label = _org_label(caller_info, ws.get("organization_id") or "")
+    if ws.get("role") == "owner":
+        msg = WORKSPACE_NAME_ALREADY_EXISTS.format(name=ws["name"], org_label=org_label)
+    else:
+        msg = WORKSPACE_NAME_NOT_OWNED.format(
+            name=ws["name"], org_label=org_label, workspace_id=ws["id"]
+        )
+    raise CliCommandInnerException(cmd="workspace", msg=msg)
 
 
 def _default_workspace_name() -> str:
@@ -875,7 +917,7 @@ def _prompt_and_set_org_region(
     session: CliSession,
     organization_id: str,
 ) -> None:
-    """Recover from the region gate: prompt the owner to pick a region and set it."""
+    """Ask the owner for a region and set it, when the organization has no region."""
     # Module-attribute lookup keeps `patch.object(runtime, ...)` effective.
     regions = _fetch_available_regions(runtime=_runtime_module.get_sdk_runtime(session))
     dataplane_id = _prompt_region_selection(regions)
@@ -891,11 +933,17 @@ def _create_workspace(
     description: Optional[str] = None,
     organization_name: Optional[str] = None,
 ) -> str:
-    """Create a workspace via the API and stamp it onto caller_info.
+    """Create a workspace through the API and add it to `caller_info`.
 
-    On a region-less org the create is gated (409); the owner is prompted to set
-    the region, then the create is retried once.
+    Refuses a name that a workspace of the caller has in the organization, or that dlt
+    gives the workspace of another environment. If the organization has no region, the
+    server refuses the create with 409. The CLI asks the owner for a region and creates
+    the workspace again.
     """
+    if environment := _get_other_environment_of_name(name):
+        _raise_other_environment_workspace(name, environment)
+    if taken := _get_workspace_named(caller_info, name, organization_id):
+        _raise_workspace_name_taken(caller_info, taken)
     try:
         new_ws_id = session.create_new_workspace(
             name,
@@ -918,7 +966,6 @@ def _create_workspace(
             ),
             None,
         )
-    # add workspace info to user data
     new_ws: WorkspaceInfo = {
         "id": new_ws_id,
         "name": name,
@@ -933,111 +980,26 @@ def _create_workspace(
     return new_ws_id
 
 
-def _create_workspace_with_default_name(
-    session: CliSession,
-    caller_info: CallerInfo,
-    effective_org_id: Optional[str],
-) -> str:
-    """Auto-create a workspace named `ctx.name` in the effective/sole org."""
-    # Only used when zero owned workspaces exist in the effective scope — the
-    # single auto-create path that doesn't require explicit `--create`.
-    ws_name = _default_workspace_name()
-    create_org_id = _resolve_create_org_or_raise(
-        caller_info,
-        effective_org_id,
-        workspace=ws_name,
-    )
-    return _create_workspace(
-        session,
-        caller_info,
-        ws_name,
-        create_org_id,
-    )
-
-
-def _connect_workspace_with_picker(session: CliSession) -> None:
-    """Use picker to connect to remote workspace; auto-connect when there is no choice."""
-    caller_info = session.fetch_caller_info()
-    pinned_org_id = session.organization_id
-    if pinned_org_id:
-        # Stale pin → clear remediation message before scoping yields nothing.
-        _validate_pinned_org_id(caller_info, pinned_org_id)
-    scoped = (
-        _scope_caller_info_to_org(caller_info, pinned_org_id)
-        if pinned_org_id
-        else caller_info
-    )
-    owned = [ws for ws in scoped["workspaces"] if ws.get("role") == "owner"]
-
-    if not owned:
-        # Bootstrap path: auto-create with ctx.name + bind locally.
-        new_ws_id = _create_workspace_with_default_name(
-            session, caller_info, pinned_org_id
-        )
-        selected = next(ws for ws in caller_info["workspaces"] if ws["id"] == new_ws_id)
-        session.write_connection(new_ws_id, selected["organization_id"])
-        session.write_workspace_name(selected["name"])
-        info: ConnectedWorkspaceInfo = {
-            "workspace_id": new_ws_id,
-            "auto": True,
-            "created": True,
-        }
-        if selected.get("name"):
-            info["workspace_name"] = selected["name"]
-        if selected.get("organization_name"):
-            info["organization_name"] = selected["organization_name"]
-        _print_workspace_connected(info)
-        return
-
-    if len(owned) == 1:
-        # Single owned workspace in scope — typically the auto-created
-        # playground in a fresh org. Connect without prompting.
-        single = owned[0]
-        session.write_connection(single["id"], single["organization_id"])
-        session.write_workspace_name(single["name"])
-        auto_info: ConnectedWorkspaceInfo = {
-            "workspace_id": single["id"],
-            "auto": True,
-        }
-        if single.get("name"):
-            auto_info["workspace_name"] = single["name"]
-        if single.get("organization_name"):
-            auto_info["organization_name"] = single["organization_name"]
-        _print_workspace_connected(auto_info)
-        return
-
-    # 1+ workspaces in scope: picker (interactive) or non-interactive error.
-    selected_id, created = _select_or_create_workspace(session, scoped)
-    # The picker may have created a new workspace, which stamps it onto
-    # `caller_info["workspaces"]` (not `scoped`). Look up there in the created
-    # case so the new entry is visible.
-    selected = next(
-        ws
-        for ws in (caller_info["workspaces"] if created else scoped["workspaces"])
-        if ws["id"] == selected_id
-    )
-    session.write_connection(selected["id"], selected["organization_id"])
-    session.write_workspace_name(selected["name"])
-    picker_info: ConnectedWorkspaceInfo = {"workspace_id": selected["id"]}
-    if created:
-        picker_info["created"] = True
-    if selected.get("name"):
-        picker_info["workspace_name"] = selected["name"]
-    if selected.get("organization_name"):
-        picker_info["organization_name"] = selected["organization_name"]
-    _print_workspace_connected(picker_info)
-
-
 def _create_workspace_from_prompt(
     session: CliSession,
     caller_info: CallerInfo,
     *,
     organization_id: str,
     organization_name: Optional[str] = None,
+    default_name: str,
 ) -> str:
-    """Prompt user for workspace name + description, then create it."""
-    default_name = _default_workspace_name()
-    name, description = _prompt_new_workspace(default_name=default_name)
+    """Prompt for the name and description of a workspace, then create it.
+
+    In a terminal, the prompt repeats when the organization already has a workspace with
+    this name.
+    """
+    while True:
+        name, description = _prompt_new_workspace(default_name=default_name)
+        if not fmt.is_interactive() or not _get_workspace_named(
+            caller_info, name, organization_id
+        ):
+            break
+        _print_workspace_name_taken(name)
     return _create_workspace(
         session,
         caller_info,
@@ -1050,51 +1012,42 @@ def _create_workspace_from_prompt(
 
 def _select_or_create_workspace(
     session: CliSession,
-    org_scoped_caller_info: CallerInfo,
+    caller_info: CallerInfo,
+    choices: ConnectChoices,
+    workspace_name: str,
 ) -> tuple[str, bool]:
-    """Pick or create an owned workspace interactively; returns (id, created)."""
-    groups = _group_workspaces_by_org(org_scoped_caller_info)
-    viewer_only = [
-        ws for ws in org_scoped_caller_info["workspaces"] if ws.get("role") != "owner"
+    """Let the user pick a workspace from `choices` or create one, and return
+    `(id, created)`.
+
+    Workspaces named `workspace_name` list first, and a new workspace gets this name by
+    default. A created workspace goes into `caller_info`.
+    """
+    groups = _group_workspaces_by_org(caller_info, choices, workspace_name)
+    org_ids = {group["organization_id"] for group in groups}
+    not_owned = [
+        ws
+        for ws in caller_info["workspaces"]
+        if ws.get("role") != "owner" and ws.get("organization_id") in org_ids
     ]
 
-    if viewer_only:
+    if not_owned:
         fmt.echo("")
-        fmt.note(
-            "%d workspace(s) where you are a viewer are not shown. "
-            "Only workspaces you own can be connected from the CLI." % len(viewer_only)
-        )
+        fmt.note(PICKER_NOT_OWNED_NOTE % len(not_owned))
         fmt.echo("")
 
-    if not groups:
-        # No active orgs at all — should be impossible if /user succeeded, but
-        # don't silently auto-create in the user's default org. Raise a
-        # diagnostic the user can act on.
-
-        raise CliCommandInnerException(
-            cmd="workspace",
-            msg=(
-                "No active organizations available for your account. Contact "
-                "support or check `dlthub workspace list` for membership."
-            ),
-        )
-
-    fmt.echo("Please select a workspace from the list below or create a new one:")
-    fmt.echo("")
     selected = _prompt_workspace_selection(groups)
 
-    # `selected` is either an existing WorkspaceInfo (has `id`) or a
-    # CreateInOrgChoice (has only org keys). TypedDict union narrowing isn't
-    # supported by mypy, so we cast manually after probing the `id` key.
+    # only a `WorkspaceInfo` has `id`, and mypy does not narrow a TypedDict union
     if "id" in selected:
         existing: WorkspaceInfo = selected  # type: ignore[assignment]
         return existing["id"], False
     create_choice: CreateInOrgChoice = selected
     new_ws_id = _create_workspace_from_prompt(
         session,
-        org_scoped_caller_info,
+        caller_info,
         organization_id=create_choice["organization_id"],
         organization_name=create_choice["organization_name"],
+        default_name=workspace_name,
     )
     return new_ws_id, True
 
@@ -1112,9 +1065,7 @@ def deploy_manifest(
     for w in warn_missing_profiles():
         fmt.warning(w)
     if show_manifest:
-        manifest, _, _, warnings = _generate_local_manifest(
-            deployment or DEFAULT_DEPLOYMENT_MODULE
-        )
+        manifest, _, _, warnings = _generate_local_manifest(deployment)
         fmt.echo(yaml.dump(dict(manifest), default_flow_style=False, sort_keys=False))
         for w in warnings:
             fmt.warning(w)
@@ -1131,9 +1082,7 @@ def deploy_manifest(
         workspace=workspace,
     )
 
-    manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest(
-        deployment or DEFAULT_DEPLOYMENT_MODULE
-    )
+    manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest(deployment)
 
     for w in warnings:
         fmt.warning(w)
@@ -1158,8 +1107,18 @@ def deploy_manifest(
     )
 
 
+def show_requirements() -> None:
+    """Print the requirements that a deployment uploads with the code: the dependency
+    groups of the workspace, the dlt version and the requirements of the launchers."""
+    manifest, warnings = export_requirements_manifest()
+    fmt.echo(json_dlt.dumps(manifest, pretty=True))
+    # stdout carries only the requirements, so it parses as JSON
+    for w in warnings:
+        fmt.echo(fmt.warning_style("WARNING: " + w), err=True)
+
+
 def _deploy_default_dashboard(*, workspace: Workspace[Sync]) -> None:
-    """Deploy only the default workspace dashboard (ad-hoc, no __deployment__.py)."""
+    """Deploy only the default workspace dashboard, without a deployment module."""
     _sync_deployment(workspace=workspace)
     _sync_configuration(workspace=workspace)
     manifest, manifest_hash, api_jobs, _ = _default_dashboard_manifest_bundle()
@@ -1202,6 +1161,8 @@ def _sync_deployment(
         workspace=workspace,
         dry_run=dry_run,
     )
+    for w in result.get("warnings", []):
+        fmt.warning(w)
     if level != "silent":
         _print_sync_result("deployment", result, level=level, verbose=verbose)
     return result
@@ -1245,20 +1206,20 @@ def _sync_configuration(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="info")
 def get_job_run_info(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
-    if script_path_or_job_name is None:
-        raise ValueError("Script path, job name, or run id is required")
-    if _run_id_from_ref(script_path_or_job_name, run_number) is None:
-        script_path_or_job_name = _resolve_job_ref_from_server(
-            script_path_or_job_name, workspace=workspace
+    if job_path_or_name is None:
+        raise ValueError("Pass a job file path, a job name, or a run ID.")
+    if _run_id_from_ref(job_path_or_name, run_number) is None:
+        job_path_or_name = _resolve_job_ref_from_server(
+            job_path_or_name, workspace=workspace
         )
     run = _fetch_job_run_info(
         workspace,
-        script_path_or_job_name=script_path_or_job_name,
+        job_path_or_name=job_path_or_name,
         run_number=run_number,
     )
     _print_job_run_info(run)
@@ -1268,22 +1229,22 @@ def get_job_run_info(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="result")
 def get_job_run_result(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     as_json: bool = False,
     only_payload: bool = False,
     workspace: Workspace[Sync],
 ) -> None:
-    if script_path_or_job_name is None:
-        raise ValueError("Script path, job name, or run id is required")
-    if _run_id_from_ref(script_path_or_job_name, run_number) is None:
-        script_path_or_job_name = _resolve_job_ref_from_server(
-            script_path_or_job_name, workspace=workspace
+    if job_path_or_name is None:
+        raise ValueError("Pass a job file path, a job name, or a run ID.")
+    if _run_id_from_ref(job_path_or_name, run_number) is None:
+        job_path_or_name = _resolve_job_ref_from_server(
+            job_path_or_name, workspace=workspace
         )
     run = _fetch_job_run_info(
         workspace,
-        script_path_or_job_name=script_path_or_job_name,
+        job_path_or_name=job_path_or_name,
         run_number=run_number,
     )
     result = _fetch_job_result(run)
@@ -1294,14 +1255,14 @@ def get_job_run_result(
 @requires_workspace
 @track_command(operation="job", suboperation="logs")
 def logs(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     follow: bool = False,
     workspace: Workspace[Sync],
 ) -> None:
     _fetch_run_logs(
-        script_path_or_job_name,
+        job_path_or_name,
         run_number,
         follow=follow,
         workspace=workspace,
@@ -1312,14 +1273,14 @@ def logs(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="logs")
 def job_run_logs(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     follow: bool = False,
     workspace: Workspace[Sync],
 ) -> None:
     _fetch_run_logs(
-        script_path_or_job_name,
+        job_path_or_name,
         run_number,
         follow=follow,
         workspace=workspace,
@@ -1327,29 +1288,28 @@ def job_run_logs(
 
 
 def _fetch_run_logs(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     follow: bool = False,
     workspace: Workspace[Sync],
 ) -> None:
-    """Get logs for a run of job (latest if run number not provided)."""
-    if script_path_or_job_name is None:
-        raise ValueError("Script path, job name, or run id is required")
-    if _run_id_from_ref(script_path_or_job_name, run_number) is None:
-        script_path_or_job_name = _resolve_job_ref_from_server(
-            script_path_or_job_name, workspace=workspace
+    """Show the logs of a job run, the latest one without a run number."""
+    if job_path_or_name is None:
+        raise ValueError("Pass a job file path, a job name, or a run ID.")
+    if _run_id_from_ref(job_path_or_name, run_number) is None:
+        job_path_or_name = _resolve_job_ref_from_server(
+            job_path_or_name, workspace=workspace
         )
     run = _fetch_job_run_info(
         workspace,
-        script_path_or_job_name=script_path_or_job_name,
+        job_path_or_name=job_path_or_name,
         run_number=run_number,
     )
 
     if run.finished:
-        # A terminal run serves complete, persisted logs. NotFound on a
-        # just-finished run means they aren't consolidated yet: fall through to
-        # streaming, but only while the run is recent enough for that to be why.
+        # A finished run serves its stored logs. A recent one can lack them for a short
+        # time, so it streams instead.
         stored = _open_stored_run_logs(run)
         if stored is not None:
             run_info = f"Run # {run.number} of job {run.job_ref}"
@@ -1383,27 +1343,27 @@ def _fetch_run_logs(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="list")
 def get_runs(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     *,
     running: bool = False,
     workspace: Workspace[Sync],
 ) -> None:
-    if script_path_or_job_name is not None and is_selector(script_path_or_job_name):
+    if job_path_or_name is not None and is_selector(job_path_or_name):
         matched = _resolve_selectors_to_jobs(
-            [script_path_or_job_name],
+            [job_path_or_name],
             workspace=workspace,
         )
         matched_refs = {sc.job_ref for sc in matched}
         all_runs = _fetch_runs(workspace, running_only=running)
         runs = [r for r in all_runs if r.job_ref in matched_refs]
     else:
-        if script_path_or_job_name is not None:
-            script_path_or_job_name = _resolve_job_ref_from_server(
-                script_path_or_job_name, workspace=workspace
+        if job_path_or_name is not None:
+            job_path_or_name = _resolve_job_ref_from_server(
+                job_path_or_name, workspace=workspace
             )
         runs = _fetch_runs(
             workspace,
-            script_path_or_job_name,
+            job_path_or_name,
             running_only=running,
         )
     _print_runs(runs, running_only=running)
@@ -1452,42 +1412,42 @@ def cancel(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="cancel")
 def cancel_job_run(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
     _request_run_cancel(
-        script_path_or_job_name,
+        job_path_or_name,
         run_number,
         workspace=workspace,
     )
 
 
 def _request_run_cancel(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     run_number: Optional[int] = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
-    """Request the cancellation of a run, for a job or run id"""
-    if script_path_or_job_name is None:
-        raise ValueError("Script path, job name, or run id is required")
+    """Request the cancellation of a run, for a job or a run ID."""
+    if job_path_or_name is None:
+        raise ValueError("Pass a job file path, a job name, or a run ID.")
     # Only the by-number path lacks the run itself, so the terminal-state guard
     # below covers a run addressed by id exactly as it covers the latest one.
-    ref_run_id = _run_id_from_ref(script_path_or_job_name, run_number)
+    ref_run_id = _run_id_from_ref(job_path_or_name, run_number)
     if ref_run_id is not None:
         run = _fetch_run_detail(ref_run_id, workspace=workspace)
     else:
-        script_path_or_job_name = _resolve_job_ref_from_server(
-            script_path_or_job_name, workspace=workspace
+        job_path_or_name = _resolve_job_ref_from_server(
+            job_path_or_name, workspace=workspace
         )
         if run_number is None:
-            run = _get_latest_run(workspace, script_path_or_job_name)
+            run = _get_latest_run(workspace, job_path_or_name)
         else:
             run = _fetch_job_run_info(
                 workspace,
-                script_path_or_job_name=script_path_or_job_name,
+                job_path_or_name=job_path_or_name,
                 run_number=run_number,
             )
     if run.finished:
@@ -1497,7 +1457,7 @@ def _request_run_cancel(
 
     with handle_client_exceptions("Failed to request cancellation of run"):
         run.cancel()
-    fmt.echo(f"Successfully requested cancellation of run # {run.number}")
+    fmt.echo(f"Requested the cancellation of run # {run.number}")
 
 
 @requires_auth
@@ -1533,7 +1493,7 @@ def _deploy_and_trigger_job(
     workspace: Workspace[Sync],
     refresh: bool = False,
 ) -> TriggerResult:
-    """Deploy manifest then trigger a single job by job_ref."""
+    """Deploy the deployment manifest, then start one job run for `job_ref`."""
     _do_deploy_manifest(
         manifest_hash=manifest_hash,
         api_jobs=api_jobs,
@@ -1546,13 +1506,13 @@ def _deploy_and_trigger_job(
     with handle_client_exceptions("Failed to trigger job"):
         triggered = workspace.jobs.trigger(refs=[job_ref], refresh=refresh)
     if not triggered:
-        raise RuntimeClientException(f"Job '{job_ref}' was not triggered.")
+        raise RuntimeClientException(f"The runtime did not start job `{job_ref}`.")
     # Using job_refs guarantees server-side resolves to exactly one job.
     if len(triggered) != 1:
         refs = ", ".join(t.job_ref for t in triggered)
         raise RuntimeClientException(
-            f"Server triggered {len(triggered)} jobs ({refs}) for job_ref"
-            f" '{job_ref}'. This indicates a server-side bug."
+            f"The server started {len(triggered)} jobs ({refs}) for job ref"
+            f" `{job_ref}`. This is a server error."
         )
     return triggered[0]
 
@@ -1580,7 +1540,7 @@ def _open_app_url(url: str, session: CliSession) -> None:
     open_url(_swap_browser_url(url, session))
 
 
-def _do_launch(
+def _do_run(
     selectors: list[str],
     *,
     available_selectors: list[str],
@@ -1594,39 +1554,28 @@ def _do_launch(
     session: CliSession,
     workspace: Workspace[Sync],
 ) -> None:
-    """Shared implementation for launch, serve, and run-pipeline.
+    """Deploy the workspace and run one of its jobs, for `run`, `serve` and
+    `pipeline run`.
 
-    Generates manifest, selects a single job, syncs, deploys, triggers, follows logs.
-    For interactive jobs: shows URL and opens browser.
-
-    Either pass pre-built `selectors` directly (e.g. run-pipeline)
-    or pass `selector_or_job_ref` + `default_selector` to resolve them from the manifest.
-    When `selector_or_job_ref` is provided it overrides `selectors`.
+    The job comes from `selectors`, or from `selector_or_job_ref` and
+    `default_selector`, which override them. An interactive job opens its URL in the
+    browser.
     """
-    # Generate manifest
     if deployment:
         manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest(
             deployment, use_all=False
         )
-        deployment_module = None  # ad-hoc deploy
+        deployment_module = None
     else:
-        manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest(
-            DEFAULT_DEPLOYMENT_MODULE
-        )
-        deployment_module = DEFAULT_DEPLOYMENT_MODULE
+        manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest()
+        deployment_module = get_deployment_module()
 
-    for w in warnings:
-        fmt.warning(w)
-
-    # Resolve selectors from job_ref if needed
     if selector_or_job_ref is not None or not selectors:
         selectors = resolve_selector(
             selector_or_job_ref, manifest, default_selector=default_selector
         )
 
-    # Select job locally; route ambiguity through the shared interactive picker.
-    # `available_selectors` scopes the no-match listing to jobs the current
-    # command can launch (batch / interactive / pipeline_name:*).
+    # `available_selectors` limits the no-match listing to the jobs this command can run
     try:
         job_def, _ = select_single_job(
             manifest,
@@ -1641,16 +1590,14 @@ def _do_launch(
 
     is_interactive = job_def["entry_point"]["job_type"] == "interactive"
 
-    for w in warn_missing_profiles():
+    # deploy and info show the workspace-wide warnings, a run those of its job
+    for w in _get_warnings_naming_job(warnings, job_def["job_ref"]):
         fmt.warning(w)
 
-    # Sync, deploy, and trigger
     _sync_deployment(workspace=workspace)
     _sync_configuration(workspace=workspace)
 
-    # The local select_single_job pick is the source of truth — send the
-    # exact job_ref so the server resolves to the same single job (no
-    # fnmatch against other deployed jobs).
+    # the exact job ref makes the server start the job that `select_single_job` picked
     triggered = _deploy_and_trigger_job(
         job_def["job_ref"],
         manifest_hash,
@@ -1664,23 +1611,20 @@ def _do_launch(
     # TriggeredJob does not carry job_definition, and this line is a
     # copy-paste-runnable identifier — keep the raw job_ref.
     if not triggered.job_run_id:
-        # Server matched the job but did not start a run — render a friendly
-        # message and remediation hints
+        # the server matched the job but started no run: show the reason and remedies
         status_value = str(triggered.status or "skipped")
         reasons = list(triggered.reasons) or None
         skip_info: TriggerSkipInfo = {
             "job_ref": triggered.job_ref,
             "status": cast(TriggerStatus, status_value),
             "trigger": str(triggered.trigger),
-            # Default = 1 matches dlt's @job decorator default (decorators.py:276).
+            # 1 is the default of the dlt `@job` decorator
             "concurrency": int(job_def.get("execute", {}).get("concurrency", 1) or 1),
         }
         if reasons:
             skip_info["reasons"] = list(reasons)
-        # For interactive jobs blocked by the concurrency limit, surface the
-        # already-running instance's web UI link — that's where the user wants
-        # to land. Best-effort: a network failure here must not turn into a
-        # second error on top of the skip message.
+        # An interactive job at its concurrency limit shows the link to its active data
+        # app. A failure to fetch the link adds no second error.
         if is_interactive and status_value == "skipped_concurrency_limit":
             try:
                 url = _fetch_job_info(workspace, triggered.job_id).job_url
@@ -1701,16 +1645,20 @@ def _do_launch(
         "job_ref": triggered.job_ref,
         "trigger": str(triggered.trigger),
         "trigger_humanized": humanize_trigger(TTrigger(str(triggered.trigger))),
-        "profile": run_profile or "unk",
+        "profile": run_profile or "unknown",
         "location": "remote",
         "run_id": str(triggered.job_run_id),
         "run_url": urls.job_run_url(workspace.id, triggered.job_run_id),
     }
     banner["workspace_name"] = workspace.name
+    if run_profile:
+        access = _resolve_job_access(job_def, run_profile)
+        banner["data_access"] = access["data_access"]
+        if "environment" in access:
+            banner["environment"] = access["environment"]
     _print_run_banner(banner)
 
     if is_interactive:
-        # Wait until RUNNING, then show URL
         _follow_run_status(
             UUID(str(triggered.job_run_id)),
             False,
@@ -1723,7 +1671,7 @@ def _do_launch(
                 _open_app_url(url, session)
         except Exception:
             # Raw job_ref — a trigger result lacks the definition format_job_selector wants.
-            fmt.warning(f"Failed to open application URL for {triggered.job_ref}")
+            fmt.warning(f"Failed to open the data app URL of {triggered.job_ref}")
 
     if follow:
         if not is_interactive:
@@ -1745,7 +1693,7 @@ def _do_launch(
 @requires_auth
 @requires_workspace
 @track_command(operation="job", suboperation="run")
-def launch(
+def run(
     selector_or_job_ref: Optional[str] = None,
     deployment: Optional[str] = None,
     follow: bool = False,
@@ -1758,7 +1706,7 @@ def launch(
     selector_or_job_ref, deployment = promote_deployment_arg(
         selector_or_job_ref, deployment
     )
-    _do_launch(
+    _do_run(
         [],
         available_selectors=["batch"],
         deployment=deployment,
@@ -1788,7 +1736,7 @@ def serve(
     selector_or_job_ref, deployment = promote_deployment_arg(
         selector_or_job_ref, deployment
     )
-    _do_launch(
+    _do_run(
         [],
         available_selectors=["interactive"],
         deployment=deployment,
@@ -1808,7 +1756,6 @@ def serve(
 def trigger(
     selectors: list[str],
     dry_run: bool = False,
-    profile: Optional[str] = None,
     refresh: bool = False,
     *,
     session: CliSession,
@@ -1820,15 +1767,12 @@ def trigger(
         results = workspace.jobs.trigger(
             refs=job_refs or None,
             selectors=selectors or None,
-            profile=profile,
             refresh=refresh,
             dry_run=dry_run,
         )
     if not results:
         fmt.echo("No jobs matched the selector(s)")
-        fmt.note(
-            "Remember to deploy your workspace if you added/modified job definitons."
-        )
+        fmt.note("If you added or changed job definitions, deploy your workspace.")
         return
 
     prefix = "[DRY RUN] " if dry_run else ""
@@ -1840,7 +1784,7 @@ def trigger(
         fmt.echo(f"{prefix}Triggered ({len(runs)}):")
         for t in runs:
             # Prefer the human-friendly run number; fall back to the id when the
-            # server didn't return a run object (e.g. dry-run).
+            # server returned no run object, for example on a dry run.
             if t.job_run_number is not None:
                 run_info = f" (run #{t.job_run_number})"
             elif t.job_run_id:
@@ -1860,8 +1804,7 @@ def trigger(
             }
             if t.reasons:
                 skip_info["reasons"] = list(t.reasons)
-            # `concurrency` intentionally omitted — the bulk path has
-            # no manifest, so we can't tell concurrency==1 from >1.
+            # no `concurrency`: the bulk path has no deployment manifest to read it from
             _print_trigger_skip(skip_info, terse=True)
     fmt.echo(f"{prefix}{len(runs)} job(s) triggered, {len(skipped)} skipped")
 
@@ -1878,7 +1821,7 @@ def run_pipeline(
     session: CliSession,
     workspace: Workspace[Sync],
 ) -> None:
-    _do_launch(
+    _do_run(
         [f"pipeline_name:{pipeline_name}"],
         available_selectors=["pipeline_name:*"],
         forbidden_job_type="interactive",
@@ -1894,41 +1837,38 @@ def run_pipeline(
 @requires_workspace
 @track_command(operation="job", suboperation="publish")
 def publish(
-    script_path: str,
+    job_path: str,
     cancel: bool = False,
     *,
     workspace: Workspace[Sync],
 ) -> None:
-    """Enable or disable a public link for an interactive job."""
+    """Create or delete the public link of an interactive job."""
     _ensure_profile_warning("access")
     if cancel:
-        _disable_public_link_impl(script_path, workspace=workspace)
+        _disable_public_link_impl(job_path, workspace=workspace)
         return
 
-    script_path = _resolve_job_ref_from_server(script_path, workspace=workspace)
-    job = _fetch_job_info(workspace, script_path)
+    job_path = _resolve_job_ref_from_server(job_path, workspace=workspace)
+    job = _fetch_job_info(workspace, job_path)
     if job.public_url:
-        fmt.echo(f"Public link for job {script_path} already enabled: {job.public_url}")
+        fmt.echo(f"Public link for job {job_path} already enabled: {job.public_url}")
         return
-    with handle_client_exceptions("Failed to enable public link"):
+    with handle_client_exceptions("Failed to create the public link"):
         published = job.publish()
-    fmt.echo(
-        f"Public link for job {script_path} enabled successfully: "
-        f"{published.public_url}"
-    )
+    fmt.echo(f"Created the public link of job {job_path}: {published.public_url}")
 
 
-def _disable_public_link_impl(script_path: str, *, workspace: Workspace[Sync]) -> None:
+def _disable_public_link_impl(job_path: str, *, workspace: Workspace[Sync]) -> None:
     _ensure_profile_warning("access")
-    script_path = _resolve_job_ref_from_server(script_path, workspace=workspace)
-    job = _fetch_job_info(workspace, script_path)
+    job_path = _resolve_job_ref_from_server(job_path, workspace=workspace)
+    job = _fetch_job_info(workspace, job_path)
     if not job.public_url:
-        fmt.echo(f"Public link for job {script_path} already disabled")
+        fmt.echo(f"Public link for job {job_path} already disabled")
         return
 
-    with handle_client_exceptions("Failed to disable public link"):
+    with handle_client_exceptions("Failed to delete the public link"):
         job.unpublish()
-    fmt.echo(f"Public link for job {script_path} disabled successfully")
+    fmt.echo(f"Deleted the public link of job {job_path}")
 
 
 def _follow_run_status(
@@ -1937,9 +1877,8 @@ def _follow_run_status(
     *,
     workspace: Workspace[Sync],
 ) -> None:
-    # Batch accepts STARTING/RUNNING/COMPLETED so log streaming can take over;
-    # fast providers (Modal cached image) can skip STARTING straight to
-    # RUNNING/COMPLETED, which would otherwise spin the poll loop forever.
+    # A batch run stops the poll at STARTING, RUNNING or COMPLETED, and the log stream
+    # takes over. A fast provider can skip STARTING and RUNNING.
     final_states = {JobRunStatus.FAILED, JobRunStatus.CANCELLED}
     if is_batch:
         final_states |= {
@@ -1989,15 +1928,15 @@ def _follow_job_run(
 @requires_auth
 @requires_workspace
 @track_command(operation="job", suboperation="unpublish")
-def unpublish(script_path: str, *, workspace: Workspace[Sync]) -> None:
-    _disable_public_link_impl(script_path, workspace=workspace)
+def unpublish(job_path: str, *, workspace: Workspace[Sync]) -> None:
+    _disable_public_link_impl(job_path, workspace=workspace)
 
 
 @requires_auth
 @requires_workspace
 @track_command(operation="workspace", suboperation="show")
 def open_workspace(*, session: CliSession) -> None:
-    """Open the workspace overview in the web GUI."""
+    """Open the workspace overview in the dltHub web app."""
     _ensure_profile_warning("access")
     url = urls.workspace_url(session.workspace_id)
     _print_show_url("Workspace", url, _browser_url_for(url, session))
@@ -2016,19 +1955,23 @@ def open_dashboard(*, session: CliSession, workspace: Workspace[Sync]) -> None:
         # a rejected request) must not be answered by deploying the workspace.
         if not isinstance(e.__cause__, SdkNotFound):
             raise
-        # Try a normal deploy first, falling back to an ad-hoc dashboard-only
-        # manifest when __deployment__.py is missing.
-        fmt.echo("Dashboard not deployed. Deploying workspace...")
+        # without a deployment module, deploy only the workspace dashboard
+        fmt.echo(
+            "The workspace dashboard is not deployed, so dlt deploys the workspace."
+        )
         try:
             deploy_manifest(workspace=workspace)
         except FileNotFoundError:
-            fmt.echo("No __deployment__.py found. Deploying default dashboard only...")
+            fmt.echo(
+                "No deployment module found, so dlt deploys only the default workspace"
+                " dashboard."
+            )
             _deploy_default_dashboard(workspace=workspace)
         job = _fetch_job_info(workspace, dashboard_ref)
 
     job_url = job.job_url
     if not job_url:
-        fmt.error("Failed to get the URL for the dashboard")
+        fmt.error("Failed to get the URL of the workspace dashboard")
         return
 
     _print_show_url("Dashboard", job_url, _browser_url_for(job_url, session))
@@ -2043,9 +1986,9 @@ def show_job(
     session: CliSession,
     workspace: Workspace[Sync],
 ) -> None:
-    """Show the URL of the job page in the web GUI."""
+    """Show the URL of the job page in the dltHub web app."""
     if selector_or_job_name is None:
-        raise ValueError("Job name, script path, or selector is required")
+        raise ValueError("Pass a job name, a job file path, or a selector.")
     job_ref = _resolve_job_ref_from_server(selector_or_job_name, workspace=workspace)
     url = urls.job_url(workspace.id, job_ref)
     _print_show_url("Job", url, _browser_url_for(url, session))
@@ -2061,9 +2004,9 @@ def show_job_run(
     session: CliSession,
     workspace: Workspace[Sync],
 ) -> None:
-    """Show the URL of the job run page in the web GUI."""
+    """Show the URL of the job run page in the dltHub web app."""
     if selector_or_job_name is None:
-        raise ValueError("Job name, script path, selector, or run id is required")
+        raise ValueError("Pass a job name, a job file path, a selector, or a run ID.")
     run_id = _run_id_from_ref(selector_or_job_name, run_number)
     if run_id is None:
         job_ref = _resolve_job_ref_from_server(
@@ -2074,7 +2017,7 @@ def show_job_run(
         else:
             run_id = _resolve_run_id_by_number(
                 workspace=workspace,
-                script_path_or_job_name=job_ref,
+                job_path_or_name=job_ref,
                 run_number=run_number,
             )
     url = urls.job_run_url(workspace.id, run_id)
@@ -2089,7 +2032,7 @@ def show_pipeline(
     *,
     session: CliSession,
 ) -> None:
-    """Show the URL of the pipeline observability view in the web GUI."""
+    """Show the URL of the pipeline observability view in the dltHub web app."""
     url = urls.pipeline_url(session.workspace_id, pipeline_name)
     _print_show_url("Pipeline", url, _browser_url_for(url, session))
 
@@ -2097,21 +2040,18 @@ def show_pipeline(
 @requires_auth
 @requires_workspace
 @track_command(operation="workspace", suboperation="info")
-def runtime_info(*, session: CliSession, workspace: Workspace[Sync]) -> None:
+def runtime_info(
+    verbosity: int = 0, *, session: CliSession, workspace: Workspace[Sync]
+) -> None:
     info = _fetch_runtime_info(session=session, workspace=workspace)
     _print_runtime_info(info)
+    _print_deployment_info_header()
 
-    # Show the deploy reconciliation plan (same as `dlthub workspace deploy --dry-run`).
-    # Surface manifest-load errors as warnings and continue — `info` should
-    # never fail because the local deployment module is broken.
+    # the plan of `dlthub workspace deploy --dry-run`. `info` never fails on a broken or
+    # missing deployment module.
     try:
-        manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest(
-            DEFAULT_DEPLOYMENT_MODULE
-        )
-    except (ImportError, FileNotFoundError) as e:
-        # Graceful degradation: never fail `runtime info` because the local
-        # deployment module is broken or missing — just warn.
-        fmt.echo("")
+        manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest()
+    except (ImportError, FileNotFoundError, ManifestImportError) as e:
         fmt.warning(str(e))
         return
 
@@ -2130,17 +2070,24 @@ def runtime_info(*, session: CliSession, workspace: Workspace[Sync]) -> None:
             workspace=workspace,
         )
     except Exception as e:
-        fmt.warning(f"Could not fetch deploy plan: {e}")
+        fmt.warning(f"Failed to fetch the deploy plan: {e}")
         return
 
-    fmt.echo("")
-    _print_deploy_result(
-        plan,
-        deployment_module=resolved_module,
-        job_count=len(api_jobs),
-        description=description,
-        dry_run=True,
-    )
+    if verbosity:
+        _print_deploy_result(
+            plan,
+            deployment_module=resolved_module,
+            job_count=len(api_jobs),
+            description=description,
+            dry_run=True,
+        )
+    else:
+        _print_deploy_plan_summary(
+            plan,
+            deployment_module=resolved_module,
+            job_count=len(api_jobs),
+            description=description,
+        )
 
 
 # Power user: jobs and job-runs
@@ -2160,24 +2107,27 @@ def jobs_list(
         workspace=workspace,
         include_archived=archived,
     )
-    _print_jobs(jobs)
+    _print_jobs(
+        jobs,
+        [_resolve_job_access(job.job_definition, job.profile) for job in jobs],
+    )
 
 
 @requires_auth
 @requires_workspace
 @track_command(operation="job", suboperation="info")
 def job_info(
-    script_path_or_job_name: Optional[str] = None,
+    job_path_or_name: Optional[str] = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
-    if not script_path_or_job_name:
-        raise ValueError("Script path or job name is required")
-    script_path_or_job_name = _resolve_job_ref_from_server(
-        script_path_or_job_name, workspace=workspace
+    if not job_path_or_name:
+        raise ValueError("Pass a job file path or a job name.")
+    job_path_or_name = _resolve_job_ref_from_server(
+        job_path_or_name, workspace=workspace
     )
-    job = _fetch_job_info(workspace, script_path_or_job_name)
-    _print_job_info(job)
+    job = _fetch_job_info(workspace, job_path_or_name)
+    _print_job_info(job, _resolve_job_access(job.job_definition, job.profile))
 
 
 def _toggle_schedule_pause(

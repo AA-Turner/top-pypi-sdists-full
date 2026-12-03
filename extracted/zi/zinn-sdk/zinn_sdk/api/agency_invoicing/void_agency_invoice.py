@@ -109,10 +109,10 @@ def sync_detailed(
     been recorded: that is a refund, which is a different act. Requires `agency.invoicing.manage`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VoidAgencyInvoiceBody | Unset):
 
     Raises:
@@ -150,10 +150,10 @@ def sync(
     been recorded: that is a refund, which is a different act. Requires `agency.invoicing.manage`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VoidAgencyInvoiceBody | Unset):
 
     Raises:
@@ -186,10 +186,10 @@ async def asyncio_detailed(
     been recorded: that is a refund, which is a different act. Requires `agency.invoicing.manage`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VoidAgencyInvoiceBody | Unset):
 
     Raises:
@@ -225,10 +225,10 @@ async def asyncio(
     been recorded: that is a refund, which is a different act. Requires `agency.invoicing.manage`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (VoidAgencyInvoiceBody | Unset):
 
     Raises:

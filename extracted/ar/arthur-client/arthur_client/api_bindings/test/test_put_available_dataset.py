@@ -52,6 +52,8 @@ class TestPutAvailableDataset(unittest.TestCase):
                             source_name = '', 
                             definition = null, )
                         ], ),
+                kind = 'tabular',
+                ml_task_type = 'regression',
                 model_problem_type = 'regression',
                 dataset_join_spec = arthur_client.api_bindings.models.post_dataset_join_spec.PostDatasetJoinSpec(
                     left_dataset_id = '', 

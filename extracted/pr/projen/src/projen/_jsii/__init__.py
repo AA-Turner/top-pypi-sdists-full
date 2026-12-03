@@ -41,7 +41,7 @@ _SUBMODULE_FQN_MAP = {
 }
 
 __jsii_assembly__ = jsii.JSIIAssembly.load(
-    "projen", "0.105.18", __name__[0:-6], "projen@0.105.18.jsii.tgz"
+    "projen", "0.105.20", __name__[0:-6], "projen@0.105.20.jsii.tgz"
 )
 
 __all__ = [

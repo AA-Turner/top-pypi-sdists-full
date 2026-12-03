@@ -14,7 +14,7 @@ class PrincipalCapabilities:
     """What this **deployment** is wired to do — not what this person is permitted to do. ⛔ The two fail differently: a
     missing permission means the control is correctly absent, while a missing capability means the control is present,
     the person is entitled to press it, and the backend refuses **after** a confirmation dialog. A console gates its UI
-    on both (#1329).
+    on both.
 
     `impersonation` — whether staff can open a customer's dashboard as them. True exactly when this deployment holds a
     grant signing key. Wired from the same object the feature uses, so it cannot drift from the behaviour it describes.

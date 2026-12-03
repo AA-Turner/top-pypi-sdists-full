@@ -304,7 +304,9 @@ class Configuration:
         """Safe chars for path_param
         """
         self.retries = None
-        """Adding retries to override urllib3 default value 3
+        """urllib3 Retry for the sync client. Defaults to 3 retries for
+        redirects and TLS errors, with Retry-After handling disabled; the SDK
+        retries connect and read errors, 429 and 5xx itself.
         """
         # Enable client side validation
         self.client_side_validation = True

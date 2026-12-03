@@ -36,7 +36,11 @@ from novita_sandbox.core.template_sync.build_api import (
     upload_file,
     wait_for_build_finish,
 )
-from novita_sandbox.core.template.utils import normalize_build_arguments, read_dockerignore
+from novita_sandbox.core.template.utils import (
+    normalize_build_arguments,
+    read_dockerignore,
+    validate_disk_size_mb,
+)
 
 
 class Template(TemplateBase):
@@ -110,6 +114,7 @@ class Template(TemplateBase):
         tags: Optional[List[str]] = None,
         cpu_count: int = 2,
         memory_mb: int = 1024,
+        disk_size_mb: Optional[int] = None,
         skip_cache: bool = False,
         on_build_logs: Optional[Callable[[LogEntry], None]] = None,
     ) -> BuildInfo:
@@ -122,9 +127,12 @@ class Template(TemplateBase):
         :param tags: Optional tags for the template
         :param cpu_count: Number of CPUs allocated to the sandbox
         :param memory_mb: Amount of memory in MB allocated to the sandbox
+        :param disk_size_mb: Optional free disk space in MiB for sandboxes created from the template (minimum 1024, must be a multiple of 1024)
         :param skip_cache: If True, forces a complete rebuild ignoring cache
         :param on_build_logs: Callback function to receive build logs during the build process
         """
+        validate_disk_size_mb(disk_size_mb)
+
         if skip_cache:
             template._template._force = True
 
@@ -145,6 +153,7 @@ class Template(TemplateBase):
             cpu_count=cpu_count,
             memory_mb=memory_mb,
             tags=tags,
+            disk_size_mb=disk_size_mb,
         )
 
         template_id = response.template_id
@@ -264,6 +273,7 @@ class Template(TemplateBase):
         tags: Optional[List[str]] = None,
         cpu_count: int = 2,
         memory_mb: int = 1024,
+        disk_size_mb: Optional[int] = None,
         skip_cache: bool = False,
         on_build_logs: Optional[Callable[[LogEntry], None]] = None,
         **opts: Unpack[ApiParams],
@@ -277,6 +287,7 @@ class Template(TemplateBase):
         :param tags: Optional additional tags to assign to the template
         :param cpu_count: Number of CPUs allocated to the sandbox
         :param memory_mb: Amount of memory in MB allocated to the sandbox
+        :param disk_size_mb: Optional free disk space in MiB for sandboxes created from the template (minimum 1024, must be a multiple of 1024). When omitted, the server default is used.
         :param skip_cache: If True, forces a complete rebuild ignoring cache
         :param on_build_logs: Callback function to receive build logs during the build process
 
@@ -301,6 +312,7 @@ class Template(TemplateBase):
         raise_if_legacy(opts, "Template.build")
 
         name = normalize_build_arguments(name, alias)
+        validate_disk_size_mb(disk_size_mb)
 
         try:
             if on_build_logs:
@@ -325,6 +337,7 @@ class Template(TemplateBase):
                 tags=tags,
                 cpu_count=cpu_count,
                 memory_mb=memory_mb,
+                disk_size_mb=disk_size_mb,
                 skip_cache=skip_cache,
                 on_build_logs=on_build_logs,
             )
@@ -366,6 +379,7 @@ class Template(TemplateBase):
         tags: Optional[List[str]] = None,
         cpu_count: int = 2,
         memory_mb: int = 1024,
+        disk_size_mb: Optional[int] = None,
         skip_cache: bool = False,
         on_build_logs: Optional[Callable[[LogEntry], None]] = None,
         **opts: Unpack[ApiParams],
@@ -379,6 +393,7 @@ class Template(TemplateBase):
         :param tags: Optional additional tags to assign to the template
         :param cpu_count: Number of CPUs allocated to the sandbox
         :param memory_mb: Amount of memory in MB allocated to the sandbox
+        :param disk_size_mb: Optional free disk space in MiB for sandboxes created from the template (minimum 1024, must be a multiple of 1024). When omitted, the server default is used.
         :param skip_cache: If True, forces a complete rebuild ignoring cache
         :return: BuildInfo containing the template ID and build ID
 
@@ -403,6 +418,7 @@ class Template(TemplateBase):
         raise_if_legacy(opts, "Template.build_in_background")
 
         name = normalize_build_arguments(name, alias)
+        validate_disk_size_mb(disk_size_mb)
 
         config = ConnectionConfig(**opts)
         api_client = get_api_client(
@@ -418,6 +434,7 @@ class Template(TemplateBase):
             tags=tags,
             cpu_count=cpu_count,
             memory_mb=memory_mb,
+            disk_size_mb=disk_size_mb,
             skip_cache=skip_cache,
             on_build_logs=on_build_logs,
         )

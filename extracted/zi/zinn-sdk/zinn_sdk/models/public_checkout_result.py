@@ -21,10 +21,8 @@ T = TypeVar("T", bound="PublicCheckoutResult")
 class PublicCheckoutResult:
     """
     Attributes:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         next_ (PublicCheckoutResultNext): What the client should do next. `payment` — the order exists and is
             `pending_payment`; nothing has been charged. `done` — the order totals **zero** and there is nothing to charge,
             so the customer is finished: this is what a free trial returns (owner ruling 2026-08-09 — a trial takes no card
@@ -35,7 +33,7 @@ class PublicCheckoutResult:
         tax_minor (int): The tax computed for `billing.country`, in minor units. A guest basket has no country, so this
             is the first moment the tax exists — show it.
         total_minor (int): What the order owes, tax included, in minor units. ⛔ Display THIS, never the basket total,
-            which is pre-tax (D25043).
+            which is pre-tax.
         email_warning (EmailWarning | None | Unset): Present (non-null) when the order went through with
             `email_warning_accepted`: the customer's inbox is full, so the confirmation e-mail may bounce until they clear
             it.

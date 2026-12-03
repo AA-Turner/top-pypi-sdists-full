@@ -12,6 +12,7 @@ from loguru import logger
 
 from . import msauth, net, remotemcp, spawn, teamsweb
 from .timewords import plural
+from . import shipped
 requests = net      # pooled Session + (connect, read) timeouts; the name keeps patches of channels.requests.get biting
 from .github import _h as gh_headers, list_accessible_repos
 from .ingest import edited_words, ingest_message, rev_id, seen_before
@@ -1026,12 +1027,7 @@ def _same_words(a: str, b: str, n: int = 160) -> bool:
 
 
 # ...the one read of a draft waiting on the owner's Send against their line on the chat since - only where no agent may take that line (owner_line)
-REREAD_SYSTEM = ('You read words written for the owner and not acted on yet - a reply drafted for them to send - and one line the owner has '
-                 'since written themselves on the same chat. Decide how much of what the words '
-                 'answer, report or ask the owner\'s line already covers: "covered" (all of it - nothing more to send or do), "partly" (some '
-                 'of it) or "none". For "partly", `left` is the words cut to only what the owner\'s line left open - in their own voice, '
-                 'language and greeting, nothing new added, nothing the owner\'s line already said. Reply with JSON '
-                 'only: {"covered": "covered" | "partly" | "none", "left": "the cut words for partly, else empty"}')
+REREAD_SYSTEM = shipped.prompt('channels-reread')
 REREAD_WANT = {'type': 'object', 'properties': {'covered': {'type': 'string', 'enum': ['covered', 'partly', 'none']}, 'left': {'type': 'string'}},
                'required': ['covered']}
 CHECK_IT = 'You wrote on the thread since - check the draft still fits.'
@@ -1224,11 +1220,8 @@ def record_sent(store, rv: dict, body: str, sent: dict, msg: dict = None, env: d
     to, cc = [a for a in sent.get('to') or [] if a], [a for a in sent.get('cc') or [] if a]
     # ...the mailbox it left from, always (walk 15: a new email's receipt named none, so its row had none, wrote_to_locally - scoped by mailbox -
     # never saw it, and the person written to 30 s earlier was held as one "you have never written to"): the receipt's, the envelope's, the
-    # answered mail's, else the one the send road itself defaults to
-    box = sent.get('mailbox') or env.get('mailbox') or msg.get('SourceName') or outbound.sending_mailbox(store, rv, msg or None)
-    if not box:
-        try: box = outbound._mailbox(store)
-        except Exception: box = None
+    # answered mail's, else where the send itself leaves from (outbound.leaves_from)
+    box = sent.get('mailbox') or env.get('mailbox') or msg.get('SourceName') or outbound.leaves_from(store, rv)
     # its thread: the answered mail's, else (SMTP) its own Message-ID - the key an answer to it files under (imapmail.thread_key)
     conv = msg.get('ConversationId') or (refs[0] if refs else mid_)
     # ...and marked the card's own send (by_card), whatever the card's kind: the card draws it, so no surface draws or tells it again - kept

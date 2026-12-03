@@ -1,55 +1,54 @@
-"""Tools that answer where the agent is and, on the platform, what it is.
-
-Orientation reads, meant to be called once rather than per question.
-"""
+"""Workspace tools: the workspace that the agent reads, and the job run it runs in."""
 
 from __future__ import annotations
 
 # Python internals
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Mapping, Optional
-
-# Other libraries
-from dlt.common.typing import Annotated
+from typing import Mapping
 
 # Current package
+from dlthub_dlt_shim import Annotated
+from dlthub_dlt_shim.mcp_context import TEnvironmentArgument, with_mcp_tool_telemetry
 from dlthub_mcp._access import CONTEXT_READ
 from dlthub_mcp._client import runtime, setting, tool, tool_error, workspace
 from dlthub_sdk import JobRun, Sync, WorkspaceMember
 from dlthub_sdk.errors import DlthubError
 
-#: Members returned when the caller does not say, and the ceiling it may ask for.
+#: Default number of members, and the maximum.
 MEMBERS = 50
 MAX_MEMBERS = 200
 
 
 @dataclass(frozen=True)
 class WorkspaceInfo:
-    """Everything the platform knows about the workspace the agent is reading.
+    """The workspace that the agent reads, as the runtime reports it.
 
     Attributes:
-        id: The workspace's uuid, which every other tool addresses it by.
+        id: The ID of the workspace. Every other tool addresses the workspace by
+            this ID.
         name: Its name, which need not be unique.
         description: Free-text description, or ``None``.
-        organization_id: The owning organization's uuid.
-        organization_name: The organization's name, or ``None`` when the caller
-            may not read the organization. An API key is usually workspace
-            scoped, so absence says nothing about the organization existing.
-        dataplane_id: The data plane this workspace's data and runs live on.
-        playground: Whether this is the caller's auto-created personal
-            workspace. A playground is single-member and cannot be renamed.
-        profiles: Profile names the platform offers, keyed by access level.
-            What a job's ``profile`` is drawn from.
-        dashboard_url: Where a human can see this workspace in the web UI.
-            Worth quoting when reporting something a person should look at.
-        caller_email: Who this tool's credential belongs to.
-        caller_role: What the caller may do in this workspace.
-        caller_organization_role: What the caller may do in the organization.
-        members: Who else has access, and in what role. Empty when the caller
-            may not list them.
-        members_listed: Whether ``members`` was readable. False separates "not
-            allowed to look" from "nobody else here".
+        organization_id: The ID of the organization that owns the workspace.
+        organization_name: The name of the organization, or ``None`` when the
+            caller cannot read the organization. An API key usually has
+            workspace scope, so ``None`` says nothing about whether the
+            organization exists.
+        dataplane_id: The data plane that holds the data and the job runs of this
+            workspace.
+        playground: Whether this is the personal workspace that the runtime
+            created for the caller. A playground has one member and cannot be
+            renamed.
+        profiles: Profile names that the runtime offers, keyed by data access. A
+            job takes its ``profile`` from these names.
+        dashboard_url: The page of this workspace in the dltHub web app.
+        caller_email: The email of the owner of the credential.
+        caller_role: The role of the caller in this workspace.
+        caller_organization_role: The role of the caller in the organization.
+        members: The members of the workspace and their roles. Empty when the
+            caller cannot list them.
+        members_listed: Whether the caller can list ``members``. False means that
+            the caller cannot list them, not that the workspace has no members.
         created_at: When the workspace was created.
     """
 
@@ -70,29 +69,25 @@ class WorkspaceInfo:
     created_at: datetime
 
 
+@with_mcp_tool_telemetry()
 @tool
-def dlthub_workspace_info(
-    members: int = MEMBERS,
+def dlthub_get_workspace(
+    members: int = MEMBERS, environment: TEnvironmentArgument = None
 ) -> Annotated[WorkspaceInfo, CONTEXT_READ]:
-    """Where the agent is: the workspace, its organization, and who is in it.
+    """Get the dltHub workspace of the credential, with its organization and members.
 
-    Reach for this once, before anything else, to learn which workspace the
-    credential reaches and what it is called — every other tool addresses this
-    workspace implicitly, so this is the only thing that names it. It also
-    carries the dashboard URL, which is what to quote when a person should go
-    look at something.
-
-    Costs several platform calls, so it is an orientation read rather than
-    something to repeat. The organization name and the member list each need
-    their own permission; either may be absent without the rest failing.
+    The result also carries the workspace ID, data plane, profiles, dashboard URL
+    and the roles of the caller. The tool makes several API calls. The organization
+    name and the member list each need a role that can read them. Without that
+    role, `organization_name` is null or `members_listed` is false.
 
     Args:
-        members: How many members to list, at most 200. Pass 0 to skip the
-            member read entirely.
+        members: Members to list, at most 200. With 0, the tool lists no members.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The workspace's identity, its organization, the caller's own roles, and
-        its members.
+        The workspace, its organization, the caller's roles and its members.
 
     Raises:
         Exception: A ``ToolError`` when the credential reaches no workspace.
@@ -135,40 +130,36 @@ def dlthub_workspace_info(
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
-def dlthub_this_run(
-    run_id: Optional[str] = None,
+def dlthub_get_current_job_run(
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[JobRun[Sync], CONTEXT_READ]:
-    """The run the agent is itself executing inside, when it runs on the platform.
+    """Get the job run that this process runs in on the dltHub Runtime.
 
-    Reach for this first when running as a job: it answers which run this is
-    without being told, so the agent can report against its own number, read its
-    own trigger, and follow ``prev_run_id`` back to the run that triggered it —
-    which is what a job chained on ``job.success:`` needs to know what it is
-    reacting to.
-
-    Only answers on the platform. A developer machine runs inside no run, so
-    there is nothing to resolve and this says so.
+    `previous_job_run_id` is the upstream job run whose completion started it.
+    Outside a job run on the runtime, the tool fails. `dlthub_get_job_run` reads
+    any other job run.
 
     Args:
-        run_id: Read this run instead of the agent's own. Rarely needed —
-            ``dlthub_get_run`` is the tool for an arbitrary run.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The run, with its number, status, trigger, timings, executed pipelines
-        and the run that triggered it.
+        The current job run.
 
     Raises:
-        Exception: A ``ToolError`` when no run is in scope, or the run is gone.
+        Exception: A ``ToolError`` when this process is not in a job run on the
+            runtime.
     """
-    wanted = run_id or setting("run_id", "RUNTIME__RUN_ID")
-    if not wanted:
+    job_run_id = setting("run_id")
+    if not job_run_id:
         raise tool_error(
-            "This process is not a platform run, so there is no run to report. "
-            "A run's environment carries RUNTIME__RUN_ID; use dlthub_list_runs "
-            "to pick a run instead."
+            "This process is not in a job run on the runtime: RUNTIME__RUN_ID is"
+            " not set. Every job run on the runtime sets it. To list job runs, call"
+            " dlthub_list_job_runs."
         )
-    return workspace().job_runs.get(id=wanted)
+    return workspace().job_runs.get(id=job_run_id)
 
 
-__tools__ = (dlthub_workspace_info, dlthub_this_run)
+__tools__ = (dlthub_get_workspace, dlthub_get_current_job_run)

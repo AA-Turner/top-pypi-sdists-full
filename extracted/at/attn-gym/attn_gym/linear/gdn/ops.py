@@ -11,8 +11,10 @@ from attn_gym._backends.cute import get_device_properties
 from attn_gym.linear._delta_rule.chunk_ops import _plain_gate_scan_op
 from attn_gym.linear._delta_rule.chunk_schedule import prepare_ragged_chunk_metadata
 from attn_gym.linear._delta_rule.span import pack_dense_batch
+from attn_gym.linear._delta_rule.state_checkpoints import state_checkpoint_op_args
 from attn_gym.linear._delta_rule.validation import require_inference_only
 from attn_gym.linear._lazy import register_lazy_cuda_impls
+from attn_gym.linear.types import StateCheckpoints
 
 _CHUNK_ARGS = (
     "(Tensor q, Tensor k, Tensor v, Tensor cumulative_gate, Tensor beta, "
@@ -53,7 +55,9 @@ torch.library.define(
     "attn_gym::gdn_chunk_fwd_packed_paged",
     "(Tensor q, Tensor k, Tensor v, Tensor cumulative_gate, Tensor beta, "
     "Tensor(a!) state_cache, Tensor state_indices, Tensor? has_initial_state, "
-    "Tensor cu_seqlens, Tensor chunk_offsets, SymInt capacity, float scale, bool autotune) "
+    "Tensor cu_seqlens, Tensor chunk_offsets, SymInt capacity, float scale, bool autotune, "
+    "Tensor(b!)? checkpoint_states=None, Tensor? checkpoint_positions=None, "
+    "Tensor? checkpoint_slots=None) "
     "-> Tensor",
 )
 _RECURRENT_ARGS = (
@@ -66,7 +70,9 @@ torch.library.define(
     "attn_gym::gdn_recurrent_fwd_paged",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor(a!) state_cache, "
     "Tensor state_indices, Tensor? has_initial_state, Tensor? cu_seqlens, float scale, "
-    "bool batch_invariant) -> Tensor",
+    "bool batch_invariant, Tensor(b!)? checkpoint_states=None, "
+    "Tensor? checkpoint_positions=None, "
+    "Tensor? checkpoint_slots=None) -> Tensor",
 )
 torch.library.define(
     "attn_gym::gdn_recurrent_decode",
@@ -230,6 +236,9 @@ def _chunk_fwd_packed_paged_fake(
     capacity: int,
     scale: float,
     autotune: bool,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> torch.Tensor:
     return torch.empty(v.shape, dtype=q.dtype, device=v.device)
 
@@ -345,9 +354,13 @@ def _recurrent_fwd_paged_fake(
     cu_seqlens: torch.Tensor | None,
     scale: float,
     batch_invariant: bool,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> torch.Tensor:
     del k, gate, beta, state_cache, state_indices, has_initial_state, cu_seqlens, scale
-    del batch_invariant
+    del batch_invariant, checkpoint_states, checkpoint_positions
+    del checkpoint_slots
     return torch.empty_like(v, dtype=q.dtype)
 
 
@@ -492,8 +505,7 @@ def _validate_fused_chunk_qkv(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor)
         raise TypeError("chunk_gdn(impl='fused') requires matching float16 or bfloat16 QKV")
     if (q.shape[-1], v.shape[-1]) not in ((64, 64), (128, 128)):
         raise ValueError("chunk_gdn(impl='fused') requires K=V in {64, 128}")
-    # Triton lowers TensorDescriptor accesses to pointer operations before Hopper. D128 on
-    # Blackwell additionally selects the CuTe backward; D64 always uses portable Triton.
+    # Triton lowers TensorDescriptor accesses to pointer operations before Hopper.
     if not torch.compiler.is_compiling() and get_device_properties(q.device).major < 8:
         raise ValueError("fused chunk GDN requires CUDA capability 8.0 or newer")
 
@@ -511,7 +523,10 @@ def chunk_forward(
     output_final_state: bool,
     autotune: bool,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Route dense inputs and invoke the fused scalar chunk forward operator."""
+    """Route dense inputs and invoke the fused scalar chunk forward operator.
+
+    Gate, beta, and the entry state arrive in FP32 (``chunk_gdn`` casts them).
+    """
     _validate_fused_chunk_qkv(q, k, v)
     output_shape = v.shape
     batch, tokens = q.shape[:2]
@@ -527,10 +542,6 @@ def chunk_forward(
         if cu_seqlens is not None
         else None
     )
-    gate = gate.float()
-    beta = beta.float()
-    if initial_state is not None:
-        initial_state = initial_state.float()
     chunk_offsets = None if metadata is None else metadata.chunk_offsets
     capacity = 0 if metadata is None else metadata.capacity
     result = _ChunkGDN.apply(
@@ -566,8 +577,12 @@ def paged_chunk_forward(
     has_initial_state: torch.Tensor | None,
     scale: float,
     autotune: bool,
+    state_checkpoints: StateCheckpoints | None = None,
 ) -> torch.Tensor:
-    """Normalize inputs and advance selected state-cache slots with chunk GDN."""
+    """Normalize inputs and advance selected state-cache slots with chunk GDN.
+
+    Gate and beta arrive in FP32 (``paged_chunk_gdn`` casts them).
+    """
     _validate_fused_chunk_qkv(q, k, v)
     require_inference_only(
         (q, k, v, gate, beta, state_cache),
@@ -579,8 +594,6 @@ def paged_chunk_forward(
         cu_seqlens, q, k, v, gate, beta = pack_dense_batch(q, k, v, gate, beta)
 
     metadata = prepare_ragged_chunk_metadata(cu_seqlens, q.shape[1], 64)
-    gate = gate.float()
-    beta = beta.float()
     cumulative_gate = _plain_gate_scan_op(
         gate.unsqueeze(-1), metadata.cu_seqlens, metadata.chunk_offsets, False
     ).squeeze(-1)
@@ -598,6 +611,7 @@ def paged_chunk_forward(
         metadata.capacity,
         scale,
         autotune,
+        *state_checkpoint_op_args(state_checkpoints),
     )
     return output.reshape(output_shape)
 
@@ -617,6 +631,7 @@ def recurrent_forward(
     has_initial_state: torch.Tensor | None,
     autotune: bool,
     batch_invariant: bool,
+    state_checkpoints: StateCheckpoints | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Normalize inputs and invoke the fused recurrent GDN operator."""
     if q.shape[-1] > 256:
@@ -647,6 +662,7 @@ def recurrent_forward(
             cu_seqlens,
             scale,
             batch_invariant,
+            *state_checkpoint_op_args(state_checkpoints),
         ), None
     if initial_state is not None:
         initial_state = initial_state.contiguous()

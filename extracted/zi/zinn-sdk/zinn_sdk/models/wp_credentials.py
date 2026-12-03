@@ -22,8 +22,7 @@ class WpCredentials:
     not open their site.
 
         Attributes:
-            site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             username (str): This site's own admin username, re-read from the site's `wp_users` row on every request. A
                 customer who renames the account in phpMyAdmin, wp-admin or wp-cli sees the new name here. Sites created before
                 per-site usernames existed still report the shared legacy name, because that is what is on their server.

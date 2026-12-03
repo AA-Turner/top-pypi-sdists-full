@@ -76,15 +76,15 @@ def sync_detailed(
 ) -> Response[Error | SiteExamBoost]:
     """Read a Moodle site's Exam Boost offer, its booking and its history.
 
-     Exam Boost (docs/1160 §8): seven days at double CPU, memory, I/O and entry processes, then the site
-    goes back to its plan by itself. The first boost in any twelve months is free for the site; after
-    that each costs the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether
-    it is offered for this site (a Moodle site on our own servers), the free allowance, the price, the
-    plan limits and the doubled limits, the current or scheduled boost and the last five finished ones.
-    Requires `sites.view`.
+     Exam Boost: seven days at double CPU, memory, I/O and entry processes, then the site goes back to
+    its plan by itself. The first boost in any twelve months is free for the site; after that each costs
+    the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether it is offered for
+    this site (a Moodle site on our own servers), the free allowance, the price, the plan limits and the
+    doubled limits, the current or scheduled boost and the last five finished ones. Requires
+    `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -113,15 +113,15 @@ def sync(
 ) -> Error | SiteExamBoost | None:
     """Read a Moodle site's Exam Boost offer, its booking and its history.
 
-     Exam Boost (docs/1160 §8): seven days at double CPU, memory, I/O and entry processes, then the site
-    goes back to its plan by itself. The first boost in any twelve months is free for the site; after
-    that each costs the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether
-    it is offered for this site (a Moodle site on our own servers), the free allowance, the price, the
-    plan limits and the doubled limits, the current or scheduled boost and the last five finished ones.
-    Requires `sites.view`.
+     Exam Boost: seven days at double CPU, memory, I/O and entry processes, then the site goes back to
+    its plan by itself. The first boost in any twelve months is free for the site; after that each costs
+    the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether it is offered for
+    this site (a Moodle site on our own servers), the free allowance, the price, the plan limits and the
+    doubled limits, the current or scheduled boost and the last five finished ones. Requires
+    `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -145,15 +145,15 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteExamBoost]:
     """Read a Moodle site's Exam Boost offer, its booking and its history.
 
-     Exam Boost (docs/1160 §8): seven days at double CPU, memory, I/O and entry processes, then the site
-    goes back to its plan by itself. The first boost in any twelve months is free for the site; after
-    that each costs the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether
-    it is offered for this site (a Moodle site on our own servers), the free allowance, the price, the
-    plan limits and the doubled limits, the current or scheduled boost and the last five finished ones.
-    Requires `sites.view`.
+     Exam Boost: seven days at double CPU, memory, I/O and entry processes, then the site goes back to
+    its plan by itself. The first boost in any twelve months is free for the site; after that each costs
+    the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether it is offered for
+    this site (a Moodle site on our own servers), the free allowance, the price, the plan limits and the
+    doubled limits, the current or scheduled boost and the last five finished ones. Requires
+    `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -180,15 +180,15 @@ async def asyncio(
 ) -> Error | SiteExamBoost | None:
     """Read a Moodle site's Exam Boost offer, its booking and its history.
 
-     Exam Boost (docs/1160 §8): seven days at double CPU, memory, I/O and entry processes, then the site
-    goes back to its plan by itself. The first boost in any twelve months is free for the site; after
-    that each costs the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether
-    it is offered for this site (a Moodle site on our own servers), the free allowance, the price, the
-    plan limits and the doubled limits, the current or scheduled boost and the last five finished ones.
-    Requires `sites.view`.
+     Exam Boost: seven days at double CPU, memory, I/O and entry processes, then the site goes back to
+    its plan by itself. The first boost in any twelve months is free for the site; after that each costs
+    the `moodle_exam_boost` price (USD 9.99) in the caller's currency. Returns whether it is offered for
+    this site (a Moodle site on our own servers), the free allowance, the price, the plan limits and the
+    doubled limits, the current or scheduled boost and the last five finished ones. Requires
+    `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

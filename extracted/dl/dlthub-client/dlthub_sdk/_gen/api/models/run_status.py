@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class RunStatus(str, Enum):
+class RunStatus(StrEnum):
     CANCELLED = "cancelled"
     CANCELLING = "cancelling"
     COMPLETED = "completed"

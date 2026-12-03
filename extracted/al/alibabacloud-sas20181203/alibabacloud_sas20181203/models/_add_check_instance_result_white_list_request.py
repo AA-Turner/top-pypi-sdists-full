@@ -20,6 +20,7 @@ class AddCheckInstanceResultWhiteListRequest(DaraModel):
         instance_ids: List[str] = None,
         instance_list: List[main_models.AddCheckInstanceResultWhiteListRequestInstanceList] = None,
         remark: str = None,
+        resource_directory_account_id: int = None,
         rule_type: str = None,
     ):
         # The ID of the check group to which the check item belongs.
@@ -27,27 +28,27 @@ class AddCheckInstanceResultWhiteListRequest(DaraModel):
         # The ID of the check item.
         # > Call the [ListCheckResult](~~ListCheckResult~~) operation to obtain this parameter.
         self.check_id = check_id
-        # The client token that is used to ensure the idempotence of the request. You can use different tokens for different requests. The token can contain only ASCII characters and cannot exceed 64 characters in length.
+        # The client token that is used to ensure the idempotence of the request. You must use different tokens for different requests. The token can contain only ASCII characters and cannot exceed 64 characters in length.
         self.client_token = client_token
-        # Specifies whether to only precheck the request. A value of true indicates that only the request is checked and no actual operations are performed. A value of false indicates that the request is normally executed. Default value: false.
+        # Specifies whether to only precheck the request. A value of true indicates that only the request is checked and no actual operation is performed. A value of false indicates that the request is normally executed. Default value: false.
         self.dry_run = dry_run
-        # The end time when the whitelist rule expires. The value is a UNIX timestamp in milliseconds. This parameter is required when EffectType is set to CUSTOM. The whitelist rule automatically expires after this time.
+        # The end time when the whitelist takes effect.
         self.effect_end_time = effect_end_time
-        # The start time when the whitelist rule takes effect. The value is a UNIX timestamp in milliseconds. This parameter is required when EffectType is set to CUSTOM, and the value must be less than or equal to the value of EffectEndTime.
+        # The start time when the whitelist takes effect.
         self.effect_start_time = effect_start_time
-        # The pattern of the whitelist rule. Valid values:
-        # - PERMANENT: Permanently effective. This is the default value.
-        # - CUSTOM: Custom effective period.
-        # If you set this parameter to CUSTOM, you must specify both EffectStartTime and EffectEndTime.
+        # The effective mode of the whitelist.
         self.effect_type = effect_type
         # The instance IDs of the assets.
         self.instance_ids = instance_ids
         # The information about the asset instances.
         self.instance_list = instance_list
-        # The remarks. The maximum size is 65,535 bytes.
+        # The remark. The maximum length is 65,535 bytes.
         self.remark = remark
+        # The ID of the member accounts (Alibaba Cloud accounts) in the resource folder.
+        # > Invoke the [DescribeMonitorAccounts](~~DescribeMonitorAccounts~~) operation to obtain this parameter.
+        self.resource_directory_account_id = resource_directory_account_id
         # The type of the rule. Default value: **WHITE**. Valid values:
-        # - WHITE: Adds the instances to the whitelist.
+        # - WHITE: Adds the instance to the whitelist.
         self.rule_type = rule_type
 
     def validate(self):
@@ -93,6 +94,9 @@ class AddCheckInstanceResultWhiteListRequest(DaraModel):
         if self.remark is not None:
             result['Remark'] = self.remark
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.rule_type is not None:
             result['RuleType'] = self.rule_type
 
@@ -132,6 +136,9 @@ class AddCheckInstanceResultWhiteListRequest(DaraModel):
 
         if m.get('Remark') is not None:
             self.remark = m.get('Remark')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('RuleType') is not None:
             self.rule_type = m.get('RuleType')

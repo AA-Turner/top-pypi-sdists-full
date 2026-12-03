@@ -30,7 +30,10 @@ from bitfab.constants import (
 )
 from bitfab.error_chain import describe_error, serialize_error
 from bitfab.git_command import run_git
+from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
+from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
 from bitfab.integration_fixture import extract_integration_fixtures
+from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
 from bitfab.mock_matching import MATCHER, span_id_of_tree_node
 from bitfab.mock_override import (
     MockOverride,
@@ -77,6 +80,7 @@ from bitfab.service_hooks import (
     install_for_sandboxes as install_service_hooks_for_sandboxes,
 )
 from bitfab.simulation_plan import plan_wait_slice
+from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
 from bitfab.span_meta import restore_inputs, restore_output
 from bitfab.warn_once import warn_once
 
@@ -3077,6 +3081,32 @@ def _make_span_output_fetcher(client: Bitfab) -> Callable[[str], Any]:
     return fetch_span_output
 
 
+BUILT_IN_SANDBOX_NAMES = frozenset(
+    {
+        GMAIL_SANDBOX_NAME,
+        GITHUB_SANDBOX_NAME,
+        SLACK_SANDBOX_NAME,
+        LINEAR_SANDBOX_NAME,
+        POSTGRES_SANDBOX_NAME,
+    }
+)
+
+
+def _warn_custom_sandboxes_that_answered_nothing(session: SandboxSession) -> None:
+    for name in session.unanswered_sandboxes():
+        if name in BUILT_IN_SANDBOX_NAMES:
+            continue
+        warn_once(
+            f"custom-sandbox-answered-nothing:{name}",
+            f"the {name} sandbox answered no calls in this replay item, so any "
+            f"call it was meant to answer ran for real. Beneath a trace() root "
+            f"every node's trace_function_key is the root's key and the step's "
+            f"own name is in span_name, so a match written for span() "
+            f"(node.trace_function_key.startswith(...)) matches nothing there: "
+            f"match on node.span_name instead.",
+        )
+
+
 def _sandbox_session(
     sandboxes: list[Sandbox],
     client: Any,
@@ -3385,6 +3415,7 @@ async def _execute_item_async(
                 session.save_to_store()
             except Exception as error:
                 session.fail(error)
+            _warn_custom_sandboxes_that_answered_nothing(session)
         sandbox_failure = session.failure() if session is not None else None
         if sandbox_failure is not None and replay_error is None:
             replay_error = sandbox_failure

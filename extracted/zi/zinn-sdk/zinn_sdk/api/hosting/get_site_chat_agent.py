@@ -99,7 +99,7 @@ def sync_detailed(
     `POST` to this path once the product is owned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         absent (GetSiteChatAgentAbsent | Unset):
 
@@ -138,7 +138,7 @@ def sync(
     `POST` to this path once the product is owned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         absent (GetSiteChatAgentAbsent | Unset):
 
@@ -172,7 +172,7 @@ async def asyncio_detailed(
     `POST` to this path once the product is owned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         absent (GetSiteChatAgentAbsent | Unset):
 
@@ -209,7 +209,7 @@ async def asyncio(
     `POST` to this path once the product is owned.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         absent (GetSiteChatAgentAbsent | Unset):
 

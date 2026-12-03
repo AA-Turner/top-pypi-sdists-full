@@ -39,6 +39,8 @@ class TestBaseDatasetParameterSchema(unittest.TestCase):
                 friendly_name = '',
                 description = '',
                 parameter_type = 'dataset',
+                dataset_kind = 'tabular',
+                ml_task_type = 'regression',
                 model_problem_type = 'regression'
             )
         else:

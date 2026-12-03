@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..coordinate.snap import GroundProjectionConfig
 
 from ..entity_role import _refuse_ego_role_name
+from ..number_settings import number_setting
 from ..perception_fault import move_perception_fault
 from ..seed import check_whole_number
 from ..traffic.base import DrivenEntity
@@ -87,6 +88,10 @@ class VehicleEntityConfig:
     #: Accepted for compatibility and unused: the spawn retries shift the
     #: resolved spawn transform rather than re-snapping it to the ground.
     ground_projection: Optional["GroundProjectionConfig"] = None
+    #: The vehicle's paint, ``"R,G,B"`` (0-255), set as its blueprint's
+    #: ``color`` attribute when it spawns (:func:`~._spawn.spawn_vehicle_actor`);
+    #: ``None`` leaves the blueprint's own.
+    color: Optional[str] = None
 
     def __post_init__(self) -> None:
         # Stored as a string: CARLA's role_name is one, every reader converts
@@ -119,7 +124,8 @@ def _same_vehicle_config(a: VehicleEntityConfig, b: VehicleEntityConfig) -> bool
 
     For a subclass that adds state of its own and is not a dataclass itself
     (:class:`EmergencyVehicleEntityConfig`, ``EgoConfig``): its ``__eq__``
-    compares these and then its own (#2534).
+    compares these and then its own (#2534).  A field added here is copied
+    by scenario_base's ``_own_ego_config`` too (#2747).
     """
     return (
         a.role_name == b.role_name
@@ -131,6 +137,7 @@ def _same_vehicle_config(a: VehicleEntityConfig, b: VehicleEntityConfig) -> bool
         and a.spawn_retry_z_step == b.spawn_retry_z_step
         and a.od_pose == b.od_pose
         and a.ground_projection == b.ground_projection
+        and a.color == b.color
     )
 
 
@@ -157,18 +164,23 @@ def _vehicle_config_repr_fields(config: VehicleEntityConfig) -> str:
         f"spawn_retry_t_step={config.spawn_retry_t_step!r}, "
         f"spawn_retry_z_step={config.spawn_retry_z_step!r}, "
         f"od_pose={config.od_pose!r}, "
-        f"ground_projection={config.ground_projection!r}"
+        f"ground_projection={config.ground_projection!r}, "
+        f"color={config.color!r}"
     )
 
 
 def _check_non_negative_finite(name: str, value: float) -> None:
-    """Refuse *value* of the config field *name* unless finite and at least 0.
+    """Refuse *value* of the config field *name* unless a number, finite and
+    at least 0.  A boolean is no number (``True`` is not 1), nor is a string,
+    as the Hydra path reads them
+    (:func:`~autoware_carla_scenario.number_settings.number_setting`, #2761).
 
     Raises:
         ValueError: naming the field.
     """
-    # NaN fails `value >= 0.0` as well.
-    if not (math.isfinite(value) and value >= 0.0):
+    number = number_setting(name, value)
+    # NaN fails `number >= 0.0` as well.
+    if not (math.isfinite(number) and number >= 0.0):
         raise ValueError(f"{name} must be finite and at least 0, got {value}")
 
 
@@ -235,6 +247,9 @@ class VehicleEntity(BackendDriven):
 
         Must be called during :meth:`BaseScenario.setup`, **before** the
         warm-up ticks run.  Spawning after warm-up raises :class:`RuntimeError`.
+        An actor this entity still holds -- a spawn called again, or a
+        retried ``setup()`` of the same scenario -- is destroyed first
+        (:meth:`destroy`), so it is not left in the world (#2761).
 
         Args:
             world: The CARLA world instance.
@@ -255,6 +270,10 @@ class VehicleEntity(BackendDriven):
                 "Spawn operations must be performed in setup() before "
                 "the warm-up phase."
             )
+        # The handle is about to be replaced: the actor it holds would be
+        # left behind, and destroy() would remove only the new one (#2761).
+        if self._vehicle is not None:
+            self.destroy()
 
         self._vehicle = spawn_vehicle_actor(
             world,
@@ -266,6 +285,7 @@ class VehicleEntity(BackendDriven):
             spawn_retry_t_step=self._config.spawn_retry_t_step,
             spawn_retry_z_step=self._config.spawn_retry_z_step,
             ground_projection=self._config.ground_projection,
+            color=self._config.color,
         )
         return self._vehicle
 
@@ -313,21 +333,32 @@ MOTORCYCLE_BASE_TYPE: str = "motorcycle"
 ANY_MOTORCYCLE: str = ""
 
 
-def is_motorcycle_blueprint(blueprint: "carla.ActorBlueprint") -> bool:
-    """Whether *blueprint* is a motorcycle's: its ``base_type`` says so."""
+def _has_base_type(blueprint: "carla.ActorBlueprint", base_type: str) -> bool:
+    """Whether *blueprint*'s ``base_type`` attribute is *base_type* (lower
+    case), whatever its case."""
     if not blueprint.has_attribute("base_type"):
         return False
-    base_type = blueprint.get_attribute("base_type").as_str()
-    return base_type.lower() == MOTORCYCLE_BASE_TYPE
+    return blueprint.get_attribute("base_type").as_str().lower() == base_type
+
+
+def _blueprints_of_base_type(world: "carla.World", base_type: str) -> list[str]:
+    """The ids of *world*'s vehicle blueprints of *base_type*
+    (:func:`_has_base_type`), sorted."""
+    found: list[str] = []
+    for blueprint in world.get_blueprint_library().filter("vehicle.*"):
+        if _has_base_type(blueprint, base_type):
+            found.append(str(blueprint.id))
+    return sorted(found)
+
+
+def is_motorcycle_blueprint(blueprint: "carla.ActorBlueprint") -> bool:
+    """Whether *blueprint* is a motorcycle's: its ``base_type`` says so."""
+    return _has_base_type(blueprint, MOTORCYCLE_BASE_TYPE)
 
 
 def motorcycle_blueprints(world: "carla.World") -> list[str]:
     """The ids of *world*'s motorcycle blueprints, sorted."""
-    found: list[str] = []
-    for blueprint in world.get_blueprint_library().filter("vehicle.*"):
-        if is_motorcycle_blueprint(blueprint):
-            found.append(str(blueprint.id))
-    return sorted(found)
+    return _blueprints_of_base_type(world, MOTORCYCLE_BASE_TYPE)
 
 
 def resolve_motorcycle_type(world: "carla.World", vehicle_type: str) -> str:
@@ -392,6 +423,7 @@ class MotorcycleEntityConfig(VehicleEntityConfig):
         spawn_retry_z_step: float = 0.5,
         od_pose: Optional["OpenDrivePose"] = None,
         ground_projection: Optional["GroundProjectionConfig"] = None,
+        color: Optional[str] = None,
     ) -> None:
         super().__init__(
             role_name=role_name,
@@ -403,6 +435,7 @@ class MotorcycleEntityConfig(VehicleEntityConfig):
             spawn_retry_z_step=spawn_retry_z_step,
             od_pose=od_pose,
             ground_projection=ground_projection,
+            color=color,
         )
         # Never the ego, so not ``Ego`` either (#2046).
         _refuse_ego_role_name(self.role_name, "a motorcycle")
@@ -430,6 +463,113 @@ class MotorcycleEntity(VehicleEntity):
                 blueprint is not one (:func:`resolve_motorcycle_type`).
         """
         self._config.vehicle_type = resolve_motorcycle_type(
+            world, self._config.vehicle_type
+        )
+        return super().spawn(world)
+
+
+#: The ``base_type`` CARLA gives a bicycle's blueprint
+#: (``vehicle.gazelle.omafiets``, ``vehicle.bh.crossbike``,
+#: ``vehicle.diamondback.century``, ...).
+BICYCLE_BASE_TYPE: str = "bicycle"
+#: :class:`BicycleEntityConfig`'s ``vehicle_type`` when it names no
+#: blueprint: the first bicycle, by blueprint id, of the server the run is
+#: on -- which bicycles a CARLA build has differs between builds.
+ANY_BICYCLE: str = ""
+
+
+def is_bicycle_blueprint(blueprint: "carla.ActorBlueprint") -> bool:
+    """Whether *blueprint* is a bicycle's: its ``base_type`` says so."""
+    return _has_base_type(blueprint, BICYCLE_BASE_TYPE)
+
+
+def bicycle_blueprints(world: "carla.World") -> list[str]:
+    """The ids of *world*'s bicycle blueprints, sorted."""
+    return _blueprints_of_base_type(world, BICYCLE_BASE_TYPE)
+
+
+def resolve_bicycle_type(world: "carla.World", vehicle_type: str) -> str:
+    """The bicycle blueprint a :class:`BicycleEntity` of *vehicle_type* is
+    spawned as on *world*.
+
+    :data:`ANY_BICYCLE` (empty) is the first of :func:`bicycle_blueprints`;
+    a blueprint named is checked to be one.
+
+    Raises:
+        ValueError: If *world* has no bicycle, or *vehicle_type* names a
+            blueprint that is not one of its bicycles.
+    """
+    return _resolve_among(
+        bicycle_blueprints(world),
+        vehicle_type,
+        "a bicycle",
+        "bicycles",
+        "This CARLA server has no bicycle blueprint (no vehicle blueprint "
+        f"has base_type {BICYCLE_BASE_TYPE!r})",
+    )
+
+
+class BicycleEntityConfig(VehicleEntityConfig):
+    """Configuration for spawning a :class:`BicycleEntity`.
+
+    A :class:`VehicleEntityConfig` whose ``vehicle_type`` must be a
+    bicycle's blueprint (:func:`is_bicycle_blueprint`), and is by default
+    :data:`ANY_BICYCLE`: whichever bicycle the server has.
+    """
+
+    def __init__(
+        self,
+        role_name: str,
+        spawn_location: SpawnLocation,
+        vehicle_type: str = ANY_BICYCLE,
+        initial_speed_kmh: float = 0.0,
+        spawn_retry_max_count: int = 0,
+        spawn_retry_t_step: float = 0.1,
+        spawn_retry_z_step: float = 0.5,
+        od_pose: Optional["OpenDrivePose"] = None,
+        ground_projection: Optional["GroundProjectionConfig"] = None,
+        color: Optional[str] = None,
+    ) -> None:
+        super().__init__(
+            role_name=role_name,
+            spawn_location=spawn_location,
+            vehicle_type=vehicle_type,
+            initial_speed_kmh=initial_speed_kmh,
+            spawn_retry_max_count=spawn_retry_max_count,
+            spawn_retry_t_step=spawn_retry_t_step,
+            spawn_retry_z_step=spawn_retry_z_step,
+            od_pose=od_pose,
+            ground_projection=ground_projection,
+            color=color,
+        )
+        # Never the ego, so not ``Ego`` either (#2046).
+        _refuse_ego_role_name(self.role_name, "a bicycle")
+
+
+class BicycleEntity(VehicleEntity):
+    """An NPC bicycle: a :class:`VehicleEntity` ridden on a bicycle's
+    blueprint -- CARLA's bicycles are vehicles, with a rider, pedalled by
+    the vehicle physics.
+
+    It is driven as every NPC vehicle is, by the run's traffic backend (or
+    along a route, a trajectory, ...): the TrafficManager puts it on
+    autopilot like any other vehicle, and SUMO takes it on as a vehicle of
+    its ``bicycle`` class rather than a passenger car
+    (docs/traffic_backends.md).  :meth:`spawn` refuses a blueprint that is
+    not a bicycle's, and picks one when the config names none
+    (:data:`ANY_BICYCLE`); :attr:`vehicle_type` is the one spawned from
+    then on.
+    """
+
+    def spawn(self, world: "carla.World") -> "carla.Actor":
+        """Spawn the bicycle in the CARLA world, as
+        :meth:`VehicleEntity.spawn` spawns a vehicle.
+
+        Raises:
+            ValueError: If the world has no bicycle, or the configured
+                blueprint is not one (:func:`resolve_bicycle_type`).
+        """
+        self._config.vehicle_type = resolve_bicycle_type(
             world, self._config.vehicle_type
         )
         return super().spawn(world)
@@ -508,6 +648,7 @@ class EmergencyVehicleEntityConfig(VehicleEntityConfig):
         od_pose: Optional["OpenDrivePose"] = None,
         ground_projection: Optional["GroundProjectionConfig"] = None,
         emergency: bool = False,
+        color: Optional[str] = None,
     ) -> None:
         super().__init__(
             role_name=role_name,
@@ -519,9 +660,13 @@ class EmergencyVehicleEntityConfig(VehicleEntityConfig):
             spawn_retry_z_step=spawn_retry_z_step,
             od_pose=od_pose,
             ground_projection=ground_projection,
+            color=color,
         )
         # Never the ego, so not ``Ego`` either (#2046).
         _refuse_ego_role_name(self.role_name, "an emergency vehicle")
+        # A bool, not anything truthy: "false" would put it on a call (#2761).
+        if not isinstance(emergency, bool):
+            raise ValueError(f"emergency must be a bool, got {emergency!r}")
         self.emergency = emergency
 
     # Not a dataclass itself (its constructor is its own), so the dataclass's

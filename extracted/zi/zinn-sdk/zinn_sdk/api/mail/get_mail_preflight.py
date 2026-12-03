@@ -107,7 +107,7 @@ def sync_detailed(
     """What setting email up on a domain would do to its DNS.
 
      Read-only. Answers **before the customer commits** whether this domain can take our mail records,
-    and exactly what publishing them would remove (#662).
+    and exactly what publishing them would remove.
 
     Setting mail up rewrites the domain's apex `MX`. If the domain already receives email somewhere
     else, that stops inbound mail reaching the mailboxes it is addressed to — an outage the customer
@@ -134,8 +134,8 @@ def sync_detailed(
             hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
             it.
         mx_hosts (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,7 +170,7 @@ def sync(
     """What setting email up on a domain would do to its DNS.
 
      Read-only. Answers **before the customer commits** whether this domain can take our mail records,
-    and exactly what publishing them would remove (#662).
+    and exactly what publishing them would remove.
 
     Setting mail up rewrites the domain's apex `MX`. If the domain already receives email somewhere
     else, that stops inbound mail reaching the mailboxes it is addressed to — an outage the customer
@@ -197,8 +197,8 @@ def sync(
             hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
             it.
         mx_hosts (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -228,7 +228,7 @@ async def asyncio_detailed(
     """What setting email up on a domain would do to its DNS.
 
      Read-only. Answers **before the customer commits** whether this domain can take our mail records,
-    and exactly what publishing them would remove (#662).
+    and exactly what publishing them would remove.
 
     Setting mail up rewrites the domain's apex `MX`. If the domain already receives email somewhere
     else, that stops inbound mail reaching the mailboxes it is addressed to — an outage the customer
@@ -255,8 +255,8 @@ async def asyncio_detailed(
             hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
             it.
         mx_hosts (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -289,7 +289,7 @@ async def asyncio(
     """What setting email up on a domain would do to its DNS.
 
      Read-only. Answers **before the customer commits** whether this domain can take our mail records,
-    and exactly what publishing them would remove (#662).
+    and exactly what publishing them would remove.
 
     Setting mail up rewrites the domain's apex `MX`. If the domain already receives email somewhere
     else, that stops inbound mail reaching the mailboxes it is addressed to — an outage the customer
@@ -316,8 +316,8 @@ async def asyncio(
             hostnames in `MailProviderConfig`, and we publish exactly that. Nothing is defaulted for
             it.
         mx_hosts (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

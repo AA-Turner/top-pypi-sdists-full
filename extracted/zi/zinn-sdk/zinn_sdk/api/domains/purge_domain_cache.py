@@ -91,11 +91,11 @@ def sync_detailed(
 
      Purge the CDN cache for a domain now. Omit `urls` to purge everything, or pass a bounded list of
     absolute URLs to purge only those. Exposed on the dashboard and the MCP server through the same
-    service, so the two cannot diverge (docs/19 §5.4). A domain not served through our CDN is a `404`.
-    Requires `sites.cache.purge`.
+    service, so the two cannot diverge. A domain not served through our CDN is a `404`. Requires
+    `sites.cache.purge`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CachePurgeRequest | Unset):
 
@@ -129,11 +129,11 @@ def sync(
 
      Purge the CDN cache for a domain now. Omit `urls` to purge everything, or pass a bounded list of
     absolute URLs to purge only those. Exposed on the dashboard and the MCP server through the same
-    service, so the two cannot diverge (docs/19 §5.4). A domain not served through our CDN is a `404`.
-    Requires `sites.cache.purge`.
+    service, so the two cannot diverge. A domain not served through our CDN is a `404`. Requires
+    `sites.cache.purge`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CachePurgeRequest | Unset):
 
@@ -162,11 +162,11 @@ async def asyncio_detailed(
 
      Purge the CDN cache for a domain now. Omit `urls` to purge everything, or pass a bounded list of
     absolute URLs to purge only those. Exposed on the dashboard and the MCP server through the same
-    service, so the two cannot diverge (docs/19 §5.4). A domain not served through our CDN is a `404`.
-    Requires `sites.cache.purge`.
+    service, so the two cannot diverge. A domain not served through our CDN is a `404`. Requires
+    `sites.cache.purge`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CachePurgeRequest | Unset):
 
@@ -198,11 +198,11 @@ async def asyncio(
 
      Purge the CDN cache for a domain now. Omit `urls` to purge everything, or pass a bounded list of
     absolute URLs to purge only those. Exposed on the dashboard and the MCP server through the same
-    service, so the two cannot diverge (docs/19 §5.4). A domain not served through our CDN is a `404`.
-    Requires `sites.cache.purge`.
+    service, so the two cannot diverge. A domain not served through our CDN is a `404`. Requires
+    `sites.cache.purge`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CachePurgeRequest | Unset):
 

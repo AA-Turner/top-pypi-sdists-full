@@ -21,15 +21,15 @@ T = TypeVar("T", bound="SiteMoodleUpgrade")
 
 @_attrs_define
 class SiteMoodleUpgrade:
-    """A site's one-click Moodle upgrade state (s1014, docs/1160).
+    """A site's one-click Moodle upgrade state.
 
     Attributes:
         site_id (UUID):
         is_moodle (bool):
-        branch_pin (MoodleBranchPin): Whether the site stays on its installed Moodle branch (docs/1160 §10). Following
-            new major versions is the default; a site is kept on its branch automatically while a plugin would break on the
-            newest major (`source` `plugins`, `held_by` names them) or when the customer chose so. A pinned site still gets
-            its branch's own weekly builds.
+        branch_pin (MoodleBranchPin): Whether the site stays on its installed Moodle branch. Following new major
+            versions is the default; a site is kept on its branch automatically while a plugin would break on the newest
+            major (`source` `plugins`, `held_by` names them) or when the customer chose so. A pinned site still gets its
+            branch's own weekly builds.
         plugin_warnings (list[MoodlePluginWarning]): Installed plugins that may not work on the INSTALLED release (a
             warning, never a hold). `key` is the dashboard's `moodleUpgrade.pluginWarning.<key>`; `reason` is the English
             fallback.

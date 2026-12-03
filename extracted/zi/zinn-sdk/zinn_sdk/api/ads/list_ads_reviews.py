@@ -73,7 +73,7 @@ def sync_detailed(
     measured verdict and the recommended decision. `campaigns` are the campaigns with stored figures in
     the last 30 days and `changes` the changes applied in the last 30 days, which a new review can
     cover. Read from our own rows — never a network call; the verdict is written by the review's own
-    Temporal workflow on its due day (docs/1006 §54).
+    Temporal workflow on its due day.
 
     Args:
         connection_id (UUID):
@@ -109,7 +109,7 @@ def sync(
     measured verdict and the recommended decision. `campaigns` are the campaigns with stored figures in
     the last 30 days and `changes` the changes applied in the last 30 days, which a new review can
     cover. Read from our own rows — never a network call; the verdict is written by the review's own
-    Temporal workflow on its due day (docs/1006 §54).
+    Temporal workflow on its due day.
 
     Args:
         connection_id (UUID):
@@ -140,7 +140,7 @@ async def asyncio_detailed(
     measured verdict and the recommended decision. `campaigns` are the campaigns with stored figures in
     the last 30 days and `changes` the changes applied in the last 30 days, which a new review can
     cover. Read from our own rows — never a network call; the verdict is written by the review's own
-    Temporal workflow on its due day (docs/1006 §54).
+    Temporal workflow on its due day.
 
     Args:
         connection_id (UUID):
@@ -174,7 +174,7 @@ async def asyncio(
     measured verdict and the recommended decision. `campaigns` are the campaigns with stored figures in
     the last 30 days and `changes` the changes applied in the last 30 days, which a new review can
     cover. Read from our own rows — never a network call; the verdict is written by the review's own
-    Temporal workflow on its due day (docs/1006 §54).
+    Temporal workflow on its due day.
 
     Args:
         connection_id (UUID):

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agno
-Version: 3.2.1
+Version: 3.3.0
 Summary: The programming language for agentic software.
 Author-email: Agno Team <hello@agno.com>
 License:                                  Apache License
@@ -304,6 +304,7 @@ Provides-Extra: claude
 Requires-Dist: claude-agent-sdk>=0.2.148; extra == "claude"
 Provides-Extra: codex
 Requires-Dist: openai-codex>=0.163.0; extra == "codex"
+Requires-Dist: cryptography>=41.0; extra == "codex"
 Provides-Extra: anthropic
 Requires-Dist: anthropic>=0.77.0; extra == "anthropic"
 Provides-Extra: aws-bedrock

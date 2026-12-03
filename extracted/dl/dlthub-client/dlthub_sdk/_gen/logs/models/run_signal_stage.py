@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class RunSignalStage(str, Enum):
+class RunSignalStage(StrEnum):
     BUILD = "build"
     RUN = "run"
 

@@ -80,7 +80,7 @@ def sync_detailed(
      Refused while any machine follows it: detach them first. Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -112,7 +112,7 @@ def sync(
      Refused while any machine follows it: detach them first. Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -139,7 +139,7 @@ async def asyncio_detailed(
      Refused while any machine follows it: detach them first. Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -169,7 +169,7 @@ async def asyncio(
      Refused while any machine follows it: detach them first. Requires `sites.restart`.
 
     Args:
-        firewall_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        firewall_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

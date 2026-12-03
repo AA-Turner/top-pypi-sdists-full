@@ -28,6 +28,8 @@ __all__ = (
     "ActionTypeType",
     "ApprovalModelType",
     "AutoAdjustTypeType",
+    "BlockedServiceType",
+    "BudgetLimitDimensionTypeType",
     "BudgetTypeType",
     "BudgetsServiceName",
     "ComparisonOperatorType",
@@ -36,6 +38,8 @@ __all__ = (
     "DescribeBudgetActionsForBudgetPaginatorName",
     "DescribeBudgetNotificationsForAccountPaginatorName",
     "DescribeBudgetPerformanceHistoryPaginatorName",
+    "DescribeBudgetSpendForPrincipalPaginatorName",
+    "DescribeBudgetSpendPaginatorName",
     "DescribeBudgetsPaginatorName",
     "DescribeNotificationsForBudgetPaginatorName",
     "DescribeSubscribersForNotificationPaginatorName",
@@ -44,6 +48,8 @@ __all__ = (
     "ExecutionTypeType",
     "HealthStatusReasonType",
     "HealthStatusValueType",
+    "IdentityCenterAttributeNameType",
+    "LimitStatusType",
     "MatchOptionType",
     "MetricType",
     "NotificationStateType",
@@ -51,6 +57,8 @@ __all__ = (
     "PaginatorName",
     "ResourceServiceName",
     "ServiceName",
+    "SpendAttributionType",
+    "SpendPrincipalTypeType",
     "SubscriptionTypeType",
     "ThresholdTypeType",
     "TimeUnitType",
@@ -70,9 +78,13 @@ ActionStatusType = Literal[
     "STANDBY",
 ]
 ActionSubTypeType = Literal["STOP_EC2_INSTANCES", "STOP_RDS_INSTANCES"]
-ActionTypeType = Literal["APPLY_IAM_POLICY", "APPLY_SCP_POLICY", "RUN_SSM_DOCUMENTS"]
+ActionTypeType = Literal[
+    "APPLY_IAM_POLICY", "APPLY_SCP_POLICY", "BLOCK_SERVICE", "RUN_SSM_DOCUMENTS"
+]
 ApprovalModelType = Literal["AUTOMATIC", "MANUAL"]
 AutoAdjustTypeType = Literal["FORECAST", "HISTORICAL"]
+BlockedServiceType = Literal["BEDROCK"]
+BudgetLimitDimensionTypeType = Literal["DIMENSION"]
 BudgetTypeType = Literal[
     "COST",
     "RI_COVERAGE",
@@ -89,6 +101,8 @@ DescribeBudgetNotificationsForAccountPaginatorName = Literal[
     "describe_budget_notifications_for_account"
 ]
 DescribeBudgetPerformanceHistoryPaginatorName = Literal["describe_budget_performance_history"]
+DescribeBudgetSpendForPrincipalPaginatorName = Literal["describe_budget_spend_for_principal"]
+DescribeBudgetSpendPaginatorName = Literal["describe_budget_spend"]
 DescribeBudgetsPaginatorName = Literal["describe_budgets"]
 DescribeNotificationsForBudgetPaginatorName = Literal["describe_notifications_for_budget"]
 DescribeSubscribersForNotificationPaginatorName = Literal["describe_subscribers_for_notification"]
@@ -99,6 +113,9 @@ DimensionType = Literal[
     "COST_CATEGORY_NAME",
     "DATABASE_ENGINE",
     "DEPLOYMENT_OPTION",
+    "IAM_PRINCIPAL",
+    "IDENTITY_CENTER_GROUP",
+    "IDENTITY_CENTER_USER",
     "INSTANCE_TYPE",
     "INSTANCE_TYPE_FAMILY",
     "INVOICING_ENTITY",
@@ -137,9 +154,12 @@ HealthStatusReasonType = Literal[
     "BILLING_VIEW_NO_ACCESS",
     "BILLING_VIEW_UNHEALTHY",
     "FILTER_INVALID",
+    "IDENTITY_CENTER_PREFERENCE_CHANGED",
     "MULTI_YEAR_HISTORICAL_DATA_DISABLED",
 ]
 HealthStatusValueType = Literal["HEALTHY", "UNHEALTHY"]
+IdentityCenterAttributeNameType = Literal["costCenter", "department", "division", "organization"]
+LimitStatusType = Literal["LIMIT_REACHED", "WITHIN_LIMIT"]
 MatchOptionType = Literal[
     "ABSENT",
     "CASE_INSENSITIVE",
@@ -153,18 +173,22 @@ MatchOptionType = Literal[
 MetricType = Literal[
     "AmortizedCost",
     "BlendedCost",
+    "EstimatedContractedCost",
     "Hours",
     "NetAmortizedCost",
     "NetUnblendedCost",
     "NormalizedUsageAmount",
+    "PublicOnDemandCost",
     "UnblendedCost",
     "UsageQuantity",
 ]
 NotificationStateType = Literal["ALARM", "OK"]
 NotificationTypeType = Literal["ACTUAL", "FORECASTED"]
+SpendAttributionType = Literal["IAM_PRINCIPAL", "IDENTITY_CENTER_USER"]
+SpendPrincipalTypeType = Literal["IAM_PRINCIPAL", "IDENTITY_CENTER_USER"]
 SubscriptionTypeType = Literal["EMAIL", "SNS"]
 ThresholdTypeType = Literal["ABSOLUTE_VALUE", "PERCENTAGE"]
-TimeUnitType = Literal["ANNUALLY", "CUSTOM", "DAILY", "MONTHLY", "QUARTERLY"]
+TimeUnitType = Literal["ANNUALLY", "CUSTOM", "DAILY", "MONTHLY", "QUARTERLY", "WEEKLY"]
 BudgetsServiceName = Literal["budgets"]
 ServiceName = Literal[
     "abuse-signal",
@@ -205,6 +229,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -284,6 +309,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
@@ -629,6 +655,8 @@ PaginatorName = Literal[
     "describe_budget_actions_for_budget",
     "describe_budget_notifications_for_account",
     "describe_budget_performance_history",
+    "describe_budget_spend",
+    "describe_budget_spend_for_principal",
     "describe_budgets",
     "describe_notifications_for_budget",
     "describe_subscribers_for_notification",

@@ -18,7 +18,12 @@ create_error_message = "DsssReceiver: invalid parameter (need a code of at least
 # RateConverter (resample) -- the same cross-module composition shape
 # despreader.toml already uses for Costas+Dll.
 depends_on = [
-    { name = "ber" }, # dp_sym_test.h delegates here
+    # dp_sym_test.h delegates here: the tests' link only, no receiver source
+    # calls dp_ber_* (jm gh-537 test_only keeps it off the library line)
+    { name = "ber", test_only = true },
+    # dp_dsss_test.h's dp_dsss_sync_ber(): the BER meter's sync and score,
+    # the test's link only, as `ber` above (doppler#3396).
+    { name = "ber_meter", test_only = true },
     { name = "correlator", link = true },
     { name = "dll", link = true },
     { name = "costas", link = true },
@@ -33,9 +38,9 @@ depends_on = [
     { name = "cic", link = true },
     { name = "resample", link = true },
     # snr: the blind M2M4 estimator this object's C test uses as a truth-free
-    # validator alongside BER (native/tests/dp_sym_test.h). Bare, not
-    # link=true -- the test/bench need the symbol, the .so does not.
-    { name = "snr" },
+    # validator alongside BER (native/tests/dp_sym_test.h). test_only (jm
+    # gh-537) -- the test/bench need the symbol, the .so does not.
+    { name = "snr", test_only = true },
 ]
 # wfm_dsp_core: the RRC matched-filter kernel behind mpsk_receiver's own RRC
 # pulse option -- a wfmcompose-internal OBJECT lib, not a jm component, so it
@@ -170,6 +175,13 @@ doc = "Return to the searching state: resets the embedded continuous search (a C
 arg_type = "void"
 return_type = "void"
 
+# steps() holds what does not fit out and takes no input while anything is
+# held or its symbols cannot fit (#2469); this says whether the last call
+# took its input, as the Resampler's block forms say.
+[[dsss_receiver.properties]]
+name = "consumed"
+type = "size_t"
+
 [[dsss_receiver.properties]]
 name = "tracking"
 type = "int"
@@ -208,4 +220,8 @@ type = "double"
 
 [[dsss_receiver.properties]]
 name = "norm_freq"
+type = "double"
+
+[[dsss_receiver.properties]]
+name = "settle_time"
 type = "double"

@@ -724,10 +724,15 @@ impl ReqwestTransport {
         let mut data = None;
 
         match result {
-            Ok(response) => {
+            Ok(mut response) => {
                 status_code = Some(response.status().as_u16());
 
-                let data_result = if self.can_stream_to_file(args) {
+                let data_result = if status_code == Some(204) && args.accepts_no_update_204() {
+                    Ok(with_response_headers(
+                        ResponseData::from_bytes(Vec::new()),
+                        std::mem::take(response.headers_mut()),
+                    ))
+                } else if self.can_stream_to_file(args) {
                     Self::write_unlimited_response_to_temp_file(response).await
                 } else {
                     Self::write_unlimited_response_to_in_memory_buffer(response).await
@@ -826,7 +831,9 @@ impl ReqwestTransport {
             }
         }
 
-        if let Some(params) = &request_args.query_params {
+        if let Some(params) = request_args.ordered_poll_params() {
+            request = request.query(&params);
+        } else if let Some(params) = &request_args.query_params {
             request = request.query(params);
         }
 

@@ -138,7 +138,7 @@ def sync_detailed(
     preview site uses, so a write for it answers `422` before anything reaches the provider.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSecurityUpdate): A partial update. Every field is optional and an absent
             field is left alone, never reset — a client written before a control existed must not
@@ -202,7 +202,7 @@ def sync(
     preview site uses, so a write for it answers `422` before anything reaches the provider.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSecurityUpdate): A partial update. Every field is optional and an absent
             field is left alone, never reset — a client written before a control existed must not
@@ -261,7 +261,7 @@ async def asyncio_detailed(
     preview site uses, so a write for it answers `422` before anything reaches the provider.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSecurityUpdate): A partial update. Every field is optional and an absent
             field is left alone, never reset — a client written before a control existed must not
@@ -323,7 +323,7 @@ async def asyncio(
     preview site uses, so a write for it answers `422` before anything reaches the provider.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSecurityUpdate): A partial update. Every field is optional and an absent
             field is left alone, never reset — a client written before a control existed must not

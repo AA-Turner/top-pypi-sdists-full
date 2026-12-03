@@ -59,14 +59,9 @@ MAX = 5                      # per transcript: a loop proposing 200 pushes is a 
 # ...and the same for a comment on, or the close of, the GitHub issue a task came from: "Reply to issue/PR authors" and "GitHub is the issue
 # tracker" decide what Taskuary drafts and files by itself - an agent's card for his press is his explicit say-so, never refused by them
 ACTIONS = {
-    # 'land' does whatever the owner's git_flow says (a draft PR, or straight onto the
-    # default branch) - the agent asks to PUBLISH, the owner decides what publishing means.
-    # open_pr / push_direct force one road for an agent that means one specifically.
-    'land': ('publish this work (a draft pull request, or straight to the default branch - your setting)',
-             (), None),
+    # 'land' and 'open_pr' open a draft pull request; a push is the agent's own `git push` (landing.PUSHED_BY_SHELL), never a card raised here
+    'land': ('publish this work as a draft pull request', (), None),
     'open_pr': ('open a DRAFT pull request for this task', (), None),
-    'push_direct': ('push these commits STRAIGHT onto the default branch - no pull request',
-                    (), None),
     'comment_issue': ('post a PUBLIC comment on the linked issue/PR', ('body',), None),
     'close_issue': ('close the linked GitHub issue', (), None),
     # the close-out of a task whose work is an open pull request (CLOSEOUT below): raised by the finish, never by an agent
@@ -130,7 +125,7 @@ ACTIONS = {
     'move_profile': ('move this task to another profile', ('profile',), None),
     # THE AGENT'S QUESTIONS, ASKED TOGETHER (the owner, 2026-11-26: "one that includes interview ... and asks you questions"): raised by the
     # ask_owner door, never an agent's marker - one card holding each question with its box or its choices, his one press his answer to all of
-    # them; nothing is raised under it while it waits (cardqueue.asking), and its agent hears every answer once (card.carries_on)
+    # them, one question or six; its call waits for that press (agenttools.held), and its agent hears every answer once (card.carries_on)
     'questions': ('answer its questions', ('questions',), None),
     # WHAT ONLY HIS YES COULD LET THROUGH IS HIS CARD (the owner, 2026-11-30: "yes always cards"): raised by the gate that stopped it, never an
     # agent's marker - a message over Reason Network to someone not on his trusted list (reasonnet.card_for), and an outside tool's call that sends
@@ -146,6 +141,12 @@ HELD_ACTS = ('browser_act', 'shell_act', 'desktop_act', 'page_step')     # raise
 # ...each by its own gate, which runs it on the owner's yes (perform) and tells its agent their no (declined) - and where it was held, as its
 # card says it. One table: the card's reason (queue), the yes (execute) and the no (settle) each spelled the three out
 HELD_IN = {'browser_act': "in the agent's browser", 'shell_act': "in the agent's shell", 'desktop_act': 'on your desktop'}
+
+
+def cut(text, n: int) -> str:
+    "`text` cut at a word within `n` characters, its cut said with an ellipsis - never mid-word or mid-sentence with nothing said (design round 6)."
+    s = str(text or '')
+    return s if len(s) <= n else s[:n].rsplit(' ', 1)[0].rstrip(',;:') + '…'
 
 
 def act_words(reason) -> str:
@@ -170,7 +171,6 @@ MARKS = ('closeout', 'flow_run')
 # where the network takes one - and what the owner left in the box is what goes. MEDIA: the ones that carry a picture from here.
 POSTS = {'linkedin_post': 'LinkedIn', 'bluesky_post': 'Bluesky', 'mastodon_post': 'Mastodon', 'reddit_post': 'Reddit', 'x_post': 'X'}
 MEDIA = {'linkedin_post', 'x_post'}
-VIDEO = {'linkedin_post'}                    # ...and the ones that carry a video from here (linkedin.upload_video)
 
 
 def is_post(p: dict) -> bool: return (p or {}).get('action') == 'run_tool' and (p or {}).get('type') in POSTS
@@ -209,6 +209,8 @@ def via_browser(store, rid: int, text: str, actor: str = 'owner', fields: dict =
     try: p = json.loads(rv.get('DraftText') or '{}')
     except ValueError: p = {}
     if not is_post(p): return {'ok': False, 'why': 'Only a post goes through the browser.'}
+    # ...his Try again on one that failed (retryable - its agent ended its turn without putting it up, cardqueue.unfinished) hands it over again
+    if retryable(store, rv) and store.review_try_again(int(rid)): rv = store.get_review(int(rid)) or {}
     # ...and only one whose network is not connected (the owner, 2026-11-25: "if you can't connect then use the browser site"): a connected
     # card's one road is its connection - the press its card shows
     from .outbound import review_connect
@@ -224,16 +226,24 @@ def via_browser(store, rid: int, text: str, actor: str = 'owner', fields: dict =
                     if f['type'] == 'line' and f.get('edit') and str(p.get(f['key']) or '').strip())
     if not store.decide_review(int(rid), 'approved', json.dumps(p), actor):
         return {'ok': True, 'status': (store.get_review(int(rid)) or {}).get('Status'), 'already': True}
-    from . import cardqueue, events, general, outputs
+    from . import cardqueue, general, outputs
     tid, pic = int(rv['TaskId']), f" with the picture {outputs.folder(int(rv['TaskId'])) / p['image']}" if p.get('image') else ''
     said = BROWSER_POST.format(network=POSTS[p['type']], pic=pic + lines, words=words)
-    # ...A TAB OF A SET IS ONE CARD FOR WAKING (locked rule 3; walk 36: X's tab pressed for the browser woke the agent with Reddit's tab still
-    # waiting - it told him Reddit waited, and Reddit's press then failed unheard): his words are the task's event now, and the set's one wake,
-    # once its last tab is settled, hands them over (verdicts._row_ended)
-    if cardqueue.tabs_wait(store, rv): events.note(store, tid, said); return {'ok': True, 'status': 'approved', 'told': ''}
+    # ...A POST THE CARD CANNOT FINISH MOVES ON AT ONCE (cardqueue.move_on; the owner, 2026-12-02: "if it can't be solved on card it should move on
+    # always"): the tabs still waiting leave its card, to come back as a new one once this work is over, and its agent is woken now
+    cardqueue.move_on(store, rv)
     owed = [r for r in cardqueue.unheard_failures(store, tid) if r['ReviewId'] != int(rid)]
-    mark = lambda how: [store.audit('review', int(x), general.TOLD, actor, 'system', {'task': tid, 'how': how}) for x in (int(rid), *(r['ReviewId'] for r in owed))]
-    return {'ok': True, 'status': 'approved', 'told': general.to_agent(store, tid, said, actor, start=True, heard=mark)}
+    # ...AND ITS CARD SAYS HANDED ONLY ONCE THE AGENT HAS IT (the owner, 2026-12-02: "If handing to agent then it should hand to agent. Never leave
+    # user hanging"): `told` on its result is written where the words reached the agent; until then the card reads as handing it over
+    def mark(how):
+        for x in (int(rid), *(r['ReviewId'] for r in owed)): store.audit('review', int(x), general.TOLD, actor, 'system', {'task': tid, 'how': how})
+        store.review_result(int(rid), json.dumps({**p, 'result': {**p['result'], 'told': time.strftime('%Y-%m-%d %H:%M:%S')}}))
+    told = general.to_agent(store, tid, said, actor, start=True, heard=mark)
+    if not told:                                          # ...no agent took it: nothing runs - said on its card, the tabs moved stand again
+        store.review_unhanded(int(rid), 'superseded', 'no agent could take it - check that an AI is connected in Settings, then Try again', NO_AGENT)
+        cardqueue.bring_back(store, tid)
+    return {'ok': True, 'status': 'approved', 'told': told}
+NO_AGENT = 'handed to no agent'
 
 
 # THE PICTURE HE SAW IS THE PICTURE THAT GOES (red team round 6: a card kept its picture by name alone, so a file written over under that
@@ -255,15 +265,14 @@ def picture_why(tid, p: dict) -> str:
     # save and add by hand, never refused - the card says so (ActionCard)
     f = outputs.named(int(tid), p['image']) if tid else None
     if not f: return f"{p['image']} is no picture this task may read - name the one you made by its full path"
-    # ...AND ITS VIDEO, WHERE ITS NETWORK TAKES ONE FROM HERE (VIDEO; the owner, 2026-11-26: a screen recording was refused as "not a PNG, JPG or
-    # GIF picture" and its agent went to the site with it): read now against what the network states it takes, answered with that fact
-    net = POSTS.get(p.get('type')) or 'post'
-    if linkedin.is_video(f):
-        return linkedin.video_why(f) if p.get('type') in VIDEO else (f'{f.name} is a video, and the {net} card carries a PNG, JPG or GIF picture, '
-                                                                     'not a video')
-    if f.suffix.lower() not in linkedin.IMAGE_TYPES:
-        return f"{f.name} is not a PNG, JPG or GIF picture{' or an MP4 video' if p.get('type') in VIDEO else ''}"
-    return ''
+    # ...OR ITS VIDEO, ON ANY NETWORK (the owner, 2026-12-02: "cards and tools have no per-network limits" - a Reddit card pinned a PNG while the
+    # MP4 it was for lived only in its reason): the card carries the file that goes up - within what its network states it takes (video_why)
+    if linkedin.is_video(f): return video_why(p, f)
+    return '' if f.suffix.lower() in linkedin.IMAGE_TYPES else f'{f.name} is not a picture (PNG, JPG, GIF) or a video'
+def video_why(p: dict, f) -> str:
+    "What a post's network states it takes of a video, where it states it (LinkedIn's) - '': a card over it is never shown (locked rule 1)."
+    from . import linkedin
+    return linkedin.video_why(f) if p.get('type') == 'linkedin_post' else ''
 
 
 def _edited(p: dict, final_text, fields: dict = None) -> dict:
@@ -318,7 +327,7 @@ def cards_waiting(store) -> int:
 
 
 # ── the agent's questions, one card (ACTIONS 'questions') ────────────────────────────────────────────────────────────────────────────────
-ASKS, ASKS_MIN, ASKS_MAX = 'questions', 2, 6
+ASKS, ASKS_MIN, ASKS_MAX = 'questions', 1, 6
 def asks_of(p: dict) -> list:
     """A questions card's questions as given: [{question, choices}] - whatever was filed that is not one is left out. ITS CHOICE FOR HIS OWN
     WORDS (`other`, its label; the owner, 2026-11-30: "If you write change something it should be input box to type in what"): picked, the card
@@ -333,7 +342,7 @@ def asks_card(question, qs) -> tuple:
     "(the card ask_owner's `questions` make, '') - or (None, what to give instead)."
     p = {'action': ASKS, ASKS: asks_of({ASKS: qs}), **({'title': t} if (t := ' '.join(str(question or '').split())[:200]) else {})}
     n = len(p[ASKS])
-    if n < (1 if any(q.get('other') for q in p[ASKS]) else ASKS_MIN) or n > ASKS_MAX or n != len(qs):
+    if n < ASKS_MIN or n > ASKS_MAX or n != len(qs):
         return None, (f'`questions` holds {ASKS_MIN}-{ASKS_MAX}, each {{question, choices}} with its `question` in words - {len(qs)} came, {n} of them readable; '
                       'one question alone is a list of one, and more than six are the six the work hangs on')
     return p, ''
@@ -347,6 +356,7 @@ BY_LINE = 'answered by his line'
 def by_line(store, tid, text: str, actor: str = 'owner') -> list:
     """Settle each questions card task `tid` waits on with his line `text`: the review ids. A question he picked a choice for on the card (his
     held edit) is answered by that pick - the box answers a card with a question that has no choices, and his picks go with it."""
+    from . import presswait
     from .general import TOLD
     from .store import his_edit
     from .workerstate import split_answers
@@ -355,8 +365,9 @@ def by_line(store, tid, text: str, actor: str = 'owner') -> list:
         qs, held = asks_of(_draft(r)), his_edit(r).get('answers') or []
         got = split_answers(text, [{'request_id': i} for i in range(len(qs))])
         pick = lambda i, q: str(held[i]).strip() if i < len(held) and str(held[i] or '').strip() in q['choices'] else ''
+        # ...`waited`: a call waits on this card (agenttools.held) - his line is that call's answer and goes nowhere else, so it is said whole here
         res = {'answers': [{'question': q['question'], **({'answer': p, 'picked': True} if (p := pick(i, q)) else {'answer': got[i][:2000]})}
-                           for i, q in enumerate(qs)], 'by_line': True}
+                           for i, q in enumerate(qs)], 'by_line': True, **({'waited': True} if presswait.holding(r['ReviewId']) else {})}
         store.audit('review', r['ReviewId'], TOLD, 'taskuary', 'system', {'by': BY_LINE})
         if store.decide_review(r['ReviewId'], 'approved', receipt(r, None, res), actor, note=BY_LINE): out.append(r['ReviewId'])
     return out
@@ -368,18 +379,24 @@ def answers_of(p: dict, fields: dict = None) -> list:
     # agent was told "Change something first" and had to ask again what)
     bare = lambda q, a: q.get('other') and a in (q['other'], q['other'] + OTHER_SEP.rstrip())
     return [('' if bare(q, a := got[i] if i < len(got) else '') else a) for i, q in enumerate(asks_of(p))]
+def files_of(fields) -> list:
+    "What he attached in the card's own-words box (the one prompt box's saved uploads) - paths, as every door sends `files`."
+    got = (fields or {}).get('files') if isinstance(fields, dict) else None
+    return [str(f) for f in got if isinstance(f, str) and f.strip()][:10] if isinstance(got, list) else []
 def answered(result) -> str:
     "What he answered, a line a question - as its agent is told it and its card keeps it (the receipt's result)."
     rows = (result or {}).get('answers') if isinstance(result, dict) else None
-    if rows and result.get('by_line'):
+    if rows and result.get('by_line') and not result.get('waited'):
         picked = [f"{i}. {a.get('question')} - {a.get('answer')}" for i, a in enumerate(rows, 1) if isinstance(a, dict) and a.get('picked')]
         return 'answered by his line in the chat' + (', and on the card he picked:\n' + '\n'.join(picked) if picked else '')
-    return '\n'.join(f"{i}. {a.get('question')} - {a.get('answer') or '(left empty)'}" for i, a in enumerate(rows or [], 1) if isinstance(a, dict))
+    said = '\n'.join(f"{i}. {a.get('question')} - {a.get('answer') or '(left empty)'}" for i, a in enumerate(rows or [], 1) if isinstance(a, dict))
+    fs = (result or {}).get('files') if isinstance(result, dict) else None
+    return said + (f"\nWith his answer he attached: {', '.join(map(str, fs))}" if said and fs else '')
 
 
 def as_left(p: dict, final_text, fields: dict = None) -> dict:
     "The proposal as he left its card at the press: a change's boxes (workflows.edit_change), else an act's words and choices (_edited)."
-    if p.get('action') == ASKS: return {**p, 'answers': answers_of(p, fields)}
+    if p.get('action') == ASKS: return {**p, 'answers': answers_of(p, fields), **({'files': fs} if (fs := files_of(fields)) else {})}
     if p.get('action') in CHANGES:
         from . import workflows
         return workflows.edit_change(p, fields)
@@ -455,6 +472,7 @@ SETTING_ALLOW = {
 # ...and the same rule for a CONNECTOR's own switches, which is where "PRs are Timeline items, not
 # tasks" actually lives (store.github_permissions reads the connector first).
 CONNECTOR_ALLOW = {'github': {'use_as_tracker': 'treat GitHub issues/PRs as the tracker'}}
+def a_change() -> dict: return {(n := next(iter(SETTING_ALLOW))): (SETTING_VALUES.get(n) or ('1',))[0]}     # one `changes` setting_changes takes
 SETTING_VALUES = {'answer_to_agent': ('auto', 'ask', 'off')}   # timeline_fade retired with the Timeline (audit, 2026-11-05)
 
 
@@ -732,17 +750,17 @@ def tool_words(store, p: dict) -> str:
     where = next((str(p[k]) for k in WHERE_KEYS if p.get(k)), '')
     # ...A QUERY IS NAMED BY WHAT IT DOES, read off its own grammar (databases.statement): a DELETE is never "read this query" - whichever field
     # names the statement (walk 36: a DELETE sent as `sql` headed its card "Read postgresql")
-    from .databases import READS, statement
+    from .databases import READS, clause, statement
+    # ...and THE CODE ITSELF ONCE, IN THE CARD'S BODY (walk 38: "Run this DELETE: DELETE FROM invoices ..." headed a card whose box held the same SQL)
     q = next((str(p[x]) for x in SQL_KEYS if str(p.get(x) or '').strip()), '')
-    code = ' '.join((q or str(p.get('script') or '')).split())
     op = ' '.join(str(p[k]) for k in ('service', 'operation') if p.get(k))
-    if (k := statement(q) if q else '') and k not in READS:
-        verb, what = 'run', f'a {k.upper()} on {where}' if where else f'this {k.upper()}: {code[:120]}'
-    else: what = where or (f"this {'query' if q else 'script'}: {code[:120]}" if code else op or t.replace('_', ' '))
+    # ...in its own leading clause, plainly (walk 39: "Run a DELETE on <the database>" - the keyword shouted, the table unsaid)
+    if (k := statement(q) if q else '') and k not in READS: verb, what = clause(q), f'on {where}' if where else ''
+    else: what = where or ('a query' if q else 'a script' if str(p.get('script') or '').strip() else op or t.replace('_', ' '))
     try: c = reports._connector(store, reports.card_of(t), p.get('connector_id'))
     except (TypeError, ValueError): c = None
     on = (c or {}).get('Name') or ''
-    return f"{verb} {what}" + (f" on {on}" if on else '')
+    return ' '.join(x for x in (verb, what, f'on {on}' if on else '') if x)
 
 
 def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = None, unheard: bool = False) -> dict | None:
@@ -819,9 +837,9 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
         if p.get('type') in POSTS: p = {**p, 'network': POSTS[p['type']]}       # ...its card says where in his words ("LinkedIn"), never "linkedin post"
         if p.get('image') and task_id and (f := outputs.take(store, int(task_id), p['image'])): p = {**p, 'image': outputs.rel(int(task_id), f)}
         # ...and a video in another format is made the MP4 its network takes (linkedin.as_mp4): the card carries that one
-        if p.get('type') in VIDEO and p.get('image') and task_id and (f := outputs.named(int(task_id), p['image'])) and linkedin.is_video(f) and not linkedin.is_mp4(f):
+        if p.get('image') and task_id and (f := outputs.named(int(task_id), p['image'])) and linkedin.is_video(f) and not linkedin.is_mp4(f):
             try: p = {**p, 'image': outputs.rel(int(task_id), linkedin.as_mp4(f))}
-            except RuntimeError as e: ok, why = False, f"{linkedin.video_why(f)}, and it could not be made one ({e})"
+            except RuntimeError as e: ok, why = False, f"{video_why(p, f) or f.name + ' is no MP4'}, and it could not be made one ({e})"
         if ok and (why := picture_why(task_id, p)): ok = False
         elif ok and p.get('image') and (seen := picture_print(task_id, p)): p = {**p, PINNED: seen}
     # ...and what the agent left unnamed on a card's choices comes from the connection's own defaults (Connections), so the card shows them
@@ -909,8 +927,8 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
               f"held before it ran, {HELD_IN[p['action']]}: {p.get('what') or ('a step' if p['action'] == 'shell_act' else p.get('command'))}"
               + (f" - {p['why']}" if p.get('why') else '') if p['action'] in HELD_ACTS else
               f"finishing it: {'merge pull request #' + str(p.get('number')) if p['action'] == 'merge_pr' else trackers.words(p) if p['action'] == 'close_item' else 'close the issue it came from'}"
-              if p.get('closeout') else p.get('title') or f"{len(asks_of(p))} questions from the agent" if p['action'] == ASKS       # ...its own heading: no act is proposed
-              else f"the {'workflow asks' if actor == 'workflow' else 'agent proposes'} to {said}" + (f" - {plain_text(p['why'])[:200]}" if p.get('why') else ''))
+              if p.get('closeout') else p.get('title') or (f"{n} questions from the agent" if (n := len(asks_of(p))) > 1 else asks_of(p)[0]['question']) if p['action'] == ASKS       # ...its own heading: no act is proposed
+              else f"the {'workflow asks' if actor == 'workflow' else 'agent proposes'} to {said}" + (f" - {cut(plain_text(p['why']), 200)}" if p.get('why') else ''))
     rid = store.add_review({'TaskId': task_id, 'Kind': 'action', 'Status': 'pending', 'DraftText': json.dumps(p), 'Reason': reason, 'NextStep': then[:300] or None})
     store.audit('review', rid, 'proposed', actor, detail={'action': p['action']})
     logger.info(f'task {task_id}: proposal queued - {p["action"]} (rv{rid})')
@@ -968,6 +986,7 @@ def skill_answered(store, tid: int, actor: str) -> None:
 # (the owner, 2026-11-23). Each kind had its own road or none: a held step went past only on a pty's prompt hook, a page hand-over on the
 # owner's words, and a proposal, a post or an agent's routine stayed pressable for ever under turns that had moved on.
 SET_ASIDE = 'set aside when you moved on'
+STEP_PASSED = 'set aside: he wrote past it'       # how a step on a page his line moved past is answered (set_aside_drafts) - never his no
 LAND = 'land'                  # move_on's mark for the landing question (landing.pass_over) among the review ids
 
 
@@ -981,6 +1000,11 @@ def passed(rv: dict | None) -> bool:
     return bool(rv) and rv.get('Status') == 'superseded' and rv.get('DecideNote') in (SET_ASIDE, NOT_NEEDED, PAGE_LEFT, RUN_REPLACED)
 
 
+def greyed_by_input(rv: dict | None) -> bool:
+    "Whether review `rv` was set aside by an input that moved the chat past it (his line, a message) - the input's doing, never its agent's."
+    return bool(rv) and rv.get('Status') == 'superseded' and rv.get('DecideNote') == SET_ASIDE
+
+
 def finished_without(store, tid: int, card: int = None) -> list:
     """A STEP HELD IN A TURN THAT THEN FINISHED THE JOB IS NOT LEFT LIT UNDER ITS ANSWER (the owner, 2026-11-16: a research turn's PDF read-back
     was held, it finished the report another way, and the Approve stood live under the complete answer). The turn's own word that its goal is
@@ -989,13 +1013,12 @@ def finished_without(store, tid: int, card: int = None) -> list:
     the way to a post, the agent went on without it, the post went up on its own Approve - and the look stayed pending on a card that read
     "Posted", with no button anywhere and the task "waiting for your input" for good). -> the review ids."""
     from .shellgate import turn_of
-    from .verdicts import _RUNNING
+    from .verdicts import pressing
     turn, out = turn_of(store, int(tid)), []
     for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND Status='pending' AND DeliveryClaim IS NULL", (int(tid),)):
         try: p = json.loads(r.get('DraftText') or '{}') or {}
         except (TypeError, ValueError): p = {}
-        # ...never the step whose own press is running now (verdicts._claim_act): that is the road's last press itself, marked once it has run
-        if r['ReviewId'] in _RUNNING: continue
+        if pressing(r['ReviewId']): continue
         if isinstance(p, dict) and p.get('action') in HELD_ACTS and (p.get('turn') == turn if card is None else p.get('card') == card) \
                 and store.decide_review(r['ReviewId'], 'superseded', None, 'taskuary', note=NOT_NEEDED):
             out.append(r['ReviewId'])
@@ -1013,11 +1036,20 @@ def set_aside_drafts(store, tid: int, before: float = 0., mails=()) -> list:
     joined, its row) - each greys only the cards it bears on. -> the review ids (and LAND)."""
     from . import landing
     # ...which of them his own line alone greyed is kept (`line`); one a message on its own thread passed is answered by that message
-    mail = set(_older(store, tid, [(at, m) for at, m in mails or () if at]))
-    line = [r for r in (_older(store, tid, [(before, None)]) if before else []) if r not in mail]
+    mail = set(_older(store, tid, [(at, m, None) for at, m in mails or () if at]))
+    line = [r for r in (_older(store, tid, [(before, None, None)]) if before else []) if r not in mail]
     # ...written down first: each card's own event reads it as the card is settled (events.card)
     if mail or line: store.audit('task', tid, 'cards_passed', 'taskuary', 'system', {'rids': [*mail, *line], 'line': line})
-    out = [r for r in [*mail, *line] if store.decide_review(r, 'superseded', None, 'taskuary', note=SET_ASIDE)]
+    # ...ALL AT ONCE (chatlog.filing): set aside one by one, the card queued behind the first came up to his screen between the two, and
+    # stood greyed where he never saw it waiting
+    from .chatlog import filing
+    with filing(store, tid): out = [r for r in [*mail, *line] if store.decide_review(r, 'superseded', None, 'taskuary', note=SET_ASIDE)]
+    # ...A STEP HANDED TO HIM ON A PAGE TOO (task 1514's shape, 2026-12-02: exempt, it stood under his line, the call held on it never let go,
+    # and his line was nobody's): its request is closed as the card is set aside - in Taskuary's words, never as his no
+    for rid in out:
+        if _action(rv := store.get_review(rid) or {}) == 'page_step':
+            from . import browsergate
+            browsergate._close(store, tid, str(json.loads(rv.get('DraftText') or '{}').get('request') or ''), STEP_PASSED, by='taskuary')
     if before and landing.pass_over(store, int(tid), before): out.append(LAND)
     return out
 
@@ -1039,40 +1071,36 @@ def bears(store, r: dict, m: dict | None, at: float = 0.) -> bool:
 
 def _older(store, tid: int, inputs) -> list:
     """The pending cards an input stands after and bears on (`bears`) - set_aside_drafts' and written_past's ONE rule, read only. `inputs`:
-    (when it came, the message - None for his own line). Every kind: a reply, an email, a calendar answer, the agent's act or held step, and
+    (when it came, the message - None for his own line, his line's comment id - its place in the chat's sequence). Every kind: a reply, an email, a calendar answer, the agent's act or held step, and
     Taskuary's own close-out, skill or routine step alike (the owner, 2026-11-16: a close-out's Push stood lit above his newer line, and he
     scrolled up to press it). Only an email he wrote himself is his, never set aside, and a reply owed that nobody wrote is no card yet."""
     from .conversation import ep
-    inputs = [(at, m) for at, m in inputs or () if at]
+    inputs = [(at, m, c) for at, m, c in inputs or () if at]
     if not inputs: return []
-    rows = store._rows("SELECT * FROM review WHERE TaskId=? AND Status='pending' AND DeliveryClaim IS NULL", (int(tid),))
+    from .verdicts import pressing
+    rows = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status='pending' AND DeliveryClaim IS NULL", (int(tid),)) if not pressing(r['ReviewId'])]
     from . import bulkcard
     words = lambda r: bool(str(r.get('DraftText') or '').strip())
     # ...A REPLY'S WORDS BY WHEN THEY WERE WRITTEN (DraftAt), not when its card was raised: one owed is raised empty as its mail lands and the
-    # agent writes it later - a line between the two is one it saw (CI, 2026-11-15). Older only: a stamp is no finer than its second, and an
-    # input in the card's own second leaves it standing until its agent hears it
+    # agent writes it later - a line between the two is one it saw (CI, 2026-11-15). ORDERED BY THE CHAT'S OWN SEQUENCE where there is one
+    # (review.After, the newest comment when its words were written, against his line's comment): a stamp is no finer than its second, and a
+    # card raised in his line's own second - before it - stood ungreyed beside it (queue-rec B, 2026-12-02); a message's, by its time
     def card(r):
         # ...but a bulk card at work runs on to its end, and shows it (bulkcard: the owner, 2026-11-16)
         if r.get('Batch') and bulkcard.running(store, r['Batch']): return False
         if r['Kind'] == 'slot': return words(r) and not str(r.get('Reason') or '').startswith('your email')
-        if _action(r) == 'page_step': return False              # ...a step on a page is closed by his press or the page alone (workerstate.page_step)
         return r['Kind'] == 'action' or words(r) or r['Kind'] not in ('draft_reply', 'draft')
-    # ...AND HIS LINE NEVER PASSES A CARD THAT WAITS BEHIND ONE THE AGENT IS DOING (walk 26, 2026-11-27: the X post handed over and in flight,
-    # "X still shows nothing posted" greyed the LinkedIn post - raised behind it, never once on his screen - and the task read done with it
-    # owed): nothing was in front of him to pass (cardqueue.queued). A message greys its own thread's cards wherever they stand
-    from .cardqueue import queued
-    unseen = queued(store, tid) if any(m is None for _, m in inputs) else set()
     return [r['ReviewId'] for r in rows if card(r) and (t := ep(r.get('DraftAt') or r['CreatedAt'])) is not None
-            and any(t < at and (m is not None or r['ReviewId'] not in unseen) and bears(store, r, m, at) for at, m in inputs)]
+            and any((r['After'] < c if c and r.get('After') is not None else t < at) and bears(store, r, m, at) for at, m, c in inputs)]
 
 
 def inputs_since(store, tid: int, after: float = 0.) -> list:
-    """THE INPUTS NO AGENT HAS HEARD YET, newer than `after`, as (when, the message - None for his line): a line he typed (waiting, or kept for
+    """THE INPUTS NO AGENT HAS HEARD YET, newer than `after`, as (when, the message - None for his line, his line's comment id): a line he typed (waiting, or kept for
     a turn not begun), a message that joined the thread - never his own Send come back from his Sent folder, nor a stranger's words held
     behind trust (origin.hold), which moved nothing on (recorded on the real CLI, 2026-11-15)."""
     from . import conversation, general, origin
     led = {(r['Kind'], r['Ref']) for r in store._rows("SELECT Kind, Ref FROM heard WHERE TaskId=?", (int(tid),))}
-    out = [(t, None) for x in store.list_comments(int(tid), internal=True)
+    out = [(t, None, x.get('CommentId')) for x in store.list_comments(int(tid), internal=True)
            if x.get('ActorType') in (general.USER_TYPE, general.WAITING_TYPE) and not general.is_brief(x) and x.get('Actor') == 'owner'
            and (x.get('ActorType') == general.WAITING_TYPE or x.get('LineId') and ('line', str(x['LineId'])) not in led)
            and (t := conversation.ep(x['CreatedAt'])) > after]
@@ -1080,20 +1108,20 @@ def inputs_since(store, tid: int, after: float = 0.) -> list:
     if not mail: return out
     mine = general.went_from_here(store, int(tid))
     held = {str(m) for m in (origin.hold(store, int(tid)) or {}).get('mids') or ()}
-    return out + [(x['T'], x) for x in mail if not (mine(x) if x.get('Own') else str(x['MessageId']) in held)]
+    return out + [(x['T'], x, None) for x in mail if not (mine(x) if x.get('Own') else str(x['MessageId']) in held)]
 
 
 def moved_on(store, tid: int, after: float = 0.) -> float:
     """WHEN HIS OWN LINE LAST MOVED THE CHAT ON, unheard yet (inputs_since): what moves the landing question past, which no message bears on
     (bears). Epoch seconds; 0. with none newer than `after`."""
-    return max((at for at, m in inputs_since(store, tid, after) if m is None), default=0.)
+    return max((at for at, m, _ in inputs_since(store, tid, after) if m is None), default=0.)
 
 
 def written_past(store, tid: int) -> set:
     """THE CARDS THE CHAT HAS MOVED PAST - ONE FUNCTION FOR EVERY SURFACE (the owner, 2026-11-16: "it should be one code that action cards are no
     longer useful once the chat moves on. It should gray out immediately, but don't go away"): every pending card older than an input no agent
     has heard yet (moved_on, _older). From the moment the line is sent or the message joins, the chat draws it greyed where it stood
-    (conversation.items) and what waits on his press leaves it out (store.waiting_reviews / waiting_on_owner: the pill, the rail, the board,
+    (conversation.items) and what waits on his press leaves it out (store.waiting_reviews / card.waiting_row: the pill, the rail, the board,
     the phone); `hear` settles it for good as its agent takes the input (set_aside_drafts, by this same rule). -> the review ids."""
     from .cardqueue import fresh
     return fresh(store, ('past', int(tid)), lambda: _written_past(store, tid))
@@ -1101,7 +1129,7 @@ def _written_past(store, tid: int) -> set:
     from .conversation import ep
     first = store._one("SELECT MIN(CreatedAt) AS a FROM review WHERE TaskId=? AND Status='pending'", (int(tid),))
     if not (first and first['a']): return set()
-    return set(_older(store, tid, inputs_since(store, tid, ep(first['a']))))      # ...an input in a card's own second moves nothing (_older)
+    return set(_older(store, tid, inputs_since(store, tid, ep(first['a']) - 1)))      # ...an input in a card's own second too: _older orders them
 
 
 def passed_why(store, r: dict) -> str:
@@ -1345,11 +1373,11 @@ def go_on(store, rv: dict, out: dict) -> None:
 
 def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks: bool) -> dict:
     "The act itself, for execute."
-    if a == ASKS: return {'answers': [{'question': q['question'], 'answer': w} for q, w in zip(asks_of(p), p.get('answers') or answers_of(p))]}
-    if a in ('land', 'open_pr', 'push_direct'):
+    if a == ASKS: return {'answers': [{'question': q['question'], 'answer': w} for q, w in zip(asks_of(p), p.get('answers') or answers_of(p))],
+                          **({'files': p['files']} if p.get('files') else {})}
+    if a in ('land', 'open_pr'):
         from . import ci
-        fn = {'land': ci.land, 'open_pr': ci.open_for_task, 'push_direct': ci.push_direct}[a]
-        r = fn(store, tid, actor, **({'p': p, 'review': rv.get('ReviewId')} if a == 'open_pr' else {}))      # ...a pull request as its card showed it
+        r = ci.open_for_task(store, tid, actor, **({'p': p, 'review': rv.get('ReviewId')} if a == 'open_pr' else {}))      # ...a pull request as its card showed it
         out = {'pr': r.get('number'), 'branch': r.get('branch'), 'sha': (r.get('sha') or '')[:7],
                'url': r.get('url')}
         out = {k: v for k, v in out.items() if v}
@@ -1498,6 +1526,7 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         out = workflows.save_script_routine(store, p, actor)
     else:                                   # run_tool
         from .reports import REGISTRY, resolve_cfg
+        from . import scopes
         # the owner approved THIS query, so it may commit - the one road to a write on a read-level SQL card
         cfg = {k: v for k, v in p.items() if k not in ('action', 'flow_run', 'image_path', 'result', 'network', PINNED)}
         if p.get('image'):
@@ -1512,5 +1541,5 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         # ...ON A CONNECTION SWITCHED OFF, HIS PRESS SWITCHES IT ON (the owner, 2026-11-25: "it should find a way around it"): the card said so
         if str(p.get('connector_id') or '').isdigit() and (c := store.get_connector(int(p['connector_id']))) and not c.get('Active'):
             store.save_connector({'ConnectorId': c['ConnectorId'], 'Active': 1}, actor)
-        out = _ran(REGISTRY[p['type']](resolve_cfg(store, {**cfg, '_write': True})))
+        out = _ran(REGISTRY[p['type']](resolve_cfg(store, {**cfg, '_write': scopes.kind_of(p['type'], cfg) != 'read'})))
     return out

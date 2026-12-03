@@ -43,6 +43,14 @@ components:
           - type: string
           - type: 'null'
           description: Status of the most recent pipeline run in the time range.
+        recent_pipeline_runs:
+          description: The dataset's newest runs in the time range, newest first.
+            Included only when `recent_pipeline_runs_limit` is requested; null otherwise.
+          oneOf:
+          - items:
+              $ref: '#/components/schemas/RecentPipelineRunResponse'
+            type: array
+          - type: 'null'
         schema_migration_count:
           description: Runs in the range with `has_schema_migration`.
           type: integer
@@ -763,8 +771,8 @@ components:
           - type: 'null'
         bytes_loaded:
           description: Bytes that dlt prepared for loading for this table (size of
-            the normalized files). dlt does not report per-row load counts, so this
-            is set even when loading failed.
+            the normalized files), once its load job completed. `null` when the load
+            job failed or never ran.
           oneOf:
           - type: integer
           - type: 'null'
@@ -793,8 +801,8 @@ components:
           - type: 'null'
         rows_loaded:
           description: Rows that dlt prepared for loading for this table (normalized
-            rows). dlt does not report per-row load counts, so this is set even when
-            loading failed.
+            rows), once its load job completed. dlt does not report per-row load counts;
+            `null` when the load job failed or never ran.
           oneOf:
           - type: integer
           - type: 'null'
@@ -881,6 +889,14 @@ components:
         pipeline_name:
           description: Name of the dlt pipeline.
           type: string
+        recent_pipeline_runs:
+          description: The pipeline's newest runs in the time range, newest first.
+            Included only when `recent_pipeline_runs_limit` is requested; null otherwise.
+          oneOf:
+          - items:
+              $ref: '#/components/schemas/RecentPipelineRunResponse'
+            type: array
+          - type: 'null'
         succeeded_pipeline_run_count:
           description: Pipeline runs in the range with status `succeeded`.
           type: integer
@@ -913,6 +929,39 @@ components:
       - total_rows_extracted
       - total_rows_loaded
       title: PipelineStatsResponse
+      type: object
+    RecentPipelineRunResponse:
+      properties:
+        destination_name:
+          oneOf:
+          - type: string
+          - type: 'null'
+        duration_ms:
+          oneOf:
+          - type: integer
+          - type: 'null'
+        id:
+          format: uuid
+          type: string
+        pipeline_name:
+          type: string
+        started_at:
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+        status:
+          anyOf:
+          - $ref: '#/components/schemas/PipelineRunStatus'
+          - type: string
+        total_rows_loaded:
+          default: 0
+          type: integer
+      required:
+      - id
+      - pipeline_name
+      - status
+      title: RecentPipelineRunResponse
       type: object
     TelemetryWatermarkResponse:
       properties:
@@ -996,7 +1045,10 @@ paths:
         Search with `q` over the dataset name, filter on what a row displays, and
         sort
 
-        with paired `sort` and `order` lists.
+        with paired `sort` and `order` lists. `recent_pipeline_runs_limit` attaches
+        that many of
+
+        each dataset''s newest runs in the time range.
 
         '
       operationId: list_dataset_stats
@@ -1198,6 +1250,22 @@ paths:
             with `offset`.
           oneOf:
           - type: string
+          - type: 'null'
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        description: Attach this many of each row's newest pipeline runs in the time
+          range.
+        in: query
+        name: recent_pipeline_runs_limit
+        required: false
+        schema:
+          description: Attach this many of each row's newest pipeline runs in the
+            time range.
+          maximum: 50
+          minimum: 1
+          oneOf:
+          - type: integer
           - type: 'null'
       responses:
         '200':
@@ -1905,7 +1973,10 @@ paths:
         Search with `q` over the pipeline name, filter on what a row displays, and
         sort
 
-        with paired `sort` and `order` lists.
+        with paired `sort` and `order` lists. `recent_pipeline_runs_limit` attaches
+        that many of
+
+        each pipeline''s newest runs in the time range.
 
         '
       operationId: list_pipeline_stats
@@ -2107,6 +2178,22 @@ paths:
             with `offset`.
           oneOf:
           - type: string
+          - type: 'null'
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        description: Attach this many of each row's newest pipeline runs in the time
+          range.
+        in: query
+        name: recent_pipeline_runs_limit
+        required: false
+        schema:
+          description: Attach this many of each row's newest pipeline runs in the
+            time range.
+          maximum: 50
+          minimum: 1
+          oneOf:
+          - type: integer
           - type: 'null'
       responses:
         '200':

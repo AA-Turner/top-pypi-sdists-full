@@ -108,8 +108,8 @@ def sync_detailed(
     Refused with 422 when your clients are still invoiced under Zinn Digital®.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerInvoiceBrandingWrite): The sentences you control on your own invoices. All
             optional; send an empty string to clear one.
 
@@ -154,8 +154,8 @@ def sync(
     Refused with 422 when your clients are still invoiced under Zinn Digital®.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerInvoiceBrandingWrite): The sentences you control on your own invoices. All
             optional; send an empty string to clear one.
 
@@ -195,8 +195,8 @@ async def asyncio_detailed(
     Refused with 422 when your clients are still invoiced under Zinn Digital®.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerInvoiceBrandingWrite): The sentences you control on your own invoices. All
             optional; send an empty string to clear one.
 
@@ -239,8 +239,8 @@ async def asyncio(
     Refused with 422 when your clients are still invoiced under Zinn Digital®.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerInvoiceBrandingWrite): The sentences you control on your own invoices. All
             optional; send an empty string to clear one.
 

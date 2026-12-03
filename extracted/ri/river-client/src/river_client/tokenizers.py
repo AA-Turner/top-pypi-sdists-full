@@ -50,6 +50,11 @@ MODEL_TOKENIZER_ALIASES: dict[str, str] = {
     # hold only its snapshot.
     "ricursiveAI/Ripple-65B-Preview": "ricursiveAI/Ripple-65B-Preview",
     "ricursiveAI/Ripple-65B-Preview-NVFP4": "ricursiveAI/Ripple-65B-Preview-NVFP4",
+    # Self-mappings for the same reason as the Ripple roots above.
+    "meta-models/Muse-Spark-Open-816B-A42B": "meta-models/Muse-Spark-Open-816B-A42B",
+    "meta-models/Muse-Spark-Open-816B-A42B-NVFP4": (
+        "meta-models/Muse-Spark-Open-816B-A42B-NVFP4"
+    ),
 }
 
 

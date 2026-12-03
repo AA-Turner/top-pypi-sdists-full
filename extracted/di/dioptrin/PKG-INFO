@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dioptrin
-Version: 0.20.2
+Version: 0.20.3
 Requires-Dist: numpy>=1.23
 Requires-Dist: h5py ; extra == 'benchmark'
 Requires-Dist: fabio ; extra == 'benchmark'

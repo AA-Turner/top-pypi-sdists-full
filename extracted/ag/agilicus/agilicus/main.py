@@ -309,7 +309,12 @@ def get_org_id(ctx, org_name=None, org_id=None):
 @click.option(
     "--auth-local-webserver/--noauth-local-webserver",
     "--auth_local_webserver/--noauth_local_webserver",
-    default=True,
+    default=None,
+    help=(
+        "Catch the sign-in redirect with a localhost listener. The default "
+        "picks the listener when a browser is available and the "
+        "paste-the-code flow otherwise."
+    ),
 )
 @click.option("--org-id", default=context.ORG_ID_DEFAULT)
 @click.option("--header", default=context.HEADER_DEFAULT, type=bool)
@@ -2940,6 +2945,8 @@ def clear_file_association(ctx, object_id, org_id, **kwargs):
 @click.pass_context
 def list_config(ctx, **kwargs):
     configs = env_config.query(ctx, **kwargs)
+    if ctx.obj["output_format"] == "json":
+        return output_json(ctx, configs)
 
     table = PrettyTable(
         [

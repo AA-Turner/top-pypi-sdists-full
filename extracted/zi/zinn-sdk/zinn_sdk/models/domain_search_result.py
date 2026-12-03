@@ -47,7 +47,7 @@ class DomainSearchResult:
             overlay chain as the registration. Null where the registry sells no privacy product (Nominet's `.co.uk`), so a
             basket never offers a line item the registrar can only reject. Present on the search response rather than behind
             a second call because the buy decision and the extras decision are made on one screen — and a client must never
-            invent an add-on price of its own (CLAUDE.md §2.8).
+            invent an add-on price of its own.
         suggestion_kind (None | str | Unset): Why this name is being offered, set only on a row from `suggestDomains`.
             One of `brand_protection`, `regional`, `similar`, `popular`, or `null` on an ordinary search row. Described
             rather than declared as an `enum` because a nullable enum is the one shape Spectral's OAS ruleset cannot read.

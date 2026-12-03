@@ -78,7 +78,9 @@ class TRequireSpec:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.t_require_spec_instance import TRequireSpecInstance
+        from ..models.t_require_spec_instance import (
+            TRequireSpecInstance,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         dependency_groups = cast(list[str], d.pop("dependency_groups", UNSET))

@@ -46,15 +46,37 @@ def state_of(r: dict) -> str:
     pressed: his Send is under way; handed: his press gave its act to the agent, not done yet (cardqueue.handed); done: his press settled it,
     yes or no (`verb`); failed: his press ran and nothing of it was done; withdrawn: its agent or Taskuary took it back; set_aside: the chat
     moved past it (proposals.passed)."""
-    from .conversation import _card
     from .proposals import passed
     s = r.get('Status')
     if s in ('pending', 'held'): return 'pressed' if r.get('DeliveryClaim') or r.get('DeliveryState') == 'sending' else 'pending'
     if cq.handed(r): return 'handed'
     if passed(r): return 'set_aside'
-    if _card(r)['status'] == 'failed': return 'failed'
+    if failed(r): return 'failed'
     if s in ('approved', 'edited', 'sent'): return 'done'
     return 'done' if s in ('rejected', 'no_reply', 'closed_unsent') and r.get('DecidedBy') not in TAKERS else 'withdrawn'
+
+
+def failed(r: dict) -> bool:
+    """HIS PRESS RAN AND NOTHING OF IT WAS DONE: any act's press that failed, settled with its error (verdicts; shellgate's FAILED / NOT_RUN for
+    a held step and the steps after it) - a card HE PRESSED, so it stays where he pressed it, never read as a draft rewritten."""
+    from .shellgate import FAILED, NOT_RUN
+    return r.get('Status') == 'superseded' and (r.get('DecideNote') in (FAILED, NOT_RUN) or bool(r.get('ActError')))
+
+
+def press_failed(r: dict) -> bool:
+    """His press ran and did not go, as its agent is woken on it (general.failed): an act settled with its error, or a card still standing whose
+    act failed or whose Send did not go, or may not have. A held step's (shellgate's FAILED / NOT_RUN) is told by its own road."""
+    s = r.get('Status')
+    return r.get('Kind') == 'action' and s == 'superseded' and bool(r.get('ActError')) or s == 'pending' and (
+        bool(r.get('ActError')) or r.get('DeliveryState') in ('failed', 'unknown'))
+
+
+def told_failed(store, rows, actor: str = 'owner') -> None:
+    "Its agent was woken with what failed: the card says so under its error, so he is not left wondering who moves next (a send's line is its own)."
+    from .general import AGENT_TOLD
+    for x in rows:
+        if x.get('ActError') and AGENT_TOLD not in str(x['ActError']):
+            store.review_act_failed(x['ReviewId'], f"{str(x['ActError'])[:250].rstrip('. ')}. {AGENT_TOLD}", x.get('DecidedBy') or actor)
 
 
 VERBS = {'approved': 'yes', 'sent': 'yes', 'edited': 'edited', 'rejected': 'no', 'no_reply': 'no', 'closed_unsent': 'no'}
@@ -62,7 +84,25 @@ VERBS = {'approved': 'yes', 'sent': 'yes', 'edited': 'edited', 'rejected': 'no',
 
 def _error(r) -> str:
     if r.get('ActError'): return cq._flat(r['ActError'])
-    return cq._flat(r.get('Reason')) if r.get('DeliveryState') in ('failed', 'unknown') else ''
+    if r.get('DeliveryState') not in ('failed', 'unknown'): return ''
+    return cq._flat(r.get('Reason')) or ('the send was refused' if r['DeliveryState'] == 'failed' else 'the provider has not confirmed it')
+
+
+def retired(r) -> bool: return (r or {}).get('Status') == 'superseded'       # ...put down by Taskuary or its agent, never by his press
+UNSENT = ('closed_unsent', 'rejected')        # ...a letter put down unsent - by him, or taken back
+def delivery(r: dict) -> str: return str((r or {}).get('DeliveryState') or '')      # ...a letter's send: '' | sending | sent | failed | unknown
+def sent(r: dict) -> bool: return delivery(r) == 'sent'                              # ...a letter its channel confirmed it delivered
+def note(r: dict) -> str: return str((r or {}).get('DecideNote') or '')              # ...what was said as it was settled (his note, Taskuary's why)
+
+
+def settled_cols(r: dict) -> dict:
+    "The row's own record of how it was settled - its error, its note - sent as it is beside its view, for a card that edits or retries it."
+    return {k: (r or {}).get(k) for k in ('ActError', 'DecideNote')}
+
+
+def doubt(r: dict) -> bool:
+    "A Send that MAY have gone - under way, or not confirmed: never sent or set up again unasked, its saved attempt checked first."
+    return r.get('DeliveryState') in ('unknown', 'sending') or bool(r.get('DeliveryClaim'))
 
 
 def presses(store, r: dict) -> tuple:
@@ -247,8 +287,10 @@ def lines(store, tid, asks: bool = True) -> list:
         elif c['kind'] == APPROVE and c['state'] == 'handed':
             d = json.loads(r.get('FinalText') or '{}') if str(r.get('FinalText') or '').startswith('{') else {}
             what = f"the {proposals.POSTS[d['type']]} post" if proposals.is_post(d) else ' '.join(str(r.get('Reason') or 'the act').split())[:120]
-            out.append({'rid': r['ReviewId'], 'verb': None, 'says': f'{what} is with the agent, not done yet',
-                        'line': f"{what} is handed to the agent - not done yet; its final press waits for your yes"})
+            if (d.get('result') or {}).get('acted'):        # ...its act ran under his press: its agent checks it went (browsergate.after)
+                out.append({'rid': r['ReviewId'], 'verb': None, 'says': f'{what} is posted - the agent is checking it went', 'line': f'{what} is posted - the agent is checking it went'})
+            else: out.append({'rid': r['ReviewId'], 'verb': None, 'says': f'{what} is with the agent, not done yet',
+                              'line': f"{what} is handed to the agent - not done yet; its final press waits for your yes"})
         elif c['kind'] == APPROVE:
             d = _p(r)
             if c['sort'] == 'held':
@@ -266,23 +308,138 @@ def lines(store, tid, asks: bool = True) -> list:
 
 
 def did(store, c: dict, verb: str = None) -> str:
-    """WHAT A PRESS DID, in the owner's words, read off the card as it stands now - the one sentence the phone's receipt and the agent's
-    events say of it. `verb`: the press just made, for a card whose row has not moved yet."""
-    st, what = c['state'], c['what']
-    letter = c['kind'] == SEND
-    if st == 'handed': return f"Handed {what} to its agent - not done yet; its own final press comes back to you."
-    if st == 'failed': return f"Failed - {c['error'] or 'it did not go'}{cq.connection_now(store, c.get('row') or {})}. Nothing of {what} was done."
+    """WHAT BECAME OF A CARD, IN ONE SENTENCE - the one the desk, the phone's receipt, the Assistant and the agent's events all say of it (the
+    owner, 2026-12-02: "Yes, one wording"), read off the card as it stands now. Said so it reads true to him and to its agent alike: no "you",
+    no "I". `verb`: the press just made, for a card whose row has not moved yet."""
+    st, what, r = c['state'], c['what'], c.get('row') or {}
+    from .general import AGENT_TOLD
+    letter, err = c['kind'] == SEND, c['error'].replace(AGENT_TOLD, '').rstrip('. ')        # ...whether its agent was told is the card's line, not what became of it
+    if st == 'handed': return _handed(store, r)
+    if st == 'failed': return f"The press failed - {err or 'it did not go'}{cq.connection_now(store, r)}. Nothing of {what} was done."
     if st == 'set_aside': return f'Greyed - the chat moved past {what}; nothing went.'
-    if st == 'withdrawn': return f'Taken back - {what} will not go.'
+    if st == 'withdrawn':
+        return f'Moved to the card below - {what} comes back once the work on the tab pressed is over.' if cq.moved(r) else f'Taken back - {what} will not go.'
     if st == 'pressed': return f'Sending {what}…'
     v = c.get('verb') or {'approve': 'yes', 'edit': 'edited', 'reject': 'no', 'no_reply': 'no', 'close_unsent': 'no', 'merge_anyway': 'yes'}.get(verb or '')
-    if st == 'pending' and c.get('error') and not verb: return f"{'Not sent' if letter else 'Not done'} - {c['error']}. It waits for your press again."
+    if st == 'pending' and c.get('error') and not verb:
+        from .general import ACT_CUT
+        if c['error'].startswith(ACT_CUT[:40]): return c['error']
+        if r.get('DeliveryState') == 'unknown': return f"Maybe sent - {c['error']}; whether {what} went is not known yet. Check delivery before anything else."
+        return f"{'Not sent' if letter else 'Not done'} - {err}. It waits for a press again."
+    if st == 'pending' and not verb: return f'Waiting for his press: {what}.'
     if v == 'no': return f"{'Not sent' if letter else 'Dismissed'}: {what} - nothing {'went' if letter else 'ran'}."
-    if v == 'edited': return f'Sent {what}, with your words.'
+    if v == 'edited': return f'Sent {what}, as edited.'
     if v == 'yes':
-        got = cq._result(c['row']) if c.get('row') and st == 'done' else ''
+        got = cq._result(r) if r and st == 'done' else ''
         return f"{'Approved' if not letter else 'Sent'} {what}." + (f' {got}' if got else '')
     return ''
+
+
+# A PRESS THAT HANDED ITS ACT TO THE AGENT FOR A SITE (proposals.via_browser) SAYS WHERE THE HAND-OVER IS - never "Posted" before anything went up
+# (the owner, 2026-11-22), "Handed" only once the agent has it (its result's `told`; the owner, 2026-12-02: "Never leave user hanging.."), and
+# once its act ran under his press, posted while its agent checks it went ("otherwise just end yes")
+HANDING, POSTED_CHECKING, NOT_YET = 'Handing it over to the agent…', 'Posted - the agent is checking it went.', "Nothing is posted until the site's own Post goes."
+def _handed(store, r: dict) -> str:
+    got = cq._pressed(r).get('result') or {}
+    if got.get('acted'): return POSTED_CHECKING
+    if not got.get('told'): return f'{HANDING} {NOT_YET}'
+    return f"Handed to the agent - it puts this up on {cq.tab(store, r) or 'the site'} in the browser, with these words. {NOT_YET}"
+
+
+# ── THE ONE VIEW OF A CARD (the centralize plan, group A; the owner, 2026-12-02: "We need this design perfect") ─────────────────────────────
+# Every surface drew a review's card from its raw row - the desk, the chat, the bulk card, the rail, the phone, the agent's events - each with
+# its own reading of Status, DecideNote, ActError and DeliveryState, and they drifted (a card set aside drawn "Dismissed", a press handed to the
+# agent drawn "ran"). The server says what the card IS, here, once; every surface draws `view`. The raw fields stay for editing only.
+MARKS = {'failed': 'failed', 'handed': 'handed', 'set_aside': 'aside', 'withdrawn': 'withdrawn'}
+def view(store, r: dict, off=None) -> dict:
+    """{id, state, verb, words, mark, error, url, presses, waits, lit, aside} of review row `r`. state: STATES; words: what became of it (did);
+    mark: approved | dismissed | failed | handed | aside | moved | withdrawn | '' (not pressed yet); waits: his to press now (pending, not moved
+    past, not queued behind another); lit: a press of his drawn lit on it; aside: why it stands greyed. `off`: the task's rows that do not
+    stand for his press (store.off_table), read once for many rows; doubt: a Send that may have gone (doubt); send: its delivery (delivery)."""
+    c = of_review(store, r); st = c['state']
+    if off is None: off = store.off_table(r['TaskId']) if r.get('TaskId') and hasattr(store, 'off_table') else set()
+    waits = st == 'pending' and r.get('Status') == 'pending' and r['ReviewId'] not in off
+    mark = ('dismissed' if c['verb'] == 'no' else 'approved') if st == 'done' else 'moved' if cq.moved(r) else MARKS.get(st, '')
+    return {'id': c['id'], 'state': st, 'verb': c['verb'], 'words': did(store, c), 'mark': mark, 'error': c['error'], 'url': _url(r),
+            'presses': list(c['presses']), 'waits': waits, 'lit': waits and any(p != 'copy' for p in c['presses']), 'aside': _aside(store, r, mark),
+            'doubt': doubt(r), 'send': delivery(r)}
+
+
+def drawn(r) -> dict:
+    """A REVIEW'S CARD AS THE CHAT'S ROW DRAWS IT (chatlog.advance): where it stands and its words, its status read off the one state machine
+    (state_of): one set aside - or taken back by anyone but him - reads `passed`, greyed where it stood (decided 2026-11-20, the moved-past
+    ruling: whether his line or the agent's rewrite came first is a race, and no race decides what he sees); one whose press failed `failed`
+    (a card HE PRESSED, which stays under the answer he pressed it under - the recorded held step, 2026-11-11)."""
+    from .conversation import DRAFTS
+    from .kinds import OWNER_ACTORS
+    from .wrapup import WITHDRAWN
+    # ...A DRAFT ITS AGENT TOOK BACK STAYS WHERE IT STOOD, greyed, with its words (the owner's live task, 2026-11-12: he wrote again, the agent
+    # withdrew its reply in the turn that answered him, and the card went from the chat - no page draws a draft "closed unsent")
+    # ...and one set aside as he wrote past it (proposals.set_aside_drafts) the same way: a draft is its words, which the page draws greyed
+    words = str(r.get('DraftText') or '').strip() if r['Kind'] in (*DRAFTS, 'slot') else ''
+    # ...and an action's is what it would do (its proposal's own words) - so one he wrote past is drawn greyed with them, in the frame he wrote
+    if r['Kind'] == 'action':
+        try: d = json.loads(r.get('DraftText') or '{}') or {}
+        except (TypeError, ValueError): d = {}
+        words = ' '.join(str((d.get('what') or d.get('command') or r.get('Reason') or '') if isinstance(d, dict) else r.get('Reason') or '').split())[:300]
+        # ...but an act a connector declares a card for (a post, a tracker comment) is drawn by that card (ActionCard) with its own words,
+        # dismissed too: handed `was`, the page swapped it for "Not sent" over the agent's reason a beat after it said "dismissed" (2026-11-18)
+        from .connectorcatalog import action_for
+        if r['Status'] == 'rejected' and isinstance(d, dict) and d.get('action') == 'run_tool' and action_for(d.get('type')): words = ''
+    gone = r['Status'] == 'closed_unsent' and str(r.get('DecideNote') or '').startswith(WITHDRAWN) and words
+    # ...AND ONE HE SAID NO TO STAYS TOO, its words under "not sent" (the real-CLI walk, 2026-11-16: Don't send took the card off the chat, and
+    # only "You dropped the email" was left - the basic flow's "no card gone from the canvas")
+    st = {'set_aside': 'passed', 'failed': 'failed'}.get(state_of(r)) or ('withdrawn' if gone else 'passed' if r['Status'] == 'superseded'
+                                                                          and r.get('DecidedBy') not in OWNER_ACTORS else r['Status'])
+    return {'id': f"r:{r['ReviewId']}", 'kind': 'card', 'review': r['ReviewId'], 'what': r['Kind'], 'status': st,
+            'at': r['CreatedAt'], 'decided': r.get('DecidedAt'), **({'was': {'text': words if r['Kind'] == 'action' else r['DraftText']}} if words and st in ('passed', 'withdrawn', 'pending', 'rejected') else {})}
+
+
+def view_of(store, rid) -> dict | None:
+    "Review `rid`'s view, read once while nothing is written (cardqueue.fresh): the chat asks it of every card it draws, at every poll."
+    return cq.fresh(store, ('view', int(rid)), lambda: (rv := store.get_review(int(rid))) and view(store, rv))
+
+
+def view_set(store, rows: list) -> dict:
+    "A card of many rows (a bulk card, a set under tabs): {state: the card's, rows: {review id: view}} - each row as it stands, never one for all."
+    rows = [r for r in rows if r]
+    if not rows: return {'state': '', 'rows': {}}
+    off = store.off_table(rows[0]['TaskId']) if rows[0].get('TaskId') else set()
+    return {'state': _of(store, rows)['state'], 'rows': {r['ReviewId']: view(store, r, off) for r in rows}}
+
+
+def views(store, rows: list, past=(), q: dict = None) -> list:
+    """Review rows, each with its `view` beside its raw fields - what the server sends wherever it sends review rows. -> the same list. `past`:
+    rows the chat has moved past, greyed from this read on as they will read once its agent hears it (proposals.written_past). `q`: the task's
+    line (cardqueue.state) where the caller read it already - its moved-past and queued rows are the task's off-table, never read again."""
+    from .proposals import SET_ASIDE
+    offs = {int(rows[0]['TaskId']): set(q['past']) | set(q['queued'])} if q is not None and rows and rows[0].get('TaskId') else {}
+    off = lambda t: offs[t] if t in offs else offs.setdefault(t, store.off_table(t) if t else set())
+    for r in rows or []:
+        if not (r and r.get('ReviewId')): continue
+        if r['ReviewId'] in past: r.update(Status='superseded', DecideNote=SET_ASIDE)
+        r['view'] = view(store, r, off(r.get('TaskId')))
+    return rows
+
+
+def _url(r: dict) -> str:
+    got = cq._pressed(r).get('result')
+    return str(got.get('url') or '') if isinstance(got, dict) else ''
+
+
+REPLACED_SAID = "Replaced by the agent's later reply"      # ...a draft a later turn's reply took the place of (wrapup.REPLACED)
+def _aside(store, r: dict, mark: str) -> str:
+    if mark == 'moved': return 'Moved to the card below'
+    if mark == 'withdrawn': from .wrapup import REPLACED; return REPLACED_SAID if note(r) == REPLACED else ''
+    if mark != 'aside': return ''
+    from .proposals import PAGE_LEFT, passed_why
+    return passed_why(store, r) or ('' if note(r) == PAGE_LEFT else 'Greyed - the chat moved past it')     # ...the page left: greyed, no why
+
+
+def waiting_row(store, tid, kinds=()) -> dict | None:
+    """THE NEWEST CARD THAT STANDS FOR HIS PRESS ON TASK `tid` - a review row, or None: never one held behind another, never one the chat moved
+    past. `kinds` narrows it (('draft', 'draft_reply'): the reply). Every surface that asks whether a card waits on him asks here."""
+    return store._waiting_on_owner(int(tid), kinds) if tid else None
 
 
 def press(store, cid, verb: str, text: str = None, **kw) -> dict:
@@ -327,9 +484,9 @@ def settled(store, tid, since: str = '') -> list:
     return [{**c, 'did': did(store, c)} for c in (of_review(store, r) for r in rows if cq.in_line({**r, 'Status': 'pending', 'DecideNote': None}))]
 
 
-# WHETHER HIS PRESS WAKES THE AGENT IS ITS CARD'S, NOT ITS TURN'S (the owner, said ~40 times): a press whose end is the act itself - a Send -
-# wakes nobody; the agent goes on only where a step of its OWN follows, which it gave as the card's `then` when it raised it. It was a word in
-# the turn's end_turn whose meaning lived only in that tool's text, and a trim of the text made every Send wake it to say it went (d6e6a670a)
+# A PRESS WHOSE END IS THE ACT ITSELF - A SEND - WAKES NOBODY (the owner, said ~40 times): the agent goes on where a step of its OWN follows,
+# which it gave as the card's `then` when it raised it, or where its job is still unmet (unmet). That last reads end_turn's nothing_left, whose
+# field text says met counts the press as shown: a trim of that text once made every Send wake it to say it went (d6e6a670a)
 def then_of(c) -> str:
     "The agent's own step after his press on card `c` - a review row (NextStep) or the landing question's proposal (then) - '' for none."
     return ' '.join(str((c or {}).get('NextStep') or (c or {}).get('then') or '').split())
@@ -338,15 +495,34 @@ def then_of(c) -> str:
 # ...AND AN ACT TASKUARY CONFIRMED NEEDS NO CHECK OF THE AGENT'S (the owner's written OK, 2026-11-25: "Yes, change the rule"): every caller is a
 # press that went - posted, sent, pushed - so a `then` that only does what that press already did is satisfied by it. Told by the card's own
 # record, never by reading the words for meaning: a `then` naming the to-do this card does (`todo`, which its press ticks - went) wakes nobody
-def carries_on(c, store=None) -> bool:
-    "Whether his confirmed press on card `c` (a review row, or the landing question's proposal) wakes its agent for a next act of its own."
+def carries_on(c, store=None, tid=None) -> bool:
+    """Whether his confirmed press on card `c` (a review row, or the landing question's proposal of task `tid`) wakes its agent: for a next act
+    of its own, or for the job its last turn left unmet (unmet). Asked once nothing of the task waits for his press (cardqueue.row_over)."""
     # ...HIS ANSWERS TO ITS QUESTIONS ARE ITS TO GO ON WITH (locked rule 4: his answer reaches the agent once) - a questions card names no `then`
     from .proposals import ASKS
     if (c or {}).get('Kind') == 'action' and _p(c).get('action') == ASKS: return True
+    if store is not None and unmet(store, tid or (c or {}).get('TaskId')): return True
     if not (then := then_of(c).casefold()): return False
     if store is None or not (c or {}).get('ReviewId'): return True
     own = [i for i in store.task_checklist(int(c['TaskId'])) if i['id'] in _todos(store, c['ReviewId'])]
     return not any(re.search(rf'(?<!\w){re.escape(i["id"].casefold())}(?!\w)', then) or ' '.join(i['text'].split()).casefold() in then for i in own)
+
+
+# ...AND WHAT WAKES IT IS THE JOB, NOT THE CARD (the owner's written OK, 2026-12-02: "the card is not waking the agent but the job is.. if job is
+# to respond to email and it creates draft then you hit send nothing should happen after. If we went on side quest, it should go back and wake
+# up until complete"): his routine's posts were owed, he asked a side quest first, its card was pressed with no `then`, and nobody woke. The
+# turn's own stored end says whether the job is met (end_turn's nothing_left: met once the cards it raised are pressed as shown) - read, never judged
+def met(store, tid, since: str = ''):
+    "What task `tid`'s agent's last turn said of its goal (end_turn's nothing_left), since `since`: True met, False not, None unsaid."
+    from . import general
+    if not tid: return None
+    last, summ = general._last_said(store, int(tid))
+    if not isinstance(summ, dict) or not isinstance(summ.get('nothing_left'), bool) or str((last or {}).get('CreatedAt') or '') < since: return None
+    return summ['nothing_left']
+def unmet(store, tid) -> bool:
+    "Did task `tid`'s agent's last turn end saying its goal is not met, with no turn of it at work now?"
+    from . import taskstate
+    return met(store, tid) is False and not taskstate.working(store, int(tid))
 
 
 def _standing(store, tid) -> tuple:

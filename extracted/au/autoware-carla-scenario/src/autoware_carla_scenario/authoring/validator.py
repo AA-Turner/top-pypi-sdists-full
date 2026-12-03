@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import math
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
 from .models import (
     AUTO_MODEL,
+    PEDESTRIAN_AUTO_MODELS,
+    COLOR_KINDS,
     SIGNAL_STATE_NAMES,
     ActionNode,
     BindingRef,
@@ -27,9 +30,11 @@ from .models import (
     RouteSearch,
     ScenarioDocument,
     actor_kind,
+    can_be_disabled,
+    color_attribute,
     condition_refs,
 )
-from ..route.model import anchor_problem, parse_route_search
+from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -37,11 +42,12 @@ from ..trajectory.authoring import (
     relative_vertex_problems,
     vertex_problems,
 )
+from ..action_state import ActionState
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
-from .hydra_config import MAP_EXCLUSION_REF
+from .hydra_config import MAP_EXCLUSION_REF, swept_slot
 from .package_names import framework_name_problem, scenario_id_problem
 from .route_progress_checks import route_bound, route_progress_warning
 from ._builders_generated import (
@@ -51,6 +57,19 @@ from ._builders_generated import (
     POST_RUN_CONDITIONS,
 )
 from .span_checks import check_spans, check_vertex_times
+from .parameters import (
+    EXPRESSION_CONSTANTS,
+    EXPRESSION_FUNCTIONS,
+    PARAMETER_NAME_PATTERN,
+    ExpressionError,
+    document_expression_sites,
+    expression_texts,
+    has_expression,
+    parameter_values,
+    parse_expression,
+    resolve_document,
+    substitute,
+)
 from .signal_checks import (
     SignalController,
     SignalGroup,
@@ -66,11 +85,13 @@ from .registry import (
     ConditionSpec,
     ConstraintSpec,
     FieldSpec,
+    field_holders,
     get_action_spec,
     get_binding_spec,
     get_condition_spec,
     get_constraint_spec,
     read_bool,
+    searchable_lanelet_fields,
 )
 
 __all__ = [
@@ -335,6 +356,24 @@ def _check_field(
                         object_id,
                     )
                     break
+        elif (spec.exclusive_minimum, spec.minimum, spec.maximum) != (None,) * 3:
+            # Each item held to the field's bounds: a list of Lanelet2
+            # regulatory element ids is positive, as a single id is, and one of
+            # 0 or below names no signal (#2805).
+            for item in value:
+                number = int(str(item).strip())
+                if not within_bounds(
+                    number, spec.exclusive_minimum, spec.minimum, spec.maximum
+                ):
+                    text = bounds_text(
+                        True, spec.exclusive_minimum, spec.minimum, spec.maximum
+                    )
+                    out.error(
+                        f"{path}.{spec.name}",
+                        f"{spec.label}: every item {text}, not {number}.",
+                        object_id,
+                    )
+                    break
     elif spec.kind == "text":
         # The compiler leaves text as the document wrote it and the builders
         # read it through str(): a number reads as the text it was written
@@ -364,6 +403,8 @@ def _check_field(
             out.error(f"{path}.{spec.name}", f"{spec.label}: {exc}.", object_id)
     elif spec.kind == "record_list":
         _check_records(out, f"{path}.{spec.name}", spec, value, refs, object_id)
+    elif spec.kind == "record":
+        _check_record(out, f"{path}.{spec.name}", spec, value, refs, object_id)
     elif spec.kind == "int_list_or_ref":
         if value != MAP_EXCLUSION_REF and not _is_int_list(value):
             out.error(
@@ -417,6 +458,24 @@ def _check_records(
         _check_unknown_params(out, row_path, spec.item_fields, row, object_id)
 
 
+def _check_record(
+    out: _Collector,
+    path: str,
+    spec: FieldSpec,
+    value: Any,
+    refs: _Refs,
+    object_id: str | None,
+) -> None:
+    """Validate a ``record``: one mapping, checked against the field's
+    :attr:`~FieldSpec.item_fields` as a node's params are."""
+    if not isinstance(value, dict):
+        out.error(path, f"{spec.label} must be a record (a mapping).", object_id)
+        return
+    for item in spec.item_fields:
+        _check_field(out, path, item, value, refs, object_id)
+    _check_unknown_params(out, path, spec.item_fields, value, object_id)
+
+
 def _coercible_int(value: Any) -> bool:
     try:
         int(str(value).strip())
@@ -460,6 +519,53 @@ def _check_unknown_params(
                 f"{path}.{key}",
                 f"Parameter {key!r} is not used by this type and will be dropped.",
                 object_id,
+            )
+
+
+def _check_searches(
+    out: _Collector,
+    path: str,
+    spec: "ActionSpec | ConditionSpec",
+    node: "ActionNode | ConditionNode",
+) -> None:
+    """Report a ``searches`` entry for a field the sweep cannot search (#2771).
+
+    Only the fields :func:`searchable_lanelet_fields` names become lanelet
+    slots, so an entry on any other key -- a misspelt ``lanelet`` for
+    ``lanelet_id``, a field that is no lanelet -- is read by nothing.  An
+    error when it searches or derives: the document asks for a sweep the run
+    never makes, and runs with the pinned value instead, as the builder drops
+    an ``overrides`` or ``once`` it cannot honour.  A warning when it pins,
+    as for an unknown parameter: it changes nothing either way.
+    """
+    searchable = [f.name for f in searchable_lanelet_fields(spec)]
+    labels = {f.name: f.label for f in spec.fields}
+    for key, choice in node.searches.items():
+        if key in searchable:
+            continue
+        if key in labels:
+            what = (
+                f"{labels[key]} ({key}) is not a lanelet the sweep can search "
+                f"for on {spec.title}"
+            )
+        else:
+            what = f"{spec.title} has no lanelet parameter {key!r}"
+        fields = ", ".join(searchable) if searchable else "none"
+        where = f"{path}.searches.{key}"
+        if choice.searching or choice.deriving:
+            kind = "search" if choice.searching else "derived lanelet"
+            out.error(
+                where,
+                f"{what}, so this {kind} is ignored and the run keeps the "
+                f"pinned value. Searchable lanelet parameters: {fields}.",
+                node.id,
+            )
+        else:
+            out.warn(
+                where,
+                f"{what}; this entry is not used. Searchable lanelet "
+                f"parameters: {fields}.",
+                node.id,
             )
 
 
@@ -576,6 +682,7 @@ def _check_condition(
     for field_spec in spec.fields:
         _check_field(out, path, field_spec, node.params, refs, node.id)
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
+    _check_searches(out, path, spec, node)
     _check_choices(out, path, spec, node.params, node.id)
 
     if owner is not None and owner in condition_refs(node, "action"):
@@ -1010,6 +1117,7 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
     for field_spec in spec.fields:
         _check_field(out, path, field_spec, node.params, refs, node.id)
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
+    _check_searches(out, path, spec, node)
     _check_choices(out, path, spec, node.params, node.id)
     if node.type == "routing":
         _check_routing(out, path, node)
@@ -1280,6 +1388,55 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
         )
     if not _positive(_value(node, "time_scale")):
         out.error(f"{path}.time_scale", "Time scale must be positive.", node.id)
+    _check_speed_profile(out, path, node, timed)
+
+
+def _check_speed_profile(
+    out: _Collector, path: str, node: ActionNode, timed: bool
+) -> None:
+    """A *Set Goal* card's speed profile (*Acceleration*, *Start speed*) is
+    followed only where its speed paces the whole route: Follow or Position
+    mode, no time reference, no waypoint conditions -- what ``RoutingAction``
+    refuses otherwise.  A start speed is where an acceleration ramps from,
+    so it needs one.  Their signs are the fields' own bounds."""
+    accelerating = not _is_blank(node.params.get("acceleration_mps2"))
+    starting = not _is_blank(node.params.get("initial_speed_ms"))
+    if not accelerating and not starting:
+        return
+    if starting and not accelerating:
+        out.error(
+            f"{path}.initial_speed_ms",
+            "A start speed is where an acceleration ramps from: give the "
+            "acceleration too, or leave the start speed empty.",
+            node.id,
+        )
+    field = "acceleration_mps2" if accelerating else "initial_speed_ms"
+    if _value(node, "mode") in (None, "", "driver"):
+        out.error(
+            f"{path}.{field}",
+            "A speed profile (acceleration, start speed) is followed in "
+            "Follow or Position mode; in Driver mode the entity's driver "
+            "keeps its own acceleration.",
+            node.id,
+        )
+    if not accelerating:
+        return
+    if timed:
+        out.error(
+            f"{path}.acceleration_mps2",
+            "An acceleration ramps the speed of a route no time paces: set "
+            "the time reference to None.",
+            node.id,
+        )
+    if any(
+        gate.condition.type != "trajectory_time" for gate in node.advance_conditions
+    ):
+        out.error(
+            f"{path}.acceleration_mps2",
+            "An acceleration ramps the speed of a route whose waypoints wait "
+            "for nothing: remove the waypoint conditions, or the acceleration.",
+            node.id,
+        )
 
 
 def _check_spawn(out: _Collector, path: str, node: ActionNode) -> None:
@@ -1667,6 +1824,7 @@ def _check_entity(
     _check_entity_numbers(out, path, entity)
     _check_goal(out, path, entity, routed=routed_goal)
     _check_model(out, path, entity)
+    _check_color(out, path, entity)
     _check_unread_fields(out, path, entity)
     spawn = entity.spawn
     if routed and (entity.kind == "ego" or spawn.hidden):
@@ -1736,8 +1894,9 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     (``VehicleEntityConfig``, ``ego.initial_speed_kmh``, #1809), once CARLA
     is already running: refused here, it is refused on its path.
     """
+    speed = _plain_number(entity.initial_speed_kmh)
     numbers: list[tuple[str, float]] = [
-        ("initial_speed_kmh", entity.initial_speed_kmh),
+        ("initial_speed_kmh", speed),
         ("spawn.s.value", entity.spawn.s.value),
         ("spawn.t", entity.spawn.t),
         ("spawn.heading", entity.spawn.heading),
@@ -1750,12 +1909,19 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     for key, number in numbers:
         if not math.isfinite(number):
             out.error(f"{path}.{key}", "This must be a finite number.", entity.id)
-    if math.isfinite(entity.initial_speed_kmh) and entity.initial_speed_kmh < 0.0:
+    if math.isfinite(speed) and speed < 0.0:
         out.error(
             f"{path}.initial_speed_kmh",
             "This must be 0 or more: a speed is never below zero.",
             entity.id,
         )
+
+
+def _plain_number(value: "float | str") -> float:
+    """A number field that may hold an expression, as the concrete checks
+    read it: an expression left unresolved (its own error is reported) is
+    ``nan``."""
+    return value if isinstance(value, float) else math.nan
 
 
 def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
@@ -1787,6 +1953,61 @@ def _check_unread_fields(out: _Collector, path: str, entity: Entity) -> None:
         )
 
 
+def _checked_walker_age(out: _Collector, path: str, entity: Entity) -> bool:
+    """Check a ``vehicle_type`` that chooses a pedestrian's walker by its
+    age; return whether *entity* has one (and nothing more is to be checked).
+
+    A pedestrian's ``auto``, ``auto:child`` and ``auto:adult``
+    (:data:`PEDESTRIAN_AUTO_MODELS`) are a walker of the running CARLA of
+    that age, chosen when it is spawned: none takes a size.  No other kind
+    takes ``auto:child`` or ``auto:adult``.
+    """
+    if entity.kind == "pedestrian" and entity.vehicle_type in PEDESTRIAN_AUTO_MODELS:
+        if entity.size is not None:
+            out.error(
+                f"{path}.size",
+                f"A pedestrian of vehicle_type: {entity.vehicle_type} is a "
+                "walker of the server chosen by its age, not by a size, so the "
+                "size would be ignored. Remove it.",
+                entity.id,
+            )
+        return True
+    if entity.vehicle_type in PEDESTRIAN_AUTO_MODELS[1:]:
+        out.error(
+            f"{path}.vehicle_type",
+            f"vehicle_type: {entity.vehicle_type} chooses a pedestrian's walker "
+            f"by its age; a {entity.kind} takes a blueprint or {AUTO_MODEL}.",
+            entity.id,
+        )
+        return True
+    return False
+
+
+def _check_color(out: _Collector, path: str, entity: Entity) -> None:
+    """Check an entity's colour: ``R,G,B`` or a known name, on a kind spawned
+    from a vehicle blueprint (whose ``color`` attribute it sets).
+
+    A walker blueprint has no colour to set, so one on a pedestrian would be
+    dropped in silence; it is refused instead.  Whether the blueprint the run
+    spawns has the attribute only the server can say: the run warns when it
+    has not (``entity._spawn.spawn_vehicle_actor``).
+    """
+    if entity.color is None:
+        return
+    if entity.kind not in COLOR_KINDS:
+        out.error(
+            f"{path}.color",
+            f"A {entity.kind} has no colour to set: a colour is a vehicle "
+            "blueprint's color attribute. Remove it.",
+            entity.id,
+        )
+        return
+    try:
+        color_attribute(entity.color)
+    except ValueError as exc:
+        out.error(f"{path}.color", str(exc), entity.id)
+
+
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     """Check the blueprint belongs to the family this kind spawns from.
 
@@ -1799,15 +2020,18 @@ def _check_model(out: _Collector, path: str, entity: Entity) -> None:
     A motorcycle's ``auto`` is whichever motorcycle the running CARLA has, so
     it needs no size and takes none.  Whether a named blueprint is a
     motorcycle's only the server can say; it is refused when it is spawned.
+    A bicycle's alike.
     """
+    if _checked_walker_age(out, path, entity):
+        return
     wanted = "walker." if entity.kind == "pedestrian" else "vehicle."
     if entity.vehicle_type == AUTO_MODEL:
-        if entity.kind == "motorcycle":
+        if entity.kind in ("motorcycle", "bicycle"):
             if entity.size is not None:
                 out.error(
                     f"{path}.size",
-                    f"A motorcycle of vehicle_type: {AUTO_MODEL} is whichever "
-                    "motorcycle the server has, so the size would be ignored. "
+                    f"A {entity.kind} of vehicle_type: {AUTO_MODEL} is whichever "
+                    f"{entity.kind} the server has, so the size would be ignored. "
                     "Remove it.",
                     entity.id,
                 )
@@ -2008,6 +2232,173 @@ def _check_step_order(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
+def _blocked(node: ConditionNode, stuck: set[str]) -> bool:
+    """Whether the condition tree *node* cannot hold before an action in
+    *stuck* has fired.
+
+    An Action State waits on its action unless the state is Standby, which
+    holds before the action fires.  ALL, STICKY, PERSISTENT (and any other
+    composition) are blocked by a blocked child; ANY only when every child
+    is; NOT only when it does not hold while its child is pending
+    (``holds_when_pending``, off by default): the default one stays pending
+    while its child is.
+    """
+    refs = condition_refs(node, "action")
+    if refs:
+        standby = node.type == "action_state" and (
+            str(node.params.get("state") or "") == ActionState.STANDBY.value
+        )
+        if not standby and any(ref in stuck for ref in refs):
+            return True
+    if node.type == "any":
+        return bool(node.children) and all(
+            _blocked(child, stuck) for child in node.children
+        )
+    if node.type == "not" and _holds_when_pending(node):
+        return False
+    return any(_blocked(child, stuck) for child in node.children)
+
+
+def _cycle_sets(edges: dict[str, set[str]], order: dict[str, int]) -> list[set[str]]:
+    """The strongly connected sets of two or more nodes of *edges*, in *order*.
+
+    The documents are small (tens of actions), so each node's reach is simply
+    searched rather than run through Tarjan's algorithm.
+    """
+    reach: dict[str, set[str]] = {}
+    for start in edges:
+        seen: set[str] = set()
+        queue = deque(edges[start])
+        while queue:
+            node = queue.popleft()
+            if node not in seen:
+                seen.add(node)
+                queue.extend(edges.get(node, ()))
+        reach[start] = seen
+
+    found: list[set[str]] = []
+    covered: set[str] = set()
+    for start in sorted(edges, key=lambda a: order[a]):
+        if start in covered or start not in reach[start]:
+            continue
+        members = {n for n in reach[start] if start in reach.get(n, ())}
+        covered |= members
+        found.append(members)
+    return found
+
+
+def _path(
+    source: str,
+    target: str,
+    edges: dict[str, set[str]],
+    members: set[str],
+    order: dict[str, int],
+) -> list[str]:
+    """The shortest path of one edge or more from *source* to *target* within
+    *members*, both ends included: a cycle when they are the same node."""
+    parents: dict[str, str] = {}
+    queue = deque([source])
+    while queue:
+        node = queue.popleft()
+        for succ in sorted(edges.get(node, ()), key=lambda a: order[a]):
+            if succ not in members:
+                continue
+            if succ == target:
+                path = [node]
+                while path[-1] != source:
+                    path.append(parents[path[-1]])
+                return [*reversed(path), target]
+            if succ not in parents:
+                parents[succ] = node
+                queue.append(succ)
+    return [source, target]  # pragma: no cover -- both are on one cycle
+
+
+def _check_trigger_cycles(out: _Collector, document: ScenarioDocument) -> None:
+    """Report actions whose triggers wait on each other in a cycle (#2771).
+
+    An action waiting on its own completion is :func:`_check_condition`'s;
+    this is the same deadlock through other actions: ``a_one`` waits on
+    ``a_two`` completing and ``a_two`` on ``a_one``, so neither fires first.
+
+    The actions that never fire are the largest set each of whose triggers is
+    :func:`_blocked` by the set itself: start from every triggered action and
+    drop the ones that could fire, until none can.  Each cycle among what is
+    left is an error.  A cycle of references that is not among them -- one
+    link under an ANY with another way to hold, a NOT that holds while its
+    child is pending, or a wait for Standby -- is a warning: the actions can
+    fire, but none of them can be drawn after everything it waits on, and the
+    canvas leaves their layout as it is
+    (:meth:`~.models.ScenarioDocument.enforce_dependency_order`).  An action
+    that only waits on a cycle is not reported again.
+
+    Only triggers are walked, as :meth:`~.models.ScenarioDocument.action_dependencies`
+    walks them: a waypoint condition holds its entity at a vertex once its
+    action has fired, so it never keeps an action from firing.
+    """
+    order: dict[str, int] = {}
+    for index, action in enumerate(document.actions):
+        order.setdefault(action.id, index)
+    triggers: dict[str, ConditionNode] = {}
+    for action in document.actions:
+        if action.trigger is not None:
+            triggers.setdefault(action.id, action.trigger)
+    edges = {
+        action_id: {
+            ref
+            for node in trigger.walk()
+            for ref in condition_refs(node, "action")
+            # A self-reference is _check_condition's error; an unknown id is
+            # _check_field's.
+            if ref in order and ref != action_id
+        }
+        for action_id, trigger in triggers.items()
+    }
+
+    stuck = set(triggers)
+    while True:
+        firing = {a for a in stuck if not _blocked(triggers[a], stuck)}
+        if not firing:
+            break
+        stuck -= firing
+    stuck_edges = {a: edges[a] & stuck for a in stuck}
+
+    def names(members: set[str]) -> str:
+        return ", ".join(repr(a) for a in sorted(members, key=lambda a: order[a]))
+
+    deadlocked: list[set[str]] = []
+    for members in _cycle_sets(stuck_edges, order):
+        deadlocked.append(members)
+        first = min(members, key=lambda a: order[a])
+        cycle = _path(first, first, stuck_edges, members, order)
+        out.error(
+            f"actions[{order[first]}].trigger",
+            f"Triggers wait on each other in a cycle: {' -> '.join(cycle)}. "
+            f"Each of {names(members)} needs another of them to fire first, so "
+            "none of them ever fires. Make one of them wait on something "
+            "outside the cycle.",
+            first,
+        )
+    for members in _cycle_sets(edges, order):
+        if members in deadlocked:
+            continue
+        # Not all of them are stuck, or the stuck ones alone would form this
+        # same set: start the cycle shown at one that can fire.
+        source = min(members - stuck, key=lambda a: order[a])
+        target = min(edges[source] & members, key=lambda a: order[a])
+        cycle = [source, *_path(target, source, edges, members, order)]
+        out.warn(
+            f"actions[{order[source]}].trigger",
+            f"Triggers refer to each other in a cycle: {' -> '.join(cycle)}. "
+            "Not every link is needed -- one sits under an Any with another "
+            "way to hold, or a Not that holds while its child is pending, or "
+            f"waits for Standby -- so the cycle need not keep {names(members)} "
+            "from firing, but none of them can be drawn after everything it "
+            "waits on.",
+            source,
+        )
+
+
 def _check_hidden_spawns(out: _Collector, document: ScenarioDocument) -> None:
     """An entity spawned out of the world needs something to bring it in.
 
@@ -2085,6 +2476,223 @@ def _check_declared_spawns(out: _Collector, document: ScenarioDocument) -> None:
             )
 
 
+def _paces_by_speed(action: ActionNode) -> bool:
+    """Whether a *Set Goal* card drives its entity along a path paced by a
+    speed, which a *Change Path Speed* card can retime: Follow or Position
+    mode, no time reference, no waypoint conditions other than times (which
+    no time reference reads)."""
+    if _value(action, "mode") not in ("follow", "position"):
+        return False
+    domain = _value(action, "time_domain")
+    if not _is_blank(domain) and domain != "none":
+        return False
+    return all(
+        gate.condition.type == "trajectory_time" for gate in action.advance_conditions
+    )
+
+
+def _check_path_speed_cards(out: _Collector, document: ScenarioDocument) -> None:
+    """A *Change Path Speed* card retimes the path run of a *Set Goal* card
+    on the same entity (``FollowSpeedAction``): one on an entity no such card
+    drives along a speed-paced path -- Follow or Position mode, untimed and
+    ungated -- only warns at run time and changes nothing.  A warning here:
+    which card holds the entity when it fires is the run's to say."""
+    pacing = {
+        str(action.actor)
+        for action in document.actions
+        if action.type == "routing"
+        and action.actor is not None
+        and _paces_by_speed(action)
+    }
+    for index, action in enumerate(document.actions):
+        if action.type != "follow_speed" or action.actor is None:
+            continue
+        if str(action.actor) in pacing:
+            continue
+        entity = document.entity(str(action.actor))
+        name = entity.display_name if entity is not None else str(action.actor)
+        out.warn(
+            f"actions[{index}].actor",
+            f"No Set Goal card drives {name} along a path paced by a speed "
+            "(Follow or Position mode, time reference None, no waypoint "
+            "conditions), so this Change Path Speed card has no path speed to "
+            "change: it would only warn when it fires.",
+            action.id,
+        )
+
+
+def _names_arrival_place(action: ActionNode, prefix: str) -> bool:
+    """Whether an Arrive Together card names one of its points (*prefix*
+    ``""`` or ``partner_``): a route pose, or a lanelet above 0."""
+    route = action.params.get(f"{prefix}position")
+    if route and not _is_blank(route):
+        return True
+    lanelet = _node_number(action, f"{prefix}lanelet_id")
+    return lanelet is not None and lanelet > 0
+
+
+#: The fields of an Arrive Together card read only where the paths cross.
+_CROSSING_OFFSETS = (
+    "partner_reference_ahead_m",
+    "across_partner_m",
+    "actor_reference_ahead_m",
+)
+
+
+#: The fields of an Arrive Together card read only where reference points meet.
+_REFERENCE_POINTS = ("partner_reference", "actor_reference")
+
+
+def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) -> None:
+    """An *Arrive Together* card (``ArriveTogetherAction``) is consistent:
+    both points given (or found where the paths cross, with no point given),
+    one final speed at most, one steady state at most and only with a final
+    speed, a final speed within the max speed, a partner that is not the
+    actor itself; its actor driven along a speed-paced path by a *Set Goal*
+    card (a warning: the run waits for one), and offsets only where they are
+    read (a warning).  Route poses are checked against the route search with
+    the other route rows (:func:`validate_document`)."""
+    pacing = {
+        str(action.actor)
+        for action in document.actions
+        if action.type == "routing"
+        and action.actor is not None
+        and _paces_by_speed(action)
+    }
+    for index, action in enumerate(document.actions):
+        if action.type != "arrive_together":
+            continue
+        path = f"actions[{index}]"
+        meet = _value(action, "meet")
+        crossing = meet in ("paths_cross", "reference_points")
+        if meet != "reference_points":
+            for name in _REFERENCE_POINTS:
+                if not _is_blank(action.params.get(name)):
+                    out.warn(
+                        f"{path}.{name}",
+                        "A reference point is read only where reference points "
+                        "meet (Points: Where reference points meet).",
+                        action.id,
+                    )
+        if crossing:
+            for prefix in ("", "partner_"):
+                if _names_arrival_place(action, prefix):
+                    out.warn(
+                        f"{path}.{prefix}position",
+                        "Points found where the paths cross or the reference "
+                        "points meet take no position: this one is not read.",
+                        action.id,
+                    )
+            if meet == "reference_points":
+                for name in _CROSSING_OFFSETS:
+                    offset = _node_number(action, name)
+                    if offset is not None and offset != 0.0:
+                        out.warn(
+                            f"{path}.{name}",
+                            "This offset is read only where the paths cross; "
+                            "where reference points meet, give the points "
+                            "(Partner's reference point, Its reference point).",
+                            action.id,
+                        )
+        else:
+            for prefix, whose in (("", "its"), ("partner_", "the partner's")):
+                if not _names_arrival_place(action, prefix):
+                    out.error(
+                        f"{path}.{prefix}position",
+                        f"Arrive Together needs {whose} point: a route pose or "
+                        "a lanelet (or Points: Where the paths cross).",
+                        action.id,
+                    )
+            for name in _CROSSING_OFFSETS:
+                offset = _node_number(action, name)
+                if offset is not None and offset != 0.0:
+                    out.warn(
+                        f"{path}.{name}",
+                        "This offset is read only where the paths cross "
+                        "(Points: Where the paths cross); at given positions "
+                        "it is not.",
+                        action.id,
+                    )
+        finals = [
+            name
+            for name in (
+                "final_speed_ms",
+                "final_speed_delta_ms",
+                "final_speed_factor",
+            )
+            if _node_number(action, name) is not None
+        ]
+        if len(finals) > 1:
+            out.error(
+                f"{path}.{finals[1]}",
+                f"Give one final speed, not {' and '.join(finals)}.",
+                action.id,
+            )
+        steady = [
+            name
+            for name in ("steady_state_time_s", "steady_state_distance_m")
+            if _node_number(action, name) is not None
+        ]
+        if len(steady) > 1:
+            out.error(
+                f"{path}.steady_state_distance_m",
+                "A steady state is a time or a distance, not both.",
+                action.id,
+            )
+        if steady and not finals:
+            out.error(
+                f"{path}.{steady[0]}",
+                "A steady state holds the final speed: give a final speed "
+                "(absolute, or relative to the partner).",
+                action.id,
+            )
+        final = _node_number(action, "final_speed_ms")
+        top = _node_number(action, "max_speed_ms")
+        if final is not None and top is not None and final > top:
+            out.error(
+                f"{path}.final_speed_ms",
+                f"The final speed {final:g} m/s is above the max speed {top:g} m/s.",
+                action.id,
+            )
+        partner = action.params.get("partner")
+        partner_id = (
+            str(partner)
+            if not _is_blank(partner)
+            else (document.ego.id if document.ego is not None else None)
+        )
+        if action.actor is not None and partner_id == str(action.actor):
+            out.error(
+                f"{path}.partner",
+                "An entity cannot arrive together with itself: pick another partner.",
+                action.id,
+            )
+        if action.actor is not None and str(action.actor) not in pacing:
+            entity = document.entity(str(action.actor))
+            name = entity.display_name if entity is not None else str(action.actor)
+            out.warn(
+                f"{path}.actor",
+                f"No Set Goal card drives {name} along a path paced by a speed "
+                "(Follow or Position mode, time reference None, no waypoint "
+                "conditions), so this Arrive Together card has no pace to "
+                "retime: it would wait for one.",
+                action.id,
+            )
+        if (
+            crossing
+            and partner_id is not None
+            and document.ego is not None
+            and partner_id == document.ego.id
+            and document.route is None
+        ):
+            out.warn(
+                f"{path}.meet",
+                "Where the paths cross (or reference points meet), the ego's "
+                "path is the scenario route; without a route search it is "
+                "taken as straight ahead of the ego.",
+                action.id,
+            )
+
+
 def _check_id(out: _Collector, scenario_id: str) -> None:
     """Check the package the id *scenario_id* exports as (#1695).
 
@@ -2112,7 +2720,32 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
 
     Errors block compilation and package export; warnings are advisory (an
     incomplete draft is still saveable).
+
+    A document with parameters, a sweep or expressions (``${...}``,
+    :mod:`.parameters`) is checked as written -- its parameters, its sweep,
+    each expression -- and then as the concrete scenario it is at the
+    parameters' defaults and at each point of its grid
+    (:func:`_validate_parameterised`).
     """
+    if (
+        document.parameters
+        or document.sweep is not None
+        or _holds_expressions(document)
+    ):
+        report = _validate_parameterised(document)
+    else:
+        report = _validate_concrete(document)
+    # On the document as written: which ``enabled`` may be false is a
+    # statement about every case, which no one case's scenario holds.
+    switches = _Collector()
+    _check_enabled(switches, document)
+    if not switches.issues:
+        return report
+    return ValidationReport(issues=report.issues + tuple(switches.issues))
+
+
+def _validate_concrete(document: ScenarioDocument) -> ValidationReport:
+    """Every problem of a *document* that holds no expression."""
     out = _Collector()
     _check_id(out, document.id)
 
@@ -2153,11 +2786,14 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
         _check_action(out, f"actions[{index}]", action, refs)
 
     _check_step_order(out, document)
+    _check_trigger_cycles(out, document)
     _check_untriggered_actions(out, document)
     _check_init_triggers(out, document)
     _check_duplicate_ego_routing(out, document)
     _check_hidden_spawns(out, document)
     _check_declared_spawns(out, document)
+    _check_path_speed_cards(out, document)
+    _check_arrive_together_cards(out, document)
 
     for index, condition in enumerate(document.assertions.pass_conditions):
         _check_condition(
@@ -2181,7 +2817,8 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
             "No FAIL condition: without a timeout the scenario can run forever.",
         )
 
-    if not math.isfinite(document.timeout_seconds) or document.timeout_seconds <= 0:
+    timeout = _plain_number(document.timeout_seconds)
+    if not math.isfinite(timeout) or timeout <= 0:
         # NaN fails every comparison: a NaN timeout never fires.
         out.error(
             "timeout_seconds", "The scenario timeout must be positive and finite."
@@ -2195,6 +2832,521 @@ def validate_document(document: ScenarioDocument) -> ValidationReport:
     _check_gate(out, document)
 
     return ValidationReport(issues=tuple(out.issues))
+
+
+# ---------------------------------------------------------------------------
+# Parameters, cases and expressions
+# ---------------------------------------------------------------------------
+
+
+def _holds_expressions(document: ScenarioDocument) -> bool:
+    """Whether any place of *document* an expression may be in holds one."""
+    return any(
+        has_expression(value) for _, value in document_expression_sites(document)
+    )
+
+
+def _check_parameters(out: _Collector, document: ScenarioDocument) -> None:
+    """Check the declared parameters: names, ranges, defaults."""
+    seen: dict[str, int] = {}
+    for index, parameter in enumerate(document.parameters):
+        path = f"parameters[{index}]"
+        name = parameter.name
+        if not PARAMETER_NAME_PATTERN.fullmatch(name):
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} must be lower_snake_case starting with "
+                "a letter: expressions read it, and a run sets it with "
+                "scenario.params.<name>=<value>.",
+            )
+        elif name in EXPRESSION_FUNCTIONS:
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} is the name of an expression function.",
+            )
+        elif name in EXPRESSION_CONSTANTS:
+            out.error(
+                f"{path}.name",
+                f"Parameter name {name!r} is the name of an expression constant.",
+            )
+        if name in seen:
+            out.error(
+                f"{path}.name",
+                f"Duplicate parameter name {name!r}: parameters[{seen[name]}] "
+                "has it too.",
+            )
+        else:
+            seen[name] = index
+        numbers = [("default", parameter.default)]
+        numbers += [
+            (key, value)
+            for key, value in (("min", parameter.min), ("max", parameter.max))
+            if value is not None
+        ]
+        finite = True
+        for key, value in numbers:
+            if not math.isfinite(value):
+                out.error(f"{path}.{key}", "This must be a finite number.")
+                finite = False
+        if not finite:
+            continue
+        if (
+            parameter.min is not None
+            and parameter.max is not None
+            and parameter.min > parameter.max
+        ):
+            out.error(
+                f"{path}.min",
+                f"min ({parameter.min:g}) is above max ({parameter.max:g}).",
+            )
+        elif not _in_range(parameter, parameter.default):
+            out.error(
+                f"{path}.default",
+                f"The default {parameter.default:g} is outside the parameter's "
+                f"range {_range_shown(parameter)}.",
+            )
+
+
+def _in_range(parameter: Any, value: float) -> bool:
+    return not (
+        (parameter.min is not None and value < parameter.min)
+        or (parameter.max is not None and value > parameter.max)
+    )
+
+
+def _range_shown(parameter: Any) -> str:
+    low = "-inf" if parameter.min is None else f"{parameter.min:g}"
+    high = "inf" if parameter.max is None else f"{parameter.max:g}"
+    return f"[{low}, {high}]"
+
+
+#: How many of a document's grid points the validator checks the concrete
+#: scenario at; the expressions are evaluated at every one of them.
+_CONCRETE_POINTS = 200
+#: How many grid points the validator enumerates at most.
+_GRID_POINTS = 5000
+
+
+@dataclass(frozen=True)
+class _GridPoint:
+    """One set of parameter values the validator checks the document at."""
+
+    label: str
+    values: dict[str, float]
+
+
+def _check_document_sweep(
+    out: _Collector, document: ScenarioDocument
+) -> tuple[list[_GridPoint], set[str]]:
+    """Check the document's sweep, and return the grid points it lays out
+    (every enumerated combination the relations keep, its derived values
+    worked out, the defaults standing in for the rest) with the parameters
+    a derived key reads.
+
+    The sweep's sections are read by the sweeper's own parsers
+    (:mod:`~autoware_carla_scenario.sweeper.grid`), with the document's
+    parameter names as their keys, so a section the export would refuse is
+    refused here, naming it.
+    """
+    from ..sweeper.expand import check_constraint_keys  # noqa: PLC0415
+    from ..sweeper.distributions import (  # noqa: PLC0415
+        ValuesDistribution,
+        parse_distribution,
+    )
+    from ..sweeper.grid import parse_grid  # noqa: PLC0415
+    from ..sweeper.relations import (  # noqa: PLC0415
+        Relation,
+        parse_relation,
+        parse_term,
+    )
+
+    sweep = document.sweep
+    defaults = parameter_values(document)
+    if sweep is None:
+        return [], set()
+    declared = set(defaults)
+    shown = ", ".join(sorted(declared)) or "none"
+    ok = True
+
+    def undeclared(path: str, keys: Any, what: str) -> bool:
+        unknown = sorted(str(k) for k in keys if str(k) not in declared)
+        if unknown:
+            out.error(
+                path,
+                f"{what} names {', '.join(map(repr, unknown))}, which is no "
+                f"declared parameter (declared: {shown}).",
+            )
+        return bool(unknown)
+
+    distributions: dict[str, Any] = {}
+    for name, items in sweep.constraints.items():
+        path = f"sweep.constraints.{name}"
+        if undeclared(path, [name], "The sweep"):
+            ok = False
+            continue
+        try:
+            parsed = parse_distribution(name, items)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        distributions[name] = parsed
+        parameter = document.parameter(name)
+        assert parameter is not None  # noqa: S101 -- declared, checked above
+        values = (
+            parsed.values
+            if isinstance(parsed, ValuesDistribution)
+            else [v for v in (parsed.low, parsed.high) if math.isfinite(v)]
+        )
+        outside = [v for v in values if not _in_range(parameter, v)]
+        if outside:
+            out.error(
+                path,
+                f"{', '.join(f'{v:g}' for v in outside)} is outside {name}'s "
+                f"range {_range_shown(parameter)}.",
+            )
+    derived_reads: set[str] = set()
+    for name, text in sweep.derived.items():
+        path = f"sweep.derived.{name}"
+        if undeclared(path, [name], "The sweep"):
+            ok = False
+            continue
+        try:
+            term = parse_term(text, path)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        derived_reads |= set(term.keys)
+        if undeclared(path, term.keys, f"Derived {name}"):
+            ok = False
+    relations: list[Relation] = []
+    for index, text in enumerate(sweep.relations):
+        path = f"sweep.relations[{index}]"
+        try:
+            relation = parse_relation(text, path)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        relations.append(relation)
+        if undeclared(path, relation.keys, "The relation"):
+            ok = False
+    for tag, text in sweep.tags.items():
+        path = f"sweep.tags.{tag}"
+        try:
+            relation = parse_relation(text, path)
+        except ValueError as exc:
+            out.error(path, str(exc))
+            ok = False
+            continue
+        if undeclared(path, relation.keys, f"Tag {tag!r}"):
+            ok = False
+    if not ok:
+        return [], derived_reads
+    raw = sweep.to_dict()
+    try:
+        # The export adds the cases the grid applies to -- the route search,
+        # or the lanelet constraint the placement sweeps -- beside the
+        # document's own sweep (build_scenario_config): judged as expanding
+        # with them (#2813).
+        check_constraint_keys(
+            raw,
+            expands=document.route is not None or swept_slot(document) is not None,
+        )
+        grid = parse_grid(raw, distributions)
+    except ValueError as exc:
+        out.error("sweep", str(exc))
+        return [], derived_reads
+    if math.prod(len(d.values) for d in grid.enumerated.values()) > _GRID_POINTS:
+        out.warn(
+            "sweep.constraints",
+            f"The grid has more than {_GRID_POINTS} combinations; only the "
+            "defaults are checked.",
+        )
+        return [], derived_reads
+    drawn = {
+        k for k, d in distributions.items() if not isinstance(d, ValuesDistribution)
+    }
+    points: list[_GridPoint] = []
+    try:
+        combos = grid.combinations(lambda key: defaults.get(key))
+    except ValueError as exc:
+        out.error("sweep.derived", str(exc))
+        return [], derived_reads
+    for pairs in combos:
+        point = dict(defaults)
+        point.update(pairs)
+        if not all(
+            relation.holds(point) for relation in relations if not relation.keys & drawn
+        ):
+            continue
+        label = ", ".join(f"{k}={v:g}" for k, v in pairs) or "the defaults"
+        points.append(_GridPoint(f"At {label}", point))
+    if grid.enumerated and not points:
+        out.error(
+            "sweep.relations",
+            "The relations hold for none of the grid's combinations: the sweep "
+            "expands to no case.",
+        )
+    return points, derived_reads
+
+
+def _check_expressions(
+    out: _Collector,
+    document: ScenarioDocument,
+    points: list[_GridPoint],
+    derived_reads: set[str],
+) -> set[str]:
+    """Check every expression: its syntax, its names, and its value at the
+    defaults and at each grid point.  Returns the paths an expression error
+    was reported at, whose follow-on problems the concrete checks then leave
+    unsaid."""
+    declared = {p.name for p in document.parameters}
+    shown = ", ".join(sorted(declared)) or "none"
+    bad: set[str] = set()
+    used: set[str] = set(derived_reads)
+    sound: list[tuple[str, Any]] = []
+    for path, value in document_expression_sites(document):
+        if not has_expression(value):
+            continue
+        ok = True
+        for text in expression_texts(value):
+            try:
+                parsed = parse_expression(text)
+            except ExpressionError as exc:
+                out.error(path, f"Expression ${{{text}}}: {exc}")
+                ok = False
+                continue
+            used |= parsed.names
+            unknown = sorted(parsed.names - declared)
+            if unknown:
+                out.error(
+                    path,
+                    f"Expression ${{{text}}} names {', '.join(map(repr, unknown))}, "
+                    f"which is no declared parameter (declared: {shown}).",
+                )
+                ok = False
+        if ok:
+            sound.append((path, value))
+        else:
+            bad.add(path)
+    for index, parameter in enumerate(document.parameters):
+        if parameter.name not in used:
+            out.warn(
+                f"parameters[{index}]",
+                f"Parameter {parameter.name!r} is not read by any expression.",
+            )
+    grids = [_GridPoint("At the defaults", parameter_values(document)), *points]
+    for path, value in sound:
+        for point in grids:
+            try:
+                substitute(value, point.values)
+            except ExpressionError as exc:
+                out.error(path, f"{point.label}: {exc}")
+                bad.add(path)
+                break
+    return bad
+
+
+def _resolved(
+    out: _Collector, document: ScenarioDocument, values: dict[str, float], label: str
+) -> Optional[ScenarioDocument]:
+    """*document* at *values* (:func:`~.parameters.resolve_document`, not
+    strict), or ``None`` when a value an expression gives is one its field
+    refuses -- a negative route length -- which is reported at the field,
+    with *label*."""
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    try:
+        return resolve_document(document, values=values, strict=False)
+    except ValidationError as exc:
+        for error in exc.errors():
+            if error["type"] == "string_type":
+                # The expression branch of a number-or-expression field.
+                continue
+            path = ".".join(
+                f"[{part}]" if isinstance(part, int) else str(part)
+                for part in error["loc"]
+                if part not in ("constrained-float", "str")
+            ).replace(".[", "[")
+            out.error(path, f"{label}: {error['msg']}.")
+        return None
+
+
+def _validate_parameterised(document: ScenarioDocument) -> ValidationReport:
+    """Every problem of a *document* with parameters, a sweep or expressions.
+
+    Its parameters, its sweep and its expressions are checked as written;
+    then the concrete scenario it is at the parameters' defaults is checked
+    as any document is (:func:`_validate_concrete`), and so is the one each
+    point of its grid makes (the first :data:`_CONCRETE_POINTS`), an error
+    that one has and the defaults' has not said with the point's values.
+    An issue at a path an expression error was reported at is left out: it
+    is that error's consequence.
+    """
+    out = _Collector()
+    _check_parameters(out, document)
+    points, derived_reads = _check_document_sweep(out, document)
+    bad = _check_expressions(out, document, points, derived_reads)
+
+    def follows(issue: Issue) -> bool:
+        return any(
+            issue.path == path or issue.path.startswith(f"{path}.") for path in bad
+        )
+
+    resolved = _resolved(out, document, parameter_values(document), "At the defaults")
+    if resolved is None:
+        return ValidationReport(issues=tuple(out.issues))
+    base = _validate_concrete(resolved).issues
+    out.issues.extend(issue for issue in base if not follows(issue))
+    seen = {(issue.path, issue.message) for issue in base}
+    if not bad:
+        for point in points[:_CONCRETE_POINTS]:
+            concrete = _resolved(out, document, point.values, point.label)
+            if concrete is None:
+                continue
+            for issue in _validate_concrete(concrete).errors:
+                if (issue.path, issue.message) in seen:
+                    continue
+                seen.add((issue.path, issue.message))
+                out.error(
+                    issue.path, f"{point.label}: {issue.message}", issue.object_id
+                )
+    return ValidationReport(issues=tuple(out.issues))
+
+
+# ---------------------------------------------------------------------------
+# Actions and entities only some cases have (``enabled``)
+# ---------------------------------------------------------------------------
+
+
+def _enabled_text(value: "bool | str") -> str:
+    """An ``enabled`` as a message quotes it."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return value
+
+
+def _reference_sites(
+    document: ScenarioDocument,
+) -> "list[tuple[str, Optional[ActionNode], str, str]]":
+    """Every place that names an action or an entity, as ``(path, owner,
+    kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
+    whose trigger, waypoint condition or parameter it is (``None`` in an
+    assertion).  A condition is reported at its own node's path."""
+    found: list[tuple[str, Optional[ActionNode], str, str]] = []
+
+    def walk(path: str, owner: Optional[ActionNode], node: ConditionNode) -> None:
+        for kind in ("action", "entity"):
+            for ref in condition_refs(node, kind):
+                found.append((path, owner, kind, ref))
+        for index, child in enumerate(node.children):
+            walk(f"{path}.children[{index}]", owner, child)
+
+    for index, action in enumerate(document.actions):
+        path = f"actions[{index}]"
+        spec = get_action_spec(action.type)
+        if spec is not None:
+            for field_spec, holder in field_holders(spec.fields, action.params):
+                value = holder.get(field_spec.name)
+                if field_spec.kind == "entity" and value:
+                    found.append(
+                        (
+                            f"{path}.params.{field_spec.name}",
+                            action,
+                            "entity",
+                            str(value),
+                        )
+                    )
+        if action.trigger is not None:
+            walk(f"{path}.trigger", action, action.trigger)
+        for gate_index, gate in enumerate(action.advance_conditions):
+            walk(
+                f"{path}.advance_conditions[{gate_index}].condition",
+                action,
+                gate.condition,
+            )
+    for index, node in enumerate(document.assertions.pass_conditions):
+        walk(f"assertions.pass[{index}]", None, node)
+    for index, node in enumerate(document.assertions.fail_conditions):
+        walk(f"assertions.fail[{index}]", None, node)
+    return found
+
+
+def _switches(
+    document: ScenarioDocument, action: ActionNode
+) -> "frozenset[bool | str]":
+    """The ``enabled`` values that leave *action* out of a case: its own and
+    its entity's, those that can be false."""
+    values: set[bool | str] = set()
+    if can_be_disabled(action.enabled):
+        values.add(action.enabled)
+    entity = document.entity(action.actor) if action.actor else None
+    if entity is not None and can_be_disabled(entity.enabled):
+        values.add(entity.enabled)
+    return frozenset(values)
+
+
+def _check_enabled(out: _Collector, document: ScenarioDocument) -> None:
+    """Check the ``enabled`` switches of the entities and the actions.
+
+    The ego is never disabled: every run has it.  A disabled action is not
+    built, and a disabled entity is not spawned, so whatever else names one
+    that can be disabled -- an ``action_state`` condition waiting on the
+    action, a collision or a distance condition watching the entity -- is
+    warned of: in the cases that leave it out, the condition sees an action
+    that never started (``standbyState``) or no such actor.  A reference left
+    out with it -- in the entity's own actions, or in an action switched by
+    the same ``enabled`` -- is not.
+    """
+    for index, entity in enumerate(document.entities):
+        if entity.kind == "ego" and can_be_disabled(entity.enabled):
+            out.error(
+                f"entities[{index}].enabled",
+                "The ego cannot be disabled: every run has it.",
+                entity.id,
+            )
+    disabled_actions = {
+        a.id: switches for a in document.actions if (switches := _switches(document, a))
+    }
+    disabled_entities = {
+        e.id: e.enabled
+        for e in document.entities
+        if e.kind != "ego" and can_be_disabled(e.enabled)
+    }
+    if not disabled_actions and not disabled_entities:
+        return
+    for path, owner, kind, ref in _reference_sites(document):
+        owner_switches = _switches(document, owner) if owner else frozenset()
+        if kind == "action" and ref in disabled_actions:
+            if owner is not None and (
+                owner.id == ref or disabled_actions[ref] <= owner_switches
+            ):
+                continue
+            target = document.action(ref)
+            name = (target.title or ref) if target is not None else ref
+            when = ", ".join(sorted(map(_enabled_text, disabled_actions[ref])))
+            out.warn(
+                path,
+                f"This waits on {name!r}, which is disabled in some cases "
+                f"(enabled: {when}). Where it is, the action is never built and "
+                "this condition sees it never started (standbyState).",
+                owner.id if owner is not None else None,
+            )
+        elif kind == "entity" and ref in disabled_entities:
+            switch = disabled_entities[ref]
+            if owner is not None and (owner.actor == ref or switch in owner_switches):
+                continue
+            named = document.entity(ref)
+            name = named.display_name if named is not None else ref
+            out.warn(
+                path,
+                f"This names {name!r}, which is disabled in some cases (enabled: "
+                f"{_enabled_text(switch)}). Where it is, it is not spawned and "
+                "this condition sees no such actor.",
+                owner.id if owner is not None else None,
+            )
 
 
 def _condition_ids(path: str, node: ConditionNode) -> list[tuple[str, str, str]]:
@@ -2315,6 +3467,53 @@ def _route_sets_goal(document: ScenarioDocument) -> bool:
     return document.route is not None and document.route.ego_goal
 
 
+def _crossing_unasked(
+    route: RouteSearch,
+    junction: int,
+    approach: str,
+    turn: Optional[str],
+    path: Optional[int],
+) -> Optional[str]:
+    """Why a place where the path from *approach* (turning *turn*, the
+    *path*-th) through junction *junction* crosses the ego's route may not
+    exist on every match -- the route search does not ask for it with
+    ``crosses: yes`` -- or ``None`` when it does (or there is no such
+    junction, reported elsewhere)."""
+    segments = [s for s in route.segments if s.kind == "junction"]
+    if junction < 0 or junction >= len(segments):
+        return None
+    for entry in segments[junction].paths:
+        if entry.approach != approach or (turn is not None and entry.turn != turn):
+            continue
+        if entry.path != path:
+            continue
+        if entry.crosses == "yes":
+            return None
+    turning = "" if turn is None else f", turn: {turn}"
+    which = "" if path is None else f", path: {path}"
+    return (
+        f"where the path from the {approach} through junction {junction} "
+        "crosses the route is found on the map, and the route search does not "
+        f"ask for one: a match whose path does not cross is refused when the "
+        f"case runs. Add {{approach: {approach}{turning}{which}, crosses: "
+        f'"yes"}} to junction {junction}\'s paths'
+    )
+
+
+def _anchor_crossing_unasked(route: RouteSearch, anchor: Any) -> Optional[str]:
+    """:func:`_crossing_unasked` for a ``cross:`` route anchor."""
+    if anchor is None or not str(anchor).strip():
+        return None
+    try:
+        kind, index, end = parse_anchor(str(anchor))
+        if kind != "cross":
+            return None
+        approach, turn, path = parse_cross(end)
+    except ValueError:
+        return None
+    return _crossing_unasked(route, index, approach, turn, path)
+
+
 def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     """Check a logical scenario's route search, and everything measured on it.
 
@@ -2384,6 +3583,22 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 )
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
+                continue
+            unasked = _anchor_crossing_unasked(route, row.get("anchor"))
+            if (
+                unasked is None
+                and row.get("kind") == "crossing"
+                and row.get("origin") == "cross"
+            ):
+                unasked = _crossing_unasked(
+                    route,
+                    int(row["junction"]),
+                    str(row["approach"]),
+                    row.get("turn"),
+                    row.get("path"),
+                )
+            if unasked is not None:
+                out.warn(where, f"Route vertex {number}: {unasked}.", owner)
 
     for index, action in enumerate(document.actions):
         params = action.params
@@ -2419,6 +3634,15 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     "junction segment(s).",
                     action.id,
                 )
+        if action.type == "arrive_together":
+            for key in ("position", "partner_position"):
+                if params.get(key):
+                    route_rows(
+                        f"actions[{index}].{key}",
+                        action.id,
+                        params.get(key),
+                        "A route pose is",
+                    )
         if action.type == "spawn" and params.get("route_pose"):
             route_rows(
                 f"actions[{index}].route_pose",
@@ -2452,6 +3676,9 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             if problem is not None:
                 out.error(node.id, f"Route progress: {problem}.", node.id)
                 continue
+            unasked = _anchor_crossing_unasked(route, node.params.get("anchor"))
+            if unasked is not None:
+                out.warn(node.id, f"Route progress: {unasked}.", node.id)
             _check_route_progress_bounds(out, node, route)
 
 
@@ -2694,12 +3921,15 @@ def _check_signal_cards_on_controlled_lights(
 ) -> None:
     """Warn about an init or untriggered light card a controller overrides.
 
-    A signal controller shows its phase 0 from the init phase, and sets every
-    light a phase names at each phase change.  A ``traffic_signal`` card that
-    runs before the run's first phase change -- in the init phase, or with no
-    trigger -- on one of those lights therefore shows over phase 0 only until
-    phase 0 ends (or, for a controller with a delay, until it starts), which an
-    author who wrote it rarely means.  A warning, not an error: a scenario may
+    A signal controller shows its first phase from the init phase -- phase 0,
+    or the phase an init-phase *Set Junction Phase* card jumped it to -- and
+    sets every light a phase names at each phase change.  A
+    ``traffic_signal`` card that runs before the run's first phase change --
+    in the init phase, or with no trigger -- on one of those lights therefore
+    shows over that first phase only until it ends (or, for a controller with
+    a delay, until the controller starts: its delay, or the run's first tick
+    when an init-phase card jumped it), which an author who wrote it rarely
+    means.  A warning, not an error: a scenario may
     want exactly that, a light out of step until the cycle catches it up.
 
     Cards with ``target: ids`` are judged by their ids, and ``target: all``
@@ -2764,7 +3994,8 @@ def _check_signal_cards_on_controlled_lights(
             f"regulatory element(s) {', '.join(str(i) for i in hit)}, which "
             f"signal controller(s) {', '.join(repr(n) for n in controllers)} "
             "drive: the state lasts only until that controller's next phase "
-            "change (or, for one with a start delay, until it starts), when "
+            "change (or, for one with a start delay, until it starts -- on "
+            "the run's first tick if an init-phase card jumped it), when "
             "its phase sets every light it names. Leave those "
             "lights to the controller (jump it to a phase with a Set Junction "
             "Phase card), or trigger the card later.",

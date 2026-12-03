@@ -21,10 +21,10 @@ class DnsRecord:
     Attributes:
         id (str): The provider-assigned record id.
         name (str): The record name — `@` for the apex, or a relative/absolute host. Example: www.
-        type_ (DnsRecordType): A DNS resource-record type the shared editor supports (docs/31 §5.2). Not every provider
-            holds every type: the record list's `supported_types` names the ones this zone's provider can hold, and a write
-            of any other type is refused with `422` (`refusal.dns.typeNotSupported`). `DS` is not here because it lives in
-            the parent zone (the registrar's DNSSEC call); `SOA` is the provider's own.
+        type_ (DnsRecordType): A DNS resource-record type the shared editor supports. Not every provider holds every
+            type: the record list's `supported_types` names the ones this zone's provider can hold, and a write of any other
+            type is refused with `422` (`refusal.dns.typeNotSupported`). `DS` is not here because it lives in the parent
+            zone (the registrar's DNSSEC call); `SOA` is the provider's own.
 
             Value grammar for the structured types (stored in one canonical spelling): `SRV` `weight port target` with
             `priority`; `CAA` `flags tag "value"` (tag `issue`, `issuewild`, `iodef`, `issuemail`, `issuevmc`,
@@ -74,7 +74,7 @@ class DnsRecord:
             `changed` — a record with this name and type is at the provider with a different
             value. `deleted` — nothing with this name and type is at the provider any more.
 
-            ⛔ Reported, **never auto-healed** (`docs/89` §1). A platform record a human
+            ⛔ Reported, **never auto-healed**. A platform record a human
             deliberately changed at the provider is a decision to surface to the customer or
             operator; silently converging it back is the same defect in the opposite
             direction. Only platform-owned records can drift by construction — a customer

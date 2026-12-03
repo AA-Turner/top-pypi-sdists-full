@@ -40,7 +40,7 @@ import functools
 import os
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -52,7 +52,10 @@ from .version_info import VersionInfo
 if TYPE_CHECKING:
     from scalo.config.managed import ManagedSource
 
+DEFAULT_METRICS_ADDR = "0.0.0.0:9090"
+
 __all__ = [
+    "DEFAULT_METRICS_ADDR",
     "CommonArgs",
     "ServiceApp",
     "run_app",
@@ -82,8 +85,8 @@ class CommonArgs:
     log_format: str | None = None
     """Log output format (json, text, auto; console, pretty and human mean text). ``None`` = not specified."""
 
-    metrics_addr: str = "0.0.0.0:9090"
-    """Metrics server bind address."""
+    metrics_addr: str | None = None
+    """Metrics server bind address from ``--metrics-addr`` or ``METRICS_ADDR``. ``None`` defers to config."""
 
     verbose: bool = False
     """Enable verbose output (sets log level to debug)."""
@@ -97,7 +100,7 @@ class CommonArgs:
         Precedence, highest first: ``--verbose`` / ``--quiet``, then
         ``--log-level`` (which Typer also fills from ``LOG_LEVEL``, the
         cross-language convention scalo-rs honours through ``EnvFilter``), then
-        the config cascade's ``logging.level``, then ``INFO``.
+        the config cascade's ``logger.level``, then ``INFO``.
 
         Args:
             config: Loaded settings object, or None when config has not been
@@ -107,12 +110,42 @@ class CommonArgs:
             return "DEBUG"
         if self.quiet:
             return "ERROR"
-        if self.log_level:
-            return self.log_level.upper()
-        from_config = _config_section(config, "logging").get("level")
-        if isinstance(from_config, str) and from_config:
-            return from_config.upper()
+        from scalo.logger.logger import parse_level
+
+        from_flag = parse_level(self.log_level)
+        if from_flag:
+            return from_flag
+        from_config = _logger_section(config).get("level")
+        if isinstance(from_config, str | int):
+            return parse_level(str(from_config)) or "INFO"
         return "INFO"
+
+    def effective_metrics_addr(self, config: Any | None = None) -> str:
+        """Resolve the metrics bind address: the flag or ``METRICS_ADDR``, then ``metrics.address``, then the default."""
+        if self.metrics_addr and self.metrics_addr.strip():
+            return self.metrics_addr.strip()
+        from_config = _config_section(config, "metrics").get("address")
+        if isinstance(from_config, str) and from_config.strip():
+            return from_config.strip()
+        return DEFAULT_METRICS_ADDR
+
+    def config_path(self, env_prefix: str) -> str | None:
+        """Return the config file a service with ``env_prefix`` reads.
+
+        ``--config``, else ``<PREFIX>_CONFIG``, else ``CLI_CONFIG``, each when set and not blank.
+        A variable that ``.env`` set names no file, as scalo-rs reads ``.env`` only once it
+        knows none is named.
+        """
+        if self.config:
+            return self.config
+        from scalo.config.config import _set_by_dotenv
+
+        names = [f"{env_prefix}_CONFIG"] if env_prefix else []
+        for name in [*names, "CLI_CONFIG"]:
+            value = os.environ.get(name, "").strip()
+            if value and not _set_by_dotenv(name):
+                return value
+        return None
 
     def effective_log_format(self, config: Any | None = None) -> str:
         """Resolve the effective log format, same precedence as the level.
@@ -123,7 +156,7 @@ class CommonArgs:
         """
         if self.log_format:
             return self.log_format
-        from_config = _config_section(config, "logging").get("format")
+        from_config = _logger_section(config).get("format")
         if isinstance(from_config, str) and from_config:
             return from_config
         return "auto"
@@ -134,6 +167,7 @@ class CommonArgs:
         metrics: Any | None = None,
         service_name: str | None = None,
         otel_tracing: bool = True,
+        service_version: str | None = None,
     ) -> None:
         """Initialise the scalo logger with settings resolved from the cascade.
 
@@ -152,8 +186,10 @@ class CommonArgs:
                 so they emit the metrics the parity manifest publishes.
                 Called a second time with this once metrics exist -- see
                 :func:`_handle_run`.
-            service_name: ``service.name`` for exported spans. The app's name,
-                so the fleet does not report itself as one service.
+            service_name: ``service.name`` for exported spans and ``service`` on
+                JSON lines. The app's name, so the fleet does not report itself
+                as one service.
+            service_version: ``version`` on JSON lines.
             otel_tracing: Compose span export in. False for the one-shot
                 subcommands, which have no business dialling a collector to
                 print a config summary or a manifest.
@@ -173,7 +209,7 @@ class CommonArgs:
 
             # The scrub section comes from the loaded config, so a --config file
             # and the app's env prefix both reach it.
-            scrub = _config_section(config, "logging").get("scrub")
+            scrub = _logger_section(config).get("scrub")
             scrub_config = parse_scrub_config(scrub) if scrub is not None else None
 
             setup(
@@ -183,6 +219,7 @@ class CommonArgs:
                 metrics=metrics,
                 service_name=service_name,
                 otel_tracing=otel_tracing,
+                service_version=service_version,
             )
         except Exception as exc:
             raise LoggerError(str(exc)) from exc
@@ -190,10 +227,14 @@ class CommonArgs:
     def load_config(self, env_prefix: str, managed: ManagedSource | None = None) -> Any:
         """Load configuration via the scalo config cascade.
 
-        Uses ``get_config()`` with the app's env prefix and optional
-        config file path from ``--config``, then adopts the result as the
-        module-level ``scalo.config.settings`` so the code that reads that
-        object sees the same prefix and file.
+        Uses ``get_config()`` with the app's env prefix, then adopts the result
+        as the module-level ``scalo.config.settings`` so the code that reads
+        that object sees the same prefix and file.
+
+        A file named by :meth:`config_path` is the whole config: the standard
+        locations, ``settings.{env}.yaml`` and ``.env`` are not read, and any
+        variables an earlier load put in ``os.environ`` from ``.env`` leave it.
+        Env vars and the managed store still apply.
 
         Args:
             env_prefix: Environment variable prefix (e.g. "MYAPP").
@@ -206,7 +247,8 @@ class CommonArgs:
             ConfigError: If configuration cannot be loaded, or ``--config``
                 names a file that is missing or unreadable.
         """
-        additional_files = [_named_config_file(self.config)] if self.config else None
+        self.config = self.config_path(env_prefix)
+        named = _named_config_file(self.config) if self.config else None
         try:
             from scalo._env_compat import set_env_prefix
 
@@ -214,10 +256,18 @@ class CommonArgs:
 
             from scalo.config import adopt_config, get_config
 
+            if named is None:
+                return adopt_config(get_config(env_prefix=env_prefix, managed=managed))
+
+            from scalo.config.config import _turn_off_dotenv_layer
+
+            _turn_off_dotenv_layer()
             return adopt_config(
                 get_config(
-                    additional_files=additional_files,
+                    additional_files=[named],
                     env_prefix=env_prefix,
+                    load_dotenv=False,
+                    merge_existing=False,
                     managed=managed,
                 )
             )
@@ -280,6 +330,15 @@ class ServiceApp(ABC):
     the advertised address real.
     """
 
+    manual_readiness: bool = False
+    """Leave ``/readyz`` at ``not_ready`` until the app calls ``health().set_ready()``.
+
+    By default ``run`` marks the service ready as it hands control to
+    ``run_service``, as scalo-rs does, and registered readiness checks still
+    decide after that. Set True for a service that binds its listeners or
+    loads state inside ``run_service`` and must not take traffic before.
+    """
+
     def __init__(self) -> None:
         self._common_args = CommonArgs()
         self._metrics: Any = None
@@ -297,7 +356,8 @@ class ServiceApp(ABC):
         Created on first use so it is available to ``run_service`` /
         ``run_service_async`` overrides. Register checks and flip readiness
         on THIS instance -- a separate manager would leave ``/readyz``
-        reporting something the service does not mean::
+        reporting something the service does not mean. With
+        ``manual_readiness = True`` the app marks itself ready::
 
             def run_service(self, config):
                 self.health().register_ready_check("db", db.is_connected)
@@ -384,7 +444,8 @@ class ServiceApp(ABC):
         Override to return a ``scalo.deployment.DeploymentContract``
         instance; ``generate-artefacts`` will then emit
         deployment-contract.json, container-manifest.json,
-        Dockerfile.runtime and .dockerignore into the output directory.
+        Dockerfile.runtime, .dockerignore and the contract's config
+        artefacts into the output directory.
 
         Default returns ``None`` -- the subcommand then prints a warning and
         emits nothing. Apps that don't ship as containers can leave it as
@@ -400,15 +461,22 @@ class ServiceApp(ABC):
         This is the main entrypoint. Call from ``if __name__ == "__main__"``.
 
         Loads ./.env (and ~/.env under ``DOTENV_CASCADE``) before parsing, so
-        the env-backed flags -- ``LOG_LEVEL``, ``LOG_FORMAT``, ``METRICS_ADDR``,
-        ``CLI_CONFIG`` -- read it the same way they read the environment.
+        the env-backed flags -- ``LOG_LEVEL``, ``LOG_FORMAT`` and ``METRICS_ADDR``
+        -- read it the same way they read the environment. A config file named by
+        ``--config``, or by ``<PREFIX>_CONFIG`` or ``CLI_CONFIG`` in the process
+        environment, is the whole config, so ``.env`` is not loaded at all, as in
+        scalo-rs.
 
         Args:
             args: CLI arguments (defaults to sys.argv). Pass explicitly for testing.
         """
-        from scalo.config.config import _load_dotenv_layer
+        from scalo.config.config import _load_dotenv_layer, _turn_off_dotenv_layer
 
-        _load_dotenv_layer()
+        argv = sys.argv[1:] if args is None else args
+        if _config_flag(self, argv) or CommonArgs().config_path(self.env_prefix):
+            _turn_off_dotenv_layer()
+        else:
+            _load_dotenv_layer()
         typer_app = _build_typer_app(self)
         typer_app(args, standalone_mode=True)
 
@@ -425,8 +493,27 @@ def run_app(app: ServiceApp, args: list[str] | None = None) -> None:
     app.cli(args)
 
 
-def _build_typer_app(service_app: ServiceApp) -> Any:
-    """Construct the Typer app with standard subcommands and callback."""
+def _config_flag(service_app: ServiceApp, args: Sequence[str]) -> str | None:
+    """Return the ``--config`` value ``args`` give ``run`` or ``config-check``, or None.
+
+    The subcommand's own options parse ``args``, so every spelling Typer accepts
+    counts. Resilient parsing reports no errors, which Typer reports when it parses
+    for real. The app's own commands are not registered for this parse, because
+    registering and parsing can run its code before ``.env`` is loaded.
+    """
+    import typer
+
+    if not args or args[0] not in ("run", "config-check"):
+        return None
+    group = typer.main.get_command(_build_typer_app(service_app, app_commands=False))
+    command = getattr(group, "commands", {})[args[0]]
+    ctx = command.make_context(args[0], list(args[1:]), resilient_parsing=True)
+    value = ctx.params.get("config")
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _build_typer_app(service_app: ServiceApp, app_commands: bool = True) -> Any:
+    """Construct the Typer app with standard subcommands and callback, and the app's own when ``app_commands``."""
     from typer import Exit, Option, Typer
 
     app = Typer(
@@ -439,7 +526,9 @@ def _build_typer_app(service_app: ServiceApp) -> Any:
     # Standard subcommands
     @app.command()
     def run(
-        config: str | None = Option(None, "--config", "-c", help="Path to configuration file", envvar="CLI_CONFIG"),
+        config: str | None = Option(
+            None, "--config", "-c", help="Path to configuration file [env: <PREFIX>_CONFIG, else CLI_CONFIG]"
+        ),
         # No defaults here: Typer cannot tell a default apart from an explicit
         # flag, so one would outrank the config cascade permanently.
         log_level: str | None = Option(
@@ -455,8 +544,11 @@ def _build_typer_app(service_app: ServiceApp) -> Any:
             help="Log format: json, text, or auto (JSON unless stderr is a TTY) [default: config, else auto]",
             envvar="LOG_FORMAT",
         ),
-        metrics_addr: str = Option(
-            "0.0.0.0:9090", "--metrics-addr", help="Metrics server bind address", envvar="METRICS_ADDR"
+        metrics_addr: str | None = Option(
+            None,
+            "--metrics-addr",
+            help=f"Metrics server bind address [default: metrics.address, else {DEFAULT_METRICS_ADDR}]",
+            envvar="METRICS_ADDR",
         ),
         verbose: bool = Option(False, "--verbose", "-v", help="Enable debug logging"),
         quiet: bool = Option(False, "--quiet", "-q", help="Suppress non-error output"),
@@ -485,13 +577,18 @@ def _build_typer_app(service_app: ServiceApp) -> Any:
 
     @app.command(name="config-check")
     def config_check(
-        config: str | None = Option(None, "--config", "-c", help="Path to configuration file", envvar="CLI_CONFIG"),
+        config: str | None = Option(
+            None, "--config", "-c", help="Path to configuration file [env: <PREFIX>_CONFIG, else CLI_CONFIG]"
+        ),
         log_level: str | None = Option(None, "--log-level", "-l", help="Log level", envvar="LOG_LEVEL"),
         # Same option as `run` carries, because this command REPORTS the address.
         # Without it the summary printed the dataclass default whatever the
         # operator had set.
-        metrics_addr: str = Option(
-            "0.0.0.0:9090", "--metrics-addr", help="Metrics server bind address", envvar="METRICS_ADDR"
+        metrics_addr: str | None = Option(
+            None,
+            "--metrics-addr",
+            help=f"Metrics server bind address [default: metrics.address, else {DEFAULT_METRICS_ADDR}]",
+            envvar="METRICS_ADDR",
         ),
         verbose: bool = Option(False, "--verbose", "-v", help="Enable debug logging"),
         quiet: bool = Option(False, "--quiet", "-q", help="Suppress non-error output"),
@@ -509,13 +606,27 @@ def _build_typer_app(service_app: ServiceApp) -> Any:
 
     @app.command(name="generate-artefacts")
     def generate_artefacts(
-        output_dir: str = Option("ci", "--output-dir", "-o", help="Output directory for generated artefacts"),
+        output_dir: str = Option("docs", "--output-dir", "-o", help="Output directory for generated artefacts"),
+        memory_profile: str | None = Option(
+            None,
+            "--memory-profile",
+            help="A profile bench-memory wrote, put in the contract as its memory block. Without it the contract "
+            "has none",
+        ),
     ) -> None:
-        """Generate deployment artefacts (contract JSON, container manifest, runtime Dockerfile) from contract."""
-        _handle_generate_artefacts(service_app, output_dir)
+        """Generate deployment artefacts (contract JSON, container manifest, runtime Dockerfile, config schema)."""
+        _handle_generate_artefacts(service_app, output_dir, memory_profile)
+
+    @app.command(name="config-schema")
+    def config_schema(
+        directory: str = Option("docs", "--dir", help="Output directory for config-schema.* and capability-catalog.*"),
+    ) -> None:
+        """Emit the config schema and capability catalogue from the contract and exit."""
+        _handle_config_schema(service_app, directory)
 
     # Let app register custom subcommands
-    service_app.register_commands(app)
+    if app_commands:
+        service_app.register_commands(app)
 
     return app
 
@@ -536,11 +647,12 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
         # below regardless.
         config = args.load_config(service_app.env_prefix, service_app.managed_source)
 
-        args.init_logger(config=config, service_name=service_app.name)
+        info = service_app.version_info()
+        service_version = os.environ.get("SERVICE_VERSION") or info.version
+        args.init_logger(config=config, service_name=service_app.name, service_version=service_version)
 
         from scalo.logger import logger
 
-        info = service_app.version_info()
         logger.info("starting service", service=service_app.name, version=info.version)
         logger.debug("configuration loaded", config=args.config or "(defaults)")
 
@@ -550,35 +662,44 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
 
         # Auto-init metrics if available (metrics extra installed)
         try:
+            from scalo._env_compat import control_var
             from scalo.metrics import create_metrics
             from scalo.metrics.groups import AppMetrics, ResourceMetrics
 
-            ns = service_app.name.replace("-", "_")
+            # Plain dicts lose Dynaconf's case-insensitive lookup, and an env-set key arrives upper-cased.
+            metrics_section = {str(k).lower(): v for k, v in _config_section(config, "metrics").items()}
+            otel_section = {str(k).lower(): v for k, v in (metrics_section.get("otel") or {}).items()}
+            legacy = metrics_section.get("opentelemetry") or {}
+            if not otel_section.get("service_version") and not legacy.get("service_version"):
+                otel_section["service_version"] = service_version
+            metrics_section["otel"] = otel_section
             # Backend knob, then the cascade, then opentelemetry. The OTel
             # backend is DUAL -- it pushes over OTLP and keeps serving /metrics
             # -- so defaulting to it costs a Prometheus-estate deployer nothing
             # and stops a service silently exporting nothing when the platform
             # has handed it a collector endpoint.
-            from scalo._env_compat import control_var
-
-            metrics_section = _config_section(config, "metrics")
             backend = control_var("METRICS_BACKEND") or metrics_section.get("backend") or "opentelemetry"
             _warn_on_unreachable_otlp_endpoint(backend)
-            metrics_manager = create_metrics(ns, backend=backend, backend_config=metrics_section)
+            metrics_manager = create_metrics(service_app.name, backend=backend, backend_config=metrics_section)
             # A second setup() gives the scrub layers their log_scrub_* metrics, because
             # create_metrics() logs and its lines must already go through the scrubber.
             # setup() swaps the sinks, so a failure part-way leaves none: it is reported on
             # stderr and the logger is rebuilt without metrics.
             try:
-                args.init_logger(config=config, metrics=metrics_manager, service_name=service_app.name)
+                args.init_logger(
+                    config=config,
+                    metrics=metrics_manager,
+                    service_name=service_app.name,
+                    service_version=service_version,
+                )
             except Exception as exc:
                 print_error(_scrubbed(f"scrub-metrics logger re-init failed: {exc}"))
-                args.init_logger(config=config, service_name=service_app.name)
+                args.init_logger(config=config, service_name=service_app.name, service_version=service_version)
             app_metrics = AppMetrics(metrics_manager, info.version, info.commit or "unknown")
             ResourceMetrics(mgr=metrics_manager)
             service_app._metrics = metrics_manager
             service_app._app_metrics = app_metrics
-            logger.debug("metrics auto-initialised", namespace=ns)
+            logger.debug("metrics auto-initialised", service=service_app.name)
         except ImportError:
             service_app._metrics = None
             service_app._app_metrics = None
@@ -598,11 +719,13 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
         if service_app.serve_observability:
             from scalo.health import serve_observability as _serve_observability
 
+            metrics_addr = args.effective_metrics_addr(config)
+
             try:
                 service_app._observability = _serve_observability(
                     health=service_app.health(),
                     metrics=service_app._metrics,
-                    addr=args.metrics_addr,
+                    addr=metrics_addr,
                 )
             except OSError as exc:
                 # Still fatal; only the message changes. The address and the knob
@@ -610,18 +733,20 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
                 # under the app's env prefix.
                 reason = exc.strerror or str(exc)
                 raise ServiceError(
-                    f"cannot serve observability on {args.metrics_addr}: {reason}. "
-                    f"Move it with --metrics-addr or METRICS_ADDR, or set "
+                    f"cannot serve observability on {metrics_addr}: {reason}. "
+                    f"Move it with --metrics-addr, METRICS_ADDR or metrics.address, or set "
                     f"serve_observability = False on the app."
                 ) from exc
             bound = service_app._observability.bound_address
             logger.info(
                 "observability listening",
-                addr=f"{bound[0]}:{bound[1]}" if bound else args.metrics_addr,
+                addr=f"{bound[0]}:{bound[1]}" if bound else metrics_addr,
                 paths="/metrics /livez /readyz",
             )
 
         service_app.health().set_started()
+        if not service_app.manual_readiness:
+            service_app.health().set_ready()
 
         # Check if run_service_async is overridden (not the default delegation)
         uses_async = _is_async_overridden(service_app)
@@ -689,7 +814,7 @@ def _handle_config_check(service_app: ServiceApp, args: CommonArgs) -> None:
             _print_kv("config", config_path)
             _print_kv("log_level", args.effective_log_level(config))
             _print_kv("log_format", args.effective_log_format(config))
-            _print_kv("metrics_addr", args.metrics_addr)
+            _print_kv("metrics_addr", args.effective_metrics_addr(config))
 
     except CliError as exc:
         print_error(_scrubbed(f"configuration invalid: {exc}"))
@@ -699,23 +824,64 @@ def _handle_config_check(service_app: ServiceApp, args: CommonArgs) -> None:
         raise Exit(1) from exc
 
 
-def _handle_generate_artefacts(service_app: ServiceApp, output_dir: str) -> None:
+def _with_memory_profile(contract: Any, profile_path: str | None) -> Any:
+    """Return ``contract`` with its ``memory`` block read from the profile at ``profile_path``.
+
+    The profile file is the only source of the block, so a contract that sets
+    ``memory`` itself is rejected, as scalo-rs rejects it.
+
+    Raises:
+        typer.Exit: With code 1, after printing why, when the contract sets
+            ``memory`` or the file cannot be read as a profile.
+    """
+    from pydantic import ValidationError
+    from typer import Exit
+
+    from scalo.deployment import MemoryProfile
+
+    if contract.memory is not None:
+        print_error(
+            f"{contract.app_name}: the contract sets `memory` in code, so no artefacts were written -- the figures "
+            "come only from a `bench-memory` profile passed as --memory-profile"
+        )
+        raise Exit(1)
+    if profile_path is None:
+        return contract
+    try:
+        text = Path(profile_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        print_error(f"--memory-profile {profile_path}: {exc}")
+        raise Exit(1) from exc
+    try:
+        profile = MemoryProfile.model_validate_json(text)
+    except ValidationError as exc:
+        print_error(f"--memory-profile {profile_path}: not a bench-memory profile: {exc}")
+        raise Exit(1) from exc
+    return contract.model_copy(update={"memory": profile})
+
+
+def _handle_generate_artefacts(service_app: ServiceApp, output_dir: str, memory_profile: str | None = None) -> None:
     """Handle the 'generate-artefacts' subcommand.
 
     Mirrors scalo-rs's ``generate_artefacts`` CLI command: writes
     ``deployment-contract.json``, ``container-manifest.json``,
-    ``Dockerfile.runtime`` and ``.dockerignore`` into ``output_dir`` based on
-    the app's ``deployment_contract()`` return value.
+    ``Dockerfile.runtime``, ``.dockerignore`` and, when the contract carries
+    them, ``config-schema.*`` and ``capability-catalog.*`` into ``output_dir``
+    based on the app's ``deployment_contract()`` return value. The profile at
+    ``memory_profile`` becomes the contract's ``memory`` block, and one with
+    no contract to carry it is rejected before anything is written.
+    scalo-rs's ``metrics-manifest.json`` has no scalo-py counterpart.
     """
-    from pathlib import Path
-
     from typer import Exit
 
     contract = service_app.deployment_contract()
+    if contract is None and memory_profile is not None:
+        print_error(f"--memory-profile {memory_profile}: the app builds no deployment contract to carry it")
+        raise Exit(1)
     out = Path(output_dir)
-    out.mkdir(parents=True, exist_ok=True)
 
     if contract is None:
+        out.mkdir(parents=True, exist_ok=True)
         print_error(
             f"[warn] {type(service_app).__name__}.deployment_contract() returned None for "
             f"`{service_app.name}` -- no deployment artefacts emitted. Override the method "
@@ -734,17 +900,65 @@ def _handle_generate_artefacts(service_app: ServiceApp, output_dir: str) -> None
         print_error("deployment subsystem unavailable -- install with: pip install 'scalo[deployment]'")
         raise Exit(1) from exc
 
+    contract = _with_memory_profile(contract, memory_profile)
+    out.mkdir(parents=True, exist_ok=True)
     (out / "deployment-contract.json").write_text(contract.to_json(), encoding="utf-8", newline="\n")
     (out / "container-manifest.json").write_text(generate_container_manifest(contract), encoding="utf-8", newline="\n")
     (out / "Dockerfile.runtime").write_text(generate_runtime_stage(contract), encoding="utf-8", newline="\n")
     (out / ".dockerignore").write_text(generate_dockerignore(contract), encoding="utf-8", newline="\n")
 
     written = ["deployment-contract.json", "container-manifest.json", "Dockerfile.runtime", ".dockerignore"]
+    written += [path.name for path in _emit_config_artifacts(contract, out)]
 
     print_success(f"deployment artefacts written to {out}/")
     if not service_app._common_args.quiet:
         for filename in written:
             print(f"  {filename}", file=sys.stderr)
+
+
+def _emit_config_artifacts(contract: Any, directory: str | Path) -> list[Path]:
+    """Write the contract's config artefacts, turning a write failure into the CLI's exit 1.
+
+    Raises:
+        typer.Exit: With code 1, after printing why, when an artefact cannot be written.
+    """
+    from typer import Exit
+
+    from scalo.deployment.emit import emit_config_artifacts
+    from scalo.deployment.errors import DeploymentError
+
+    try:
+        return emit_config_artifacts(contract, directory)
+    except DeploymentError as exc:
+        print_error(f"config artefacts failed: {exc}")
+        raise Exit(1) from exc
+
+
+def _handle_config_schema(service_app: ServiceApp, directory: str) -> None:
+    """Handle the 'config-schema' subcommand: emit only the reflectable config artefacts.
+
+    Mirrors scalo-rs's ``config-schema`` command, and writes the same
+    ``config-schema.*`` and ``capability-catalog.*`` files ``generate-artefacts``
+    does, so a committed copy drift-checks the same whichever wrote it.
+    """
+    contract = service_app.deployment_contract()
+    if contract is None:
+        print_error(
+            f"[warn] {type(service_app).__name__}.deployment_contract() returned None for "
+            f"`{service_app.name}` -- no config artefacts"
+        )
+        return
+
+    written = _emit_config_artifacts(contract, directory)
+    if not written:
+        print_error(
+            f"[warn] `{service_app.name}`'s contract carries no config_schema or capabilities -- no config artefacts"
+        )
+        return
+    print_success(f"config artefacts written to {directory}/")
+    if not service_app._common_args.quiet:
+        for path in written:
+            print(f"  {path.name}", file=sys.stderr)
 
 
 def _is_async_overridden(service_app: ServiceApp) -> bool:
@@ -778,16 +992,17 @@ def _warn_on_unreachable_otlp_endpoint(backend: str) -> None:
 
 
 def _named_config_file(path: str) -> str:
-    """Resolve ``--config`` against the working directory and refuse a file that cannot be read.
+    """Make ``--config`` absolute against the working directory and refuse a file that cannot be read.
 
     ``get_config`` skips a missing file and reads a relative one from the mount
     config directory, so without this a mistyped or unmounted ``--config`` starts
-    the service on defaults.
+    the service on defaults. A symlink is kept, not resolved, so a reload reads
+    what a ConfigMap's ``..data`` swap puts behind it.
 
     Raises:
         ConfigError: If the path is not a readable file.
     """
-    resolved = Path(path).expanduser().resolve()
+    resolved = Path(path).expanduser().absolute()
     if not resolved.is_file():
         raise ConfigError(f"config file not found: {resolved}")
     try:
@@ -812,6 +1027,13 @@ def _scrubbed(message: str) -> str:
         return _stderr_scrubber()(message)
     except Exception as exc:
         return f"(message withheld: the scrubber failed with {type(exc).__name__})"
+
+
+def _logger_section(config: Any | None) -> Any:
+    """Return the ``logger`` section, with the ``logging`` section it replaces beneath it."""
+    from scalo._aliases import renamed_section
+
+    return renamed_section(_config_section(config, "logger"), _config_section(config, "logging"), "logger", "logging")
 
 
 def _config_section(config: Any | None, name: str) -> dict[str, Any]:

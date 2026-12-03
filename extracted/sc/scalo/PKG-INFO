@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scalo
-Version: 2.32.15
+Version: 2.32.16
 Summary: The runtime layer for Python control-plane services: config, logging, metrics, health, secrets and a service CLI.
 Keywords: observability,structured-logging,configuration,dynaconf,prometheus,opentelemetry,metrics,tracing,secrets-management,vault,kafka,cel,asyncio,httpx,fastapi,kubernetes,docker,containerization
 Author: HyperI Team
@@ -12,7 +12,9 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Operating System :: OS Independent
+Classifier: Operating System :: MacOS
+Classifier: Operating System :: Microsoft :: Windows
+Classifier: Operating System :: POSIX :: Linux
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Topic :: System :: Monitoring
 Classifier: Topic :: System :: Logging
@@ -26,7 +28,7 @@ Requires-Dist: typer>=0.25.0
 Requires-Dist: dulwich>=1.2.15
 Requires-Dist: anyio>=4.14.2
 Requires-Dist: asyncer>=0.0.17
-Requires-Dist: grippo>=0.1.1,<0.2
+Requires-Dist: grippo>=0.2.2,<0.3
 Requires-Dist: fastapi>=0.142.2 ; extra == 'api'
 Requires-Dist: pydantic>=2.13.0 ; extra == 'api'
 Requires-Dist: typer>=0.25.0 ; extra == 'cli'

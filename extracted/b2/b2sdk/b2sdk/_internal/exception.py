@@ -27,12 +27,28 @@ COPY_SOURCE_TOO_BIG_ERROR_MESSAGE_RE = re.compile(r'^Copy source too big: (?P<si
 logger = logging.getLogger(__name__)
 
 
+# Keep server-requested waits bounded while preserving ordinary delays.
+_MAX_RETRY_AFTER_SECONDS = 300
+
+
 def _parse_retry_after_seconds(retry_after_seconds):
-    """Return Retry-After delay-seconds, ignoring HTTP-date and invalid forms."""
+    """Return bounded Retry-After delay-seconds, ignoring dates and invalid forms."""
+    if isinstance(retry_after_seconds, str):
+        text = retry_after_seconds.strip()
+        negative = text.startswith('-')
+        digits = text[1:] if text[:1] in ('+', '-') else text
+        if digits.isascii() and digits.isdecimal():
+            digits = digits.lstrip('0')
+            if not digits or negative:
+                return 0
+            if len(digits) > len(str(_MAX_RETRY_AFTER_SECONDS)):
+                return _MAX_RETRY_AFTER_SECONDS
+            return min(int(digits), _MAX_RETRY_AFTER_SECONDS)
     try:
-        return int(retry_after_seconds)
+        delay = int(retry_after_seconds)
     except (TypeError, ValueError):
         return None
+    return max(0, min(delay, _MAX_RETRY_AFTER_SECONDS))
 
 
 class B2Error(Exception, metaclass=ABCMeta):
@@ -212,7 +228,7 @@ class B2RequestTimeout(TransientErrorMixin, B2SimpleError):
 
 
 class B2RequestTimeoutDuringUpload(B2RequestTimeout):
-    # if a timeout is hit during upload, it is not guaranteed that the the server has released the upload token lock already, so we'll use a new token
+    # if a timeout is hit during upload, it is not guaranteed that the server has released the upload token lock already, so we'll use a new token
     def should_retry_http(self):
         return False
 
@@ -522,7 +538,7 @@ class UploadTokenUsedConcurrently(B2Error):
         self.token = token
 
     def __str__(self):
-        return f'More than one concurrent upload using auth token {self.token}'
+        return 'More than one concurrent upload using the same auth token'
 
 
 class AccessDenied(B2Error):
@@ -713,7 +729,8 @@ def interpret_b2_error(
         return BucketIdNotFound(post_params.get('bucketId'))
     elif status == 400 and code == 'auth_token_limit':
         matcher = UPLOAD_TOKEN_USED_CONCURRENTLY_ERROR_MESSAGE_RE.match(message)
-        assert matcher is not None, f'unexpected error message: {message}'
+        if matcher is None:
+            raise AssertionError('unexpected auth_token_limit error message')
         token = matcher.group('token')
         return UploadTokenUsedConcurrently(token)
     elif status == 400 and code == 'source_too_large':

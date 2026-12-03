@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[CouponQuote | Error]:
     """Preview what a discount code takes off these items.
 
-     A DISPLAY for the checkout form (docs/1311): the same rules and arithmetic as the cart, on the
-    catalogue amounts given. Checkout re-prices the basket and charges from the cart, never from this
-    answer. `once_per_customer` is judged against the caller's org (`org_id`, required only when the
-    caller manages billing for several).
+     A DISPLAY for the checkout form: the same rules and arithmetic as the cart, on the catalogue amounts
+    given. Checkout re-prices the basket and charges from the cart, never from this answer.
+    `once_per_customer` is judged against the caller's org (`org_id`, required only when the caller
+    manages billing for several).
 
     Args:
         body (CouponQuoteRequest):
@@ -112,10 +112,10 @@ def sync(
 ) -> CouponQuote | Error | None:
     """Preview what a discount code takes off these items.
 
-     A DISPLAY for the checkout form (docs/1311): the same rules and arithmetic as the cart, on the
-    catalogue amounts given. Checkout re-prices the basket and charges from the cart, never from this
-    answer. `once_per_customer` is judged against the caller's org (`org_id`, required only when the
-    caller manages billing for several).
+     A DISPLAY for the checkout form: the same rules and arithmetic as the cart, on the catalogue amounts
+    given. Checkout re-prices the basket and charges from the cart, never from this answer.
+    `once_per_customer` is judged against the caller's org (`org_id`, required only when the caller
+    manages billing for several).
 
     Args:
         body (CouponQuoteRequest):
@@ -141,10 +141,10 @@ async def asyncio_detailed(
 ) -> Response[CouponQuote | Error]:
     """Preview what a discount code takes off these items.
 
-     A DISPLAY for the checkout form (docs/1311): the same rules and arithmetic as the cart, on the
-    catalogue amounts given. Checkout re-prices the basket and charges from the cart, never from this
-    answer. `once_per_customer` is judged against the caller's org (`org_id`, required only when the
-    caller manages billing for several).
+     A DISPLAY for the checkout form: the same rules and arithmetic as the cart, on the catalogue amounts
+    given. Checkout re-prices the basket and charges from the cart, never from this answer.
+    `once_per_customer` is judged against the caller's org (`org_id`, required only when the caller
+    manages billing for several).
 
     Args:
         body (CouponQuoteRequest):
@@ -173,10 +173,10 @@ async def asyncio(
 ) -> CouponQuote | Error | None:
     """Preview what a discount code takes off these items.
 
-     A DISPLAY for the checkout form (docs/1311): the same rules and arithmetic as the cart, on the
-    catalogue amounts given. Checkout re-prices the basket and charges from the cart, never from this
-    answer. `once_per_customer` is judged against the caller's org (`org_id`, required only when the
-    caller manages billing for several).
+     A DISPLAY for the checkout form: the same rules and arithmetic as the cart, on the catalogue amounts
+    given. Checkout re-prices the basket and charges from the cart, never from this answer.
+    `once_per_customer` is judged against the caller's org (`org_id`, required only when the caller
+    manages billing for several).
 
     Args:
         body (CouponQuoteRequest):

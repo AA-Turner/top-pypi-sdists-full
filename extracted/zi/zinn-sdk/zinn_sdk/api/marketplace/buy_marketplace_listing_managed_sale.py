@@ -89,13 +89,13 @@ def sync_detailed(
 ) -> Response[BuyMarketplaceListingManagedSaleResponse201 | Error]:
     """Buy the managed sale for your own listing (a flat fee; our deal desk takes it from there).
 
-     s1014 L69 (docs/1068 §9e). Needs `billing.payment.manage` on the seller organisation. Wallet credit
-    or a stored mandate settles it at once (201); with neither, 422
-    `refusal.marketplaceManagedSale.payment` carries the order's payment step to pay in place (Q225) and
-    the purchase waits — buying again for the same listing resumes it. Paid, it reaches the deal desk
-    queue as a `managed_sale` case. Refunds follow the add-on refund rules (docs/26); a refund closes
-    the case. 422 codes: `unavailable` (not launched for this organisation), `notBusiness`,
-    `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`, `alreadyBought`, `declined`.
+     Needs `billing.payment.manage` on the seller organisation. Wallet credit or a stored mandate settles
+    it at once (201); with neither, 422 `refusal.marketplaceManagedSale.payment` carries the order's
+    payment step to pay in place (Q225) and the purchase waits — buying again for the same listing
+    resumes it. Paid, it reaches the deal desk queue as a `managed_sale` case. Refunds follow the add-on
+    refund rules; a refund closes the case. 422 codes: `unavailable` (not launched for this
+    organisation), `notBusiness`, `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`,
+    `alreadyBought`, `declined`.
 
     Args:
         listing_id (UUID):
@@ -129,13 +129,13 @@ def sync(
 ) -> BuyMarketplaceListingManagedSaleResponse201 | Error | None:
     """Buy the managed sale for your own listing (a flat fee; our deal desk takes it from there).
 
-     s1014 L69 (docs/1068 §9e). Needs `billing.payment.manage` on the seller organisation. Wallet credit
-    or a stored mandate settles it at once (201); with neither, 422
-    `refusal.marketplaceManagedSale.payment` carries the order's payment step to pay in place (Q225) and
-    the purchase waits — buying again for the same listing resumes it. Paid, it reaches the deal desk
-    queue as a `managed_sale` case. Refunds follow the add-on refund rules (docs/26); a refund closes
-    the case. 422 codes: `unavailable` (not launched for this organisation), `notBusiness`,
-    `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`, `alreadyBought`, `declined`.
+     Needs `billing.payment.manage` on the seller organisation. Wallet credit or a stored mandate settles
+    it at once (201); with neither, 422 `refusal.marketplaceManagedSale.payment` carries the order's
+    payment step to pay in place (Q225) and the purchase waits — buying again for the same listing
+    resumes it. Paid, it reaches the deal desk queue as a `managed_sale` case. Refunds follow the add-on
+    refund rules; a refund closes the case. 422 codes: `unavailable` (not launched for this
+    organisation), `notBusiness`, `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`,
+    `alreadyBought`, `declined`.
 
     Args:
         listing_id (UUID):
@@ -164,13 +164,13 @@ async def asyncio_detailed(
 ) -> Response[BuyMarketplaceListingManagedSaleResponse201 | Error]:
     """Buy the managed sale for your own listing (a flat fee; our deal desk takes it from there).
 
-     s1014 L69 (docs/1068 §9e). Needs `billing.payment.manage` on the seller organisation. Wallet credit
-    or a stored mandate settles it at once (201); with neither, 422
-    `refusal.marketplaceManagedSale.payment` carries the order's payment step to pay in place (Q225) and
-    the purchase waits — buying again for the same listing resumes it. Paid, it reaches the deal desk
-    queue as a `managed_sale` case. Refunds follow the add-on refund rules (docs/26); a refund closes
-    the case. 422 codes: `unavailable` (not launched for this organisation), `notBusiness`,
-    `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`, `alreadyBought`, `declined`.
+     Needs `billing.payment.manage` on the seller organisation. Wallet credit or a stored mandate settles
+    it at once (201); with neither, 422 `refusal.marketplaceManagedSale.payment` carries the order's
+    payment step to pay in place (Q225) and the purchase waits — buying again for the same listing
+    resumes it. Paid, it reaches the deal desk queue as a `managed_sale` case. Refunds follow the add-on
+    refund rules; a refund closes the case. 422 codes: `unavailable` (not launched for this
+    organisation), `notBusiness`, `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`,
+    `alreadyBought`, `declined`.
 
     Args:
         listing_id (UUID):
@@ -202,13 +202,13 @@ async def asyncio(
 ) -> BuyMarketplaceListingManagedSaleResponse201 | Error | None:
     """Buy the managed sale for your own listing (a flat fee; our deal desk takes it from there).
 
-     s1014 L69 (docs/1068 §9e). Needs `billing.payment.manage` on the seller organisation. Wallet credit
-    or a stored mandate settles it at once (201); with neither, 422
-    `refusal.marketplaceManagedSale.payment` carries the order's payment step to pay in place (Q225) and
-    the purchase waits — buying again for the same listing resumes it. Paid, it reaches the deal desk
-    queue as a `managed_sale` case. Refunds follow the add-on refund rules (docs/26); a refund closes
-    the case. 422 codes: `unavailable` (not launched for this organisation), `notBusiness`,
-    `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`, `alreadyBought`, `declined`.
+     Needs `billing.payment.manage` on the seller organisation. Wallet credit or a stored mandate settles
+    it at once (201); with neither, 422 `refusal.marketplaceManagedSale.payment` carries the order's
+    payment step to pay in place (Q225) and the purchase waits — buying again for the same listing
+    resumes it. Paid, it reaches the deal desk queue as a `managed_sale` case. Refunds follow the add-on
+    refund rules; a refund closes the case. 422 codes: `unavailable` (not launched for this
+    organisation), `notBusiness`, `listingClosed`, `noPrice`, `fxUnavailable`, `dealDeskInstead`,
+    `alreadyBought`, `declined`.
 
     Args:
         listing_id (UUID):

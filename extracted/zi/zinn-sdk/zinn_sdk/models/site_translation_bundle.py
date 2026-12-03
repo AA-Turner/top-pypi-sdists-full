@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteTranslationBundle")
 class SiteTranslationBundle:
     """
     Attributes:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         documents (list[SiteTranslationDocument]):
         ready (int):
         total (int):

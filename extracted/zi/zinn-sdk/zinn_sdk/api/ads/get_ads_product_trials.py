@@ -83,12 +83,12 @@ def sync_detailed(
 ) -> Response[AdsProductTrials | Error]:
     """Each product's free-trial length, our recommendation, and the longest trial.
 
-     Gated on `ads.view` (docs/1006 §83, za-100). Every product the account is known to sell (its sales
-    and trials, its product costs, its own choices) with its free-trial length: `0` = no free trial,
-    else 7, 14 or 30 days. A product with no choice of its own follows `recommended_days` (our
-    recommendation for the account's business type) and reads `custom: false`. The autopilot judges
-    SALES only after a trial has ended: a conversion still inside its trial counts as pending, never as
-    a failure; a campaign (which carries no product) waits for `longest_days`.
+     Gated on `ads.view`. Every product the account is known to sell (its sales and trials, its product
+    costs, its own choices) with its free-trial length: `0` = no free trial, else 7, 14 or 30 days. A
+    product with no choice of its own follows `recommended_days` (our recommendation for the account's
+    business type) and reads `custom: false`. The autopilot judges SALES only after a trial has ended: a
+    conversion still inside its trial counts as pending, never as a failure; a campaign (which carries
+    no product) waits for `longest_days`.
 
     Args:
         connection_id (UUID):
@@ -119,12 +119,12 @@ def sync(
 ) -> AdsProductTrials | Error | None:
     """Each product's free-trial length, our recommendation, and the longest trial.
 
-     Gated on `ads.view` (docs/1006 §83, za-100). Every product the account is known to sell (its sales
-    and trials, its product costs, its own choices) with its free-trial length: `0` = no free trial,
-    else 7, 14 or 30 days. A product with no choice of its own follows `recommended_days` (our
-    recommendation for the account's business type) and reads `custom: false`. The autopilot judges
-    SALES only after a trial has ended: a conversion still inside its trial counts as pending, never as
-    a failure; a campaign (which carries no product) waits for `longest_days`.
+     Gated on `ads.view`. Every product the account is known to sell (its sales and trials, its product
+    costs, its own choices) with its free-trial length: `0` = no free trial, else 7, 14 or 30 days. A
+    product with no choice of its own follows `recommended_days` (our recommendation for the account's
+    business type) and reads `custom: false`. The autopilot judges SALES only after a trial has ended: a
+    conversion still inside its trial counts as pending, never as a failure; a campaign (which carries
+    no product) waits for `longest_days`.
 
     Args:
         connection_id (UUID):
@@ -150,12 +150,12 @@ async def asyncio_detailed(
 ) -> Response[AdsProductTrials | Error]:
     """Each product's free-trial length, our recommendation, and the longest trial.
 
-     Gated on `ads.view` (docs/1006 §83, za-100). Every product the account is known to sell (its sales
-    and trials, its product costs, its own choices) with its free-trial length: `0` = no free trial,
-    else 7, 14 or 30 days. A product with no choice of its own follows `recommended_days` (our
-    recommendation for the account's business type) and reads `custom: false`. The autopilot judges
-    SALES only after a trial has ended: a conversion still inside its trial counts as pending, never as
-    a failure; a campaign (which carries no product) waits for `longest_days`.
+     Gated on `ads.view`. Every product the account is known to sell (its sales and trials, its product
+    costs, its own choices) with its free-trial length: `0` = no free trial, else 7, 14 or 30 days. A
+    product with no choice of its own follows `recommended_days` (our recommendation for the account's
+    business type) and reads `custom: false`. The autopilot judges SALES only after a trial has ended: a
+    conversion still inside its trial counts as pending, never as a failure; a campaign (which carries
+    no product) waits for `longest_days`.
 
     Args:
         connection_id (UUID):
@@ -184,12 +184,12 @@ async def asyncio(
 ) -> AdsProductTrials | Error | None:
     """Each product's free-trial length, our recommendation, and the longest trial.
 
-     Gated on `ads.view` (docs/1006 §83, za-100). Every product the account is known to sell (its sales
-    and trials, its product costs, its own choices) with its free-trial length: `0` = no free trial,
-    else 7, 14 or 30 days. A product with no choice of its own follows `recommended_days` (our
-    recommendation for the account's business type) and reads `custom: false`. The autopilot judges
-    SALES only after a trial has ended: a conversion still inside its trial counts as pending, never as
-    a failure; a campaign (which carries no product) waits for `longest_days`.
+     Gated on `ads.view`. Every product the account is known to sell (its sales and trials, its product
+    costs, its own choices) with its free-trial length: `0` = no free trial, else 7, 14 or 30 days. A
+    product with no choice of its own follows `recommended_days` (our recommendation for the account's
+    business type) and reads `custom: false`. The autopilot judges SALES only after a trial has ended: a
+    conversion still inside its trial counts as pending, never as a failure; a campaign (which carries
+    no product) waits for `longest_days`.
 
     Args:
         connection_id (UUID):

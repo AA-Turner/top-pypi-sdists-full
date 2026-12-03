@@ -80,6 +80,8 @@ from anyscale.client.openapi_client.models import (
     OrganizationPermissionLevel,
     PolicyResponse,
     PolicyRoleBinding,
+    PrincipalLookupResult,
+    PrincipalRoleBindings,
     ProductionJob,
     ProductionJobStateTransition,
     Project,
@@ -258,6 +260,8 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         # The declarative role binding state of every resource, keyed by
         # (resource_type, resource_id), as the policy endpoints see it.
         self._role_binding_policies: Dict[Tuple[str, str], RoleBindingPolicy] = {}
+        self._principals: Dict[str, PrincipalLookupResult] = {}
+        self.principal_lookups: List[str] = []
         self._events: Dict[str, List[UnifiedEvent]] = {}
         self.unified_events_calls: List[Dict[str, Any]] = []
         self.unified_events_page_size: int = 1000
@@ -3566,6 +3570,70 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
             removed=removed,
             local_vars_configuration=OPENAPI_NO_VALIDATION,
         )
+
+    def add_principal(
+        self,
+        principal_id: str,
+        name: str,
+        *,
+        email: Optional[str] = None,
+        principal_sub_type: str = "user",
+    ) -> None:
+        """Seed a principal of the caller's organization, so the lookups can name it."""
+        self._principals[principal_id] = PrincipalLookupResult(
+            principal_type="user_group" if principal_sub_type == "user_group" else "user",
+            principal_sub_type=principal_sub_type,
+            principal_id=principal_id,
+            name=name,
+            email=email,
+            local_vars_configuration=OPENAPI_NO_VALIDATION,
+        )
+
+    def list_assignable_roles(
+        self,
+        resource_type: str,  # noqa: ARG002
+        resource_id: str,  # noqa: ARG002
+        *,
+        ids: List[str],
+        include_archived: bool = False,
+    ) -> List[RoleMetadata]:
+        return [
+            role
+            for role in self._every_role()
+            if role.id in ids and (include_archived or role.archived_at is None)
+        ]
+
+    def list_resource_principals(
+        self,
+        resource_type: str,
+        resource_id: str,
+    ) -> List[PrincipalRoleBindings]:
+        held = {
+            principal.principal_id
+            for role in self._held_policy(resource_type, resource_id).roles
+            for principal in role.principals
+        }
+        return [
+            PrincipalRoleBindings(
+                principal_type=principal.principal_type,
+                principal_sub_type=principal.principal_sub_type,
+                principal_id=principal_id,
+                name=principal.name,
+                email=principal.email,
+                local_vars_configuration=OPENAPI_NO_VALIDATION,
+            )
+            for principal_id, principal in sorted(self._principals.items())
+            if principal_id in held
+        ]
+
+    def lookup_resource_principal(
+        self,
+        resource_type: str,  # noqa: ARG002
+        resource_id: str,  # noqa: ARG002
+        principal_id: str,
+    ) -> Optional[PrincipalLookupResult]:
+        self.principal_lookups.append(principal_id)
+        return self._principals.get(principal_id)
 
     def get_resource_policy(
         self,

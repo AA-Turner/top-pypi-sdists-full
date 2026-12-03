@@ -171,8 +171,8 @@ class RunSamples:
     def attempt_start(self, key: str, *, task_key: str, step: int | None = None, **fields: Any) -> None:
         """A sample began: its `start` part, sent at once. ``fields``: its start facts (`started_at`, `group_key`,
         `scheduled_step`, `weight_version`, `try_number`, `retry_of`, `command_id`) and the part's own (`host`,
-        `worker`, `engine`, `sandbox_id`, `scenario`, ...). A retry names `retry_of`; its try and the retry
-        command are filled in. Its row reads running until its end."""
+        `worker`, `engine`, `sandbox_id`, `scenario`, `split`: an eval try reads eval while it runs). A retry names
+        `retry_of`; its try and the retry command are filled in. Its row reads running until its end."""
         self._guard("attempt_start", lambda: self._log_parts([self._make_start(key, task_key, step, fields)],
                                                              PartRole.ATTEMPT, None))
 

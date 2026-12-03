@@ -79,14 +79,14 @@ def sync_detailed(
     view (`sites.view`); an out-of-scope or unknown id is a `404`, exactly like `getSite`.
 
     **Collection is asynchronous.** Metrics are gathered off the request path (a scheduled pull from the
-    site's fleet worker into a cached store — never a live per-request driver call, CLAUDE.md §2.16) and
-    read back here. Until a sample has been collected — a freshly-provisioned or suspended site, or a
-    site on a worker not yet reporting — `available` is `false`, `collected_at` is `null` and the usage
-    counters are `null`; the shape is stable so the client renders "usage not yet available" without a
-    contract change once the collector populates it.
+    site's fleet worker into a cached store — never a live per-request driver call) and read back here.
+    Until a sample has been collected — a freshly-provisioned or suspended site, or a site on a worker
+    not yet reporting — `available` is `false`, `collected_at` is `null` and the usage counters are
+    `null`; the shape is stable so the client renders "usage not yet available" without a contract
+    change once the collector populates it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -120,14 +120,14 @@ def sync(
     view (`sites.view`); an out-of-scope or unknown id is a `404`, exactly like `getSite`.
 
     **Collection is asynchronous.** Metrics are gathered off the request path (a scheduled pull from the
-    site's fleet worker into a cached store — never a live per-request driver call, CLAUDE.md §2.16) and
-    read back here. Until a sample has been collected — a freshly-provisioned or suspended site, or a
-    site on a worker not yet reporting — `available` is `false`, `collected_at` is `null` and the usage
-    counters are `null`; the shape is stable so the client renders "usage not yet available" without a
-    contract change once the collector populates it.
+    site's fleet worker into a cached store — never a live per-request driver call) and read back here.
+    Until a sample has been collected — a freshly-provisioned or suspended site, or a site on a worker
+    not yet reporting — `available` is `false`, `collected_at` is `null` and the usage counters are
+    `null`; the shape is stable so the client renders "usage not yet available" without a contract
+    change once the collector populates it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -156,14 +156,14 @@ async def asyncio_detailed(
     view (`sites.view`); an out-of-scope or unknown id is a `404`, exactly like `getSite`.
 
     **Collection is asynchronous.** Metrics are gathered off the request path (a scheduled pull from the
-    site's fleet worker into a cached store — never a live per-request driver call, CLAUDE.md §2.16) and
-    read back here. Until a sample has been collected — a freshly-provisioned or suspended site, or a
-    site on a worker not yet reporting — `available` is `false`, `collected_at` is `null` and the usage
-    counters are `null`; the shape is stable so the client renders "usage not yet available" without a
-    contract change once the collector populates it.
+    site's fleet worker into a cached store — never a live per-request driver call) and read back here.
+    Until a sample has been collected — a freshly-provisioned or suspended site, or a site on a worker
+    not yet reporting — `available` is `false`, `collected_at` is `null` and the usage counters are
+    `null`; the shape is stable so the client renders "usage not yet available" without a contract
+    change once the collector populates it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -195,14 +195,14 @@ async def asyncio(
     view (`sites.view`); an out-of-scope or unknown id is a `404`, exactly like `getSite`.
 
     **Collection is asynchronous.** Metrics are gathered off the request path (a scheduled pull from the
-    site's fleet worker into a cached store — never a live per-request driver call, CLAUDE.md §2.16) and
-    read back here. Until a sample has been collected — a freshly-provisioned or suspended site, or a
-    site on a worker not yet reporting — `available` is `false`, `collected_at` is `null` and the usage
-    counters are `null`; the shape is stable so the client renders "usage not yet available" without a
-    contract change once the collector populates it.
+    site's fleet worker into a cached store — never a live per-request driver call) and read back here.
+    Until a sample has been collected — a freshly-provisioned or suspended site, or a site on a worker
+    not yet reporting — `available` is `false`, `collected_at` is `null` and the usage counters are
+    `null`; the shape is stable so the client renders "usage not yet available" without a contract
+    change once the collector populates it.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

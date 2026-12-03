@@ -71,9 +71,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceLedger]:
     """What the seller is owed, and what is still being held.
 
-     "Funds are held securely by Zinn® until the buyer accepts delivery" (docs/82 §1) is a promise to two
-    people, and the seller is the one who needs to watch it — a balance they cannot see is
-    indistinguishable from not being paid.
+     "Funds are held securely by Zinn® until the buyer accepts delivery" is a promise to two people, and
+    the seller is the one who needs to watch it — a balance they cannot see is indistinguishable from
+    not being paid.
 
     The three balance figures are computed over every entry by the database, not summed from `data`.
     They are kept separate rather than netted because they answer different questions: `pending` is what
@@ -112,9 +112,9 @@ def sync(
 ) -> Error | MarketplaceLedger | None:
     """What the seller is owed, and what is still being held.
 
-     "Funds are held securely by Zinn® until the buyer accepts delivery" (docs/82 §1) is a promise to two
-    people, and the seller is the one who needs to watch it — a balance they cannot see is
-    indistinguishable from not being paid.
+     "Funds are held securely by Zinn® until the buyer accepts delivery" is a promise to two people, and
+    the seller is the one who needs to watch it — a balance they cannot see is indistinguishable from
+    not being paid.
 
     The three balance figures are computed over every entry by the database, not summed from `data`.
     They are kept separate rather than netted because they answer different questions: `pending` is what
@@ -148,9 +148,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceLedger]:
     """What the seller is owed, and what is still being held.
 
-     "Funds are held securely by Zinn® until the buyer accepts delivery" (docs/82 §1) is a promise to two
-    people, and the seller is the one who needs to watch it — a balance they cannot see is
-    indistinguishable from not being paid.
+     "Funds are held securely by Zinn® until the buyer accepts delivery" is a promise to two people, and
+    the seller is the one who needs to watch it — a balance they cannot see is indistinguishable from
+    not being paid.
 
     The three balance figures are computed over every entry by the database, not summed from `data`.
     They are kept separate rather than netted because they answer different questions: `pending` is what
@@ -187,9 +187,9 @@ async def asyncio(
 ) -> Error | MarketplaceLedger | None:
     """What the seller is owed, and what is still being held.
 
-     "Funds are held securely by Zinn® until the buyer accepts delivery" (docs/82 §1) is a promise to two
-    people, and the seller is the one who needs to watch it — a balance they cannot see is
-    indistinguishable from not being paid.
+     "Funds are held securely by Zinn® until the buyer accepts delivery" is a promise to two people, and
+    the seller is the one who needs to watch it — a balance they cannot see is indistinguishable from
+    not being paid.
 
     The three balance figures are computed over every entry by the database, not summed from `data`.
     They are kept separate rather than netted because they answer different questions: `pending` is what

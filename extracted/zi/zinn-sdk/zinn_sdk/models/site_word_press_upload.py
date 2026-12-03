@@ -16,8 +16,8 @@ T = TypeVar("T", bound="SiteWordPressUpload")
 
 @_attrs_define
 class SiteWordPressUpload:
-    """One resumable plugin/theme upload (D28103). Bound to one site of one organisation; expires 24 hours after it was
-    started unless completed.
+    """One resumable plugin/theme upload. Bound to one site of one organisation; expires 24 hours after it was started
+    unless completed.
 
         Attributes:
             id (UUID):

@@ -94,7 +94,7 @@ def sync_detailed(
     `links.view`: counting what would change is reading, not writing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (list[UUID] | Unset):
 
@@ -130,7 +130,7 @@ def sync(
     `links.view`: counting what would change is reading, not writing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (list[UUID] | Unset):
 
@@ -161,7 +161,7 @@ async def asyncio_detailed(
     `links.view`: counting what would change is reading, not writing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (list[UUID] | Unset):
 
@@ -195,7 +195,7 @@ async def asyncio(
     `links.view`: counting what would change is reading, not writing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (list[UUID] | Unset):
 

@@ -77,10 +77,10 @@ def sync_detailed(
 ) -> Response[Error | StoreConsentsRecorded]:
     """The store plugin records the shopper's checkout opt-ins, per channel and purpose.
 
-     Store token only. A batch of 1-100 ticks (docs/1297 §8, §9), one row per phone + channel + purpose,
-    upserted. `updates` (order updates, transactional) never puts a shopper into a Campaigns list or
-    marketing send; `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-
-    tick or a STOP. `evidence` keeps the wording the shopper saw (at most 10 keys).
+     Store token only. A batch of 1-100 ticks, one row per phone + channel + purpose, upserted. `updates`
+    (order updates, transactional) never puts a shopper into a Campaigns list or marketing send;
+    `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-tick or a STOP.
+    `evidence` keeps the wording the shopper saw (at most 10 keys).
 
     Args:
         body (StoreConsentBatch):
@@ -111,10 +111,10 @@ def sync(
 ) -> Error | StoreConsentsRecorded | None:
     """The store plugin records the shopper's checkout opt-ins, per channel and purpose.
 
-     Store token only. A batch of 1-100 ticks (docs/1297 §8, §9), one row per phone + channel + purpose,
-    upserted. `updates` (order updates, transactional) never puts a shopper into a Campaigns list or
-    marketing send; `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-
-    tick or a STOP. `evidence` keeps the wording the shopper saw (at most 10 keys).
+     Store token only. A batch of 1-100 ticks, one row per phone + channel + purpose, upserted. `updates`
+    (order updates, transactional) never puts a shopper into a Campaigns list or marketing send;
+    `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-tick or a STOP.
+    `evidence` keeps the wording the shopper saw (at most 10 keys).
 
     Args:
         body (StoreConsentBatch):
@@ -140,10 +140,10 @@ async def asyncio_detailed(
 ) -> Response[Error | StoreConsentsRecorded]:
     """The store plugin records the shopper's checkout opt-ins, per channel and purpose.
 
-     Store token only. A batch of 1-100 ticks (docs/1297 §8, §9), one row per phone + channel + purpose,
-    upserted. `updates` (order updates, transactional) never puts a shopper into a Campaigns list or
-    marketing send; `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-
-    tick or a STOP. `evidence` keeps the wording the shopper saw (at most 10 keys).
+     Store token only. A batch of 1-100 ticks, one row per phone + channel + purpose, upserted. `updates`
+    (order updates, transactional) never puts a shopper into a Campaigns list or marketing send;
+    `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-tick or a STOP.
+    `evidence` keeps the wording the shopper saw (at most 10 keys).
 
     Args:
         body (StoreConsentBatch):
@@ -172,10 +172,10 @@ async def asyncio(
 ) -> Error | StoreConsentsRecorded | None:
     """The store plugin records the shopper's checkout opt-ins, per channel and purpose.
 
-     Store token only. A batch of 1-100 ticks (docs/1297 §8, §9), one row per phone + channel + purpose,
-    upserted. `updates` (order updates, transactional) never puts a shopper into a Campaigns list or
-    marketing send; `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-
-    tick or a STOP. `evidence` keeps the wording the shopper saw (at most 10 keys).
+     Store token only. A batch of 1-100 ticks, one row per phone + channel + purpose, upserted. `updates`
+    (order updates, transactional) never puts a shopper into a Campaigns list or marketing send;
+    `marketing` is kept for the store to use by choice. `withdrawn: true` records an un-tick or a STOP.
+    `evidence` keeps the wording the shopper saw (at most 10 keys).
 
     Args:
         body (StoreConsentBatch):

@@ -96,12 +96,12 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceValuationEstimate]:
     """The seller's estimate for their own listing, with every figure's basis (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9/Q17). The seller's own listing only (404 otherwise). Profit is the listing's
-    monthly profit; a figure Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified
-    badge's maximum age) is `verified` and raises verification coverage; typed figures are `declared`.
-    `trend` and `top_source_share` are optional refinements the seller picks on the page. Also returns
-    the listing `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF
-    (unless the seller's organisation is a valuation pilot).
+     The seller's own listing only (404 otherwise). Profit is the listing's monthly profit; a figure
+    Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified badge's maximum age) is
+    `verified` and raises verification coverage; typed figures are `declared`. `trend` and
+    `top_source_share` are optional refinements the seller picks on the page. Also returns the listing
+    `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF (unless the
+    seller's organisation is a valuation pilot).
 
     Args:
         listing_id (UUID):
@@ -141,12 +141,12 @@ def sync(
 ) -> Error | MarketplaceValuationEstimate | None:
     """The seller's estimate for their own listing, with every figure's basis (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9/Q17). The seller's own listing only (404 otherwise). Profit is the listing's
-    monthly profit; a figure Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified
-    badge's maximum age) is `verified` and raises verification coverage; typed figures are `declared`.
-    `trend` and `top_source_share` are optional refinements the seller picks on the page. Also returns
-    the listing `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF
-    (unless the seller's organisation is a valuation pilot).
+     The seller's own listing only (404 otherwise). Profit is the listing's monthly profit; a figure
+    Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified badge's maximum age) is
+    `verified` and raises verification coverage; typed figures are `declared`. `trend` and
+    `top_source_share` are optional refinements the seller picks on the page. Also returns the listing
+    `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF (unless the
+    seller's organisation is a valuation pilot).
 
     Args:
         listing_id (UUID):
@@ -181,12 +181,12 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceValuationEstimate]:
     """The seller's estimate for their own listing, with every figure's basis (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9/Q17). The seller's own listing only (404 otherwise). Profit is the listing's
-    monthly profit; a figure Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified
-    badge's maximum age) is `verified` and raises verification coverage; typed figures are `declared`.
-    `trend` and `top_source_share` are optional refinements the seller picks on the page. Also returns
-    the listing `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF
-    (unless the seller's organisation is a valuation pilot).
+     The seller's own listing only (404 otherwise). Profit is the listing's monthly profit; a figure
+    Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified badge's maximum age) is
+    `verified` and raises verification coverage; typed figures are `declared`. `trend` and
+    `top_source_share` are optional refinements the seller picks on the page. Also returns the listing
+    `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF (unless the
+    seller's organisation is a valuation pilot).
 
     Args:
         listing_id (UUID):
@@ -224,12 +224,12 @@ async def asyncio(
 ) -> Error | MarketplaceValuationEstimate | None:
     """The seller's estimate for their own listing, with every figure's basis (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9/Q17). The seller's own listing only (404 otherwise). Profit is the listing's
-    monthly profit; a figure Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified
-    badge's maximum age) is `verified` and raises verification coverage; typed figures are `declared`.
-    `trend` and `top_source_share` are optional refinements the seller picks on the page. Also returns
-    the listing `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF
-    (unless the seller's organisation is a valuation pilot).
+     The seller's own listing only (404 otherwise). Profit is the listing's monthly profit; a figure
+    Zinn® read itself (Stripe payouts, GA4 visitors, fresh within the Verified badge's maximum age) is
+    `verified` and raises verification coverage; typed figures are `declared`. `trend` and
+    `top_source_share` are optional refinements the seller picks on the page. Also returns the listing
+    `multiple`. 404 `refusal.marketplaceValuation.off` while the deal-room switch is OFF (unless the
+    seller's organisation is a valuation pilot).
 
     Args:
         listing_id (UUID):

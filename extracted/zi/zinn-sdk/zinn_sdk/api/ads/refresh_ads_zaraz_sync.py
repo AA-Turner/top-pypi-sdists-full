@@ -96,8 +96,8 @@ def sync_detailed(
 ) -> Response[Error | RefreshAdsZarazSyncResponse200]:
     """Read the zone now and compare it (nothing is written to Cloudflare).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen`
-    version. Refusals as for install (`tokenRejected`, `rateLimited`, ...).
+     Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen` version. Refusals as for
+    install (`tokenRejected`, `rateLimited`,...).
 
     Args:
         connection_id (UUID):
@@ -131,8 +131,8 @@ def sync(
 ) -> Error | RefreshAdsZarazSyncResponse200 | None:
     """Read the zone now and compare it (nothing is written to Cloudflare).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen`
-    version. Refusals as for install (`tokenRejected`, `rateLimited`, ...).
+     Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen` version. Refusals as for
+    install (`tokenRejected`, `rateLimited`,...).
 
     Args:
         connection_id (UUID):
@@ -161,8 +161,8 @@ async def asyncio_detailed(
 ) -> Response[Error | RefreshAdsZarazSyncResponse200]:
     """Read the zone now and compare it (nothing is written to Cloudflare).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen`
-    version. Refusals as for install (`tokenRejected`, `rateLimited`, ...).
+     Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen` version. Refusals as for
+    install (`tokenRejected`, `rateLimited`,...).
 
     Args:
         connection_id (UUID):
@@ -194,8 +194,8 @@ async def asyncio(
 ) -> Error | RefreshAdsZarazSyncResponse200 | None:
     """Read the zone now and compare it (nothing is written to Cloudflare).
 
-     za-133 (docs/1006 §110). Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen`
-    version. Refusals as for install (`tokenRejected`, `rateLimited`, ...).
+     Gated on `ads.manage`. A change found in Cloudflare is recorded as a `seen` version. Refusals as for
+    install (`tokenRejected`, `rateLimited`,...).
 
     Args:
         connection_id (UUID):

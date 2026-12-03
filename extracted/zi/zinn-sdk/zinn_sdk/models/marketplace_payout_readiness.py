@@ -13,8 +13,8 @@ T = TypeVar("T", bound="MarketplacePayoutReadiness")
 
 @_attrs_define
 class MarketplacePayoutReadiness:
-    """Whether money may leave the platform to this seller today, and every reason it may not. docs/82 §7a — the same
-    computation the payout runner performs.
+    """Whether money may leave the platform to this seller today, and every reason it may not. — the same computation the
+    payout runner performs.
 
         Attributes:
             permitted (bool):

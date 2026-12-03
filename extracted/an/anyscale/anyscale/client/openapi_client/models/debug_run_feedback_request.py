@@ -35,18 +35,18 @@ class DebugRunFeedbackRequest(object):
     openapi_types = {
         'rating': 'DebugRunFeedbackRating',
         'reasons': 'list[DebugRunFeedbackReason]',
-        'actual_cause': 'str',
+        'comment': 'str',
         'reference': 'str'
     }
 
     attribute_map = {
         'rating': 'rating',
         'reasons': 'reasons',
-        'actual_cause': 'actual_cause',
+        'comment': 'comment',
         'reference': 'reference'
     }
 
-    def __init__(self, rating=None, reasons=None, actual_cause=None, reference=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, rating=None, reasons=None, comment=None, reference=None, local_vars_configuration=None):  # noqa: E501
         """DebugRunFeedbackRequest - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -54,15 +54,15 @@ class DebugRunFeedbackRequest(object):
 
         self._rating = None
         self._reasons = None
-        self._actual_cause = None
+        self._comment = None
         self._reference = None
         self.discriminator = None
 
         self.rating = rating
         if reasons is not None:
             self.reasons = reasons
-        if actual_cause is not None:
-            self.actual_cause = actual_cause
+        if comment is not None:
+            self.comment = comment
         if reference is not None:
             self.reference = reference
 
@@ -115,30 +115,30 @@ class DebugRunFeedbackRequest(object):
         self._reasons = reasons
 
     @property
-    def actual_cause(self):
-        """Gets the actual_cause of this DebugRunFeedbackRequest.  # noqa: E501
+    def comment(self):
+        """Gets the comment of this DebugRunFeedbackRequest.  # noqa: E501
 
-        What the cause turned out to be.  # noqa: E501
+        Free text about the analysis (the form's text box).  # noqa: E501
 
-        :return: The actual_cause of this DebugRunFeedbackRequest.  # noqa: E501
+        :return: The comment of this DebugRunFeedbackRequest.  # noqa: E501
         :rtype: str
         """
-        return self._actual_cause
+        return self._comment
 
-    @actual_cause.setter
-    def actual_cause(self, actual_cause):
-        """Sets the actual_cause of this DebugRunFeedbackRequest.
+    @comment.setter
+    def comment(self, comment):
+        """Sets the comment of this DebugRunFeedbackRequest.
 
-        What the cause turned out to be.  # noqa: E501
+        Free text about the analysis (the form's text box).  # noqa: E501
 
-        :param actual_cause: The actual_cause of this DebugRunFeedbackRequest.  # noqa: E501
+        :param comment: The comment of this DebugRunFeedbackRequest.  # noqa: E501
         :type: str
         """
         if (self.local_vars_configuration.client_side_validation and
-                actual_cause is not None and len(actual_cause) > 4000):
-            raise ValueError("Invalid value for `actual_cause`, length must be less than or equal to `4000`")  # noqa: E501
+                comment is not None and len(comment) > 4000):
+            raise ValueError("Invalid value for `comment`, length must be less than or equal to `4000`")  # noqa: E501
 
-        self._actual_cause = actual_cause
+        self._comment = comment
 
     @property
     def reference(self):

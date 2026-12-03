@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class PipelineRunStatus(str, Enum):
+class PipelineRunStatus(StrEnum):
     FAILED = "failed"
     SUCCEEDED = "succeeded"
 

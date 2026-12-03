@@ -118,9 +118,13 @@ def sync_detailed(
     `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role, and a single such job rejects the whole request with 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role, and a single
+    such job rejects the whole request with 403. A job definition that declares no access is judged
+    by its profile: `access` reads, any other profile writes.
+
+    Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
+    profile of every matched job; otherwise the whole request is refused with 400.
 
     Args:
         workspace_id (UUID):
@@ -173,9 +177,13 @@ def sync(
     `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role, and a single such job rejects the whole request with 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role, and a single
+    such job rejects the whole request with 403. A job definition that declares no access is judged
+    by its profile: `access` reads, any other profile writes.
+
+    Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
+    profile of every matched job; otherwise the whole request is refused with 400.
 
     Args:
         workspace_id (UUID):
@@ -223,9 +231,13 @@ async def asyncio_detailed(
     `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role, and a single such job rejects the whole request with 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role, and a single
+    such job rejects the whole request with 403. A job definition that declares no access is judged
+    by its profile: `access` reads, any other profile writes.
+
+    Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
+    profile of every matched job; otherwise the whole request is refused with 400.
 
     Args:
         workspace_id (UUID):
@@ -276,9 +288,13 @@ async def asyncio(
     `reasons` say why), and `failed` lists requested ids that name no job or an archived job.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may only run jobs that use the
-    read-only `access` profile (by default interactive and agent jobs); any other profile needs
-    the developer role, and a single such job rejects the whole request with 403.
+    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
+    read or no data access; a job that declares write access needs the developer role, and a single
+    such job rejects the whole request with 403. A job definition that declares no access is judged
+    by its profile: `access` reads, any other profile writes.
+
+    Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
+    profile of every matched job; otherwise the whole request is refused with 400.
 
     Args:
         workspace_id (UUID):

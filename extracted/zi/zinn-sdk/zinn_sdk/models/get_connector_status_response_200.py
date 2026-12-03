@@ -26,9 +26,9 @@ class GetConnectorStatusResponse200:
         reason (str | Unset): Why, written for the site owner, in English and in the site's face (a branded reseller's
             client reads the reseller's name). Only set alongside `refused`. A surface with a catalogue renders `reason_key`
             instead.
-        reason_key (GetConnectorStatusResponse200ReasonKey | Unset): The refusal as a KEY (CLAUDE.md §2.19), so the
-            plugin renders the sentence in the site's own language from its catalogue; `reason` is the English fallback.
-            Only set alongside `refused`.
+        reason_key (GetConnectorStatusResponse200ReasonKey | Unset): The refusal as a KEY, so the plugin renders the
+            sentence in the site's own language from its catalogue; `reason` is the English fallback. Only set alongside
+            `refused`.
         brand (ConnectorBrand | Unset): Which face the Zinn® Connector plugin wears on a paired site (ANS-209 / P7-229).
             `white_label` is true only when the site's organisation is a CLIENT of a white-label reseller: the plugin then
             shows `name` (or neutral wording when it is empty) and never our name, links or adverts. The reseller itself, a

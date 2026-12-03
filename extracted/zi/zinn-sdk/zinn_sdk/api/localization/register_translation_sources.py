@@ -87,9 +87,9 @@ def sync_detailed(
 ) -> Response[Error | TranslationSourceBatchResult]:
     """Register translatable source fields (batch).
 
-     Registers (or updates) source fields for auto-translation into every enabled locale (CLAUDE.md
-    §2.19, docs/28). Each item is keyed by `(surface, object_ref, field)` within the calling
-    organization; the org is taken from the credential and can never be set from the body.
+     Registers (or updates) source fields for auto-translation into every enabled locale. Each item is
+    keyed by `(surface, object_ref, field)` within the calling organization; the org is taken from the
+    credential and can never be set from the body.
 
     **Batched by design.** One CMS page save touches on the order of 150 translatable fields (body
     blocks, meta title/description, OpenGraph, JSON-LD text, alt text, breadcrumb labels, the slug). A
@@ -142,9 +142,9 @@ def sync(
 ) -> Error | TranslationSourceBatchResult | None:
     """Register translatable source fields (batch).
 
-     Registers (or updates) source fields for auto-translation into every enabled locale (CLAUDE.md
-    §2.19, docs/28). Each item is keyed by `(surface, object_ref, field)` within the calling
-    organization; the org is taken from the credential and can never be set from the body.
+     Registers (or updates) source fields for auto-translation into every enabled locale. Each item is
+    keyed by `(surface, object_ref, field)` within the calling organization; the org is taken from the
+    credential and can never be set from the body.
 
     **Batched by design.** One CMS page save touches on the order of 150 translatable fields (body
     blocks, meta title/description, OpenGraph, JSON-LD text, alt text, breadcrumb labels, the slug). A
@@ -192,9 +192,9 @@ async def asyncio_detailed(
 ) -> Response[Error | TranslationSourceBatchResult]:
     """Register translatable source fields (batch).
 
-     Registers (or updates) source fields for auto-translation into every enabled locale (CLAUDE.md
-    §2.19, docs/28). Each item is keyed by `(surface, object_ref, field)` within the calling
-    organization; the org is taken from the credential and can never be set from the body.
+     Registers (or updates) source fields for auto-translation into every enabled locale. Each item is
+    keyed by `(surface, object_ref, field)` within the calling organization; the org is taken from the
+    credential and can never be set from the body.
 
     **Batched by design.** One CMS page save touches on the order of 150 translatable fields (body
     blocks, meta title/description, OpenGraph, JSON-LD text, alt text, breadcrumb labels, the slug). A
@@ -245,9 +245,9 @@ async def asyncio(
 ) -> Error | TranslationSourceBatchResult | None:
     """Register translatable source fields (batch).
 
-     Registers (or updates) source fields for auto-translation into every enabled locale (CLAUDE.md
-    §2.19, docs/28). Each item is keyed by `(surface, object_ref, field)` within the calling
-    organization; the org is taken from the credential and can never be set from the body.
+     Registers (or updates) source fields for auto-translation into every enabled locale. Each item is
+    keyed by `(surface, object_ref, field)` within the calling organization; the org is taken from the
+    credential and can never be set from the body.
 
     **Batched by design.** One CMS page save touches on the order of 150 translatable fields (body
     blocks, meta title/description, OpenGraph, JSON-LD text, alt text, breadcrumb labels, the slug). A

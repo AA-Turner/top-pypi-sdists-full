@@ -30,7 +30,11 @@ def pack_dense_batch(
     Returns ``(cu_seqlens, *packed)`` with one logical sequence per batch row.
     """
     batch, tokens = tensors[0].shape[:2]
+    if batch * tokens > torch.iinfo(torch.int32).max:
+        raise ValueError("dense token count must fit int32 packed offsets")
     cu_seqlens = torch.arange(batch + 1, dtype=torch.int32, device=tensors[0].device) * tokens
+    if batch == 1:  # already one packed row: skip a host-side view per tensor
+        return cu_seqlens, *tensors
     return cu_seqlens, *(
         tensor.reshape(1, batch * tokens, *tensor.shape[2:]) for tensor in tensors
     )
@@ -63,8 +67,7 @@ def prepare_span(
     A dense span with a partial tail chunk runs as one packed sequence; ``torch.arange`` keeps that
     launch capture-safe.
     """
-    if q.shape[0] != 1:
-        raise ValueError("staged primitives require B=1; pack sequences with cu_seqlens")
+    q, k, v, beta, scale = normalize_span(q, k, v, beta, scale=scale)
     tokens = q.shape[1]
     if cu_seqlens is None and tokens % CHUNK_SIZE:
         cu_seqlens = torch.arange(2, dtype=torch.int32, device=q.device) * tokens
@@ -73,17 +76,47 @@ def prepare_span(
         if cu_seqlens is None
         else prepare_ragged_chunk_metadata(cu_seqlens, tokens, CHUNK_SIZE)
     )
-    q, k, v = (normalize_tma_rows(tensor) for tensor in (q, k, v))
     return PreparedSpan(
         q,
         k,
         v,
-        normalize_compact_tensor(beta.float()),
+        beta,
         metadata,
         None if metadata is None else metadata.cu_seqlens,
         None if metadata is None else metadata.chunk_offsets,
-        resolve_scale(scale, q.shape[-1]),
+        scale,
     )
+
+
+def normalize_span(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    beta: torch.Tensor,
+    *,
+    scale: float | None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float]:
+    """``prepare_span``'s operand normalization without the chunk schedule, for a backend that
+    builds its own: ``(q, k, v, beta, scale)`` with FP32 compact ``beta``."""
+    if q.shape[0] != 1:
+        raise ValueError("staged primitives require B=1; pack sequences with cu_seqlens")
+    q, k, v = (normalize_tma_rows(tensor) for tensor in (q, k, v))
+    return q, k, v, normalize_compact_tensor(beta.float()), resolve_scale(scale, q.shape[-1])
+
+
+def normalize_backward_span(
+    v: torch.Tensor, key_dim: int, d_output: torch.Tensor | None, scale: float
+) -> tuple[torch.Tensor, float]:
+    """A staged backward's ``(d_output, scale)`` for the saved values ``v``: a compact
+    ``d_output`` of ``v``'s shape, dtype and device (zeros when None) and the validated forward
+    scale, checked before either backward route launches anything."""
+    if d_output is None:
+        d_output = torch.zeros_like(v)
+    elif d_output.shape != v.shape or d_output.device != v.device:
+        raise ValueError(f"d_output must have shape {tuple(v.shape)} on {v.device}")
+    else:
+        d_output = normalize_compact_tensor(d_output.to(v.dtype))
+    return d_output, resolve_scale(float(scale), key_dim)
 
 
 def zero_state(

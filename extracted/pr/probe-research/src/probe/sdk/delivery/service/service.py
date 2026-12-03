@@ -292,7 +292,7 @@ class DeliveryService:
         handler = self._handlers.get(method)
         if (handler is None or (method == Method.HELLO and parameters.get("client") != Client.SDK)) \
                 and await asyncio.to_thread(_has_cli_install):
-            # H-3: a CLI, a hook or the app asks, and this machine has a CLI install: the machine
+            # H-3: a CLI or a hook asks, and this machine has a CLI install: the machine
             # service is theirs. This one steps aside at once (its work taken finishes first).
             log(f"{method} from a {parameters.get('client') or 'client'} where a CLI is installed: "
                 "this delivery service steps aside for the machine service")

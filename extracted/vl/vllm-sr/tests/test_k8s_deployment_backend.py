@@ -14,7 +14,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from cli.commands import runtime as rt  # noqa: E402
 from cli.deployment_backend import resolve_target  # noqa: E402
-from cli.k8s_backend import K8sBackend  # noqa: E402
+from cli.k8s_backend import (  # noqa: E402
+    PUBLISHED_CHART,
+    K8sBackend,
+    client_service_port,
+    published_chart_version,
+)
 from cli.main import main  # noqa: E402
 from click.testing import CliRunner  # noqa: E402
 
@@ -55,7 +60,7 @@ class TestK8sBackend:
         config.write_text(
             yaml.safe_dump(
                 {
-                    "version": "v0.3",
+                    "version": "v0.5",
                     "providers": {"models": [{"api_key": secret_value}]},
                 }
             ),
@@ -90,7 +95,7 @@ class TestK8sBackend:
         config.write_text(
             yaml.safe_dump(
                 {
-                    "version": "v0.3",
+                    "version": "v0.5",
                     "global": {
                         "services": {
                             "management_api": {
@@ -139,7 +144,7 @@ class TestK8sBackend:
         config.write_text(
             yaml.safe_dump(
                 {
-                    "version": "v0.3",
+                    "version": "v0.5",
                     "providers": {"models": [{"api_key": "${GEMINI_API_KEY}"}]},
                 }
             ),
@@ -332,6 +337,47 @@ class TestK8sBackend:
             backend.status()
         assert raised.value.code == 17
 
+    def test_wait_for_pods_failure_raises_and_prints_diagnostics(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.release_name = "sr"
+
+        diagnostic_calls = []
+        monkeypatch.setattr(
+            backend,
+            "_run",
+            lambda *_args, **_kwargs: subprocess.CompletedProcess(
+                args=[], returncode=1
+            ),
+        )
+        monkeypatch.setattr(backend, "_run_display", diagnostic_calls.append)
+
+        with pytest.raises(SystemExit) as raised:
+            backend._wait_for_pods()
+        assert raised.value.code == 1
+        assert diagnostic_calls, "failed wait must print pod diagnostics"
+        assert any("get" in str(part) for part in diagnostic_calls[0])
+
+    def test_wait_for_pods_success_stays_silent(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.release_name = "sr"
+
+        diagnostic_calls = []
+        monkeypatch.setattr(
+            backend,
+            "_run",
+            lambda *_args, **_kwargs: subprocess.CompletedProcess(
+                args=[], returncode=0
+            ),
+        )
+        monkeypatch.setattr(backend, "_run_display", diagnostic_calls.append)
+
+        backend._wait_for_pods()
+        assert diagnostic_calls == []
+
     def test_label_for_service_router(self):
         backend = K8sBackend.__new__(K8sBackend)
         backend.release_name = "sr"
@@ -408,7 +454,7 @@ class TestK8sBackend:
         )
         monkeypatch.setattr(backend, "_run", lambda *a, **kw: None)
         monkeypatch.setattr(backend, "_wait_for_pods", lambda: None)
-        monkeypatch.setattr(backend, "_log_k8s_summary", lambda: None)
+        monkeypatch.setattr(backend, "_log_k8s_summary", lambda _port: None)
         monkeypatch.setattr(
             "cli.k8s_backend.load_profile_values", lambda *a, **kw: None
         )
@@ -434,16 +480,62 @@ class TestK8sBackend:
 
 
 # ---------------------------------------------------------------------------
-# CLI integration — serve --target routes to correct backend
+# CLI integration — Kubernetes target routing and output
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cluster_ip", "expected_url"),
+    [
+        ("10.73.144.133", "http://10.73.144.133:8700"),
+        ("fd90:7707:3::5986", "http://[fd90:7707:3::5986]:8700"),
+    ],
+    ids=["ipv4", "ipv6"],
+)
+def test_dashboard_prints_cluster_url_and_port_forward(
+    monkeypatch, cluster_ip, expected_url
+):
+    service_outputs = {
+        "jsonpath={.items[0].spec.clusterIP}:{.items[0].spec.ports[0].port}": (
+            f"{cluster_ip}:8700"
+        ),
+        "jsonpath={.items[0].metadata.name}:{.items[0].spec.ports[0].port}": (
+            "semantic-router-dashboard:8700"
+        ),
+    }
+
+    def run(cmd, **_kwargs):
+        if cmd[:2] == ["helm", "status"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="{}")
+        assert cmd[:3] == ["kubectl", "get", "svc"]
+        return subprocess.CompletedProcess(cmd, 0, stdout=service_outputs[cmd[-1]])
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    result = CliRunner().invoke(
+        main, ["dashboard", "--target", "kubernetes", "--namespace", "test-ns"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"In cluster  {expected_url}" in result.stdout
+    assert (
+        "kubectl port-forward --namespace test-ns "
+        "svc/semantic-router-dashboard 8700:8700" in result.stdout
+    )
 
 
 class TestCLITargetRouting:
     def test_serve_default_target_builds_docker_backend(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(
+            "cli.runtime_lifecycle.get_container_runtime", lambda: "docker"
+        )
+        monkeypatch.setattr(
+            "cli.runtime_lifecycle.container_status_strict", lambda _name: "not found"
+        )
         built = []
         config_path = tmp_path / "config.yaml"
         config_path.write_text(
-            "version: v0.3\nlisteners:\n  - name: http\n    port: 8899\n",
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
             encoding="utf-8",
         )
 
@@ -463,7 +555,7 @@ class TestCLITargetRouting:
         )
 
         runner = CliRunner()
-        runner.invoke(
+        result = runner.invoke(
             main,
             [
                 "serve",
@@ -474,7 +566,8 @@ class TestCLITargetRouting:
             ],
         )
 
-        assert built and built[0] == "docker"
+        assert result.exit_code == 0, result.output
+        assert built == ["docker"]
 
     def test_stop_target_k8s_builds_k8s_backend(self, monkeypatch):
         built = []
@@ -492,13 +585,85 @@ class TestCLITargetRouting:
         runner = CliRunner()
         runner.invoke(main, ["stop", "--target", "k8s"])
 
-        assert built and built[0] == "k8s"
+        assert built and built[0] == "kubernetes"
+
+    @staticmethod
+    def _kubectl_logs_argv(monkeypatch, arguments: list[str]) -> list[str]:
+        calls: list[list[str]] = []
+
+        def run(cmd, **_kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(subprocess, "run", run)
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--target", "kubernetes", *arguments]
+        )
+
+        assert result.exit_code == 0, result.output
+        (argv,) = calls
+        return argv
+
+    def test_logs_follow_passes_the_stream_limit_to_kubectl(self, monkeypatch):
+        # Six Router Pods are one stream more than kubectl follows (#7709).
+        argv = self._kubectl_logs_argv(
+            monkeypatch, ["--namespace", "sr", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert argv == [
+            "kubectl",
+            "logs",
+            "-l",
+            "app.kubernetes.io/instance=semantic-router,"
+            "app.kubernetes.io/component=router",
+            "--namespace",
+            "sr",
+            "--all-containers",
+            "--tail=200",
+            "--follow",
+            "--max-log-requests=6",
+        ]
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [["--follow"], ["--max-log-requests", "6"]],
+        ids=["follow-without-a-limit", "limit-without-follow"],
+    )
+    def test_logs_leave_the_kubectl_stream_limit_alone(self, monkeypatch, arguments):
+        argv = self._kubectl_logs_argv(monkeypatch, arguments)
+
+        assert not [arg for arg in argv if arg.startswith("--max-log-requests")]
+
+    def test_logs_reject_a_stream_limit_below_one(self):
+        result = CliRunner().invoke(
+            main,
+            ["logs", "router", "--target", "kubernetes", "--max-log-requests", "0"],
+        )
+
+        assert result.exit_code == 2
+        assert "Invalid value for '--max-log-requests'" in result.output
+
+    def test_docker_logs_accept_the_stream_limit(self, monkeypatch):
+        shown = []
+        monkeypatch.setattr(
+            "cli.container_backend.show_logs",
+            lambda service, follow=False: shown.append((service, follow)),
+        )
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert shown == [("router", True)]
 
     def test_k8s_runtime_mode_flags_reach_backend(self, monkeypatch, tmp_path):
         captured = {}
         config_path = tmp_path / "config.yaml"
         config_path.write_text(
-            "version: v0.3\nlisteners:\n  - name: http\n    port: 8899\n",
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
             encoding="utf-8",
         )
 
@@ -539,10 +704,7 @@ class TestCLITargetRouting:
         if config_state == "setup":
             config_path.write_text(
                 yaml.safe_dump(
-                    {
-                        "version": "v0.3",
-                        "setup": {"mode": True, "state": "bootstrap"},
-                    }
+                    {"version": "v0.5", "setup": {"mode": True, "state": "bootstrap"}}
                 ),
                 encoding="utf-8",
             )
@@ -570,13 +732,9 @@ class TestCLITargetRouting:
         captured = {}
         config_path = tmp_path / "config.yaml"
         source = {
-            "version": "v0.3",
-            "listeners": [{"name": "http", "port": 8899}],
-            "global": {
-                "services": {},
-                "stores": {},
-                "integrations": {"looper": {}},
-            },
+            "version": "v0.5",
+            "listeners": [{"name": "http", "address": "0.0.0.0", "port": 8899}],
+            "global": {"services": {}, "stores": {}, "integrations": {"looper": {}}},
         }
         config_path.write_text(yaml.safe_dump(source), encoding="utf-8")
 
@@ -598,7 +756,12 @@ class TestCLITargetRouting:
 
         assert result.exit_code == 0, result.output
         assert Path(captured["config_file"]).resolve() == config_path.resolve()
-        assert captured["config_document"] == source
+        effective = captured["config_document"]
+        assert effective["global"]["services"] == {}
+        assert effective["global"]["stores"] == {}
+        assert effective["global"]["integrations"] == {"looper": {}}
+        assert effective == source
+        assert yaml.safe_load(config_path.read_text()) == source
         assert not (tmp_path / ".vllm-sr").exists()
 
     def test_k8s_overrides_never_publish_local_runtime_state(
@@ -606,17 +769,17 @@ class TestCLITargetRouting:
         monkeypatch,
         tmp_path,
     ):
-        monkeypatch.delenv("VLLM_SR_AMD_FORCE_GPU", raising=False)
-        monkeypatch.delenv("VLLM_SR_AMD_PRESERVE_CPU", raising=False)
         source = {
-            "version": "v0.3",
-            "listeners": [{"name": "http", "port": 8899}],
-            "routing": {
-                "decisions": [{"name": "route", "algorithm": {"type": "multi_factor"}}]
-            },
-            "global": {
-                "model_catalog": {"embeddings": {"semantic": {"use_cpu": True}}}
-            },
+            "version": "v0.5",
+            "listeners": [{"name": "http", "address": "0.0.0.0", "port": 8899}],
+            "recipes": [
+                {
+                    "name": "default",
+                    "decisions": [
+                        {"name": "route", "algorithm": {"type": "multi_factor"}}
+                    ],
+                }
+            ],
         }
         config_path = tmp_path / "config.yaml"
         config_path.write_text(yaml.safe_dump(source), encoding="utf-8")
@@ -654,7 +817,7 @@ class TestCLITargetRouting:
 
         assert result.exit_code == 0, result.output
         value = captured["config_document"]
-        for component in ("routing", "decisions", 0, "algorithm", "type"):
+        for component in ("recipes", 0, "decisions", 0, "algorithm", "type"):
             value = value[component]
         assert value == "static"
         assert active_path.read_text() == "dashboard_owned: do-not-clobber\n"
@@ -665,46 +828,230 @@ class TestCLITargetRouting:
         }
 
     @pytest.mark.parametrize(
-        ("override_args", "env_name", "env_value"),
+        ("override_args", "env_name", "env_value", "expected"),
         [
-            (["--platform", "amd"], None, None),
-            ([], "VLLM_SR_PLATFORM", "nvidia"),
-            ([], "DASHBOARD_PLATFORM", "amd"),
+            (["--platform", "rocm"], None, None, "rocm"),
+            ([], "VLLM_SR_PLATFORM", "cuda", "cuda"),
+            ([], "DASHBOARD_PLATFORM", "rocm", "rocm"),
         ],
     )
-    def test_k8s_gpu_platform_fails_before_workspace_or_backend_mutation(
+    def test_kubernetes_gpu_platform_reaches_the_backend(
         self,
         monkeypatch,
         tmp_path,
         override_args,
         env_name,
         env_value,
+        expected,
     ):
         monkeypatch.delenv("VLLM_SR_PLATFORM", raising=False)
         monkeypatch.delenv("DASHBOARD_PLATFORM", raising=False)
         if env_name is not None:
             monkeypatch.setenv(env_name, env_value)
+        captured = {}
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
+            encoding="utf-8",
+        )
 
-        bootstrap = MagicMock(side_effect=AssertionError("workspace was mutated"))
-        backend_builder = MagicMock(side_effect=AssertionError("backend was called"))
-        monkeypatch.setattr(rt, "ensure_bootstrap_workspace", bootstrap)
-        monkeypatch.setattr(rt, "_build_backend", backend_builder)
-        missing_config = tmp_path / "missing" / "config.yaml"
+        class _FakeK8s:
+            def deploy(self, **kwargs):
+                captured.update(kwargs)
+
+        monkeypatch.setattr(rt, "_build_backend", lambda *_args, **_kwargs: _FakeK8s())
 
         result = CliRunner().invoke(
             main,
             [
                 "serve",
                 "--config",
-                str(missing_config),
+                str(config_path),
                 "--target",
-                "k8s",
+                "kubernetes",
                 *override_args,
             ],
         )
 
-        assert result.exit_code == 1
-        assert "supported only for local Docker deployments" in result.output
-        bootstrap.assert_not_called()
-        backend_builder.assert_not_called()
-        assert list(tmp_path.iterdir()) == []
+        assert result.exit_code == 0, result.output
+        assert captured["platform"] == expected
+        assert captured["gateway"] == "standalone"
+
+
+def _values(mode=None, listeners=None, api_port=None):
+    values = {"configOverride": {"listeners": listeners or []}}
+    if mode is not None:
+        values["gateway"] = {"mode": mode}
+    if api_port is not None:
+        values["service"] = {"api": {"port": api_port}}
+    return values
+
+
+_TLS = {"cert_file": "certs/tls.crt", "key_file": "certs/tls.key"}
+
+
+@pytest.mark.parametrize(
+    ("values", "port"),
+    [
+        (_values(listeners=[{"name": "http", "port": 8899}]), 8899),
+        (_values("standalone", [{"name": "edge", "port": 9000}]), 9000),
+        (
+            _values(
+                "standalone",
+                [
+                    {"name": "https", "port": 8443, "tls": _TLS},
+                    {"name": "http", "port": 8899},
+                ],
+            ),
+            8899,
+        ),
+        (_values("standalone", [{"name": "https", "port": 8443, "tls": _TLS}]), 8443),
+        (_values("standalone"), 8899),
+        (_values("extproc", [{"name": "http", "port": 8899}]), 8080),
+        (_values("extproc", api_port=18080), 18080),
+    ],
+)
+def test_client_service_port_follows_the_charts_client_port(values, port):
+    assert client_service_port(values) == port
+
+
+def _summary_backend(monkeypatch, *, stdout: str, returncode: int = 0):
+    """A backend whose cluster answers the Router Service lookup with stdout."""
+    backend = K8sBackend.__new__(K8sBackend)
+    backend.namespace = "test-ns"
+    backend.context = None
+    backend.release_name = "sr"
+    calls: list[list[str]] = []
+
+    def run(cmd, **_kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return backend, calls
+
+
+def test_kubernetes_summary_port_forwards_the_client_port(monkeypatch, capsys):
+    backend, _calls = _summary_backend(monkeypatch, stdout="sr")
+
+    backend._log_k8s_summary(8899)
+
+    out = capsys.readouterr().out
+    assert "kubectl port-forward -n test-ns svc/sr 8899:8899" in out
+    assert "8080:8080" not in out
+
+
+def test_kubernetes_summary_names_the_router_service_the_cluster_reports(
+    monkeypatch, capsys
+):
+    # fullnameOverride and nameOverride rename the Service, not the release.
+    backend, calls = _summary_backend(monkeypatch, stdout="custom-router\n")
+
+    backend._log_k8s_summary(19889)
+
+    out = capsys.readouterr().out
+    assert "kubectl port-forward -n test-ns svc/custom-router 19889:19889" in out
+    assert "svc/sr " not in out
+    assert calls == [
+        [
+            "kubectl",
+            "get",
+            "svc",
+            "--namespace",
+            "test-ns",
+            "-l",
+            "app.kubernetes.io/instance=sr,app=semantic-router,!service,"
+            "app.kubernetes.io/component!=dashboard",
+            "-o",
+            "jsonpath={.items[0].metadata.name}",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_kubernetes_summary_prints_no_port_forward_without_a_router_service(
+    monkeypatch, capsys, returncode
+):
+    backend, _calls = _summary_backend(monkeypatch, stdout="", returncode=returncode)
+
+    backend._log_k8s_summary(8899)
+
+    out = capsys.readouterr().out
+    assert "Kubernetes deployment is ready" in out
+    assert "port-forward" not in out
+    assert "Local access" not in out
+
+
+class TestK8sChartResolution:
+    """Only deploy needs a chart; without a checkout it runs the published one."""
+
+    @staticmethod
+    def _pull_into_untardir(calls: list[list[str]], returncode: int = 0):
+        def run(cmd, check=True, **_kwargs):
+            calls.append(cmd)
+            if returncode == 0:
+                chart = Path(cmd[cmd.index("--untardir") + 1]) / "semantic-router"
+                chart.mkdir(parents=True)
+                (chart / "Chart.yaml").write_text("name: semantic-router\n")
+            return subprocess.CompletedProcess(
+                cmd, returncode, "", "Error: unauthorized"
+            )
+
+        return staticmethod(run)
+
+    def test_a_backend_away_from_a_checkout_needs_no_chart(self, tmp_path, monkeypatch):
+        # status, logs, stop and dashboard build the backend too (#4710).
+        monkeypatch.chdir(tmp_path)
+
+        backend = rt._build_backend("kubernetes", namespace="sr")
+
+        assert backend.chart_dir is None
+
+    def test_deploy_fetches_the_published_chart_once(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        calls: list[list[str]] = []
+        monkeypatch.setattr(K8sBackend, "_run", self._pull_into_untardir(calls))
+        backend = K8sBackend()
+
+        chart = backend._resolve_chart_dir()
+
+        assert backend._resolve_chart_dir() == chart
+        assert (Path(chart) / "Chart.yaml").is_file()
+        assert len(calls) == 1
+        assert calls[0][:5] == [
+            "helm",
+            "pull",
+            PUBLISHED_CHART,
+            "--version",
+            published_chart_version(),
+        ]
+
+    def test_a_failed_fetch_names_the_way_out(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            K8sBackend, "_run", self._pull_into_untardir([], returncode=1)
+        )
+
+        with pytest.raises(SystemExit, match=r"unauthorized\. Pass --chart-dir"):
+            K8sBackend()._resolve_chart_dir()
+
+    def test_a_chart_dir_or_a_checkout_is_used_as_is(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            K8sBackend, "_run", self._pull_into_untardir([], returncode=1)
+        )
+        assert (
+            K8sBackend(chart_dir="/charts/mine")._resolve_chart_dir() == "/charts/mine"
+        )
+
+        checkout = tmp_path / "deploy" / "helm" / "semantic-router"
+        checkout.mkdir(parents=True)
+        (checkout / "Chart.yaml").write_text("name: semantic-router\n")
+        monkeypatch.chdir(tmp_path)
+        assert K8sBackend()._resolve_chart_dir() == str(checkout)
+
+    def test_the_published_chart_follows_the_image_channel(self, monkeypatch):
+        assert published_chart_version("0.5.0.dev20261007101233") == "0.0.0-latest"
+        monkeypatch.setattr(
+            "cli.k8s_backend.image_tag_for_cli_version", lambda version: f"v{version}"
+        )
+        assert published_chart_version("0.5.0") == "0.5.0"

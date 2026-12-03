@@ -17,8 +17,7 @@ T = TypeVar("T", bound="AbuseAppeal")
 class AbuseAppeal:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (AbuseAppealStatus):
         message (str):
         decision_reason (str):

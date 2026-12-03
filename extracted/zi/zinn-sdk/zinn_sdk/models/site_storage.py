@@ -19,7 +19,7 @@ T = TypeVar("T", bound="SiteStorage")
 
 @_attrs_define
 class SiteStorage:
-    """Extra storage for one site (s1014 STORAGE, docs/157 §S).
+    """Extra storage for one site.
 
     Attributes:
         site_id (UUID):

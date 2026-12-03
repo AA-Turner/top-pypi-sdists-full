@@ -3,19 +3,24 @@ __lazy_modules__ = ["django.http"]
 import datetime
 import logging
 from typing import TYPE_CHECKING
+import json
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext_lazy as _
+from django.http import HttpResponse, HttpResponseForbidden, HttpResponseBadRequest
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+from django.shortcuts import get_object_or_404
 
 from allianceauth.groupmanagement.models import Group
 from allianceauth.services.forms import ServicePasswordForm
 
-from .forms import JabberBroadcastForm
 from .manager import OpenfireManager, PingBotException
 from .models import OpenfireUser
 from .tasks import OpenfireTasks
+from .models import GroupMessageWebhook, RoomMessageWebhook, UserMessageWebhook, SystemMessageWebhook
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -40,7 +45,7 @@ def activate_jabber(request: "HttpRequest") -> "HttpResponse":
         logger.info(f"Successfully activated Jabber for user {request.user}")
         messages.success(request, _('Activated Jabber account.'))
         credentials = {
-            'username': info[0],
+            'username': OpenfireManager.add_address_to_username(info[0]),
             'password': info[1],
         }
         return render(request, 'services/service_credentials.html', context={'credentials': credentials, 'service': 'Jabber'})
@@ -74,7 +79,7 @@ def reset_jabber_password(request: "HttpRequest") -> "HttpResponse":
             logger.info(f"Successfully reset Jabber password for user {request.user}")
             messages.success(request, _('Reset Jabber password.'))
             credentials = {
-                'username': request.user.openfire.username,
+                'username': OpenfireManager.add_address_to_username(request.user.openfire.username),
                 'password': result,
             }
             return render(request, 'services/service_credentials.html', context={'credentials': credentials, 'service': 'Jabber'})
@@ -106,13 +111,13 @@ def jabber_broadcast_view(request: "HttpRequest") -> "HttpResponse":
                 if main_char is not None:
                     message_to_send = form.cleaned_data['message'] + "\n##### SENT BY: " + "[" + main_char.corporation_ticker + "]" + \
                                         main_char.character_name + " TO: " + \
-                                        form.cleaned_data['group'] + " WHEN: " + datetime.datetime.now(datetime.timezone.utc).strftime(
+                                        form.cleaned_data['group'] + " WHEN: " + datetime.datetime.now(datetime.UTC).strftime(
                                             "%Y-%m-%d %H:%M:%S") + " #####\n##### Replies are NOT monitored #####\n"
                     group_to_send = form.cleaned_data['group']
 
                 else:
                     message_to_send = form.cleaned_data['message'] + "\n##### SENT BY: " + "No character but can send pings?" + " TO: " + \
-                                        form.cleaned_data['group'] + " WHEN: " + datetime.datetime.now(datetime.timezone.utc).strftime(
+                                        form.cleaned_data['group'] + " WHEN: " + datetime.datetime.now(datetime.UTC).strftime(
                                             "%Y-%m-%d %H:%M:%S") + " #####\n##### Replies are NOT monitored #####\n"
                     group_to_send = form.cleaned_data['group']
 
@@ -159,3 +164,29 @@ def set_jabber_password(request: "HttpRequest") -> "HttpResponse":
     logger.debug(f"Rendering form for user {request.user}")
     context = {'form': form, 'service': 'Jabber'}
     return render(request, 'services/service_password.html', context=context)
+
+
+@csrf_exempt
+@require_POST
+def webhook(request: "HttpRequest", uuid: str) -> "HttpResponse":
+    if GroupMessageWebhook.objects.filter(uuid=uuid).exists():
+        webhook = GroupMessageWebhook.objects.get(uuid=uuid)
+    elif RoomMessageWebhook.objects.filter(uuid=uuid).exists():
+        webhook = RoomMessageWebhook.objects.get(uuid=uuid)
+    elif SystemMessageWebhook.objects.filter(uuid=uuid).exists():
+        webhook = SystemMessageWebhook.objects.get(uuid=uuid)
+    else:  # raise 404 if this last model type can't be found
+        webhook = get_object_or_404(UserMessageWebhook, uuid=uuid)
+
+    if webhook.discord_webhook or webhook.message_format:
+        try:
+            payload = json.loads(request.body)
+        except json.JSONDecodeError:
+            logger.debug('Received Openfire webhook with invalid payload.')
+            return HttpResponseBadRequest('Unable to parse webhook payload.')
+    else:
+        payload = request.body
+
+    webhook.process_message(payload)
+    logger.debug('Dispatched Openfire message from webhook payload.')
+    return HttpResponse('Message received.')

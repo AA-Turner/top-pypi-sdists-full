@@ -77,8 +77,12 @@
  *      release when both its lock flags are down, and is held while it
  *      decodes its parent's data (its symbol lock up).
  *      dp_async_dsss_pool_ghost_of() is the test. The ghost is reset to
- *      idle; the search's sidelobe rule then keeps it off that cell, but
- *      for noise lifting it past the gate.
+ *      idle, its ring emptied. Whether the search seeds that cell again is
+ *      the search's sidelobe rule
+ *      (dp_async_dsss_receiver_set_rank()): it models one clean code
+ *      period, and a data transition in the parent's epoch can read its
+ *      sidelobes far above that, where only the gate stands, so a
+ *      re-seed is a rate, not excluded (doppler#3263 measures it).
  *    - **seeds the idle receivers.** The search's picks of the period just
  *      fed, strongest first, go to the idle receivers in index order
  *      (dp_async_dsss_receiver_seed()), each with its code phase at the
@@ -87,7 +91,8 @@
  *      just seeded included, becomes the search's exclusions
  *      (dp_async_dsss_receiver_set_exclusions()), so it never names a
  *      signal already held, and its pick count is the receivers still
- *      idle. Both take effect at its next dwell.
+ *      idle (one while none is, when the search is not fed). Both take
+ *      effect at its next dwell.
  * 4. **Reports.** status() is a receiver's status now, symbols() the
  *    symbols it emitted during the last push(); both are as of the last
  *    whole period fed, since the controller runs right after it, so a
@@ -125,7 +130,6 @@
 #include "doppler/dp_state.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
-#include "doppler/ber/ber_core.h"
 #include "doppler/dll/dll_core.h"
 #include "doppler/costas/costas_core.h"
 #include "doppler/RateConverter/RateConverter_core.h"
@@ -144,6 +148,7 @@
 #include "doppler/hbdecim/hbdecim_core.h"
 #include "doppler/carrier_nda/carrier_nda_core.h"
 #include "doppler/ppe/ppe_core.h"
+#include "doppler/correlation/correlation_core.h"
 #ifdef __cplusplus
 extern "C"
 {
@@ -226,9 +231,6 @@ extern "C"
     int        threads; /**< Workers asked for; 0 = the online cores. */
     float _Complex *sym_buf; /**< n_receivers rows of sym_cap symbols. */
     size_t          sym_cap; /**< Symbols one row holds.                */
-    size_t sym_extra; /**< Symbols one code period carries, rounded up,
-                           plus one: what a call can emit past its
-                           input's own (dp_async_dsss_receiver_steps()). */
     size_t         *n_sym;   /**< Symbols each receiver emitted, last push. */
     const float _Complex *feed_x; /**< The block push() is stepping.    */
     size_t                feed_n; /**< Samples in feed_x: one group

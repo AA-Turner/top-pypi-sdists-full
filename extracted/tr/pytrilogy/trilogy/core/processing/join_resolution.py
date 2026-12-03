@@ -408,6 +408,9 @@ class JoinFacts:
     # two sides -> the keys the join plan pairs them on, each a column both
     # hold; a pair it does not name pairs on nothing
     pair_keys: Mapping[frozenset[str], frozenset[str]] = field(default_factory=dict)
+    # two sides -> the columns of what the plan pairs them on that only one of
+    # them holds: met on the rest, the pairing waits for a side holding them
+    pair_gaps: Mapping[frozenset[str], frozenset[str]] = field(default_factory=dict)
     # each side's place in the one order the walk joins the merge's sides in
     # (`_stated_order`)
     side_ranks: Mapping[str, int] = field(default_factory=dict)
@@ -546,13 +549,16 @@ class JoinFacts:
 
     def whole(self, side: str, walked: Collection[str]) -> bool:
         """`side` joins the tree holding `walked` on all that relates them:
-        every key a chord pairing (`chords`) leaves out is held by a walked
-        side it pairs with in the same join. Met on the chord alone, an
+        every key a chord pairing (`chords`) leaves out, and every planned
+        key one of the two lacks (`pair_gaps`), is held by a walked side it
+        pairs with in the same join. Met on the chord alone, an
         outer join keeps the rows the missing key would have told apart."""
         lefts = [left for left in walked if self.walked_pair(side, left, walked)]
         held = frozenset().union(*(self.side(left).columns for left in lefts))
         return all(
-            self.chords.get(frozenset({side, left}), frozenset()) <= held
+            self.chords.get(frozenset({side, left}), frozenset())
+            | self.pair_gaps.get(frozenset({side, left}), frozenset())
+            <= held
             for left in lefts
         )
 
@@ -811,7 +817,10 @@ def _partial_domain_join(
         right_is_dim = bool(right_facts.grain) and right_facts.grain <= keys
         if left_is_dim != right_is_dim:
             fact = right_facts if left_is_dim else left_facts
-            if not keys & fact.value_nullables or partial_keys <= facts.unextended_keys:
+            if (
+                not keys & fact.extent_nullables
+                or partial_keys <= facts.unextended_keys
+            ):
                 return _preserving(right_is_dim)
     return JoinType.FULL
 
@@ -878,9 +887,14 @@ def _nullable_join(
         ) and not facts.authored(keys):
             return _preserving(left_value)
         # Off a declared relation, whether each of two sides reading other
-        # rows holds a value NULL group is data: keep both.
+        # rows holds rows naming no member (a `?` binding) is data: keep both.
+        # A NULL the concept declares is a member like any other, which a
+        # complete binding holds: that pairing stays INNER.
         if (
             left_value
+            and bool(
+                keys & (left_facts.extent_nullables | right_facts.extent_nullables)
+            )
             and not facts.authored(keys)
             and _null_groups_unanchored(keys, left_facts, right_facts)
         ):
@@ -1602,6 +1616,27 @@ def _join_onto(right: str, walked: list[str], facts: JoinFacts) -> JoinOrderOutp
     )
 
 
+def _equate_redundant_lefts(
+    join: JoinOrderOutput, joins: list[JoinOrderOutput]
+) -> None:
+    """A left left out as redundant beside one holding its keys reads the
+    key off that one only when an earlier join equated the two on it. A join
+    onto both equates them through `join.right`: the INNER join that brought
+    the later one in onto the first takes the keys too
+    (`Filters.gate_equates_both_lefts`)."""
+    if join.type not in (JoinType.INNER, JoinType.LEFT_OUTER):
+        return
+    for left, keys in join.redundant.items():
+        prior = next(p for p, v in join.keys.items() if v == keys)
+        if _inner_equated(prior, left, keys, joins):
+            continue
+        for earlier in joins:
+            if earlier.type == JoinType.INNER and earlier.right == left:
+                if prior in earlier.keys:
+                    earlier.keys[prior] |= keys
+                break
+
+
 def _preserved_past_inner(joins: list[JoinOrderOutput]) -> str | None:
     """The first right a join preserves against the sides walked before it
     (RIGHT OUTER) when an earlier join between them is INNER: on the right's
@@ -1687,6 +1722,7 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         )
         if touching:
             join = _join_onto(right, walked, facts)
+            _equate_redundant_lefts(join, output)
             if facts.covered:
                 _narrow_covered(join, walked, output, facts)
             if facts.gated_covered:
@@ -3206,27 +3242,44 @@ def _planned_pair_nodes(
     columns: Mapping[str, frozenset[str]],
     planned_pairs: Mapping[frozenset[str], frozenset[str]],
     environment: BuildEnvironment,
-) -> dict[frozenset[str], frozenset[str]]:
+) -> tuple[dict[frozenset[str], frozenset[str]], dict[frozenset[str], frozenset[str]]]:
     """`planned_pairs` (datasource identifiers -> addresses) in the merge's
     spelling: a pair's keys are the columns both sides hold of the classes the
-    plan pairs them on."""
+    plan pairs them on; its gaps, those only one side holds, the keys do not
+    determine and a third side holds."""
     held = frozenset().union(*columns.values())
     roots = environment.address_roots(
         {node.removeprefix("c~") for node in held}
         | frozenset().union(*planned_pairs.values())
     )
     out: dict[frozenset[str], frozenset[str]] = {}
+    gaps: dict[frozenset[str], frozenset[str]] = {}
     for pair, keys in planned_pairs.items():
         planned = {roots.get(address, address) for address in keys}
-        both = frozenset.intersection(
-            *(columns.get(f"ds~{identifier}", frozenset()) for identifier in pair)
+        sides = [columns.get(f"ds~{identifier}", frozenset()) for identifier in pair]
+        nodes = frozenset(f"ds~{identifier}" for identifier in pair)
+        both = frozenset.intersection(*sides)
+        either = frozenset().union(*sides)
+        out[nodes], gap = (
+            frozenset(
+                node
+                for node in group
+                if roots.get(node.removeprefix("c~"), node.removeprefix("c~"))
+                in planned
+            )
+            for group in (both, either - both)
         )
-        out[frozenset(f"ds~{identifier}" for identifier in pair)] = frozenset(
-            node
-            for node in both
-            if roots.get(node.removeprefix("c~"), node.removeprefix("c~")) in planned
+        determined = _fd_closure(
+            environment, [node.removeprefix("c~") for node in out[nodes]]
         )
-    return out
+        # only a third side holding the key can close the gap
+        others = frozenset().union(
+            *(cols for side, cols in columns.items() if side not in nodes)
+        )
+        gaps[nodes] = frozenset(
+            node for node in gap & others if node.removeprefix("c~") not in determined
+        )
+    return out, gaps
 
 
 def _pair_modifiers(
@@ -4389,7 +4442,7 @@ def get_node_joins(
         for node, concept in spelled.items():
             ds_concept_map.setdefault((ds_node, node), concept)
 
-    pair_nodes = _planned_pair_nodes(
+    pair_nodes, pair_gaps = _planned_pair_nodes(
         {node: side.columns for node, side in sides.items()}, planned_pairs, environment
     )
 
@@ -4491,6 +4544,7 @@ def get_node_joins(
         unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
         span_families=span_families,
         pair_keys=pair_nodes,
+        pair_gaps=pair_gaps,
         seed=f"ds~{seed}" if seed else None,
         applied=tuple(applied),
         consumer_applied=tuple(consumer_applied),

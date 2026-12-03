@@ -92,7 +92,7 @@ def sync_detailed(
     its column is too** — the accident is a card the client did not see rather than one they did.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardCardCreate):
 
@@ -128,7 +128,7 @@ def sync(
     its column is too** — the accident is a card the client did not see rather than one they did.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardCardCreate):
 
@@ -159,7 +159,7 @@ async def asyncio_detailed(
     its column is too** — the accident is a card the client did not see rather than one they did.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardCardCreate):
 
@@ -193,7 +193,7 @@ async def asyncio(
     its column is too** — the accident is a card the client did not see rather than one they did.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardCardCreate):
 

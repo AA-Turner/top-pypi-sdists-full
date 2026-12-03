@@ -23,7 +23,7 @@ class SubscriptionRenewalOptions:
     prepaid).
 
         Attributes:
-            subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             crypto_auto_renew (CryptoAutoRenewState):
             prepay_quote (None | PrepayQuote): The quote for one period, or null when it cannot be prepaid.

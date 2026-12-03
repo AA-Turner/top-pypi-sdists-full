@@ -21,15 +21,15 @@ class TranslationSourceItem:
     """
     Attributes:
         surface (TranslationSurface): What kind of content a source string is. Drives the admin Translation Status
-            coverage matrix and lets a caller fetch only the surfaces it renders (docs/28). `admin_ui` is the staff
-            console's catalogue and the one surface translated into a SUBSET of the enabled locales — Arabic only, because
-            the admin console ships `en` + `ar` (docs/759). Example: page.
+            coverage matrix and lets a caller fetch only the surfaces it renders. `admin_ui` is the staff console's
+            catalogue and the one surface translated into a SUBSET of the enabled locales — Arabic only, because the admin
+            console ships `en` + `ar`. Example: page.
         object_ref (str): Opaque reference to the owning entity, conventionally `<kind>:<id>` — e.g.
             `kb_article:0190f1a2-…` or `page:pricing`. The engine never parses it; it is the caller's join key back to its
             own content. Example: page:pricing.
         field (str): Which field of the referenced entity, e.g. `title` or `body`. Example: title.
         source_text (str): The source-locale text to translate. May be empty to clear a field.
-        source_locale (str | Unset): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        source_locale (str | Unset): BCP-47 / ISO locale code from the language registry. Example: en.
         is_html (bool | Unset): Translate tag-aware, preserving markup. Set for rich-text/body fields; leave `false` for
             plain strings, titles and slugs. Default: False.
         repo_translations (TranslationSourceItemRepoTranslations | Unset): The repository's committed translations OF

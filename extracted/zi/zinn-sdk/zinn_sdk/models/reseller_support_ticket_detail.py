@@ -22,14 +22,13 @@ T = TypeVar("T", bound="ResellerSupportTicketDetail")
 class ResellerSupportTicketDetail:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         subject (str):
         status (TicketStatus): Where a ticket sits in its lifecycle. `open` = waiting on us; `pending` = waiting on the
             customer; `solved` = we believe it is resolved and a customer reply reopens it; `closed` = terminal until staff
             reopen it.
         priority (TicketPriority): How urgent the ticket is. The customer may propose one; staff decide.
-        client_org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        client_org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         client_name (str): Your client's organization name.
         created_at (datetime.datetime):

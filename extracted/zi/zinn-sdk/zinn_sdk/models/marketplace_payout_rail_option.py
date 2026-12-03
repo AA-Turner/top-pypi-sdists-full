@@ -14,8 +14,8 @@ T = TypeVar("T", bound="MarketplacePayoutRailOption")
 
 @_attrs_define
 class MarketplacePayoutRailOption:
-    """A rail as the seller choosing one sees it. The minimum and the fee note are served here because docs/82 §7 requires
-    them **where the rail is chosen** — the rail changes what the seller actually receives.
+    """A rail as the seller choosing one sees it. The minimum and the fee note are served here because requires them
+    **where the rail is chosen** — the rail changes what the seller actually receives.
 
         Attributes:
             code (str):
@@ -28,8 +28,8 @@ class MarketplacePayoutRailOption:
                 sends it with no human. `manual` — an operator sends it from the payout queue, and the seller is told so **where
                 they choose the rail**.
 
-                ⛔ This exists because docs/82 §7 warned that a rail with no driver "would offer a vendor a choice that silently
-                cannot pay". The owner ruled on 2026-08-28 that all rails go live staff-operated, so the honest answer had to be
+                ⛔ This exists because warned that a rail with no driver "would offer a vendor a choice that silently cannot
+                pay". The owner ruled on 2026-08-28 that all rails go live staff-operated, so the honest answer had to be
                 expressible before the rows existed. (Payoneer was withdrawn on 2026-10-25; each of PayPal, bank and crypto
                 turns `automated` only after its staff test payout succeeds.) A payout on such a rail holds under
                 `awaiting_manual_send` — a wait with a stated timescale, never a fault.

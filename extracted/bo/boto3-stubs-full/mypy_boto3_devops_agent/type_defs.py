@@ -25,6 +25,7 @@ from botocore.eventstream import EventStream
 from botocore.response import StreamingBody
 
 from .literals import (
+    AgentSpaceRelationshipTypeType,
     ApprovalActionTypeType,
     ApprovalStatusType,
     AuthFlowType,
@@ -74,6 +75,8 @@ __all__ = (
     "AWSConfigurationTypeDef",
     "AdditionalServiceDetailsTypeDef",
     "AdditionalServiceRegistrationStepTypeDef",
+    "AgentSpaceConfigurationTypeDef",
+    "AgentSpaceServiceDetailsTypeDef",
     "AgentSpaceTypeDef",
     "ApprovalActionTypeDef",
     "ApprovalPatternTypeDef",
@@ -279,6 +282,7 @@ __all__ = (
     "ReferenceOutputTypeDef",
     "RegisterServiceInputTypeDef",
     "RegisterServiceOutputTypeDef",
+    "RegisteredAgentSpaceServiceDetailsTypeDef",
     "RegisteredAzureDevOpsServiceDetailsTypeDef",
     "RegisteredAzureIdentityDetailsOutputTypeDef",
     "RegisteredAzureIdentityDetailsTypeDef",
@@ -400,6 +404,10 @@ class AWSConfigurationTypeDef(TypedDict):
     serviceManagementRoleArn: NotRequired[str]
 
 
+class RegisteredAgentSpaceServiceDetailsTypeDef(TypedDict):
+    assumableRoleArn: str
+
+
 class RegisteredAzureDevOpsServiceDetailsTypeDef(TypedDict):
     organizationName: str
 
@@ -486,6 +494,17 @@ class RegisteredSlackServiceDetailsTypeDef(TypedDict):
 
 class OAuthAdditionalStepDetailsTypeDef(TypedDict):
     authorizationUrl: str
+
+
+class AgentSpaceConfigurationTypeDef(TypedDict):
+    targetAgentSpaceArn: str
+    relationshipType: AgentSpaceRelationshipTypeType
+    targetAgentSpaceName: NotRequired[str]
+    targetAgentSpaceDescription: NotRequired[str]
+
+
+class AgentSpaceServiceDetailsTypeDef(TypedDict):
+    assumableRoleArn: str
 
 
 class AgentSpaceTypeDef(TypedDict):
@@ -1363,6 +1382,7 @@ class AdditionalServiceDetailsTypeDef(TypedDict):
     mcpserversigv4: NotRequired[RegisteredMCPServerSigV4DetailsTypeDef]
     remoteagent: NotRequired[RegisteredRemoteAgentDetailsTypeDef]
     remoteagentsigv4: NotRequired[RegisteredRemoteAgentSigV4DetailsTypeDef]
+    agentspace: NotRequired[RegisteredAgentSpaceServiceDetailsTypeDef]
 
 
 class AdditionalServiceRegistrationStepTypeDef(TypedDict):
@@ -2290,6 +2310,7 @@ class ServiceDetailsTypeDef(TypedDict):
     mcpserversigv4: NotRequired[MCPServerSigV4ServiceDetailsTypeDef]
     remoteagent: NotRequired[RemoteAgentServiceDetailsTypeDef]
     remoteagentsigv4: NotRequired[RemoteAgentSigV4ServiceDetailsTypeDef]
+    agentspace: NotRequired[AgentSpaceServiceDetailsTypeDef]
 
 
 class ServiceConfigurationOutputTypeDef(TypedDict):
@@ -2314,6 +2335,7 @@ class ServiceConfigurationOutputTypeDef(TypedDict):
     remoteagent: NotRequired[dict[str, Any]]
     remoteagentsigv4: NotRequired[dict[str, Any]]
     msteams: NotRequired[MSTeamsConfigurationTypeDef]
+    agentspace: NotRequired[AgentSpaceConfigurationTypeDef]
     releaseManagement: NotRequired[ReleaseManagementConfigurationTypeDef]
 
 
@@ -2339,6 +2361,7 @@ class ServiceConfigurationTypeDef(TypedDict):
     remoteagent: NotRequired[Mapping[str, Any]]
     remoteagentsigv4: NotRequired[Mapping[str, Any]]
     msteams: NotRequired[MSTeamsConfigurationTypeDef]
+    agentspace: NotRequired[AgentSpaceConfigurationTypeDef]
     releaseManagement: NotRequired[ReleaseManagementConfigurationTypeDef]
 
 

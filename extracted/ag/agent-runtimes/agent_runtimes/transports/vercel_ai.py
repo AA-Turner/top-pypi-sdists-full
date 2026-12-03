@@ -194,9 +194,7 @@ async def _emit_interactive_live_eval_event(
         pass_rate = 1.0
 
     base_url = (
-        os.environ.get("DATALAYER_AI_AGENTS_URL")
-        or os.environ.get("AI_AGENTS_URL")
-        or "https://run1.datalayer.run"
+        os.environ.get("DATALAYER_AI_AGENTS_URL") or "https://run1.datalayer.run"
     ).rstrip("/")
     url = f"{base_url}/api/ai-agents/v1/evals/live/events"
     params: dict[str, Any] = {}
@@ -608,7 +606,7 @@ async def _wrap_streaming_body_with_approvals(
                         tool_name = (
                             event.get("toolName") or event.get("tool_name") or ""
                         )
-                        # For legacy tool-input-available events, keep approval tool filtering.
+                        # A tool-input-available event is kept for an approval tool alone.
                         if event_type == "tool-input-available":
                             variants = {
                                 tool_name,
@@ -965,6 +963,7 @@ class VercelAITransport(BaseTransport):
         self,
         request: Request,
         model: str | None = None,
+        conversation: tuple[Any, str | None, str] | None = None,
     ) -> Response:
         """
         Handle a Vercel AI SDK request.
@@ -976,6 +975,11 @@ class VercelAITransport(BaseTransport):
             request: The Starlette/FastAPI request object.
             model: Optional model override. If None, extracts from request body
                    or uses the agent's default model.
+            conversation: The session the chat is a turn of, as
+                   ``(store, scope, conversation id)``: the adapter loads the
+                   conversation from the store, takes the client's new turn
+                   and saves what the run added. ``None`` for an agent that
+                   keeps no sessions: the client holds the history.
 
         Returns:
             Starlette Response with streaming content.
@@ -1184,7 +1188,7 @@ class VercelAITransport(BaseTransport):
             )
 
         # Convert string tool IDs to pydantic-ai v2 native tool capabilities.
-        # The frontend still uses `builtinTools` naming for compatibility.
+        # The page names them `builtinTools`.
         request_native_capabilities = []
         if builtin_tools_input:
             try:
@@ -1328,8 +1332,6 @@ class VercelAITransport(BaseTransport):
                         if token_value:
                             events_base_url = (
                                 os.environ.get("DATALAYER_AI_AGENTS_URL")
-                                or os.environ.get("AI_AGENTS_URL")
-                                or os.environ.get("DATALAYER_AI_AGENTS_URL")
                                 or "https://run1.datalayer.run"
                             )
                             create_event(
@@ -1548,6 +1550,14 @@ class VercelAITransport(BaseTransport):
                 }
                 if request_native_capabilities:
                     dispatch_kwargs["capabilities"] = request_native_capabilities
+                if conversation is not None:
+                    # A turn of a session: the store holds the conversation,
+                    # under the session's uid whatever the chat called it.
+                    (
+                        dispatch_kwargs["conversation_store"],
+                        dispatch_kwargs["conversation_scope"],
+                        dispatch_kwargs["conversation_id"],
+                    ) = conversation
 
                 dispatch_params = inspect.signature(
                     VercelAIAdapter.dispatch_request

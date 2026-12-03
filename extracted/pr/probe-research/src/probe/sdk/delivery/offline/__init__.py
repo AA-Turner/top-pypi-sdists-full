@@ -43,7 +43,6 @@ _HOMES = {
     "_create_ops": "probe.sdk.delivery.offline.queue",
     "amend": "probe.sdk.delivery.offline.queue",
     # probe.sdk.delivery.offline.sync
-    "_origin": "probe.sdk.delivery.offline.sync",
     "check_origin": "probe.sdk.delivery.offline.sync",
     "check_tenant": "probe.sdk.delivery.offline.sync",
     "require_server": "probe.sdk.delivery.offline.sync",

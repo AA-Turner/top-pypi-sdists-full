@@ -11,8 +11,8 @@ T = TypeVar("T", bound="AlertParams")
 
 @_attrs_define
 class AlertParams:
-    """Interpolation values. A `__list`/`__utc` suffix means the client must format the value for the reader's locale
-    (D13240 — an English date welded into a translated sentence was live on every dashboard).
+    """Interpolation values. A `__list`/`__utc` suffix means the client must format the value for the reader's locale (— an
+    English date welded into a translated sentence was live on every dashboard).
 
     """
 

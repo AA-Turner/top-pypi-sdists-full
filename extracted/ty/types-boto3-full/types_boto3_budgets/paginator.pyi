@@ -17,6 +17,8 @@ Usage::
         DescribeBudgetActionsForBudgetPaginator,
         DescribeBudgetNotificationsForAccountPaginator,
         DescribeBudgetPerformanceHistoryPaginator,
+        DescribeBudgetSpendForPrincipalPaginator,
+        DescribeBudgetSpendPaginator,
         DescribeBudgetsPaginator,
         DescribeNotificationsForBudgetPaginator,
         DescribeSubscribersForNotificationPaginator,
@@ -30,6 +32,8 @@ Usage::
     describe_budget_actions_for_budget_paginator: DescribeBudgetActionsForBudgetPaginator = client.get_paginator("describe_budget_actions_for_budget")
     describe_budget_notifications_for_account_paginator: DescribeBudgetNotificationsForAccountPaginator = client.get_paginator("describe_budget_notifications_for_account")
     describe_budget_performance_history_paginator: DescribeBudgetPerformanceHistoryPaginator = client.get_paginator("describe_budget_performance_history")
+    describe_budget_spend_for_principal_paginator: DescribeBudgetSpendForPrincipalPaginator = client.get_paginator("describe_budget_spend_for_principal")
+    describe_budget_spend_paginator: DescribeBudgetSpendPaginator = client.get_paginator("describe_budget_spend")
     describe_budgets_paginator: DescribeBudgetsPaginator = client.get_paginator("describe_budgets")
     describe_notifications_for_budget_paginator: DescribeNotificationsForBudgetPaginator = client.get_paginator("describe_notifications_for_budget")
     describe_subscribers_for_notification_paginator: DescribeSubscribersForNotificationPaginator = client.get_paginator("describe_subscribers_for_notification")
@@ -54,6 +58,10 @@ from .type_defs import (
     DescribeBudgetNotificationsForAccountResponseTypeDef,
     DescribeBudgetPerformanceHistoryRequestPaginateTypeDef,
     DescribeBudgetPerformanceHistoryResponsePaginatorTypeDef,
+    DescribeBudgetSpendForPrincipalRequestPaginateTypeDef,
+    DescribeBudgetSpendForPrincipalResponseTypeDef,
+    DescribeBudgetSpendRequestPaginateTypeDef,
+    DescribeBudgetSpendResponseTypeDef,
     DescribeBudgetsRequestPaginateTypeDef,
     DescribeBudgetsResponsePaginatorTypeDef,
     DescribeNotificationsForBudgetRequestPaginateTypeDef,
@@ -73,6 +81,8 @@ __all__ = (
     "DescribeBudgetActionsForBudgetPaginator",
     "DescribeBudgetNotificationsForAccountPaginator",
     "DescribeBudgetPerformanceHistoryPaginator",
+    "DescribeBudgetSpendForPrincipalPaginator",
+    "DescribeBudgetSpendPaginator",
     "DescribeBudgetsPaginator",
     "DescribeNotificationsForBudgetPaginator",
     "DescribeSubscribersForNotificationPaginator",
@@ -178,6 +188,44 @@ class DescribeBudgetPerformanceHistoryPaginator(_DescribeBudgetPerformanceHistor
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/paginator/DescribeBudgetPerformanceHistory.html#Budgets.Paginator.DescribeBudgetPerformanceHistory.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_budgets/paginators/#describebudgetperformancehistorypaginator)
+        """
+
+if TYPE_CHECKING:
+    _DescribeBudgetSpendForPrincipalPaginatorBase = Paginator[
+        DescribeBudgetSpendForPrincipalResponseTypeDef
+    ]
+else:
+    _DescribeBudgetSpendForPrincipalPaginatorBase = Paginator  # type: ignore[assignment]
+
+class DescribeBudgetSpendForPrincipalPaginator(_DescribeBudgetSpendForPrincipalPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/paginator/DescribeBudgetSpendForPrincipal.html#Budgets.Paginator.DescribeBudgetSpendForPrincipal)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_budgets/paginators/#describebudgetspendforprincipalpaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeBudgetSpendForPrincipalRequestPaginateTypeDef]
+    ) -> PageIterator[DescribeBudgetSpendForPrincipalResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/paginator/DescribeBudgetSpendForPrincipal.html#Budgets.Paginator.DescribeBudgetSpendForPrincipal.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_budgets/paginators/#describebudgetspendforprincipalpaginator)
+        """
+
+if TYPE_CHECKING:
+    _DescribeBudgetSpendPaginatorBase = Paginator[DescribeBudgetSpendResponseTypeDef]
+else:
+    _DescribeBudgetSpendPaginatorBase = Paginator  # type: ignore[assignment]
+
+class DescribeBudgetSpendPaginator(_DescribeBudgetSpendPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/paginator/DescribeBudgetSpend.html#Budgets.Paginator.DescribeBudgetSpend)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_budgets/paginators/#describebudgetspendpaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeBudgetSpendRequestPaginateTypeDef]
+    ) -> PageIterator[DescribeBudgetSpendResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/budgets/paginator/DescribeBudgetSpend.html#Budgets.Paginator.DescribeBudgetSpend.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_budgets/paginators/#describebudgetspendpaginator)
         """
 
 if TYPE_CHECKING:

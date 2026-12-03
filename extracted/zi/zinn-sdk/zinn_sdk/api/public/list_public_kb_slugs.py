@@ -59,8 +59,8 @@ def sync_detailed(
     a-listing-hides-…` and `/de/wissensdatenbank/warum-ein-inserat-…` both answered `200`, each claiming
     to be canonical, at 57 locales × every article. ⛔ ONE request for all locales, never one per locale:
     a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every edge purge a 58-way herd
-    against the engine (#3059, #3111, #3154). ⭐ English is included explicitly in `locales` so a caller
-    never rewrites the fallback.
+    against the engine. ⭐ English is included explicitly in `locales` so a caller never rewrites the
+    fallback.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -90,8 +90,8 @@ def sync(
     a-listing-hides-…` and `/de/wissensdatenbank/warum-ein-inserat-…` both answered `200`, each claiming
     to be canonical, at 57 locales × every article. ⛔ ONE request for all locales, never one per locale:
     a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every edge purge a 58-way herd
-    against the engine (#3059, #3111, #3154). ⭐ English is included explicitly in `locales` so a caller
-    never rewrites the fallback.
+    against the engine. ⭐ English is included explicitly in `locales` so a caller never rewrites the
+    fallback.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,8 +117,8 @@ async def asyncio_detailed(
     a-listing-hides-…` and `/de/wissensdatenbank/warum-ein-inserat-…` both answered `200`, each claiming
     to be canonical, at 57 locales × every article. ⛔ ONE request for all locales, never one per locale:
     a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every edge purge a 58-way herd
-    against the engine (#3059, #3111, #3154). ⭐ English is included explicitly in `locales` so a caller
-    never rewrites the fallback.
+    against the engine. ⭐ English is included explicitly in `locales` so a caller never rewrites the
+    fallback.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -146,8 +146,8 @@ async def asyncio(
     a-listing-hides-…` and `/de/wissensdatenbank/warum-ein-inserat-…` both answered `200`, each claiming
     to be canonical, at 57 locales × every article. ⛔ ONE request for all locales, never one per locale:
     a per-locale read gave `/sitemaps/so.xml` an 18.64 s TTFB and made every edge purge a 58-way herd
-    against the engine (#3059, #3111, #3154). ⭐ English is included explicitly in `locales` so a caller
-    never rewrites the fallback.
+    against the engine. ⭐ English is included explicitly in `locales` so a caller never rewrites the
+    fallback.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

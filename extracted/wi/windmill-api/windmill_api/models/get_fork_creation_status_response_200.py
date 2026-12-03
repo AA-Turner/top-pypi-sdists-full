@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Type, TypeVar, Union
+from typing import Any, Dict, List, Type, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -16,11 +16,14 @@ class GetForkCreationStatusResponse200:
         status (GetForkCreationStatusResponse200Status):
         step (Union[Unset, str]): the part of the copy a running fork is in
         error (Union[Unset, str]):
+        warnings (Union[Unset, List[str]]): what a completed fork goes without, such as objects its data table copies
+            could not carry
     """
 
     status: GetForkCreationStatusResponse200Status
     step: Union[Unset, str] = UNSET
     error: Union[Unset, str] = UNSET
+    warnings: Union[Unset, List[str]] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -28,6 +31,9 @@ class GetForkCreationStatusResponse200:
 
         step = self.step
         error = self.error
+        warnings: Union[Unset, List[str]] = UNSET
+        if not isinstance(self.warnings, Unset):
+            warnings = self.warnings
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -40,6 +46,8 @@ class GetForkCreationStatusResponse200:
             field_dict["step"] = step
         if error is not UNSET:
             field_dict["error"] = error
+        if warnings is not UNSET:
+            field_dict["warnings"] = warnings
 
         return field_dict
 
@@ -52,10 +60,13 @@ class GetForkCreationStatusResponse200:
 
         error = d.pop("error", UNSET)
 
+        warnings = cast(List[str], d.pop("warnings", UNSET))
+
         get_fork_creation_status_response_200 = cls(
             status=status,
             step=step,
             error=error,
+            warnings=warnings,
         )
 
         get_fork_creation_status_response_200.additional_properties = d

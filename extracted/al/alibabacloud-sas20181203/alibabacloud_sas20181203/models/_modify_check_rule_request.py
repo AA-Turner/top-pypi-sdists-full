@@ -16,32 +16,35 @@ class ModifyCheckRuleRequest(DaraModel):
         effect_start_time: int = None,
         effect_type: str = None,
         remark: str = None,
+        resource_directory_account_id: int = None,
         rule_id: int = None,
         rule_type: str = None,
         scope_type: str = None,
     ):
-        # The list of instances to be added in this rule update. If no instances need to be added, you do not need to specify this parameter.
+        # The list of instances to add for this rule update. If no instances need to be added, you do not need to specify this parameter.
         self.add_instance_list = add_instance_list
-        # The list of instances to be removed in this rule update. If no instances need to be removed, you do not need to specify this parameter.
+        # The list of instances to remove for this rule update. If no instances need to be removed, you do not need to specify this parameter.
         self.delete_instance_list = delete_instance_list
-        # The effective end time of the whitelist rule. The value is a UNIX timestamp in milliseconds. This parameter is required when EffectType is set to CUSTOM. The whitelist automatically expires after this time.
+        # The whitelist effective end time.
         self.effect_end_time = effect_end_time
-        # The effective start time of the whitelist rule. The value is a UNIX timestamp in milliseconds. This parameter is required when EffectType is set to CUSTOM, and the value must be less than or equal to the value of EffectEndTime.
+        # The whitelist effective start time.
         self.effect_start_time = effect_start_time
-        # The effective pattern of the whitelist rule. Valid values: PERMANENT (permanent, default value) and CUSTOM (custom effective period). If the value is CUSTOM, you must specify both EffectStartTime and EffectEndTime. After the modification, the server immediately recalculates the whitelist status based on the new effective period.
+        # The whitelist effective mode.
         self.effect_type = effect_type
         # The remark.
         self.remark = remark
-        # The rule ID. You can call the [ListCheckRule](https://help.aliyun.com/document_detail/2590599.html) operation to obtain this parameter.
+        self.resource_directory_account_id = resource_directory_account_id
+        # The rule ID.
+        # > You can call the [ListCheckRule](https://help.aliyun.com/document_detail/2590599.html) operation to retrieve this parameter.
         # 
         # This parameter is required.
         self.rule_id = rule_id
         # The rule type. Default value: **WHITE**. Valid values:
-        # - **WHITE**: whitelist.
+        # - **WHITE**: Whitelist.
         self.rule_type = rule_type
-        # The effective scope of the modified rule. Valid values:
-        # - **INSTNACE**: instance.
-        # - **ITEM**: check item.
+        # The effective scope of the rule. Valid values:
+        # - **INSTNACE**: Instance.
+        # - **ITEM**: Check item.
         self.scope_type = scope_type
 
     def validate(self):
@@ -81,6 +84,9 @@ class ModifyCheckRuleRequest(DaraModel):
         if self.remark is not None:
             result['Remark'] = self.remark
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.rule_id is not None:
             result['RuleId'] = self.rule_id
 
@@ -117,6 +123,9 @@ class ModifyCheckRuleRequest(DaraModel):
 
         if m.get('Remark') is not None:
             self.remark = m.get('Remark')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('RuleId') is not None:
             self.rule_id = m.get('RuleId')

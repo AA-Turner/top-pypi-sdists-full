@@ -124,15 +124,15 @@ def sync_detailed(
     released from the abuse queue. Two different people hold two different keys to the same door, and
     neither may open the other's lock.
 
-    Answers `202` at once (D50801): the site's server is changed by a durable workflow, not inside this
-    request. The hold is recorded when the server confirms it; `serving_change` on the service shows the
-    change until then (and a failure after it).
+    Answers `202` at once: the site's server is changed by a durable workflow, not inside this request.
+    The hold is recorded when the server confirms it; `serving_change` on the service shows the change
+    until then (and a failure after it).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerServiceHold | Unset):
 
     Raises:
@@ -173,15 +173,15 @@ def sync(
     released from the abuse queue. Two different people hold two different keys to the same door, and
     neither may open the other's lock.
 
-    Answers `202` at once (D50801): the site's server is changed by a durable workflow, not inside this
-    request. The hold is recorded when the server confirms it; `serving_change` on the service shows the
-    change until then (and a failure after it).
+    Answers `202` at once: the site's server is changed by a durable workflow, not inside this request.
+    The hold is recorded when the server confirms it; `serving_change` on the service shows the change
+    until then (and a failure after it).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerServiceHold | Unset):
 
     Raises:
@@ -217,15 +217,15 @@ async def asyncio_detailed(
     released from the abuse queue. Two different people hold two different keys to the same door, and
     neither may open the other's lock.
 
-    Answers `202` at once (D50801): the site's server is changed by a durable workflow, not inside this
-    request. The hold is recorded when the server confirms it; `serving_change` on the service shows the
-    change until then (and a failure after it).
+    Answers `202` at once: the site's server is changed by a durable workflow, not inside this request.
+    The hold is recorded when the server confirms it; `serving_change` on the service shows the change
+    until then (and a failure after it).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerServiceHold | Unset):
 
     Raises:
@@ -264,15 +264,15 @@ async def asyncio(
     released from the abuse queue. Two different people hold two different keys to the same door, and
     neither may open the other's lock.
 
-    Answers `202` at once (D50801): the site's server is changed by a durable workflow, not inside this
-    request. The hold is recorded when the server confirms it; `serving_change` on the service shows the
-    change until then (and a failure after it).
+    Answers `202` at once: the site's server is changed by a durable workflow, not inside this request.
+    The hold is recorded when the server confirms it; `serving_change` on the service shows the change
+    until then (and a failure after it).
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ResellerServiceHold | Unset):
 
     Raises:

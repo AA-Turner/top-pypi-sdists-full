@@ -95,13 +95,13 @@ def sync_detailed(
 ) -> Response[Error | ProposalList]:
     """The proposals this organisation has written — draft, sent, accepted and running.
 
-     A reseller's or agency's priced offers to its own clients (`docs/720`). Requires
-    `agency.invoicing.view` — a proposal is the front half of an agency invoice, so whoever reads the
-    invoices reads the offers. Newest first, capped at 500.
+     A reseller's or agency's priced offers to its own clients. Requires `agency.invoicing.view` — a
+    proposal is the front half of an agency invoice, so whoever reads the invoices reads the offers.
+    Newest first, capped at 500.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (ProposalStatus | Unset):
         source_request_id (UUID | Unset):
 
@@ -135,13 +135,13 @@ def sync(
 ) -> Error | ProposalList | None:
     """The proposals this organisation has written — draft, sent, accepted and running.
 
-     A reseller's or agency's priced offers to its own clients (`docs/720`). Requires
-    `agency.invoicing.view` — a proposal is the front half of an agency invoice, so whoever reads the
-    invoices reads the offers. Newest first, capped at 500.
+     A reseller's or agency's priced offers to its own clients. Requires `agency.invoicing.view` — a
+    proposal is the front half of an agency invoice, so whoever reads the invoices reads the offers.
+    Newest first, capped at 500.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (ProposalStatus | Unset):
         source_request_id (UUID | Unset):
 
@@ -170,13 +170,13 @@ async def asyncio_detailed(
 ) -> Response[Error | ProposalList]:
     """The proposals this organisation has written — draft, sent, accepted and running.
 
-     A reseller's or agency's priced offers to its own clients (`docs/720`). Requires
-    `agency.invoicing.view` — a proposal is the front half of an agency invoice, so whoever reads the
-    invoices reads the offers. Newest first, capped at 500.
+     A reseller's or agency's priced offers to its own clients. Requires `agency.invoicing.view` — a
+    proposal is the front half of an agency invoice, so whoever reads the invoices reads the offers.
+    Newest first, capped at 500.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (ProposalStatus | Unset):
         source_request_id (UUID | Unset):
 
@@ -208,13 +208,13 @@ async def asyncio(
 ) -> Error | ProposalList | None:
     """The proposals this organisation has written — draft, sent, accepted and running.
 
-     A reseller's or agency's priced offers to its own clients (`docs/720`). Requires
-    `agency.invoicing.view` — a proposal is the front half of an agency invoice, so whoever reads the
-    invoices reads the offers. Newest first, capped at 500.
+     A reseller's or agency's priced offers to its own clients. Requires `agency.invoicing.view` — a
+    proposal is the front half of an agency invoice, so whoever reads the invoices reads the offers.
+    Newest first, capped at 500.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (ProposalStatus | Unset):
         source_request_id (UUID | Unset):
 

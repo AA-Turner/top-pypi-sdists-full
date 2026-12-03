@@ -73,15 +73,15 @@ def sync_detailed(
 ) -> Response[ComputeServerSiteMoveCandidates | Error]:
     """The websites you can move onto this server of yours.
 
-     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress sites that sit on our shared
-    servers, are not moving, and so can move onto this server, plus whether the server can take one now.
-    `can_move` is false with a machine `refusal` code (`not_offered`, `not_managed`, `not_operable`,
-    `disk_full`, `low_memory`, `capacity_unknown`, `not_in_good_standing`) the dashboard turns into
-    words per locale. No money moves: the server is already the customer's. Requires `sites.view`; `404`
-    for a server that is not the caller's.
+     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress and Footprint-Free (P3-016)
+    sites that sit on our shared servers, are not moving, and so can move onto this server, plus whether
+    the server can take one now. `can_move` is false with a machine `refusal` code (`not_offered`,
+    `not_managed`, `not_operable`, `disk_full`, `low_memory`, `capacity_unknown`,
+    `not_in_good_standing`) the dashboard turns into words per locale. No money moves: the server is
+    already the customer's. Requires `sites.view`; `404` for a server that is not the caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -110,15 +110,15 @@ def sync(
 ) -> ComputeServerSiteMoveCandidates | Error | None:
     """The websites you can move onto this server of yours.
 
-     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress sites that sit on our shared
-    servers, are not moving, and so can move onto this server, plus whether the server can take one now.
-    `can_move` is false with a machine `refusal` code (`not_offered`, `not_managed`, `not_operable`,
-    `disk_full`, `low_memory`, `capacity_unknown`, `not_in_good_standing`) the dashboard turns into
-    words per locale. No money moves: the server is already the customer's. Requires `sites.view`; `404`
-    for a server that is not the caller's.
+     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress and Footprint-Free (P3-016)
+    sites that sit on our shared servers, are not moving, and so can move onto this server, plus whether
+    the server can take one now. `can_move` is false with a machine `refusal` code (`not_offered`,
+    `not_managed`, `not_operable`, `disk_full`, `low_memory`, `capacity_unknown`,
+    `not_in_good_standing`) the dashboard turns into words per locale. No money moves: the server is
+    already the customer's. Requires `sites.view`; `404` for a server that is not the caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -142,15 +142,15 @@ async def asyncio_detailed(
 ) -> Response[ComputeServerSiteMoveCandidates | Error]:
     """The websites you can move onto this server of yours.
 
-     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress sites that sit on our shared
-    servers, are not moving, and so can move onto this server, plus whether the server can take one now.
-    `can_move` is false with a machine `refusal` code (`not_offered`, `not_managed`, `not_operable`,
-    `disk_full`, `low_memory`, `capacity_unknown`, `not_in_good_standing`) the dashboard turns into
-    words per locale. No money moves: the server is already the customer's. Requires `sites.view`; `404`
-    for a server that is not the caller's.
+     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress and Footprint-Free (P3-016)
+    sites that sit on our shared servers, are not moving, and so can move onto this server, plus whether
+    the server can take one now. `can_move` is false with a machine `refusal` code (`not_offered`,
+    `not_managed`, `not_operable`, `disk_full`, `low_memory`, `capacity_unknown`,
+    `not_in_good_standing`) the dashboard turns into words per locale. No money moves: the server is
+    already the customer's. Requires `sites.view`; `404` for a server that is not the caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -177,15 +177,15 @@ async def asyncio(
 ) -> ComputeServerSiteMoveCandidates | Error | None:
     """The websites you can move onto this server of yours.
 
-     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress sites that sit on our shared
-    servers, are not moving, and so can move onto this server, plus whether the server can take one now.
-    `can_move` is false with a machine `refusal` code (`not_offered`, `not_managed`, `not_operable`,
-    `disk_full`, `low_memory`, `capacity_unknown`, `not_in_good_standing`) the dashboard turns into
-    words per locale. No money moves: the server is already the customer's. Requires `sites.view`; `404`
-    for a server that is not the caller's.
+     Cloud panel P3-002 slice 2: the organisation's live Managed WordPress and Footprint-Free (P3-016)
+    sites that sit on our shared servers, are not moving, and so can move onto this server, plus whether
+    the server can take one now. `can_move` is false with a machine `refusal` code (`not_offered`,
+    `not_managed`, `not_operable`, `disk_full`, `low_memory`, `capacity_unknown`,
+    `not_in_good_standing`) the dashboard turns into words per locale. No money moves: the server is
+    already the customer's. Requires `sites.view`; `404` for a server that is not the caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

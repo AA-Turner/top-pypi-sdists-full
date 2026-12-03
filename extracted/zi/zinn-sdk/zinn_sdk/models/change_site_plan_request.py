@@ -16,7 +16,7 @@ class ChangeSitePlanRequest:
     """The plan to move to, and the figure the customer was shown.
 
     Attributes:
-        plan_version_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        plan_version_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         expected_total_minor (int | None | Unset): ⛔ **A money guard, not a convenience.** The figure the customer was
             actually shown, in minor units. The engine refuses `422` when its freshly-computed quote differs, so a price
@@ -32,6 +32,10 @@ class ChangeSitePlanRequest:
             for an organization that holds no card, so nothing could ever settle. A rail this change cannot be settled on is
             a `422` naming the ones that can — validated against the same list the picker is built from, so a screen can
             never offer a method the charge refuses. Example: paypal.
+        prompt_source (str | Unset): P1-126. The in-app offer that led here, as `offer:<offer key>@<placement>` (written
+            by the dashboard when a customer clicks an offer). Optional; blank means none. Kept on the order it produces,
+            once: a retried request that returns the same order never re-attributes it. Any other shape is a `422`. Example:
+            offer:agency@offer_panel.
         choose_method (bool | Unset): "Pay another way" (P1-088). Absent means false. When the change costs money,
             nothing is charged: the answer is `422 PAYMENT_METHOD_REQUIRED` with `error.payment` naming this change's order,
             so the payment step (card, PayPal, crypto, account credit) opens on it. Once that order is paid, repeat the same
@@ -45,6 +49,7 @@ class ChangeSitePlanRequest:
     plan_version_id: UUID
     expected_total_minor: int | None | Unset = UNSET
     gateway: None | str | Unset = UNSET
+    prompt_source: str | Unset = UNSET
     choose_method: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,6 +67,8 @@ class ChangeSitePlanRequest:
         else:
             gateway = self.gateway
 
+        prompt_source = self.prompt_source
+
         choose_method = self.choose_method
 
         field_dict: dict[str, Any] = {}
@@ -75,6 +82,8 @@ class ChangeSitePlanRequest:
             field_dict["expected_total_minor"] = expected_total_minor
         if gateway is not UNSET:
             field_dict["gateway"] = gateway
+        if prompt_source is not UNSET:
+            field_dict["prompt_source"] = prompt_source
         if choose_method is not UNSET:
             field_dict["choose_method"] = choose_method
 
@@ -103,12 +112,15 @@ class ChangeSitePlanRequest:
 
         gateway = _parse_gateway(d.pop("gateway", UNSET))
 
+        prompt_source = d.pop("prompt_source", UNSET)
+
         choose_method = d.pop("choose_method", UNSET)
 
         change_site_plan_request = cls(
             plan_version_id=plan_version_id,
             expected_total_minor=expected_total_minor,
             gateway=gateway,
+            prompt_source=prompt_source,
             choose_method=choose_method,
         )
 

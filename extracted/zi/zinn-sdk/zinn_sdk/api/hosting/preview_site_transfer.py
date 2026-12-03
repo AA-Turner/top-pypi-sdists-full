@@ -105,7 +105,7 @@ def sync_detailed(
     Requires `sites.view` **and** `sites.transfer`. `404` for a site that is not theirs.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTransferProposal): What a sender is proposing, before they commit to it.
 
@@ -154,7 +154,7 @@ def sync(
     Requires `sites.view` **and** `sites.transfer`. `404` for a site that is not theirs.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTransferProposal): What a sender is proposing, before they commit to it.
 
@@ -198,7 +198,7 @@ async def asyncio_detailed(
     Requires `sites.view` **and** `sites.transfer`. `404` for a site that is not theirs.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTransferProposal): What a sender is proposing, before they commit to it.
 
@@ -245,7 +245,7 @@ async def asyncio(
     Requires `sites.view` **and** `sites.transfer`. `404` for a site that is not theirs.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTransferProposal): What a sender is proposing, before they commit to it.
 

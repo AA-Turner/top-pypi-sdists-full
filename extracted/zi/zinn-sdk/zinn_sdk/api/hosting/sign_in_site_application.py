@@ -96,24 +96,24 @@ def sync_detailed(
      Mints a single-use, ~2-minute sign-in link for the site's application administrator (AbanteCart,
     Concrete CMS, Craft, Dolibarr, Drupal, Joomla, Matomo, Mautic, MediaWiki, MODX, Moodle, Nextcloud,
     OpenCart, osTicket, ownCloud, Payload, phpBB, Piwigo, PrestaShop, Silverstripe, Strapi, SuiteCRM,
-    TYPO3 and Zenphoto; `can_sign_in` on `getSiteApplicationAccess` says which, and docs/139 §6a says
-    why the others have none). The token is signed with a key derived for this site alone and is
-    checked, spent and exchanged for the application's own session by `zinn-login.php` on the site
-    (docs/139 §"One-click sign-in"). For a Node application (Strapi, Payload) the URL is
-    `https://<domain>/zinn-login#t=<token>`: the token is in the fragment, which the browser never sends
-    to a server, and the page at `/zinn-login` posts it. A Node site deployed before that page existed
-    has its managed startup file brought up to date and its application restarted by this call (only
-    when the file changed; never by the hourly converge), so the first click on such a site can take a
-    little longer. Before minting, the platform makes sure that file and the site's key are on the
-    server (idempotent). Requires `sites.view` and `sites.panel_access` in the site's organisation, like
-    the password reveal. Each link is audit-logged as `site.application_sign_in` with the real actor,
-    before it is returned. Refusals carry a `code` in `details[].code` (field `site`):
-    `APP_SSO_UNSUPPORTED` (409, no sign-in for this application), `SITE_NOT_SERVING` (409),
-    `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in
-    could not be prepared on the server); none of them writes an audit row.
+    TYPO3 and Zenphoto, `can_sign_in` on `getSiteApplicationAccess` says which, and says why the others
+    have none). The token is signed with a key derived for this site alone and is checked, spent and
+    exchanged for the application's own session by `zinn-login.php` on the site (§"One-click sign-in").
+    For a Node application (Strapi, Payload) the URL is `https://<domain>/zinn-login#t=<token>`: the
+    token is in the fragment, which the browser never sends to a server, and the page at `/zinn-login`
+    posts it. A Node site deployed before that page existed has its managed startup file brought up to
+    date and its application restarted by this call (only when the file changed; never by the hourly
+    converge), so the first click on such a site can take a little longer. Before minting, the platform
+    makes sure that file and the site's key are on the server (idempotent). Requires `sites.view` and
+    `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
+    as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
+    `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
+    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
+    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
+    row.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -145,24 +145,24 @@ def sync(
      Mints a single-use, ~2-minute sign-in link for the site's application administrator (AbanteCart,
     Concrete CMS, Craft, Dolibarr, Drupal, Joomla, Matomo, Mautic, MediaWiki, MODX, Moodle, Nextcloud,
     OpenCart, osTicket, ownCloud, Payload, phpBB, Piwigo, PrestaShop, Silverstripe, Strapi, SuiteCRM,
-    TYPO3 and Zenphoto; `can_sign_in` on `getSiteApplicationAccess` says which, and docs/139 §6a says
-    why the others have none). The token is signed with a key derived for this site alone and is
-    checked, spent and exchanged for the application's own session by `zinn-login.php` on the site
-    (docs/139 §"One-click sign-in"). For a Node application (Strapi, Payload) the URL is
-    `https://<domain>/zinn-login#t=<token>`: the token is in the fragment, which the browser never sends
-    to a server, and the page at `/zinn-login` posts it. A Node site deployed before that page existed
-    has its managed startup file brought up to date and its application restarted by this call (only
-    when the file changed; never by the hourly converge), so the first click on such a site can take a
-    little longer. Before minting, the platform makes sure that file and the site's key are on the
-    server (idempotent). Requires `sites.view` and `sites.panel_access` in the site's organisation, like
-    the password reveal. Each link is audit-logged as `site.application_sign_in` with the real actor,
-    before it is returned. Refusals carry a `code` in `details[].code` (field `site`):
-    `APP_SSO_UNSUPPORTED` (409, no sign-in for this application), `SITE_NOT_SERVING` (409),
-    `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in
-    could not be prepared on the server); none of them writes an audit row.
+    TYPO3 and Zenphoto, `can_sign_in` on `getSiteApplicationAccess` says which, and says why the others
+    have none). The token is signed with a key derived for this site alone and is checked, spent and
+    exchanged for the application's own session by `zinn-login.php` on the site (§"One-click sign-in").
+    For a Node application (Strapi, Payload) the URL is `https://<domain>/zinn-login#t=<token>`: the
+    token is in the fragment, which the browser never sends to a server, and the page at `/zinn-login`
+    posts it. A Node site deployed before that page existed has its managed startup file brought up to
+    date and its application restarted by this call (only when the file changed; never by the hourly
+    converge), so the first click on such a site can take a little longer. Before minting, the platform
+    makes sure that file and the site's key are on the server (idempotent). Requires `sites.view` and
+    `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
+    as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
+    `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
+    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
+    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
+    row.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -189,24 +189,24 @@ async def asyncio_detailed(
      Mints a single-use, ~2-minute sign-in link for the site's application administrator (AbanteCart,
     Concrete CMS, Craft, Dolibarr, Drupal, Joomla, Matomo, Mautic, MediaWiki, MODX, Moodle, Nextcloud,
     OpenCart, osTicket, ownCloud, Payload, phpBB, Piwigo, PrestaShop, Silverstripe, Strapi, SuiteCRM,
-    TYPO3 and Zenphoto; `can_sign_in` on `getSiteApplicationAccess` says which, and docs/139 §6a says
-    why the others have none). The token is signed with a key derived for this site alone and is
-    checked, spent and exchanged for the application's own session by `zinn-login.php` on the site
-    (docs/139 §"One-click sign-in"). For a Node application (Strapi, Payload) the URL is
-    `https://<domain>/zinn-login#t=<token>`: the token is in the fragment, which the browser never sends
-    to a server, and the page at `/zinn-login` posts it. A Node site deployed before that page existed
-    has its managed startup file brought up to date and its application restarted by this call (only
-    when the file changed; never by the hourly converge), so the first click on such a site can take a
-    little longer. Before minting, the platform makes sure that file and the site's key are on the
-    server (idempotent). Requires `sites.view` and `sites.panel_access` in the site's organisation, like
-    the password reveal. Each link is audit-logged as `site.application_sign_in` with the real actor,
-    before it is returned. Refusals carry a `code` in `details[].code` (field `site`):
-    `APP_SSO_UNSUPPORTED` (409, no sign-in for this application), `SITE_NOT_SERVING` (409),
-    `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in
-    could not be prepared on the server); none of them writes an audit row.
+    TYPO3 and Zenphoto, `can_sign_in` on `getSiteApplicationAccess` says which, and says why the others
+    have none). The token is signed with a key derived for this site alone and is checked, spent and
+    exchanged for the application's own session by `zinn-login.php` on the site (§"One-click sign-in").
+    For a Node application (Strapi, Payload) the URL is `https://<domain>/zinn-login#t=<token>`: the
+    token is in the fragment, which the browser never sends to a server, and the page at `/zinn-login`
+    posts it. A Node site deployed before that page existed has its managed startup file brought up to
+    date and its application restarted by this call (only when the file changed; never by the hourly
+    converge), so the first click on such a site can take a little longer. Before minting, the platform
+    makes sure that file and the site's key are on the server (idempotent). Requires `sites.view` and
+    `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
+    as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
+    `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
+    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
+    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
+    row.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -236,24 +236,24 @@ async def asyncio(
      Mints a single-use, ~2-minute sign-in link for the site's application administrator (AbanteCart,
     Concrete CMS, Craft, Dolibarr, Drupal, Joomla, Matomo, Mautic, MediaWiki, MODX, Moodle, Nextcloud,
     OpenCart, osTicket, ownCloud, Payload, phpBB, Piwigo, PrestaShop, Silverstripe, Strapi, SuiteCRM,
-    TYPO3 and Zenphoto; `can_sign_in` on `getSiteApplicationAccess` says which, and docs/139 §6a says
-    why the others have none). The token is signed with a key derived for this site alone and is
-    checked, spent and exchanged for the application's own session by `zinn-login.php` on the site
-    (docs/139 §"One-click sign-in"). For a Node application (Strapi, Payload) the URL is
-    `https://<domain>/zinn-login#t=<token>`: the token is in the fragment, which the browser never sends
-    to a server, and the page at `/zinn-login` posts it. A Node site deployed before that page existed
-    has its managed startup file brought up to date and its application restarted by this call (only
-    when the file changed; never by the hourly converge), so the first click on such a site can take a
-    little longer. Before minting, the platform makes sure that file and the site's key are on the
-    server (idempotent). Requires `sites.view` and `sites.panel_access` in the site's organisation, like
-    the password reveal. Each link is audit-logged as `site.application_sign_in` with the real actor,
-    before it is returned. Refusals carry a `code` in `details[].code` (field `site`):
-    `APP_SSO_UNSUPPORTED` (409, no sign-in for this application), `SITE_NOT_SERVING` (409),
-    `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell), `REPAIR_FAILED` (503, the sign-in
-    could not be prepared on the server); none of them writes an audit row.
+    TYPO3 and Zenphoto, `can_sign_in` on `getSiteApplicationAccess` says which, and says why the others
+    have none). The token is signed with a key derived for this site alone and is checked, spent and
+    exchanged for the application's own session by `zinn-login.php` on the site (§"One-click sign-in").
+    For a Node application (Strapi, Payload) the URL is `https://<domain>/zinn-login#t=<token>`: the
+    token is in the fragment, which the browser never sends to a server, and the page at `/zinn-login`
+    posts it. A Node site deployed before that page existed has its managed startup file brought up to
+    date and its application restarted by this call (only when the file changed; never by the hourly
+    converge), so the first click on such a site can take a little longer. Before minting, the platform
+    makes sure that file and the site's key are on the server (idempotent). Requires `sites.view` and
+    `sites.panel_access` in the site's organisation, like the password reveal. Each link is audit-logged
+    as `site.application_sign_in` with the real actor, before it is returned. Refusals carry a `code` in
+    `details[].code` (field `site`): `APP_SSO_UNSUPPORTED` (409, no sign-in for this application),
+    `SITE_NOT_SERVING` (409), `PLATFORM_CANNOT_SSO` (422, the hosting platform has no shell),
+    `REPAIR_FAILED` (503, the sign-in could not be prepared on the server); none of them writes an audit
+    row.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

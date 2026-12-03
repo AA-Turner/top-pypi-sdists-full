@@ -1,4 +1,5 @@
-from dlthub.project import current as project
+"""Entities current for the calling code. Re-exported by `dlt.hub.current`."""
 
+from typing import List
 
-__all__ = ["project"]
+__all__: List[str] = []

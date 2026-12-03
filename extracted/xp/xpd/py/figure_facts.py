@@ -8,6 +8,10 @@ and Matplotlib `Figure`, `Axes`, or Seaborn grids. A `GT` and a `Styler` are ren
 Plotly figures are resolved through `full_figure_for_development` when Kaleido is available,
 falling back to `to_dict()`. Matplotlib figures are drawn with the Agg backend. The script prints
 one JSON object with `figures`, or `error` with exit code 2.
+
+With a second argument, a folder, the script writes each figure there as a self-contained
+`<name>.html` page for `xpd charts create`, `xpd tables create` and `xpd views create`, and prints
+one JSON object with `pages`.
 """
 
 from __future__ import annotations
@@ -277,10 +281,15 @@ def matplotlib_entry(name: str, figure: object) -> dict:
     }
 
 
+def is_plotly_figure(figure: object) -> bool:
+    """Whether `figure` is a Plotly `go.Figure`, told by its development-resolution method."""
+    return hasattr(figure, "full_figure_for_development")
+
+
 def extract_figure(name: str, figure: object) -> dict:
     """Dispatch one figure returned by `figures()` into its normalized JSON representation."""
     with redirect_stdout(sys.stderr):
-        if hasattr(figure, "full_figure_for_development"):
+        if is_plotly_figure(figure):
             return plotly_entry(name, figure)
         table = html_table_entry(name, figure)
         if table is not None:
@@ -322,11 +331,72 @@ def adapter_figures(adapter: Path) -> dict:
     return figures
 
 
-def main(adapter: Path) -> None:
-    """Run `adapter` and print the normalized figures JSON to stdout."""
+FIGURE_PAGE = """<!doctype html>
+<meta charset="utf-8">
+<title>{name}</title>
+<style>body {{ margin: 0; }} #xpd-figure {{ width: {width}; }}</style>
+<div id="xpd-figure">{body}</div>
+<script>
+(function () {{
+  var figure = document.getElementById("xpd-figure");
+  function fitFigureToFrame() {{
+    figure.style.zoom = 1;
+    var room = document.body.clientWidth;
+    figure.style.zoom = figure.offsetWidth > room ? room / figure.offsetWidth : 1;
+  }}
+  window.addEventListener("load", fitFigureToFrame);
+  window.addEventListener("resize", fitFigureToFrame);
+}})();
+</script>
+"""
+
+
+def figure_page_html(name: str, figure: object) -> str:
+    """Render one figure returned by `figures()` as a self-contained HTML page.
+
+    The figure keeps its declared size, and a frame narrower than the figure, such as a chat
+    thread or a phone, shows all of it scaled down. The page sets no height on `html` or `body`,
+    so a host that fits its frame to the content gets the figure's height. The room is the width
+    of `body`, which leaves out a gutter the host puts on `html`. A Plotly figure without a
+    declared width fills its frame.
+    """
+    with redirect_stdout(sys.stderr):
+        if is_plotly_figure(figure):
+            body = figure.to_html(
+                include_plotlyjs=True, full_html=False, config={"displayModeBar": False}
+            )
+            width = "auto" if figure.layout.width is None else "max-content"
+            return FIGURE_PAGE.format(name=name, width=width, body=body)
+        table = html_table_entry(name, figure)
+        if table is not None:
+            body = table["spec"]["html"]
+            return FIGURE_PAGE.format(name=name, width="max-content", body=body)
+    kind = type(figure).__name__
+    fail_figure_facts(f"{name} is a {kind}, which xpd cannot render as an HTML page")
+
+
+def write_figure_pages(adapter: Path, folder: Path) -> None:
+    """Write every figure of `adapter` into `folder` and print the page paths as JSON."""
+    folder.mkdir(parents=True, exist_ok=True)
+    pages = {}
+    for name, figure in adapter_figures(adapter).items():
+        try:
+            page = folder / f"{name}.html"
+            page.write_text(figure_page_html(str(name), figure), encoding="utf-8")
+        except Exception as error:  # noqa: BLE001
+            fail_figure_facts(f"cannot render {name}: {type(error).__name__}: {error}")
+        pages[str(name)] = str(page)
+    print(json.dumps({"figures": [], "pages": pages}))
+
+
+def main(adapter: Path, folder: Path | None) -> None:
+    """Run `adapter` and print the normalized figures JSON, or write pages into `folder`."""
     os.environ.setdefault("MPLBACKEND", "Agg")
     sys.path.insert(0, str(adapter.resolve().parent))
     sys.path.insert(0, str(Path.cwd()))
+    if folder is not None:
+        write_figure_pages(adapter, folder)
+        return
     extracted = []
     for name, figure in adapter_figures(adapter).items():
         try:
@@ -336,8 +406,10 @@ def main(adapter: Path) -> None:
     print(json.dumps({"figures": extracted}, default=str))
 
 
+PAGES_ARGUMENTS = 2
+
 if __name__ == "__main__":
     arguments = sys.argv[1:]
-    if len(arguments) != 1:
-        fail_figure_facts("usage: figure_facts.py <adapter.py>")
-    main(Path(arguments[0]))
+    if len(arguments) not in {1, PAGES_ARGUMENTS}:
+        fail_figure_facts("usage: figure_facts.py <adapter.py> [<pages-folder>]")
+    main(Path(arguments[0]), Path(arguments[1]) if len(arguments) == PAGES_ARGUMENTS else None)

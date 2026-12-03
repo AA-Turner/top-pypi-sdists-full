@@ -10,6 +10,7 @@ agent_reply, the close-out redirect) reads draft kinds, so a slot can never be m
 """
 import json
 import re
+from .card import UNSENT, sent as card_sent
 from email.utils import parseaddr
 from .timewords import plural
 from loguru import logger
@@ -115,6 +116,9 @@ def settled(store, rv: dict, sent: bool, actor: str) -> bool:
     sid, tid = of_review(rv), rv.get('TaskId')
     if not (sid and tid): return False
     mark(store, tid, sid, done=True, actor=actor)
+    # ...his hand-off that went (server.handoff): its task waits on them - never closed, and one already closed stays so (the owner, 2026-10-18)
+    if sent and (json.loads(rv.get('Deliver') or '{}') or {}).get('forward') and (store.get_task(tid) or {}).get('Status') not in ('done', 'dropped', 'waiting'):
+        store.update_task(tid, {'Status': 'waiting'}, actor)
     # ...said by whom it was to, never by the card's Reason: that is the card's prompt ("approve to send"), and after a failed press the
     # failure itself - a second press that went read "Sent: Not sent: 550 ..." (the stress round, 2026-11-18)
     from .cardqueue import what
@@ -145,7 +149,9 @@ def drop(store, tid: int, slot_id: str, actor: str) -> bool:
     rv = store.get_review(hit['rid']) if hit.get('rid') else None
     if rv and rv.get('Status') == 'pending': store.decide_review(rv['ReviewId'], 'rejected', None, actor, DROPPED)
     mark(store, tid, slot_id, done=True, actor=actor)
-    store.audit('task', tid, 'slot_dropped', actor, detail={'to': hit['out'].get('name') or hit['out'].get('to'), 'kind': hit['out'].get('kind') or 'email'})
+    # ...one drafted is said by its card, "Not sent - you said don't send" (general.presses: a card's own act), never a line under the next card too
+    store.audit('task', tid, 'slot_dropped', actor, detail={'to': hit['out'].get('name') or hit['out'].get('to'), 'kind': hit['out'].get('kind') or 'email',
+                                                           **({'review': rv['ReviewId']} if rv and rv.get('Status') == 'pending' else {})})
     return _left(store, tid, f"Dropped: {hit['text']}.", actor)
 
 
@@ -205,7 +211,7 @@ def draft(store, tid: int, text: str, to: str = '', subject: str = '', slot: str
     elif channel == 'email' and agent != 'owner':         # no From named and none it may leave from: said now, never found out at his press
         from . import outbound, words
         from .agenttools import refusal
-        try: outbound.new_from(store, tid)
+        try: outbound.from_box(store, tid)
         except outbound.Fixable as e:
             return {'ok': False, 'why': refusal(f'Nothing was drafted: {e}', f"a mailbox is connected at {words.link('mail')}")}
     cc = [a for a in (split(x)[1] for x in ([cc] if isinstance(cc, str) else cc or [])) if a]
@@ -471,7 +477,7 @@ def _reopen(store, tid: int, want: str, agent: str):
     Never one whose email went: what was sent is not owed again."""
     for i in reversed(all_(store, tid)):
         rv = store.get_review(i['rid']) if i.get('done') and i.get('rid') else None
-        if rv and str(i['out'].get('to')).casefold() == want and rv.get('Status') in ('closed_unsent', 'rejected') and rv.get('DeliveryState') != 'sent':
+        if rv and str(i['out'].get('to')).casefold() == want and rv.get("Status") in UNSENT and not card_sent(rv):
             mark(store, tid, i['id'], done=False, actor=f'agent:{agent}')
             return {**i, 'done': False}
     return None

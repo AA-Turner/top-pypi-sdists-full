@@ -26,7 +26,8 @@ LEXICONS = PACKAGE / "lexicon"
 VERSION_TWO = sorted(path.stem for path in LEXICONS.glob("*.json") if "writer" in json.loads(path.read_text("utf-8")))
 WRITERS = sorted(name for name in VERSION_TWO if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"])
 FRACTION_WRITERS = [name for name in WRITERS
-                    if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"].get("fraction", {}) is not None]
+                    if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"].get("fraction") is not None]
+ORDINAL_WRITERS = [name for name in WRITERS if "ordinal" in json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"]["forms"]]
 
 
 # https://github.com/TigreGotico/numtag/issues/305: the pt-PT reader splits an ordinal with two scale
@@ -137,8 +138,14 @@ def _issue_339(lang: str, text: str) -> bool:
     return lang == "nl" and re.fullmatch(r"een \w+(joen|jard)ste", text) is not None
 
 
+def _ar_bound(lang: str, text: str) -> bool:
+    """The lexicon marks أحد and إحدى as bound: they read only before عشر or عشرة, so the bare word is no number."""
+    return lang == "ar" and text == "إحدى"
+
+
 # The known reader defects that each test skips, one language per line. Each predicate also checks its language.
 UNREAD_WORD_SKIPS = {
+    "ar": (_ar_bound,),
     "bn": (_bn_rin,),
     "es": (_issue_315,),
     "eu": (_issue_360,),
@@ -246,6 +253,49 @@ class TestDecimalFractionWords(unittest.TestCase):
         self.assertEqual([s.text for s in spell("2.25", "ne", decimals="digits")], ["दुई दशमलव दुई पाँच"])
 
 
+# Internetová jazyková příručka §791 (Papers/Languages/Slavic/ijc_prirucka_791_viceslovne_cislovkove_vyrazy.html),
+# the first form of each example, with the part word that the page shows in parentheses.
+CS_PAGE = {"0.1": "nula celá jedna desetina", "0.2": "nula celá dvě desetiny", "0.5": "nula celá pět desetin",
+           "1.2": "jedna celá dvě desetiny", "1.4": "jedna celá čtyři desetiny", "1.9": "jedna celá devět desetin",
+           "2.3": "dvě celé tři desetiny", "5.1": "pět celých jedna desetina",
+           "25.4": "dvacet pět celých čtyři desetiny", "100.6": "sto celých šest desetin",
+           "103.8": "sto tři celé osm desetin", "1000.05": "tisíc celých pět setin",
+           "1024.007": "tisíc dvacet čtyři celé sedm tisícin"}
+CS_SILVER = {"1.5": "jedna celá pět desetin", "-1.5": "minus jedna celá pět desetin",
+             "3.14": "tři celé čtrnáct setin", "12.25": "dvanáct celých dvacet pět setin"}
+
+
+class TestCzechDecimal(unittest.TestCase):
+    def test_a_decimal_reads_as_the_examples_of_the_page(self):
+        for value, text in CS_PAGE.items():
+            with self.subTest(value):
+                self.assertEqual(spell(value, "cs")[0].text, text)
+
+    def test_a_decimal_that_the_page_does_not_show_follows_its_pattern(self):
+        for value, text in CS_SILVER.items():
+            with self.subTest(value):
+                self.assertEqual(spell(value, "cs")[0].text, text)
+
+    def test_a_decimal_reads_back_as_one_mention_of_its_value(self):
+        for value in (*CS_PAGE, *CS_SILVER):
+            with self.subTest(value):
+                found = tag_numbers(spell(value, "cs")[0].text, "cs")
+                self.assertEqual([(m.kind, m.value) for m in found], [(Kind.DECIMAL, value)])
+
+    def test_the_short_form_of_the_page_reads_back(self):
+        for text, value in (("jedna celá dvě", "1.2"), ("jedna celá dva", "1.2"), ("dvě celé tři", "2.3"),
+                            ("pět celých jedna", "5.1"), ("nula celá pět", "0.5"), ("sto tři celých osm", "103.8")):
+            with self.subTest(text):
+                self.assertEqual([(m.kind, m.value) for m in tag_numbers(text, "cs")], [(Kind.DECIMAL, value)])
+
+
+class TestDecimalPlural(unittest.TestCase):
+    def test_a_lexicon_with_two_categories_reads_as_before(self):
+        self.assertEqual(spell("2.5", "ru")[0].text, "две целых пять десятых")
+        self.assertEqual(spell("1.5", "ru")[0].text, "одна целая пять десятых")
+        self.assertEqual(spell("0.5", "ru")[0].text, "ноль целых пять десятых")
+
+
 class TestFractionVariantWords(unittest.TestCase):
     """The ``variant_words`` of the fraction block follow the canonical form (#522, #523, #526)."""
 
@@ -298,6 +348,37 @@ class TestHindi(unittest.TestCase):
                          ["इक्कीस", "एक सौ एक", "एक लाख पचास हज़ार", "दस लाख",
                           "बारह करोड़ चौंतीस लाख छप्पन हज़ार सात सौ नवासी"])
 
+    def test_hajar_without_the_nukta_comes_after_hazar(self):
+        # CLDR RBNF hi "1000: ←← हज़ार[ →→];" first; Guru 1927 §176 p. 128 prints "साढ़े तीन हजार" = 3500 without the nukta
+        def every(value):
+            return [s.text for s in spell(value, "hi")]
+        self.assertEqual(every("1000"), ["एक हज़ार", "एक हजार"])
+        self.assertEqual(every("12000"), ["बारह हज़ार", "बारह हजार"])
+        self.assertEqual(every("-3000"), ["ऋण तीन हज़ार", "ऋण तीन हजार"])
+        self.assertEqual(every("123456"), ["एक लाख तेईस हज़ार चार सौ छप्पन", "एक लाख तेईस हजार चार सौ छप्पन"])
+        self.assertEqual(every("2500")[:2], ["दो हज़ार पाँच सौ", "दो हजार पाँच सौ"])
+        self.assertEqual(every("999"), ["नौ सौ निन्यानवे"])
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="the place word of a scale fraction comes from the first cardinal "
+                       "rule set; no format 15 key gives it a variant spelling, so साढ़े तीन हजार is not offered")
+    def test_hajar_after_a_scale_fraction(self):
+        self.assertIn("साढ़े तीन हजार", [s.text for s in spell("3500", "hi")])
+
+    def test_the_reader_reads_every_hajar_spelling_back(self):
+        values = [1000, 2500, 12000, 123456, 3500, 100000, 1000000, 99999, 123456789]
+        values += random.Random(7).sample(range(10 ** 3, 10 ** 9), 200)
+        failures = []
+        for value in values:
+            spellings = [s.text for s in spell(str(value), "hi")]
+            hajar = [spellings[0].replace("हज़ार", "हजार")] if value // 1000 % 100 else []
+            if ("हज़ार" in spellings[0]) != bool(hajar) or [t for t in spellings if "हजार" in t] != hajar:
+                failures.append((value, spellings))
+            for text in spellings:
+                found = [(m.text, m.value, m.kind) for m in tag_numbers(text, "hi")]
+                if found != [(text, str(value), Kind.CARDINAL)]:
+                    failures.append((value, text, found))
+        self.assertEqual(failures[:5], [])
+
     def test_ordinals_by_gender(self):
         self.assertEqual([self.say(n, form=SpokenForm.ORDINAL) for n in ("1", "4", "6", "7", "9", "100", "101")],
                          ["पहला", "चौथा", "छठा", "सातवाँ", "नवाँ", "एक सौवाँ", "एक सौ एकवाँ"])
@@ -336,6 +417,25 @@ class TestHindi(unittest.TestCase):
                         failures.append((top, bottom, spelling.text, found))
         self.assertEqual(failures[:5], [])
 
+    def test_a_fraction_word_counts_a_scale_word(self):
+        """Guru 1927 §176 p. 128: "सवा सौ" = 125; ढाई सौ = 250; "साढ़े तीन हजार" = 3500; "पौने पाँच लाख" = 475000."""
+        cases = (("125", "सवा सौ"), ("250", "ढाई सौ"), ("3500", "साढ़े तीन हज़ार"), ("475000", "पौने पाँच लाख"))
+        self.assertEqual([[s.text for s in spell(v, "hi")][-1:] for v, _ in cases], [[text] for _, text in cases])
+        self.assertEqual([[(m.text, m.value) for m in tag_numbers(t, "hi")] for _, t in cases],
+                         [[(t, v)] for v, t in cases])
+
+    def test_only_a_sourced_fraction_word_counts_a_scale_word(self):
+        # no saved source prints "पाव हजार", "पौन सौ", "डेढ़ सौ", "सवा दो सौ", "पौने दस सौ" or "सवा दस सौ"
+        values = ("250", "75", "500", "150", "225", "975", "1025", "1250")
+        self.assertEqual([[s.text for s in spell(v, "hi")] for v in values],
+                         [["दो सौ पचास", "ढाई सौ"], ["पचहत्तर"], ["पाँच सौ"], ["एक सौ पचास"], ["दो सौ पच्चीस"],
+                          ["नौ सौ पचहत्तर"], ["एक हज़ार पच्चीस", "एक हजार पच्चीस"],
+                          ["एक हज़ार दो सौ पचास", "एक हजार दो सौ पचास", "सवा हज़ार"]])
+
+    def test_pav_is_a_variant_of_a_quarter(self):
+        # Guru 1927 §175 p. 127: "पाव = ¼"
+        self.assertEqual([s.text for s in spell("1/4", "hi")], ["एक चौथाई", "पाव"])
+
     def test_the_maximum_is_the_cldr_maximum(self):
         # CLDR RBNF hi spells words below 10^18; "एक लाख खरब" is 10^5 x 10^11
         self.assertEqual(self.say("1" + "0" * 16), "एक लाख खरब")
@@ -353,6 +453,39 @@ class TestMarwari(unittest.TestCase):
         self.assertEqual([self.say(v) for v in values],
                          ["पाव", "आधौ", "पूणौ", "सवा", "डोढ", "ढाई", "सूटौ", "ढचौ", "पूणौ दो", "सवा दो", "पूणौ तीन",
                           "साढौ पाच"])
+
+    def test_a_fraction_word_counts_a_hundred(self):
+        """Bahal 1964 §5.2.2 p. 60: "सवा सौ 125", "डोढ सौ 150"."""
+        cases = (("125", "सवा सौ"), ("150", "डोढ सौ"), ("175", "पूणौ दो सौ"))
+        self.assertEqual([[s.text for s in spell(v, "mwr")][-1] for v, _ in cases], [t for _, t in cases])
+        self.assertEqual([[(m.text, m.value) for m in tag_numbers(t, "mwr")] for _, t in cases],
+                         [[(t, v)] for v, t in cases])
+
+    def test_the_three_quarter_variants_of_bahal(self):
+        """Bahal 1964 §5.2.2 p. 60: "पूंण~पूंणौ, पूणौ ¾"."""
+        self.assertEqual([s.text for s in spell("3/4", "mwr")], ["पूणौ", "पूंणौ", "पूंण"])
+
+    def test_the_variants_of_one_and_a_half_and_three_and_a_half(self):
+        """Bahal 1964 §5.2.2 p. 60: "डोड, डोडौ 1½", "साढौ तीन~साढा तीन 3½"."""
+        cases = (("3/2", ["डोढ", "डोडौ"]), ("7/2", ["सूटौ", "साढौ तीन", "साढा तीन"]))
+        self.assertEqual([[s.text for s in spell(v, "mwr")] for v, _ in cases], [texts for _, texts in cases])
+        self.assertEqual([[(m.text, m.value) for t in texts for m in tag_numbers(t, "mwr")] for _, texts in cases],
+                         [[(t, "1.5") for t in cases[0][1]], [(t, "3.5") for t in cases[1][1]]])
+
+    def test_a_half_counts_three_hundred(self):
+        """Bahal 1964 §5.2.2 p. 60: "साढौ तीन ... ३५०"; no other form of 3½ before सौ."""
+        self.assertEqual([s.text for s in spell("350", "mwr")], ["तीन सौ पच्चास", "तीन सौ पचास", "साढौ तीन सौ"])
+        self.assertEqual([(m.text, m.value) for m in tag_numbers("साढौ तीन सौ", "mwr")], [("साढौ तीन सौ", "350")])
+        self.assertEqual([s.text for s in spell("450", "mwr")], ["च्यार सौ पच्चास", "चार सौ पचास"])
+
+    @pytest.mark.xfail(strict=True, reason="#531: पूण, Bahal's ¾ before सौ, has no place in the fraction block")
+    def test_the_three_quarter_hundred_of_bahal(self):
+        """Bahal 1964 §5.2.2 p. 60: "पूण सौ 75"."""
+        self.assertIn("पूण सौ", [s.text for s in spell("75", "mwr")])
+
+    def test_nepali_has_no_scale_form(self):
+        # no saved ne source prints a fraction word before a place word
+        self.assertEqual([s.text for s in spell("125", "ne")], ["एक सय पच्चिस"])
 
     def test_a_fraction_reads_over_and_a_lone_hundred_after_it(self):
         self.assertEqual([self.say(v) for v in ("1/5", "3/8", "24/100", "101/200")],
@@ -422,7 +555,8 @@ class TestGolden(unittest.TestCase):
         langs = {row["lang"] for row in rows}
         self.assertTrue({"id", "ms", "pt-PT", "es", "nb"} <= langs)
         self.assertEqual(langs, {row["lang"] for row in golden_writers.stored()} & set(WRITERS))
-        self.assertEqual(len(rows), 11349 * len(langs))
+        # ar has 624 more rows than the other languages: the rows of the three cases of ovos-number-parser ar.
+        self.assertEqual(len(rows), 11349 * len(langs) + 624 * ("ar" in langs))
         found = golden_writers.mismatches(rows, golden_writers.allowed())
         self.assertEqual([(row, got) for row, got in found[:5]], [])
 
@@ -604,7 +738,7 @@ class TestRoundTrip(unittest.TestCase):
                 yield from cls.literals(value, glued and not k)
 
     def test_the_reader_reads_every_ordinal_back(self):
-        for lang in WRITERS:
+        for lang in ORDINAL_WRITERS:
             failures = []
             for number in self.numbers(lang, "ordinal"):
                 if number == 0:
@@ -936,6 +1070,43 @@ class TestBengali(unittest.TestCase):
 
     def test_the_reader_reads_the_one_word_hundred_before_a_rest(self):
         self.assertEqual([(m.text, m.value) for m in tag_numbers("একশ এক", "bn")], [("একশ এক", "101")])
+
+    def test_lakkho_comes_after_lakh(self):
+        # CLDR RBNF bn "100000: << লাখ[ >>];": লাখ first; en.wiktionary row 100,000 "লক্ষ (lokkho)" and Samsad
+        # p. 921 "লক্ষ 2 ... one hundred thousand, lakh" after it
+        def every(value):
+            return [(s.text, s.reason) for s in spell(value, "bn")]
+        variant = SpellingReason.VARIANT_SPELLING
+        self.assertEqual(every("100000"), [("এক লাখ", SpellingReason.STANDARD), ("এক লক্ষ", variant)])
+        self.assertEqual(every("250000"), [("দুই লাখ পঞ্চাশ হাজার", SpellingReason.STANDARD),
+                                           ("দুই লক্ষ পঞ্চাশ হাজার", variant)])
+        self.assertEqual(every("1500000"), [("পনেরো লাখ", SpellingReason.STANDARD), ("পনেরো লক্ষ", variant)])
+        self.assertEqual(every("12300000"), [("এক কোটি তেইশ লাখ", SpellingReason.STANDARD),
+                                             ("এক কোটি তেইশ লক্ষ", variant)])
+        self.assertEqual(every("-300000"), [("ঋণ তিন লাখ", SpellingReason.STANDARD), ("ঋণ তিন লক্ষ", variant)])
+
+    def test_a_number_below_one_lakh_has_no_lakkho_spelling(self):
+        self.assertEqual([s.text for s in spell("1000", "bn")], ["এক হাজার"])
+        self.assertEqual([s.text for s in spell("99999", "bn")],
+                         ["নিরানব্বই হাজার নয়শো নিরানব্বই", "নিরানব্বই হাজার নয় শ নিরানব্বই"])
+
+    def test_the_reader_reads_every_cardinal_spelling_back(self):
+        values = [100000, 250000, 1500000, 12300000, 302833465, 100020, 99999999999, 120, 1000]
+        values += random.Random(5).sample(range(10 ** 5, 10 ** 12), 200)
+        failures = []
+        for value in values:
+            spellings = [s.text for s in spell(str(value), "bn")]
+            # below 10^12 the count of কোটি is below one লাখ, so লাখ is in the words when its two digits are not 00
+            lakh = value // 10 ** 5 % 100 != 0
+            lakkho = [spellings[0].replace("লাখ", "লক্ষ")] if lakh else []
+            if ("লাখ" in spellings[0]) != lakh or [text for text in spellings if "লক্ষ" in text] != lakkho \
+                    or lakh and spellings[1] != lakkho[0]:
+                failures.append((value, spellings))
+            for text in spellings:
+                found = [(m.text, m.value, m.kind) for m in tag_numbers(text, "bn")]
+                if found != [(text, str(value), Kind.CARDINAL)]:
+                    failures.append((value, text, found))
+        self.assertEqual(failures[:5], [])
 
     def test_ordinals_from_one_to_ten(self):
         self.assertEqual([self.say(str(n), form=SpokenForm.ORDINAL) for n in range(1, 11)],
@@ -1311,6 +1482,103 @@ class TestRomanian(unittest.TestCase):
         self.assertEqual([self.say(f) for f in ("1/2", "3/2", "2/3", "3/4", "7/100", "20/3", "3/25")],
                          ["o jumătate", "trei jumătăți", "două treimi", "trei pătrimi", "șapte sutimi",
                           "douăzeci de treimi", "trei pe douăzeci și cinci"])
+
+
+class TestArabic(unittest.TestCase):
+    """Cardinals of Modern Standard Arabic, unvocalised, nominative. Wright, A Grammar of the Arabic Language I
+    (3rd ed. 1896) §§318-327; the Cairo Arabic Language Academy fatwa 23; CLDR RBNF ar for the scale words."""
+
+    def say(self, value: str, gender: str = "masculine") -> str:
+        return spell(value, "ar", gender=gender)[0].text
+
+    def all(self, value: str, gender: str = "masculine") -> list[str]:
+        return [s.text for s in spell(value, "ar", gender=gender)]
+
+    def test_one_to_ten_agree_by_polarity(self):
+        # Wright §318 p. 253 and §319: 3 to 10 take the feminine column with a masculine noun, and the reverse
+        self.assertEqual([self.say(str(n)) for n in range(0, 11)],
+                         "صفر واحد اثنان ثلاثة أربعة خمسة ستة سبعة ثمانية تسعة عشرة".split())
+        self.assertEqual([self.say(str(n), "feminine") for n in range(0, 11)],
+                         "صفر واحدة اثنتان ثلاث أربع خمس ست سبع ثمان تسع عشر".split())
+
+    def test_eleven_to_nineteen(self):
+        # Wright §322 p. 256, Masc. and Fem. columns; Rem. b: عشر with masculine nouns, عشرة with feminine
+        self.assertEqual([self.say(str(n)) for n in (11, 12, 13, 14, 15, 16, 17, 18, 19)],
+                         ["أحد عشر", "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر", "ستة عشر", "سبعة عشر",
+                          "ثمانية عشر", "تسعة عشر"])
+        self.assertEqual([self.say(str(n), "feminine") for n in (11, 12, 13, 14, 15, 16, 17, 18, 19)],
+                         ["إحدى عشرة", "اثنتا عشرة", "ثلاث عشرة", "أربع عشرة", "خمس عشرة", "ست عشرة", "سبع عشرة",
+                          "ثماني عشرة", "تسع عشرة"])
+
+    def test_tens_and_the_unit_before_the_ten(self):
+        # Wright §323 p. 257 (عشرون ... تسعون) and §324: the unit, then the ten, joined by و
+        self.assertEqual([self.say(str(n)) for n in (20, 30, 40, 50, 60, 70, 80, 90)],
+                         "عشرون ثلاثون أربعون خمسون ستون سبعون ثمانون تسعون".split())
+        self.assertEqual([self.say(n) for n in ("21", "22", "23", "99")],
+                         ["واحد وعشرون", "اثنان وعشرون", "ثلاثة وعشرون", "تسعة وتسعون"])
+        self.assertEqual([self.say(n, "feminine") for n in ("21", "22", "23", "99")],
+                         ["واحدة وعشرون", "اثنتان وعشرون", "ثلاث وعشرون", "تسع وتسعون"])
+
+    def test_the_cldr_masculine_unit_is_a_variant_for_a_feminine_noun(self):
+        # CLDR %spellout-cardinal-feminine: "20: [>%spellout-numbering> و]عشرون;" with 1 "واحد" in %spellout-numbering
+        self.assertEqual(self.all("21", "feminine"), ["واحدة وعشرون", "واحد وعشرون"])
+        self.assertEqual(self.all("21"), ["واحد وعشرون"])
+
+    def test_hundreds_are_written_apart_with_the_academy_spelling_first(self):
+        # Cairo Academy fatwa 23: «فيكتب العدد (300) هكذا: ثلاث مئة»; Wright §325: 200 مائتان, 300 ثلاث مائة, 700 سبع مائة
+        self.assertEqual([self.say(n) for n in ("100", "101", "111", "200", "300", "700", "999")],
+                         ["مئة", "مئة وواحد", "مئة وأحد عشر", "مئتان", "ثلاث مئة", "سبع مئة", "تسع مئة وتسعة وتسعون"])
+        self.assertEqual(self.say("101", "feminine"), "مئة وواحدة")
+
+    def test_maia_is_a_variant_after_mia(self):
+        # Wright §325 Rem. a: "For مائة we also find مئة"
+        self.assertEqual(self.all("100"), ["مئة", "مائة"])
+        self.assertEqual(self.all("200"), ["مئتان", "مائتان"])
+        self.assertEqual(self.all("300"), ["ثلاث مئة", "ثلاث مائة"])
+        self.assertEqual([s.reason.value for s in spell("100", "ar")], ["standard", "variant_spelling"])
+
+    def test_thousands(self):
+        # Wright §326 p. 259: ألف, ألفان, ثلاثة آلاف (آلاف with 3 to 10), أحد عشر ألفا; 100,000 مائة ألف, 200,000 مائتا ألف
+        self.assertEqual([self.say(n) for n in ("1000", "2000", "3000", "4000", "10000", "11000", "12000", "13000")],
+                         ["ألف", "ألفان", "ثلاثة آلاف", "أربعة آلاف", "عشرة آلاف", "أحد عشر ألف", "اثنا عشر ألف",
+                          "ثلاثة عشر ألف"])
+        self.assertEqual([self.say(n) for n in ("100000", "200000")], ["مئة ألف", "مئتا ألف"])
+        self.assertEqual(self.say("21000"), "واحد وعشرون ألف")
+
+    def test_groups_run_from_large_to_small_joined_by_wa(self):
+        # Wright §327 (a): ثلاثة آلاف وسبع مائة وأحد وعشرون, 3721; Academy fatwa 1383: «ألفٌ وثلاثُمائةٍ وخمسون»
+        self.assertEqual(self.say("3721"), "ثلاثة آلاف وسبع مئة وواحد وعشرون")
+        self.assertEqual(self.say("1350"), "ألف وثلاث مئة وخمسون")
+
+    def test_the_last_group_takes_the_gender_and_the_count_stays_masculine(self):
+        self.assertEqual(self.say("1003", "feminine"), "ألف وثلاث")
+        self.assertEqual(self.say("3003", "feminine"), "ثلاثة آلاف وثلاث")
+
+    def test_millions_and_milliards(self):
+        # CLDR RBNF ar: "1000000: مليون", "1000000000: مليار"
+        self.assertEqual([self.say(n) for n in ("1000000", "1000000000", "11000000")], ["مليون", "مليار", "أحد عشر مليون"])
+        # SILVER: the dual and plural follow Wright's ألفان and آلاف; CLDR keeps the singular ("2000000: <<  مليون")
+        self.assertEqual(self.all("2000000"), ["مليونان", "اثنان مليون"])
+        self.assertEqual(self.all("3000000"), ["ثلاثة ملايين", "ثلاثة مليون"])
+        self.assertEqual(self.say("3000000000"), "ثلاثة مليارات")
+
+    def test_negative_and_the_limit(self):
+        # CLDR RBNF ar: "-x: ناقص >>;"
+        self.assertEqual(self.say("-5"), "ناقص خمسة")
+        with self.assertRaises(ValueError):
+            spell("1000000000000", "ar")
+
+    def test_the_reader_reads_every_spelling_back(self):
+        rng = random.Random(448)
+        numbers = list(range(0, 1001)) + [rng.randint(1001, 10 ** 9) for _ in range(300)]
+        failures = []
+        for number in numbers:
+            for gender in ("masculine", "feminine"):
+                for words in self.all(str(number), gender):
+                    found = [(m.text, m.value, m.kind) for m in tag_numbers(words, "ar")]
+                    if found != [(words, str(number), Kind.CARDINAL)]:
+                        failures.append((number, gender, words, found))
+        self.assertEqual(failures[:3], [])
 
 
 class TestPortugueseScales(unittest.TestCase):
@@ -1897,6 +2165,21 @@ class CitedVariants(unittest.TestCase):
                          [("deuxième", "standard"), ("seconde", "variant_spelling")])
         self.assertEqual(self._spelled("22", "fr", SpokenForm.ORDINAL), [("vingt-deuxième", "standard")])
         self.assertEqual(self._spelled("102", "fr", SpokenForm.ORDINAL), [("cent deuxième", "standard")])
+
+    def test_hindi_sanskrit_ordinals_are_variants_of_seven_values(self):
+        # Guru 1927 §180 (ई): प्रथम (पहला), द्वितीय (दूसरा), तृतीय (तीसरा), चतुर्थ (चौथा), पंचम (पाँचवाँ), षष्ठ (छठा), दशम (दसवाँ)
+        for value, native, sanskrit in (("1", "पहला", "प्रथम"), ("2", "दूसरा", "द्वितीय"), ("3", "तीसरा", "तृतीय"),
+                                        ("4", "चौथा", "चतुर्थ"), ("5", "पाँचवाँ", "पंचम"), ("6", "छठा", "षष्ठ"),
+                                        ("10", "दसवाँ", "दशम")):
+            expected = [(native, "standard"), (sanskrit, "variant_spelling")]
+            self.assertEqual(self._spelled(value, "hi", SpokenForm.ORDINAL), expected)
+            self.assertEqual(self._spelled(value, "hi", SpokenForm.ORDINAL, "masculine"), expected)
+            self.assertEqual([m.value for m in tag_numbers(sanskrit, "hi")], [value], sanskrit)
+        self.assertEqual(self._spelled("2", "hi", SpokenForm.ORDINAL, "feminine"), [("दूसरी", "standard")])
+        self.assertEqual(self._spelled("7", "hi", SpokenForm.ORDINAL), [("सातवाँ", "standard")])
+        self.assertEqual(self._spelled("12", "hi", SpokenForm.ORDINAL), [("बारहवाँ", "standard")])
+        self.assertEqual(self._spelled("22", "hi", SpokenForm.ORDINAL), [("बाईसवाँ", "standard")])
+        self.assertEqual(self._spelled("102", "hi", SpokenForm.ORDINAL), [("एक सौ दोवाँ", "standard")])
 
     def test_dutch_years_read_as_hundreds(self):
         # Taaladvies: 1914 "negentienhonderdveertien", 1993 "negentienhonderddrieënnegentig"

@@ -13,9 +13,8 @@ T = TypeVar("T", bound="AgencyInvoicingProfile")
 
 @_attrs_define
 class AgencyInvoicingProfile:
-    """An agency's invoicing identity — what its invoices say they are FROM (docs/589). ⛔ Not the same thing as its panel
-    branding: an invoice needs a legal entity, and an agency may bill under a different one from the one on its
-    dashboard.
+    """An agency's invoicing identity — what its invoices say they are FROM. ⛔ Not the same thing as its panel branding: an
+    invoice needs a legal entity, and an agency may bill under a different one from the one on its dashboard.
 
         Attributes:
             default_currency (str):

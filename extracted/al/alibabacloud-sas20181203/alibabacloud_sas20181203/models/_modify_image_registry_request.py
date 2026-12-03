@@ -17,13 +17,13 @@ class ModifyImageRegistryRequest(DaraModel):
     ):
         # The domain name.
         self.domain_name = domain_name
-        # The ID of the image registry. You can call the [ListImageRegistry](https://help.aliyun.com/document_detail/471986.html) operation to obtain the image registry ID.
+        # The ID of the image registry. You can call the [PageImageRegistry](https://help.aliyun.com/document_detail/471986.html) operation to obtain the ID.
         self.id = id
         # The password.
         self.password = password
         # The port number.
         self.port = port
-        # The IP address of the image registry.
+        # The IP address of the registry.
         self.registry_host_ip = registry_host_ip
         # The number of images scanned per hour.
         self.trans_per_hour = trans_per_hour

@@ -29,6 +29,7 @@ import string
 import threading
 import time
 import uuid
+import weakref
 import tqdm
 from packaging import version
 from types import MethodType
@@ -72,6 +73,7 @@ from google.cloud.managed_spark_connect.client.proxy import (
     get_default_credentials,
 )
 from google.cloud.managed_spark_connect.client.reattach_patch import (
+    install_operation_abandoned_handler,
     install_release_coalescing,
     install_replay_on_position_lost,
 )
@@ -105,6 +107,7 @@ from google.cloud.dataproc_v1 import (
     TerminateSessionRequest,
 )
 from google.cloud.dataproc_v1.types import sessions
+from google.cloud.managed_spark_connect import _cell_monitoring
 from google.cloud.managed_spark_connect import _logging
 from google.cloud.managed_spark_connect import _runtimes
 from google.cloud.managed_spark_connect import _session_templates
@@ -795,6 +798,164 @@ def _session_state_attrs(session: Any) -> Dict[str, Any]:
     except Exception:  # pragma: no cover - mocks, partial protos
         pass
     return attrs
+
+
+_LAZY_SQL_KEYWORDS = frozenset({"select", "values", "table"})
+
+
+def _skip_sql_ws_and_comments(sql: str, pos: int) -> int:
+    """Advance ``pos`` past whitespace, ``--`` comments, and ``/* ... */``."""
+    n = len(sql)
+    while pos < n:
+        if sql[pos].isspace():
+            pos += 1
+        elif sql.startswith("--", pos):
+            nl = sql.find("\n", pos + 2)
+            pos = n if nl == -1 else nl + 1
+        elif sql.startswith("/*", pos):
+            depth, pos = 1, pos + 2
+            while pos < n and depth > 0:
+                if sql.startswith("/*", pos):
+                    depth, pos = depth + 1, pos + 2
+                elif sql.startswith("*/", pos):
+                    depth, pos = depth - 1, pos + 2
+                else:
+                    pos += 1
+        else:
+            break
+    return pos
+
+
+def _next_sql_token(sql: str, pos: int) -> Tuple[Optional[str], int]:
+    """Return the next lexical SQL token and offset, skipping comments."""
+    pos = _skip_sql_ws_and_comments(sql, pos)
+    n = len(sql)
+    if pos >= n:
+        return None, pos
+    ch = sql[pos]
+    if ch in ("(", ")", ","):
+        return ch, pos + 1
+    if ch in ("'", '"', "`"):
+        start, pos = pos, pos + 1
+        while pos < n:
+            if sql[pos] == "\\" and ch != "`":
+                pos += 2
+            elif sql[pos] == ch:
+                pos += 1
+                if pos < n and sql[pos] == ch:
+                    pos += 1
+                else:
+                    break
+            else:
+                pos += 1
+        return sql[start:pos], pos
+    if ch in ("r", "R") and pos + 1 < n and sql[pos + 1] in ("'", '"'):
+        quote = sql[pos + 1]
+        end = sql.find(quote, pos + 2)
+        end = n if end == -1 else end + 1
+        return sql[pos:end], end
+    if ch.isalpha() or ch == "_":
+        end = pos + 1
+        while end < n and (sql[end].isalnum() or sql[end] == "_"):
+            end += 1
+        return sql[pos:end], end
+    return ch, pos + 1
+
+
+def _skip_sql_parens(sql: str, pos: int) -> Optional[int]:
+    """Skip past a parenthesized block whose opening ``(`` was just read."""
+    depth = 1
+    while depth > 0:
+        tok, pos = _next_sql_token(sql, pos)
+        if tok is None:
+            return None
+        if tok == "(":
+            depth += 1
+        elif tok == ")":
+            depth -= 1
+    return pos
+
+
+def _is_lazy_from_statement(query: str, pos: int) -> bool:
+    """Return False if a FROM statement has a top-level INSERT INTO/OVERWRITE."""
+    tok, pos = _next_sql_token(query, pos)
+    while tok is not None:
+        if tok == "(":
+            next_pos = _skip_sql_parens(query, pos)
+            if next_pos is None:
+                return False
+            tok, pos = _next_sql_token(query, next_pos)
+            continue
+        if tok.lower() == "insert":
+            next_tok, pos = _next_sql_token(query, pos)
+            if next_tok is not None and next_tok.lower() in (
+                "into",
+                "overwrite",
+            ):
+                return False
+            tok = next_tok
+            continue
+        tok, pos = _next_sql_token(query, pos)
+    return True
+
+
+def _is_lazy_sql_query(query: str) -> bool:
+    """Whether a SQL statement is a lazy query rather than eager DML/DDL."""
+    tok, pos = _next_sql_token(query, 0)
+    while True:
+        while tok == "(":
+            tok, pos = _next_sql_token(query, pos)
+        if tok is None:
+            return False
+        kw = tok.lower()
+        if kw in _LAZY_SQL_KEYWORDS:
+            return True
+        if kw == "from":
+            return _is_lazy_from_statement(query, pos)
+        if kw != "with":
+            return False
+
+        tok, pos = _next_sql_token(query, pos)
+        if tok is not None and tok.lower() == "recursive":
+            tok, pos = _next_sql_token(query, pos)
+
+        while True:
+            if tok is None or not (
+                tok.startswith(("`", '"')) or tok[0].isalpha() or tok[0] == "_"
+            ):
+                return False
+            tok, pos = _next_sql_token(query, pos)
+            had_paren = False
+            if tok == "(":
+                next_pos = _skip_sql_parens(query, pos)
+                if next_pos is None:
+                    return False
+                tok, pos = _next_sql_token(query, next_pos)
+                had_paren = True
+            if tok is not None and tok.lower() == "as":
+                tok, pos = _next_sql_token(query, pos)
+                if tok is not None and tok.lower() == "not":
+                    tok, pos = _next_sql_token(query, pos)
+                if tok is not None and tok.lower() == "materialized":
+                    tok, pos = _next_sql_token(query, pos)
+                if tok != "(":
+                    return False
+                next_pos = _skip_sql_parens(query, pos)
+                if next_pos is None:
+                    return False
+                tok, pos = _next_sql_token(query, next_pos)
+            elif tok == "(":
+                next_pos = _skip_sql_parens(query, pos)
+                if next_pos is None:
+                    return False
+                tok, pos = _next_sql_token(query, next_pos)
+            elif not had_paren:
+                return False
+
+            if tok == ",":
+                tok, pos = _next_sql_token(query, pos)
+                continue
+            break
 
 
 class ManagedSparkSession(SparkSession):
@@ -2248,13 +2409,35 @@ class ManagedSparkSession(SparkSession):
         self._show_operation_links: Optional[bool] = show_operation_links
         self._show_progress_bar: Optional[bool] = show_progress_bar
         self._progress_bar_leave: Optional[bool] = progress_bar_leave
-        # The _execute_and_fetch hooks stack in install order, innermost
-        # first: the position-lost replay (so the hooks around it see one
-        # call, with the caller's request, however many attempts it takes),
-        # then the instrumentation wrappers, then the progress bar hook below.
+        weak_self = weakref.ref(self)
+        self._cell_monitor_bridge = _cell_monitoring.SessionCellMonitorBridge(
+            self.client,
+            spark_ui_url_getter=lambda: (
+                s._get_session_spark_ui_url()
+                if (s := weak_self()) is not None
+                else ""
+            ),
+            on_fallback=lambda op_ids: (
+                s._on_cell_monitor_fallback(op_ids)
+                if (s := weak_self()) is not None
+                else None
+            ),
+        )
+        # Client execution hooks stack in install order, innermost first:
+        # abandoned-operation enrichment (across _execute_and_fetch_as_iterator,
+        # _execute_and_fetch, and _execute), then the position-lost replay on
+        # _execute_and_fetch (so the hooks around the replay see one call, with
+        # the caller's request, however many attempts it takes), then the
+        # instrumentation wrappers, then the progress bar hook below.
+        recorder = get_recorder(instrumentation)
+        install_operation_abandoned_handler(
+            self.client,
+            recorder=recorder,
+            close_progress_bar=self._close_progress_bar,
+        )
         install_replay_on_position_lost(
             self.client,
-            recorder=get_recorder(instrumentation),
+            recorder=recorder,
             close_progress_bar=self._close_progress_bar,
         )
         if instrumentation is not None and instrumentation.wrap_client:
@@ -2275,17 +2458,41 @@ class ManagedSparkSession(SparkSession):
 
         def execute_hook(inner):
             def _execute(req, *args, **kwargs):
-                if not self._sql_lazy_transformation(req):
-                    self._display_operation_link(req.operation_id)
-                return inner(req, *args, **kwargs)
+                operation_id = req.operation_id
+                is_lazy_sql = self._sql_lazy_transformation(req)
+                bridge = self.__dict__.get("_cell_monitor_bridge")
+                monitored = (
+                    not is_lazy_sql
+                    and bridge is not None
+                    and bridge.begin_operation(operation_id)
+                )
+                if not monitored and not is_lazy_sql:
+                    self._display_operation_link(operation_id)
+                outcome = "SUCCEEDED"
+                try:
+                    return inner(req, *args, **kwargs)
+                except BaseException as exc:
+                    if monitored:
+                        outcome = _cell_monitoring.classify_exception_outcome(
+                            exc
+                        )
+                    raise
+                finally:
+                    if monitored and bridge is not None:
+                        bridge.finish_operation(operation_id, outcome=outcome)
 
             return _execute
 
         def execute_and_fetch_as_iterator_hook(inner):
             def _execute_and_fetch_as_iterator(req, *args, **kwargs):
-                if not self._sql_lazy_transformation(req):
-                    self._display_operation_link(req.operation_id)
-                return inner(req, *args, **kwargs)
+                operation_id = req.operation_id
+                is_lazy_sql = self._sql_lazy_transformation(req)
+                bridge = self.__dict__.get("_cell_monitor_bridge")
+                if bridge is None or is_lazy_sql:
+                    if not is_lazy_sql:
+                        self._display_operation_link(operation_id)
+                    return inner(req, *args, **kwargs)
+                return self._monitored_stream(bridge, inner, req, args, kwargs)
 
             return _execute_and_fetch_as_iterator
 
@@ -2367,17 +2574,27 @@ class ManagedSparkSession(SparkSession):
             if operation_id is None:
                 return
 
-            # Don't build / render progress bar for non-interactive (despite
-            # Ipython or non-IPython) or when disabled, unless tests forced the bar on.
-            if not self._should_show_progress_bar():
-                return
-
             total_tasks = 0
             completed_tasks = 0
 
             for stage in stages or []:
                 total_tasks += stage.num_tasks
                 completed_tasks += stage.num_completed_tasks
+
+            bridge = self.__dict__.get("_cell_monitor_bridge")
+            if bridge is not None:
+                if total_tasks > 0 and not done:
+                    bridge.note_spark_tasks_seen(operation_id)
+                if bridge.should_suppress_progress_bar(operation_id):
+                    self._close_progress_bar(
+                        operation_id, reason="cell_monitor"
+                    )
+                    return
+
+            # Don't build / render progress bar for non-interactive (despite
+            # Ipython or non-IPython) or when disabled, unless tests forced the bar on.
+            if not self._should_show_progress_bar():
+                return
 
             # Don't show progress bar till we receive some tasks
             if total_tasks == 0:
@@ -2517,12 +2734,62 @@ class ManagedSparkSession(SparkSession):
 
     @staticmethod
     def _sql_lazy_transformation(req):
-        # Select SQL command
+        # Lazy SQL query (SELECT, VALUES, TABLE, FROM, or WITH ... query)
         try:
             query = req.plan.command.sql_command.input.sql.query
-            return "select" in query.strip().lower().split()
         except AttributeError:
             return False
+        if not isinstance(query, str):
+            return False
+        return _is_lazy_sql_query(query)
+
+    def _monitored_stream(
+        self,
+        bridge: _cell_monitoring.SessionCellMonitorBridge,
+        inner: Any,
+        req: Any,
+        args: Any,
+        kwargs: Any,
+    ):
+        """Starts monitoring lazily on first iteration so unconsumed generators never leak."""
+        operation_id = req.operation_id
+        is_lazy_sql = self._sql_lazy_transformation(req)
+        if is_lazy_sql or not bridge.begin_operation(operation_id):
+            if not is_lazy_sql:
+                self._display_operation_link(operation_id)
+            yield from inner(req, *args, **kwargs)
+            return
+        outcome = "CANCELLED"
+        try:
+            yield from inner(req, *args, **kwargs)
+            outcome = "SUCCEEDED"
+        except BaseException as exc:
+            outcome = _cell_monitoring.classify_exception_outcome(exc)
+            raise
+        finally:
+            bridge.finish_operation(operation_id, outcome=outcome)
+
+    def _get_session_spark_ui_url(self) -> str:
+        if (
+            self._region is not None
+            and self._active_s8s_session_id is not None
+            and self._project_id is not None
+        ):
+            return (
+                f"{_MANAGED_SPARK_SESSIONS_BASE_URL}/{self._region}/"
+                f"{self._active_s8s_session_id}/sparkApplications/applications"
+                f"?project={self._project_id}"
+            )
+        return ""
+
+    def _on_cell_monitor_fallback(self, operation_ids: List[str]) -> None:
+        """Displays suppressed operation links when cell monitoring falls back.
+
+        `managed_spark_cell_monitoring` invokes this under the originating cell's
+        `display_context` so HTML links route to the right notebook cell output.
+        """
+        for op_id in operation_ids:
+            self._display_operation_link(op_id)
 
     def _repr_html_(self) -> str:
         if not self._active_s8s_session_id:
@@ -2533,16 +2800,13 @@ class ManagedSparkSession(SparkSession):
         links = _session_links(
             self._region, self._project_id, self._active_s8s_session_id
         )
-        ssui_url = (
-            f"{_MANAGED_SPARK_SESSIONS_BASE_URL}/{self._region}/"
-            f"{self._active_s8s_session_id}/sparkApplications/applications"
-            f"?project={self._project_id}"
-        )
+        ssui_url = self._get_session_spark_ui_url()
+        extra_links = [("Spark UI ↗", ssui_url)] if ssui_url else None
         return _status_line_html(
             "<b>Spark Connect</b>",
             self._active_s8s_session_id,
             links,
-            extra_links=[("Spark UI ↗", ssui_url)],
+            extra_links=extra_links,
         )
 
     def _display_operation_link(self, operation_id: str):
@@ -2758,6 +3022,9 @@ class ManagedSparkSession(SparkSession):
                 logger.debug(
                     "Failed to close the StreamingQueryManager", exc_info=True
                 )
+        bridge = self.__dict__.get("_cell_monitor_bridge")
+        if bridge is not None:
+            bridge.close()
         try:
             client.close()
         except Exception:

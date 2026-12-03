@@ -22,9 +22,8 @@ class CampaignInput:
         segment_id (None | Unset | UUID):
         channels (list[CampaignInputChannelsItem] | Unset):
         scheduled_for (datetime.datetime | None | Unset):
-        include_not_in_good_standing (bool | Unset): ⚖️ Suspended and unpaid organisations are excluded by default
-            (CLAUDE.md §2.46); this is the explicit per-campaign override that makes a win-back campaign possible. The skip
-            is counted either way.
+        include_not_in_good_standing (bool | Unset): ⚖️ Suspended and unpaid organisations are excluded by default; this
+            is the explicit per-campaign override that makes a win-back campaign possible. The skip is counted either way.
         org_id (UUID | Unset):
     """
 

@@ -33,6 +33,7 @@ from memberaudit.tests.testdata.factories_2 import (
     CharacterImplantFactory,
     CharacterLoyaltyEntryFactory,
     CharacterOrphanFactory,
+    CharacterSkillqueueEntryFactory,
     CyberimplantTypeFactory,
     LocationStationFactory,
     LocationStructureFactory,
@@ -96,6 +97,56 @@ class TestCharacterViewer(NoSocketsTestCase):
         response = character_viewer(request, character.pk)
         # then
         self.assertEqual(response.status_code, 200)
+
+    def test_should_show_training_active_when_queue_has_gap_at_now(self):
+        # given
+        user = UserMainBasicAccessFactory()
+        character = CharacterFactory(user=user)
+        CharacterSkillqueueEntryFactory(
+            character=character,
+            queue_position=0,
+            start_date=now() - dt.timedelta(hours=2),
+            finish_date=now() - dt.timedelta(minutes=1),
+        )
+        skill_type = EveTypeFactory(name="Next Skill Dummy")
+        CharacterSkillqueueEntryFactory(
+            character=character,
+            eve_type=skill_type,
+            finished_level=3,
+            queue_position=1,
+            start_date=now() + dt.timedelta(minutes=1),
+            finish_date=now() + dt.timedelta(hours=2),
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_viewer", args=[character.pk])
+        )
+        request.user = user
+        # when
+        response = character_viewer(request, character.pk)
+        # then
+        self.assertEqual(response.status_code, 200)
+        text = response_text(response)
+        self.assertNotIn("Training not active", text)
+        self.assertIn("Next Skill Dummy III", text)
+
+    def test_should_show_skillqueue_table_when_queue_paused(self):
+        # given
+        user = UserMainBasicAccessFactory()
+        character = CharacterFactory(user=user)
+        CharacterSkillqueueEntryFactory(
+            character=character, start_date=None, finish_date=None
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_viewer", args=[character.pk])
+        )
+        request.user = user
+        # when
+        response = character_viewer(request, character.pk)
+        # then
+        self.assertEqual(response.status_code, 200)
+        text = response_text(response)
+        self.assertIn("Training not active", text)
+        self.assertIn('id="tab_skillqueue"', text)
 
     def test_character_attribute_data(self):
         # given
@@ -515,6 +566,25 @@ class TestCharacterDataViewsOther(NoSocketsTestCase):
         self.assertEqual(row["is_watched"], False)
         self.assertEqual(row["is_blocked"], False)
         self.assertEqual(row["group_name"], "Excellent Standing")
+
+    def test_should_mark_npc_contact_with_bootstrap_5_badge(self):
+        # given
+        npc_corporation = EveEntityCorporationFactory(id=1000125, name="CONCORD")
+        CharacterContactFactory(
+            character=self.character, eve_entity=npc_corporation, standing=5
+        )
+        request = self.factory.get(
+            reverse("memberaudit:character_contacts_data", args=[self.character.pk])
+        )
+        request.user = self.user
+
+        # when
+        response = character_contacts_data(request, self.character.pk)
+
+        # then
+        data = json_response_to_dict_2(response)
+        name_html = data[1000125]["name"]["display"]
+        self.assertIn('<span class="badge text-bg-info">NPC</span>', name_html)
 
     def test_character_loyalty_data(self):
         # given

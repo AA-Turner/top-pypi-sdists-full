@@ -319,6 +319,55 @@ class EpisodicManager:
         logger.info(f"📖 [LEELA_COMMIT] Recorded session narrative for Session [{session_id}]")
         return True
 
+    async def record_episode(self, record: Any) -> bool:
+        """
+        An after-action record (guardianhub.agents.episode_record.EpisodeRecord) in the graph, next to the vector copy
+        the AAR already writes (graph harness phase 4, 2 Dec): one Episode node per run with what it concluded,
+        linked to its run (MissionInstance -[:RECORDED_EPISODE]->), its mission line (-[:OF_LINE]-> MissionLineage),
+        the component it worked on (-[:ON]-> Entity) and the one its finding blamed (-[:FOUND_CAUSE]-> Entity).
+        Agents then traverse from a component to the runs about it and to what they found. Never raises.
+        """
+        from guardianhub.agents.lessons import entity_key
+        from guardianhub.graph.links import entity_params, link_entity_cypher
+        f = getattr(record, "finding", None)
+        found = bool(f is not None and getattr(f, "found", False))
+        target = entity_key(f"{record.namespace}/{record.workload}") if record.namespace and record.workload else None
+        cause = entity_key(getattr(f, "anchor", None)) if found else None
+        query = (
+            """
+            MERGE (e:Episode {id: $id})
+            SET e.session_id = $session_id, e.agent = $agent, e.tenant_id = $tenant_id, e.lineage_key = $lineage_key,
+                e.template_id = $template_id, e.outcome = $outcome, e.success_score = $score, e.found = $found,
+                e.cause = $cause, e.location = $location, e.component = $component, e.summary = $summary,
+                e.at = $at, e.target = $target_key, e.cause_entity = $cause_key
+            WITH e
+            OPTIONAL MATCH (inst:MissionInstance {session_id: $session_id})
+            FOREACH (_ IN CASE WHEN inst IS NULL THEN [] ELSE [1] END | MERGE (inst)-[:RECORDED_EPISODE]->(e))
+            WITH DISTINCT e
+            OPTIONAL MATCH (l:MissionLineage {key: $lineage_key}) WHERE l.tenant_id = $tenant_id
+            FOREACH (_ IN CASE WHEN l IS NULL THEN [] ELSE [1] END | MERGE (e)-[:OF_LINE]->(l))
+            WITH DISTINCT e
+            """
+            + link_entity_cypher("e", "ON", "target")
+            + link_entity_cypher("e", "FOUND_CAUSE", "cause")
+            + "RETURN e.id AS id"
+        )
+        params = {"id": f"EP-{record.session_id}", "session_id": record.session_id, "agent": record.agent,
+                  "tenant_id": record.tenant_id, "lineage_key": record.lineage_key,
+                  "template_id": record.template_id, "outcome": record.outcome,
+                  "score": float(record.success_score or 0.0), "found": found,
+                  "cause": (getattr(f, "cause", None) or "")[:600] if found else "",
+                  "location": getattr(f, "location", None) if found else None,
+                  "component": getattr(f, "component", None) if found else None,
+                  "summary": (record.summary or "")[:600], "at": record.at,
+                  "target_key": target, "cause_key": cause,
+                  **entity_params(target, "target"), **entity_params(cause, "cause")}
+        try:
+            return bool(await self.graph_client._execute_write_query(query, params))
+        except Exception as e:
+            logger.warning(f"⚠️ [EPISODE_GRAPH] {record.session_id}: not written: {type(e).__name__}: {e}")
+            return False
+
     @memory_op("episodic", "read")
     async def get_recent_episodes(
             self,
@@ -396,9 +445,14 @@ class EpisodicManager:
     async def merge_context_bullet(self, template_id: str, bullet_data: Dict[str, Any]) -> bool:
         """
         [DHARMA EVOLUTION]
-        ACE Curator: Anchors a new Strategic Directive (ContextBullet) to Mission DNA.
+        ACE Curator: Anchors a new Strategic Directive (ContextBullet) to Mission DNA. With an `entity`
+        ('namespace/workload') or an `anchor`, the bullet is also linked to that component's Entity
+        (-[:ABOUT]->), like a lesson (graph harness phase 4).
         """
+        from guardianhub.agents.lessons import entity_key
+        from guardianhub.graph.links import entity_params, link_entity_cypher
         bullet_id = bullet_data.get("bullet_id", f"BUL-{uuid.uuid4().hex[:8]}")
+        entity = bullet_data.get("entity") or entity_key(bullet_data.get("anchor"))
 
         query = """
         MERGE (m:MissionBlueprint {template_id: $template_id})
@@ -417,12 +471,18 @@ class EpisodicManager:
         ON MATCH SET
             b.keywords = $keywords,
             b.last_proven_at = datetime()
+        SET b.anchor = coalesce($anchor, b.anchor), b.entity = coalesce($entity, b.entity)
 
         MERGE (m)-[:EVOLVED_STRATEGY]->(b)
+        WITH DISTINCT b
+        """ + link_entity_cypher("b", "ABOUT", "entity") + """
         RETURN count(b) AS merge_count
         """
 
         params = {
+            **entity_params(entity, "entity"),
+            "anchor": bullet_data.get("anchor"),
+            "entity": entity,
             "template_id": template_id,
             "bullet_id": bullet_id,
             "content": bullet_data.get("content", ""),
@@ -517,7 +577,8 @@ class EpisodicManager:
         the text and bumps corroborations (only from a different run: a retry of the same run is not a second
         finding); enough corroborations make a candidate active. A rejected or refuted lesson keeps its status.
         """
-        from guardianhub.agents.lessons import CANDIDATE, CORROBORATIONS_TO_ACTIVATE
+        from guardianhub.agents.lessons import (ABOUT_ENTITY_CYPHER, CANDIDATE, CORROBORATIONS_TO_ACTIVATE,
+                                                entity_candidates)
         query = """
         MERGE (m:MissionBlueprint {template_id: $template_id})
         ON CREATE SET m.created_at = datetime()
@@ -530,16 +591,21 @@ class EpisodicManager:
         SET b.corroborations = CASE WHEN b.source_trace = $source_trace THEN coalesce(b.corroborations, 1)
                                     ELSE coalesce(b.corroborations, 0) + 1 END
         SET b.content = $content, b.source_trace = $source_trace, b.last_proven_at = datetime(),
-            b.anchor = coalesce($anchor, b.anchor), b.cause = coalesce($cause, b.cause),
+            b.anchor = coalesce($anchor, b.anchor), b.entity = coalesce($entity, b.entity),
+            b.cause = coalesce($cause, b.cause),
             b.next_step = coalesce($next_step, b.next_step)
         SET b.status = CASE WHEN b.status IN ['rejected', 'refuted', 'active'] THEN b.status
                             WHEN b.corroborations >= $activate THEN 'active' ELSE b.status END
         MERGE (m)-[:EVOLVED_STRATEGY]->(b)
-        RETURN b.bullet_id AS id
+        WITH b
+        """ + ABOUT_ENTITY_CYPHER + """
+        RETURN DISTINCT b.bullet_id AS id
         """
         params = {k: lesson.get(k) for k in ("template_id", "bullet_id", "type", "lineage_key", "fingerprint",
                                              "fault_location", "component", "content", "source_trace", "anchor",
-                                             "cause", "next_step")}
+                                             "entity", "cause", "next_step")}
+        # the lesson is linked to the Entity it is about (graph harness phase 3): any agent can traverse to it
+        params.update(entity_candidates(lesson.get("entity")))
         params.update({"status": CANDIDATE, "source": lesson.get("source", "investigation"),
                        "activate": CORROBORATIONS_TO_ACTIVATE})
         try:
@@ -607,6 +673,39 @@ class EpisodicManager:
         except Exception as e:
             logger.error(f"❌ [LESSON] read failed for {template_id}: {e}")
             return []
+
+    async def get_lessons_about(self, entities: List[str], exclude_lineage: Optional[str] = None, limit: int = 4,
+                                include_candidates: bool = True) -> List[Dict[str, Any]]:
+        """Lessons about these entities ('namespace/workload', lessons.entity_key) learned by OTHER mission lines,
+        whichever agent ran them: confirmed first, then most corroborated. Anchors name an entity several ways
+        (Service, workload, pod, setting), so the namespaces narrow the read and entity_key decides."""
+        from guardianhub.agents.lessons import READ_TYPES, entity_key
+        wanted = {e for e in (entities or []) if e}
+        if not wanted:
+            return []
+        query = """
+        MATCH (b:ContextBullet)
+        WHERE b.type IN $types AND coalesce(b.status, 'candidate') IN $statuses AND b.anchor IS NOT NULL
+          AND any(ns IN $namespaces WHERE toLower(b.anchor) STARTS WITH ns + '/')
+          AND ($exclude IS NULL OR coalesce(b.lineage_key, '') <> $exclude)
+        RETURN b.bullet_id AS bullet_id, b.content AS content, b.type AS type, b.tried AS tried,
+               coalesce(b.status, 'candidate') AS status, b.fault_location AS fault_location,
+               b.component AS component, b.anchor AS anchor, b.entity AS entity, b.lineage_key AS lineage_key,
+               b.cause AS cause, b.next_step AS next_step,
+               coalesce(b.helpful_count, 0) AS helpful, coalesce(b.harmful_count, 0) AS harmful,
+               coalesce(b.corroborations, 0) AS corroborations
+        ORDER BY (coalesce(b.status, 'candidate') = 'active') DESC, coalesce(b.corroborations, 0) DESC,
+                 b.last_proven_at DESC
+        LIMIT 200
+        """
+        try:
+            rows = await self.graph_client._execute_read_query(query, {
+                "types": READ_TYPES, "statuses": ["active", "candidate"] if include_candidates else ["active"],
+                "namespaces": sorted({e.split("/", 1)[0] for e in wanted}), "exclude": exclude_lineage})
+        except Exception as e:
+            logger.error(f"❌ [LESSON] related read failed for {sorted(wanted)}: {e}")
+            return []
+        return [r for r in rows if (r.get("entity") or entity_key(r.get("anchor"))) in wanted][:limit]
 
     @memory_op("episodic", "read")
     async def get_active_constraints(self, template_id: str, limit: int = 10) -> List[Dict[str, Any]]:

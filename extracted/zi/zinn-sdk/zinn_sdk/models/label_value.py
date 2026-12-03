@@ -12,7 +12,7 @@ T = TypeVar("T", bound="LabelValue")
 @_attrs_define
 class LabelValue:
     """A named free-text pair (a TIN, or one custom invoice reference line). Rendered **verbatim** on the invoice and never
-    interpreted (docs/34 §2.5); length-capped.
+    interpreted; length-capped.
 
         Attributes:
             label (str):  Example: PO number.

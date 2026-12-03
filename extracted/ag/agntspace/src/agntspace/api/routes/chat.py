@@ -27,6 +27,7 @@ _MAX_AUDIO_BYTES = 25 * 1024 * 1024
 class ChatRequest(BaseModel):
     message: str
     conversation_id: str | None = None
+    quick_reply: bool = False
     # A1 (2026-09-02): answer as this bot (the CLI's --bot); a leading
     # "@Name" in the message routes the same way.
     agent_key: str | None = None
@@ -104,11 +105,14 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
         }
         if body.module_context:
             _provenance["module_context"] = normalize_module_context(body.module_context)
+        if body.quick_reply:
+            _provenance["quick_reply"] = True
         if _bot or body.module_context:
             _parts: list[str] = []
             async for _chunk in agent.chat_stream(
                 conv_id, _text, provenance=_provenance, store_message=_stored, agent_key=_bot,
                 system_suffix=module_context_suffix(body.module_context),
+                quick_reply=body.quick_reply,
             ):
                 if _chunk.replace_after is not None and _chunk.replace_after > 0:
                     _parts = ["".join(_parts)[:-_chunk.replace_after]]
@@ -116,7 +120,10 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
                     _parts.append(_chunk.delta)
             response = "".join(_parts)
         else:
-            response = await agent.chat(conv_id, body.message, provenance=_provenance)
+            response = await agent.chat(
+                conv_id, body.message, provenance=_provenance,
+                quick_reply=body.quick_reply,
+            )
     except Exception as exc:
         from agntspace.llm.base import LLMError
 

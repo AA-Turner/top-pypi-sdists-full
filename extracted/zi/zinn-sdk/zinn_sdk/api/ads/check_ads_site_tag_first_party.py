@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[AdsSiteTagFirstParty | Error]:
     """Ask Cloudflare whether the first-party route still serves this site.
 
-     Gated on `ads.manage` (docs/1006 §105). Records `ok`, `failed` (`routeMissing`: the route was
-    removed or repointed) or `needs_token`; a temporary Cloudflare failure keeps the previous status.
-    The served script uses the first-party path only while `ok`.
+     Gated on `ads.manage`. Records `ok`, `failed` (`routeMissing`: the route was removed or repointed)
+    or `needs_token`; a temporary Cloudflare failure keeps the previous status. The served script uses
+    the first-party path only while `ok`.
 
     Args:
         tag_id (UUID):
@@ -111,9 +111,9 @@ def sync(
 ) -> AdsSiteTagFirstParty | Error | None:
     """Ask Cloudflare whether the first-party route still serves this site.
 
-     Gated on `ads.manage` (docs/1006 §105). Records `ok`, `failed` (`routeMissing`: the route was
-    removed or repointed) or `needs_token`; a temporary Cloudflare failure keeps the previous status.
-    The served script uses the first-party path only while `ok`.
+     Gated on `ads.manage`. Records `ok`, `failed` (`routeMissing`: the route was removed or repointed)
+    or `needs_token`; a temporary Cloudflare failure keeps the previous status. The served script uses
+    the first-party path only while `ok`.
 
     Args:
         tag_id (UUID):
@@ -139,9 +139,9 @@ async def asyncio_detailed(
 ) -> Response[AdsSiteTagFirstParty | Error]:
     """Ask Cloudflare whether the first-party route still serves this site.
 
-     Gated on `ads.manage` (docs/1006 §105). Records `ok`, `failed` (`routeMissing`: the route was
-    removed or repointed) or `needs_token`; a temporary Cloudflare failure keeps the previous status.
-    The served script uses the first-party path only while `ok`.
+     Gated on `ads.manage`. Records `ok`, `failed` (`routeMissing`: the route was removed or repointed)
+    or `needs_token`; a temporary Cloudflare failure keeps the previous status. The served script uses
+    the first-party path only while `ok`.
 
     Args:
         tag_id (UUID):
@@ -170,9 +170,9 @@ async def asyncio(
 ) -> AdsSiteTagFirstParty | Error | None:
     """Ask Cloudflare whether the first-party route still serves this site.
 
-     Gated on `ads.manage` (docs/1006 §105). Records `ok`, `failed` (`routeMissing`: the route was
-    removed or repointed) or `needs_token`; a temporary Cloudflare failure keeps the previous status.
-    The served script uses the first-party path only while `ok`.
+     Gated on `ads.manage`. Records `ok`, `failed` (`routeMissing`: the route was removed or repointed)
+    or `needs_token`; a temporary Cloudflare failure keeps the previous status. The served script uses
+    the first-party path only while `ok`.
 
     Args:
         tag_id (UUID):

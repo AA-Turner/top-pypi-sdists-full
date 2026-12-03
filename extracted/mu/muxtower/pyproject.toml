@@ -1,6 +1,6 @@
 [project]
 name = "muxtower"
-version = "0.1.240"
+version = "0.1.249"
 description = "Approve and drive coding agents running in tmux on a remote machine, from your phone. Headless daemon + API, one Bearer token, works behind any reverse proxy."
 readme = "README.md"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ dependencies = [
     "segno>=1.6",
     "httpx>=0.27",  # vendored claude_rc (Remote Control), joining a hub
     "websockets>=14",  # Codex's app-server, a node's link to its hub
+    "regex>=2024.11.6",  # runtime patterns: a time limit on a match, the interpreter free meanwhile
 ]
 
 [project.urls]

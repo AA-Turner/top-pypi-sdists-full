@@ -107,8 +107,8 @@ def sync_detailed(
      Gated on `ads.manage`; audit-logged (`ads.tracking_hub_key_set`, the kind only). The key is written
     to Vault and never returned, logged or stored in the database; the hub keeps the time it was set and
     its last four characters. `503` when Vault could not be written (nothing is saved; retry). From then
-    on the key SENDS the organisation's real outcomes server-side (docs/1006 §122): see `server_sends`
-    on the hub for what it really sent.
+    on the key SENDS the organisation's real outcomes server-side: see `server_sends` on the hub for
+    what it really sent.
 
     Args:
         kind (SetAdsTrackingHubKeyKind):
@@ -148,8 +148,8 @@ def sync(
      Gated on `ads.manage`; audit-logged (`ads.tracking_hub_key_set`, the kind only). The key is written
     to Vault and never returned, logged or stored in the database; the hub keeps the time it was set and
     its last four characters. `503` when Vault could not be written (nothing is saved; retry). From then
-    on the key SENDS the organisation's real outcomes server-side (docs/1006 §122): see `server_sends`
-    on the hub for what it really sent.
+    on the key SENDS the organisation's real outcomes server-side: see `server_sends` on the hub for
+    what it really sent.
 
     Args:
         kind (SetAdsTrackingHubKeyKind):
@@ -184,8 +184,8 @@ async def asyncio_detailed(
      Gated on `ads.manage`; audit-logged (`ads.tracking_hub_key_set`, the kind only). The key is written
     to Vault and never returned, logged or stored in the database; the hub keeps the time it was set and
     its last four characters. `503` when Vault could not be written (nothing is saved; retry). From then
-    on the key SENDS the organisation's real outcomes server-side (docs/1006 §122): see `server_sends`
-    on the hub for what it really sent.
+    on the key SENDS the organisation's real outcomes server-side: see `server_sends` on the hub for
+    what it really sent.
 
     Args:
         kind (SetAdsTrackingHubKeyKind):
@@ -223,8 +223,8 @@ async def asyncio(
      Gated on `ads.manage`; audit-logged (`ads.tracking_hub_key_set`, the kind only). The key is written
     to Vault and never returned, logged or stored in the database; the hub keeps the time it was set and
     its last four characters. `503` when Vault could not be written (nothing is saved; retry). From then
-    on the key SENDS the organisation's real outcomes server-side (docs/1006 §122): see `server_sends`
-    on the hub for what it really sent.
+    on the key SENDS the organisation's real outcomes server-side: see `server_sends` on the hub for
+    what it really sent.
 
     Args:
         kind (SetAdsTrackingHubKeyKind):

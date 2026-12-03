@@ -13,6 +13,18 @@ pub struct EvaluationDetails {
 }
 
 impl EvaluationDetails {
+    pub(crate) const ID_LIST_UNAVAILABLE: &'static str = "IdListUnavailable";
+    pub(crate) const ID_LIST_LOAD_TIMEOUT: &'static str = "IdListLoadTimeout";
+    pub(crate) const ID_LIST_LOAD_FAILURE: &'static str = "IdListLoadFailure";
+
+    pub(crate) fn is_parser_not_loaded(reason: &str) -> bool {
+        matches!(
+            reason,
+            super::country_lookup::UNINITIALIZED_REASON
+                | super::user_agent_parsing::ua_parser::UNINITIALIZED_REASON
+        )
+    }
+
     pub fn is_blob_unavailable(&self) -> bool {
         self.reason.ends_with(":Unavailable")
     }

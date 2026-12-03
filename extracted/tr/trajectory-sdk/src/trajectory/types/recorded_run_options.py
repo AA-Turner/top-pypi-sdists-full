@@ -32,6 +32,8 @@ class RecordedRunOptions(BaseModel):
 
   train_on_timeout: bool | None = None
 
+  async_evals_mode: Literal["inflight", "snapshot"] | None = None
+
   val_enabled: bool | None = None
 
   val_interval_steps: int | None = None

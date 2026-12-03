@@ -91,7 +91,7 @@ def sync_detailed(
     month (restored after `ends_on`) and, where the conversion rate moves and the campaigns use Smart
     Bidding, a Google Ads seasonality adjustment for the first days. Every write is an ads change that a
     person approves (`/v1/ads/changes/{id}/approve`). `settings` carries each threshold's value,
-    Recommended default and bounds. Measured weekly by the daily audit (Temporal; docs/1006 §81).
+    Recommended default and bounds. Measured weekly by the daily audit (Temporal).
 
     Args:
         connection_id (UUID):
@@ -130,7 +130,7 @@ def sync(
     month (restored after `ends_on`) and, where the conversion rate moves and the campaigns use Smart
     Bidding, a Google Ads seasonality adjustment for the first days. Every write is an ads change that a
     person approves (`/v1/ads/changes/{id}/approve`). `settings` carries each threshold's value,
-    Recommended default and bounds. Measured weekly by the daily audit (Temporal; docs/1006 §81).
+    Recommended default and bounds. Measured weekly by the daily audit (Temporal).
 
     Args:
         connection_id (UUID):
@@ -164,7 +164,7 @@ async def asyncio_detailed(
     month (restored after `ends_on`) and, where the conversion rate moves and the campaigns use Smart
     Bidding, a Google Ads seasonality adjustment for the first days. Every write is an ads change that a
     person approves (`/v1/ads/changes/{id}/approve`). `settings` carries each threshold's value,
-    Recommended default and bounds. Measured weekly by the daily audit (Temporal; docs/1006 §81).
+    Recommended default and bounds. Measured weekly by the daily audit (Temporal).
 
     Args:
         connection_id (UUID):
@@ -201,7 +201,7 @@ async def asyncio(
     month (restored after `ends_on`) and, where the conversion rate moves and the campaigns use Smart
     Bidding, a Google Ads seasonality adjustment for the first days. Every write is an ads change that a
     person approves (`/v1/ads/changes/{id}/approve`). `settings` carries each threshold's value,
-    Recommended default and bounds. Measured weekly by the daily audit (Temporal; docs/1006 §81).
+    Recommended default and bounds. Measured weekly by the daily audit (Temporal).
 
     Args:
         connection_id (UUID):

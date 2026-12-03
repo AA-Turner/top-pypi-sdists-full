@@ -107,7 +107,6 @@ def _apply_reindex_coord(ds, reindex_coord):
     if not reindex_coord:
         return ds
     if (angle := reindex_coord.get("angle")) is not None:
-        ds = ds.pipe(util.remove_duplicate_rays)
         ds = ds.pipe(util.reindex_angle, **angle)
         ds = ds.pipe(util.ipol_time, **angle)
     if (rng := reindex_coord.get("range")) is not None:
@@ -208,6 +207,15 @@ def _is_hdf5(head):
     return head is not None and head[:8] == b"\x89HDF\r\n\x1a\n"
 
 
+class _HDF5File(h5netcdf.File):
+    """Fix for running into h5netcdf cleanup issue"""
+
+    def flush(self):
+        if not getattr(self, "_writable", False):
+            return
+        super().flush()
+
+
 def _read_nc_header(filename_or_obj):
     """Get root attributes, variable and group names of a netCDF/HDF5 file.
 
@@ -223,7 +231,7 @@ def _read_nc_header(filename_or_obj):
     pos = source.tell() if _input_kind(source) == "file" else None
     try:
         if _is_hdf5(head):
-            with h5netcdf.File(source, "r", phony_dims="access") as fh:
+            with _HDF5File(source, "r", phony_dims="access") as fh:
                 attrs = {k: _maybe_decode(v) for k, v in fh.attrs.items()}
                 return attrs, set(fh.variables), set(fh.groups)
         # netCDF3 classic
@@ -612,7 +620,7 @@ def _get_subgroup(
         if rename:
             subgroup = subgroup.rename_vars({k: rename})
     if attrs:
-        values = _collect_agreeing_attrs(ls_ds, meta_vars, name)
+        values = _collect_consistent_attrs(ls_ds, meta_vars, name)
         values = {
             (meta_vars[k] or k): _value_array(v, (meta_vars[k] or k), units)
             for k, v in values.items()
@@ -665,7 +673,7 @@ def _warn_differing(group, differing):
         )
 
 
-def _collect_agreeing_attrs(ls_ds, names, group):
+def _collect_consistent_attrs(ls_ds, names, group):
     """Values of the attributes ``names`` of the sweeps, without the ones the
     sweeps disagree about, which a warning for ``group`` lists: the group only
     holds what is the same for all sweeps which have it."""
@@ -685,7 +693,7 @@ def _get_radar_calibration(
     ``sweep=`` to get its values. ``units`` maps names to the ``units`` attribute
     of the values.
     """
-    values = _collect_agreeing_attrs(ls_ds, subdict, "radar_calibration")
+    values = _collect_consistent_attrs(ls_ds, subdict, "radar_calibration")
     return xr.Dataset(
         {key: _value_array(value, key, units) for key, value in values.items()}
     )

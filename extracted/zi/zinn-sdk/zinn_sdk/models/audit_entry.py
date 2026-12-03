@@ -19,11 +19,10 @@ T = TypeVar("T", bound="AuditEntry")
 
 @_attrs_define
 class AuditEntry:
-    """One immutable, append-only audit record (docs/06 §4).
+    """One immutable, append-only audit record.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         actor (str): Who acted — `user:<id>` or `apikey:<id>`. Example: user:0190f1a2-3b4c-7d8e-9f01-234567890abc.
         action (str): Machine-readable action code. Example: apikey.created.
         target (str): What was acted on (e.g. a key prefix); may be empty. A customer reads it empty on an action whose
@@ -31,8 +30,8 @@ class AuditEntry:
         metadata (AuditEntryMetadata): Action-specific context. Never contains secrets. An organisation's own reader
             receives only the keys published for that row's `action`: an action with no published keys answers `{}`, and
             staff-entered free text (a reason, a note) is never included. `action`, `target`, `actor` and `ts` are always
-            returned. (Changed 2026-10-11: this object used to be returned unfiltered, which exposed internal staff notes;
-            see the API changelog in docs/09.)
+            returned. (Changed 2026-10-11: this object used to be returned unfiltered, which exposed internal staff notes,
+            see the API changelog)
         ts (datetime.datetime): When the action was recorded.
         org_id (None | Unset | UUID): The organization the action was taken in; null if that org was since deleted.
         target_name (None | str | Unset): The target's human name when it is a site (its hostname) or a domain (its

@@ -94,8 +94,8 @@ def sync_detailed(
     keystroke.
 
     The price is the **captured** per-period price multiplied — never re-derived from the catalogue. A
-    live subscriber keeps the price they were sold (docs/05 §1), so a customer on a legacy or discounted
-    rate is not silently re-priced for choosing to pay early.
+    live subscriber keeps the price they were sold, so a customer on a legacy or discounted rate is not
+    silently re-priced for choosing to pay early.
 
     ⛔ It makes **no claim about the customer's balance**. Funds are read once, at charge time. A quote
     that asserted "you have enough" would be quoting a number that can change before the customer
@@ -106,8 +106,8 @@ def sync_detailed(
     is free, or it is on the PayPal rail — with a `code` in the error details naming which.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         periods (int):
 
     Raises:
@@ -143,8 +143,8 @@ def sync(
     keystroke.
 
     The price is the **captured** per-period price multiplied — never re-derived from the catalogue. A
-    live subscriber keeps the price they were sold (docs/05 §1), so a customer on a legacy or discounted
-    rate is not silently re-priced for choosing to pay early.
+    live subscriber keeps the price they were sold, so a customer on a legacy or discounted rate is not
+    silently re-priced for choosing to pay early.
 
     ⛔ It makes **no claim about the customer's balance**. Funds are read once, at charge time. A quote
     that asserted "you have enough" would be quoting a number that can change before the customer
@@ -155,8 +155,8 @@ def sync(
     is free, or it is on the PayPal rail — with a `code` in the error details naming which.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         periods (int):
 
     Raises:
@@ -187,8 +187,8 @@ async def asyncio_detailed(
     keystroke.
 
     The price is the **captured** per-period price multiplied — never re-derived from the catalogue. A
-    live subscriber keeps the price they were sold (docs/05 §1), so a customer on a legacy or discounted
-    rate is not silently re-priced for choosing to pay early.
+    live subscriber keeps the price they were sold, so a customer on a legacy or discounted rate is not
+    silently re-priced for choosing to pay early.
 
     ⛔ It makes **no claim about the customer's balance**. Funds are read once, at charge time. A quote
     that asserted "you have enough" would be quoting a number that can change before the customer
@@ -199,8 +199,8 @@ async def asyncio_detailed(
     is free, or it is on the PayPal rail — with a `code` in the error details naming which.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         periods (int):
 
     Raises:
@@ -234,8 +234,8 @@ async def asyncio(
     keystroke.
 
     The price is the **captured** per-period price multiplied — never re-derived from the catalogue. A
-    live subscriber keeps the price they were sold (docs/05 §1), so a customer on a legacy or discounted
-    rate is not silently re-priced for choosing to pay early.
+    live subscriber keeps the price they were sold, so a customer on a legacy or discounted rate is not
+    silently re-priced for choosing to pay early.
 
     ⛔ It makes **no claim about the customer's balance**. Funds are read once, at charge time. A quote
     that asserted "you have enough" would be quoting a number that can change before the customer
@@ -246,8 +246,8 @@ async def asyncio(
     is free, or it is on the PayPal rail — with a `code` in the error details naming which.
 
     Args:
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         periods (int):
 
     Raises:

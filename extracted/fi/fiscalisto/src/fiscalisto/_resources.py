@@ -12,6 +12,8 @@ from ._core import Core, ListObject
 
 if TYPE_CHECKING:
     from .types import (
+        AcceptInpcAdjustmentParams,
+        AcceptSupplierInvoiceDifferencesParams,
         Account,
         AccountRenumbering,
         AccountingBankMovement,
@@ -20,25 +22,39 @@ if TYPE_CHECKING:
         AdjustCashForecastParams,
         AdvanceList,
         AdvanceTestClockParams,
+        AlignIdseEmisionRegistrationsParams,
         AnnualAdjustment,
         AnnualReturn,
         AnnualReturnCarryForward,
+        AnswerCancellationRequestParams,
         ApiKey,
         ApplyAdvanceParams,
         ApplyChartTemplateParams,
         ApplyEntryTemplateParams,
+        ApplyStockCountParams,
         ApplyVariableSalaryParams,
+        ApprovalPolicy,
+        ApprovalRequest,
+        ApproveApprovalRequestParams,
         ApproveAttendanceOvertimeParams,
         ApproveExpenseReportParams,
+        ApprovePortalSupplierRequirementParams,
+        ApprovePurchaseOrderParams,
+        ApproveStockAdjustmentParams,
+        ApproveSupplierInvoiceParams,
         ApproveVacationRequestParams,
         AssignPayrollOrgChartParams,
         AttendanceCalendar,
         AttendanceCalendarChange,
         AttendanceMark,
         AttendanceOvertime,
+        AttendancePerson,
         AttendanceReport,
         AttendanceRotation,
+        AttendanceSettings,
         AttendanceShift,
+        AttendanceSite,
+        AttendanceSiteList,
         AutomaticJournalEntry,
         BacktestRuleParams,
         Balance,
@@ -48,13 +64,16 @@ if TYPE_CHECKING:
         BooksLogEntry,
         Branch,
         Budget,
+        BulkPurchaseOrdersParams,
         CalibrateReviewParams,
         CancelInvoiceParams,
         CancelPayoutParams,
+        CancelPurchaseOrderParams,
         CancelRetentionParams,
         CancelSalesOrderDeliveryParams,
         CancelSalesOrderParams,
         CancelSatRetentionParams,
+        CancellationRequest,
         Candidate,
         CarryForwardAnnualReturnParams,
         CashFlow,
@@ -73,24 +92,37 @@ if TYPE_CHECKING:
         ClimateSurveyDeleted,
         ClimateTraumaticEvent,
         ClimateTraumaticEventList,
+        ClosePosSessionParams,
+        ClosePurchaseOrderParams,
         CloseSalesOrderParams,
+        CloseStep,
         ClosedPeriod,
+        ClosedPeriodChanges,
+        CollectionReminderList,
+        CollectionSettings,
+        CollectionWhatsapp,
+        CommentPurchaseOrderParams,
         CompanyReport,
         ComparativeStatements,
         CompareSuaCedulaParams,
         CompleteProductionOrderParams,
         ComplianceOpinion,
+        ConnectIdseParams,
         ConsolidatedStatements,
         ConsolidationElimination,
         ConsolidationEliminationList,
+        Contrarecibo,
+        CopyConsolidationEliminationsParams,
         CostCenter,
         CostCenterResults,
         CostOfSales,
+        CountStockCountLineParams,
         CreateAdvanceParams,
         CreateApiKeyParams,
         CreateAttendanceMarkParams,
         CreateAttendanceRotationParams,
         CreateAttendanceShiftParams,
+        CreateAttendanceSiteParams,
         CreateBankTransactionsParams,
         CreateBranchParams,
         CreateCashForecastItemParams,
@@ -103,6 +135,7 @@ if TYPE_CHECKING:
         CreateCustomerDataRequestParams,
         CreateCustomerGroupParams,
         CreateCustomerParams,
+        CreateDirectPurchaseParams,
         CreateEmployeeDeductionParams,
         CreateEmployeeParams,
         CreateEmployeeRaiseParams,
@@ -116,15 +149,19 @@ if TYPE_CHECKING:
         CreateExtraordinaryPayrollReceiptParams,
         CreateFixedAssetParams,
         CreateFxRevaluationParams,
+        CreateIdseSubmissionParams,
         CreateImssFilesParams,
         CreateImssMovementParams,
         CreateInvitationParams,
         CreateInvoiceBatchParams,
+        CreateInvoiceShareLinkParams,
         CreateIssuerOnboardingLinkParams,
         CreateIssuerParams,
         CreateJobFormParams,
         CreateLedgerAccountParams,
         CreateManualEntryParams,
+        CreateOrdersFromRequisitionsParams,
+        CreateOrgChartAreaParams,
         CreatePaymentParams,
         CreatePayoutParams,
         CreatePayrollApprovalParams,
@@ -134,16 +171,24 @@ if TYPE_CHECKING:
         CreatePayrollProvisionParams,
         CreatePayrollReceiptParams,
         CreatePayrollVacancyParams,
+        CreatePosCashMovementParams,
         CreatePosGiftCardParams,
         CreatePosKdsOrderParams,
         CreatePosLoyaltyAccountParams,
+        CreatePosReturnParams,
+        CreatePosSaleParams,
         CreatePriceListParams,
         CreateProductParams,
         CreateProductionOrderParams,
+        CreatePurchaseOrderParams,
+        CreatePurchaseOrderPaymentParams,
+        CreatePurchaseProjectParams,
         CreatePurchaseReceiptParams,
+        CreatePurchaseScheduleParams,
         CreateQuoteParams,
         CreateRecurringInvoiceParams,
         CreateRepseContractParams,
+        CreateRequisitionParams,
         CreateRetentionParams,
         CreateReviewCycleParams,
         CreateReviewObjectiveParams,
@@ -155,32 +200,48 @@ if TYPE_CHECKING:
         CreateSatDownloadParams,
         CreateSatReviewParams,
         CreateStockAdjustmentParams,
+        CreateStockCountParams,
+        CreateStockTransferParams,
         CreateStoreConnectionParams,
         CreateSupplierGroupParams,
+        CreateSupplierPortalRequirementParams,
         CreateTagParams,
         CreateTaxDeterminationParams,
         CreateTestClockParams,
         CreateTicketParams,
         CreateTrainingCourseParams,
+        CreateVatRefundRequestParams,
+        CreateWarehouseParams,
         CreateWebhookEndpointParams,
         CrossCheckCfdi,
         CrossChecks,
         Customer,
+        CustomerCollection,
         CustomerDataRequest,
         CustomerGroup,
         CustomerPaymentBehavior,
+        DecidePortalSupplierParams,
+        DecideSupplierInvoiceEarlyPaymentParams,
+        DecideSupplierPriceRequestParams,
         DeleteCostCenterParams,
         DeleteCostOfSalesParams,
         DeleteFxRevaluationParams,
+        DeleteLedgerAccountParams,
         DeleteMemberParams,
+        DeleteOrgChartAreaParams,
+        DeletePaymentPlanTemplateParams,
         DeletePayrollProvisionParams,
         DeleteRoleParams,
         DeleteTaxDeterminationParams,
         Deleted,
+        DeletedSupplierProduct,
         DeliverTrainingCertificatesParams,
         DepreciationReconciliation,
         Diot,
+        DismissPendingItemParams,
         DisposeFixedAssetParams,
+        DuplicateInvoiceParams,
+        ElectronicAccountingReceipts,
         Employee,
         EmployeeDeduction,
         EmployeeDeductionList,
@@ -214,15 +275,19 @@ if TYPE_CHECKING:
         GetAccountingSettingsParams,
         GetAnnualAdjustmentParams,
         GetAnnualReturnParams,
+        GetApprovalPolicyParams,
         GetAttendanceCalendarParams,
         GetAttendanceParams,
+        GetAttendanceSettingsParams,
         GetAutomaticEntryParams,
         GetBooksExportParams,
         GetBudgetParams,
         GetCashFlowParams,
         GetCashForecastParams,
         GetClimateParams,
+        GetClosedPeriodChangesParams,
         GetClosedPeriodParams,
+        GetCollectionSettingsParams,
         GetCompanyReportParams,
         GetComparativeStatementsParams,
         GetConsolidatedStatementsParams,
@@ -234,6 +299,7 @@ if TYPE_CHECKING:
         GetDiotFileParams,
         GetDiotParams,
         GetElectronicAccountingParams,
+        GetElectronicAccountingReceiptsParams,
         GetEmployeeNoticeSettingsParams,
         GetEmployeePayStatementParams,
         GetEmployeeVacationCertificateParams,
@@ -248,11 +314,15 @@ if TYPE_CHECKING:
         GetIepsCustomersFileParams,
         GetIepsCustomersParams,
         GetInflationAdjustmentParams,
+        GetInventoryReportParams,
+        GetInventorySettingsParams,
         GetInvoiceCancellationReceiptParams,
         GetInvoiceParams,
         GetInvoicePdfParams,
         GetInvoiceXmlParams,
+        GetOnlinePaymentSettingsParams,
         GetOpeningBalancesParams,
+        GetOrgChartParams,
         GetPayoutsPauseParams,
         GetPayrollAccumulatedParams,
         GetPayrollCalendarParams,
@@ -262,6 +332,7 @@ if TYPE_CHECKING:
         GetPayrollTaxParams,
         GetPosReportParams,
         GetPrepaidExpenseParams,
+        GetPurchaseApprovalStepsParams,
         GetRepseProfileParams,
         GetRepseReturnParams,
         GetRetentionParams,
@@ -272,6 +343,8 @@ if TYPE_CHECKING:
         GetSatDeclarationCalendarParams,
         GetSatRiskCheckParams,
         GetScheduleSettingsParams,
+        GetSupplierPortalSettingsParams,
+        GetTaxDeadlinesParams,
         GetTaxDeterminationParams,
         GetTaxDiscrepancyParams,
         GetTrainingCertificatesPdfParams,
@@ -281,21 +354,40 @@ if TYPE_CHECKING:
         GetVatRefundParams,
         HireCandidateParams,
         Hiring,
+        IdseConnection,
+        IdseEmision,
+        IdseEmisionAlignment,
+        IdseLote,
+        IdseSubmission,
+        IdseSubmissionBatch,
+        IdseSubmissionRelease,
+        IdseSync,
         IepsCustomers,
         ImportManualEntriesParams,
         ImportStoreOrdersParams,
+        ImportSupplierPricesParams,
         ImssFiles,
         ImssMovement,
         ImssMovementList,
+        IncomeUpTo4m,
         InflationAccounts,
         InflationAdjustment,
+        InpcAdjustment,
+        InpcAdjustmentList,
+        InventoryReport,
+        InventorySettings,
         Invitation,
         InvitationList,
+        InvitePortalSupplierParams,
         Invoice,
         InvoiceBatch,
         InvoiceCreate,
+        InvoiceNumbering,
+        InvoiceOnlinePayment,
         InvoicePreview,
         InvoiceSalesOrderParams,
+        InvoiceShareLink,
+        InvoiceTicketParams,
         IssueTrainingCertificatesParams,
         Issuer,
         IssuerBranding,
@@ -306,19 +398,24 @@ if TYPE_CHECKING:
         LedgerAccountList,
         LedgerBankAccount,
         LedgerBankAccountList,
+        LinkPurchaseOrderInvoiceParams,
         ListAdvancesParams,
         ListApiKeysParams,
+        ListApprovalRequestsParams,
         ListAttendanceRotationsParams,
         ListAttendanceShiftsParams,
+        ListAttendanceSitesParams,
         ListBankMovementsParams,
         ListBankTransactionsParams,
         ListBooksLogParams,
         ListBranchesParams,
+        ListCancellationRequestsParams,
         ListCandidatesParams,
         ListChartTemplatesParams,
         ListClimateActionsParams,
         ListClimateComplaintsParams,
         ListClimateSurveysParams,
+        ListCollectionRemindersParams,
         ListConsolidationEliminationsParams,
         ListCostCentersParams,
         ListCustomerDataRequestsParams,
@@ -333,7 +430,11 @@ if TYPE_CHECKING:
         ListExportsParams,
         ListFindingsParams,
         ListFixedAssetsParams,
+        ListIdseEmisionesParams,
+        ListIdseLotesParams,
+        ListIdseSubmissionsParams,
         ListImssMovementsParams,
+        ListInpcAdjustmentsParams,
         ListInvitationsParams,
         ListInvoiceBatchesParams,
         ListInvoicesParams,
@@ -342,15 +443,18 @@ if TYPE_CHECKING:
         ListLedgerAccountsParams,
         ListLedgerBankAccountsParams,
         ListManualEntriesParams,
+        ListManualEntryFilesParams,
         ListMaterialityInvoicesParams,
         ListMaterialitySuppliersParams,
         ListMembersParams,
         ListPayableInvoicesParams,
         ListPayeeAccountsParams,
+        ListPaymentPlanTemplatesParams,
         ListPayoutMandatesParams,
         ListPayoutsParams,
         ListPayrollApprovalsParams,
         ListPayrollBatchesParams,
+        ListPendingItemsParams,
         ListPortalSuppliersParams,
         ListPosGiftCardsParams,
         ListPosKdsOrdersParams,
@@ -360,11 +464,18 @@ if TYPE_CHECKING:
         ListPriceListsParams,
         ListProductionOrdersParams,
         ListProductsParams,
+        ListPurchaseOrderHistoryParams,
+        ListPurchaseOrderPaymentsParams,
+        ListPurchaseOrdersParams,
+        ListPurchaseProjectsParams,
         ListPurchaseReceiptsParams,
+        ListPurchaseSchedulesParams,
         ListQuotesParams,
         ListReceivablesParams,
         ListRecurringInvoicesParams,
+        ListReorderSuggestionsParams,
         ListRepseContractsParams,
+        ListRequisitionsParams,
         ListRetentionsParams,
         ListReviewCyclesParams,
         ListRolesParams,
@@ -383,20 +494,30 @@ if TYPE_CHECKING:
         ListSatRetentionsParams,
         ListSatReviewsParams,
         ListSettingChangesParams,
+        ListStampQueueParams,
         ListStockAdjustmentsParams,
+        ListStockCountLinesParams,
+        ListStockCountsParams,
         ListStockMovementsParams,
+        ListStockTransfersParams,
         ListStoreConnectionsParams,
         ListSupplierGroupsParams,
         ListSupplierInvoicesParams,
+        ListSupplierPortalRequirementsParams,
+        ListSupplierPriceRequestsParams,
+        ListSupplierProductsParams,
         ListTagsParams,
         ListTicketsParams,
         ListTrainingCertificatesParams,
         ListTrainingCoursesParams,
         ListVacationRequestsParams,
+        ListVatRefundRequestsParams,
         ListWarehouseStockParams,
         ListWarehousesParams,
         ListWebhookDeliveriesParams,
         ListWebhookEndpointsParams,
+        ManualEntryFile,
+        ManualEntryFileList,
         ManualEntryImport,
         ManualJournalEntry,
         MarkBankMovementParams,
@@ -410,13 +531,19 @@ if TYPE_CHECKING:
         MaterialitySupplierList,
         Member,
         MemberList,
+        MessageSupplierInvoiceParams,
         NetToGross,
         NetToGrossParams,
+        OnlinePaymentSettings,
+        OpenPosSessionParams,
         OpeningBalances,
         OrderRulesParams,
+        OrgChart,
         PausePayoutsParams,
         PayableInvoice,
         PayeeAccountList,
+        PaymentPlanTemplate,
+        PaymentPlanTemplateList,
         Payout,
         PayoutMandateList,
         PayoutsPause,
@@ -433,8 +560,12 @@ if TYPE_CHECKING:
         PayrollReceiptPreview,
         PayrollTax,
         PayrollTaxSettings,
+        PendingItem,
+        PendingItemList,
         PermissionList,
         PortalSupplier,
+        PortalSupplierRequirementList,
+        PosCashMovement,
         PosGiftCard,
         PosGiftCardList,
         PosKdsOrder,
@@ -443,6 +574,9 @@ if TYPE_CHECKING:
         PosLoyaltyAccountList,
         PosRegisterList,
         PosReport,
+        PosReturn,
+        PosSale,
+        PosSession,
         PosSessionList,
         PostBankMovementParams,
         PrepaidExpense,
@@ -453,25 +587,56 @@ if TYPE_CHECKING:
         Product,
         ProductionOrder,
         PublishPayrollVacancyParams,
+        PurchaseApprovalSteps,
+        PurchaseOrder,
+        PurchaseOrderBulkResult,
+        PurchaseOrderDifferenceList,
+        PurchaseOrderHistoryEntry,
+        PurchaseOrderInvoiceList,
+        PurchaseOrderLinkableInvoiceList,
+        PurchaseOrderPayment,
+        PurchaseOrderPaymentList,
+        PurchaseOrderPaymentPlan,
+        PurchaseOrderProjects,
+        PurchaseProject,
+        PurchaseProjectList,
         PurchaseReceipt,
+        PurchaseSchedule,
+        PurchaseScheduleList,
+        QueuedInvoiceList,
         Quote,
         QuotePricesParams,
         Receivable,
+        ReceivePurchaseOrderParams,
+        ReceiveStockTransferParams,
         RecoverWebhookEndpointParams,
         RecurringInvoice,
+        RecurringInvoiceInpc,
         ReferClimateTraumaticEventParams,
         RefreshSatDeclarationsParams,
+        RejectApprovalRequestParams,
+        RejectPortalSupplierBankAccountParams,
+        RejectPortalSupplierRequirementParams,
+        RejectPurchaseOrderParams,
         RejectQuoteParams,
+        RejectRequisitionParams,
+        RejectStockAdjustmentParams,
+        RejectSupplierInvoiceParams,
         RejectVacationRequestParams,
         ReloadPosGiftCardParams,
         RemovePayrollDepartmentParams,
         RemovePrepaidExpenseParams,
+        RemoveSupplierProductParams,
         RenumberAccountsParams,
+        ReopenSupplierInvoiceDifferencesParams,
+        ReorderSuggestionList,
         ReportImssMovementsParams,
         RepseContract,
         RepseProfile,
         RepseReturn,
         RequestPurchaseReceiptInvoiceParams,
+        Requisition,
+        RequisitionOrdersResult,
         ResendEventParams,
         ResetTestDataParams,
         Retention,
@@ -516,7 +681,9 @@ if TYPE_CHECKING:
         SaveBookDepreciationRateParams,
         SaveBudgetParams,
         SaveInflationAccountsParams,
+        SavePaymentPlanTemplateParams,
         SavePayrollDepartmentParams,
+        SaveSupplierProductParams,
         ScheduleSettings,
         ScheduleSupplierInvoiceParams,
         SearchCustomersParams,
@@ -524,12 +691,19 @@ if TYPE_CHECKING:
         SearchProductsParams,
         SelfInvoicing,
         SendInvoiceParams,
+        SendPurchaseOrderParams,
         SendQuoteParams,
         SendRetentionParams,
         SendSalesOrderParams,
         SetAttendanceCalendarParams,
+        SetCloseStepParams,
         SetClosedPeriodParams,
+        SetIncomeUpTo4mParams,
+        SetInvoiceOnlinePaymentParams,
         SetOpeningBalancesParams,
+        SetPurchaseApprovalStepsParams,
+        SetPurchaseOrderPaymentPlanParams,
+        SetPurchaseOrderProjectsParams,
         SetReviewParticipantsParams,
         SetReviewPeersParams,
         SetTrainingParticipantsParams,
@@ -538,15 +712,28 @@ if TYPE_CHECKING:
         SignEfirmaParams,
         StartProductionOrderParams,
         StockAdjustment,
+        StockCount,
+        StockCountLine,
         StockLevel,
         StockLevelList,
         StockMovement,
+        StockTransfer,
         StoreConnection,
         StoreImport,
         SuaComparison,
         SupplierGroup,
         SupplierInvoice,
+        SupplierInvoiceDifferences,
+        SupplierPortalRequirement,
+        SupplierPortalRequirementList,
+        SupplierPortalSettings,
+        SupplierPriceImport,
+        SupplierPriceRequest,
+        SupplierPriceRequestList,
+        SupplierProduct,
+        SupplierProductList,
         Tag,
+        TaxDeadlines,
         TaxDetermination,
         TaxDiscrepancy,
         TaxIdValidation,
@@ -565,8 +752,12 @@ if TYPE_CHECKING:
         UpdateAccountingSettingsParams,
         UpdateAnnualAdjustmentParams,
         UpdateApiKeyParams,
+        UpdateApprovalPolicyParams,
+        UpdateAttendancePersonParams,
         UpdateAttendanceRotationParams,
+        UpdateAttendanceSettingsParams,
         UpdateAttendanceShiftParams,
+        UpdateAttendanceSiteParams,
         UpdateAutomaticEntryParams,
         UpdateBranchParams,
         UpdateCandidateParams,
@@ -577,8 +768,10 @@ if TYPE_CHECKING:
         UpdateClimatePolicyParams,
         UpdateClimateSurveyParams,
         UpdateClimateSurveyReportParams,
+        UpdateCollectionSettingsParams,
         UpdateConsolidationEliminationParams,
         UpdateCostCenterParams,
+        UpdateCustomerCollectionParams,
         UpdateCustomerGroupParams,
         UpdateCustomerParams,
         UpdateEmployeeDeductionParams,
@@ -594,24 +787,35 @@ if TYPE_CHECKING:
         UpdateExpenseReportParams,
         UpdateHiringSettingsParams,
         UpdateImssMovementParams,
+        UpdateInventorySettingsParams,
+        UpdateInvoiceNumberingParams,
         UpdateInvoiceParams,
         UpdateIssuerBrandingParams,
         UpdateIssuerParams,
         UpdateJobFormParams,
+        UpdateLedgerAccountParams,
         UpdateLedgerBankAccountParams,
         UpdateManualEntryParams,
         UpdateMemberParams,
+        UpdateOnlinePaymentSettingsParams,
+        UpdateOrgChartAreaParams,
+        UpdateOrgChartPersonParams,
         UpdatePayrollTaxSettingsParams,
         UpdatePayrollVacancyParams,
         UpdatePosKdsOrderParams,
         UpdatePrepaidExpenseParams,
         UpdatePriceListParams,
         UpdateProductParams,
+        UpdatePurchaseOrderParams,
+        UpdatePurchaseProjectParams,
         UpdatePurchaseReceiptParams,
+        UpdatePurchaseScheduleParams,
         UpdateQuoteParams,
+        UpdateRecurringInvoiceInpcParams,
         UpdateRecurringInvoiceParams,
         UpdateRepseContractParams,
         UpdateRepseProfileParams,
+        UpdateRequisitionParams,
         UpdateReviewCycleParams,
         UpdateReviewObjectiveParams,
         UpdateRoleParams,
@@ -623,25 +827,34 @@ if TYPE_CHECKING:
         UpdateSelfInvoicingParams,
         UpdateStoreConnectionParams,
         UpdateSupplierGroupParams,
+        UpdateSupplierPortalRequirementParams,
+        UpdateSupplierPortalSettingsParams,
         UpdateTagParams,
         UpdateTrainingCourseParams,
         UpdateTrainingSettingsParams,
+        UpdateVatRefundRequestParams,
+        UpdateWarehouseParams,
         UpdateWebhookEndpointParams,
         UploadBranchLogoParams,
         UploadCertificateParams,
         UploadIssuerLogoParams,
+        UploadManualEntryFileParams,
         VacationRequest,
         ValidateTaxIdParams,
         VariableSalary,
         VatRefund,
+        VatRefundRequest,
+        VatRefundRequestList,
         VerifyCfdiParams,
         VoidAttendanceMarkParams,
+        VoidPurchaseOrderPaymentParams,
         Warehouse,
         WarehouseList,
         WebhookDelivery,
         WebhookEndpoint,
         WebhookRecovery,
         WebhookTest,
+        WhatsappCollectionReminderParams,
         WithdrawQuoteParams,
     )
 
@@ -1347,6 +1560,48 @@ class IssuersResource:
         )
         return result
 
+    def get_numbering(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoiceNumbering:
+        """Ver las series y folios de un emisor
+
+        Como Ajustes › Series y folios: la serie predeterminada de cada tipo de CFDI y, de cada serie en uso, su tipo, su siguiente folio y el más alto ya emitido.
+
+        GET /v1/issuers/{id}/numbering
+        https://fiscalisto.com/docs/api/referencia/emisores/get-invoice-numbering
+        """
+        result: InvoiceNumbering = self._client.request(
+            "GET", f"/v1/issuers/{_path(id)}/numbering", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_numbering(
+        self,
+        id: str,
+        params: UpdateInvoiceNumberingParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoiceNumbering:
+        """Cambiar una serie y su folio
+
+        El siguiente folio de una serie (mayor que el último emitido en ella; una serie nueva empieza ahí), el tipo de CFDI para el que es y si es la predeterminada de un tipo. Un valor que no se puede contesta 400 numbering_invalid con el motivo.
+
+        POST /v1/issuers/{id}/numbering
+        https://fiscalisto.com/docs/api/referencia/emisores/update-invoice-numbering
+        """
+        result: InvoiceNumbering = self._client.request(
+            "POST", f"/v1/issuers/{_path(id)}/numbering", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
     def get_self_invoicing(
         self,
         id: str,
@@ -1818,6 +2073,114 @@ class InvoicesResource:
         )
         return result
 
+    def set_online_payment(
+        self,
+        id: str,
+        params: SetInvoiceOnlinePaymentParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoiceOnlinePayment:
+        """Cambiar el cobro en línea de una factura
+
+        Por encima de las reglas, para una factura de ingreso timbrada: auto (las reglas), allow, stripe, mercadopago u off (solo transferencia). En una empresa, lo hace la persona que creó la llave si puede timbrar o administra las cuentas; todo menos off pide empresa:cuentas.
+
+        POST /v1/invoices/{id}/online_payment
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/set-invoice-online-payment
+        """
+        result: InvoiceOnlinePayment = self._client.request(
+            "POST", f"/v1/invoices/{_path(id)}/online_payment", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create_share_link(
+        self,
+        id: str,
+        params: CreateInvoiceShareLinkParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoiceShareLink:
+        """Crear un enlace para descargar una factura
+
+        Como «Compartir» en la app: un enlace que abre cualquiera que lo tenga, sin llave, para descargar el PDF y el XML de una factura timbrada y vigente, hasta que vence (1 día por omisión, hasta 30). Una que no está vigente contesta 409 invoice_not_valid.
+
+        POST /v1/invoices/{id}/share_link
+        https://fiscalisto.com/docs/api/referencia/facturas/create-invoice-share-link
+        """
+        result: InvoiceShareLink = self._client.request(
+            "POST", f"/v1/invoices/{_path(id)}/share_link", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def duplicate(
+        self,
+        id: str,
+        params: DuplicateInvoiceParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Invoice:
+        """Duplicar una factura en un borrador
+
+        Como «Duplicar» en la app: un borrador nuevo (status draft) con el mismo cliente, conceptos y condiciones de pago que una factura de ingreso timbrada; nunca se timbra solo. Cámbielo con POST /v1/invoices/{id} y timbrelo con POST /v1/invoices/{id}/stamp. Con substitute: true es «Corregir (sustituir)»: al timbrarlo se cancela la original.
+
+        POST /v1/invoices/{id}/duplicate
+        https://fiscalisto.com/docs/api/referencia/facturas/duplicate-invoice
+        """
+        result: Invoice = self._client.request(
+            "POST", f"/v1/invoices/{_path(id)}/duplicate", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def retry_stamp(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Invoice:
+        """Reintentar ahora una factura en cola
+
+        Como «Reintentar ahora»: la manda al PAC ya, en vez de esperar su siguiente intento. Contesta la factura: 200 si se timbró (o el PAC la rechazó), 202 si sigue en cola. Una que no está en cola contesta 409 invoice_not_queued.
+
+        POST /v1/invoices/{id}/retry_stamp
+        https://fiscalisto.com/docs/api/referencia/facturas/retry-queued-invoice
+        """
+        result: Invoice = self._client.request(
+            "POST", f"/v1/invoices/{_path(id)}/retry_stamp", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def discard(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Invoice:
+        """Descartar una factura en cola
+
+        Como «Descartar»: la saca de la cola y nunca se vuelve a mandar. Antes se revisa si el PAC ya la tiene: si la tiene, queda registrada como timbrada. Contesta 202 mientras el PAC confirma que no la timbró. Una que no está en cola contesta 409 invoice_not_queued.
+
+        POST /v1/invoices/{id}/discard
+        https://fiscalisto.com/docs/api/referencia/facturas/discard-queued-invoice
+        """
+        result: Invoice = self._client.request(
+            "POST", f"/v1/invoices/{_path(id)}/discard", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
 
 class ReceivablesResource:
     """Cuentas por cobrar: fiscalisto.receivables."""
@@ -1866,6 +2229,48 @@ class CustomersResource:
         """
         result: CustomerPaymentBehavior = self._client.request(
             "GET", f"/v1/customers/{_path(id)}/payment_behavior", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_collection(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CustomerCollection:
+        """Ver la cobranza de un cliente
+
+        Si la cobranza automática le recuerda lo que debe, si está en pausa, sus días de crédito y cómo puede pagar en línea, como en su ficha en Clientes.
+
+        GET /v1/customers/{id}/collection
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/get-customer-collection
+        """
+        result: CustomerCollection = self._client.request(
+            "GET", f"/v1/customers/{_path(id)}/collection", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_collection(
+        self,
+        id: str,
+        params: UpdateCustomerCollectionParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CustomerCollection:
+        """Pausar o quitar los recordatorios de un cliente
+
+        reminders off: nunca se le recuerda; paused_until: sin recordatorios hasta ese día; online_payments: su cobro en línea. Lo que no mande se queda como está. En una empresa, lo cambia la persona que creó la llave si puede editar clientes (clientes:editar); online_payments, solo quien administra las cuentas (empresa:cuentas) y trabaja con todos sus RFC.
+
+        POST /v1/customers/{id}/collection
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/update-customer-collection
+        """
+        result: CustomerCollection = self._client.request(
+            "POST", f"/v1/customers/{_path(id)}/collection", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -1983,6 +2388,150 @@ class CustomersResource:
         """
         result: Deleted = self._client.request(
             "DELETE", f"/v1/customers/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class CollectionSettingsResource:
+    """Cuentas por cobrar: fiscalisto.collection_settings."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetCollectionSettingsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CollectionSettings:
+        """Ver la cobranza automática
+
+        Como Ajustes › Cobranza automática en la app: si manda recordatorios de pago a sus clientes, sus días de crédito, los avisos (días antes o después del vencimiento) y las opciones del correo. Vale para toda la empresa: cualquiera de sus emisores lee la misma.
+
+        GET /v1/collection_settings
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/get-collection-settings
+        """
+        result: CollectionSettings = self._client.request(
+            "GET", "/v1/collection_settings", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        params: UpdateCollectionSettingsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CollectionSettings:
+        """Cambiar la cobranza automática
+
+        Enciende o apaga los recordatorios y cambia sus días de crédito, avisos y opciones. Lo que no mande se queda como está. Es de toda la empresa: en una empresa, lo cambia la persona que creó la llave si puede enviar facturas (facturar:enviar) y trabaja con todos sus RFC, con una llave de todos sus emisores. Antes de encenderla, vea a quién le escribiría con GET /v1/collection_reminders.
+
+        POST /v1/collection_settings
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/update-collection-settings
+        """
+        result: CollectionSettings = self._client.request(
+            "POST", "/v1/collection_settings", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class CollectionRemindersResource:
+    """Cuentas por cobrar: fiscalisto.collection_reminders."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListCollectionRemindersParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CollectionReminderList:
+        """Listar recordatorios de cobro
+
+        Con status upcoming (por omisión), como Próximos en la app: a quién le escribiría la cobranza automática en los próximos 14 días, con qué mensaje, qué facturas y cuánto, o por qué no le sale (reason); también con la cobranza apagada, para verlo antes de encenderla. Con not_sent, los que tocaban y no salieron, con por qué. Del RFC del emisor.
+
+        GET /v1/collection_reminders
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/list-collection-reminders
+        """
+        result: CollectionReminderList = self._client.request(
+            "GET", "/v1/collection_reminders", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def whatsapp(
+        self,
+        params: WhatsappCollectionReminderParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CollectionWhatsapp:
+        """Mandar un recordatorio por WhatsApp
+
+        Como «Mandar por WhatsApp» en Próximos: el recordatorio de un cliente sin correo pero con WhatsApp (reason whatsapp en GET /v1/collection_reminders). Fiscalisto no lo envía: contesta el enlace de WhatsApp con el mensaje escrito para que usted lo mande, y queda registrado como enviado (no vuelve a salir). En una empresa, lo hace la persona que creó la llave si puede enviar facturas (facturar:enviar).
+
+        POST /v1/collection_reminders/whatsapp
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/whatsapp-collection-reminder
+        """
+        result: CollectionWhatsapp = self._client.request(
+            "POST", "/v1/collection_reminders/whatsapp", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class OnlinePaymentSettingsResource:
+    """Cuentas por cobrar: fiscalisto.online_payment_settings."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetOnlinePaymentSettingsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OnlinePaymentSettings:
+        """Ver los cobros en línea
+
+        Como Ajustes › Cobros en línea en la app, del RFC del emisor: si tiene Stripe y Mercado Pago conectados y encendidos, y sus reglas (en qué canales, montos, monedas, métodos de pago, series y desde qué atraso aparece «Pagar en línea»). Conectar o encender un procesador se hace en la app.
+
+        GET /v1/online_payment_settings
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/get-online-payment-settings
+        """
+        result: OnlinePaymentSettings = self._client.request(
+            "GET", "/v1/online_payment_settings", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        params: UpdateOnlinePaymentSettingsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OnlinePaymentSettings:
+        """Cambiar las reglas de cobros en línea
+
+        Cambia las reglas de «Pagar en línea» del RFC del emisor y si el PDF trae el enlace de pago. Solo lo que mande cambia. No conecta, enciende ni desconecta procesadores: eso pide la segunda verificación de la persona, en la app. En una empresa, lo hace la persona que creó la llave si administra las cuentas (empresa:cuentas) y trabaja con ese RFC.
+
+        POST /v1/online_payment_settings
+        https://fiscalisto.com/docs/api/referencia/cuentas-por-cobrar/update-online-payment-settings
+        """
+        result: OnlinePaymentSettings = self._client.request(
+            "POST", "/v1/online_payment_settings", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -3662,6 +4211,371 @@ class ImssFilesResource:
         """
         result: ImssFiles = self._client.request(
             "POST", "/v1/imss_files", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class IdseResource:
+    """Nómina: fiscalisto.idse."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get_connection(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseConnection:
+        """Ver la conexión con el IDSE de un emisor
+
+        Estado de la conexión directa con el IDSE del IMSS: qué e.firma usa (propia o del representante legal), los registros patronales que devolvió el IDSE, si está habilitado el envío y la revisión automática, y el último error si falló. Si aún no se conecta devuelve connected: false.
+
+        GET /v1/issuers/{id}/idse
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-connection
+        """
+        result: IdseConnection = self._client.request(
+            "GET", f"/v1/issuers/{_path(id)}/idse", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def connect(
+        self,
+        id: str,
+        params: ConnectIdseParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseConnection:
+        """Conectar o actualizar el IDSE de un emisor
+
+        Configura la conexión directa con el IDSE del IMSS para este emisor. Con signer: own usa la e.firma guardada del emisor (POST /v1/issuers/{id}/efirma con keep_for_downloads: true); con signer: representative guarda cifrada la e.firma de una persona física (representante legal). Con test: true prueba la conexión de inmediato y devuelve sus registros patronales. Gratis en pruebas y en producción.
+
+        POST /v1/issuers/{id}/idse
+        https://fiscalisto.com/docs/api/referencia/nomina/connect-idse
+        """
+        result: IdseConnection = self._client.request(
+            "POST", f"/v1/issuers/{_path(id)}/idse", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def disconnect(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Desconectar el IDSE de un emisor
+
+        Elimina la conexión con el IDSE y borra cualquier e.firma de representante legal guardada. Los lotes, constancias y emisiones ya descargados se conservan. Si hay envíos sin confirmar o movimientos esperando resultado de su lote, responde 409 hasta que se resuelvan o se liberen.
+
+        DELETE /v1/issuers/{id}/idse
+        https://fiscalisto.com/docs/api/referencia/nomina/disconnect-idse
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/issuers/{_path(id)}/idse", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def test_connection(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseConnection:
+        """Probar la conexión con el IDSE
+
+        Inicia sesión en el IDSE con la e.firma configurada, lee los registros patronales del patrón y actualiza status y employer_registrations. Gratis. En producción se puede probar como máximo una vez por minuto; en pruebas responde al instante.
+
+        POST /v1/issuers/{id}/idse/test
+        https://fiscalisto.com/docs/api/referencia/nomina/test-idse-connection
+        """
+        result: IdseConnection = self._client.request(
+            "POST", f"/v1/issuers/{_path(id)}/idse/test", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def sync(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseSync:
+        """Revisar lotes y emisión del IDSE ahora
+
+        Entra al IDSE ahora mismo para consultar lotes procesados (incluidos los enviados directo en el portal del IMSS), aplicar resultados a los movimientos, descargar constancias PDF/CSV y traer la emisión mensual (EMA) y bimestral (EBA) con confronta en vivo. En producción consume 1 timbre por revisión (se devuelve al instante si el IMSS falla o no responde) y tiene una espera mínima de 10 minutos entre revisiones manuales; los envíos hechos con POST /v1/idse_submissions se concilian solos en segundo plano sin otro timbre. En pruebas es gratis, genera al instante una emisión de ejemplo y emite idse_emision.ready.
+
+        POST /v1/issuers/{id}/idse/sync
+        https://fiscalisto.com/docs/api/referencia/nomina/sync-idse
+        """
+        result: IdseSync = self._client.request(
+            "POST", f"/v1/issuers/{_path(id)}/idse/sync", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class IdseSubmissionsResource:
+    """Nómina: fiscalisto.idse_submissions."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def create(
+        self,
+        params: CreateIdseSubmissionParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseSubmissionBatch:
+        """Enviar movimientos directamente al IDSE
+
+        Genera y firma con la e.firma conectada los archivos DISPMAG (uno por tipo: 08 altas/reingresos, 07 modificaciones de salario, 02 bajas) y los sube directamente al IDSE del IMSS. Consume 1 timbre por cada movimiento efectivamente enviado en producción; si el IDSE rechaza el archivo antes de asignar lote o falla el inicio de sesión, los timbres de los movimientos no enviados se devuelven al instante. Mande Idempotency-Key para reintentos seguros. En modo de pruebas es gratis, procesa el lote al instante, guarda constancias PDF/CSV y emite idse_lote.processed (use un NSS terminado en 99 o el texto RECHAZAR en el nombre para simular un rechazo del IMSS).
+
+        POST /v1/idse_submissions
+        https://fiscalisto.com/docs/api/referencia/nomina/create-idse-submission
+        """
+        result: IdseSubmissionBatch = self._client.request(
+            "POST", "/v1/idse_submissions", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListIdseSubmissionsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[IdseSubmission]:
+        """Listar envíos al IDSE
+
+        Los archivos DISPMAG enviados al IDSE desde la API o la app, del más reciente al más antiguo.
+
+        GET /v1/idse_submissions
+        https://fiscalisto.com/docs/api/referencia/nomina/list-idse-submissions
+        """
+        return self._client.list("/v1/idse_submissions", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseSubmission:
+        """Ver un envío al IDSE
+
+        Detalle de un envío al IDSE, sus movimientos incluidos, huella SHA-256, número de lote y enlace a su objeto lote (lote_id).
+
+        GET /v1/idse_submissions/{id}
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-submission
+        """
+        result: IdseSubmission = self._client.request(
+            "GET", f"/v1/idse_submissions/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def release(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseSubmissionRelease:
+        """Liberar un envío al IDSE sin confirmar
+
+        Marca como no llegado al IMSS un envío en estado unconfirmed (o atascado más de 3 días sin procesarse) y devuelve sus movimientos a pendientes para poder corregirlos o enviarlos otra vez.
+
+        POST /v1/idse_submissions/{id}/release
+        https://fiscalisto.com/docs/api/referencia/nomina/release-idse-submission
+        """
+        result: IdseSubmissionRelease = self._client.request(
+            "POST", f"/v1/idse_submissions/{_path(id)}/release", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class IdseLotesResource:
+    """Nómina: fiscalisto.idse_lotes."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListIdseLotesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[IdseLote]:
+        """Listar lotes del IDSE
+
+        Todos los lotes registrados en el IDSE del emisor —tanto los enviados por Fiscalisto como los subidos directo en el portal del IMSS—, con sus totales y resultado por movimiento.
+
+        GET /v1/idse_lotes
+        https://fiscalisto.com/docs/api/referencia/nomina/list-idse-lotes
+        """
+        return self._client.list("/v1/idse_lotes", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseLote:
+        """Ver un lote del IDSE
+
+        Un lote del IDSE con el resultado renglón por renglón (aceptado o rechazado con código y motivo del IMSS) y disponibilidad de sus constancias PDF y CSV.
+
+        GET /v1/idse_lotes/{id}
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-lote
+        """
+        result: IdseLote = self._client.request(
+            "GET", f"/v1/idse_lotes/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def pdf(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> bytes:
+        """Descargar constancia PDF de un lote
+
+        La constancia de presentación en PDF entregada por el IMSS cuando procesa el lote.
+
+        GET /v1/idse_lotes/{id}/pdf
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-lote-pdf
+        """
+        result: bytes = self._client.request(
+            "GET", f"/v1/idse_lotes/{_path(id)}/pdf", result="bytes", timeout=timeout, max_retries=max_retries
+        )
+        return result
+
+    def csv(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> str:
+        """Descargar constancia CSV de un lote
+
+        La constancia de presentación en CSV entregada por el IMSS cuando procesa el lote.
+
+        GET /v1/idse_lotes/{id}/csv
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-lote-csv
+        """
+        result: str = self._client.request(
+            "GET", f"/v1/idse_lotes/{_path(id)}/csv", result="text", timeout=timeout, max_retries=max_retries
+        )
+        return result
+
+
+class IdseEmisionesResource:
+    """Nómina: fiscalisto.idse_emisiones."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListIdseEmisionesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[IdseEmision]:
+        """Listar emisiones mensuales (EMA/EBA)
+
+        Las emisiones descargadas del IDSE, agrupadas por periodo (AAAA-MM) y sumadas entre todos los registros patronales del emisor, con confronta en vivo contra los empleados actuales (incluyendo créditos Infonavit en bimestres con EBA).
+
+        GET /v1/idse_emisiones
+        https://fiscalisto.com/docs/api/referencia/nomina/list-idse-emisiones
+        """
+        return self._client.list("/v1/idse_emisiones", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseEmision:
+        """Ver una emisión del IMSS con confronta
+
+        Totales EMA y EBA, confronta trabajador por trabajador contra la nómina actual (altas o bajas faltantes, diferencias de SBC, días o créditos Infonavit) y lista de archivos descargables.
+
+        GET /v1/idse_emisiones/{id}
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-emision
+        """
+        result: IdseEmision = self._client.request(
+            "GET", f"/v1/idse_emisiones/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def align_registrations(
+        self,
+        id: str,
+        params: AlignIdseEmisionRegistrationsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IdseEmisionAlignment:
+        """Alinear registros patronales desde la emisión
+
+        Asigna a cada empleado el registro patronal en el que la emisión guardada (EMA) lo lista, solo cuando aparece en uno solo; agrega a los registros patronales del emisor los que falten. Se salta a quien ya tiene ese registro, aparece en varios o tiene un movimiento IMSS posterior al periodo (un cambio o reingreso más reciente). No genera movimientos para el IDSE. Responde 400 si algún archivo de la emisión no se pudo leer (vuelva a descargarla con POST /v1/issuers/{id}/idse/sync) o si algún id de employees no es un empleado del emisor.
+
+        POST /v1/idse_emisiones/{id}/align_registrations
+        https://fiscalisto.com/docs/api/referencia/nomina/align-idse-emision-registrations
+        """
+        result: IdseEmisionAlignment = self._client.request(
+            "POST", f"/v1/idse_emisiones/{_path(id)}/align_registrations", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def file(
+        self,
+        id: str,
+        name: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> str:
+        """Descargar un archivo de una emisión (EMA/EBA)
+
+        Descarga uno de los archivos originales de la emisión (PDF de EMA, PDF de EBA o Excel) por el nombre listado en registrations[].files[].name.
+
+        GET /v1/idse_emisiones/{id}/files/{name}
+        https://fiscalisto.com/docs/api/referencia/nomina/get-idse-emision-file
+        """
+        result: str = self._client.request(
+            "GET", f"/v1/idse_emisiones/{_path(id)}/files/{_path(name)}", result="text", timeout=timeout, max_retries=max_retries
         )
         return result
 
@@ -5681,6 +6595,27 @@ class InvoiceBatchesResource:
         )
         return result
 
+    def retry(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoiceBatch:
+        """Timbrar lo que falta de un lote
+
+        Como «Timbrar las que faltan» en Facturar en lote: vuelve a timbrar en segundo plano las facturas del lote que fallaron o quedaron como borrador (cada una manda invoice.stamped o invoice.failed). Contesta el lote, ya timbrando (status processing). Uno que se está timbrando o sin facturas por timbrar contesta 409 batch_not_retryable. En pruebas cuentan contra las del día, como al crearlo.
+
+        POST /v1/invoice_batches/{id}/retry
+        https://fiscalisto.com/docs/api/referencia/lotes/retry-invoice-batch
+        """
+        result: InvoiceBatch = self._client.request(
+            "POST", f"/v1/invoice_batches/{_path(id)}/retry", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
 
 class TaxIdsResource:
     """Clientes: fiscalisto.tax_ids."""
@@ -6953,6 +7888,152 @@ class AttendanceResource:
         )
         return result
 
+    def get_settings(
+        self,
+        params: GetAttendanceSettingsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendanceSettings:
+        """Ver las reglas de asistencia
+
+        Como Asistencia › Horario y reglas: la tolerancia, la jornada de la empresa, cómo llegan las horas extra a la nómina, los días festivos propios y cuánto se aceptan las marcas sin conexión.
+
+        GET /v1/attendance/settings
+        https://fiscalisto.com/docs/api/referencia/asistencia/get-attendance-settings
+        """
+        result: AttendanceSettings = self._client.request(
+            "GET", "/v1/attendance/settings", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_settings(
+        self,
+        params: UpdateAttendanceSettingsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendanceSettings:
+        """Cambiar las reglas de asistencia
+
+        Cambia solo lo que manda. Son de toda la empresa: una llave limitada a algunos emisores no las cambia (issuer_not_allowed). Un horario que la ley no permite: 400 attendance_invalid.
+
+        POST /v1/attendance/settings
+        https://fiscalisto.com/docs/api/referencia/asistencia/update-attendance-settings
+        """
+        result: AttendanceSettings = self._client.request(
+            "POST", "/v1/attendance/settings", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list_sites(
+        self,
+        params: ListAttendanceSitesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendanceSiteList:
+        """Listar lugares de asistencia
+
+        Los lugares donde se marca (una planta, una tienda), con su ubicación y radio, su checador y los archivados. Todos en una página.
+
+        GET /v1/attendance/sites
+        https://fiscalisto.com/docs/api/referencia/asistencia/list-attendance-sites
+        """
+        result: AttendanceSiteList = self._client.request(
+            "GET", "/v1/attendance/sites", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create_site(
+        self,
+        params: CreateAttendanceSiteParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendanceSite:
+        """Crear un lugar de asistencia
+
+        Un lugar donde se marca: con latitude y longitude, las marcas por teléfono deben estar a menos de radius_m. Hasta 200.
+
+        POST /v1/attendance/sites
+        https://fiscalisto.com/docs/api/referencia/asistencia/create-attendance-site
+        """
+        result: AttendanceSite = self._client.request(
+            "POST", "/v1/attendance/sites", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_site(
+        self,
+        id: str,
+        params: UpdateAttendanceSiteParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendanceSite:
+        """Actualizar un lugar de asistencia
+
+        Cambia solo lo que manda; con archived: true lo archiva y su checador deja de funcionar.
+
+        POST /v1/attendance/sites/{id}
+        https://fiscalisto.com/docs/api/referencia/asistencia/update-attendance-site
+        """
+        result: AttendanceSite = self._client.request(
+            "POST", f"/v1/attendance/sites/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_person(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendancePerson:
+        """Ver la asistencia de un empleado
+
+        Dónde marca un empleado (emp_…), su horario (el propio o el de la empresa), su rol de turnos y si puede marcar desde casa.
+
+        GET /v1/attendance/people/{id}
+        https://fiscalisto.com/docs/api/referencia/asistencia/get-attendance-person
+        """
+        result: AttendancePerson = self._client.request(
+            "GET", f"/v1/attendance/people/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_person(
+        self,
+        id: str,
+        params: UpdateAttendancePersonParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AttendancePerson:
+        """Cambiar la asistencia de un empleado
+
+        Su lugar, su horario propio (null: el de la empresa), su rol de turnos (desde un día) o home office; lo que no mande queda igual.
+
+        POST /v1/attendance/people/{id}
+        https://fiscalisto.com/docs/api/referencia/asistencia/update-attendance-person
+        """
+        result: AttendancePerson = self._client.request(
+            "POST", f"/v1/attendance/people/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
     def get_calendar(
         self,
         params: GetAttendanceCalendarParams,
@@ -8109,6 +9190,27 @@ class WarehousesResource:
         )
         return result
 
+    def create(
+        self,
+        params: CreateWarehouseParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Warehouse:
+        """Crear un almacén
+
+        Otro almacén del emisor, de la Matriz o de una sucursal (una bodega, la tienda, consignación). En un emisor de la API, enciende «Varios almacenes por sucursal» (Inventario avanzado) si estaba apagado; en una empresa se enciende en Inventario › Configurar inventario (si no, 400 inventory_refused).
+
+        POST /v1/warehouses
+        https://fiscalisto.com/docs/api/referencia/inventario/create-warehouse
+        """
+        result: Warehouse = self._client.request(
+            "POST", "/v1/warehouses", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
     def get(
         self,
         id: str,
@@ -8126,6 +9228,28 @@ class WarehousesResource:
         """
         result: Warehouse = self._client.request(
             "GET", f"/v1/warehouses/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdateWarehouseParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Warehouse:
+        """Actualizar un almacén
+
+        Cambia solo lo que manda: su nombre, clave, tipo, si es el de su sucursal, o lo archiva (vacío; su historial queda). Su emisor y su sucursal no cambian.
+
+        POST /v1/warehouses/{id}
+        https://fiscalisto.com/docs/api/referencia/inventario/update-warehouse
+        """
+        result: Warehouse = self._client.request(
+            "POST", f"/v1/warehouses/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -8256,6 +9380,71 @@ class StockAdjustmentsResource:
         )
         return result
 
+    def approve(
+        self,
+        id: str,
+        params: ApproveStockAdjustmentParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockAdjustment:
+        """Aprobar un ajuste
+
+        Un ajuste que espera aprobación (status pending, hecho en la app con «Aprobar ajustes» encendido) pasa su paso; con el último se aplica (status applied). La llave actúa como quien la creó, con su acceso en la empresa: debe poder aprobar ese paso, y no el ajuste que esa persona hizo (team_permission_denied, inventory_refused).
+
+        POST /v1/stock_adjustments/{id}/approve
+        https://fiscalisto.com/docs/api/referencia/inventario/approve-stock-adjustment
+        """
+        result: StockAdjustment = self._client.request(
+            "POST", f"/v1/stock_adjustments/{_path(id)}/approve", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject(
+        self,
+        id: str,
+        params: RejectStockAdjustmentParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockAdjustment:
+        """Rechazar un ajuste
+
+        Un ajuste que espera aprobación queda rechazado (status rejected): nada se mueve. La llave actúa como quien la creó, como al aprobar.
+
+        POST /v1/stock_adjustments/{id}/reject
+        https://fiscalisto.com/docs/api/referencia/inventario/reject-stock-adjustment
+        """
+        result: StockAdjustment = self._client.request(
+            "POST", f"/v1/stock_adjustments/{_path(id)}/reject", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reverse(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockAdjustment:
+        """Deshacer un ajuste
+
+        Lo que movió un ajuste aplicado regresa (status reversed), como «Deshacer» en la app. Uno que no está aplicado: 400 inventory_refused.
+
+        POST /v1/stock_adjustments/{id}/reverse
+        https://fiscalisto.com/docs/api/referencia/inventario/reverse-stock-adjustment
+        """
+        result: StockAdjustment = self._client.request(
+            "POST", f"/v1/stock_adjustments/{_path(id)}/reverse", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
 
 class ProductionOrdersResource:
     """Inventario: fiscalisto.production_orders."""
@@ -8274,7 +9463,7 @@ class ProductionOrdersResource:
     ) -> ProductionOrder:
         """Crear una orden de producción
 
-        Una orden en borrador (status draft) para producir quantity de un producto con receta: sus components salen de la receta (la hoja de costo de Compras › Costos y márgenes) con su merma y rendimiento, y sus other_costs se escalan a la cantidad. Nada se mueve hasta iniciarla. Enciende Producción en el inventario si estaba apagada. Un producto sin receta: 400 inventory_refused.
+        Una orden en borrador (status draft) para producir quantity de un producto con receta: sus components salen de la receta (la hoja de costo de Compras › Costos y márgenes) con su merma y rendimiento, y sus other_costs se escalan a la cantidad. Nada se mueve hasta iniciarla. En un emisor de la API, enciende Producción en el inventario si estaba apagada; en una empresa se enciende en Inventario › Configurar inventario (si no, 400 inventory_refused). Un producto sin receta: 400 inventory_refused.
 
         POST /v1/production_orders
         https://fiscalisto.com/docs/api/referencia/inventario/create-production-order
@@ -8383,6 +9572,2017 @@ class ProductionOrdersResource:
         """
         result: ProductionOrder = self._client.request(
             "POST", f"/v1/production_orders/{_path(id)}/cancel", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PurchaseOrdersResource:
+    """Órdenes de compra: fiscalisto.purchase_orders."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def bulk(
+        self,
+        params: BulkPurchaseOrdersParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderBulkResult:
+        """Enviar, cancelar o etiquetar varias
+
+        Como elegir varias en la lista de la app: cada una va por su lado, y las que no se pueden (esperan aprobación, no tienen correo, ya llegó algo) vuelven en skipped con su motivo. Al cancelar con aviso, a cada proveedor le llega un solo correo con todas sus órdenes.
+
+        POST /v1/purchase_orders/bulk
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/bulk-purchase-orders
+        """
+        result: PurchaseOrderBulkResult = self._client.request(
+            "POST", "/v1/purchase_orders/bulk", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreatePurchaseOrderParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Crear una orden de compra
+
+        Una orden en borrador (status draft) para un proveedor (por su RFC), con lo que se le pide: cada producto de su catálogo con cantidad y precio antes de impuestos. Sin iva_rate ni IEPS, cada línea toma los de su producto; sin retenciones, las del proveedor. Si pasa del monto de las reglas de Configurar compras, o un precio sube más de lo permitido, necesita aprobación antes de enviarse (approval). En un emisor de la API, enciende Órdenes de compra si estaban apagadas; en una empresa se encienden en Compras › Configurar compras (si no, 400 inventory_refused). No la envía: POST /v1/purchase_orders/{id}/send.
+
+        POST /v1/purchase_orders
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", "/v1/purchase_orders", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListPurchaseOrdersParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[PurchaseOrder]:
+        """Listar órdenes de compra
+
+        Las órdenes del emisor, las más recientes primero.
+
+        GET /v1/purchase_orders
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-orders
+        """
+        return self._client.list("/v1/purchase_orders", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Ver una orden de compra
+
+        Una orden con sus líneas: lo pedido, lo que confirmó el proveedor, lo que llegó y lo que facturó.
+
+        GET /v1/purchase_orders/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdatePurchaseOrderParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Cambiar una orden de compra
+
+        Guarda una nueva versión, aunque ya se haya enviado o recibido en parte: lo que no mande se queda como está, y lines (si las manda) reemplaza todas sus líneas (cada producto conserva su línea y lo que llegó de ella). Si ya llegó o se facturó algo, el proveedor, el almacén y la moneda no cambian y ninguna línea baja de lo recibido. Si el total sube de lo aprobado o un precio sube, vuelve a pedir aprobación. Una ya enviada pide change_reason si la empresa lo exige, y el proveedor ve la versión anterior hasta reenviarla.
+
+        POST /v1/purchase_orders/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/update-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def request_approval(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Pedir la aprobación
+
+        La orden pasa a esperar aprobación (approval pending), con los pasos de Configurar compras › «Pasos de aprobación»: a quienes aprueban les llega el aviso. Una cerrada o cancelada: 400 inventory_refused.
+
+        POST /v1/purchase_orders/{id}/request_approval
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/request-purchase-order-approval
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/request_approval", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def approve(
+        self,
+        id: str,
+        params: ApprovePurchaseOrderParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Aprobar una orden de compra
+
+        Aprueba el paso que espera; con el último, approval queda approved y ya se puede enviar. Como en la app, nadie aprueba una orden que hizo o cambió (tampoco la llave que la hizo), y un paso que nombra personas lo aprueban ellas. Una que no espera aprobación: 400 inventory_refused.
+
+        POST /v1/purchase_orders/{id}/approve
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/approve-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/approve", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject(
+        self,
+        id: str,
+        params: RejectPurchaseOrderParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Rechazar una orden de compra
+
+        La regresa a quien la hizo (approval rejected) con note, que es obligatoria. Para volver a pedirla, cámbiela y pida la aprobación otra vez.
+
+        POST /v1/purchase_orders/{id}/reject
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/reject-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/reject", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def send(
+        self,
+        id: str,
+        params: SendPurchaseOrderParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Enviar una orden de compra
+
+        Manda al proveedor un correo con su PDF y un enlace donde la confirma o propone cambios (status sent). Por omisión, a su correo en la orden y a sus contactos que reciben órdenes. Una que espera aprobación: 400 inventory_refused. En pruebas solo se envía a las personas de su empresa.
+
+        POST /v1/purchase_orders/{id}/send
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/send-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/send", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def close(
+        self,
+        id: str,
+        params: ClosePurchaseOrderParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Cerrar una orden de compra
+
+        Lo que falta ya no llegará: se cierra con lo recibido (status closed), o se cancela si no llegó nada. Una sin nada pendiente: 400 inventory_refused.
+
+        POST /v1/purchase_orders/{id}/close
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/close-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/close", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def cancel(
+        self,
+        id: str,
+        params: CancelPurchaseOrderParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Cancelar una orden de compra
+
+        Una a la que no ha llegado nada (status canceled). Si ya se envió, pide reason cuando la empresa lo exige, y al proveedor se le avisa por correo según Configurar compras (con «Preguntar cada vez», solo con notify_supplier). Si ya llegó algo: use close.
+
+        POST /v1/purchase_orders/{id}/cancel
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/cancel-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/cancel", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reopen(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Reabrir una orden de compra
+
+        Una cerrada o cancelada vuelve a esperar lo que le falta (sent o partially_received), o a borrador si nunca se envió.
+
+        POST /v1/purchase_orders/{id}/reopen
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/reopen-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/reopen", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def accept_changes(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Aceptar los cambios del proveedor
+
+        Lo que el proveedor propuso en su página (supplier_response changes: cantidades, fechas, precios) se vuelve la orden.
+
+        POST /v1/purchase_orders/{id}/accept_changes
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/accept-purchase-order-changes
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/accept_changes", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def comment(
+        self,
+        id: str,
+        params: CommentPurchaseOrderParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderHistoryEntry:
+        """Comentar una orden de compra
+
+        Un comentario para su equipo en el historial de la orden (el proveedor no lo ve).
+
+        POST /v1/purchase_orders/{id}/comments
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/comment-purchase-order
+        """
+        result: PurchaseOrderHistoryEntry = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/comments", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def history(
+        self,
+        id: str,
+        params: ListPurchaseOrderHistoryParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[PurchaseOrderHistoryEntry]:
+        """Ver el historial de una orden de compra
+
+        Todo lo que pasó con la orden y sus comentarios, lo más reciente primero.
+
+        GET /v1/purchase_orders/{id}/history
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-order-history
+        """
+        return self._client.list(f"/v1/purchase_orders/{_path(id)}/history", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def receive(
+        self,
+        id: str,
+        params: ReceivePurchaseOrderParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Recibir una orden de compra
+
+        Lo que llegó de cada línea, sin su factura: entra al almacén de la orden a su precio (y su lote o series, si el producto los lleva), y la orden queda partially_received o received. Cuando llegue la factura del proveedor con las descargas del SAT o el buzón, se liga sola y se compara con la orden. Una que espera aprobación: 400 inventory_refused.
+
+        POST /v1/purchase_orders/{id}/receive
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/receive-purchase-order
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/receive", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_payment_plan(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderPaymentPlan:
+        """Ver el plan de pagos de una orden
+
+        En cuántas partes factura el proveedor la orden y cuándo se paga cada una, con lo facturado de cada parte y los CFDI de la orden (y lo que les falta según el SAT). Sin plan, steps es []. Necesita el permiso de costos (inventario:costos).
+
+        GET /v1/purchase_orders/{id}/payment_plan
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-order-payment-plan
+        """
+        result: PurchaseOrderPaymentPlan = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}/payment_plan", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def set_payment_plan(
+        self,
+        id: str,
+        params: SetPurchaseOrderPaymentPlanParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderPaymentPlan:
+        """Poner el plan de pagos de una orden
+
+        Reemplaza el plan de pagos de la orden: steps (deben sumar el total, o terminar con share rest) o template (un plan listo o de la empresa). Un anticipo se paga antes de la entrega. Queda en el historial; for_supplier lo deja como el plan de sus próximas órdenes con ese proveedor.
+
+        POST /v1/purchase_orders/{id}/payment_plan
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/set-purchase-order-payment-plan
+        """
+        result: PurchaseOrderPaymentPlan = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/payment_plan", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete_payment_plan(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderPaymentPlan:
+        """Quitar el plan de pagos de una orden
+
+        La orden se factura y se paga conforme llega (las fechas de pago del Portal de proveedores).
+
+        DELETE /v1/purchase_orders/{id}/payment_plan
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/delete-purchase-order-payment-plan
+        """
+        result: PurchaseOrderPaymentPlan = self._client.request(
+            "DELETE", f"/v1/purchase_orders/{_path(id)}/payment_plan", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list_invoices(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderInvoiceList:
+        """Listar los CFDI de una orden
+
+        Las facturas recibidas de la orden: las de sus recepciones, las del Portal de proveedores, las que encontró Fiscalisto (anticipos, aplicaciones, servicios con el folio de la orden) y las vinculadas a mano, con sus notas de crédito y aplicaciones.
+
+        GET /v1/purchase_orders/{id}/invoices
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-order-invoices
+        """
+        result: PurchaseOrderInvoiceList = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}/invoices", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def link_invoice(
+        self,
+        id: str,
+        params: LinkPurchaseOrderInvoiceParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderInvoiceList:
+        """Vincular una factura a una orden
+
+        Como «Vincular factura»: una factura recibida del proveedor de la orden a su RFC que no llegó por su recepción ni por el portal (un CFDI de anticipo, una aplicación, la de un servicio). Una que ya es de otra orden, 400 inventory_refused. Contesta los CFDI de la orden.
+
+        POST /v1/purchase_orders/{id}/invoices
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/link-purchase-order-invoice
+        """
+        result: PurchaseOrderInvoiceList = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/invoices", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def unlink_invoice(
+        self,
+        id: str,
+        uuid: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderInvoiceList:
+        """Desvincular una factura de una orden
+
+        Solo las vinculadas (a mano o por Fiscalisto): las de una recepción o del portal se quitan desde ahí (400 inventory_refused). Contesta los CFDI de la orden.
+
+        DELETE /v1/purchase_orders/{id}/invoices/{uuid}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/unlink-purchase-order-invoice
+        """
+        result: PurchaseOrderInvoiceList = self._client.request(
+            "DELETE", f"/v1/purchase_orders/{_path(id)}/invoices/{_path(uuid)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list_linkable_invoices(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderLinkableInvoiceList:
+        """Listar las facturas que se pueden vincular
+
+        Las facturas recibidas del proveedor de la orden (I o E, desde 90 días antes de la orden) que aún no son suyas; other_purchase_order dice si ya son de otra.
+
+        GET /v1/purchase_orders/{id}/linkable_invoices
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-order-linkable-invoices
+        """
+        result: PurchaseOrderLinkableInvoiceList = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}/linkable_invoices", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list_differences(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderDifferenceList:
+        """Listar las diferencias con el proveedor
+
+        Las diferencias abiertas de las facturas del proveedor con la orden (precio, cantidad, no recibido…): se retienen de su pago. Se resuelven en la factura: POST /v1/supplier_invoices/{id}/accept_differences, o con su nota de crédito.
+
+        GET /v1/purchase_orders/{id}/differences
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-order-differences
+        """
+        result: PurchaseOrderDifferenceList = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}/differences", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_projects(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderProjects:
+        """Ver a qué proyectos va una orden
+
+        El proyecto de la orden, las partes de sus líneas que van a otros, y cuánto de ella es de cada uno.
+
+        GET /v1/purchase_orders/{id}/projects
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-order-projects
+        """
+        result: PurchaseOrderProjects = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}/projects", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def set_projects(
+        self,
+        id: str,
+        params: SetPurchaseOrderProjectsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderProjects:
+        """Repartir una orden entre proyectos
+
+        Reemplaza el reparto: project para toda la orden (o lo que lines no reparta; null ninguno) y lines para partes de líneas, cada una con su cantidad o lo que quede.
+
+        POST /v1/purchase_orders/{id}/projects
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/set-purchase-order-projects
+        """
+        result: PurchaseOrderProjects = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/projects", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class DirectPurchasesResource:
+    """Órdenes de compra: fiscalisto.direct_purchases."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def create(
+        self,
+        params: CreateDirectPurchaseParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Registrar una compra
+
+        Algo ya comprado y pagado (el mercado, una tienda, una nota a mano): una orden que nunca se envía (direct true), que llega completa ahora al precio pagado. Con no_invoice false espera su factura y se liga sola cuando llega; con true no es deducible y queda cerrada.
+
+        POST /v1/direct_purchases
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-direct-purchase
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", "/v1/direct_purchases", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PurchaseOrderPaymentsResource:
+    """Órdenes de compra: fiscalisto.purchase_order_payments."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def create(
+        self,
+        id: str,
+        params: CreatePurchaseOrderPaymentParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderPayment:
+        """Registrar un pago de una orden
+
+        Un pago al proveedor contra la orden: los parciales se suman en amount_paid y payment_status. Solo en los estados de orden que Configurar compras › Pagos acepta, sin pasar de lo que falta (salvo que la empresa lo permita). No mueve dinero: para pagar por SPEI use Pagos a proveedores.
+
+        POST /v1/purchase_orders/{id}/payments
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-purchase-order-payment
+        """
+        result: PurchaseOrderPayment = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/payments", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        id: str,
+        params: ListPurchaseOrderPaymentsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderPaymentList:
+        """Listar los pagos de una orden
+
+        Todos los pagos registrados en la orden, también los anulados, el más reciente primero.
+
+        GET /v1/purchase_orders/{id}/payments
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-order-payments
+        """
+        result: PurchaseOrderPaymentList = self._client.request(
+            "GET", f"/v1/purchase_orders/{_path(id)}/payments", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def cancel(
+        self,
+        id: str,
+        payment: str,
+        params: VoidPurchaseOrderPaymentParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrderPayment:
+        """Anular un pago de una orden
+
+        Un pago registrado por error deja de contar (status voided) y se queda en el historial con su motivo.
+
+        POST /v1/purchase_orders/{id}/payments/{payment}/void
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/void-purchase-order-payment
+        """
+        result: PurchaseOrderPayment = self._client.request(
+            "POST", f"/v1/purchase_orders/{_path(id)}/payments/{_path(payment)}/void", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PurchaseApprovalStepsResource:
+    """Órdenes de compra: fiscalisto.purchase_approval_steps."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetPurchaseApprovalStepsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseApprovalSteps:
+        """Ver los pasos de aprobación de compras
+
+        Los «Pasos de aprobación» de las órdenes de compra de la empresa (Configurar compras): en qué orden y quién aprueba una orden antes de enviarla. Solo de una empresa (un emisor propio): un emisor de la API no tiene equipo (400 issuer_has_no_team).
+
+        GET /v1/purchase_approval_steps
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-approval-steps
+        """
+        result: PurchaseApprovalSteps = self._client.request(
+            "GET", "/v1/purchase_approval_steps", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        params: SetPurchaseApprovalStepsParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseApprovalSteps:
+        """Cambiar los pasos de aprobación de compras
+
+        Reemplaza todos los pasos, como «Guardar» en Configurar compras: las órdenes que ya esperan conservan los suyos. Son de toda la empresa: necesita una llave de todos sus RFC y que quien creó la llave pueda configurar compras (inventario:configurar).
+
+        POST /v1/purchase_approval_steps
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/set-purchase-approval-steps
+        """
+        result: PurchaseApprovalSteps = self._client.request(
+            "POST", "/v1/purchase_approval_steps", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PurchaseProjectsResource:
+    """Órdenes de compra: fiscalisto.purchase_projects."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListPurchaseProjectsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseProjectList:
+        """Listar los proyectos de compras
+
+        Los proyectos de la empresa, los en curso primero, con lo pedido, en borrador y recibido de las órdenes de este emisor.
+
+        GET /v1/purchase_projects
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-projects
+        """
+        result: PurchaseProjectList = self._client.request(
+            "GET", "/v1/purchase_projects", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreatePurchaseProjectParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseProject:
+        """Crear un proyecto de compras
+
+        Un proyecto nuevo (su nombre no se repite en la empresa), para repartirle órdenes con POST /v1/purchase_orders/{id}/projects.
+
+        POST /v1/purchase_projects
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-purchase-project
+        """
+        result: PurchaseProject = self._client.request(
+            "POST", "/v1/purchase_projects", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseProject:
+        """Ver un proyecto de compras
+
+        Un proyecto con lo pedido, en borrador y recibido de las órdenes de este emisor.
+
+        GET /v1/purchase_projects/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-project
+        """
+        result: PurchaseProject = self._client.request(
+            "GET", f"/v1/purchase_projects/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdatePurchaseProjectParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseProject:
+        """Cambiar un proyecto de compras
+
+        Lo que mande cambia; lo demás se queda. status done o canceled lo cierra (sus órdenes siguen en él).
+
+        POST /v1/purchase_projects/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/update-purchase-project
+        """
+        result: PurchaseProject = self._client.request(
+            "POST", f"/v1/purchase_projects/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Borrar un proyecto de compras
+
+        Como «Borrar proyecto»: sus órdenes se quedan como están, sin él.
+
+        DELETE /v1/purchase_projects/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/delete-purchase-project
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/purchase_projects/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PurchaseSchedulesResource:
+    """Órdenes de compra: fiscalisto.purchase_schedules."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListPurchaseSchedulesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseScheduleList:
+        """Listar las compras frecuentes
+
+        Las compras frecuentes de los almacenes del emisor, la que sigue primero (las pausadas al final).
+
+        GET /v1/purchase_schedules
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-purchase-schedules
+        """
+        result: PurchaseScheduleList = self._client.request(
+            "GET", "/v1/purchase_schedules", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreatePurchaseScheduleParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseSchedule:
+        """Crear una compra frecuente
+
+        Lo mismo al mismo proveedor en sus días: action remind avisa que toca pedir; draft hace la orden en borrador. Corre cada mañana a las 8 (hora de la Ciudad de México).
+
+        POST /v1/purchase_schedules
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-purchase-schedule
+        """
+        result: PurchaseSchedule = self._client.request(
+            "POST", "/v1/purchase_schedules", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseSchedule:
+        """Ver una compra frecuente
+
+        Una compra frecuente con su próxima fecha, la última orden que hizo y lo que costaría.
+
+        GET /v1/purchase_schedules/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-purchase-schedule
+        """
+        result: PurchaseSchedule = self._client.request(
+            "GET", f"/v1/purchase_schedules/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdatePurchaseScheduleParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseSchedule:
+        """Cambiar una compra frecuente
+
+        Lo que mande cambia; lo demás se queda. paused true la pausa; false la vuelve a programar.
+
+        POST /v1/purchase_schedules/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/update-purchase-schedule
+        """
+        result: PurchaseSchedule = self._client.request(
+            "POST", f"/v1/purchase_schedules/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Borrar una compra frecuente
+
+        Deja de correr; las órdenes que ya hizo se quedan.
+
+        DELETE /v1/purchase_schedules/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/delete-purchase-schedule
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/purchase_schedules/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def start(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PurchaseOrder:
+        """Comenzar el pedido de una compra frecuente
+
+        Como «Comenzar pedido»: hace ahora su orden en borrador, cada producto al último precio del proveedor, para cambiarla y enviarla.
+
+        POST /v1/purchase_schedules/{id}/start
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/start-purchase-schedule
+        """
+        result: PurchaseOrder = self._client.request(
+            "POST", f"/v1/purchase_schedules/{_path(id)}/start", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class SupplierPortalSettingsResource:
+    """Portal de proveedores: fiscalisto.supplier_portal_settings."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetSupplierPortalSettingsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPortalSettings:
+        """Ver la configuración del portal
+
+        Si el portal del RFC del emisor está encendido, su mensaje, su correo de contacto y sus reglas (Requisitos y reglas).
+
+        GET /v1/supplier_portal_settings
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/get-supplier-portal-settings
+        """
+        result: SupplierPortalSettings = self._client.request(
+            "GET", "/v1/supplier_portal_settings", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        params: UpdateSupplierPortalSettingsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPortalSettings:
+        """Cambiar la configuración del portal
+
+        Enciende o pausa el portal, cambia su mensaje y sus reglas (solo las que mande; se revisan como en la app) o agrega un conjunto listo de requisitos. Pide que quien creó la llave pueda configurar el portal (proveedores:configurar).
+
+        POST /v1/supplier_portal_settings
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/update-supplier-portal-settings
+        """
+        result: SupplierPortalSettings = self._client.request(
+            "POST", "/v1/supplier_portal_settings", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class SupplierPortalRequirementsResource:
+    """Portal de proveedores: fiscalisto.supplier_portal_requirements."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListSupplierPortalRequirementsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPortalRequirementList:
+        """Listar los requisitos del portal
+
+        Lo que el portal pide a los proveedores: documentos y datos, en su alta y con cada factura.
+
+        GET /v1/supplier_portal_requirements
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/list-supplier-portal-requirements
+        """
+        result: SupplierPortalRequirementList = self._client.request(
+            "GET", "/v1/supplier_portal_requirements", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreateSupplierPortalRequirementParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPortalRequirement:
+        """Pedir algo nuevo en el portal
+
+        Un documento (preset) o un dato (field_type) que se pide en el alta o con cada factura, a quién y cada cuánto vence.
+
+        POST /v1/supplier_portal_requirements
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/create-supplier-portal-requirement
+        """
+        result: SupplierPortalRequirement = self._client.request(
+            "POST", "/v1/supplier_portal_requirements", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdateSupplierPortalRequirementParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPortalRequirement:
+        """Cambiar un requisito del portal
+
+        Lo que mande cambia; lo demás se queda.
+
+        POST /v1/supplier_portal_requirements/{id}
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/update-supplier-portal-requirement
+        """
+        result: SupplierPortalRequirement = self._client.request(
+            "POST", f"/v1/supplier_portal_requirements/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Dejar de pedir un requisito
+
+        Deja de pedirse a todos los proveedores; lo que ya subieron se queda.
+
+        DELETE /v1/supplier_portal_requirements/{id}
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/delete-supplier-portal-requirement
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/supplier_portal_requirements/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PortalSuppliersResource:
+    """Portal de proveedores: fiscalisto.portal_suppliers."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list_requirements(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplierRequirementList:
+        """Ver lo que subió un proveedor
+
+        Los requisitos del alta que le aplican al proveedor y lo que subió de cada uno, con su revisión.
+
+        GET /v1/portal_suppliers/{id}/requirements
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/list-portal-supplier-requirements
+        """
+        result: PortalSupplierRequirementList = self._client.request(
+            "GET", f"/v1/portal_suppliers/{_path(id)}/requirements", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def approve_requirement(
+        self,
+        id: str,
+        requirement: str,
+        params: ApprovePortalSupplierRequirementParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplierRequirementList:
+        """Aprobar lo que subió un proveedor
+
+        Aprueba lo que subió para ese requisito (srq_…). Pide que quien creó la llave pueda revisar proveedores (proveedores:revisar). Contesta sus requisitos.
+
+        POST /v1/portal_suppliers/{id}/requirements/{requirement}/approve
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/approve-portal-supplier-requirement
+        """
+        result: PortalSupplierRequirementList = self._client.request(
+            "POST", f"/v1/portal_suppliers/{_path(id)}/requirements/{_path(requirement)}/approve", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject_requirement(
+        self,
+        id: str,
+        requirement: str,
+        params: RejectPortalSupplierRequirementParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplierRequirementList:
+        """Rechazar lo que subió un proveedor
+
+        Lo rechaza con su motivo (note): al proveedor le llega por correo para subirlo de nuevo. En pruebas el correo solo va a la gente de su Cuenta API. Contesta sus requisitos.
+
+        POST /v1/portal_suppliers/{id}/requirements/{requirement}/reject
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/reject-portal-supplier-requirement
+        """
+        result: PortalSupplierRequirementList = self._client.request(
+            "POST", f"/v1/portal_suppliers/{_path(id)}/requirements/{_path(requirement)}/reject", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListPortalSuppliersParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[PortalSupplier]:
+        """Listar proveedores del portal
+
+        Los proveedores invitados o registrados en el Portal de proveedores del emisor, los más recientes primero: su alta, sus documentos, la cuenta a la que se le paga y su calificación.
+
+        GET /v1/portal_suppliers
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/list-portal-suppliers
+        """
+        return self._client.list("/v1/portal_suppliers", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def invite(
+        self,
+        params: InvitePortalSupplierParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplier:
+        """Invitar un proveedor al portal
+
+        Como «Invitar proveedores» en la app: lo da de alta en el portal del emisor y, con send (por omisión), le manda la invitación a sus correos para que suba sus documentos y su cuenta. Uno que ya estaba contesta ese mismo proveedor (y le vuelve a mandar la invitación con send).
+
+        POST /v1/portal_suppliers
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/invite-portal-supplier
+        """
+        result: PortalSupplier = self._client.request(
+            "POST", "/v1/portal_suppliers", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplier:
+        """Ver un proveedor del portal
+
+        Su alta, sus documentos, su cuenta bancaria y su calificación por partes.
+
+        GET /v1/portal_suppliers/{id}
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/get-portal-supplier
+        """
+        result: PortalSupplier = self._client.request(
+            "GET", f"/v1/portal_suppliers/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def decide(
+        self,
+        id: str,
+        params: DecidePortalSupplierParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplier:
+        """Aprobar, rechazar o suspender un proveedor
+
+        Su alta, como en la app: approve la aprueba si ya tiene todos sus documentos (un alta incompleta solo la aprueba en la app quien configura el portal); reject y suspend piden el motivo, que el proveedor ve; reactivate lo vuelve a activar. Llega portal_supplier.approved al aprobarlo.
+
+        POST /v1/portal_suppliers/{id}/decision
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/decide-portal-supplier
+        """
+        result: PortalSupplier = self._client.request(
+            "POST", f"/v1/portal_suppliers/{_path(id)}/decision", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject_bank_account(
+        self,
+        id: str,
+        params: RejectPortalSupplierBankAccountParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PortalSupplier:
+        """Rechazar la cuenta bancaria nueva de un proveedor
+
+        No se le paga a la cuenta nueva que dio el proveedor; si tenía una aprobada, se le sigue pagando ahí. Se le avisa por correo. Aprobar una cuenta se hace en la app: deja salir dinero a ella, así que una persona confirma quién es.
+
+        POST /v1/portal_suppliers/{id}/reject_bank_account
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/reject-portal-supplier-bank-account
+        """
+        result: PortalSupplier = self._client.request(
+            "POST", f"/v1/portal_suppliers/{_path(id)}/reject_bank_account", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PaymentPlanTemplatesResource:
+    """Órdenes de compra: fiscalisto.payment_plan_templates."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListPaymentPlanTemplatesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PaymentPlanTemplateList:
+        """Listar los planes de pago
+
+        Los planes listos de Fiscalisto (built_in) y los de la empresa (Configurar compras › Planes de pago), para template en POST /v1/purchase_orders/{id}/payment_plan.
+
+        GET /v1/payment_plan_templates
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-payment-plan-templates
+        """
+        result: PaymentPlanTemplateList = self._client.request(
+            "GET", "/v1/payment_plan_templates", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: SavePaymentPlanTemplateParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PaymentPlanTemplate:
+        """Guardar un plan de pagos de la empresa
+
+        Agrega un plan a los de la empresa, o reemplaza el que tiene ese nombre. Son de toda la empresa: necesita una llave de todos sus RFC y, en una empresa, que quien creó la llave pueda configurar compras (inventario:configurar).
+
+        POST /v1/payment_plan_templates
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/save-payment-plan-template
+        """
+        result: PaymentPlanTemplate = self._client.request(
+            "POST", "/v1/payment_plan_templates", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete(
+        self,
+        id: str,
+        params: DeletePaymentPlanTemplateParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Borrar un plan de pagos de la empresa
+
+        Las órdenes que ya lo usan conservan sus pagos. Los planes listos no se borran.
+
+        DELETE /v1/payment_plan_templates/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/delete-payment-plan-template
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/payment_plan_templates/{_path(id)}", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class RequisitionsResource:
+    """Órdenes de compra: fiscalisto.requisitions."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def to_orders(
+        self,
+        params: CreateOrdersFromRequisitionsParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> RequisitionOrdersResult:
+        """Hacer órdenes de compra de requisiciones
+
+        Las líneas que esperan de esas requisiciones (todas, o solo lines con lo que Compras cambie) se agrupan por proveedor y almacén: cada grupo es una orden en borrador, cada producto al último precio de su proveedor. Un producto sin proveedor conocido ni supplier se queda fuera (skipped_lines) y su requisición sigue esperando.
+
+        POST /v1/requisitions/to_orders
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-orders-from-requisitions
+        """
+        result: RequisitionOrdersResult = self._client.request(
+            "POST", "/v1/requisitions/to_orders", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreateRequisitionParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Requisition:
+        """Crear una requisición
+
+        Lo que un almacén le pide a Compras: productos del catálogo y cuánto (status pending). A Compras le llega el aviso. Se vuelve órdenes de compra con POST /v1/requisitions/to_orders.
+
+        POST /v1/requisitions
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/create-requisition
+        """
+        result: Requisition = self._client.request(
+            "POST", "/v1/requisitions", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListRequisitionsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[Requisition]:
+        """Listar requisiciones
+
+        Las requisiciones del emisor, las más recientes primero.
+
+        GET /v1/requisitions
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-requisitions
+        """
+        return self._client.list("/v1/requisitions", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Requisition:
+        """Ver una requisición
+
+        Una requisición con sus líneas y la orden de compra a la que fue cada una.
+
+        GET /v1/requisitions/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-requisition
+        """
+        result: Requisition = self._client.request(
+            "GET", f"/v1/requisitions/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdateRequisitionParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Requisition:
+        """Cambiar una requisición
+
+        Mientras espera (pending): lo que no mande se queda como está, y lines reemplaza todas sus líneas. Una ya atendida: 400 inventory_refused.
+
+        POST /v1/requisitions/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/update-requisition
+        """
+        result: Requisition = self._client.request(
+            "POST", f"/v1/requisitions/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject(
+        self,
+        id: str,
+        params: RejectRequisitionParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Requisition:
+        """Rechazar una requisición
+
+        Compras no la atiende (status rejected), con su reason. Si parte ya fue a una orden, lo demás se descarta y queda ordered.
+
+        POST /v1/requisitions/{id}/reject
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/reject-requisition
+        """
+        result: Requisition = self._client.request(
+            "POST", f"/v1/requisitions/{_path(id)}/reject", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def cancel(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Requisition:
+        """Cancelar una requisición
+
+        Quien la pidió (la misma llave) ya no la necesita (status canceled). Compras la rechaza en vez de cancelarla.
+
+        POST /v1/requisitions/{id}/cancel
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/cancel-requisition
+        """
+        result: Requisition = self._client.request(
+            "POST", f"/v1/requisitions/{_path(id)}/cancel", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class SupplierProductsResource:
+    """Órdenes de compra: fiscalisto.supplier_products."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListSupplierProductsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierProductList:
+        """Listar productos de proveedores
+
+        Lo que vende un proveedor (supplier) o quién vende un producto (product), con su último precio, el anterior y sus condiciones: el catálogo de donde las órdenes de compra toman sus precios. Se aprende de sus órdenes y facturas, o se escribe con POST /v1/supplier_products. El preferido primero.
+
+        GET /v1/supplier_products
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-supplier-products
+        """
+        result: SupplierProductList = self._client.request(
+            "GET", "/v1/supplier_products", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def save(
+        self,
+        params: SaveSupplierProductParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierProduct:
+        """Guardar un producto de un proveedor
+
+        Pone un producto en el catálogo de un proveedor, o cambia lo que mande: su código, precio (el anterior queda en previous_price), mínimo, días de entrega, descuento, IEPS o si es el preferido (solo uno por producto).
+
+        POST /v1/supplier_products
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/save-supplier-product
+        """
+        result: SupplierProduct = self._client.request(
+            "POST", "/v1/supplier_products", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def remove(
+        self,
+        params: RemoveSupplierProductParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> DeletedSupplierProduct:
+        """Quitar un producto de un proveedor
+
+        Lo quita de su catálogo; sus órdenes y facturas lo conservan.
+
+        POST /v1/supplier_products/remove
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/remove-supplier-product
+        """
+        result: DeletedSupplierProduct = self._client.request(
+            "POST", "/v1/supplier_products/remove", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def import_prices(
+        self,
+        params: ImportSupplierPricesParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPriceImport:
+        """Importar la lista de precios de un proveedor
+
+        Como «Importar lista de precios» en su página: cada renglón se busca por su código del proveedor, su SKU o código de barras (code) o su descripción, y su precio queda en el catálogo. Lo que no se encuentra vuelve en unmatched, o se crea con create_products.
+
+        POST /v1/supplier_products/import
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/import-supplier-prices
+        """
+        result: SupplierPriceImport = self._client.request(
+            "POST", "/v1/supplier_products/import", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class SupplierPriceRequestsResource:
+    """Órdenes de compra: fiscalisto.supplier_price_requests."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListSupplierPriceRequestsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPriceRequestList:
+        """Listar cambios de precio de proveedores
+
+        Los precios nuevos que sus proveedores proponen en el Portal de proveedores, con el de antes y el de ahora de cada producto, los más recientes primero.
+
+        GET /v1/supplier_price_requests
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/list-supplier-price-requests
+        """
+        result: SupplierPriceRequestList = self._client.request(
+            "GET", "/v1/supplier_price_requests", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPriceRequest:
+        """Ver un cambio de precio
+
+        Una propuesta de precios de un proveedor, producto por producto.
+
+        GET /v1/supplier_price_requests/{id}
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/get-supplier-price-request
+        """
+        result: SupplierPriceRequest = self._client.request(
+            "GET", f"/v1/supplier_price_requests/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def decide(
+        self,
+        id: str,
+        params: DecideSupplierPriceRequestParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierPriceRequest:
+        """Decidir un cambio de precio
+
+        Aprueba los productos de approve (sus precios entran al catálogo desde starts_on) y rechaza lo demás que espera en la propuesta; al proveedor le llega la respuesta con note. Una ya decidida: 400 inventory_refused.
+
+        POST /v1/supplier_price_requests/{id}/decide
+        https://fiscalisto.com/docs/api/referencia/ordenes-de-compra/decide-supplier-price-request
+        """
+        result: SupplierPriceRequest = self._client.request(
+            "POST", f"/v1/supplier_price_requests/{_path(id)}/decide", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class StockTransfersResource:
+    """Inventario: fiscalisto.stock_transfers."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def create(
+        self,
+        params: CreateStockTransferParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockTransfer:
+        """Crear un traspaso
+
+        Un traspaso de un almacén a otro del mismo emisor, en borrador (status draft) o mandado de una vez con send: true (status in_transit: sale del origen al costo del emisor). En un emisor de la API, enciende «Varios almacenes por sucursal» si estaba apagado; en una empresa se enciende en Inventario › Configurar inventario (si no, 400 inventory_refused). Entre RFC distintos no es un traspaso: 400 inventory_refused.
+
+        POST /v1/stock_transfers
+        https://fiscalisto.com/docs/api/referencia/inventario/create-stock-transfer
+        """
+        result: StockTransfer = self._client.request(
+            "POST", "/v1/stock_transfers", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListStockTransfersParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[StockTransfer]:
+        """Listar traspasos
+
+        Los traspasos del emisor, los más recientes primero.
+
+        GET /v1/stock_transfers
+        https://fiscalisto.com/docs/api/referencia/inventario/list-stock-transfers
+        """
+        return self._client.list("/v1/stock_transfers", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockTransfer:
+        """Ver un traspaso
+
+        Un traspaso con sus líneas: lo que salió y lo que llegó.
+
+        GET /v1/stock_transfers/{id}
+        https://fiscalisto.com/docs/api/referencia/inventario/get-stock-transfer
+        """
+        result: StockTransfer = self._client.request(
+            "GET", f"/v1/stock_transfers/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def send(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockTransfer:
+        """Mandar un traspaso
+
+        Lo de un borrador sale del almacén de origen (status in_transit), cada lote como se eligió. Uno ya mandado: 400 inventory_refused.
+
+        POST /v1/stock_transfers/{id}/send
+        https://fiscalisto.com/docs/api/referencia/inventario/send-stock-transfer
+        """
+        result: StockTransfer = self._client.request(
+            "POST", f"/v1/stock_transfers/{_path(id)}/send", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def receive(
+        self,
+        id: str,
+        params: ReceiveStockTransferParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockTransfer:
+        """Recibir un traspaso
+
+        Lo que viene en camino entra al almacén destino al costo con que salió (status received). Mande lines para lo que de verdad llegó de alguna; lo que falte se perdió en el camino.
+
+        POST /v1/stock_transfers/{id}/receive
+        https://fiscalisto.com/docs/api/referencia/inventario/receive-stock-transfer
+        """
+        result: StockTransfer = self._client.request(
+            "POST", f"/v1/stock_transfers/{_path(id)}/receive", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def cancel(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockTransfer:
+        """Cancelar un traspaso
+
+        Un borrador, o uno en camino (lo que salió regresa al origen), queda cancelado (status canceled). Uno recibido: 400 inventory_refused.
+
+        POST /v1/stock_transfers/{id}/cancel
+        https://fiscalisto.com/docs/api/referencia/inventario/cancel-stock-transfer
+        """
+        result: StockTransfer = self._client.request(
+            "POST", f"/v1/stock_transfers/{_path(id)}/cancel", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class StockCountsResource:
+    """Inventario: fiscalisto.stock_counts."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def create(
+        self,
+        params: CreateStockCountParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockCount:
+        """Empezar un conteo físico
+
+        Un conteo de un almacén (status open) con una línea por producto y lote de lo que el sistema espera ahí: todos los que llevan existencias, o los de products. En un emisor de la API, enciende «Conteos físicos» si estaba apagado; en una empresa se enciende en Inventario › Configurar inventario (si no, 400 inventory_refused). Otro conteo abierto de los mismos productos en ese almacén: 400 inventory_refused.
+
+        POST /v1/stock_counts
+        https://fiscalisto.com/docs/api/referencia/inventario/create-stock-count
+        """
+        result: StockCount = self._client.request(
+            "POST", "/v1/stock_counts", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListStockCountsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[StockCount]:
+        """Listar conteos
+
+        Los conteos del emisor, los más recientes primero.
+
+        GET /v1/stock_counts
+        https://fiscalisto.com/docs/api/referencia/inventario/list-stock-counts
+        """
+        return self._client.list("/v1/stock_counts", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockCount:
+        """Ver un conteo
+
+        Un conteo: cuántas líneas tiene, cuántas se contaron y su ajuste al aplicarlo.
+
+        GET /v1/stock_counts/{id}
+        https://fiscalisto.com/docs/api/referencia/inventario/get-stock-count
+        """
+        result: StockCount = self._client.request(
+            "GET", f"/v1/stock_counts/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list_lines(
+        self,
+        id: str,
+        params: ListStockCountLinesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[StockCountLine]:
+        """Listar las líneas de un conteo
+
+        Lo esperado y lo contado de cada producto y lote, en el orden en que se agregaron.
+
+        GET /v1/stock_counts/{id}/lines
+        https://fiscalisto.com/docs/api/referencia/inventario/list-stock-count-lines
+        """
+        return self._client.list(f"/v1/stock_counts/{_path(id)}/lines", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def count_line(
+        self,
+        id: str,
+        params: CountStockCountLineParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockCountLine:
+        """Registrar lo contado
+
+        Lo que se contó de un producto (y lote): reemplaza lo anterior, o se suma con add: true. Un producto o lote que no se esperaba se agrega con lo esperado en 0. Un conteo cerrado: 400 inventory_refused.
+
+        POST /v1/stock_counts/{id}/lines
+        https://fiscalisto.com/docs/api/referencia/inventario/count-stock-count-line
+        """
+        result: StockCountLine = self._client.request(
+            "POST", f"/v1/stock_counts/{_path(id)}/lines", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def apply(
+        self,
+        id: str,
+        params: ApplyStockCountParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockCount:
+        """Aplicar un conteo
+
+        Las diferencias entre lo contado y lo que hay ahora son un ajuste «Conteo físico» (reason count), que se aplica al momento (status applied, con su adjustment). Sin diferencias, se cierra sin ajuste.
+
+        POST /v1/stock_counts/{id}/apply
+        https://fiscalisto.com/docs/api/referencia/inventario/apply-stock-count
+        """
+        result: StockCount = self._client.request(
+            "POST", f"/v1/stock_counts/{_path(id)}/apply", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def cancel(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> StockCount:
+        """Cancelar un conteo
+
+        Un conteo abierto queda cancelado (status canceled): nada se ajusta.
+
+        POST /v1/stock_counts/{id}/cancel
+        https://fiscalisto.com/docs/api/referencia/inventario/cancel-stock-count
+        """
+        result: StockCount = self._client.request(
+            "POST", f"/v1/stock_counts/{_path(id)}/cancel", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class InventorySettingsResource:
+    """Inventario: fiscalisto.inventory_settings."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetInventorySettingsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InventorySettings:
+        """Ver la configuración del inventario
+
+        Como Inventario › Configurar inventario: las funciones encendidas, qué pasa al facturar más de lo que hay, desde cuánto un ajuste espera aprobación, a quién se avisa del stock bajo y el método de valuación del emisor.
+
+        GET /v1/inventory_settings
+        https://fiscalisto.com/docs/api/referencia/inventario/get-inventory-settings
+        """
+        result: InventorySettings = self._client.request(
+            "GET", "/v1/inventory_settings", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        params: UpdateInventorySettingsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InventorySettings:
+        """Cambiar la configuración del inventario
+
+        Cambia solo lo que manda. Las funciones y reglas son de toda la empresa: una llave limitada a algunos emisores no las cambia (issuer_not_allowed). Encender una de Inventario avanzado sin ese plan: feature_not_in_plan. valuation_method es del emisor; con movimientos, la ley lo mantiene cinco ejercicios (400 inventory_refused). Los cambios quedan en Ajustes › Cambios.
+
+        POST /v1/inventory_settings
+        https://fiscalisto.com/docs/api/referencia/inventario/update-inventory-settings
+        """
+        result: InventorySettings = self._client.request(
+            "POST", "/v1/inventory_settings", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class ReorderSuggestionsResource:
+    """Inventario: fiscalisto.reorder_suggestions."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListReorderSuggestionsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ReorderSuggestionList:
+        """Listar lo que hay que surtir
+
+        Como «Por surtir»: los productos bajo su mínimo en cada almacén, sin contar lo que ya viene en órdenes de compra abiertas, con cuánto pedir y a qué proveedor. Hasta 500, en una página.
+
+        GET /v1/reorder_suggestions
+        https://fiscalisto.com/docs/api/referencia/inventario/list-reorder-suggestions
+        """
+        result: ReorderSuggestionList = self._client.request(
+            "GET", "/v1/reorder_suggestions", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class InventoryReportResource:
+    """Inventario: fiscalisto.inventory_report."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetInventoryReportParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InventoryReport:
+        """Ver un reporte de inventario
+
+        Como Inventario › Reportes: valuation (existencias y su valor al cierre de date, LISR art. 76), rotation (lo vendido, días de existencia y vueltas en days), slow_moving (lo que no salió en days), expiring (lotes que caducan en days) o abc (los productos por su costo de ventas en days: A el 80 %, B el 15 %, C el resto).
+
+        GET /v1/inventory_report
+        https://fiscalisto.com/docs/api/referencia/inventario/get-inventory-report
+        """
+        result: InventoryReport = self._client.request(
+            "GET", "/v1/inventory_report", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -8762,6 +11962,167 @@ class PermissionsResource:
         """
         result: PermissionList = self._client.request(
             "GET", "/v1/permissions", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class OrgChartResource:
+    """Equipo: fiscalisto.org_chart."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetOrgChartParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OrgChart:
+        """Ver el organigrama
+
+        Como Equipo › Organigrama: las áreas de la empresa y el jefe, el área y el puesto de cada persona, que los «Pasos de aprobación» usan (su jefe, quien encabeza su área). Pide que quien creó la llave pueda ver el equipo.
+
+        GET /v1/org_chart
+        https://fiscalisto.com/docs/api/referencia/equipo/get-org-chart
+        """
+        result: OrgChart = self._client.request(
+            "GET", "/v1/org_chart", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_person(
+        self,
+        id: str,
+        params: UpdateOrgChartPersonParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OrgChart:
+        """Cambiar el lugar de una persona en el organigrama
+
+        El jefe, el área o el puesto de un miembro (mem_…); lo que no mande queda igual. Un jefe que le reporta a esa persona: 400 org_chart_invalid. Pide que quien creó la llave pueda cambiar el acceso del equipo.
+
+        POST /v1/org_chart/people/{id}
+        https://fiscalisto.com/docs/api/referencia/equipo/update-org-chart-person
+        """
+        result: OrgChart = self._client.request(
+            "POST", f"/v1/org_chart/people/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create_area(
+        self,
+        params: CreateOrgChartAreaParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OrgChart:
+        """Crear un área
+
+        Un área del organigrama, debajo de otra o hasta arriba, con quien la encabeza. Contesta el organigrama completo.
+
+        POST /v1/org_chart/areas
+        https://fiscalisto.com/docs/api/referencia/equipo/create-org-chart-area
+        """
+        result: OrgChart = self._client.request(
+            "POST", "/v1/org_chart/areas", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_area(
+        self,
+        id: str,
+        params: UpdateOrgChartAreaParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OrgChart:
+        """Actualizar un área
+
+        Su nombre, el área de arriba o quien la encabeza; lo que no mande queda igual. Un área dentro de sí misma: 400 org_chart_invalid.
+
+        POST /v1/org_chart/areas/{id}
+        https://fiscalisto.com/docs/api/referencia/equipo/update-org-chart-area
+        """
+        result: OrgChart = self._client.request(
+            "POST", f"/v1/org_chart/areas/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete_area(
+        self,
+        id: str,
+        params: DeleteOrgChartAreaParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> OrgChart:
+        """Borrar un área
+
+        Sus subáreas y su gente pasan al área de arriba (o a ninguna). Contesta el organigrama como queda.
+
+        DELETE /v1/org_chart/areas/{id}
+        https://fiscalisto.com/docs/api/referencia/equipo/delete-org-chart-area
+        """
+        result: OrgChart = self._client.request(
+            "DELETE", f"/v1/org_chart/areas/{_path(id)}", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class ApprovalPolicyResource:
+    """Equipo: fiscalisto.approval_policy."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def get(
+        self,
+        params: GetApprovalPolicyParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ApprovalPolicy:
+        """Ver las aprobaciones de facturas
+
+        Como Aprobaciones › Facturas: si las facturas (de más de threshold) y las cancelaciones de quien no puede aprobar esperan a quien sí antes de timbrarse.
+
+        GET /v1/approval_policy
+        https://fiscalisto.com/docs/api/referencia/equipo/get-approval-policy
+        """
+        result: ApprovalPolicy = self._client.request(
+            "GET", "/v1/approval_policy", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        params: UpdateApprovalPolicyParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ApprovalPolicy:
+        """Cambiar las aprobaciones de facturas
+
+        Cambia solo lo que manda. Pide que quien creó la llave pueda cambiar los datos de la empresa y aprobar facturas; encenderlas, que el plan tenga Aprobaciones (feature_not_in_plan). Queda en Ajustes › Cambios.
+
+        POST /v1/approval_policy
+        https://fiscalisto.com/docs/api/referencia/equipo/update-approval-policy
+        """
+        result: ApprovalPolicy = self._client.request(
+            "POST", "/v1/approval_policy", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -9166,28 +12527,55 @@ class SatRetentionsResource:
         return result
 
 
-class PortalSuppliersResource:
-    """Portal de proveedores: fiscalisto.portal_suppliers."""
+class StampQueueResource:
+    """Facturas: fiscalisto.stamp_queue."""
 
     def __init__(self, client: Core) -> None:
         self._client = client
 
     def list(
         self,
-        params: ListPortalSuppliersParams | None = None,
+        params: ListStampQueueParams | None = None,
         *,
         timeout: float | None = None,
         max_retries: int | None = None,
         expand: Sequence[str] | None = None,
-    ) -> ListObject[PortalSupplier]:
-        """Listar proveedores del portal
+    ) -> QueuedInvoiceList:
+        """Listar facturas en cola
 
-        Los proveedores invitados o registrados en el Portal de proveedores del emisor, los más recientes primero: su alta, sus documentos, la cuenta a la que se le paga y su calificación.
+        Las facturas «En cola», las más recientes primero (hasta 100): se mandaron a timbrar mientras el PAC no respondía y Fiscalisto las reintenta solas; cada una sale también en GET /v1/invoices con status processing. Al timbrarse llega invoice.stamped.
 
-        GET /v1/portal_suppliers
-        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/list-portal-suppliers
+        GET /v1/stamp_queue
+        https://fiscalisto.com/docs/api/referencia/facturas/list-stamp-queue
         """
-        return self._client.list("/v1/portal_suppliers", params, timeout=timeout, max_retries=max_retries, expand=expand)
+        result: QueuedInvoiceList = self._client.request(
+            "GET", "/v1/stamp_queue", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class ApprovalRequestsResource:
+    """Facturas: fiscalisto.approval_requests."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListApprovalRequestsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[ApprovalRequest]:
+        """Listar aprobaciones
+
+        Las facturas y cancelaciones que los miembros pidieron aprobar en la app (Pendientes › Por aprobar), las más recientes primero; por omisión las que esperan (status pending). can_approve dice si esta llave puede resolver el paso que espera.
+
+        GET /v1/approval_requests
+        https://fiscalisto.com/docs/api/referencia/facturas/list-approval-requests
+        """
+        return self._client.list("/v1/approval_requests", params, timeout=timeout, max_retries=max_retries, expand=expand)
 
     def get(
         self,
@@ -9196,16 +12584,147 @@ class PortalSuppliersResource:
         timeout: float | None = None,
         max_retries: int | None = None,
         expand: Sequence[str] | None = None,
-    ) -> PortalSupplier:
-        """Ver un proveedor del portal
+    ) -> ApprovalRequest:
+        """Ver una aprobación
 
-        Su alta, sus documentos, su cuenta bancaria y su calificación por partes.
+        Qué se pidió, quién, en qué paso va y si esta llave puede resolverla.
 
-        GET /v1/portal_suppliers/{id}
-        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/get-portal-supplier
+        GET /v1/approval_requests/{id}
+        https://fiscalisto.com/docs/api/referencia/facturas/get-approval-request
         """
-        result: PortalSupplier = self._client.request(
-            "GET", f"/v1/portal_suppliers/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        result: ApprovalRequest = self._client.request(
+            "GET", f"/v1/approval_requests/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def approve(
+        self,
+        id: str,
+        params: ApproveApprovalRequestParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ApprovalRequest:
+        """Aprobar
+
+        Como «Aprobar y timbrar» o «Aprobar y cancelar» en la app. Con pasos de aprobación, aprueba el paso que espera y pasa al siguiente; el último timbra la factura (como la persona que la pidió) o manda la cancelación al SAT. La llave solo aprueba un paso que no nombra a nadie: uno con personas contesta 403 approval_not_allowed y lo aprueban ellas en la app. Si timbrar pide confirmar un aviso (posible duplicado, cliente en la lista 69-B), contesta 409 approval_needs_confirmation con warnings: repítala con sus claves en acknowledged. Si el PAC no contesta, 202: quedó aprobada y se timbra sola.
+
+        POST /v1/approval_requests/{id}/approve
+        https://fiscalisto.com/docs/api/referencia/facturas/approve-approval-request
+        """
+        result: ApprovalRequest = self._client.request(
+            "POST", f"/v1/approval_requests/{_path(id)}/approve", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject(
+        self,
+        id: str,
+        params: RejectApprovalRequestParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ApprovalRequest:
+        """Rechazar
+
+        Como «Rechazar con comentario»: quien la pidió recibe el comentario y la factura vuelve a borrador para corregirla. Una cancelación rechazada no se hace. Con pasos de aprobación, rechaza quien puede aprobar el paso que espera.
+
+        POST /v1/approval_requests/{id}/reject
+        https://fiscalisto.com/docs/api/referencia/facturas/reject-approval-request
+        """
+        result: ApprovalRequest = self._client.request(
+            "POST", f"/v1/approval_requests/{_path(id)}/reject", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def withdraw(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ApprovalRequest:
+        """Retirar
+
+        Como «Retirar solicitud»: deja de esperar aprobación y el borrador se puede editar otra vez (POST /v1/invoices/{id} también la retira).
+
+        POST /v1/approval_requests/{id}/withdraw
+        https://fiscalisto.com/docs/api/referencia/facturas/withdraw-approval-request
+        """
+        result: ApprovalRequest = self._client.request(
+            "POST", f"/v1/approval_requests/{_path(id)}/withdraw", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class CancellationRequestsResource:
+    """Descargas del SAT: fiscalisto.cancellation_requests."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListCancellationRequestsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[CancellationRequest]:
+        """Listar solicitudes de cancelación recibidas
+
+        Las facturas recibidas cuyo proveedor pidió cancelarlas y esperan su respuesta, las más recientes primero (las que la app muestra para «Responder»). Sin respuesta en 3 días hábiles, el SAT la da por aceptada: responda con POST /v1/cancellation_requests/{id}/answer.
+
+        GET /v1/cancellation_requests
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/list-cancellation-requests
+        """
+        return self._client.list("/v1/cancellation_requests", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CancellationRequest:
+        """Ver una solicitud de cancelación recibida
+
+        Con el id de la factura recibida (sat_…): su estado (pendiente, aceptada, rechazada o vencida) y hasta cuándo responder. Una factura que nunca tuvo solicitud responde 404.
+
+        GET /v1/cancellation_requests/{id}
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-cancellation-request
+        """
+        result: CancellationRequest = self._client.request(
+            "GET", f"/v1/cancellation_requests/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def answer(
+        self,
+        id: str,
+        params: AnswerCancellationRequestParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CancellationRequest:
+        """Aceptar o rechazar una solicitud de cancelación
+
+        Como «Aceptar» o «Rechazar» en la app. Se firma con el CSD del RFC receptor guardado en Fiscalisto: sin él, 422 cancellation_answer_failed (súbalo en la app, en Credenciales). Un CFDI que timbró otro PAC se responde en el portal del SAT con la e.firma guardada: contesta 202 con answering mientras tanto y termina en uno o dos minutos. Aceptar cancela el CFDI y no se deshace. Una que ya no está pendiente responde 409 cancellation_request_not_pending.
+
+        POST /v1/cancellation_requests/{id}/answer
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/answer-cancellation-request
+        """
+        result: CancellationRequest = self._client.request(
+            "POST", f"/v1/cancellation_requests/{_path(id)}/answer", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -9294,6 +12813,199 @@ class SupplierInvoicesResource:
         """
         result: SupplierInvoice = self._client.request(
             "POST", f"/v1/supplier_invoices/{_path(id)}/mark_paid", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def approve(
+        self,
+        id: str,
+        params: ApproveSupplierInvoiceParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Aprobar una factura de proveedor
+
+        Como «Aprobar» en la app: le da su contrarecibo y la fecha en que vence su pago (o due_on), y llega supplier_invoice.approved. Con pasos de aprobación aprueba el paso que espera y pasa al siguiente; la llave solo aprueba un paso que no nombra a nadie (uno con personas contesta 403 approval_not_allowed y lo aprueban ellas en la app), nunca todos de una vez. Una que no se puede aprobar (rechazada, cancelada en el SAT) contesta 400 supplier_invoice_invalid.
+
+        POST /v1/supplier_invoices/{id}/approve
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/approve-supplier-invoice
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/approve", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reject(
+        self,
+        id: str,
+        params: RejectSupplierInvoiceParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Rechazar una factura de proveedor
+
+        Como «Rechazar» en la app: el proveedor ve el motivo en su portal y le llega por correo; llega supplier_invoice.rejected.
+
+        POST /v1/supplier_invoices/{id}/reject
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/reject-supplier-invoice
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/reject", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reopen(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Regresar una factura de proveedor a revisión
+
+        Una aprobada, programada o rechazada vuelve a por revisar; una a medio aprobar regresa su último paso aprobado. Una pagada no se regresa.
+
+        POST /v1/supplier_invoices/{id}/reopen
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/reopen-supplier-invoice
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/reopen", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def message(
+        self,
+        id: str,
+        params: MessageSupplierInvoiceParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Escribirle al proveedor sobre una factura
+
+        Un mensaje que le llega por correo y queda en el historial de la factura, como el que se escribe en la app.
+
+        POST /v1/supplier_invoices/{id}/messages
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/message-supplier-invoice
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/messages", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def decide_early_payment(
+        self,
+        id: str,
+        params: DecideSupplierInvoiceEarlyPaymentParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Responder un pronto pago
+
+        El proveedor pidió cobrar antes con un descuento: accept true la programa ese día por lo que queda tras el descuento (payable); false la declina y sigue su fecha. Sin solicitud de pronto pago, 400 supplier_invoice_invalid.
+
+        POST /v1/supplier_invoices/{id}/early_payment
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/decide-supplier-invoice-early-payment
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/early_payment", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def accept_differences(
+        self,
+        id: str,
+        params: AcceptSupplierInvoiceDifferencesParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Aceptar las diferencias con la orden de compra
+
+        Como «Aceptar diferencia» en cada línea que no coincide con su orden de compra (precio o cantidad), o solo en lines: se paga como viene facturada y la factura puede aprobarse. Sin diferencias abiertas, 400 supplier_invoice_invalid.
+
+        POST /v1/supplier_invoices/{id}/accept_differences
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/accept-supplier-invoice-differences
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/accept_differences", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def reopen_differences(
+        self,
+        id: str,
+        params: ReopenSupplierInvoiceDifferencesParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoice:
+        """Volver a retener las diferencias aceptadas
+
+        Como «Deshacer» de «Aceptar diferencia»: esas líneas (o todas las aceptadas) se retienen de su pago otra vez. Sin diferencias aceptadas, 400 supplier_invoice_invalid.
+
+        POST /v1/supplier_invoices/{id}/reopen_differences
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/reopen-supplier-invoice-differences
+        """
+        result: SupplierInvoice = self._client.request(
+            "POST", f"/v1/supplier_invoices/{_path(id)}/reopen_differences", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_differences(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SupplierInvoiceDifferences:
+        """Ver las diferencias con la orden de compra
+
+        Cada línea de la factura contra su orden de compra y lo recibido: qué no coincide, cuánto se retiene y si ya se aceptó o la cubrió una nota de crédito.
+
+        GET /v1/supplier_invoices/{id}/differences
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/get-supplier-invoice-differences
+        """
+        result: SupplierInvoiceDifferences = self._client.request(
+            "GET", f"/v1/supplier_invoices/{_path(id)}/differences", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def contrarecibo(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Contrarecibo:
+        """Ver el contrarecibo de una factura de proveedor
+
+        Los datos del contrarecibo que la app imprime: su folio, el día en que se dio y cuándo vence el pago. Una sin contrarecibo todavía (sin aprobar) contesta 400 supplier_invoice_invalid.
+
+        GET /v1/supplier_invoices/{id}/contrarecibo
+        https://fiscalisto.com/docs/api/referencia/portal-de-proveedores/get-supplier-invoice-contrarecibo
+        """
+        result: Contrarecibo = self._client.request(
+            "GET", f"/v1/supplier_invoices/{_path(id)}/contrarecibo", timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -9813,6 +13525,28 @@ class TicketsResource:
         )
         return result
 
+    def invoice(
+        self,
+        id: str,
+        params: InvoiceTicketParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Ticket:
+        """Facturar un ticket a un cliente
+
+        Como «Facturar a un cliente» en la app: timbra la factura del ticket (o de lo que queda por facturar) con los datos fiscales que el cliente le mandó, como la haría el portal, también si ya pasó su plazo (mientras la factura global no lo haya tomado). En una empresa la llave factura como la persona que la creó: necesita sus permisos de tickets y de timbrar, y su límite de aprobación. Responde el ticket, con su factura en `invoice`.
+
+        POST /v1/tickets/{id}/invoice
+        https://fiscalisto.com/docs/api/referencia/autofactura/invoice-ticket
+        """
+        result: Ticket = self._client.request(
+            "POST", f"/v1/tickets/{_path(id)}/invoice", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
 
 class PosResource:
     """Punto de venta: fiscalisto.pos."""
@@ -9850,13 +13584,122 @@ class PosResource:
     ) -> PosSessionList:
         """Listar turnos y cortes de caja
 
-        Los turnos abiertos y cerrados de las cajas del emisor, con ventas brutas, fondo inicial y diferencias de Corte Z.
+        Los turnos abiertos y cerrados de las cajas del emisor, con ventas brutas, fondo inicial y diferencias de Corte Z. En una empresa, como los ve en la caja la persona que creó la llave: pide su permiso «Ver tickets de autofactura», y en una caja con corte a ciegas, a quien no es supervisor no le muestra lo esperado ni la diferencia (`null`).
 
         GET /v1/pos/sessions
         https://fiscalisto.com/docs/api/referencia/punto-de-venta/list-pos-sessions
         """
         result: PosSessionList = self._client.request(
             "GET", "/v1/pos/sessions", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def open_session(
+        self,
+        params: OpenPosSessionParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PosSession:
+        """Abrir un turno de caja
+
+        Abre el turno de una caja con su fondo inicial, como «Abrir turno» en la caja. La llave cobra como la persona que la creó: necesita su permiso de Punto de venta y su RFC, y si esa persona es un cajero (Configurar caja › Cajeros y PIN), solo en sus cajas; una caja con PIN de cajero obligatorio solo la abre uno de sus cajeros. Queda marcado «vía API» en el corte.
+
+        POST /v1/pos/sessions
+        https://fiscalisto.com/docs/api/referencia/punto-de-venta/open-pos-session
+        """
+        result: PosSession = self._client.request(
+            "POST", "/v1/pos/sessions", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create_cash_movement(
+        self,
+        id: str,
+        params: CreatePosCashMovementParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PosCashMovement:
+        """Registrar un ingreso o retiro de efectivo
+
+        Un fondo o ingreso (`in`) o un retiro o sangría (`out`) del cajón en un turno abierto. Cuenta en el efectivo esperado del corte.
+
+        POST /v1/pos/sessions/{id}/cash_movements
+        https://fiscalisto.com/docs/api/referencia/punto-de-venta/create-pos-cash-movement
+        """
+        result: PosCashMovement = self._client.request(
+            "POST", f"/v1/pos/sessions/{_path(id)}/cash_movements", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create_sale(
+        self,
+        id: str,
+        params: CreatePosSaleParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PosSale:
+        """Cobrar una venta
+
+        Cobra una venta en un turno abierto, como en la caja: los precios, promociones, impuestos y descuentos los calcula Fiscalisto con las reglas de la caja, descuenta existencias del almacén del turno y crea su ticket, que el cliente factura en el portal de autofactura o entra en la factura global. Un descuento o precio que la caja pide autorizar con PIN de supervisor solo lo da una llave de un administrador.
+
+        POST /v1/pos/sessions/{id}/sales
+        https://fiscalisto.com/docs/api/referencia/punto-de-venta/create-pos-sale
+        """
+        result: PosSale = self._client.request(
+            "POST", f"/v1/pos/sessions/{_path(id)}/sales", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create_return(
+        self,
+        id: str,
+        params: CreatePosReturnParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PosReturn:
+        """Registrar una devolución
+
+        Devuelve renglones de una venta en un turno abierto y reembolsa, como «Devolución» en la caja: nunca más de lo que se pagó de esa forma. Si la venta ya se facturó, timbra la nota de crédito, y para eso la persona de la llave necesita el permiso de timbrar.
+
+        POST /v1/pos/sessions/{id}/returns
+        https://fiscalisto.com/docs/api/referencia/punto-de-venta/create-pos-return
+        """
+        result: PosReturn = self._client.request(
+            "POST", f"/v1/pos/sessions/{_path(id)}/returns", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def close_session(
+        self,
+        id: str,
+        params: ClosePosSessionParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PosSession:
+        """Cerrar un turno (corte de caja)
+
+        Cierra el turno con el efectivo contado y guarda su Corte Z. Con corte ciego, quien no es supervisor no ve el efectivo esperado ni la diferencia. Avisa con el webhook pos.shift_closed.
+
+        POST /v1/pos/sessions/{id}/close
+        https://fiscalisto.com/docs/api/referencia/punto-de-venta/close-pos-session
+        """
+        result: PosSession = self._client.request(
+            "POST", f"/v1/pos/sessions/{_path(id)}/close", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -10251,6 +14094,68 @@ class AccountingResource:
         )
         return result
 
+    def deadlines(
+        self,
+        params: GetTaxDeadlinesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> TaxDeadlines:
+        """Ver el calendario fiscal
+
+        Las obligaciones del RFC del emisor (pagos provisionales, DIOT, contabilidad electrónica, declaración anual…) de hace 60 días a 120 adelante, con su fecha límite, los días hábiles que faltan y si ya se presentó: según el SAT (declaraciones y envíos leídos con la e.firma) o marcada por una persona. Persona física: la pregunta de la regla 2.8.1.17 de cada año. Como Calendario fiscal en la app.
+
+        GET /v1/accounting/deadlines
+        https://fiscalisto.com/docs/api/referencia/contabilidad/get-tax-deadlines
+        """
+        result: TaxDeadlines = self._client.request(
+            "GET", "/v1/accounting/deadlines", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def set_close_step(
+        self,
+        params: SetCloseStepParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CloseStep:
+        """Marcar un paso del cierre o una obligación
+
+        Marca como hecho (o desmarca) un paso del Cierre del mes o una obligación del calendario fiscal (su step en GET /v1/accounting/deadlines), como en la app. Es la palabra de quien lo marca: lo que el SAT muestra presentado cuenta aunque no se marque.
+
+        POST /v1/accounting/close_steps
+        https://fiscalisto.com/docs/api/referencia/contabilidad/set-close-step
+        """
+        result: CloseStep = self._client.request(
+            "POST", "/v1/accounting/close_steps", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def set_income_up_to4m(
+        self,
+        params: SetIncomeUpTo4mParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IncomeUpTo4m:
+        """Contestar si los ingresos de un año pasaron de $4 millones
+
+        Persona física con actividad empresarial, arrendamiento o plataformas: si sus ingresos de income_year no pasaron de $4,000,000, no presenta la DIOT ni la contabilidad electrónica del año siguiente (regla 2.8.1.17 RMF). Cada año se contesta aparte; null borra la respuesta. Un emisor persona moral contesta parameter_invalid en issuer.
+
+        POST /v1/accounting/income_up_to_4m
+        https://fiscalisto.com/docs/api/referencia/contabilidad/set-income-up-to4m
+        """
+        result: IncomeUpTo4m = self._client.request(
+            "POST", "/v1/accounting/income_up_to_4m", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
     def cross_check_cfdi(
         self,
         params: GetCrossCheckCfdiParams,
@@ -10312,6 +14217,49 @@ class AccountingResource:
         )
         return result
 
+    def update_account(
+        self,
+        number: str,
+        params: UpdateLedgerAccountParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> LedgerAccount:
+        """Cambiar una cuenta del catálogo
+
+        Cambia el nombre, el número o el código agrupador de una cuenta, como «Editar» en Catálogo de cuentas; lo que no mande se queda igual. El catálogo es de toda la empresa (sus RFC lo comparten): una llave limitada a algunos emisores contesta issuer_not_allowed. Las pólizas, la balanza y la contabilidad electrónica usan el cambio desde ese momento y va a la bitácora.
+
+        POST /v1/accounting/accounts/{number}
+        https://fiscalisto.com/docs/api/referencia/contabilidad/update-ledger-account
+        """
+        result: LedgerAccount = self._client.request(
+            "POST", f"/v1/accounting/accounts/{_path(number)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete_account(
+        self,
+        number: str,
+        params: DeleteLedgerAccountParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Borrar una cuenta del catálogo
+
+        Borra una cuenta que se agregó al catálogo (las del catálogo base no se borran). Si la usa una póliza, los saldos iniciales, una factura o una regla, contesta parameter_invalid con dónde cambiarla antes. Como el cambio, necesita una llave de todos los emisores de la empresa.
+
+        DELETE /v1/accounting/accounts/{number}
+        https://fiscalisto.com/docs/api/referencia/contabilidad/delete-ledger-account
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/accounting/accounts/{_path(number)}", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
     def consolidated_statements(
         self,
         params: GetConsolidatedStatementsParams,
@@ -10348,6 +14296,26 @@ class AccountingResource:
         """
         result: bytes = self._client.request(
             "GET", "/v1/accounting/electronic_accounting", query=params, result="bytes", timeout=timeout, max_retries=max_retries
+        )
+        return result
+
+    def electronic_accounting_receipts(
+        self,
+        params: GetElectronicAccountingReceiptsParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ElectronicAccountingReceipts:
+        """Ver la contabilidad electrónica que recibió el SAT
+
+        Los envíos de contabilidad electrónica que el SAT tiene del RFC del emisor en un año (catálogo, balanzas, pólizas y auxiliares), con su folio, cuándo los recibió y su estado, leídos con la e.firma guardada. Como Contabilidad electrónica › Enviada al SAT. Necesita el permiso «Ver descargas y cumplimiento».
+
+        GET /v1/accounting/electronic_accounting_receipts
+        https://fiscalisto.com/docs/api/referencia/contabilidad/get-electronic-accounting-receipts
+        """
+        result: ElectronicAccountingReceipts = self._client.request(
+            "GET", "/v1/accounting/electronic_accounting_receipts", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -10445,6 +14413,116 @@ class AccountingResource:
         """
         result: str = self._client.request(
             "GET", "/v1/accounting/ieps_customers/file", query=params, result="text", timeout=timeout, max_retries=max_retries
+        )
+        return result
+
+
+class VatRefundRequestsResource:
+    """Contabilidad: fiscalisto.vat_refund_requests."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListVatRefundRequestsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> VatRefundRequestList:
+        """Listar las solicitudes de devolución de IVA
+
+        El seguimiento de las solicitudes de devolución de IVA del emisor, el mes más reciente primero, con los plazos que calculamos: cuándo debe resolver el SAT, cuándo vence un requerimiento, si el SAT va tarde y hasta cuándo hay recurso de una negativa. Como Devolución de IVA en la app.
+
+        GET /v1/accounting/vat_refund_requests
+        https://fiscalisto.com/docs/api/referencia/contabilidad/list-vat-refund-requests
+        """
+        result: VatRefundRequestList = self._client.request(
+            "GET", "/v1/accounting/vat_refund_requests", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreateVatRefundRequestParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> VatRefundRequest:
+        """Registrar una solicitud de devolución de IVA
+
+        Registra una solicitud que presentó (o prepara) en el SAT, como «Registrar solicitud» en Devolución de IVA. No presenta nada en el SAT: eso se hace en el FED con la e.firma. Una del mismo mes que siga en trámite contesta parameter_invalid en month; las fechas no pueden ser futuras.
+
+        POST /v1/accounting/vat_refund_requests
+        https://fiscalisto.com/docs/api/referencia/contabilidad/create-vat-refund-request
+        """
+        result: VatRefundRequest = self._client.request(
+            "POST", "/v1/accounting/vat_refund_requests", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> VatRefundRequest:
+        """Ver una solicitud de devolución de IVA
+
+        La solicitud (vtr_…) con sus plazos de hoy.
+
+        GET /v1/accounting/vat_refund_requests/{id}
+        https://fiscalisto.com/docs/api/referencia/contabilidad/get-vat-refund-request
+        """
+        result: VatRefundRequest = self._client.request(
+            "GET", f"/v1/accounting/vat_refund_requests/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdateVatRefundRequestParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> VatRefundRequest:
+        """Actualizar una solicitud de devolución de IVA
+
+        Cambia lo que mande (un requerimiento, la resolución, el depósito); lo demás se queda igual. information_requests, si lo manda, reemplaza la lista.
+
+        POST /v1/accounting/vat_refund_requests/{id}
+        https://fiscalisto.com/docs/api/referencia/contabilidad/update-vat-refund-request
+        """
+        result: VatRefundRequest = self._client.request(
+            "POST", f"/v1/accounting/vat_refund_requests/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Borrar una solicitud de devolución de IVA
+
+        Borra su seguimiento. En el SAT no cambia nada.
+
+        DELETE /v1/accounting/vat_refund_requests/{id}
+        https://fiscalisto.com/docs/api/referencia/contabilidad/delete-vat-refund-request
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/accounting/vat_refund_requests/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -10552,6 +14630,88 @@ class ManualEntriesResource:
         """
         result: Deleted = self._client.request(
             "DELETE", f"/v1/accounting/manual_entries/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list_files(
+        self,
+        id: str,
+        params: ListManualEntryFilesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ManualEntryFileList:
+        """Listar los archivos de una póliza a mano
+
+        Los archivos guardados con la póliza (el estado de cuenta, un contrato, el cálculo de una provisión), el más nuevo primero, como «Archivos» en la póliza de la app.
+
+        GET /v1/accounting/manual_entries/{id}/files
+        https://fiscalisto.com/docs/api/referencia/contabilidad/list-manual-entry-files
+        """
+        result: ManualEntryFileList = self._client.request(
+            "GET", f"/v1/accounting/manual_entries/{_path(id)}/files", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def upload_file(
+        self,
+        id: str,
+        params: UploadManualEntryFileParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ManualEntryFile:
+        """Guardar un archivo con una póliza a mano
+
+        Guarda un archivo con la póliza: PDF, imagen, Word, Excel, CSV, XML o ZIP, hasta 20 por póliza. Se revisa que sea lo que dice su extensión y cuenta en el espacio de su plan; sin espacio, o con un tipo que no se acepta, contesta parameter_invalid en file.
+
+        POST /v1/accounting/manual_entries/{id}/files
+        https://fiscalisto.com/docs/api/referencia/contabilidad/upload-manual-entry-file
+        """
+        result: ManualEntryFile = self._client.request(
+            "POST", f"/v1/accounting/manual_entries/{_path(id)}/files", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def download_file(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> str:
+        """Descargar un archivo de una póliza
+
+        El archivo como se subió, siempre como descarga.
+
+        GET /v1/accounting/manual_entry_files/{id}/download
+        https://fiscalisto.com/docs/api/referencia/contabilidad/download-manual-entry-file
+        """
+        result: str = self._client.request(
+            "GET", f"/v1/accounting/manual_entry_files/{_path(id)}/download", result="text", timeout=timeout, max_retries=max_retries
+        )
+        return result
+
+    def delete_file(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> Deleted:
+        """Borrar un archivo de una póliza
+
+        Lo borra para siempre; la póliza no cambia.
+
+        DELETE /v1/accounting/manual_entry_files/{id}
+        https://fiscalisto.com/docs/api/referencia/contabilidad/delete-manual-entry-file
+        """
+        result: Deleted = self._client.request(
+            "DELETE", f"/v1/accounting/manual_entry_files/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -11009,6 +15169,26 @@ class ClosedPeriodResource:
         """
         result: ClosedPeriod = self._client.request(
             "POST", "/v1/accounting/closed_period", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def changes(
+        self,
+        params: GetClosedPeriodChangesParams,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ClosedPeriodChanges:
+        """Ver qué cambió en un mes cerrado
+
+        Las cuentas cuyos cargos, abonos o saldo final ya no son los de cuando se cerró el mes, y los CFDI del mes que llegaron o se cancelaron después (lo que probablemente lo cambió), como avisa Cierre del mes. changed es false si el mes no está cerrado, se cerró antes de que se guardaran sus saldos o nada cambió.
+
+        GET /v1/accounting/closed_period/changes
+        https://fiscalisto.com/docs/api/referencia/contabilidad/get-closed-period-changes
+        """
+        result: ClosedPeriodChanges = self._client.request(
+            "GET", "/v1/accounting/closed_period/changes", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -11534,6 +15714,27 @@ class ConsolidationEliminationsResource:
         """
         result: ConsolidationElimination = self._client.request(
             "POST", "/v1/accounting/consolidation_eliminations", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def copy(
+        self,
+        params: CopyConsolidationEliminationsParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ConsolidationEliminationList:
+        """Copiar las eliminaciones del mes anterior
+
+        Copia a month las eliminaciones del mes anterior, como «Copiar del mes anterior» en Consolidación; contesta la lista copiada. Un mes que ya tiene eliminaciones, o un mes anterior sin ellas, contesta parameter_invalid en month. Son de toda la empresa: una llave limitada a algunos emisores contesta issuer_not_allowed.
+
+        POST /v1/accounting/consolidation_eliminations/copy
+        https://fiscalisto.com/docs/api/referencia/contabilidad/copy-consolidation-eliminations
+        """
+        result: ConsolidationEliminationList = self._client.request(
+            "POST", "/v1/accounting/consolidation_eliminations/copy", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -12298,6 +16499,187 @@ class RecurringInvoicesResource:
         """
         result: Invoice = self._client.request(
             "POST", f"/v1/recurring_invoices/{_path(id)}/run", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_inpc(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> RecurringInvoiceInpc:
+        """Ver su actualización por INPC
+
+        Si su precio sube cada año lo que subió el INPC (una renta, una iguala): en qué mes, desde qué INPC base, con qué tope y mínimo, y si se aplica solo o espera a que lo decida.
+
+        GET /v1/recurring_invoices/{id}/inpc
+        https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/get-recurring-invoice-inpc
+        """
+        result: RecurringInvoiceInpc = self._client.request(
+            "GET", f"/v1/recurring_invoices/{_path(id)}/inpc", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_inpc(
+        self,
+        id: str,
+        params: UpdateRecurringInvoiceInpcParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> RecurringInvoiceInpc:
+        """Actualizar con el INPC cada año
+
+        Como «Actualizar con el INPC cada año» en la app: cada año, en month, su precio sube lo que subió el INPC desde base_period. La primera vez month y base_period son obligatorios; después, lo que no mande se queda como está. Con apply propose, el ajuste espera en GET /v1/inpc_adjustments. En una empresa, lo cambia la persona que creó la llave si puede cambiar precios (productos:editar); apply auto en una recurrente que se timbra sola pide además que esa persona pueda timbrarla sin aprobación.
+
+        POST /v1/recurring_invoices/{id}/inpc
+        https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/update-recurring-invoice-inpc
+        """
+        result: RecurringInvoiceInpc = self._client.request(
+            "POST", f"/v1/recurring_invoices/{_path(id)}/inpc", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def delete_inpc(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> RecurringInvoiceInpc:
+        """Dejar de actualizar con el INPC
+
+        Su precio ya no sube con el INPC; un ajuste por decidir se va con ella. Contesta cómo queda (enabled false).
+
+        DELETE /v1/recurring_invoices/{id}/inpc
+        https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/delete-recurring-invoice-inpc
+        """
+        result: RecurringInvoiceInpc = self._client.request(
+            "DELETE", f"/v1/recurring_invoices/{_path(id)}/inpc", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class InpcAdjustmentsResource:
+    """Facturas recurrentes: fiscalisto.inpc_adjustments."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListInpcAdjustmentsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InpcAdjustmentList:
+        """Listar ajustes por INPC por decidir
+
+        Los ajustes anuales por INPC que esperan su decisión (también en Pendientes): de cuánto a cuánto sube cada recurrente y cómo se calculó; waiting_for_index si falta el INPC (acéptelo con factor).
+
+        GET /v1/inpc_adjustments
+        https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/list-inpc-adjustments
+        """
+        result: InpcAdjustmentList = self._client.request(
+            "GET", "/v1/inpc_adjustments", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def accept(
+        self,
+        id: str,
+        params: AcceptInpcAdjustmentParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InpcAdjustment:
+        """Aceptar un ajuste por INPC
+
+        «Aceptar» (el del INPC) o «Cambiar…» (con factor o new_amount). La recurrente se repite con el precio nuevo y, si así está, se le escribe al cliente. En una empresa, lo hace la persona que creó la llave si puede cambiar precios (productos:editar) y, si la recurrente se timbra sola, puede timbrarla sin aprobación.
+
+        POST /v1/inpc_adjustments/{id}/accept
+        https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/accept-inpc-adjustment
+        """
+        result: InpcAdjustment = self._client.request(
+            "POST", f"/v1/inpc_adjustments/{_path(id)}/accept", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def keep(
+        self,
+        id: str,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InpcAdjustment:
+        """Mantener el precio
+
+        «Mantener el precio» este año: no cambia nada y el próximo ajuste parte de este mes.
+
+        POST /v1/inpc_adjustments/{id}/keep
+        https://fiscalisto.com/docs/api/referencia/facturas-recurrentes/keep-inpc-adjustment
+        """
+        result: InpcAdjustment = self._client.request(
+            "POST", f"/v1/inpc_adjustments/{_path(id)}/keep", idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class PendingItemsResource:
+    """Facturas: fiscalisto.pending_items."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list(
+        self,
+        params: ListPendingItemsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PendingItemList:
+        """Listar pendientes
+
+        Como Pendientes en la app: lo que ya pasó y necesita una factura o una decisión, con por qué y cuánto: borradores listos (se timbran con POST /v1/invoices/{id}/stamp), recurrentes que fallaron, cotizaciones aceptadas, facturas globales de tickets, ajustes por INPC, pagos y correcciones que pidieron sus clientes, y clientes que toca facturar. Del RFC del emisor.
+
+        GET /v1/pending_items
+        https://fiscalisto.com/docs/api/referencia/facturas/list-pending-items
+        """
+        result: PendingItemList = self._client.request(
+            "GET", "/v1/pending_items", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def dismiss(
+        self,
+        id: str,
+        params: DismissPendingItemParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> PendingItem:
+        """Esconder un pendiente
+
+        Como «Este mes no» o «Todavía no»: lo esconde hasta el mes que entra o por 7 días, sin cambiar nada más. En una empresa, lo hace la persona que creó la llave si puede hacer borradores (facturar:borradores).
+
+        POST /v1/pending_items/{id}/dismiss
+        https://fiscalisto.com/docs/api/referencia/facturas/dismiss-pending-item
+        """
+        result: PendingItem = self._client.request(
+            "POST", f"/v1/pending_items/{_path(id)}/dismiss", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -13303,6 +17685,21 @@ class FiscalistoApi(Core):
         return CustomersResource(self)
 
     @cached_property
+    def collection_settings(self) -> CollectionSettingsResource:
+        """Cuentas por cobrar."""
+        return CollectionSettingsResource(self)
+
+    @cached_property
+    def collection_reminders(self) -> CollectionRemindersResource:
+        """Cuentas por cobrar."""
+        return CollectionRemindersResource(self)
+
+    @cached_property
+    def online_payment_settings(self) -> OnlinePaymentSettingsResource:
+        """Cuentas por cobrar."""
+        return OnlinePaymentSettingsResource(self)
+
+    @cached_property
     def cash_forecast(self) -> CashForecastResource:
         """Flujo de efectivo."""
         return CashForecastResource(self)
@@ -13386,6 +17783,26 @@ class FiscalistoApi(Core):
     def imss_files(self) -> ImssFilesResource:
         """Nómina."""
         return ImssFilesResource(self)
+
+    @cached_property
+    def idse(self) -> IdseResource:
+        """Nómina."""
+        return IdseResource(self)
+
+    @cached_property
+    def idse_submissions(self) -> IdseSubmissionsResource:
+        """Nómina."""
+        return IdseSubmissionsResource(self)
+
+    @cached_property
+    def idse_lotes(self) -> IdseLotesResource:
+        """Nómina."""
+        return IdseLotesResource(self)
+
+    @cached_property
+    def idse_emisiones(self) -> IdseEmisionesResource:
+        """Nómina."""
+        return IdseEmisionesResource(self)
 
     @cached_property
     def employee_deductions(self) -> EmployeeDeductionsResource:
@@ -13638,6 +18055,96 @@ class FiscalistoApi(Core):
         return ProductionOrdersResource(self)
 
     @cached_property
+    def purchase_orders(self) -> PurchaseOrdersResource:
+        """Órdenes de compra."""
+        return PurchaseOrdersResource(self)
+
+    @cached_property
+    def direct_purchases(self) -> DirectPurchasesResource:
+        """Órdenes de compra."""
+        return DirectPurchasesResource(self)
+
+    @cached_property
+    def purchase_order_payments(self) -> PurchaseOrderPaymentsResource:
+        """Órdenes de compra."""
+        return PurchaseOrderPaymentsResource(self)
+
+    @cached_property
+    def purchase_approval_steps(self) -> PurchaseApprovalStepsResource:
+        """Órdenes de compra."""
+        return PurchaseApprovalStepsResource(self)
+
+    @cached_property
+    def purchase_projects(self) -> PurchaseProjectsResource:
+        """Órdenes de compra."""
+        return PurchaseProjectsResource(self)
+
+    @cached_property
+    def purchase_schedules(self) -> PurchaseSchedulesResource:
+        """Órdenes de compra."""
+        return PurchaseSchedulesResource(self)
+
+    @cached_property
+    def supplier_portal_settings(self) -> SupplierPortalSettingsResource:
+        """Portal de proveedores."""
+        return SupplierPortalSettingsResource(self)
+
+    @cached_property
+    def supplier_portal_requirements(self) -> SupplierPortalRequirementsResource:
+        """Portal de proveedores."""
+        return SupplierPortalRequirementsResource(self)
+
+    @cached_property
+    def portal_suppliers(self) -> PortalSuppliersResource:
+        """Portal de proveedores."""
+        return PortalSuppliersResource(self)
+
+    @cached_property
+    def payment_plan_templates(self) -> PaymentPlanTemplatesResource:
+        """Órdenes de compra."""
+        return PaymentPlanTemplatesResource(self)
+
+    @cached_property
+    def requisitions(self) -> RequisitionsResource:
+        """Órdenes de compra."""
+        return RequisitionsResource(self)
+
+    @cached_property
+    def supplier_products(self) -> SupplierProductsResource:
+        """Órdenes de compra."""
+        return SupplierProductsResource(self)
+
+    @cached_property
+    def supplier_price_requests(self) -> SupplierPriceRequestsResource:
+        """Órdenes de compra."""
+        return SupplierPriceRequestsResource(self)
+
+    @cached_property
+    def stock_transfers(self) -> StockTransfersResource:
+        """Inventario."""
+        return StockTransfersResource(self)
+
+    @cached_property
+    def stock_counts(self) -> StockCountsResource:
+        """Inventario."""
+        return StockCountsResource(self)
+
+    @cached_property
+    def inventory_settings(self) -> InventorySettingsResource:
+        """Inventario."""
+        return InventorySettingsResource(self)
+
+    @cached_property
+    def reorder_suggestions(self) -> ReorderSuggestionsResource:
+        """Inventario."""
+        return ReorderSuggestionsResource(self)
+
+    @cached_property
+    def inventory_report(self) -> InventoryReportResource:
+        """Inventario."""
+        return InventoryReportResource(self)
+
+    @cached_property
     def sat_catalogs(self) -> SatCatalogsResource:
         """Catálogos del SAT."""
         return SatCatalogsResource(self)
@@ -13673,6 +18180,16 @@ class FiscalistoApi(Core):
         return PermissionsResource(self)
 
     @cached_property
+    def org_chart(self) -> OrgChartResource:
+        """Equipo."""
+        return OrgChartResource(self)
+
+    @cached_property
+    def approval_policy(self) -> ApprovalPolicyResource:
+        """Equipo."""
+        return ApprovalPolicyResource(self)
+
+    @cached_property
     def exports(self) -> ExportsResource:
         """Exportaciones."""
         return ExportsResource(self)
@@ -13693,9 +18210,19 @@ class FiscalistoApi(Core):
         return SatRetentionsResource(self)
 
     @cached_property
-    def portal_suppliers(self) -> PortalSuppliersResource:
-        """Portal de proveedores."""
-        return PortalSuppliersResource(self)
+    def stamp_queue(self) -> StampQueueResource:
+        """Facturas."""
+        return StampQueueResource(self)
+
+    @cached_property
+    def approval_requests(self) -> ApprovalRequestsResource:
+        """Facturas."""
+        return ApprovalRequestsResource(self)
+
+    @cached_property
+    def cancellation_requests(self) -> CancellationRequestsResource:
+        """Descargas del SAT."""
+        return CancellationRequestsResource(self)
 
     @cached_property
     def supplier_invoices(self) -> SupplierInvoicesResource:
@@ -13746,6 +18273,11 @@ class FiscalistoApi(Core):
     def accounting(self) -> AccountingResource:
         """Contabilidad."""
         return AccountingResource(self)
+
+    @cached_property
+    def vat_refund_requests(self) -> VatRefundRequestsResource:
+        """Contabilidad."""
+        return VatRefundRequestsResource(self)
 
     @cached_property
     def manual_entries(self) -> ManualEntriesResource:
@@ -13881,6 +18413,16 @@ class FiscalistoApi(Core):
     def recurring_invoices(self) -> RecurringInvoicesResource:
         """Facturas recurrentes."""
         return RecurringInvoicesResource(self)
+
+    @cached_property
+    def inpc_adjustments(self) -> InpcAdjustmentsResource:
+        """Facturas recurrentes."""
+        return InpcAdjustmentsResource(self)
+
+    @cached_property
+    def pending_items(self) -> PendingItemsResource:
+        """Facturas."""
+        return PendingItemsResource(self)
 
     @cached_property
     def quotes(self) -> QuotesResource:

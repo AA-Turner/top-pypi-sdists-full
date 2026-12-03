@@ -20,8 +20,7 @@ T = TypeVar("T", bound="AssistantEscalation")
 class AssistantEscalation:
     """
     Attributes:
-        ticket_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        ticket_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         merged (TicketMerge | Unset): Present only on a `createTicket` (or assistant hand-off) answered with an EXISTING
             ticket by the spam guard (s1014 TICKETSPAM).
     """

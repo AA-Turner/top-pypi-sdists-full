@@ -28,6 +28,7 @@ from pgtask import (
     JSONValue,
     Task,
     TaskRegistry,
+    TaskUpdate,
     TransactionConnection,
     Worker,
 )
@@ -42,6 +43,7 @@ def anyio_backend() -> str:
 def test_public_python_contract() -> None:
     assert pgtask.__all__ == [
         "BatchTransactionConnection",
+        "Checkpoint",
         "Client",
         "EnqueueRequest",
         "JSONValue",
@@ -54,6 +56,7 @@ def test_public_python_contract() -> None:
         "TaskResult",
         "TaskState",
         "TaskSuspended",
+        "TaskUpdate",
         "TransactionConnection",
         "Worker",
         "get_current_task",
@@ -99,6 +102,7 @@ async def test_python_worker_executes_a_registered_async_handler() -> None:
     queue_name = f"python-{os.urandom(8).hex()}"
     registry = TaskRegistry(queue_name)
     attempts: list[tuple[int, int]] = []
+    run_at = datetime(2026, 1, 1, microsecond=873590, tzinfo=timezone.utc)
 
     @registry.task("python.echo")
     async def echo(task: Task, payload: dict[str, int]) -> JSONValue:
@@ -108,7 +112,7 @@ async def test_python_worker_executes_a_registered_async_handler() -> None:
         assert task.headers == {}
         assert task.state == "running"
         assert task.max_attempts == 5
-        assert task.run_at >= task.created_at
+        assert task.run_at == run_at
         return {"echo": cast(JSONValue, payload), "attempt": task.attempt}
 
     @registry.task("python.retry", retry_delay=0.001)
@@ -120,7 +124,7 @@ async def test_python_worker_executes_a_registered_async_handler() -> None:
         return {"attempt": task.attempt}
 
     worker = Worker(database_url, registry, concurrency=2, poll_interval=30.0)
-    task = await client.enqueue(echo.request({"value": 42}))
+    task = await client.enqueue(echo.request({"value": 42}, run_at=run_at))
     retry_task = await client.enqueue(retry.request({}))
     pending = await task.inspect()
     assert pending is not None
@@ -138,6 +142,95 @@ async def test_python_worker_executes_a_registered_async_handler() -> None:
     assert attempts == [(1, 0), (2, 1)]
     worker.shutdown()
     await running
+
+
+@pytest.mark.anyio
+async def test_watch_yields_each_update_until_the_task_finishes() -> None:
+    database_url = os.environ["PGTASK_DATABASE_URL"]
+    client = await Client.connect(database_url)
+    await client.migrate()
+    registry = TaskRegistry(f"python-watch-{os.urandom(8).hex()}")
+    continue_to_full = asyncio.Event()
+    finish = asyncio.Event()
+
+    @registry.task("python.progress")
+    async def progress(task: Task, payload: int) -> int:
+        async def half() -> int:
+            return payload // 2
+
+        async def full() -> int:
+            return payload
+
+        await task.step("half", half)
+        await continue_to_full.wait()
+        await task.step("full", full)
+        await finish.wait()
+        return payload
+
+    handle = await client.enqueue(progress.request(50))
+    worker = Worker(database_url, registry)
+    updates = handle.watch()
+
+    pending = await anext(updates)
+    assert pending == TaskUpdate(state="pending", checkpoints=[], result=None, error=None, completed_at=None)
+
+    running = asyncio.create_task(worker.run())
+    try:
+        # Every update must arrive on its notification, well before the 30 second refresh.
+        halfway = await asyncio.wait_for(anext(updates), timeout=5)
+        assert halfway.state == "running"
+        assert [(step.step_name, step.occurrence, step.value) for step in halfway.checkpoints] == [("half", 0, 25)]
+        assert halfway.checkpoints[0].created_at <= datetime.now(timezone.utc)
+
+        continue_to_full.set()
+        complete = await asyncio.wait_for(anext(updates), timeout=5)
+        assert complete.state == "running"
+        assert complete.checkpoints[0] == halfway.checkpoints[0]
+        assert [(step.step_name, step.occurrence, step.value) for step in complete.checkpoints[1:]] == [("full", 0, 50)]
+
+        finish.set()
+        finished = await asyncio.wait_for(anext(updates), timeout=5)
+        assert finished.state == "succeeded"
+        assert finished.checkpoints == complete.checkpoints
+        assert finished.result == 50
+        assert finished.error is None
+        assert finished.completed_at is not None
+
+        with pytest.raises(StopAsyncIteration):
+            await anext(updates)
+    finally:
+        continue_to_full.set()
+        finish.set()
+        worker.shutdown()
+        await running
+
+
+@pytest.mark.anyio
+async def test_watch_survives_a_timeout_and_skips_wakeups_that_change_nothing() -> None:
+    client = await Client.connect(os.environ["PGTASK_DATABASE_URL"])
+    request: EnqueueRequest[JSONValue] = EnqueueRequest(
+        "python.unclaimed", {}, queue_name=f"python-watch-{os.urandom(8).hex()}"
+    )
+    handle = await client.enqueue(request)
+    updates = handle.watch()
+    assert (await anext(updates)).state == "pending"
+
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(anext(updates), timeout=0.2)
+
+    # A signal wakes the watcher, but nobody runs the task, so its state and checkpoints stay the same.
+    waiting = asyncio.ensure_future(anext(updates))
+    await handle.signal("ignored", {})
+    await asyncio.sleep(0.5)
+    assert not waiting.done()
+
+    assert await handle.cancel()
+    cancelled = await asyncio.wait_for(waiting, timeout=5)
+    assert cancelled.state == "cancelled"
+    assert cancelled.checkpoints == []
+    assert cancelled.completed_at is not None
+    with pytest.raises(StopAsyncIteration):
+        await anext(updates)
 
 
 async def wait_for_claim_batches(
@@ -219,7 +312,9 @@ async def test_client_timeout_absence_signal_and_transactional_rollback() -> Non
     batched = await client.enqueue_many(batch_requests)
     assert [handle.id for handle in batched] == [handle.id for handle in expected_batch]
     assert await task.result(timeout=0.001) is None
-    assert await client.task("00000000-0000-0000-0000-000000000000").inspect() is None
+    absent = client.task("00000000-0000-0000-0000-000000000000")
+    assert await absent.inspect() is None
+    assert [update async for update in absent.watch()] == []
     assert await task.signal("approval", {"approved": True}) == {"approved": True}
 
     connection = await AsyncConnection.connect(database_url)
@@ -646,6 +741,89 @@ async def test_step_raises_the_operations_own_exception() -> None:
     assert "lookup" in cast(list[str], result["frames"])
     assert outcomes[1] is not None
     assert outcomes[1].result == "TaskSuspended: not a durable call"
+
+
+@pytest.mark.anyio
+async def test_step_value_over_the_checkpoint_limit_fails_the_task_without_running_the_step_again() -> None:
+    database_url = os.environ["PGTASK_DATABASE_URL"]
+    client = await Client.connect(database_url)
+    registry = TaskRegistry(f"python-step-size-{os.urandom(8).hex()}")
+    step_runs = 0
+    raised: list[str] = []
+
+    @registry.task("step.sized", retry_delay=0.001)
+    async def sized(task: Task, characters: int) -> str:
+        async def fetch() -> str:
+            nonlocal step_runs
+            step_runs += 1
+            return "x" * characters
+
+        try:
+            await task.step("fetch", fetch)
+        except pgtask.NonRetryableError as error:
+            raised.append(str(error))
+            raise
+        return "done"
+
+    # The two quotes of the JSON string count towards the 1 MiB limit.
+    fits = await client.enqueue(sized.request(1_048_574))
+    too_large = await client.enqueue(sized.request(1_048_575))
+    worker = Worker(database_url, registry, concurrency=2)
+    running = asyncio.create_task(worker.run())
+    outcomes = [await fits.result(timeout=10), await too_large.result(timeout=10)]
+    worker.shutdown()
+    await running
+
+    message = "the value of step `fetch` occurrence 0 is 1048577 bytes, over the 1048576 byte checkpoint limit"
+    assert outcomes[0] is not None
+    assert (outcomes[0].state, outcomes[0].result) == ("succeeded", "done")
+    assert outcomes[1] is not None
+    assert outcomes[1].state == "failed"
+    assert outcomes[1].error == {
+        "type": "handler_error",
+        "message": f"NonRetryableError: {message}",
+        "retryable": False,
+    }
+    assert raised == [message]
+    assert step_runs == 2
+
+
+@pytest.mark.anyio
+async def test_spawn_of_a_child_postgres_rejects_fails_the_parent_without_running_it_again() -> None:
+    database_url = os.environ["PGTASK_DATABASE_URL"]
+    client = await Client.connect(database_url)
+    registry = TaskRegistry(f"python-spawn-size-{os.urandom(8).hex()}")
+    parent_runs = 0
+    raised: list[str] = []
+
+    @registry.task("spawn.parent", retry_delay=0.001)
+    async def parent(task: Task, payload: None) -> str:
+        nonlocal parent_runs
+        parent_runs += 1
+        # One byte over the 1 MiB payload limit, counting the two quotes of the JSON string.
+        child: EnqueueRequest[JSONValue] = EnqueueRequest(
+            "spawn.child", "x" * 1_048_575, queue_name=registry.queue_name
+        )
+        try:
+            return await task.spawn("spawn", child)
+        except pgtask.NonRetryableError as error:
+            raised.append(str(error))
+            raise
+
+    handle = await client.enqueue(parent.request(None))
+    worker = Worker(database_url, registry)
+    running = asyncio.create_task(worker.run())
+    outcome = await handle.result(timeout=10)
+    worker.shutdown()
+    await running
+
+    assert outcome is not None
+    assert outcome.state == "failed"
+    error = cast(dict[str, JSONValue], outcome.error)
+    assert (error["type"], error["retryable"]) == ("handler_error", False)
+    assert error["message"] == f"NonRetryableError: {raised[0]}"
+    assert "tasks_payload_size_check" in raised[0]
+    assert parent_runs == 1
 
 
 @pytest.mark.anyio

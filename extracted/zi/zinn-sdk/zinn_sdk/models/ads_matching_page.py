@@ -20,7 +20,7 @@ T = TypeVar("T", bound="AdsMatchingPage")
 
 @_attrs_define
 class AdsMatchingPage:
-    """One matching landing page for one ad group on a site hosted with us (za-N6, docs/1006 §94).
+    """One matching landing page for one ad group on a site hosted with us (za-N6).
 
     Attributes:
         id (UUID):
@@ -32,9 +32,9 @@ class AdsMatchingPage:
         language (str): The site's own language; the page is written in it.
         languages (list[str]): The other languages it is translated into.
         keywords (list[str]):
-        rival (str): za-109 (docs/1006.d/features/za-109-alternative-pages.md): the competitor this ad group is named
-            after, from the org's competitor registry; "" for a plain matching page. A rival's page is an "alternative to
-            <rival>" page: its headline names the rival in text only, and no line compares.
+        rival (str): the competitor this ad group is named after, from the org's competitor registry; "" for a plain
+            matching page. A rival's page is an "alternative to <rival>" page: its headline names the rival in text only,
+            and no line compares.
         rival_name (str): The rival's name as written on the page ("" for a plain page).
         facts (list[AdsMatchingPageFactsItem]): za-109: what the rival's OWN public page says, word for word, with that
             page's address and the date it was read. Empty when we do not know the rival's address (never guessed).

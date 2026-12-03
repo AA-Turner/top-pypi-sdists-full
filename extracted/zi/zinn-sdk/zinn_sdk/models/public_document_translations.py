@@ -17,7 +17,7 @@ T = TypeVar("T", bound="PublicDocumentTranslations")
 class PublicDocumentTranslations:
     """
     Attributes:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         object_ref (str): The document these fields belong to, echoed back. Example: page:hosting.
         fields (PublicDocumentTranslationsFields): `field -> translated text`, flat. The field names are the ones the
             CMS walker (`cms/src/lib/snapshotKeys.ts`) assigns when it collects a document's translatable leaves, so the

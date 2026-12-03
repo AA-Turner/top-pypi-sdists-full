@@ -98,7 +98,7 @@ def sync_detailed(
     `ads.alert.started`). Every delivery is signed `X-Zinn-Signature: sha256=<hmac-sha256 over "<X-Zinn-
     Timestamp>.<raw body>">`, carries `X-Zinn-Delivery` (dedupe on it) and `X-Zinn-Event`, is retried 1,
     5, 25, 125 and 625 minutes after a failure and appears in `GET /v1/notification-
-    connections/{id}/deliveries`. Read from our own rows (docs/1006 §70).
+    connections/{id}/deliveries`. Read from our own rows.
 
     Args:
         org_id (UUID | Unset):
@@ -136,7 +136,7 @@ def sync(
     `ads.alert.started`). Every delivery is signed `X-Zinn-Signature: sha256=<hmac-sha256 over "<X-Zinn-
     Timestamp>.<raw body>">`, carries `X-Zinn-Delivery` (dedupe on it) and `X-Zinn-Event`, is retried 1,
     5, 25, 125 and 625 minutes after a failure and appears in `GET /v1/notification-
-    connections/{id}/deliveries`. Read from our own rows (docs/1006 §70).
+    connections/{id}/deliveries`. Read from our own rows.
 
     Args:
         org_id (UUID | Unset):
@@ -169,7 +169,7 @@ async def asyncio_detailed(
     `ads.alert.started`). Every delivery is signed `X-Zinn-Signature: sha256=<hmac-sha256 over "<X-Zinn-
     Timestamp>.<raw body>">`, carries `X-Zinn-Delivery` (dedupe on it) and `X-Zinn-Event`, is retried 1,
     5, 25, 125 and 625 minutes after a failure and appears in `GET /v1/notification-
-    connections/{id}/deliveries`. Read from our own rows (docs/1006 §70).
+    connections/{id}/deliveries`. Read from our own rows.
 
     Args:
         org_id (UUID | Unset):
@@ -205,7 +205,7 @@ async def asyncio(
     `ads.alert.started`). Every delivery is signed `X-Zinn-Signature: sha256=<hmac-sha256 over "<X-Zinn-
     Timestamp>.<raw body>">`, carries `X-Zinn-Delivery` (dedupe on it) and `X-Zinn-Event`, is retried 1,
     5, 25, 125 and 625 minutes after a failure and appears in `GET /v1/notification-
-    connections/{id}/deliveries`. Read from our own rows (docs/1006 §70).
+    connections/{id}/deliveries`. Read from our own rows.
 
     Args:
         org_id (UUID | Unset):

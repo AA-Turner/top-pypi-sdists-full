@@ -19,7 +19,7 @@ T = TypeVar("T", bound="AdsNextCountry")
 
 @_attrs_define
 class AdsNextCountry:
-    """za-N10 (docs/1006 §NEXTCOUNTRY) — the next-country advisor.
+    """za-N10 — the next-country advisor.
 
     Attributes:
         mode (AdsNextCountryMode):

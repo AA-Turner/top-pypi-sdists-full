@@ -30,21 +30,21 @@ class TranslationSourceBatch:
                 and has nothing of its own to register, and inventing a filler item to carry a deletion is exactly the shape
                 nobody reviews properly.
             prune (TranslationPruneScope | Unset): Retire every registered source inside this scope that is NOT named in
-                `items` — the de-registration path (#735). Without it, a key deleted from the caller's catalogue leaves its
+                `items` — the de-registration path. Without it, a key deleted from the caller's catalogue leaves its
                 `TranslatableString` and all 57 `Translation` rows behind for ever.
                 ⛔ The scope is REQUIRED rather than a `prune: true` boolean, and that is the whole safety argument: the CMS
                 posts one document per request, so a boolean would make every page save retire every *other* page's strings.
                 Naming the scope means a prune can only affect rows the caller has just enumerated completely, and a mis-scoped
                 request deletes nothing instead of everything.
 
-                **A RE-KEY IS FREE (#4131).** A retiring source whose `source_text` is byte-identical to a surviving one in the
-                same scope hands its finished translations over instead of taking them to the grave — so a field that changes
-                KEY without changing its WORDING is not re-translated into 57 locales and not re-billed. Adoption is
-                deliberately conservative and silent when it cannot be certain: it fills only locales the survivor has not
-                already finished, moves only `up_to_date` rows, and does nothing at all when two SURVIVING keys want the same
-                text, because there is then no basis to prefer either. Several *retiring* rows sharing the text is not ambiguity
-                — they are generations of one field, so the richest is adopted. A genuine content edit has a different hash,
-                finds no candidate, and re-translates exactly as it should.
+                **A RE-KEY IS FREE.** A retiring source whose `source_text` is byte-identical to a surviving one in the same
+                scope hands its finished translations over instead of taking them to the grave — so a field that changes KEY
+                without changing its WORDING is not re-translated into 57 locales and not re-billed. Adoption is deliberately
+                conservative and silent when it cannot be certain: it fills only locales the survivor has not already finished,
+                moves only `up_to_date` rows, and does nothing at all when two SURVIVING keys want the same text, because there
+                is then no basis to prefer either. Several *retiring* rows sharing the text is not ambiguity — they are
+                generations of one field, so the richest is adopted. A genuine content edit has a different hash, finds no
+                candidate, and re-translates exactly as it should.
             prune_namespace (TranslationNamespacePrune | Unset): Retire every registered DOCUMENT under `ref_prefix` that is
                 not named in `expected_refs`. `TranslationPruneScope` retires fields inside one document; this retires documents
                 that have stopped existing.

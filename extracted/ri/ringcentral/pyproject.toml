@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools==84.2.1", "wheel==0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ringcentral"
+version = "1.0.1"
+description = "RingCentral Python SDK"
+readme = "README.md"
+authors = [{ name = "Kirill Konshin" }]
+keywords = ["sdk", "ringcentral", "connect", "platform", "api", "python"]
+requires-python = ">=3.11"
+dependencies = [
+    "certifi>=2026.10.19",
+    "observable~=1.0.3",
+    "requests>=2.33.0,<3",
+    "urllib3>=2.8.0,<3",
+    "websockets>=15,<18",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+
+[project.urls]
+Homepage = "https://github.com/ringcentral/ringcentral-python"
+Documentation = "https://ringcentral.github.io/ringcentral-python/ringcentral.html"
+"Issue Tracker" = "https://github.com/ringcentral/ringcentral-python/issues"
+
+[dependency-groups]
+dev = [
+    "coverage>=7.18.0",
+    "requests-mock>=1.2.0",
+    "python-dotenv>=1.2.4",
+    "twine",
+    "pdoc==16.0.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["ringcentral*"]
+namespaces = false

@@ -53,7 +53,7 @@ class TimeBillingRun:
         released_at (datetime.datetime | None | Unset):
         last_error (str | Unset):
         checkout_bill (None | TimeCheckoutBill | Unset): `null` for an agency invoice. For Zinn®'s own organisation, the
-            bill this run raised on Zinn®'s checkout (docs/670 §3), with its own net, tax and gross.
+            bill this run raised on Zinn®'s checkout, with its own net, tax and gross.
         actual (TimeBillingRunActual | Unset): What this run actually consumed, derived from the time entries rather
             than read off the run's stored columns — so a divergence is visible on the screen.
     """

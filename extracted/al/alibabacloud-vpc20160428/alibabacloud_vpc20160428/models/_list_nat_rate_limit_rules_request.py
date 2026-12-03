@@ -19,9 +19,7 @@ class ListNatRateLimitRulesRequest(DaraModel):
         rule_name: str = None,
         source_cidr: str = None,
     ):
-        # The client token that is used to ensure the idempotence of the request.
-        # 
-        # You can use the client to generate the value, and you must ensure that the value is unique among different requests. The client token can contain only ASCII characters.
+        # The client token that is used to ensure the idempotence of the request. You can use the client to generate the token, but you must make sure that the token is unique among different requests. The token can contain only ASCII characters.
         # 
         # > If you do not specify this parameter, the system automatically uses the **RequestId** of the API request as the **ClientToken**. The **RequestId** of each API request may be different.
         self.client_token = client_token
@@ -33,18 +31,18 @@ class ListNatRateLimitRulesRequest(DaraModel):
         # 
         # - If this is your first query or no next query is to be sent, ignore this parameter.
         # 
-        # - If a next query is to be sent, set the value to the **NextToken** value returned from the last call.
+        # - If a next query is to be sent, set the value to the **NextToken** value returned from the last API call.
         self.next_token = next_token
         self.owner_id = owner_id
         # The region ID of the NAT gateway.
         # 
-        # You can call the [DescribeRegions](https://help.aliyun.com/document_detail/36063.html) operation to obtain the region ID.
+        # You can call the [DescribeRegions](https://help.aliyun.com/document_detail/36063.html) operation to query the most recent region list.
         self.region_id = region_id
-        # The IDs of the rate limiting rules.
+        # The IDs of the rate limiting rules to be queried.
         self.rule_ids = rule_ids
         # The name of the rate limiting rule.
         self.rule_name = rule_name
-        # The source IP address CIDR block of the rate limiting rule.
+        # The source IP address range of the rate limiting rule to be queried.
         self.source_cidr = source_cidr
 
     def validate(self):

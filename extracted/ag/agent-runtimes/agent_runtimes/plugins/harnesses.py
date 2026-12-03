@@ -9,7 +9,7 @@ contributes its :class:`~agent_runtimes.plugins.points.HarnessContribution`
 (its spec and the ACP adapter that drives it) to the ``harness`` point, at
 ``order=0`` as the built-in plugin contributes its own, and its manifest is
 its harness spec (``agentspecs/harnesses``, generated into
-:mod:`agent_runtimes.specs.harnesses`; the user, 21 November 2026): its name
+:mod:`agent_runtimes.specs.harnesses`): its name
 and description, the distribution that ships it, its tags, and the whole
 spec under ``metadata.harness`` — the capabilities table a session relies on
 (``resume``, ``fork_history``, ``interrupt``, ``steering``, ``images``,
@@ -41,6 +41,8 @@ PLUGIN_VERSION = "1.0.0"
 HARNESS_KEY = "harness"
 #: Every harness plugin's icon.
 OCTICON = "terminal"
+#: And its emoji, for a host with no icon set (`datalayer plugins`).
+EMOJI = "🧰"
 #: The order of its contribution: the built-in plugin's.
 DEFAULT_ORDER = 0
 
@@ -58,6 +60,7 @@ def harness_manifest(spec: Any) -> PluginManifest:
         display_name=spec.name,
         description=" ".join(spec.description.split()),
         octicon=OCTICON,
+        emoji=EMOJI,
         package=PACKAGE,
         tags=["agent-runtimes", *spec.tags],
         dependencies=[BUILTIN_PLUGIN],

@@ -79,17 +79,17 @@ class Event(StrEnum):
     #: is: tracking, capture, agent_rules). The re-paste menu's Change settings runs it from a chat,
     #: stamped as the agent's install (PR34).
     WIZARD_AGENT_REMOVED = "wizard.agent_removed"
-    #: Sign out (wizard Account, `--action logout`, the Mac app): credentials released, plugins
-    #: kept. The server sees only a revoked token. Sent after release, identity pinned before (as
-    #: Uninstall).
+    #: Sign out (wizard Account, `--action logout`): credentials released, plugins kept. The server
+    #: sees only a revoked token. Sent after release, identity pinned before (as Uninstall).
     WIZARD_SIGNED_OUT = "wizard.signed_out"
     #: The Who records row switched the daemon on or off: its adoption funnel, the only switch
     #: (Richard 2026-09-29). `recorder`: where it went; `outcome`: `RecorderOutcome`, refusals
     #: included. An agent's install sends it when it applies who records.
     WIZARD_RECORDER_CHANGED = "wizard.recorder_changed"
-    #: Session transcripts were switched on or off (`probe capture`, the wizard row, the app,
-    #: `--no-capture`): `state` (`on`/`off`), `by` (`SwitchedBy`: person/agent/app), `agents`,
-    #: `outcome` (`done`/`failed`/`cancelled`). A chosen off, so nobody reads it as a fault.
+    #: Session transcripts were switched on or off (`probe capture`, the wizard row,
+    #: `--no-capture`): `state` (`on`/`off`), `by` (`SwitchedBy`: person/agent; `app` came from an
+    #: old desktop app), `agents`, `outcome` (`done`/`failed`/`cancelled`). A chosen off, so nobody
+    #: reads it as a fault.
     CAPTURE_SWITCHED = "capture.switched"
     #: `probe repair` ended (the re-paste menu's Reinstall or repair, `no_service`'s fix, a
     #: terminal): `outcome` (`RepairOutcome`: complete, incomplete, refused), `problems` (how many),
@@ -280,9 +280,8 @@ class Event(StrEnum):
     # Every front door that refuses to install says so once, so a person stuck on an unsupported
     # platform reaches us (a PostHog destination posts it to #probe-usage).
     #: Someone tried to install Probe where it does not run (Windows). Carries `surface`
-    #: (`dashboard`, `cli`, `launcher`; `desktop` when the app ran the CLI) and `os`; the
-    #: dashboard's carries the signed-in person, once per Install step it showed. A demand signal,
-    #: not breakage.
+    #: (`dashboard`, `cli`, `launcher`) and `os`; the dashboard's carries the signed-in person, once
+    #: per Install step it showed. A demand signal, not breakage.
     INSTALL_UNSUPPORTED_PLATFORM = "install.unsupported_platform"
 
     # --- Errors ---

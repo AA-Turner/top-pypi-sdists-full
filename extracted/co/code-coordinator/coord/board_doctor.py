@@ -164,6 +164,42 @@ CAUSE_BASELINE_RED = "baseline-red"
 #: reason` for the exact marker this reclassifier keys on.
 CAUSE_CHECKS_STALE_RACE = "checks-stale-race"
 
+#: #4269: a narrow cause minted by :func:`_reclassify_merge_gate_disagreement`,
+#: never by `queue_diagnose` itself — the same "promote only an
+#: independently-confirmed subset of a broader cause" shape as
+#: :data:`CAUSE_CEILING_BLOCKED_MERGEABLE`/:data:`CAUSE_CHECKS_STALE_RACE`. A
+#: `blocked` drive-queue row whose stored ``last_reason`` is
+#: `coord.drive._escalate_merge`'s own #1526 review-gate-divergence text
+#: (`coord.drive.is_review_gate_disagreement_reason`) — the drive itself
+#: already proved, before writing that text, that its OWN cached
+#: ``review_verdict == "approve"`` contradicted `coord merge`'s live
+#: refusal. #4269's incident: every OTHER surface (`coord gates`, `coord
+#: merge --plan`, `coord review-reaffirm`) read the branch as mergeable
+#: while this row sat `blocked` for four hours holding four dependents,
+#: classified `queue_diagnose.CAUSE_NOTHING_BLOCKING`/alert — a name that
+#: asserts nothing is wrong, for a row that is plainly not progressing.
+#: Registered in `coord.board_doctor_policy.ALLOWLIST` against the SAME
+#: ``merge`` action/handler `CAUSE_MERGE_PENDING_STUCK` already uses: a
+#: plain, live-gate-reconfirming ``coord merge --only``, never a bespoke
+#: second implementation of "is this approved" (#2096).
+CAUSE_MERGE_GATE_DISAGREEMENT = "merge-gate-disagreement"
+
+#: #4269: the catch-all :func:`_reclassify_blocked_never_nothing_blocking`
+#: promotes a `blocked` row to when every narrower, independently-confirmed
+#: reclassifier above (`CAUSE_CEILING_BLOCKED_MERGEABLE`,
+#: `CAUSE_CHECKS_STALE_RACE`, `CAUSE_MERGE_GATE_DISAGREEMENT`) has already
+#: had its turn and none applied. `queue_diagnose._rule_nothing_blocking`
+#: reads live evidence alone (gate_ready, checks, mergeable) with no read of
+#: the row's own `state` — correct for its own narrow question, but naming
+#: the outcome "nothing blocking" is actively misleading paired with a row
+#: that IS `blocked`: the row's own state is first-party evidence that
+#: SOMETHING stopped it progressing. Never registered on any auto-action
+#: allowlist — there is no known-safe mechanical fix for "blocked, reads
+#: clear, not one of the three named shapes above" — so this resolves to
+#: the same alert tier `CAUSE_NOTHING_BLOCKING` itself would have, just
+#: under a name that does not contradict the row's own state.
+CAUSE_BLOCKED_GATES_CLEAR = "blocked-gates-clear"
+
 #: #3887 (#3875 ask A): a narrow cause minted by :func:`_reclassify_stale_latch`,
 #: never by `queue_diagnose` itself — the same "promote only an
 #: independently-confirmed subset of a broader cause" shape as
@@ -936,6 +972,8 @@ def merged_partial_dependent_holds(
     hold: Callable[[Any, str], None] | None = None,
     release: Callable[[Any], None] | None = None,
     record: Callable[[Any, str, tuple[str, ...]], None] | None = None,
+    is_ordering_only_after: Callable[[str, int, str], bool] | None = None,
+    is_remainder_upstream_parked: Callable[[str, int], bool] | None = None,
 ) -> list[str]:
     """Hold every ``waiting`` dependent of an unresolved ``merged-partial``
     prerequisite, and release every entry THIS function previously held
@@ -971,6 +1009,23 @@ def merged_partial_dependent_holds(
     the same discipline :func:`coord.drive_queue._reconcile_blocked_after`
     applies to its own marker.
 
+    *is_ordering_only_after*/*is_remainder_upstream_parked* (#4268) are the
+    identical injectable seams :func:`coord.drive_queue._resolve_prereqs`
+    takes, defaulting to the same real implementations
+    (:func:`~coord.drive_queue.is_ordering_only_after_edge`/
+    :func:`~coord.drive_queue.is_merged_partial_remainder_upstream_parked`)
+    — #2096's "one question, one answer". A dep whose own issue is still
+    open normally keeps a dependent held; this is the one exception: an
+    edge that is purely ordering (predicted, #2247, or declared
+    ``--order-only``, #4263) needs nothing from the dep's remainder beyond
+    the code the merge already put on the default branch, so once that
+    remainder is durably parked as an upstream tracker it no longer has
+    anything left to wait for — this is what lets an ALREADY-held entry
+    release on the very next sweep, with no operator remove+add, instead
+    of staying held forever behind a remainder that will never close its
+    own issue. A plain operator/epic declared edge is unaffected and
+    keeps waiting for the dep's issue to actually close.
+
     *hold* is called once per newly-held entry with the
     :func:`coord.queue_diagnose.partial_remainder_hold_reason` text
     (``coord.state.update_drive_queue_entry(..., state=STATE_BLOCKED,
@@ -991,14 +1046,20 @@ def merged_partial_dependent_holds(
         STATE_BLOCKED,
         STATE_MERGED_PARTIAL,
         STATE_WAITING,
+        is_merged_partial_remainder_upstream_parked,
+        is_ordering_only_after_edge,
     )
     from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
 
     entries_by_key = {e.key: e for e in entries}
     opener = issue_open or _dep_issue_still_unresolved
+    ordering_checker = is_ordering_only_after or is_ordering_only_after_edge
+    parked_checker = (
+        is_remainder_upstream_parked or is_merged_partial_remainder_upstream_parked
+    )
     notes: list[str] = []
 
-    def _dep_unresolved(dep_key: str) -> bool:
+    def _dep_unresolved(dependent: Any, dep_key: str) -> bool:
         dep_entry = entries_by_key.get(dep_key)
         if dep_entry is None or dep_entry.state != STATE_MERGED_PARTIAL:
             return False
@@ -1007,7 +1068,7 @@ def merged_partial_dependent_holds(
             return False
         dep_repo, dep_issue = parsed
         try:
-            return opener(_github_slug(dep_repo, config), dep_issue)
+            still_open = opener(_github_slug(dep_repo, config), dep_issue)
         except Exception:  # noqa: BLE001 — uncertain reads as unresolved: release
             # is the permissive direction here (it resumes dispatch into the
             # gap this hold exists to prevent), so only a POSITIVE "closed"
@@ -1015,11 +1076,28 @@ def merged_partial_dependent_holds(
             # hold, the same as `_dep_issue_still_unresolved`'s own default
             # handling of an unreadable `gh` response.
             return True
+        if not still_open:
+            return False
+        # #4268: *dependent*'s own edge to *dep_key* being purely ordering
+        # (predicted or declared `--order-only`) AND *dep_key*'s remainder
+        # being durably parked on upstream together mean this edge needs
+        # nothing further from *dep_key* — see this function's own
+        # docstring. An exception from either check is the SAME "uncertain
+        # reads as unresolved" posture as *opener*'s own failure above:
+        # it must not release on a read it could not actually confirm.
+        try:
+            if ordering_checker(
+                dependent.repo, dependent.issue, dep_key
+            ) and parked_checker(dep_repo, dep_issue):
+                return False
+        except Exception:  # noqa: BLE001 — uncertain reads as unresolved: keep holding
+            pass
+        return True
 
     for entry in entries:
         if not entry.after:
             continue
-        unresolved = tuple(dep for dep in entry.after if _dep_unresolved(dep))
+        unresolved = tuple(dep for dep in entry.after if _dep_unresolved(entry, dep))
         if unresolved and entry.state == STATE_WAITING:
             reason = queue_diagnose.partial_remainder_hold_reason(unresolved)
             if hold is not None:
@@ -4584,6 +4662,126 @@ def _reclassify_checks_stale_race(rows: list[StuckRow], *, config) -> list[Stuck
     return reclassified
 
 
+def _reclassify_merge_gate_disagreement(
+    rows: list[StuckRow], entries_by_key: Mapping[str, Any],
+) -> list[StuckRow]:
+    """Relabel a #1526-escalated row the live probe still reads clear (#4269).
+
+    Runs strictly AFTER :func:`queue_diagnose.diagnose` has already picked a
+    cause from live evidence alone, the same "classify first, reclassify a
+    narrow confirmed subset second" shape every reclassifier in this module
+    uses — this never feeds the entry's own stated reason into that
+    classifier (#2235's invariant); it only reads the drive-queue row's OWN
+    stored ``last_reason`` afterward, through
+    :func:`coord.drive.is_review_gate_disagreement_reason`, to ask whether
+    THIS row's `blocked` state is specifically the #1526 merge-gate
+    divergence `coord.drive._escalate_merge` already diagnosed and recorded
+    before the drive exited.
+
+    Unlike :func:`_reclassify_ceiling_blocked`/:func:`_reclassify_checks_
+    stale_race`, this does not require the incoming cause to already be in
+    :data:`_LIVE_CLEAR_CAUSES` — `is_review_gate_disagreement_reason` is
+    itself the independently-confirmed precondition (the drive proved the
+    divergence — its own cached ``review_verdict == "approve"`` contradicting
+    the merge gate's refusal — before ever writing this exact text), so
+    nothing else needs to gate it a second time. In the #4269 incident the
+    live probe this sweep ran moments later read every gate clear and
+    classified :data:`queue_diagnose.CAUSE_NOTHING_BLOCKING`; this promotes
+    that (or whatever else a since-changed live read produced) to the
+    sharper, actionable :data:`CAUSE_MERGE_GATE_DISAGREEMENT`.
+
+    Same freshness/confidence bar as :func:`_reclassify_ceiling_blocked`
+    (:attr:`StuckRow.fresh`, confidence above
+    :data:`queue_diagnose.CONFIDENCE_LOW`): a row :func:`_episode_stuck_row`
+    rebuilt from a stale stored verdict is not fresh-enough evidence that
+    the live gate still agrees with the drive's cached verdict right now —
+    the retry this cause feeds (`coord.board_doctor_policy`'s ``"merge"``
+    action) must only ever fire against a confirmed-this-sweep reading.
+
+    Requires the row's own `entries_by_key` lookup to read `STATE_BLOCKED`
+    too — `is_review_gate_disagreement_reason` matches on text alone, and a
+    row whose last_reason happens to carry stale #1526 prose from a PRIOR
+    `blocked` episode but has since moved to `running`/`waiting` must not be
+    reclassified off of it.
+    """
+    from coord.drive import is_review_gate_disagreement_reason  # noqa: PLC0415
+    from coord.drive_queue import STATE_BLOCKED  # noqa: PLC0415
+
+    reclassified: list[StuckRow] = []
+    for row in rows:
+        if (
+            row.queue == "drive-queue"
+            and row.fresh
+            and row.confidence != queue_diagnose.CONFIDENCE_LOW
+        ):
+            entry = entries_by_key.get(row.key)
+            if (
+                entry is not None
+                and entry.state == STATE_BLOCKED
+                and is_review_gate_disagreement_reason(entry.last_reason)
+            ):
+                row = replace(
+                    row,
+                    cause=CAUSE_MERGE_GATE_DISAGREEMENT,
+                    evidence=row.evidence
+                    + (
+                        f"drive_queue: {entry.last_reason} (#4269)",
+                    ),
+                )
+        reclassified.append(row)
+    return reclassified
+
+
+def _reclassify_blocked_never_nothing_blocking(rows: list[StuckRow]) -> list[StuckRow]:
+    """A `blocked` drive-queue row is never left classified
+    `queue_diagnose.CAUSE_NOTHING_BLOCKING` (#4269).
+
+    :func:`queue_diagnose._rule_nothing_blocking` fires off live evidence
+    alone (``gate_ready``, every check green, ``mergeable``) with no read of
+    the row's own ``state`` — correct for its own narrow question ("do the
+    gates this fleet tracks read clear"), but the resulting cause name
+    actively contradicts a row that IS `blocked`: the row's own state is
+    direct, first-party evidence that something stopped it making progress.
+    #4269's incident was exactly this shape: a root blocked 4h, holding 4
+    dependents, classified `nothing-blocking`/alert for four consecutive
+    sweeps with nothing paging anyone.
+
+    Runs LAST among this module's reclassifiers — after
+    :func:`_reclassify_ceiling_blocked`, :func:`_reclassify_checks_stale_race`
+    and :func:`_reclassify_merge_gate_disagreement` have already promoted
+    every independently-confirmed narrower subset of this same incoming
+    cause to a sharper, actionable one — so this only ever catches whatever
+    is left: a `blocked` row reading completely clear live for a reason none
+    of those three explains. Deliberately NOT gated on :attr:`StuckRow.fresh`
+    or confidence the way its three siblings are: this never treats the live
+    reading as proof of anything beyond "not one of the three known-safe
+    shapes above", so a stale reconstruction gets the identical treatment as
+    a fresh one — there is no mechanical action this promotion unlocks (see
+    :data:`CAUSE_BLOCKED_GATES_CLEAR`'s own docstring), only a renamed alert.
+    """
+    from coord.drive_queue import STATE_BLOCKED  # noqa: PLC0415
+
+    reclassified: list[StuckRow] = []
+    for row in rows:
+        if (
+            row.queue == "drive-queue"
+            and row.state == STATE_BLOCKED
+            and row.cause == queue_diagnose.CAUSE_NOTHING_BLOCKING
+        ):
+            row = replace(
+                row,
+                cause=CAUSE_BLOCKED_GATES_CLEAR,
+                evidence=row.evidence
+                + (
+                    "board-doctor: row state is 'blocked' — a row that has "
+                    "stopped making progress is never truthfully 'nothing "
+                    "blocking' (#4269)",
+                ),
+            )
+        reclassified.append(row)
+    return reclassified
+
+
 def _reclassify_stale_latch(
     rows: list[StuckRow], merge_entries: Sequence[Any], *, board: Board, config
 ) -> list[StuckRow]:
@@ -5088,37 +5286,48 @@ def drop_stale_predicted_after_edges(
     entries: Sequence[Any],
     *,
     predicted_keys_for: Callable[[Any], frozenset[str]],
+    order_only_keys_for: Callable[[Any], frozenset[str]] | None = None,
     config: Any = None,
     issue_open: Callable[[str, int], bool] | None = None,
     write_after: Callable[[Any, Sequence[str]], None] | None = None,
     record_drop: Callable[[Any, Sequence[tuple[str, str]]], None] | None = None,
+    record_order_only_drop: Callable[[Any, Sequence[tuple[str, str]]], None] | None = None,
 ) -> list[str]:
-    """Drop every PREDICTED ``after=`` edge pointed at a row
-    :func:`predicted_after_target_drop_reason` says cannot land soon (#4037).
+    """Drop every PREDICTED or ORDER-ONLY ``after=`` edge pointed at a row
+    :func:`predicted_after_target_drop_reason` says cannot land soon (#4037,
+    extended by #4263 to cover an operator's own ``--order-only`` edges).
 
     *predicted_keys_for* is the provenance seam: ``entry ->`` the subset of
     *entry*'s OWN ``after=`` the predictor actually wrote (see
-    :func:`coord.overlap_predict.predicted_after_targets`). An edge not in
-    that set is operator- or epic-declared and is NEVER a candidate here,
-    whatever its target looks like — this sweep only ever touches edges
-    #2247 itself produced.
+    :func:`coord.overlap_predict.predicted_after_targets`). *order_only_keys_for*
+    is the same seam for an edge the OPERATOR explicitly declared
+    ``--order-only`` (see :func:`coord.overlap_predict.order_only_after_targets`);
+    ``None`` (the default) means this sweep never looks for any — the #4037
+    behaviour, unchanged, for a caller that doesn't pass it. An edge in
+    NEITHER set is an ordinary operator- or epic-declared dependency and is
+    NEVER a candidate here, whatever its target looks like — this sweep
+    only ever touches edges whose provenance it was explicitly given.
 
     *config* is forwarded to :func:`predicted_after_target_drop_reason` to
     resolve the GitHub slug for the dequeued-and-open check.
 
     *write_after*, when given, is called once per CHANGED entry with its
     surviving ``after=`` tuple (``coord.drive_queue.write_queue_after`` in
-    production). *record_drop*, when given, is called once per CHANGED
-    entry with its ``(dep_key, reason)`` drops, so the drop lands somewhere
-    durable on the row itself rather than only in this call's own return
-    value (``coord.drive_queue.record_predicted_after_drop`` in
-    production). Both default to ``None``, which computes the drop set
-    without writing or recording anything — the shape a dry run, or a test
-    asserting only on the returned notes, wants.
+    production) — covering both kinds of drop together, since only one
+    ``after=`` column exists to write. *record_drop* / *record_order_only_drop*,
+    each when given, are called once per CHANGED entry with that KIND's own
+    ``(dep_key, reason)`` drops, so each lands somewhere durable on the row
+    itself rather than only in this call's own return value
+    (``coord.drive_queue.record_predicted_after_drop`` /
+    ``.record_order_only_after_drop`` in production). All default to
+    ``None``, which computes the drop set without writing or recording
+    anything — the shape a dry run, or a test asserting only on the
+    returned notes, wants.
 
     Returns one note per dropped edge — ``"{entry.key}: edge dropped:
-    {dep} (predicted, target {reason})"``, the issue's own acceptance text
-    — in entry/edge order, so a caller can log or alert on them directly.
+    {dep} (predicted, target {reason})"`` or the ``(order-only, ...)``
+    twin — in entry/edge order, so a caller can log or alert on them
+    directly.
     """
     entries_by_key = {e.key: e for e in entries}
     notes: list[str] = []
@@ -5126,31 +5335,45 @@ def drop_stale_predicted_after_edges(
         if not entry.after:
             continue
         predicted = predicted_keys_for(entry)
-        if not predicted:
+        order_only = order_only_keys_for(entry) if order_only_keys_for else frozenset()
+        if not predicted and not order_only:
             continue
         keep: list[str] = []
-        drops: list[tuple[str, str]] = []
+        predicted_drops: list[tuple[str, str]] = []
+        order_only_drops: list[tuple[str, str]] = []
         for dep_key in entry.after:
-            reason = (
-                predicted_after_target_drop_reason(
-                    dep_key, entries_by_key, config=config, issue_open=issue_open,
-                )
-                if dep_key in predicted
-                else ""
-            )
-            if reason:
-                drops.append((dep_key, reason))
+            if dep_key in predicted:
+                kind = "predicted"
+            elif dep_key in order_only:
+                kind = "order-only"
             else:
                 keep.append(dep_key)
-        if not drops:
+                continue
+            reason = predicted_after_target_drop_reason(
+                dep_key, entries_by_key, config=config, issue_open=issue_open,
+            )
+            if not reason:
+                keep.append(dep_key)
+                continue
+            if kind == "predicted":
+                predicted_drops.append((dep_key, reason))
+            else:
+                order_only_drops.append((dep_key, reason))
+        if not predicted_drops and not order_only_drops:
             continue
         if write_after is not None:
             write_after(entry, keep)
-        if record_drop is not None:
-            record_drop(entry, drops)
-        for dep_key, reason in drops:
+        if record_drop is not None and predicted_drops:
+            record_drop(entry, predicted_drops)
+        if record_order_only_drop is not None and order_only_drops:
+            record_order_only_drop(entry, order_only_drops)
+        for dep_key, reason in predicted_drops:
             notes.append(
                 f"{entry.key}: edge dropped: {dep_key} (predicted, target {reason})"
+            )
+        for dep_key, reason in order_only_drops:
+            notes.append(
+                f"{entry.key}: edge dropped: {dep_key} (order-only, target {reason})"
             )
     return notes
 
@@ -5159,8 +5382,8 @@ def sweep_predicted_after_edges(
     *, dry_run: bool = False, config: Any = None,
 ) -> list[str]:
     """Production entry point for :func:`drop_stale_predicted_after_edges`
-    (#4037): read the live drive queue, drop every stale predicted
-    ``after=`` edge, and report what changed.
+    (#4037, extended by #4263): read the live drive queue, drop every
+    stale predicted OR order-only ``after=`` edge, and report what changed.
 
     *config* resolves the GitHub slug for each target's dequeued-and-open
     check (see :func:`predicted_after_target_drop_reason`) — forwarded
@@ -5176,19 +5399,25 @@ def sweep_predicted_after_edges(
     """
     from coord.drive_queue import (  # noqa: PLC0415
         entries_from_rows,
+        record_order_only_after_drop,
         record_predicted_after_drop,
         write_queue_after,
     )
-    from coord.overlap_predict import predicted_after_targets  # noqa: PLC0415
+    from coord.overlap_predict import (  # noqa: PLC0415
+        order_only_after_targets,
+        predicted_after_targets,
+    )
     from coord.state import list_drive_queue  # noqa: PLC0415
 
     entries = entries_from_rows(list_drive_queue())
     return drop_stale_predicted_after_edges(
         entries,
         predicted_keys_for=lambda e: predicted_after_targets(e.repo, e.issue),
+        order_only_keys_for=lambda e: order_only_after_targets(e.repo, e.issue),
         config=config,
         write_after=None if dry_run else write_queue_after,
         record_drop=None if dry_run else record_predicted_after_drop,
+        record_order_only_drop=None if dry_run else record_order_only_after_drop,
     )
 
 
@@ -6307,6 +6536,7 @@ def _collect_rows_with_board(
 
     rows = _reclassify_ceiling_blocked(rows)
     rows = _reclassify_checks_stale_race(rows, config=config)
+    rows = _reclassify_merge_gate_disagreement(rows, entries_by_key)
     rows = _reclassify_stale_latch(rows, merge_entries, board=board, config=config)
     rows = _reclassify_after_prereqs_landed(
         rows, entries_by_key, board=board, board_view=board_view,
@@ -6402,6 +6632,16 @@ def _collect_rows_with_board(
         base_failing_tests_by_repo=baseline_red_failing_tests,
         triage_bucket_by_key=test_failure_triage_bucket,
     )
+
+    # #4269: the catch-all — every reclassifier above has already had its
+    # turn to promote a `blocked`/`CAUSE_NOTHING_BLOCKING` row to a sharper,
+    # independently-confirmed cause; whatever is left in that shape is
+    # renamed here so this sweep never asserts "nothing blocking" about a
+    # row that is plainly not progressing. Must run AFTER every other
+    # reclassifier in this walk (including `_reclassify_test_failed` just
+    # above), never before — each of those is itself keyed off the exact
+    # `CAUSE_NOTHING_BLOCKING` string this renames.
+    rows = _reclassify_blocked_never_nothing_blocking(rows)
 
     blocked_streaks = {
         repo_name: streak

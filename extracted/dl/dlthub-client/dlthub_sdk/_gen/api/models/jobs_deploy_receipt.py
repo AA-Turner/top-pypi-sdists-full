@@ -59,8 +59,8 @@ class JobsDeployReceipt:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.bulk_item_failure import BulkItemFailure
-        from ..models.deployed_job import DeployedJob
+        from ..models.bulk_item_failure import BulkItemFailure  # noqa: PLC0415
+        from ..models.deployed_job import DeployedJob  # noqa: PLC0415
 
         d = dict(src_dict)
         failed = []

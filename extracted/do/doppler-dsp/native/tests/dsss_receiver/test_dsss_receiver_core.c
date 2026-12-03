@@ -15,6 +15,7 @@
 #include "doppler/dll/dll_core.h"
 #include "doppler/dp_complex.h"
 #include "doppler/dsss_receiver/dsss_receiver_core.h"
+#include "doppler/dsss_receiver/sym_hold_private.h"
 #include "dp_dsss_test.h"
 #include "dp_rng_test.h"
 #include "dp_state_test.h"
@@ -111,6 +112,17 @@ _test_arg_validation (void)
       DP_CHECK (dp_dsss_receiver_get_n (rx) == MPSK_RX_M_OUT_DEFAULT);
       DP_CHECK (dp_dsss_receiver_get_chip_phase (rx) == 0.0);
       DP_CHECK (dp_dsss_receiver_get_code_rate (rx) == 1.0);
+      /* settle_time is the demodulator's, at the bandwidths this receiver
+         builds it with: the header's 778.5 symbols. Sabotaged by returning
+         half of it. */
+      DP_CHECK (dp_dsss_receiver_get_settle_time (rx)
+                == dp_loop_filter_settle_time (DSSS_RX_DEMOD_BN_TIMING,
+                                               DSSS_RX_DEMOD_ZETA,
+                                               DP_LOOP_FILTER_SETTLE_EPS)
+                       + dp_loop_filter_settle_time (
+                           DSSS_RX_DEMOD_BN_CARRIER, DSSS_RX_DEMOD_ZETA,
+                           DP_LOOP_FILTER_SETTLE_EPS));
+      DP_CHECK_NEAR (dp_dsss_receiver_get_settle_time (rx), 778.47, 0.01);
       dp_dsss_receiver_destroy (rx);
     }
   return 0;
@@ -132,42 +144,6 @@ _stream (dp_dsss_receiver_state_t *rx, const float _Complex *x, size_t n,
     }
   *syms_out = syms;
   return n_syms;
-}
-
-/* Best-lag BER over the back half of the recovered symbols against the
- * known data (absorbing the composed chain's settling transient and
- * pipeline delay -- the existence of a clean near-zero-error lag is the
- * proof, the same pattern this repo's gallery examples use in Python). */
-static double
-_best_ber (const float _Complex *syms, size_t n_syms, const double *data,
-           size_t n_sym)
-{
-  if (n_syms < 20)
-    return 1.0;
-  size_t lo = n_syms / 2, hi = n_syms;
-  double best = 1.0;
-  for (int lag = -20; lag <= 20; lag++)
-    {
-      size_t errs = 0, cnt = 0;
-      for (size_t i = lo; i < hi; i++)
-        {
-          long di = (long)i + lag;
-          if (di < 0 || (size_t)di >= n_sym)
-            continue;
-          double bit = crealf (syms[i]) > 0 ? 1.0 : -1.0;
-          if (bit != data[(size_t)di])
-            errs++;
-          cnt++;
-        }
-      if (cnt < (hi - lo) / 2)
-        continue; /* not enough overlap at this lag to be meaningful */
-      double ber = (double)errs / (double)cnt;
-      if (ber < best)
-        best = ber;
-      if (1.0 - ber < best) /* phase/sign ambiguity: inverted bits */
-        best = 1.0 - ber;
-    }
-  return best;
 }
 
 static int
@@ -222,7 +198,7 @@ _test_acquire_and_decode (void)
   DP_CHECK (n_syms > 20);
   DP_CHECK (dp_dsss_receiver_get_cn0_dbhz_est (rx) > 0.0);
 
-  double ber = _best_ber (syms, n_syms, data, n_sym + 4);
+  double ber = dp_dsss_sync_ber (syms, n_syms, data, n_sym + 4);
   DP_CHECK (ber < 0.05);
 
   /* ── state-serialization round trip, while tracking ─────────────────── */
@@ -329,20 +305,18 @@ _run_ramp_composition (const uint8_t *code, size_t sf, size_t spc, double fs,
   dp_costas_init (&car, 0.01, 0.707, 0.0, tsamps, bn_fll);
 
   float _Complex *wiped = malloc (tsamps * sizeof *wiped);
-  /* A period's samples close at most two epochs (two when the boundary
-     sits on the call's edge), 4 partials each: the capacity holds that
-     and one more, so a call that filled it would have dropped dumps
-     (dp_dll_steps() drops past max_out silently, #3282). Before #3281's
-     audit this read one partial of the four a period. */
-  float _Complex parts[2 * 4 + 1];
-  size_t most = 0;
+  /* The buffer is the bound for one period's samples (dp_dll_steps_max_out):
+     a call of one period can close two periods at segments > 1, and each
+     close emits all of its partials. */
+  const size_t    cap   = dp_dll_steps_max_out (dll, tsamps);
+  float _Complex *parts = malloc (cap * sizeof *parts);
+  size_t          most  = 0;
   for (size_t p = 0; p < n_periods; p++)
     {
       const float _Complex *chunk = x + p * tsamps;
       for (size_t i = 0; i < tsamps; i++)
         wiped[i] = costas_wipeoff (&car, chunk[i]);
-      const size_t n_out = dp_dll_steps (dll, wiped, tsamps, parts,
-                                         sizeof parts / sizeof *parts);
+      const size_t n_out = dp_dll_steps (dll, wiped, tsamps, parts, cap);
       most               = n_out > most ? n_out : most;
       if (n_out == 0)
         continue;
@@ -355,12 +329,12 @@ _run_ramp_composition (const uint8_t *code, size_t sf, size_t spc, double fs,
         prompt += parts[k] * (crealf (parts[k]) >= 0.0f ? 1.0f : -1.0f);
       costas_update (&car, prompt);
     }
-  DP_CHECK_MSG (most < sizeof parts / sizeof *parts,
-                "no period's call filled the partials' capacity");
+  DP_CHECK_MSG (most < cap, "no period's call filled the partials' capacity");
 
   double tracked_hz  = dp_costas_get_norm_freq (&car) * fs;
   double true_at_end = rate_hz_per_s * (double)n_periods * (double)tsamps / fs;
 
+  free (parts);
   free (wiped);
   free (x);
   dp_dll_destroy (dll);
@@ -484,8 +458,8 @@ _test_sustained_doppler_rate (void)
   size_t          n_syms4 = _stream (rx4, x, n, te, &syms4);
   size_t          n_syms1 = _stream (rx1, x, n, te, &syms1);
 
-  double ber4 = _best_ber (syms4, n_syms4, data, n_sym + 4);
-  double ber1 = _best_ber (syms1, n_syms1, data, n_sym + 4);
+  double ber4 = dp_dsss_sync_ber (syms4, n_syms4, data, n_sym + 4);
+  double ber1 = dp_dsss_sync_ber (syms1, n_syms1, data, n_sym + 4);
 
   DP_CHECK (dp_dsss_receiver_get_tracking (rx4) == 1);
   /* A receiver that lost lock partway through (the ~117 Hz/s bare-PLL
@@ -594,8 +568,9 @@ _test_carry_buffer_state_roundtrip (void)
   memset (blob, 0xA5, cb); /* poisoned: a byte get_state skips shows */
   dp_dsss_receiver_get_state (rx, blob);
 
-  /* The carry region is the blob's last tsamps samples: the live carry,
-     then zeros, never the earlier periods still in the buffer's tail
+  /* The carry region is the tsamps samples before the held symbols' store
+     (#2469), which ends the blob: the live carry, then zeros, never the
+     earlier periods still in the buffer's tail
      (#2076's sibling). Writing the whole buffer again turns this red. The
      source's own tail is checked non-zero first, so the test cannot pass
      on a buffer that happened to hold zeros there. */
@@ -607,7 +582,7 @@ _test_carry_buffer_state_roundtrip (void)
       dirty += src[i] != 0;
     DP_CHECK (dirty > 0);
     const unsigned char *carry
-        = (const unsigned char *)blob + cb - rx->tsamps * fc;
+        = (const unsigned char *)blob + cb - (rx->tsamps + rx->hold_cap) * fc;
     DP_CHECK (memcmp (carry, rx->car_carry_buf, rx->car_carry_len * fc) == 0);
     size_t nonzero = 0;
     for (size_t i = rx->car_carry_len * fc; i < rx->tsamps * fc; i++)
@@ -681,7 +656,7 @@ _test_accessor_coverage (void)
   (void)dp_dsss_receiver_get_lock (rx);
   (void)dp_dsss_receiver_get_norm_freq (rx);
   (void)dp_dsss_receiver_get_doppler_hz (rx);
-  (void)dp_dsss_receiver_steps_max_out (rx); /* 0 until first stream */
+  (void)dp_dsss_receiver_steps_max_out (rx, 0);
 
   DP_CHECK (dp_dsss_receiver_configure_search_raw (rx, 1, 1) == 0);
   DP_CHECK (dp_dsss_receiver_configure_search_raw (rx, 100000, 1)
@@ -922,6 +897,258 @@ _test_handoff_survives_reconfigure_and_restore (void)
   return 0;
 }
 
+/* #2469's geometry in C: a 127-chip code at 1 Mcps and 250 ksym/s, 4
+ * samples a chip -- 31.75 symbols a code period, legal here (create()
+ * refuses only a symbol rate above the chip rate), so the call that
+ * completes a carried period makes the whole period's symbols at once. */
+static dp_dsss_receiver_state_t *
+_rx127 (const uint8_t *code)
+{
+  return dp_dsss_receiver_create (code, 127, 1e6, 250e3, 4e6, 2, 70.0, 1e-3,
+                                  0.9, 100.0, 4, 8, 0);
+}
+
+/* No symbol is dropped (#2469). Three receivers on one capture at #2469's
+ * geometry, one sample a call:
+ * - B with out sized by steps_max_out(), so it never holds;
+ * - A at capacity ONE, called again on the same sample until it consumes
+ *   it, then with no input until nothing is held: A's stream is B's,
+ *   symbol for symbol, and A held (a period's 31 symbols arrive in one
+ *   call);
+ * - C never drains (max_out 0): once it holds, a call takes nothing and
+ *   keeps the hold, and a call with room delivers B's first symbols and
+ *   consumes again.
+ * Then the held symbols round-trip: C, holding, restored into a fresh
+ * twin, and the two deliver the same stream; a blob claiming more than the
+ * store holds is refused. Sabotages: discard the held symbols -> A short,
+ * red; consume while holding -> C takes input, red; leave the store out of
+ * set_state -> the twin differs, red. */
+static int
+_test_no_symbol_is_dropped (void)
+{
+  int      fails = 0;
+  uint8_t  code[127];
+  uint32_t st = 0x1234567u;
+  for (size_t i = 0; i < 127; i++)
+    code[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  const size_t    n_sym = 3000;
+  dp_dsss_capture (code, 127, 4, 4e6, 16.0, 0.0, 70.0, n_sym, 3 * 508, 11, &x,
+                   &n, &data);
+  dp_dsss_receiver_state_t *a = _rx127 (code), *b = _rx127 (code),
+                           *c = _rx127 (code), *t = _rx127 (code);
+  DP_REQUIRE (a && b && c && t);
+  const size_t    capb = dp_dsss_receiver_steps_max_out (b, 1);
+  const size_t    most = 2 * n_sym + capb;
+  float _Complex *ob   = malloc (capb * sizeof *ob),
+                 *oa   = malloc (17 * sizeof *oa);
+  float _Complex *sa   = malloc (most * sizeof *sa),
+                 *sb   = malloc (most * sizeof *sb);
+  DP_REQUIRE (ob && oa && sa && sb);
+  size_t la = 0, lb = 0;
+  int    held = 0, wrote_past = 0;
+  for (size_t g = 0; g < 16; g++)
+    oa[1 + g] = 12345.0f;
+  for (size_t pos = 0; pos < n; pos++)
+    {
+      const size_t kb = dp_dsss_receiver_steps (b, x + pos, 1, ob, capb);
+      DP_REQUIRE (lb + kb <= most);
+      memcpy (sb + lb, ob, kb * sizeof *ob);
+      lb += kb;
+      do
+        {
+          const size_t ka = dp_dsss_receiver_steps (a, x + pos, 1, oa, 1);
+          DP_REQUIRE (la + ka <= most);
+          memcpy (sa + la, oa, ka * sizeof *oa);
+          la += ka;
+          held |= a->hold_len > 0;
+        }
+      while (dp_dsss_receiver_get_consumed (a) == 0);
+    }
+  size_t ka;
+  while ((ka = dp_dsss_receiver_steps (a, x, 0, oa, 1)) > 0)
+    {
+      DP_REQUIRE (la + ka <= most);
+      memcpy (sa + la, oa, ka * sizeof *oa);
+      la += ka;
+    }
+  for (size_t g = 0; g < 16; g++)
+    wrote_past |= oa[1 + g] != 12345.0f;
+  DP_CHECK_MSG (held, "at capacity 1, a call held symbols (the premise)");
+  DP_CHECK_MSG (la == lb && memcmp (sa, sb, lb * sizeof *sa) == 0,
+                "held and delivered in order: A's stream is B's");
+  if (la != lb)
+    DP_TEST_ERR ("  A gave %zu symbols, B %zu\n", la, lb);
+  DP_CHECK_MSG (wrote_past == 0, "nothing is written past max_out");
+  DP_CHECK (lb > n_sym * 3 / 4);
+
+  /* Never draining. */
+  size_t pos = 0;
+  while (pos < n && c->hold_len == 0)
+    (void)dp_dsss_receiver_steps (c, x + pos++, 1, oa, 0);
+  DP_REQUIRE (c->hold_len > 0);
+  const size_t was = c->hold_len;
+  DP_CHECK (dp_dsss_receiver_steps (c, x + pos, 1, oa, 0) == 0);
+  DP_CHECK_MSG (dp_dsss_receiver_get_consumed (c) == 0 && c->hold_len == was,
+                "held, a call of no room takes nothing and keeps the hold");
+
+  /* The held symbols ride the blob: one size per object, holding or not. */
+  const size_t sz = dp_dsss_receiver_state_bytes (c);
+  DP_CHECK (sz == dp_dsss_receiver_state_bytes (t));
+  uint8_t *blob = malloc (sz);
+  DP_REQUIRE (blob);
+  dp_dsss_receiver_get_state (c, blob);
+  DP_CHECK (dp_dsss_receiver_set_state (t, blob) == DP_OK
+            && t->hold_len == was);
+  const size_t    capc = dp_dsss_receiver_steps_max_out (c, 508);
+  float _Complex *oc   = malloc (capc * sizeof *oc),
+                 *ot   = malloc (capc * sizeof *ot);
+  DP_REQUIRE (oc && ot);
+  size_t first = 1, twin_ok = 1;
+  for (; pos + 508 <= n; pos += 508)
+    {
+      const size_t kc = dp_dsss_receiver_steps (c, x + pos, 508, oc, capc);
+      const size_t kt = dp_dsss_receiver_steps (t, x + pos, 508, ot, capc);
+      if (first)
+        {
+          DP_CHECK_MSG (kc >= was && memcmp (oc, sb, was * sizeof *oc) == 0,
+                        "a call with room delivers the held symbols first");
+          DP_CHECK_MSG (dp_dsss_receiver_get_consumed (c) == 508,
+                        "and consumes again");
+          first = 0;
+        }
+      twin_ok &= kc == kt && memcmp (oc, ot, kc * sizeof *oc) == 0;
+    }
+  DP_CHECK_MSG (twin_ok, "the twin delivers the original's stream");
+  dsss_receiver_extra_t *ex
+      = (dsss_receiver_extra_t *)(blob + sizeof (dp_state_hdr_t));
+  ex->hold_len = (uint64_t)t->hold_cap + 1;
+  DP_CHECK_MSG (dp_dsss_receiver_set_state (t, blob) == DP_ERR_INVALID,
+                "a held count past the store is refused");
+  dp_dsss_receiver_destroy (a);
+  dp_dsss_receiver_destroy (b);
+  dp_dsss_receiver_destroy (c);
+  dp_dsss_receiver_destroy (t);
+  free (blob);
+  free (oa);
+  free (ob);
+  free (oc);
+  free (ot);
+  free (sa);
+  free (sb);
+  free (x);
+  free (data);
+  return fails;
+}
+
+/* A grid change waits for the store (the review of #3397). The store
+ * holds what one call of a code period can produce at the receiver's grid,
+ * so configure_chain_raw() is refused while symbols are held -- none is
+ * dropped and the caller drains first -- and once nothing is held it
+ * resizes the store to the new grid's bound, the size a receiver created
+ * at that grid has. Sabotages: drop the refusal -> the change is taken
+ * while holding, red; skip the resize -> the store keeps the old grid's
+ * capacity, red. */
+static int
+_test_a_grid_change_waits_for_the_store (void)
+{
+  int      fails = 0;
+  uint8_t  code[127];
+  uint32_t st = 0x1234567u;
+  for (size_t i = 0; i < 127; i++)
+    code[i] = (uint8_t)(dp_xs32 (&st) & 1u);
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  dp_dsss_capture (code, 127, 4, 4e6, 16.0, 0.0, 70.0, 400, 3 * 508, 11, &x,
+                   &n, &data);
+  dp_dsss_receiver_state_t *r = _rx127 (code);
+  DP_REQUIRE (r);
+  float _Complex none[1];
+  size_t pos = 0;
+  while (pos < n && r->hold_len == 0)
+    (void)dp_dsss_receiver_steps (r, x + pos++, 1, none, 0);
+  DP_REQUIRE (r->hold_len > 0);
+  const size_t was = r->hold_len, old_cap = r->hold_cap;
+  /* sps moves the bound (the converter's ratio is proportional to it;
+     segments cancels between the Dll's partials and the ratio) */
+  const int n16 = (int)mpsk_rx_derive_m_out (16.0, 0);
+  DP_CHECK_MSG (dp_dsss_receiver_configure_chain_raw (r, 4, 16, n16) == -1
+                    && r->hold_len == was && r->sps == 8,
+                "a grid change is refused while symbols are held");
+  const size_t    cap = dp_dsss_receiver_steps_max_out (r, 0);
+  float _Complex *o   = malloc (cap * sizeof *o);
+  DP_REQUIRE (o);
+  DP_CHECK (dp_dsss_receiver_steps (r, x, 0, o, cap) == was);
+  DP_REQUIRE (r->hold_len == 0);
+  DP_CHECK (dp_dsss_receiver_configure_chain_raw (r, 4, 16, n16) == 0);
+  dp_dsss_receiver_state_t *f = dp_dsss_receiver_create (
+      code, 127, 1e6, 250e3, 4e6, 2, 70.0, 1e-3, 0.9, 100.0, 4, 16, 0);
+  DP_REQUIRE (f);
+  DP_CHECK (f->hold_cap != old_cap); /* the premise: the bound moved */
+  DP_CHECK_MSG (r->hold_cap == f->hold_cap
+                    && dp_dsss_receiver_state_bytes (r)
+                           == dp_dsss_receiver_state_bytes (f),
+                "the store is resized to the new grid's bound");
+  dp_dsss_receiver_destroy (f);
+  dp_dsss_receiver_destroy (r);
+  free (o);
+  free (x);
+  free (data);
+  return fails;
+}
+
+#ifdef NDEBUG
+/* A call that overruns its bound fills every slot it is handed. */
+static size_t
+_overrun (void *ctx, const float _Complex *x, size_t x_len,
+          float _Complex *out, size_t max_out)
+{
+  (void)ctx;
+  (void)x;
+  (void)x_len;
+  for (size_t i = 0; i < max_out; i++)
+    out[i] = (float _Complex) (float)(i + 1);
+  return max_out;
+}
+
+/* A wrong bound cannot write past the store in a Release build (the
+ * review of #3397). The gate takes a call whose bound fits the room plus
+ * the store, so the call must be handed no more than the bound: a call
+ * that overruns it then stops there, and what is left after out takes its
+ * room fits the store. Here a store of 2, no room, and a bound of 2 -- the
+ * gate's edge -- with a call that fills whatever it is handed. Sabotage:
+ * hand it bound + 1 in Release too, as before -> three symbols written
+ * into a store of two (hold_len 3; ASan names the heap write). A Debug
+ * build aborts on the assert instead, so this runs in Release only. */
+static int
+_test_a_wrong_bound_cannot_write_past_the_store (void)
+{
+  int             fails = 0;
+  float _Complex *hold  = malloc (2 * sizeof *hold);
+  float _Complex *scr   = NULL;
+  size_t          len = 0, scap = 0, consumed = 0;
+  float _Complex x[1] = { 0 }, out[1];
+  DP_REQUIRE (hold);
+  const size_t k = dp_sym_hold_steps (hold, &len, 2, &scr, &scap, &consumed, 2,
+                                      _overrun, NULL, x, 1, out, 0);
+  DP_CHECK (k == 0 && consumed == 1);
+  DP_CHECK_MSG (len <= 2, "the store holds no more than its capacity");
+  /* What was held is read back, so the stores into the store are live and
+     an optimizer cannot drop them: an overrun is then a write ASan sees,
+     not a dead store. */
+  volatile float sink = 0.0f;
+  for (size_t i = 0; i < len; i++)
+    sink += crealf (hold[i]);
+  (void)sink;
+  free (hold);
+  free (scr);
+  return fails;
+}
+#endif
+
 int
 main (void)
 {
@@ -934,5 +1161,10 @@ main (void)
   (void)_test_sustained_doppler_rate ();
   (void)_test_carry_buffer_state_roundtrip ();
   (void)_test_accessor_coverage ();
+  DP_CHECK (_test_no_symbol_is_dropped () == 0);
+  DP_CHECK (_test_a_grid_change_waits_for_the_store () == 0);
+#ifdef NDEBUG
+  DP_CHECK (_test_a_wrong_bound_cannot_write_past_the_store () == 0);
+#endif
   DP_TEST_END ("test_dsss_receiver_core");
 }

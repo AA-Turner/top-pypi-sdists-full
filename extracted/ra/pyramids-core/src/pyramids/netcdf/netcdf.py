@@ -26,6 +26,11 @@ from osgeo import gdal, osr
 
 from pyramids import _io
 from pyramids.base._axes import AXIS_NAMES
+from pyramids.base._cf_history import (
+    CFHistoryMixin,
+    history_as_text,
+    stamps_history,
+)
 from pyramids.base._file_manager import discard_path_handles
 from pyramids.base._plot_backends import (
     forward_kwargs,
@@ -67,7 +72,7 @@ from pyramids.dataset.dataset import (
 )
 from pyramids.dataset.engines._read_window import resolve_read_window
 from pyramids.dataset.engines.analysis import _DERIVE_NO_DATA
-from pyramids.dataset.engines.io import _caller_stacklevel
+from pyramids.dataset.engines.io import _IO, _caller_stacklevel
 from pyramids.dataset.transform import GeoTransform
 from pyramids.netcdf import dict_io as _dict_io
 from pyramids.netcdf._axis import detect_axis_indices
@@ -2424,7 +2429,43 @@ def _summary_physical(var: Any) -> np.ndarray | None:
     return physical
 
 
-class NetCDF(Dataset):
+class _NetCDFIO(_IO):
+    """The :class:`~pyramids.dataset.engines.io._IO` engine, variable-aware for lazy reads.
+
+    A NetCDF variable (:class:`Variable`) is an MDArray-derived view with no file on disk:
+    its backing raster's ``GetDescription()`` — and so ``_ds._file_name`` — is ``''``. The
+    base ``_IO`` lazy arm builds per-chunk reopen tasks keyed on that path, so each chunk
+    ends up calling ``gdal.Open('')`` and the dask graph dies at ``.compute()`` (#1697).
+    :meth:`NetCDF.read_array` instead routes a variable through the MDArray reader, so the
+    accessor form (``nc.io.read_array``) and the method form (``nc.read_array``) used to
+    disagree even though the ``Dataset.read_array`` deprecation shim advertises the accessor
+    as the replacement.
+
+    This engine forwards only the broken case — a **lazy** (`chunks=`) read on a path-less
+    view — to the owner's variable-aware :meth:`NetCDF.read_array`, so the two spellings
+    resolve to one implementation there. Every other read (eager, or any read of a
+    file-backed container) keeps the proven base ``_IO`` path unchanged.
+    """
+
+    def read_array(self, *args, **kwargs):
+        """Route a lazy read of a path-less variable view to the MDArray reader.
+
+        A chunked (`chunks=`) read whose owner has no file path (`_ds._file_name == ''`,
+        i.e. a :class:`Variable`) is delegated to :meth:`NetCDF.read_array`, which reads a
+        variable through the MDArray path rather than reopening an empty file path per
+        chunk (#1697). ``variable=None`` is prepended so the IO engine's positional
+        ``(band, window)`` land on the override's ``(band, window)`` rather than on its
+        leading ``variable`` argument, and keyword arguments pass straight through — so
+        the override applies its own defaults and the two spellings agree exactly. The
+        override's lazy arm never calls ``self.io.read_array``, so this does not recurse.
+        Every other read falls through to the base ``_IO`` implementation unchanged.
+        """
+        if kwargs.get("chunks") is not None and not self._ds._file_name:
+            return self._ds.read_array(None, *args, **kwargs)
+        return super().read_array(*args, **kwargs)
+
+
+class NetCDF(CFHistoryMixin, Dataset):
     """NetCDF.
 
     NetCDF class is a recursive data structure or self-referential object.
@@ -2628,10 +2669,35 @@ class NetCDF(Dataset):
         self._variable_attrs: dict[str, Any] = {}
         self._scale: float | None = None
         self._offset: float | None = None
+        # CF `history` provenance chain (#1706). Seeded lazily from this store's own
+        # root `history` on first use (see `_ensure_cf_history_seeded`), appended by
+        # mutating ops, and stamped onto the written file by `_stream_root_attrs` and
+        # the cube writer. Start empty + unseeded; a result an op builds is seeded from
+        # its parent instead (see `CFHistoryMixin._inherit_cf_history`).
+        self._init_cf_history()
+        self._cf_history_seeded = False
         # NetCDF-specific engine accessors (interop / selection / the internal _varops)
         # are properties below, like the inherited Dataset engines: fresh per access with
         # a strong back-reference for the call, no stored cycle. `_varops` is internal and
         # named so (not `variables`) because `variables` is the read-side property.
+
+    def _ensure_cf_history_seeded(self) -> None:
+        """Seed the CF `history` chain from this store's own root attribute, once (#1706).
+
+        Lazy rather than eager so a plain read costs no extra GDAL metadata call: the
+        chain is read the first time it is stamped, written, or inspected. A result an
+        op builds is marked seeded by `_inherit_cf_history`, so it never re-reads its
+        own (copied) `history` and doubles the parent's lines.
+        """
+        if getattr(self, "_cf_history_seeded", False):
+            return
+        self._cf_history_seeded = True
+        if getattr(self, "_cf_history_seed", None) is None:
+            try:
+                existing = self.global_attributes.get("history")
+            except (RuntimeError, AttributeError, ValueError):
+                existing = None
+            self._cf_history_seed = history_as_text(existing)
 
     @property
     def interop(self) -> _Interop:
@@ -5316,6 +5382,11 @@ class NetCDF(Dataset):
         self._check_not_container("sample")
         return self.analysis.sample(*args, **kwargs)
 
+    def to_xyz(self, *args, **kwargs):  # type: ignore[override]
+        """Container-guarded facade for `Dataset.to_xyz`."""
+        self._check_not_container("to_xyz")
+        return self.io.to_xyz(*args, **kwargs)
+
     def _read_array(self, *args, **kwargs):
         """Non-deprecated internal read — routes to NetCDF's variable/dimension/lazy override."""
         return self.read_array(*args, **kwargs)
@@ -5976,6 +6047,18 @@ class NetCDF(Dataset):
         )
         return result
 
+    @property
+    def io(self) -> _NetCDFIO:
+        """I/O engine (``nc.io``), variable-aware for lazy reads — see :class:`_NetCDFIO`.
+
+        Overrides :attr:`Dataset.io` to return a :class:`_NetCDFIO`, so a lazy
+        (`chunks=`) read on a path-less variable view is delegated to
+        :meth:`read_array` instead of the base ``_IO`` arm that would reopen an
+        empty file path per chunk and die at ``.compute()`` (#1697). Every other
+        read is the inherited ``_IO`` behaviour.
+        """
+        return _NetCDFIO(self)
+
     # NetCDF adds a leading `variable` selector (and unpack/bbox/masked
     # options) on top of the RasterBase read_array contract; the wider
     # signature is deliberate and not Liskov-substitutable.
@@ -6000,6 +6083,12 @@ class NetCDF(Dataset):
         unless `unpack=False` asks for the stored counts. Its no-data / `_FillValue`
         sentinel stays a **stored** value, so either compare it against an `unpack=False`
         read or let `masked=True` build the mask.
+
+        Equivalent accessor: for a **lazy** read (`chunks=`) of a variable, this is
+        identical to `nc.io.read_array(chunks=...)` — the `nc.io` engine
+        (:class:`_NetCDFIO`) delegates that case here so both spellings reach the same
+        MDArray reader (#1697). An **eager** `nc.io.read_array()` keeps the base IO
+        engine's raster path; it returns the same data but is a separate implementation.
 
         Args:
             variable: When this instance is a root MDIM container,
@@ -7729,6 +7818,18 @@ class NetCDF(Dataset):
         """Build the streamed file's root attributes (Conventions + CRS + GeoTransform + nodata)."""
         root_attrs: dict[str, Any] = dict(self.global_attributes)
         root_attrs.setdefault("Conventions", "CF-1.8")
+        # CF `history` provenance (#1706): `dict(self.global_attributes)` already carries
+        # this store's source `history` verbatim, so only *replace* it when there is a
+        # resolved chain to write — a hand-set override, or in-memory op lines. `None`
+        # (no override, no stamped line) leaves the carried source value untouched, so
+        # this seam never drops a file's existing `history` (#1706 H1). NOTE: this is the
+        # streaming `to_crs(path=)` / `resample(path=)` seam, which writes *before* the
+        # op's own line is stamped on the returned object, so the one-step write records
+        # history up to — not including — the streaming op itself; the two-step form
+        # (`res = nc.to_crs(epsg); res.to_file(path)`) captures that line.
+        history = self._history_to_write()
+        if history is not None:
+            root_attrs["history"] = history
         try:
             crs_wkt = template.crs.to_wkt() if template.crs is not None else None
         except AttributeError:
@@ -8270,6 +8371,22 @@ class NetCDF(Dataset):
     ) -> NetCDF:
         """Facade — :meth:`Selection.curvefit <pyramids.netcdf.engines.selection.Selection.curvefit>`."""
         return self.selection.curvefit(dim, func, p0, bounds=bounds, full=full)
+
+    def mann_kendall(self, dim: str, *, alpha: float = 0.05) -> NetCDF:
+        """Facade — :meth:`Selection.mann_kendall <pyramids.netcdf.engines.selection.Selection.mann_kendall>`."""
+        return self.selection.mann_kendall(dim, alpha=alpha)
+
+    def harmonic(
+        self, dim: str, *, n_harmonics: int = 2, period: float = 365.25
+    ) -> NetCDF:
+        """Facade — :meth:`Selection.harmonic <pyramids.netcdf.engines.selection.Selection.harmonic>`."""
+        return self.selection.harmonic(dim, n_harmonics=n_harmonics, period=period)
+
+    def anomaly(
+        self, dim: str, *, climatology: str = "month", z: bool = True
+    ) -> NetCDF:
+        """Facade — :meth:`Selection.anomaly <pyramids.netcdf.engines.selection.Selection.anomaly>`."""
+        return self.selection.anomaly(dim, climatology=climatology, z=z)
 
     def rolling_exp(self, dim: str, alpha: float, *, how: str = "mean") -> NetCDF:
         """Facade — :meth:`Selection.rolling_exp <pyramids.netcdf.engines.selection.Selection.rolling_exp>`."""
@@ -8974,10 +9091,12 @@ class NetCDF(Dataset):
 
     def to_crs(
         self,
-        to_epsg: int,
+        crs: int | str | Any = None,
         method: str = DEFAULT_RESAMPLING,
         maintain_alignment: bool = False,
         path: str | Path | None = None,
+        *,
+        to_epsg: int | str | Any = None,
     ) -> NetCDF:
         """Reproject the dataset to a different CRS.
 
@@ -8987,7 +9106,8 @@ class NetCDF(Dataset):
         `NetCDF` to preserve variable metadata.
 
         Args:
-            to_epsg: Target EPSG code (e.g., 4326, 32637).
+            crs: Target CRS in any form (EPSG int, authority string, WKT, PROJ4, pyproj CRS).
+            to_epsg: Deprecated alias of `crs` (removed in 0.90.0); passing both raises.
             method: Resampling method. Defaults to `"nearest neighbor"`.
             maintain_alignment: If True, keep the same number of rows
                 and columns. Defaults to False.
@@ -9029,11 +9149,23 @@ class NetCDF(Dataset):
             after coordinates they no longer hold, so the rename is deliberate. It is the
             same for `resample` and `crop`.
         """
+        if to_epsg is not None:
+            if crs is not None:
+                raise ValueError("to_crs: pass either `crs` or `to_epsg`, not both")
+            warnings.warn(
+                "`to_epsg=` is deprecated and will be removed in 0.90.0; use `crs=` "
+                "(it takes any CRS form, not just an EPSG code).",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            crs = to_epsg
+        if crs is None:
+            raise TypeError("to_crs() missing the required CRS argument `crs`")
         if self._is_root_container:
             result = self._apply_to_all_variables(
                 "to_crs",
                 {
-                    "to_epsg": to_epsg,
+                    "crs": crs,
                     "method": method,
                     "maintain_alignment": maintain_alignment,
                 },
@@ -9044,7 +9176,7 @@ class NetCDF(Dataset):
             # so materialize it first (mirrors resample).
             self._materialize_md_view()
             result = self.spatial.to_crs(
-                to_epsg=to_epsg,
+                crs=crs,
                 method=method,
                 maintain_alignment=maintain_alignment,
             )
@@ -13218,6 +13350,34 @@ class NetCDF(Dataset):
             dst = None
         if source_conventions is None:
             self._strip_injected_conventions(path)
+        # CF `history` provenance (#1706): CreateCopy carries the source's stale root
+        # `history`; overwrite it with the resolved chain (seed + any mutating-op lines,
+        # or a hand-set override) so a write-back preserves and extends the lineage.
+        self._stamp_history_onto_file(path)
+
+    def _stamp_history_onto_file(self, path: str | Path) -> None:
+        """Write the resolved CF `history` chain onto a just-written netCDF file (#1706).
+
+        No-op when :meth:`_history_to_write` is empty, so a pristine cube keeps no
+        ``history`` key. Opens the file in update mode and upserts the single root
+        ``history`` attribute, mirroring :meth:`_strip_injected_conventions`.
+        """
+        history = self._history_to_write()
+        if not history:
+            return
+        ds = gdal.OpenEx(str(path), gdal.OF_MULTIDIM_RASTER | gdal.OF_UPDATE)
+        if ds is None:
+            return
+        rg = ds.GetRootGroup()
+        if rg is not None:
+            try:
+                write_single_attr(rg, "history", history, overwrite=True)
+            except RuntimeError:
+                pass  # driver may refuse attribute upsert — leave the copied value
+        rg = None
+        ds.FlushCache()
+        ds = None
+        gc.collect()
 
     @staticmethod
     def _remove_path(path: Path) -> None:
@@ -14623,12 +14783,20 @@ class NetCDF(Dataset):
         # attribute. `overwrite=True` keeps this member an upsert (GDAL refuses a duplicate,
         # so the attribute is deleted first).
         write_single_attr(rg, name, value, overwrite=True)
+        # A hand-set `history` takes precedence over the auto-stamped CF chain (#1706):
+        # record it as the override the write seams emit, so it is written verbatim and
+        # not duplicated by the accumulated lines.
+        if name == "history":
+            self._set_history_override(str(value) if value is not None else None)
         self._invalidate_caches()
 
     def delete_global_attribute(self, name: str):
         """Delete a global attribute from the root group.
 
-        If the attribute does not exist, the call is silently ignored.
+        If the attribute does not exist, the call is silently ignored. Deleting
+        ``"history"`` also clears the accumulated CF ``history`` provenance chain
+        (seed, stamped lines and any hand-set override), so the deleted value is
+        not written back on the next save (#1706).
 
         Args:
             name: Attribute name to delete.
@@ -14645,6 +14813,10 @@ class NetCDF(Dataset):
             rg.DeleteAttribute(name)
         except RuntimeError:
             pass  # attribute may not exist — silently ignored
+        # Clear the CF-history chain so a prior `set_global_attribute("history", ...)`
+        # override (or a seeded source value) is not written back after a delete (#1706).
+        if name == "history":
+            self._drop_cf_history()
         self._invalidate_caches()
 
     def set_variable(self, *args, **kwargs):
@@ -15512,3 +15684,40 @@ class Container(NetCDF):
             str: A short multi-line container summary.
         """
         return _container_summary(self)
+
+
+# CF `history` provenance (#1706): stamp every NetCDF-level data-transforming op that
+# returns a cube, so a processing chain on a single-`Dataset` NetCDF records itself and is
+# written by `to_file`. These are defined on `NetCDF` itself (the netcdf.py transforms:
+# reductions, calculus, resampling, spatial, fill/interp); the cell-wise raster ops inherited
+# from `Dataset` (apply/clip/fillna/round/astype/map_blocks) are intentionally NOT stamped —
+# raster/GeoTIFF history is out of scope per #1706. Pure selection / reshape / relabel views
+# (sel/isel/squeeze/head/tail/sortby/rename_*) are excluded for the same reason a relabel is:
+# they subset or reorder rather than transform the values.
+for _cf_history_op in (
+    "crop",
+    "to_crs",
+    "resample",
+    "reduce",
+    "coarsen",
+    "rolling",
+    "rolling_exp",
+    "diff",
+    "cumsum",
+    "cumprod",
+    "shift",
+    "rank",
+    "interpolate_na",
+    "interp",
+    "anomaly",
+    "pad",
+    "bfill",
+    "ffill",
+    "dropna",
+):
+    setattr(
+        NetCDF,
+        _cf_history_op,
+        stamps_history()(getattr(NetCDF, _cf_history_op)),
+    )
+del _cf_history_op

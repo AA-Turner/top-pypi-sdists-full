@@ -29,15 +29,19 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union, cast, get_args
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
+    Strict,
     field_validator,
     model_validator,
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+from .parameters import is_expression
 from .registry import FieldSpec, LaneletPlace, get_action_spec, read_bool
 
 __all__ = [
@@ -49,6 +53,7 @@ __all__ = [
     "CountRange",
     "EgoDriver",
     "AUTO_MODEL",
+    "PEDESTRIAN_AUTO_MODELS",
     "Entity",
     "EntitySize",
     "DEFAULT_MODELS",
@@ -66,6 +71,7 @@ __all__ = [
     "LaneletSlot",
     "MapRef",
     "LengthRange",
+    "MAX_COLUMN_HINT",
     "RouteSearch",
     "RouteSegment",
     "ScenarioDocument",
@@ -85,13 +91,21 @@ __all__ = [
     "UiNode",
     "VertexCondition",
     "DOCUMENT_FORMAT_VERSION",
+    "DocumentParameter",
+    "DocumentSweep",
+    "NumberOrExpression",
+    "FlagOrExpression",
+    "NAMED_COLORS",
+    "COLOR_KINDS",
+    "can_be_disabled",
+    "color_attribute",
     "new_object_id",
 ]
 
 #: Bumped whenever the on-disk shape of a document changes incompatibly.
 DOCUMENT_FORMAT_VERSION = 1
 
-EntityKind = Literal["ego", "vehicle", "motorcycle", "pedestrian"]
+EntityKind = Literal["ego", "vehicle", "motorcycle", "bicycle", "pedestrian"]
 #: The CARLA blueprint an entity of each kind gets when nothing says otherwise.
 #: A pedestrian is not a vehicle with a different model -- it spawns from a
 #: different blueprint family, is driven by nothing, and has no goal -- so the
@@ -102,13 +116,15 @@ DEFAULT_MODELS: dict[str, str] = {
     # Whichever motorcycle the running CARLA has: which ones a build has
     # differs between builds (``entity.MotorcycleEntity``).
     "motorcycle": "auto",
+    # Whichever bicycle the running CARLA has (``entity.BicycleEntity``).
+    "bicycle": "auto",
     # 0001-0014 are gone from CARLA 0.10; 0015 is in every release.
     "pedestrian": "walker.pedestrian.0015",
 }
 #: A kind that performs actions as another kind does: an action spec names the
-#: kinds it is for (``ActionSpec.actor_kinds``), and a motorcycle may do
-#: whatever a vehicle may.
-_ACTS_AS: dict[str, str] = {"motorcycle": "vehicle"}
+#: kinds it is for (``ActionSpec.actor_kinds``), and a motorcycle or a
+#: bicycle may do whatever a vehicle may.
+_ACTS_AS: dict[str, str] = {"motorcycle": "vehicle", "bicycle": "vehicle"}
 
 
 def actor_kind(kind: str) -> str:
@@ -189,9 +205,83 @@ class _Node(BaseModel):
     same guarantee to the editor: a rejected value has to raise where it is
     assigned, not corrupt the draft and surface as a parse error the next time
     it is opened.
+
+    ``ser_json_inf_nan="constants"`` keeps a non-finite number a float in
+    ``model_dump(mode="json")`` -- which :meth:`ScenarioDocument.to_yaml_dict`
+    writes -- where pydantic would write ``None``: the YAML holds ``.inf`` /
+    ``.nan``, the validator still refuses the field once the document is read
+    back, and a save cannot turn it into "not set", which the compiler fills
+    with the spec's default (#2733).  Subclasses that set their own
+    ``model_config`` inherit it: pydantic merges a subclass's config into its
+    parent's.
     """
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config = ConfigDict(
+        extra="forbid", validate_assignment=True, ser_json_inf_nan="constants"
+    )
+
+
+def _number_or_expression(value: Any) -> Any:
+    """Keep a ``${expr}`` text as written; read any other text as a number.
+
+    What a number field that may hold an expression takes
+    (:data:`NumberOrExpression`): a document stores the expression as its
+    author wrote it, and :func:`~.parameters.resolve_document` replaces it
+    with its number when the scenario is compiled.  ``"30"`` is still the
+    number 30, as it was when the field was a plain float; a word that is
+    neither is refused as a float field refuses it.
+    """
+    if isinstance(value, str):
+        if is_expression(value):
+            return value.strip()
+        try:
+            return float(value.strip())
+        except ValueError:
+            # Not float()'s message, which echoes the whole text: pydantic
+            # shows the input itself, cut short.
+            raise ValueError(
+                "Input should be a number, or an expression written ${...}"
+            ) from None
+    return value
+
+
+#: A number, or an expression over the document's parameters written
+#: ``${...}`` (``docs/logical_scenarios.md``, "Parameters and the grid").
+NumberOrExpression = Annotated[
+    Union[float, str], BeforeValidator(_number_or_expression)
+]
+
+
+def _flag_or_expression(value: Any) -> Any:
+    """Keep a ``${expr}`` text as written; read any other value as a bool.
+
+    What :data:`FlagOrExpression` takes: ``true`` / ``false`` (and the words
+    :func:`~.registry.read_bool` reads, ``yes``, ``off``, ``1``...), or an
+    expression over the document's parameters, which
+    :func:`~.parameters.resolve_document` replaces with ``True`` where its
+    value is not 0 and ``False`` where it is.
+    """
+    if isinstance(value, str) and is_expression(value):
+        return value.strip()
+    flag = read_bool(value)
+    if flag is None:
+        raise ValueError(
+            "Input should be true or false, or an expression written ${...}"
+        )
+    return flag
+
+
+#: A bool, or an expression over the document's parameters written
+#: ``${...}`` that is true where its value is not 0: an action's or an
+#: entity's ``enabled`` (``docs/logical_scenarios.md``, "Actions and entities
+#: only some cases have").
+FlagOrExpression = Annotated[Union[bool, str], BeforeValidator(_flag_or_expression)]
+
+
+def can_be_disabled(value: "bool | str") -> bool:
+    """Whether an ``enabled`` value may be false in some case: ``false``, or
+    an expression (which some point of the grid may make 0)."""
+    return value is not True
 
 
 # ---------------------------------------------------------------------------
@@ -482,8 +572,64 @@ class GoalSpec(LaneletChoice):
 #: An entity's ``vehicle_type`` that names no blueprint: for a vehicle, the
 #: vehicle of the running CARLA nearest the entity's :attr:`Entity.size`,
 #: chosen when it is spawned (:mod:`autoware_carla_scenario.entity.fit`); for a
-#: motorcycle, whichever motorcycle the running CARLA has.
+#: motorcycle or a bicycle, whichever motorcycle or bicycle the running CARLA
+#: has.
 AUTO_MODEL = "auto"
+#: A pedestrian's ``vehicle_type`` naming no blueprint: a walker of the
+#: running CARLA chosen by its blueprint's ``age`` when it is spawned -- any
+#: (``auto``), a child's or an adult's -- the first by id, so every run on
+#: one server spawns the same one (``entity.pedestrian_entity.ANY_WALKER``,
+#: ``ANY_CHILD``, ``ANY_ADULT``, which a test holds these to).
+PEDESTRIAN_AUTO_MODELS: tuple[str, ...] = (AUTO_MODEL, "auto:child", "auto:adult")
+
+
+#: The colours an entity's :attr:`Entity.color` may name, and the ``R,G,B``
+#: (0-255) each is.  Euro NCAP's obstruction vehicles are "of a dark colour"
+#: (AEB C2C protocol, Appendix B): ``black`` or ``dark_grey`` say so.
+NAMED_COLORS: dict[str, tuple[int, int, int]] = {
+    "black": (10, 10, 10),
+    "dark_grey": (50, 50, 50),
+    "grey": (128, 128, 128),
+    "silver": (192, 192, 192),
+    "white": (245, 245, 245),
+    "red": (200, 20, 20),
+    "dark_red": (100, 10, 10),
+    "blue": (20, 40, 200),
+    "dark_blue": (10, 20, 80),
+    "green": (20, 160, 40),
+    "dark_green": (10, 60, 20),
+    "yellow": (230, 200, 20),
+    "orange": (240, 120, 20),
+}
+#: The kinds of entity a colour is applied to: those spawned from a vehicle
+#: blueprint, whose ``color`` attribute it sets.
+COLOR_KINDS: frozenset[str] = frozenset({"ego", "vehicle", "motorcycle", "bicycle"})
+
+
+def color_attribute(text: str) -> str:
+    """The blueprint ``color`` attribute *text* (an :attr:`Entity.color`)
+    stands for: ``"R,G,B"``, each 0-255.
+
+    *text* is ``"R,G,B"`` -- three whole numbers 0-255, spaces allowed -- or a
+    name of :data:`NAMED_COLORS`, in any case, with ``-`` or a space for
+    ``_`` and ``gray`` for ``grey``.
+
+    Raises:
+        ValueError: When it is neither, saying what it should be.
+    """
+    raw = str(text).strip()
+    name = raw.lower().replace("-", "_").replace(" ", "_").replace("gray", "grey")
+    if name in NAMED_COLORS:
+        return ",".join(str(c) for c in NAMED_COLORS[name])
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) == 3 and all(part.isdigit() for part in parts):
+        channels = [int(part) for part in parts]
+        if all(0 <= c <= 255 for c in channels):
+            return ",".join(str(c) for c in channels)
+    raise ValueError(
+        f"{raw!r} is no colour: write it R,G,B (three whole numbers 0-255, "
+        "e.g. 50,50,50) or one of " + ", ".join(sorted(NAMED_COLORS)) + "."
+    )
 
 
 class EntitySize(_Node):
@@ -510,10 +656,16 @@ class Entity(_Node):
     kind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform
     are the ones whose spec names its kind.
 
+    A pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or
+    ``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running
+    CARLA of that age, chosen when it is spawned.
+
     A ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint
     (:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does
     whatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default
-    ``auto``, whichever motorcycle the running CARLA has.
+    ``auto``, whichever motorcycle the running CARLA has.  A ``bicycle`` is
+    the same on a bicycle's blueprint
+    (:class:`~autoware_carla_scenario.entity.BicycleEntity`).
 
     A vehicle other than the ego may have ``vehicle_type: auto`` and a
     :attr:`size`: it is then the vehicle of the running CARLA whose bounding
@@ -527,7 +679,8 @@ class Entity(_Node):
     vehicle_type: str = "vehicle.mini.cooper"
     #: The box a ``vehicle_type: auto`` vehicle is to fill (a recorded one).
     size: Optional[EntitySize] = None
-    initial_speed_kmh: float = 0.0
+    #: km/h; may be an expression over the document's parameters.
+    initial_speed_kmh: NumberOrExpression = 0.0
     spawn: SpawnSpec = Field(default_factory=SpawnSpec)
     #: Which stack drives the ego.  Only the ego is driven by anything the
     #: document chooses; every other vehicle is the TrafficManager's.
@@ -536,6 +689,15 @@ class Entity(_Node):
     #: only an ``autoware`` ego is a validation error for: it plans its own
     #: route and will not move without one.
     goal: Optional[GoalSpec] = None
+    #: The vehicle's colour: ``"R,G,B"`` (0-255) or a name of
+    #: :data:`NAMED_COLORS`, set as its blueprint's ``color`` attribute when
+    #: it spawns (:func:`color_attribute`).  ``None`` leaves the blueprint's
+    #: own.  Only for a kind of :data:`COLOR_KINDS`.
+    color: Optional[str] = None
+    #: Whether the entity takes part in the run: ``false`` (or an expression
+    #: that is 0 for the case) and it is not spawned, and its actions are not
+    #: built.  Never false for the ego, which every run has.
+    enabled: FlagOrExpression = True
 
     @field_validator("id")
     @classmethod
@@ -745,6 +907,11 @@ class ActionNode(_Node):
     #: Waypoint conditions, in vertex order: see :class:`VertexCondition`.
     #: Only for an action whose spec takes them; the validator says so.
     advance_conditions: list[VertexCondition] = Field(default_factory=list)
+    #: Whether the action is part of the run: ``false`` (or an expression
+    #: that is 0 for the case) and it is not built at all -- no trigger
+    #: evaluated, no state; an ``action_state`` condition naming it sees it
+    #: in ``standbyState``, never started.
+    enabled: FlagOrExpression = True
 
     def search(self, field: str) -> Optional[LaneletChoice]:
         """Return the stored choice for the lanelet parameter *field*."""
@@ -773,10 +940,33 @@ class ActionNode(_Node):
 # ---------------------------------------------------------------------------
 
 
+#: The last column a card may be drawn in (counted from 0).  Far more steps
+#: than any scenario has, and few enough that drawing them is cheap: the canvas
+#: builds a list per column of every lane (:meth:`ScenarioDocument.action_slots`).
+MAX_COLUMN_HINT = 999
+
+
 class UiNode(_Node):
-    """Layout hints for one object on the canvas."""
+    """Layout hints for one object on the canvas.
+
+    A ``column_hint`` out of ``0`` .. :data:`MAX_COLUMN_HINT` is clamped
+    into it when it is read, and one that is no whole number at all reads as
+    0 (#2771).  Refusing it instead would make a draft holding it fail to
+    open -- for a hint the runtime never reads -- and keeping it made the
+    canvas fail: a negative column has no slot, and a column of a billion
+    allocated a billion of them.
+    """
 
     column_hint: int = 0
+
+    @field_validator("column_hint", mode="before")
+    @classmethod
+    def _clamp_column(cls, value: Any) -> int:
+        try:
+            column = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+        return min(max(column, 0), MAX_COLUMN_HINT)
 
 
 class UiLayout(_Node):
@@ -791,7 +981,7 @@ class UiLayout(_Node):
         return node.column_hint if node is not None else 0
 
     def set_column(self, object_id: str, column: int) -> None:
-        """Store a column hint for *object_id*."""
+        """Store a column hint for *object_id*, clamped as :class:`UiNode` reads one."""
         node = self.nodes.setdefault(object_id, UiNode())
         node.column_hint = column
 
@@ -1150,11 +1340,40 @@ def _refuse_bool(value: Any) -> Any:
     return value
 
 
-class LengthRange(_Node):
-    """An inclusive range of metres; an unset bound is open."""
+def _require_expression(value: str) -> str:
+    """Keep a text that is a ``${expr}``; refuse any other."""
+    if not is_expression(value):
+        raise ValueError("must be a number, or an expression written ${...}")
+    return value.strip()
 
-    min: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
-    max: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+
+#: A text that is an expression over the document's parameters, ``${...}``.
+ExpressionText = Annotated[str, Strict(), AfterValidator(_require_expression)]
+
+#: A route distance that may be an expression: the number keeps its bounds
+#: (checked as a float field checks them), an expression is checked once it
+#: is evaluated, at each point of the document's grid (the validator).
+NonNegativeRouteNumber = Annotated[
+    Union[Annotated[float, Field(ge=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+PositiveRouteNumber = Annotated[
+    Union[Annotated[float, Field(gt=0.0, allow_inf_nan=False)], ExpressionText],
+    Field(union_mode="left_to_right"),
+]
+
+
+class LengthRange(_Node):
+    """An inclusive range of metres; an unset bound is open.
+
+    Either bound may be an expression over the document's parameters
+    (``${vut_speed_kmh / 3.6 * 6}``): a route search's lengths then follow
+    the case, evaluated per case when it is expanded and when a run
+    searches its map.
+    """
+
+    min: Optional[NonNegativeRouteNumber] = None
+    max: Optional[PositiveRouteNumber] = None
 
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
@@ -1222,6 +1441,11 @@ class JunctionPath(_Node):
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
+    crosses: Tristate = "any"
+
+    _yes_no = field_validator("crosses", mode="before")(
+        classmethod(lambda cls, v: _tristate_from_yaml(v))
+    )
 
 
 class JunctionSegment(_Node):
@@ -1271,6 +1495,8 @@ class JunctionSegment(_Node):
             text = f"path from {path.approach} turning {path.turn}"
             if path.path is not None:
                 text += f" (path {path.path} from the left)"
+            if path.crosses != "any":
+                text += f" (crosses the ego's way: {path.crosses})"
             for name in ("before", "after"):
                 reach = _range_text(getattr(path, name), "m")
                 if reach != "any":
@@ -1279,17 +1505,25 @@ class JunctionSegment(_Node):
         return ", ".join(parts)
 
 
+def _bound_text(value: "float | int | str") -> str:
+    """A range's bound as the editor shows it: a number, or its expression."""
+    return value if isinstance(value, str) else f"{value:g}"
+
+
 def _range_text(value: "LengthRange | CountRange", unit: str) -> str:
     low, high = value.min, value.max
     suffix = f" {unit}" if unit else ""
     if low is None and high is None:
         return "any"
     if high is None:
-        return f">= {low:g}{suffix}"
+        assert low is not None  # noqa: S101 -- both None returned above
+        return f">= {_bound_text(low)}{suffix}"
     if low is None:
-        return f"<= {high:g}{suffix}"
+        return f"<= {_bound_text(high)}{suffix}"
     if low == high:
-        return f"= {low:g}{suffix}"
+        return f"= {_bound_text(low)}{suffix}"
+    if isinstance(low, str) or isinstance(high, str):
+        return f"{_bound_text(low)} to {_bound_text(high)}{suffix}"
     return f"{low:g}-{high:g}{suffix}"
 
 
@@ -1324,9 +1558,10 @@ class RouteSearch(_Node):
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
-    ego_spawn_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    #: May be an expression over the document's parameters, as a length is.
+    ego_spawn_s: NonNegativeRouteNumber = 0.0
     ego_goal: bool = True
-    ego_goal_margin: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    ego_goal_margin: NonNegativeRouteNumber = 0.0
     match_index: int = Field(default=0, ge=0)
     max_matches: int = Field(default=64, ge=1, le=1000)
     seed: Optional[int] = None
@@ -1367,6 +1602,8 @@ class RouteSearch(_Node):
                 for name in ("before", "after"):
                     if path.get(name) == {}:
                         del path[name]
+                if path.get("crosses") == "any":
+                    del path["crosses"]
         return out
 
 
@@ -1495,6 +1732,92 @@ class GateSpec(_Node):
 
 
 # ---------------------------------------------------------------------------
+# Parameters and their sweep
+# ---------------------------------------------------------------------------
+
+
+class DocumentParameter(_Node):
+    """One number a document is written in, which a sweep may vary.
+
+    Expressions (``${...}``) anywhere in the document read it by
+    :attr:`name` (:mod:`.parameters`).  A run takes :attr:`default` unless
+    ``scenario.params.<name>`` sets another value -- as each case of the
+    document's :class:`DocumentSweep` does.
+
+    Attributes:
+        name: A lower_snake identifier (``vut_speed``); the validator refuses
+            any other, and a name two parameters share.
+        default: Its value when no case sets it.
+        unit: Free text shown beside it (``km/h``, ``%``); nothing reads it.
+        description: What it is, for the person editing the scenario.
+        min: The least value it may take, or ``None``: the validator refuses
+            a default, a sweep value or a distribution's bound below it.
+        max: The greatest value it may take, or ``None``.
+    """
+
+    name: str
+    default: float = 0.0
+    unit: str = ""
+    description: str = ""
+    min: Optional[float] = None
+    max: Optional[float] = None
+
+    _not_a_bool = field_validator("default", "min", "max", mode="before")(_refuse_bool)
+
+
+class DocumentSweep(_Node):
+    """The values a sweep runs a document's parameters at: its grid.
+
+    The sweeper's own ``sweep:`` sections (``docs/logical_scenarios.md``,
+    "Parameters and the grid"), written over the document's
+    :class:`DocumentParameter` names; an export renders it into the config's
+    ``sweep`` with each name as its key, ``scenario.params.<name>``
+    (:meth:`to_sweep_dict`), and ``scenario-expand`` and the
+    ``lanelet_constraint`` sweeper expand it as any sweep -- every case one
+    run with ``scenario.params.<name>=<value>`` overrides.  Its contents are
+    checked by the validator, with the sweeper's own parsers.
+
+    Attributes:
+        constraints: Parameter name -> its one distribution, as a list of
+            one: ``{type: values, values: [...]}`` (enumerated: every value
+            is a case, and several such parameters their product),
+            ``{type: uniform, low, high}`` or ``{type: normal, mean, std,
+            low?, high?}`` (drawn ``samples`` times per case).
+        derived: Parameter name -> an expression (the relations' grammar)
+            over other parameters: its value in each case, worked out from
+            the enumerated values and the defaults.  A Euro NCAP CCRm target
+            speed tied to the VUT's.
+        relations: Conditions every case must meet (``sweep.relations``):
+            a combination they do not hold for is dropped.
+        tags: Tag name -> a condition (the relations' grammar): each case
+            carries every tag whose condition holds for it
+            (``scenario.case_tags``), and ``sweep.case_tags_filter`` keeps the
+            cases carrying one of the tags it lists.
+        samples: How many times each case is drawn (``None``: once).
+        seed: The draws' seed (``None``: the run's).
+    """
+
+    constraints: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    derived: dict[str, str] = Field(default_factory=dict)
+    relations: list[str] = Field(default_factory=list)
+    tags: dict[str, str] = Field(default_factory=dict)
+    samples: Optional[int] = None
+    seed: Optional[int] = None
+
+    _counts_not_bools = field_validator("samples", "seed", mode="before")(_refuse_bool)
+
+    @property
+    def empty(self) -> bool:
+        """Whether it says nothing a sweep would read."""
+        return not (self.constraints or self.derived or self.relations or self.tags)
+
+    def to_dict(self) -> dict[str, Any]:
+        """As the document stores it: the sections it has, the others left out."""
+        out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
+        return {key: value for key, value in out.items() if value not in ({}, [])}
+
+
+# ---------------------------------------------------------------------------
 # Document
 # ---------------------------------------------------------------------------
 
@@ -1506,7 +1829,8 @@ class ScenarioDocument(_Node):
     id: str = "new_scenario"
     title: str = "New scenario"
     description: str = ""
-    timeout_seconds: float = 30.0
+    #: Seconds; may be an expression over :attr:`parameters`.
+    timeout_seconds: NumberOrExpression = 30.0
     map: MapRef = Field(default_factory=MapRef)
     entities: list[Entity] = Field(default_factory=list)
     actions: list[ActionNode] = Field(default_factory=list)
@@ -1517,6 +1841,12 @@ class ScenarioDocument(_Node):
     #: A logical scenario's gate: when it passes over all its runs; ``None``
     #: judges none (``docs/gate.md``).
     gate: Optional[GateSpec] = None
+    #: The numbers the document is written in, which expressions read
+    #: (:mod:`.parameters`); empty for a document with none.
+    parameters: list[DocumentParameter] = Field(default_factory=list)
+    #: The values a sweep runs the parameters at; ``None`` runs the
+    #: defaults only.
+    sweep: Optional[DocumentSweep] = None
     ui: UiLayout = Field(default_factory=UiLayout)
 
     @field_validator("id")
@@ -1537,6 +1867,49 @@ class ScenarioDocument(_Node):
     def action(self, action_id: str) -> Optional[ActionNode]:
         """Return the action with *action_id*, or ``None``."""
         return next((a for a in self.actions if a.id == action_id), None)
+
+    def parameter(self, name: str) -> Optional[DocumentParameter]:
+        """Return the parameter named *name*, or ``None``."""
+        return next((p for p in self.parameters if p.name == name), None)
+
+    def is_enabled(
+        self,
+        node: "Entity | ActionNode",
+        params: "Optional[dict[str, Any]]" = None,
+    ) -> bool:
+        """Whether *node* takes part in the case *params* sets (the
+        parameters' defaults where it sets none).
+
+        An entity or an action is out of the case when its ``enabled`` is
+        false or an expression 0 there; an action is out with its entity
+        too.  An expression with no value there (the validator reports it)
+        reads as enabled.  What the editor greys a card by.
+        """
+        from .parameters import (  # noqa: PLC0415 -- parameters imports models lazily
+            ExpressionError,
+            parameter_values,
+            substitute,
+        )
+
+        def flag(value: "bool | str", values: dict[str, float]) -> bool:
+            if isinstance(value, bool):
+                return value
+            try:
+                return bool(substitute(value, values) != 0)
+            except (ExpressionError, TypeError, ValueError):
+                return True
+
+        try:
+            values = parameter_values(self, params)
+        except ValueError:
+            values = parameter_values(self)
+        if not flag(node.enabled, values):
+            return False
+        if isinstance(node, ActionNode) and node.actor:
+            entity = self.entity(node.actor)
+            if entity is not None and not flag(entity.enabled, values):
+                return False
+        return True
 
     @property
     def ego(self) -> Optional[Entity]:
@@ -1892,9 +2265,29 @@ class ScenarioDocument(_Node):
 
         A document with no route search says nothing about one, as it did
         before routes existed; a route search leaves its unset bounds out.
-        Likewise a document with no gate, and a gate its unset thresholds.
+        Likewise a document with no gate, and a gate its unset thresholds,
+        and a document with no parameters or no sweep, an entity with no
+        colour, and an entity or an action that is ``enabled`` (the default):
+        a document written before
+        they existed dumps (and digests) as it did.
         """
         out = self.model_dump(mode="json", by_alias=True)
+        # Written only where it says something: a document from before the
+        # switch existed dumps (and digests) as it did.
+        for entity in out["entities"]:
+            if entity.get("enabled") is True:
+                entity.pop("enabled")
+            if entity.get("color") is None:
+                entity.pop("color", None)
+        for action in out["actions"]:
+            if action.get("enabled") is True:
+                action.pop("enabled")
+        if not self.parameters:
+            out.pop("parameters", None)
+        if self.sweep is None:
+            out.pop("sweep", None)
+        else:
+            out["sweep"] = self.sweep.to_dict()
         if self.route is None:
             out.pop("route", None)
         else:

@@ -32,6 +32,7 @@ from coord.failure_triage import (
     DiffStat,
     ProposedScope,
     TriageVerdict,
+    ci_log_infra_verdict,
     is_degraded_verdict,
     triage_failure,
 )
@@ -164,6 +165,132 @@ class TestTimeoutUnderLoadRule:
         assert verdict.bucket == BUCKET_MECHANICAL
 
 
+# ── deterministic tier 1d: CI-job-log infra (#4282) ─────────────────────────
+
+
+class TestCiLogInfraRule:
+    """quadraui#3204: three required CI jobs (`tui + win — windows-
+    latest`, `wheel (ubuntu-24.04-arm)`, `wheel (macos-latest)`) each
+    stopped right after runner setup with no build or test error ever
+    produced — a lost/cancelled runner, never a code defect.
+
+    `verdictless_job` (#1892/#4282 review) is JOB/STEP METADATA
+    (`coord.ci_store.is_verdictless_job`) — never log-text emptiness. A
+    failing check's log excerpt is already filtered down to rustc/
+    `##[error]`/Rust-test-harness shapes (`coord.ci_github.
+    _extract_relevant_log_lines`) before it ever reaches this classifier,
+    so a REAL failure in any other framework (pytest, jest, mypy, ...)
+    matches none of those shapes and comes back empty too — "the excerpt
+    is empty" must never, by itself, mean "infra".
+    """
+
+    def test_job_metadata_verdictless_is_infra_no_text_needed(self) -> None:
+        # The job/step names are the ONLY text available — the filtered
+        # log excerpt a real `CIFailureDetail` carries for this shape is
+        # empty, since nothing in the raw log ever matched a known
+        # error/diagnostic pattern (the job never got that far). The
+        # caller has already run the check/job pair through
+        # `is_verdictless_job` and passes the result in, never derived
+        # from this empty text.
+        log_text = "tui + win — windows-latest\ntui + win\nSet up job\n"
+        verdict = ci_log_infra_verdict(log_text, verdictless_job=True)
+        assert verdict is not None
+        assert verdict.bucket == BUCKET_INFRA
+        assert verdict.confidence == 1.0
+        assert verdict.via == "deterministic:infra:ci_job_verdictless"
+
+    def test_empty_log_text_alone_is_not_infra(self) -> None:
+        # #4282 review: text emptiness alone (no known phrase, no
+        # verdictless-job metadata) must NOT read as infra — that was the
+        # exact heuristic that misclassified a real, non-Rust test
+        # failure once its log excerpt got filtered down to nothing.
+        assert ci_log_infra_verdict("") is None
+
+    def test_none_log_text_alone_is_not_infra(self) -> None:
+        assert ci_log_infra_verdict(None) is None
+
+    @pytest.mark.parametrize(
+        "phrase",
+        [
+            "Error: The operation was canceled.",
+            "The runner has received a shutdown signal.",
+            "Error: Lost communication with the server.",
+            "Error: No hosted runner was ever acquired for this job.",
+        ],
+    )
+    def test_known_infra_phrase_is_infra_via_signature(self, phrase: str) -> None:
+        verdict = ci_log_infra_verdict(f"##[group]Run step\n{phrase}\n##[endgroup]\n")
+        assert verdict is not None
+        assert verdict.bucket == BUCKET_INFRA
+        assert verdict.via == "deterministic:infra:ci_log_signature"
+
+    def test_a_real_test_failure_is_not_infra(self) -> None:
+        log_text = (
+            "tests\npytest\n"
+            "FAILED tests/test_widget.py::test_shape\n"
+            "E   AssertionError: widget shape is wrong\n"
+        )
+        assert ci_log_infra_verdict(log_text) is None
+
+    def test_a_real_compile_error_is_not_infra(self) -> None:
+        log_text = (
+            "build\ncargo build\n"
+            "error[E0063]: missing field `foo` in initializer of `Widget`\n"
+            " --> src/widget.rs:12:5\n"
+        )
+        assert ci_log_infra_verdict(log_text) is None
+
+    def test_a_generated_stale_check_is_not_infra(self) -> None:
+        # quadraui#3200's own shape: a non-Rust regen script's plain
+        # stdout line, carried only in the check NAME since the log
+        # excerpt matched none of `coord.ci_github`'s rustc/`##[error]`
+        # filters — this is `BUCKET_MECHANICAL`, not infra, and must stay
+        # that way so the existing #4262 mechanic-leg route still owns it.
+        log_text = "Wire types (generated .pyi / .d.ts) staleness + type-check\n"
+        assert ci_log_infra_verdict(log_text) is None
+
+    def test_a_real_test_failure_whose_excerpt_is_filtered_to_empty_is_not_infra(
+        self,
+    ) -> None:
+        # #4282 review's exact scenario: run a REAL pytest failure log
+        # through `coord.ci_github`'s actual relevance filter — it keeps
+        # only `##[error]`/Rust-test-harness/rustc shapes, so a pytest
+        # `FAILED`/`AssertionError` block is dropped and the excerpt comes
+        # back empty, same as a genuinely dead job's would. The job's own
+        # metadata (it ran well past setup) must be what prevents this
+        # from misclassifying as infra, not the now-empty excerpt text.
+        from coord.ci_github import _extract_relevant_log_lines
+
+        raw_log = (
+            "##[group]Run pytest\n"
+            "============================= test session starts ==============================\n"
+            "collected 42 items\n"
+            "\n"
+            "tests/test_widget.py F                                                   [100%]\n"
+            "\n"
+            "=================================== FAILURES ===================================\n"
+            "______________________________ test_shape _______________________________\n"
+            "\n"
+            "    def test_shape():\n"
+            ">       assert widget.shape == (1, 2)\n"
+            "E       AssertionError: widget shape is wrong\n"
+            "\n"
+            "tests/test_widget.py:12: AssertionError\n"
+            "FAILED tests/test_widget.py::test_shape - AssertionError: widget shape is wrong\n"
+            "1 failed, 41 passed in 1.23s\n"
+            "##[endgroup]\n"
+        )
+        excerpt, _truncated, matched = _extract_relevant_log_lines(raw_log)
+        assert not matched
+        assert excerpt == ""
+
+        log_text = f"tests\npytest\n{excerpt}"
+        # `verdictless_job=False`: the job's step metadata shows it ran
+        # well past setup (this is `is_verdictless_job`'s job to decide,
+        # not this classifier's) — so no infra signal fires here either.
+        assert ci_log_infra_verdict(log_text, verdictless_job=False) is None
+
+
 # ── deterministic tier 2: mechanical ────────────────────────────────────────
 
 
@@ -259,6 +386,73 @@ class TestMechanicalRule:
                 args=["claude"], returncode=1, stdout="", stderr="boom",
             )
             verdict = triage_failure(evidence=evidence, diff_stat=DiffStat(files=("a.rs",)))
+        mock_run.assert_called_once()
+        assert verdict.bucket == BUCKET_SUBSTANTIVE
+
+
+# ── #4262: ratchet OVER/UNDER, readme_truth, and wire-types staleness ──────
+
+
+class TestRatchetAndGeneratedStaleMechanicalFixtures:
+    """The epic's #4262 acceptance fixtures: a `backend_loc_ratchet.py`
+    OVER row, a `tests/readme_truth.rs` count assertion (both quadraui#2452),
+    and a wire-types staleness check (quadraui#3200) — none of these
+    registered as a ratchet/mechanical signal before #4262, so each burned a
+    full fix round instead of the one-line regen fix that actually closed
+    it."""
+
+    def test_backend_loc_ratchet_over_row_is_mechanical_no_model_call(self) -> None:
+        log = (
+            "running scripts/backend_loc_ratchet.py\n"
+            "quadraui-binding-core/src 15537 15496 15536 OVER\n"
+        )
+        evidence = extract_failure_evidence(log)
+        with patch("subprocess.run") as mock_run:
+            verdict = triage_failure(evidence=evidence)
+        mock_run.assert_not_called()
+        assert verdict.bucket == BUCKET_MECHANICAL
+        assert verdict.confidence == 1.0
+        assert "ratchet" in verdict.via
+
+    def test_readme_truth_doesnt_contain_is_mechanical_no_model_call(self) -> None:
+        log = (
+            "thread 'readme_matches_source' panicked at tests/readme_truth.rs:12:5:\n"
+            "README.md doesn't contain \"60 primitive\"\n"
+        )
+        evidence = extract_failure_evidence(log)
+        with patch("subprocess.run") as mock_run:
+            verdict = triage_failure(evidence=evidence)
+        mock_run.assert_not_called()
+        assert verdict.bucket == BUCKET_MECHANICAL
+        assert "ratchet" in verdict.via
+
+    def test_wire_types_staleness_is_mechanical_no_model_call(self) -> None:
+        log = (
+            "##[group]Run python3 scripts/gen_wire_types.py --check\n"
+            "Wire types (generated .pyi / .d.ts) staleness + type-check\n"
+            "generated/types.pyi is out of date\n"
+            "##[error]Process completed with exit code 1.\n"
+        )
+        evidence = extract_failure_evidence(log)
+        with patch("subprocess.run") as mock_run:
+            verdict = triage_failure(evidence=evidence)
+        mock_run.assert_not_called()
+        assert verdict.bucket == BUCKET_MECHANICAL
+        assert "generated_stale" in verdict.via
+        assert "gen_wire_types.py" in verdict.diagnosis
+
+    def test_a_substantive_failure_is_not_misclassified_by_the_new_signals(self) -> None:
+        """A plain assertion failure carries none of #4262's new signals —
+        must still fall through to the model tier exactly as before."""
+        log = "E       assert 80 == 100\n"
+        evidence = extract_failure_evidence(log)
+        assert evidence.signals.ratchet is False
+        assert evidence.signals.generated_stale is False
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = subprocess.CompletedProcess(
+                args=["claude"], returncode=1, stdout="", stderr="boom",
+            )
+            verdict = triage_failure(evidence=evidence, diff_stat=DiffStat(files=("a.py",)))
         mock_run.assert_called_once()
         assert verdict.bucket == BUCKET_SUBSTANTIVE
 

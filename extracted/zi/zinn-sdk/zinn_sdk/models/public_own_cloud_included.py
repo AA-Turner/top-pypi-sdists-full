@@ -14,7 +14,7 @@ class PublicOwnCloudIncluded:
 
     Attributes:
         location (str): Our own city slug (`falkenstein`, `singapore`), never a supplier zone token.
-        tb (float): Terabytes (2^40 bytes) included per month.
+        tb (float): Decimal terabytes (10^12 bytes) included per month, rounded down to 0.01 TB (gap 13).
     """
 
     location: str

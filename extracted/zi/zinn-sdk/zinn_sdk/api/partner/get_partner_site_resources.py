@@ -81,10 +81,10 @@ def sync_detailed(
 ) -> Response[Error | PartnerSiteResources]:
     """Read a customer's site's resource tier, boost level, usage and the boosts it can buy.
 
-     What one of your customer's sites runs on (`docs/866`): the rung its plan gives (`plan_tier`), the
-    boost level it holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null`
-    when metrics are unavailable — never a zero), the boost that sets the level (`held`), and every
-    boost level that would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
+     What one of your customer's sites runs on: the rung its plan gives (`plan_tier`), the boost level it
+    holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null` when metrics are
+    unavailable — never a zero), the boost that sets the level (`held`), and every boost level that
+    would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
     `createPartnerAddonOrder`. Another customer's site is a `404`. Requires `partner.domains`.
 
     Args:
@@ -119,10 +119,10 @@ def sync(
 ) -> Error | PartnerSiteResources | None:
     """Read a customer's site's resource tier, boost level, usage and the boosts it can buy.
 
-     What one of your customer's sites runs on (`docs/866`): the rung its plan gives (`plan_tier`), the
-    boost level it holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null`
-    when metrics are unavailable — never a zero), the boost that sets the level (`held`), and every
-    boost level that would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
+     What one of your customer's sites runs on: the rung its plan gives (`plan_tier`), the boost level it
+    holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null` when metrics are
+    unavailable — never a zero), the boost that sets the level (`held`), and every boost level that
+    would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
     `createPartnerAddonOrder`. Another customer's site is a `404`. Requires `partner.domains`.
 
     Args:
@@ -152,10 +152,10 @@ async def asyncio_detailed(
 ) -> Response[Error | PartnerSiteResources]:
     """Read a customer's site's resource tier, boost level, usage and the boosts it can buy.
 
-     What one of your customer's sites runs on (`docs/866`): the rung its plan gives (`plan_tier`), the
-    boost level it holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null`
-    when metrics are unavailable — never a zero), the boost that sets the level (`held`), and every
-    boost level that would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
+     What one of your customer's sites runs on: the rung its plan gives (`plan_tier`), the boost level it
+    holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null` when metrics are
+    unavailable — never a zero), the boost that sets the level (`held`), and every boost level that
+    would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
     `createPartnerAddonOrder`. Another customer's site is a `404`. Requires `partner.domains`.
 
     Args:
@@ -188,10 +188,10 @@ async def asyncio(
 ) -> Error | PartnerSiteResources | None:
     """Read a customer's site's resource tier, boost level, usage and the boosts it can buy.
 
-     What one of your customer's sites runs on (`docs/866`): the rung its plan gives (`plan_tier`), the
-    boost level it holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null`
-    when metrics are unavailable — never a zero), the boost that sets the level (`held`), and every
-    boost level that would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
+     What one of your customer's sites runs on: the rung its plan gives (`plan_tier`), the boost level it
+    holds, its current limits, what it USED in the last 24 hours (`usage_24h`, `null` when metrics are
+    unavailable — never a zero), the boost that sets the level (`held`), and every boost level that
+    would lift it higher (`offers`; empty at the top tier). Order an offer's `code` on
     `createPartnerAddonOrder`. Another customer's site is a `404`. Requires `partner.domains`.
 
     Args:

@@ -97,11 +97,10 @@ def sync_detailed(
 ) -> Response[Error | ListDelegatedAccessResponse200]:
     """Everybody this organisation has shared sites with, one row per person.
 
-     Delegated access, seen from the person rather than from the site (W43-96, docs/736). One row per
-    person — an address that has been invited and not yet accepted is a person too — with every site
-    they hold, the role on each, and when they were invited, accepted and were last active. Paged over
-    PEOPLE, keyset on the address, so a freelancer holding forty sites is one row and never split across
-    a page boundary.
+     Delegated access, seen from the person rather than from the site. One row per person — an address
+    that has been invited and not yet accepted is a person too — with every site they hold, the role on
+    each, and when they were invited, accepted and were last active. Paged over PEOPLE, keyset on the
+    address, so a freelancer holding forty sites is one row and never split across a page boundary.
 
     Lapsed grants (past their end date, not revoked) are listed with `status: expired`; revoked ones are
     not — they are history, and a site's own collaborator list keeps them. `last_active_at` is the last
@@ -112,7 +111,7 @@ def sync_detailed(
     scope, and one they can see without that key, both answer `404`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -147,11 +146,10 @@ def sync(
 ) -> Error | ListDelegatedAccessResponse200 | None:
     """Everybody this organisation has shared sites with, one row per person.
 
-     Delegated access, seen from the person rather than from the site (W43-96, docs/736). One row per
-    person — an address that has been invited and not yet accepted is a person too — with every site
-    they hold, the role on each, and when they were invited, accepted and were last active. Paged over
-    PEOPLE, keyset on the address, so a freelancer holding forty sites is one row and never split across
-    a page boundary.
+     Delegated access, seen from the person rather than from the site. One row per person — an address
+    that has been invited and not yet accepted is a person too — with every site they hold, the role on
+    each, and when they were invited, accepted and were last active. Paged over PEOPLE, keyset on the
+    address, so a freelancer holding forty sites is one row and never split across a page boundary.
 
     Lapsed grants (past their end date, not revoked) are listed with `status: expired`; revoked ones are
     not — they are history, and a site's own collaborator list keeps them. `last_active_at` is the last
@@ -162,7 +160,7 @@ def sync(
     scope, and one they can see without that key, both answer `404`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -192,11 +190,10 @@ async def asyncio_detailed(
 ) -> Response[Error | ListDelegatedAccessResponse200]:
     """Everybody this organisation has shared sites with, one row per person.
 
-     Delegated access, seen from the person rather than from the site (W43-96, docs/736). One row per
-    person — an address that has been invited and not yet accepted is a person too — with every site
-    they hold, the role on each, and when they were invited, accepted and were last active. Paged over
-    PEOPLE, keyset on the address, so a freelancer holding forty sites is one row and never split across
-    a page boundary.
+     Delegated access, seen from the person rather than from the site. One row per person — an address
+    that has been invited and not yet accepted is a person too — with every site they hold, the role on
+    each, and when they were invited, accepted and were last active. Paged over PEOPLE, keyset on the
+    address, so a freelancer holding forty sites is one row and never split across a page boundary.
 
     Lapsed grants (past their end date, not revoked) are listed with `status: expired`; revoked ones are
     not — they are history, and a site's own collaborator list keeps them. `last_active_at` is the last
@@ -207,7 +204,7 @@ async def asyncio_detailed(
     scope, and one they can see without that key, both answer `404`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -240,11 +237,10 @@ async def asyncio(
 ) -> Error | ListDelegatedAccessResponse200 | None:
     """Everybody this organisation has shared sites with, one row per person.
 
-     Delegated access, seen from the person rather than from the site (W43-96, docs/736). One row per
-    person — an address that has been invited and not yet accepted is a person too — with every site
-    they hold, the role on each, and when they were invited, accepted and were last active. Paged over
-    PEOPLE, keyset on the address, so a freelancer holding forty sites is one row and never split across
-    a page boundary.
+     Delegated access, seen from the person rather than from the site. One row per person — an address
+    that has been invited and not yet accepted is a person too — with every site they hold, the role on
+    each, and when they were invited, accepted and were last active. Paged over PEOPLE, keyset on the
+    address, so a freelancer holding forty sites is one row and never split across a page boundary.
 
     Lapsed grants (past their end date, not revoked) are listed with `status: expired`; revoked ones are
     not — they are history, and a site's own collaborator list keeps them. `last_active_at` is the last
@@ -255,7 +251,7 @@ async def asyncio(
     scope, and one they can see without that key, both answer `404`.
 
     Args:
-        org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.

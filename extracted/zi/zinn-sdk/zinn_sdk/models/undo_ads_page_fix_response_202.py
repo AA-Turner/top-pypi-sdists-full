@@ -17,9 +17,9 @@ T = TypeVar("T", bound="UndoAdsPageFixResponse202")
 class UndoAdsPageFixResponse202:
     """
     Attributes:
-        data (AdsPageFix): za-210 (docs/1006 §111): a landing-page fix applied on a page hosted with us — the text
-            edits, the page file, its state, and the before/after measurement (landing-page Quality Score part and first-
-            party outcomes, 14 days each side).
+        data (AdsPageFix): a landing-page fix applied on a page hosted with us — the text edits, the page file, its
+            state, and the before/after measurement (landing-page Quality Score part and first-party outcomes, 14 days each
+            side).
     """
 
     data: AdsPageFix

@@ -4,9 +4,7 @@
 """``agent`` says the approval a run waits on, and waits for its decision.
 
 A tool call that needs a person's approval leaves the run silent until it is
-decided. ``agent --prompt`` read that silence as a dead stream after 60 s and
-stopped with an empty "Request error" (crawler on r1, 8 November 2026).
-Now the AG-UI client keeps a silent run open while an approval is awaited, and
+decided. The AG-UI client keeps a silent run open while an approval is awaited, and
 the TUX says the approval, how to decide it, and the decision. ai-agents and
 the runtime's stream are faked.
 """
@@ -155,8 +153,8 @@ def test_a_prompt_line_says_the_approval_and_waits_for_its_decision(
         "skill:datalayer-memory-add waits on your approval (01M6Y475W1Q8ATP6WHNN00ZX3D)"
         in said
     )
-    assert "agent tool-approvals approve 01M6Y475W1Q8ATP6WHNN00ZX3D" in said
-    assert "agent tool-approvals reject 01M6Y475W1Q8ATP6WHNN00ZX3D" in said
+    assert "agent approvals approve 01M6Y475W1Q8ATP6WHNN00ZX3D" in said
+    assert "agent approvals reject 01M6Y475W1Q8ATP6WHNN00ZX3D" in said
     assert "✓ skill:datalayer-memory-add approved" in said
     # Waited on while pending, no longer once decided; another runtime's is not ours.
     assert True in seen and seen[-1] is False

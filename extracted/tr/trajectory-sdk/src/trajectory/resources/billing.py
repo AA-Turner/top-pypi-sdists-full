@@ -37,6 +37,8 @@ class Billing(APIResource):
     incurred within that window. Free organizations show usage at list price, not charges.
 
     Args:
+      limit: Runs per page, from 1 to 50.
+
       extra_headers: Send extra headers
 
       extra_query: Add additional query parameters to the request

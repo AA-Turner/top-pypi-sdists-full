@@ -46,6 +46,8 @@ class JobOverview(BaseModel):
     :type output_tokens: JobOverviewOutputTokens
     :param cache_tokens: cache_tokens
     :type cache_tokens: JobOverviewCacheTokens
+    :param cache_write_tokens: cache_write_tokens
+    :type cache_write_tokens: JobOverviewCacheWriteTokens
     :param cost_usd: cost_usd
     :type cost_usd: JobOverviewCostUsd
     :param providers: providers
@@ -115,6 +117,7 @@ class JobOverview(BaseModel):
     input_tokens: Optional[JobOverviewInputTokens]
     output_tokens: Optional[JobOverviewOutputTokens]
     cache_tokens: Optional[JobOverviewCacheTokens]
+    cache_write_tokens: Optional[JobOverviewCacheWriteTokens]
     cost_usd: Optional[JobOverviewCostUsd]
     providers: List[str]
     models: List[str]
@@ -293,6 +296,21 @@ JobOverviewCacheTokens = Union[float, str]
 from pydantic import TypeAdapter
 
 JobOverviewCacheTokens_adapter = TypeAdapter(JobOverviewCacheTokens)
+
+
+JobOverviewCacheWriteTokensOne = typing.Union[
+    typing.Literal["Infinity", "-Infinity", "NaN"], typing.Any
+]
+
+
+# Union type for JobOverviewCacheWriteTokens
+# Pydantic will attempt to validate against each type in order
+JobOverviewCacheWriteTokens = Union[float, str]
+# TypeAdapter for runtime validation of JobOverviewCacheWriteTokens
+# This allows validation of Union types which are not directly instantiable
+from pydantic import TypeAdapter
+
+JobOverviewCacheWriteTokens_adapter = TypeAdapter(JobOverviewCacheWriteTokens)
 
 
 JobOverviewCostUsdOne = typing.Union[

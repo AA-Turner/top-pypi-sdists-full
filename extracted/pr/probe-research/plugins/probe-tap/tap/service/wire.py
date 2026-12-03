@@ -1,8 +1,6 @@
 """Probe service API v1: the wire contract, pinned in code.
 
-The prose contract is `probe-service-api-v1.md` (shared with prbe-ai/desktop,
-which mirrors this module in `src-tauri/src/service.rs`); this module is its
-source of truth once merged. Unix stream socket, one JSON object per line
+This module is the contract's source of truth. Unix stream socket, one JSON object per line
 (UTF-8, `\\n`), JSON-RPC 2.0, first request on a connection `service.hello`.
 
 Stdlib only: the service's start path imports nothing heavier (plan S1, Q3).
@@ -57,11 +55,6 @@ class Method:
     ACTION_CANCEL = "action.cancel"
     UPDATE_STATUS = "update.status"
     UPDATE_CHECK_NOW = "update.check_now"
-    #: The desktop app reports the update check the service handed it
-    #: (`update.check_now`'s `app`, or an `app.check` event): what its own
-    #: signed updater found and did. The service records it as the cycle's
-    #: `app` step; it never launches the app itself.
-    UPDATE_APP_RESULT = "update.app_result"
     #: A session's dispatcher asks for a warm host for its plugin folder (plan A0).
     HOOKS_HOST = "hooks.host"
     #: A harness with no hooks of its own (pi) has one hook event run for a
@@ -93,7 +86,7 @@ class Method:
     #: refresh it, instead of spawning a refresher of its own.
     MANIFEST_REFRESH = "manifest.refresh"
     #: The service owns the reads mailbox and the approvals board (plan Q2):
-    #: a worker posts a message or a held question, a hook or the app claims
+    #: a worker posts a message or a held question, a hook claims
     #: messages and answers a held question. The files stay the store
     #: (`probe.shared.mailbox`), written with the same atomic operations, so a
     #: caller with no service writes and claims them itself beside it.
@@ -103,9 +96,6 @@ class Method:
     #: The inbox messages pi's idle poller showed: the service tells Probe (`reads_hook.report_delivered`,
     #: from its own copy of the routes), so the extension makes no network call of its own.
     MAILBOX_DELIVERED = "mailbox.delivered"
-    #: The desktop app's management requests (`probe desktop request --json`'s
-    #: request in, its v1 envelope out), answered by a child of the service.
-    DESKTOP_REQUEST = "desktop.request"
     #: A training process's SDK hands the service its background work (plan
     #: Q5) instead of forking a detached process of its own: an outbox's
     #: drainer, this box's watcher (both run as the service's children, on the
@@ -177,7 +167,6 @@ METHODS = frozenset(
         Method.ACTION_CANCEL,
         Method.UPDATE_STATUS,
         Method.UPDATE_CHECK_NOW,
-        Method.UPDATE_APP_RESULT,
         Method.HOOKS_HOST,
         Method.HOOKS_RUN,
         Method.HOOKS_QUEUE,
@@ -194,7 +183,6 @@ METHODS = frozenset(
         Method.MAILBOX_CLAIM,
         Method.MAILBOX_ANSWER,
         Method.MAILBOX_DELIVERED,
-        Method.DESKTOP_REQUEST,
         Method.OUTBOX_DRAIN,
         Method.BOX_WATCH,
         Method.TELEMETRY_SEND,

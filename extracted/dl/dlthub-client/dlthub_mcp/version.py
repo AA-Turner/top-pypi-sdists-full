@@ -1,4 +1,7 @@
-"""The MCP server's version and user agent; it ships in ``dlthub-client`` beside the SDK."""
+"""The version and user agent of the dltHub MCP tools.
+
+They ship in ``dlthub-client`` with the SDK.
+"""
 
 # Current package
 from dlthub_sdk.version import __version__

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -69,7 +70,7 @@ class FakeKeypointDetectionDataset(SyntheticDataset[tuple[Any, TensorDict]]):
         self, num_feature_points: int, size: tuple[int, int]
     ) -> list[list[int]]:
         return [
-            [np.random.randint(0, s) for s in size] + [1]
+            [random.randrange(s) for s in size] + [1]
             for _ in range(num_feature_points)
         ]
 

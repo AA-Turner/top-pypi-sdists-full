@@ -19,10 +19,8 @@ T = TypeVar("T", bound="SiteDeploymentDetail")
 class SiteDeploymentDetail:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         target (DeployTarget): Where the site is published from. `fleet` is our own managed fleet; the rest are managed
             edge hosts, deployed to from a pooled account of ours or the customer's own connected one. A machine identifier
             the client localises, never rendered raw.

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hindsight-api-slim
-Version: 1.3.0
+Version: 1.3.1
 Summary: Hindsight: Agent Memory That Learns
 License-Expression: MIT
 License-File: LICENSE
@@ -17,7 +17,7 @@ Requires-Dist: croniter>=2.0.0
 Requires-Dist: cryptography>=50.0.0
 Requires-Dist: dateparser>=1.5.0
 Requires-Dist: fastapi[standard]>=0.120.3
-Requires-Dist: fastmcp>=3.2.0
+Requires-Dist: fastmcp<4,>=3.2.0
 Requires-Dist: filelock>=3.20.1
 Requires-Dist: github-copilot-sdk>=1.0.11
 Requires-Dist: google-auth>=2.0.0
@@ -25,7 +25,7 @@ Requires-Dist: google-genai>=1.72.0
 Requires-Dist: greenlet<3.4.0,>=3.2.4
 Requires-Dist: httpx>=0.27.0
 Requires-Dist: json-repair>=0.63.2
-Requires-Dist: litellm>=1.95.1
+Requires-Dist: litellm>=1.109.0
 Requires-Dist: markitdown[docx,pdf,pptx,xls,xlsx]>=0.1.4
 Requires-Dist: numpy>=1.26.0
 Requires-Dist: obstore>=0.4.0
@@ -51,6 +51,7 @@ Requires-Dist: python-multipart>=0.0.22
 Requires-Dist: regex>=2026.9.3
 Requires-Dist: rich>=13.0.0
 Requires-Dist: sqlalchemy<2.1,>=2.0.44
+Requires-Dist: text2date>=0.1.3
 Requires-Dist: toktok-rs>=0.5.0
 Requires-Dist: typer>=0.9.0
 Requires-Dist: urllib3>=2.7.0
@@ -59,7 +60,7 @@ Requires-Dist: uvloop>=0.22.1; sys_platform != 'win32'
 Requires-Dist: winloop>=0.1.0; sys_platform == 'win32'
 Requires-Dist: wsproto>=1.0.0
 Provides-Extra: all
-Requires-Dist: av>=18.1.0; extra == 'all'
+Requires-Dist: av>=18.1.1; extra == 'all'
 Requires-Dist: einops>=0.8.2; extra == 'all'
 Requires-Dist: flashrank>=0.2.0; extra == 'all'
 Requires-Dist: huggingface-hub>=0.20.0; extra == 'all'
@@ -67,7 +68,7 @@ Requires-Dist: mlx-lm>=0.31.1; (sys_platform == 'darwin' and platform_machine ==
 Requires-Dist: mlx>=0.31.0; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'all'
 Requires-Dist: numpy>=1.26.0; extra == 'all'
 Requires-Dist: onnxruntime>=1.17.0; extra == 'all'
-Requires-Dist: pg0-embedded>=0.17.0; extra == 'all'
+Requires-Dist: pg0-embedded>=0.18.1; extra == 'all'
 Requires-Dist: safetensors>=0.6.2; extra == 'all'
 Requires-Dist: sentence-transformers>=6.2.0; extra == 'all'
 Requires-Dist: tokenizers<0.24.0,>=0.23.1; extra == 'all'
@@ -75,12 +76,12 @@ Requires-Dist: torch>=2.11.0; extra == 'all'
 Requires-Dist: torchvision>=0.26.0; extra == 'all'
 Requires-Dist: transformers>=5.22.1; extra == 'all'
 Provides-Extra: embedded-db
-Requires-Dist: pg0-embedded>=0.17.0; extra == 'embedded-db'
+Requires-Dist: pg0-embedded>=0.18.1; extra == 'embedded-db'
 Provides-Extra: local-llm
 Requires-Dist: huggingface-hub>=0.20.0; extra == 'local-llm'
 Requires-Dist: llama-cpp-python[server]>=0.3.0; extra == 'local-llm'
 Provides-Extra: local-ml
-Requires-Dist: av>=18.1.0; extra == 'local-ml'
+Requires-Dist: av>=18.1.1; extra == 'local-ml'
 Requires-Dist: einops>=0.8.2; extra == 'local-ml'
 Requires-Dist: flashrank>=0.2.0; extra == 'local-ml'
 Requires-Dist: mlx-lm>=0.31.1; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'local-ml'
@@ -212,7 +213,7 @@ hindsight-api
 docker run -it --name hindsight --restart unless-stopped -p 8888:8888 \
   -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
   -v $HOME/.hindsight-docker:/home/hindsight/.pg0 \
-  ghcr.io/vectorize-io/hindsight:latest
+  images.hindsight.ai/hindsight:latest
 ```
 
 ## MCP Server
@@ -235,12 +236,12 @@ This runs a stdio-based MCP server that can be used directly with MCP-compatible
 
 ## Documentation
 
-Full documentation: [https://hindsight.vectorize.io](https://hindsight.vectorize.io)
+Full documentation: [https://hindsight.ai/oss](https://hindsight.ai/oss)
 
-- [Installation Guide](https://hindsight.vectorize.io/developer/installation)
-- [Configuration Reference](https://hindsight.vectorize.io/developer/configuration)
-- [API Reference](https://hindsight.vectorize.io/api-reference)
-- [Python SDK](https://hindsight.vectorize.io/sdks/python)
+- [Installation Guide](https://hindsight.ai/oss/developer/installation)
+- [Configuration Reference](https://hindsight.ai/oss/developer/configuration)
+- [API Reference](https://hindsight.ai/oss/api-reference)
+- [Python SDK](https://hindsight.ai/oss/sdks/python)
 
 ## License
 

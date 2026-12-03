@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import sys
 import threading
+import weakref
 from contextlib import contextmanager
 
 from .exception import CorruptAccountInfo, MissingAccountData
@@ -27,13 +28,25 @@ logger = logging.getLogger(__name__)
 B2_ACCOUNT_INFO_ENV_VAR = 'B2_ACCOUNT_INFO'
 B2_ACCOUNT_INFO_DEFAULT_FILE = os.path.join('~', '.b2_account_info')
 B2_ACCOUNT_INFO_PROFILE_FILE = os.path.join('~', '.b2db-{profile}.sqlite')
-B2_ACCOUNT_INFO_PROFILE_NAME_REGEXP = re.compile(r'[a-zA-Z0-9_\-]{1,64}')
+# Dots are allowed (e.g. `work.prod`), but a name made only of dots (`.`, `..`) is not.
+B2_ACCOUNT_INFO_PROFILE_NAME_REGEXP = re.compile(r'(?!\.+$)[a-zA-Z0-9_.\-]{1,64}')
 XDG_CONFIG_HOME_ENV_VAR = 'XDG_CONFIG_HOME'
 
 DEFAULT_ABSOLUTE_MINIMUM_PART_SIZE = (
     5000000  # this value is used ONLY in migrating db, and in v1 wrapper, it is not
 )
 # meant to be a default for other applications
+
+
+class _WeakrefableConnection(sqlite3.Connection):
+    """``sqlite3.Connection`` itself cannot be weakly referenced; a subclass can."""
+
+
+class _ConnectionHolder:
+    """Close a thread's connection when its local storage is released."""
+
+    def __init__(self, connection):
+        weakref.finalize(self, connection.close)
 
 
 class SqliteAccountInfo(UrlPoolAccountInfo):
@@ -75,6 +88,9 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         :param int last_upgrade_to_run: For testing only, override the auto-update on the db.
         """
         self.thread_local = threading.local()
+        # Thread-local holders close connections; weak tracking does not extend their lifetime.
+        self._connections = weakref.WeakSet()
+        self._connections_lock = threading.Lock()
 
         self.filename = self.get_user_account_info_path(file_name=file_name, profile=profile)
         logger.debug('%s file path to use: %s', self.__class__.__name__, self.filename)
@@ -109,7 +125,7 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
 
     @classmethod
     def get_user_account_info_path(cls, file_name: str | None = None, profile: str | None = None):
-        if profile and not B2_ACCOUNT_INFO_PROFILE_NAME_REGEXP.match(profile):
+        if profile and not B2_ACCOUNT_INFO_PROFILE_NAME_REGEXP.fullmatch(profile):
             raise ValueError(f'Invalid profile name: {profile}')
 
         profile_file = B2_ACCOUNT_INFO_PROFILE_FILE.format(profile=profile) if profile else None
@@ -130,7 +146,7 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         elif profile and os.path.exists(profile_file):
             user_account_info_path = profile_file
         elif xdg_config_path:
-            os.makedirs(os.path.join(xdg_config_path, 'b2'), mode=0o755, exist_ok=True)
+            os.makedirs(os.path.join(xdg_config_path, 'b2'), mode=0o700, exist_ok=True)
 
             file_name = f'db-{profile}.sqlite' if profile else 'account_info'
             user_account_info_path = os.path.join(xdg_config_path, 'b2', file_name)
@@ -203,17 +219,23 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         raise CorruptAccountInfo(self.filename)
 
     def _get_connection(self):
-        """
-        Connections to sqlite cannot be shared across threads.
-        """
-        try:
-            return self.thread_local.connection
-        except AttributeError:
-            self.thread_local.connection = self._connect()
-            return self.thread_local.connection
+        """Return a connection owned by the calling thread, reopening it after close()."""
+        with self._connections_lock:
+            connection = getattr(self.thread_local, 'connection', None)
+            if connection not in self._connections:
+                connection = self._connect()
+                self._connections.add(connection)
+                self.thread_local.connection = connection
+                self.thread_local.connection_holder = _ConnectionHolder(connection)
+            return connection
 
     def _connect(self):
-        return sqlite3.connect(self.filename, isolation_level='EXCLUSIVE')
+        return sqlite3.connect(
+            self.filename,
+            isolation_level='EXCLUSIVE',
+            check_same_thread=False,
+            factory=_WeakrefableConnection,
+        )
 
     @contextmanager
     def _temp_connection(self):
@@ -226,12 +248,14 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
             conn.close()
 
     def close(self):
-        connection = getattr(self.thread_local, 'connection', None)
-        if connection is None:
-            return
-
-        connection.close()
-        del self.thread_local.connection
+        """Close cached connections after callers have finished using them."""
+        with self._connections_lock:
+            for connection in list(self._connections):
+                connection.close()
+            self._connections.clear()
+            if hasattr(self.thread_local, 'connection'):
+                del self.thread_local.connection
+                del self.thread_local.connection_holder
 
     def _create_database(self, last_upgrade_to_run):
         """
@@ -467,7 +491,13 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
 
     def _perform_update(self, update_number, update_commands: list[str | tuple[str, tuple]]):
         with self._get_connection() as conn:
-            conn.execute('BEGIN')
+            # Serialize the check and migration across independent connections.
+            conn.execute('BEGIN IMMEDIATE')
+            if conn.execute(
+                'SELECT COUNT(*) FROM update_done WHERE update_number = ?;',
+                (update_number,),
+            ).fetchone()[0]:
+                return
             for command in update_commands:
                 if isinstance(command, str):
                     conn.execute(command)
@@ -479,11 +509,12 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         """
         Remove all info about accounts and buckets.
         """
-        self._reset_upload_pools()
-        with self._get_connection() as conn:
-            conn.execute('DELETE FROM account;')
-            conn.execute('DELETE FROM bucket;')
-            conn.execute('DELETE FROM bucket_upload_url;')
+        with self._auth_data_lock:
+            self._reset_upload_pools()
+            with self._get_connection() as conn:
+                conn.execute('DELETE FROM account;')
+                conn.execute('DELETE FROM bucket;')
+                conn.execute('DELETE FROM bucket_upload_url;')
 
     def _set_auth_data(
         self,
@@ -499,7 +530,7 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         allowed,
         application_key_id,
     ):
-        with self._get_connection() as conn:
+        with self._auth_data_change(application_key_id, realm), self._get_connection() as conn:
             conn.execute('DELETE FROM account;')
             conn.execute('DELETE FROM bucket;')
             conn.execute('DELETE FROM bucket_upload_url;')

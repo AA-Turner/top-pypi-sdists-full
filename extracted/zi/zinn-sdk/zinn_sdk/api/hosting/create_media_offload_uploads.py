@@ -95,8 +95,8 @@ def sync_detailed(
 
     An offload writing to **our** storage answers `422` with `code: FEATURE_NOT_INCLUDED` and no URLs
     once the organisation no longer holds a plan that includes object storage — checked on every
-    request, because a plugin token outlives the plan that paid for it (D26223). An offload writing to
-    the customer's own bucket is unaffected.
+    request, because a plugin token outlives the plan that paid for it. An offload writing to the
+    customer's own bucket is unaffected.
 
     **Hard cap.** When the plan states `object_storage_overage_cap_gb` and the latest complete
     measurement of the organisation's storage on our buckets has reached the allowance plus that cap,
@@ -158,8 +158,8 @@ def sync(
 
     An offload writing to **our** storage answers `422` with `code: FEATURE_NOT_INCLUDED` and no URLs
     once the organisation no longer holds a plan that includes object storage — checked on every
-    request, because a plugin token outlives the plan that paid for it (D26223). An offload writing to
-    the customer's own bucket is unaffected.
+    request, because a plugin token outlives the plan that paid for it. An offload writing to the
+    customer's own bucket is unaffected.
 
     **Hard cap.** When the plan states `object_storage_overage_cap_gb` and the latest complete
     measurement of the organisation's storage on our buckets has reached the allowance plus that cap,
@@ -216,8 +216,8 @@ async def asyncio_detailed(
 
     An offload writing to **our** storage answers `422` with `code: FEATURE_NOT_INCLUDED` and no URLs
     once the organisation no longer holds a plan that includes object storage — checked on every
-    request, because a plugin token outlives the plan that paid for it (D26223). An offload writing to
-    the customer's own bucket is unaffected.
+    request, because a plugin token outlives the plan that paid for it. An offload writing to the
+    customer's own bucket is unaffected.
 
     **Hard cap.** When the plan states `object_storage_overage_cap_gb` and the latest complete
     measurement of the organisation's storage on our buckets has reached the allowance plus that cap,
@@ -277,8 +277,8 @@ async def asyncio(
 
     An offload writing to **our** storage answers `422` with `code: FEATURE_NOT_INCLUDED` and no URLs
     once the organisation no longer holds a plan that includes object storage — checked on every
-    request, because a plugin token outlives the plan that paid for it (D26223). An offload writing to
-    the customer's own bucket is unaffected.
+    request, because a plugin token outlives the plan that paid for it. An offload writing to the
+    customer's own bucket is unaffected.
 
     **Hard cap.** When the plan states `object_storage_overage_cap_gb` and the latest complete
     measurement of the organisation's storage on our buckets has reached the allowance plus that cap,

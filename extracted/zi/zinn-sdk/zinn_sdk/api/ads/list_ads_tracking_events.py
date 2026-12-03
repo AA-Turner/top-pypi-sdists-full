@@ -106,16 +106,16 @@ def sync_detailed(
 ) -> Response[AdsTrackingEventsPage | Error]:
     """The event debugger — every real outcome and what each ad network did with it.
 
-     Gated on `ads.view`; read-only (nothing is uploaded or retried). docs/1006 §21, za-130. Every real
-    outcome (sale, trial, lead, sign-up, activation) the organisation's connected ad accounts received
-    in the window, ONE row per event `(kind, external_ref)` — the same order sent to a Google and a
-    Microsoft account is one row with two `networks` — newest first. Each network row says whether the
-    network `accepted` it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to
-    send, or it is `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind
-    the network takes no upload for), plus the value corrections (refunds, a trial that became a sale)
-    sent after it. `summary` counts the same window and filters per network. Keyset-paged over
-    `(occurred_at, kind, external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no
-    limit on pages). A filter, window, page size or cursor this endpoint did not issue is a `422`
+     Gated on `ads.view`; read-only (nothing is uploaded or retried). za-130. Every real outcome (sale,
+    trial, lead, sign-up, activation) the organisation's connected ad accounts received in the window,
+    ONE row per event `(kind, external_ref)` — the same order sent to a Google and a Microsoft account
+    is one row with two `networks` — newest first. Each network row says whether the network `accepted`
+    it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to send, or it is
+    `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind the network
+    takes no upload for), plus the value corrections (refunds, a trial that became a sale) sent after
+    it. `summary` counts the same window and filters per network. Keyset-paged over `(occurred_at, kind,
+    external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no limit on pages). A
+    filter, window, page size or cursor this endpoint did not issue is a `422`
     (`refusal.adsconnect.badEventsQuery`), never a silent default.
 
     Args:
@@ -162,16 +162,16 @@ def sync(
 ) -> AdsTrackingEventsPage | Error | None:
     """The event debugger — every real outcome and what each ad network did with it.
 
-     Gated on `ads.view`; read-only (nothing is uploaded or retried). docs/1006 §21, za-130. Every real
-    outcome (sale, trial, lead, sign-up, activation) the organisation's connected ad accounts received
-    in the window, ONE row per event `(kind, external_ref)` — the same order sent to a Google and a
-    Microsoft account is one row with two `networks` — newest first. Each network row says whether the
-    network `accepted` it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to
-    send, or it is `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind
-    the network takes no upload for), plus the value corrections (refunds, a trial that became a sale)
-    sent after it. `summary` counts the same window and filters per network. Keyset-paged over
-    `(occurred_at, kind, external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no
-    limit on pages). A filter, window, page size or cursor this endpoint did not issue is a `422`
+     Gated on `ads.view`; read-only (nothing is uploaded or retried). za-130. Every real outcome (sale,
+    trial, lead, sign-up, activation) the organisation's connected ad accounts received in the window,
+    ONE row per event `(kind, external_ref)` — the same order sent to a Google and a Microsoft account
+    is one row with two `networks` — newest first. Each network row says whether the network `accepted`
+    it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to send, or it is
+    `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind the network
+    takes no upload for), plus the value corrections (refunds, a trial that became a sale) sent after
+    it. `summary` counts the same window and filters per network. Keyset-paged over `(occurred_at, kind,
+    external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no limit on pages). A
+    filter, window, page size or cursor this endpoint did not issue is a `422`
     (`refusal.adsconnect.badEventsQuery`), never a silent default.
 
     Args:
@@ -213,16 +213,16 @@ async def asyncio_detailed(
 ) -> Response[AdsTrackingEventsPage | Error]:
     """The event debugger — every real outcome and what each ad network did with it.
 
-     Gated on `ads.view`; read-only (nothing is uploaded or retried). docs/1006 §21, za-130. Every real
-    outcome (sale, trial, lead, sign-up, activation) the organisation's connected ad accounts received
-    in the window, ONE row per event `(kind, external_ref)` — the same order sent to a Google and a
-    Microsoft account is one row with two `networks` — newest first. Each network row says whether the
-    network `accepted` it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to
-    send, or it is `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind
-    the network takes no upload for), plus the value corrections (refunds, a trial that became a sale)
-    sent after it. `summary` counts the same window and filters per network. Keyset-paged over
-    `(occurred_at, kind, external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no
-    limit on pages). A filter, window, page size or cursor this endpoint did not issue is a `422`
+     Gated on `ads.view`; read-only (nothing is uploaded or retried). za-130. Every real outcome (sale,
+    trial, lead, sign-up, activation) the organisation's connected ad accounts received in the window,
+    ONE row per event `(kind, external_ref)` — the same order sent to a Google and a Microsoft account
+    is one row with two `networks` — newest first. Each network row says whether the network `accepted`
+    it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to send, or it is
+    `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind the network
+    takes no upload for), plus the value corrections (refunds, a trial that became a sale) sent after
+    it. `summary` counts the same window and filters per network. Keyset-paged over `(occurred_at, kind,
+    external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no limit on pages). A
+    filter, window, page size or cursor this endpoint did not issue is a `422`
     (`refusal.adsconnect.badEventsQuery`), never a silent default.
 
     Args:
@@ -267,16 +267,16 @@ async def asyncio(
 ) -> AdsTrackingEventsPage | Error | None:
     """The event debugger — every real outcome and what each ad network did with it.
 
-     Gated on `ads.view`; read-only (nothing is uploaded or retried). docs/1006 §21, za-130. Every real
-    outcome (sale, trial, lead, sign-up, activation) the organisation's connected ad accounts received
-    in the window, ONE row per event `(kind, external_ref)` — the same order sent to a Google and a
-    Microsoft account is one row with two `networks` — newest first. Each network row says whether the
-    network `accepted` it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to
-    send, or it is `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind
-    the network takes no upload for), plus the value corrections (refunds, a trial that became a sale)
-    sent after it. `summary` counts the same window and filters per network. Keyset-paged over
-    `(occurred_at, kind, external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no
-    limit on pages). A filter, window, page size or cursor this endpoint did not issue is a `422`
+     Gated on `ads.view`; read-only (nothing is uploaded or retried). za-130. Every real outcome (sale,
+    trial, lead, sign-up, activation) the organisation's connected ad accounts received in the window,
+    ONE row per event `(kind, external_ref)` — the same order sent to a Google and a Microsoft account
+    is one row with two `networks` — newest first. Each network row says whether the network `accepted`
+    it (uploaded), `rejected` it (with the network's `reason`), it is `waiting` to send, or it is
+    `not_sendable` (no click id or hashed e-mail, outside the network's window, or a kind the network
+    takes no upload for), plus the value corrections (refunds, a trial that became a sale) sent after
+    it. `summary` counts the same window and filters per network. Keyset-paged over `(occurred_at, kind,
+    external_ref)`: follow `page.next_cursor` until `page.has_more` is false (no limit on pages). A
+    filter, window, page size or cursor this endpoint did not issue is a `422`
     (`refusal.adsconnect.badEventsQuery`), never a silent default.
 
     Args:

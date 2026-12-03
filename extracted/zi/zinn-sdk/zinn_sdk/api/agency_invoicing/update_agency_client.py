@@ -104,10 +104,10 @@ def sync_detailed(
     """Change a client's details.
 
     Args:
-        client_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        client_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyClientWrite):
 
     Raises:
@@ -141,10 +141,10 @@ def sync(
     """Change a client's details.
 
     Args:
-        client_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        client_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyClientWrite):
 
     Raises:
@@ -173,10 +173,10 @@ async def asyncio_detailed(
     """Change a client's details.
 
     Args:
-        client_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        client_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyClientWrite):
 
     Raises:
@@ -208,10 +208,10 @@ async def asyncio(
     """Change a client's details.
 
     Args:
-        client_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        client_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyClientWrite):
 
     Raises:

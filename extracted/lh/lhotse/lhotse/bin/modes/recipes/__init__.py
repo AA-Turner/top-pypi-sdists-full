@@ -65,6 +65,7 @@ from .mdcc import *
 from .medical import *
 from .mgb2 import *
 from .mls import *
+from .mobvoihotwords import *
 from .mtedx import *
 from .musan import *
 from .must_c import *
@@ -77,6 +78,7 @@ from .radio import *
 from .reazonspeech import *
 from .rir_noise import *
 from .sbcsae import *
+from .seamless_interaction import *
 from .slu import *
 from .spatial_librispeech import *
 from .speechcommands import *

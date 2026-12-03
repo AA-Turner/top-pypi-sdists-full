@@ -17,6 +17,7 @@ from probe.foundation.compat.compat import StrEnum
 
 from .... import agent_session, errors, session_marker, writer_requests
 from ....settings.settings import ProjectSource, Settings
+from ....settings.hosted import is_same_service
 
 #: The run metadata key that says which unnamed home a run opened in (D4).
 HOME_SOURCE_KEY = "home_source"
@@ -157,7 +158,7 @@ def load_session_home(settings: Settings, env: Mapping[str, str] | None = None) 
     from another team names ids this one does not have, so its create fails loudly."""
     session_id = get_session_id(env)
     record = session_marker.read_run_home(session_id) if session_id else None
-    if record is None or record["base_url"].rstrip("/") != settings.base_url.rstrip("/"):
+    if record is None or not is_same_service(record["base_url"], settings.base_url):
         return None
     team = record.get("customer_id")
     if team and load_customer_id(settings) not in (None, team):
@@ -170,7 +171,7 @@ def load_session_workspace(settings: Settings, env: Mapping[str, str] | None = N
     set on this credential's server and team; else None. The same checks as `load_session_home`."""
     session_id = get_session_id(env)
     record = session_marker.read_session_workspace(session_id) if session_id else None
-    if record is None or record["base_url"].rstrip("/") != settings.base_url.rstrip("/"):
+    if record is None or not is_same_service(record["base_url"], settings.base_url):
         return None
     team = record.get("customer_id")
     if team and load_customer_id(settings) not in (None, team):

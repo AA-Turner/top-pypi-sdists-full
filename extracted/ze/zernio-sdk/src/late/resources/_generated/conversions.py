@@ -101,6 +101,15 @@ class ConversionsResource:
 
         return self._build_body({to_camel(k): v for k, v in kwargs.items()})
 
+    def create_facebook_dataset(self, account_id: str) -> dict[str, Any]:
+        """Get the Page dataset for Messenger events"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+            }
+        )
+        return self._client._post("/v1/facebook/dataset", data=payload)
+
     def get_conversions_quality(
         self, account_id: str, destination_id: str
     ) -> dict[str, Any]:
@@ -740,6 +749,10 @@ class ConversionsResource:
         """Check a tracking site's own-domain path"""
         return self._client._post(f"/v1/tracking-sites/{site_id}/proxy-check")
 
+    def check_tracking_site_tag(self, site_id: str) -> dict[str, Any]:
+        """Check the tag on a tracking site's homepage"""
+        return self._client._post(f"/v1/tracking-sites/{site_id}/tag-check")
+
     def list_ad_conversion_destinations(self, account_id: str) -> dict[str, Any]:
         """List conversion destinations"""
         params = self._build_query(
@@ -1136,6 +1149,15 @@ class ConversionsResource:
             f"/v1/accounts/{account_id}/conversion-destinations/{destination_id}/metrics",
             params=params,
         )
+
+    async def acreate_facebook_dataset(self, account_id: str) -> dict[str, Any]:
+        """Get the Page dataset for Messenger events (async)"""
+        payload = self._build_body(
+            {
+                "accountId": account_id,
+            }
+        )
+        return await self._client._apost("/v1/facebook/dataset", data=payload)
 
     async def aget_conversions_quality(
         self, account_id: str, destination_id: str
@@ -1789,6 +1811,10 @@ class ConversionsResource:
     async def acheck_tracking_site_proxy(self, site_id: str) -> dict[str, Any]:
         """Check a tracking site's own-domain path (async)"""
         return await self._client._apost(f"/v1/tracking-sites/{site_id}/proxy-check")
+
+    async def acheck_tracking_site_tag(self, site_id: str) -> dict[str, Any]:
+        """Check the tag on a tracking site's homepage (async)"""
+        return await self._client._apost(f"/v1/tracking-sites/{site_id}/tag-check")
 
     async def alist_ad_conversion_destinations(self, account_id: str) -> dict[str, Any]:
         """List conversion destinations (async)"""

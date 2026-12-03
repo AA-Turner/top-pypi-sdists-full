@@ -6,6 +6,73 @@ import torch
 from torch import Tensor
 
 
+def score_rows(
+    q: Tensor,
+    k: Tensor,
+    weights: Tensor,
+    q_scale: Tensor | None = None,
+    k_scale: Tensor | None = None,
+) -> Tensor:
+    """Score a tile of queries with Q/K/weights already in their accumulation dtype."""
+    # Autocast would narrow the einsum result before the scales and head weights apply.
+    with torch.autocast(q.device.type, enabled=False):
+        if q_scale is None:
+            dots = torch.einsum("...thd,...sd->...ths", q, k)
+        else:
+            # Native MX scales a 32-element dot, not each FP8 operand separately. The
+            # product of the E8M0 factors can itself exceed FP32 before scaling the dot.
+            assert k_scale is not None
+            dots = q.new_zeros((*q.shape[:-1], k.shape[-2]))
+            for group in range(q.shape[-1] // 32):
+                channels = slice(32 * group, 32 * (group + 1))
+                block = torch.einsum("...thd,...sd->...ths", q[..., channels], k[..., channels])
+                factor = (
+                    q_scale[..., group, None].double()
+                    * k_scale[..., None, None, :, group].double()
+                )
+                dots = (block * factor + dots).float()
+        return (dots.relu() * weights.unsqueeze(-1)).sum(-2) * (
+            1.0 / math.sqrt(q.shape[-2] * q.shape[-1])
+        )
+
+
+@torch.no_grad()
+def score_and_select(
+    q: Tensor,
+    k: Tensor,
+    weights: Tensor,
+    topk: int,
+    valid: Tensor,
+    start: Tensor | int = 0,
+    *,
+    deterministic: bool = False,
+    q_scale: Tensor | None = None,
+    k_scale: Tensor | None = None,
+) -> Tensor:
+    """Rank visible keys for each query, returning indices relative to its document start."""
+    dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
+    q, k, weights = q.to(dtype), k.to(dtype), weights.to(dtype)
+    if q_scale is None:
+        scores = score_rows(q, k, weights)
+    else:
+        scores = q.new_empty((*q.shape[:-2], k.shape[-2]))
+        # Bound the FP64 group-scale temporaries for long multi-query suffixes.
+        for offset in range(0, q.shape[-3], 128):
+            rows = slice(offset, offset + 128)
+            scores[..., rows, :] = score_rows(
+                q[..., rows, :, :], k, weights[..., rows, :], q_scale[..., rows, :, :], k_scale
+            )
+    scores.masked_fill_(~valid, -torch.inf)
+    width = min(topk, k.shape[-2])
+    if deterministic:
+        ranked = scores.argsort(dim=-1, descending=True, stable=True)
+        indices = ranked[..., :width].sort(dim=-1).values
+    else:
+        indices = scores.topk(width, dim=-1).indices
+    selected = valid.expand_as(scores).gather(-1, indices)
+    return torch.where(selected, indices.int() - start, -1)
+
+
 def launch(
     q: Tensor,
     k: Tensor,
@@ -15,6 +82,8 @@ def launch(
     compress_ratio: int,
     cu_seqlens: Tensor | None = None,
     cu_seqlens_k: Tensor | None = None,
+    q_scale: Tensor | None = None,
+    k_scale: Tensor | None = None,
 ) -> Tensor:
     """Multi-head weighted ReLU Top-K, reference implementation.
 
@@ -33,30 +102,16 @@ def launch(
             for nonpacked calls.
         cu_seqlens: Packed query offsets, [N + 1]; supplied together with cu_seqlens_k.
         cu_seqlens_k: Packed candidate offsets, [N + 1].
+        q_scale: Optional E8M0 per-32-element scales, [B, T, H, D/32].
+        k_scale: Optional E8M0 per-32-element scales, [B, S, D/32].
 
     Returns:
         [B, T, topk] INT32 tensor of selected candidate indices.
     """
-    batch, queries, heads, head_dim = q.shape
+    batch, queries = q.shape[:2]
     candidates = k.shape[1]
     if topk == 0 or candidates == 0:
         return torch.full((batch, queries, topk), -1, dtype=torch.int32, device=q.device)
-    scale = 1.0 / math.sqrt(heads * head_dim)
-
-    # Accumulate scoring in FP32 to match the CuTe backend's accumulation
-    # contract, regardless of the input storage dtype (e.g. FP16/BF16 can
-    # overflow the dot product or produce NaNs from mixed-sign weights before
-    # scaling). FP64 inputs are left at FP64 rather than downcast.
-    accum_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
-    q = q.to(accum_dtype)
-    k = k.to(accum_dtype)
-    weights = weights.to(accum_dtype)
-
-    # dots: [B, T, H, S]
-    dots = torch.einsum("bthd,bsd->bths", q, k)
-    # score: [B, T, S]
-    scores = (torch.relu(dots) * weights.unsqueeze(-1)).sum(dim=2) * scale
-
     starts = torch.zeros((queries, 1), dtype=torch.int32, device=q.device)
     if cu_seqlens is not None:
         positions = torch.arange(queries, device=q.device, dtype=torch.int32)
@@ -75,9 +130,7 @@ def launch(
         ends = torch.full_like(starts, candidates)
     key_positions = torch.arange(candidates, device=q.device)[None, :]
     valid = (key_positions >= starts) & (key_positions < ends)
-    scores.masked_fill_(~valid, float("-inf"))
-
-    indices = scores.topk(min(topk, candidates), dim=-1).indices.to(torch.int32)
-    selected_valid = (indices >= starts) & (indices < ends)
-    indices = torch.where(selected_valid, indices - starts, -1)
+    indices = score_and_select(
+        q, k, weights, topk, valid, starts, q_scale=q_scale, k_scale=k_scale
+    )
     return torch.nn.functional.pad(indices, (0, max(0, topk - candidates)), value=-1)

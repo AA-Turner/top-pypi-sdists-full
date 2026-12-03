@@ -78,15 +78,14 @@ def sync_detailed(
 ) -> Response[Error | SiteMoodleAutoUpdate]:
     """Read a Moodle site's automatic updates add-on and its window.
 
-     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site, docs/1160):
-    whether it is on sale and on, its price in the caller's currency, the renewal, the customer's quiet
-    window and the last scheduled run. Each scheduled update is tried on a staging copy first; a plugin
-    that does not support the release holds it, and an email report follows every run. Buy it through
-    `purchaseExtra` (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires
-    `sites.view`.
+     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site): whether it is on
+    sale and on, its price in the caller's currency, the renewal, the customer's quiet window and the
+    last scheduled run. Each scheduled update is tried on a staging copy first; a plugin that does not
+    support the release holds it, and an email report follows every run. Buy it through `purchaseExtra`
+    (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -115,15 +114,14 @@ def sync(
 ) -> Error | SiteMoodleAutoUpdate | None:
     """Read a Moodle site's automatic updates add-on and its window.
 
-     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site, docs/1160):
-    whether it is on sale and on, its price in the caller's currency, the renewal, the customer's quiet
-    window and the last scheduled run. Each scheduled update is tried on a staging copy first; a plugin
-    that does not support the release holds it, and an email report follows every run. Buy it through
-    `purchaseExtra` (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires
-    `sites.view`.
+     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site): whether it is on
+    sale and on, its price in the caller's currency, the renewal, the customer's quiet window and the
+    last scheduled run. Each scheduled update is tried on a staging copy first; a plugin that does not
+    support the release holds it, and an email report follows every run. Buy it through `purchaseExtra`
+    (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -147,15 +145,14 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteMoodleAutoUpdate]:
     """Read a Moodle site's automatic updates add-on and its window.
 
-     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site, docs/1160):
-    whether it is on sale and on, its price in the caller's currency, the renewal, the customer's quiet
-    window and the last scheduled run. Each scheduled update is tried on a staging copy first; a plugin
-    that does not support the release holds it, and an email report follows every run. Buy it through
-    `purchaseExtra` (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires
-    `sites.view`.
+     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site): whether it is on
+    sale and on, its price in the caller's currency, the renewal, the customer's quiet window and the
+    last scheduled run. Each scheduled update is tried on a staging copy first; a plugin that does not
+    support the release holds it, and an email report follows every run. Buy it through `purchaseExtra`
+    (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -182,15 +179,14 @@ async def asyncio(
 ) -> Error | SiteMoodleAutoUpdate | None:
     """Read a Moodle site's automatic updates add-on and its window.
 
-     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site, docs/1160):
-    whether it is on sale and on, its price in the caller's currency, the renewal, the customer's quiet
-    window and the last scheduled run. Each scheduled update is tried on a staging copy first; a plugin
-    that does not support the release holds it, and an email report follows every run. Buy it through
-    `purchaseExtra` (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires
-    `sites.view`.
+     The paid automatic-updates add-on (`moodle_auto_updates`, USD 50 a year per site): whether it is on
+    sale and on, its price in the caller's currency, the renewal, the customer's quiet window and the
+    last scheduled run. Each scheduled update is tried on a staging copy first; a plugin that does not
+    support the release holds it, and an email report follows every run. Buy it through `purchaseExtra`
+    (`POST /v1/extras/moodle_auto_updates/purchase` with `site_id`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

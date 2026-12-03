@@ -14,13 +14,14 @@ K3 model. Launch with:
 
 Add ``--variant gdn``, ``--partition zigzag``, or ``--compute-dtype float16`` to vary the recipe.
 ``--partition documents`` assigns whole documents to ranks (``document_aligned_fragments``): no
-document crosses ranks, so the delta-rule op exchanges no state and its result is bitwise
-independent of the CP degree (``test/test_context_parallel_distributed.py``, table ``documents``).
-``--core-backend cudnn`` selects the KDA cuDNN backend (SM100/SM103). ``--cuda-graph`` checks a
-changed-input replay; ``--profile`` writes a merged native Perfetto trace. ``--no-validate`` skips
-the unsharded reference at scales where it does not fit. Batch construction, loss/backward, and
-capture are shown in ``delta_rule_training.py`` and imported here. Numerical assertions, trace
-export, and benchmark reporting live in ``attn_gym.testing``.
+document crosses ranks, so the delta-rule op exchanges no state, and with ``--core-backend fused``
+its result is bitwise independent of the CP degree (``test/test_context_parallel_distributed.py``,
+table ``documents``). ``--core-backend`` selects each rank's local KDA or GDN kernels: ``auto``
+(the default: warpdrive on SM100-family GPUs), ``fused`` (Triton), or ``warpdrive``.
+``--cuda-graph`` checks a changed-input replay; ``--profile`` writes a merged native Perfetto
+trace. ``--no-validate`` skips the unsharded reference at scales where it does not fit. Batch
+construction, loss/backward, and capture are shown in ``delta_rule_training.py`` and imported here.
+Numerical assertions, trace export, and benchmark reporting live in ``attn_gym.testing``.
 """
 
 from __future__ import annotations
@@ -147,9 +148,6 @@ class ContextParallelDeltaRuleAttention(DeltaRuleAttention):
 
     def __init__(self, *args, group: dist.ProcessGroup, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        # Fail at construction rather than at the first distributed forward.
-        if self.variant == "gdn" and (self.kernel_options or {}).keys() - {"autotune"}:
-            raise ValueError("context_parallel_gdn takes only the autotune kernel option")
         self.cp_group = group
 
     def forward(
@@ -263,14 +261,14 @@ def main(
         typer.Option(
             "--core-backend",
             "--kda-backend",
-            help="Local KDA chunk kernels: fused or cuDNN (SM100).",
+            help="Local KDA/GDN chunk kernels: auto (warpdrive on SM100-family GPUs), fused, or "
+            "warpdrive.",
         ),
-    ] = CoreBackendOption.FUSED,
+    ] = CoreBackendOption.AUTO,
     fastmath: Annotated[
         bool,
         typer.Option(
-            help="Permit approximate gating math (default); --no-fastmath requests non-fast "
-            "math and is unsupported by native cuDNN KDA."
+            help="Permit approximate gating math (default); --no-fastmath requests non-fast math."
         ),
     ] = True,
     batch_size: Annotated[
@@ -353,20 +351,18 @@ def main(
             "compute_dtype": getattr(torch, compute_dtype.value),
             "device": device,
         }
-        # The reference keeps the repo-local core; only each rank's local KDA pass may use cuDNN.
+        # The reference keeps the Triton core; only each rank's local pass may use warpdrive.
         make_model = partial(
             ContextParallelDeltaRuleAttention,
             **model_options,
             group=dist.group.WORLD,
-            kernel_options={"backend": core_backend.value}
-            if core_backend is CoreBackendOption.CUDNN
-            else None,
+            kernel_options=core_backend.kernel_options(),
         )
         model = make_model()
 
         # --validate checks outputs and gradients against the complete unsharded model.
         if validate:
-            reference = DeltaRuleAttention(**model_options)
+            reference = DeltaRuleAttention(**model_options, kernel_options={"backend": "fused"})
             reference.load_state_dict(model.state_dict())
             validate_against_reference(model, reference, batch)
             del reference  # Free the full-model oracle before capturing a graph pool.

@@ -22,12 +22,11 @@ T = TypeVar("T", bound="OrderLine")
 class OrderLine:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (LineKind): What a cart/order line buys.
         description (str):
         unit_amount_minor (int):
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         tax_amount_minor (int | Unset):
         discount_minor (int | Unset):
         period_years (int | None | Unset):

@@ -95,11 +95,11 @@ def sync_detailed(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site. docs/1052 §14.
+    one site.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
@@ -137,11 +137,11 @@ def sync(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site. docs/1052 §14.
+    one site.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
@@ -174,11 +174,11 @@ async def asyncio_detailed(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site. docs/1052 §14.
+    one site.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
@@ -214,11 +214,11 @@ async def asyncio(
     """The organisation's site contact sources (a hosted site's table feeding a list).
 
      Gated on `email_marketing.view`. One keyset page; pass `next_after` as `after`. `site_id` narrows to
-    one site. docs/1052 §14.
+    one site.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_id (UUID | Unset):
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.

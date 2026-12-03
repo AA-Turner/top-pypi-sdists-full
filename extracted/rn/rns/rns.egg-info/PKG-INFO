@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rns
-Version: 1.6.1
+Version: 1.6.2
 Summary: Self-configuring, encrypted and resilient mesh networking stack for LoRa, packet radio, WiFi and everything in between
 Home-page: https://reticulum.network/
 Author: Mark Qvist

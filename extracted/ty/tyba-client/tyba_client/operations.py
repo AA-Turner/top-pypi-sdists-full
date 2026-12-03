@@ -281,8 +281,8 @@ class Operations(object):
 
             ops.edit_asset(
                 "Alvin (Defunct)",
-                changes={"ancillary": {"rrs": {"offer_cap_mw": 40}}},
-                expected={"ancillary": {"rrs": {"offer_cap_mw": 50}}},
+                changes={"ancillary": {"reserves": {"offer_cap_mw": 40}}},
+                expected={"ancillary": {"reserves": {"offer_cap_mw": 50}}},
                 reason="Registration changed",
                 dry_run=True,
             )
@@ -381,7 +381,7 @@ class Operations(object):
         Every asset's changes, or one ``asset``'s (its name or id), including its org's settings. Changes made by
         services are left out unless ``include_services``. Returns ``changes`` and ``next_before``: pass
         ``next_before`` back as ``before`` for the next, older page; it's None on the last page. Each change's
-        ``key`` is the field it changed, like ``ancillary.rrs.offer_cap_mw``.
+        ``key`` is the field it changed, like ``ancillary.reserves.offer_cap_mw``.
         """
         params: dict[str, Any] = {"include_services": str(include_services).lower(), "limit": limit}
         if table is not None:

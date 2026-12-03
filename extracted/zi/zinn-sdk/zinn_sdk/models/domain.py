@@ -25,15 +25,13 @@ class Domain:
     and are never returned (§2.4).
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
-            org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             fqdn (str): A fully-qualified DNS hostname, lowercase, no trailing dot. Example: acme.example.com.
             sld (str):  Example: acme.
             tld (str):  Example: com.
             ownership_mode (DomainOwnershipMode):
-            status (DomainStatus): A domain's lifecycle state (docs/31 §4.10).
+            status (DomainStatus): A domain's lifecycle state.
             auto_renew (bool):
             renew_years (int):
             nameservers (list[str]): On a `connected` domain this is the nameserver pair we EXPECT the customer to set at
@@ -69,10 +67,10 @@ class Domain:
                 in the site's docroot fetched through the name). `site_serves` is the site's configuration; this is a visitor's
                 reach. Null when never asked (no site, or delegated to our own zone, where delegation already answers it).
             attach_state (DomainAttachState | Unset): The one state a customer is shown for a domain (engine
-                `domains.attach_state`, docs/823 §13), in ladder order: `not_attached` (no site serves the name, none has it
-                added, and no running domain change is attaching it), `getting_certificate` (attached AND this site's own probe
-                token came back through the name, measured per site and name; a DNS answer alone, such as a Cloudflare address,
-                never counts: a certificate is the only step left) or `live` (that probe plus a verifying TLS handshake),
+                `domains.attach_state`), in ladder order: `not_attached` (no site serves the name, none has it added, and no
+                running domain change is attaching it), `getting_certificate` (attached AND this site's own probe token came
+                back through the name, measured per site and name; a DNS answer alone, such as a Cloudflare address, never
+                counts: a certificate is the only step left) or `live` (that probe plus a verifying TLS handshake),
                 `nameservers_elsewhere` (we gave it our nameservers and the real public delegation is another provider's),
                 `no_address_record` (the resolver answered, NXDOMAIN or empty, and no A/AAAA record lands on us), `unknown` (a
                 leg could not be read, including a failed DNS lookup; never a verdict). A name a running domain change is

@@ -27,6 +27,15 @@ from mcp.server.lowlevel import NotificationOptions
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
+try:
+    from mcp.server.subscriptions import (
+        InMemorySubscriptionBus,
+        ListenHandler,
+        ToolsListChanged,
+    )
+except ImportError:
+    InMemorySubscriptionBus = None
+
 # DRC-3634: submit_run is the run-persistence entry point shared with the
 # recce server's run_router.  Local-mode ad-hoc diff tools import it to
 # persist Runs to the in-process RecceContext so the state exported to S3
@@ -191,6 +200,8 @@ class CloudBackend:
             return await self._tool_create_check(arguments)
         if name == "update_check":
             return await self._tool_update_check(arguments)
+        if name == "delete_check":
+            return await self._tool_delete_check(arguments)
         if name == "impact_analysis":
             return await self._tool_impact_analysis(arguments)
         if name == "list_suggested_actions":
@@ -392,6 +403,13 @@ class CloudBackend:
             "updated": sorted(fields),
             "is_checked": check.get("is_checked"),
         }
+
+    async def _tool_delete_check(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        check_id = arguments.get("check_id")
+        if not check_id:
+            raise ValueError("check_id is required")
+        await self._request("DELETE", f"checks/{quote(str(check_id), safe='')}")
+        return {"check_id": str(check_id), "deleted": True}
 
     async def _tool_list_suggested_actions(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         result = await self._request("GET", "suggested-actions")
@@ -719,6 +737,7 @@ class RecceMCPServer:
         self._dbt_invocation = None
         self._base_status = "unknown"
         self._tool_schema_cache: Dict[str, Dict[str, Any]] = {}
+        self._subscription_bus = None
         self.mcp_logger = MCPLogger(debug=debug, log_file=log_file)
         self.server = self._build_server()
 
@@ -751,11 +770,17 @@ class RecceMCPServer:
             server.call_tool()(self._call_tool_v1)
             return server
 
+        listen_kwargs = {}
+        if InMemorySubscriptionBus is not None:
+            self._subscription_bus = InMemorySubscriptionBus()
+            listen_kwargs["on_subscriptions_listen"] = ListenHandler(self._subscription_bus)
+
         return Server(
             "recce",
             instructions=self._build_instructions(),
             on_list_tools=self._handle_list_tools,
             on_call_tool=self._handle_call_tool,
+            **listen_kwargs,
         )
 
     async def _handle_list_tools(self, ctx, params) -> ListToolsResult:
@@ -768,12 +793,16 @@ class RecceMCPServer:
         await self._notify_tool_list_changed(name, self.server.request_context.session)
         return content
 
-    @staticmethod
-    async def _notify_tool_list_changed(name: str, session) -> None:
+    async def _notify_tool_list_changed(self, name: str, session) -> None:
         # set_backend moves the backend-dependent gates in _list_tools. A client keeps
         # the list it read at startup until it is told to read it again.
-        if name == "set_backend":
-            await session.send_tool_list_changed()
+        if name != "set_backend":
+            return
+        await session.send_tool_list_changed()
+        # On protocol 2026-07-28 the notification above is not delivered; the client
+        # receives it only through its subscriptions/listen stream.
+        if self._subscription_bus is not None:
+            await self._subscription_bus.publish(ToolsListChanged())
 
     def _initialization_options(self):
         return self.server.create_initialization_options(NotificationOptions(tools_changed=True))
@@ -1644,6 +1673,23 @@ class RecceMCPServer:
                                 "anyOf": [{"required": [field]} for field in UPDATABLE_CHECK_FIELDS],
                             },
                         ),
+                        Tool(
+                            name="delete_check",
+                            description=(
+                                "Delete a check. This cannot be undone. The runs of the check are "
+                                "kept. Returns {check_id, deleted: true}."
+                            ),
+                            inputSchema={
+                                "type": "object",
+                                "properties": {
+                                    "check_id": {
+                                        "type": "string",
+                                        "description": "The ID of the check to delete",
+                                    },
+                                },
+                                "required": ["check_id"],
+                            },
+                        ),
                     ]
                 )
 
@@ -1831,6 +1877,7 @@ class RecceMCPServer:
                     "run_check",
                     "create_check",
                     "update_check",
+                    "delete_check",
                     "impact_analysis",
                     "list_suggested_actions",
                     "create_suggested_action",
@@ -1929,6 +1976,8 @@ class RecceMCPServer:
                     result = await self._tool_create_check(arguments)
                 elif name == "update_check":
                     result = await self._tool_update_check(arguments)
+                elif name == "delete_check":
+                    result = await self._tool_delete_check(arguments)
                 else:
                     raise ValueError(f"Unknown tool: {name}")
 
@@ -3211,6 +3260,21 @@ class RecceMCPServer:
             "updated": sorted(fields),
             "is_checked": updated.is_checked,
         }
+
+    async def _tool_delete_check(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """Delete a check."""
+        from recce.apis.check_func import export_persistent_state
+        from recce.models import CheckDAO
+
+        check_id = arguments.get("check_id")
+        if not check_id:
+            raise ValueError("check_id is required")
+
+        if not CheckDAO().delete(check_id):
+            raise ValueError(f"Check with ID {check_id} not found")
+        await asyncio.get_event_loop().run_in_executor(None, export_persistent_state)
+
+        return {"check_id": str(check_id), "deleted": True}
 
     async def run(self):
         """Run the MCP server in stdio mode"""

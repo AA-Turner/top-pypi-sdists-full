@@ -91,7 +91,7 @@ def sync_detailed(
     why nothing happened on Tuesday needs the refusal to be visible.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
@@ -130,7 +130,7 @@ def sync(
     why nothing happened on Tuesday needs the refusal to be visible.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
@@ -164,7 +164,7 @@ async def asyncio_detailed(
     why nothing happened on Tuesday needs the refusal to be visible.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):
@@ -201,7 +201,7 @@ async def asyncio(
     why nothing happened on Tuesday needs the refusal to be visible.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         limit (int | Unset):  Default: 50.
         cursor (str | Unset):

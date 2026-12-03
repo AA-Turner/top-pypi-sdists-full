@@ -17,10 +17,9 @@ class AccountSearchItem:
     """
     Attributes:
         kind (AccountSearchItemKind):
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        label (str): What the row shows (a site's domain, a domain, a ticket subject in the customer's language, an
-            invoice number).
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        label (str): What the row shows (a site's domain, a server's label, a domain, a ticket subject in the customer's
+            language, an invoice number).
         detail (str): A second line (a site's name, an invoice's issue date as YYYY-MM-DD); empty when there is none.
     """
 

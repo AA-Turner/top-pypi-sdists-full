@@ -24,8 +24,7 @@ class SiteCdnSettings:
     """The edge behaviour a customer controls for their own zone.
 
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         supported (bool): Whether the CDN serving this site can express these settings at all. `false` for a pull-zone
             provider with no equivalent vocabulary; the other fields then carry defaults and a client should render the
             controls disabled rather than hiding the screen. Example: True.
@@ -76,7 +75,7 @@ class SiteCdnSettings:
         brotli (bool): Serve Brotli-compressed responses to clients that accept them. Example: True.
         email_obfuscation (bool): Hide e-mail addresses on the site's pages from scrapers (the CDN rewrites them and a
             small script restores them for visitors). On by default at the provider; turn it off when a page script reads
-            `mailto:` links itself. Only meaningful when listed in `supported_fields` (docs/1001 §1.2). Example: True.
+            `mailto:` links itself. Only meaningful when listed in `supported_fields`. Example: True.
         http3 (bool): Serve visitors over HTTP/3 (QUIC) when their browser supports it. Example: True.
         zero_rtt (bool): TLS 1.3 0-RTT: a returning visitor's first request is sent without waiting for the handshake.
             Faster repeat visits; replayable, so leave it off for sites whose GET requests change data. Example: False.

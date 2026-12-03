@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: Unified-python-sdk
-Version: 0.61.31
+Version: 0.61.33
 Summary: Python Client SDK for Unified.to
 License-File: LICENSE.md
 Author: Unified API Inc.
@@ -150,7 +150,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+            "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -163,7 +163,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+            "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
         },
         "connection_id": "<id>",
     })
@@ -200,7 +200,7 @@ async def main():
                 "currency": "CAD",
                 "customer_defined_code": "6170",
                 "description": "Comedo vilitas harum cupiditate animus quo iste.",
-                "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+                "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
                 "is_payable": False,
                 "metadata": [],
                 "name": "Savings Account",
@@ -213,7 +213,7 @@ async def main():
                     },
                 ],
                 "type": shared.Type.ACCOUNTS_RECEIVABLE,
-                "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+                "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
             },
             "connection_id": "<id>",
         })
@@ -2624,6 +2624,7 @@ asyncio.run(main())
 * [get_property_listing](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_listing) - Retrieve a listing
 * [get_property_payment](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_payment) - Retrieve a payment
 * [get_property_prospect](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_prospect) - Retrieve a prospect
+* [get_property_rateplan](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_rateplan) - Retrieve a rateplan
 * [get_property_reservation](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_reservation) - Retrieve a reservation
 * [get_property_resident](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_resident) - Retrieve a resident
 * [get_property_review](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#get_property_review) - Retrieve a review
@@ -2640,6 +2641,7 @@ asyncio.run(main())
 * [list_property_listings](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_listings) - List all listings
 * [list_property_payments](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_payments) - List all payments
 * [list_property_prospects](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_prospects) - List all prospects
+* [list_property_rateplans](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_rateplans) - List all rateplans
 * [list_property_reservations](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_reservations) - List all reservations
 * [list_property_residents](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_residents) - List all residents
 * [list_property_reviews](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/property/README.md#list_property_reviews) - List all reviews
@@ -2758,6 +2760,11 @@ asyncio.run(main())
 ### [Rate](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/rate/README.md)
 
 * [create_shipping_rate](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/rate/README.md#create_shipping_rate) - Create a rate
+
+### [Rateplan](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/rateplan/README.md)
+
+* [get_property_rateplan](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/rateplan/README.md#get_property_rateplan) - Retrieve a rateplan
+* [list_property_rateplans](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/rateplan/README.md#list_property_rateplans) - List all rateplans
 
 ### [Record](https://github.com/unified-to/unified-python-sdk/blob/master/./docs/sdks/record/README.md)
 
@@ -3588,7 +3595,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+            "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3601,7 +3608,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+            "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
         },
         "connection_id": "<id>",
     },
@@ -3635,7 +3642,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+            "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3648,7 +3655,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+            "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
         },
         "connection_id": "<id>",
     })
@@ -3696,7 +3703,7 @@ with UnifiedTo(
                 "currency": "CAD",
                 "customer_defined_code": "6170",
                 "description": "Comedo vilitas harum cupiditate animus quo iste.",
-                "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+                "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
                 "is_payable": False,
                 "metadata": [],
                 "name": "Savings Account",
@@ -3709,7 +3716,7 @@ with UnifiedTo(
                     },
                 ],
                 "type": shared.Type.ACCOUNTS_RECEIVABLE,
-                "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+                "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
             },
             "connection_id": "<id>",
         })
@@ -3787,7 +3794,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+            "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3800,7 +3807,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+            "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
         },
         "connection_id": "<id>",
     })
@@ -3835,7 +3842,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+            "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -3848,7 +3855,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+            "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
         },
         "connection_id": "<id>",
     })
@@ -3991,7 +3998,7 @@ with UnifiedTo(
             "currency": "CAD",
             "customer_defined_code": "6170",
             "description": "Comedo vilitas harum cupiditate animus quo iste.",
-            "id": "4738d494-fae2-4dd0-a909-85bdc8103c91",
+            "id": "d260f6c8-66cb-4b12-9c4e-4adc667c0621",
             "is_payable": False,
             "metadata": [],
             "name": "Savings Account",
@@ -4004,7 +4011,7 @@ with UnifiedTo(
                 },
             ],
             "type": shared.Type.ACCOUNTS_RECEIVABLE,
-            "updated_at": parse_datetime("2023-08-17T07:46:50.173Z"),
+            "updated_at": parse_datetime("2023-08-17T19:40:30.900Z"),
         },
         "connection_id": "<id>",
     })

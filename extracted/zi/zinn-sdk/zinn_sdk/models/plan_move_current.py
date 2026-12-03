@@ -22,7 +22,7 @@ class PlanMoveCurrent:
     Attributes:
         plan_code (str):  Example: pbn_5.
         name (str):  Example: PBN 5.
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str | Unset): The product line the held plan belongs to. Usually the line asked for; a customer on
             a RETIRED line (`wordpress`, `fleet_enterprise`, replaced by the one WordPress line on 2026-10-06) is offered

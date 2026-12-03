@@ -112,8 +112,8 @@ def sync_detailed(
 
     Args:
         currency (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (WalletSettingsUpdate): Changes to the customer's own settings. ⛔ Switching
             `auto_topup_enabled` on without an `auto_topup_amount_minor` is a 422: an armed rule with
             no amount would fire on every sweep, charge nothing and never clear its own trigger.
@@ -163,8 +163,8 @@ def sync(
 
     Args:
         currency (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (WalletSettingsUpdate): Changes to the customer's own settings. ⛔ Switching
             `auto_topup_enabled` on without an `auto_topup_amount_minor` is a 422: an armed rule with
             no amount would fire on every sweep, charge nothing and never clear its own trigger.
@@ -209,8 +209,8 @@ async def asyncio_detailed(
 
     Args:
         currency (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (WalletSettingsUpdate): Changes to the customer's own settings. ⛔ Switching
             `auto_topup_enabled` on without an `auto_topup_amount_minor` is a 422: an armed rule with
             no amount would fire on every sweep, charge nothing and never clear its own trigger.
@@ -258,8 +258,8 @@ async def asyncio(
 
     Args:
         currency (str | Unset):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (WalletSettingsUpdate): Changes to the customer's own settings. ⛔ Switching
             `auto_topup_enabled` on without an `auto_topup_amount_minor` is a 422: an armed rule with
             no amount would fire on every sweep, charge nothing and never clear its own trigger.

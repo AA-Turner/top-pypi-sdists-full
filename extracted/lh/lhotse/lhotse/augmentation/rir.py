@@ -30,6 +30,12 @@ class ReverbWithImpulseResponse(AudioTransform):
     early_only: bool = False
     rir_channels: List[int] = field(default_factory=lambda: [0])
     rir_generator: Optional[Union[dict, Callable]] = None
+    # When True, a seeded ``FastRandomRIRGenerator`` restarts from its seeds on every call,
+    # so this transform always produces the same RIR. Set by ``reverb_rir()`` of cuts and
+    # recordings, where the transform belongs to a single cut/recording. When False (default),
+    # the generator advances on every call, so a transform shared across inputs produces a
+    # different (but still seed-determined) RIR for each of them.
+    reset_rir_generator: bool = False
 
     RIR_SCALING_FACTOR: float = 0.5**15
 
@@ -63,15 +69,23 @@ class ReverbWithImpulseResponse(AudioTransform):
         return {
             "name": type(self).__name__,
             "kwargs": {
-                "rir": self.rir.to_dict()
-                if isinstance(self.rir, (Recording, Cut))
-                else self.rir,
+                "rir": (
+                    self.rir.to_dict()
+                    if isinstance(self.rir, (Recording, Cut))
+                    else self.rir
+                ),
                 "normalize_output": self.normalize_output,
                 "early_only": self.early_only,
                 "rir_channels": list(self.rir_channels),
-                "rir_generator": self.rir_generator
-                if self.rir_generator is None or isinstance(self.rir_generator, dict)
-                else self.rir_generator.to_dict(),
+                "rir_generator": (
+                    self.rir_generator
+                    if self.rir_generator is None
+                    or isinstance(self.rir_generator, dict)
+                    else self.rir_generator.to_dict()
+                ),
+                # Only serialized when set, so manifests without it stay readable by
+                # older Lhotse versions.
+                **({"reset_rir_generator": True} if self.reset_rir_generator else {}),
             },
         }
 
@@ -111,7 +125,14 @@ class ReverbWithImpulseResponse(AudioTransform):
 
         # Generate a random RIR if not provided.
         if self.rir is None:
-            rir_ = self.rir_generator(nsource=1)
+            generator = self.rir_generator
+            if self.reset_rir_generator and isinstance(
+                generator, FastRandomRIRGenerator
+            ):
+                # This transform belongs to a single cut/recording: restart the generator
+                # from its seeds so that every load of that cut yields the same audio.
+                generator = FastRandomRIRGenerator(**generator.to_dict())
+            rir_ = generator(nsource=1)
         else:
             from lhotse import Recording
 
@@ -135,7 +156,8 @@ class ReverbWithImpulseResponse(AudioTransform):
         for d in range(D_out):
             d_in = 0 if input_is_mono else d
             augmented[d, :N_in] = samples[d_in]
-            power_before_reverb = np.sum(np.abs(samples[d_in]) ** 2) / N_in
+            # Promote before squaring to avoid float32 power under/overflow.
+            power_before_reverb = np.mean(np.square(samples[d_in], dtype=np.float64))
             rir_d = rir_[d, :] * self.RIR_SCALING_FACTOR
 
             # Convolve the signal with impulse response.
@@ -146,7 +168,9 @@ class ReverbWithImpulseResponse(AudioTransform):
             augmented[d, :] = aug_d[shift_index : shift_index + N_out]
 
             if self.normalize_output:
-                power_after_reverb = np.sum(np.abs(augmented[d, :]) ** 2) / N_out
+                power_after_reverb = np.mean(
+                    np.square(augmented[d, :], dtype=np.float64)
+                )
                 if power_after_reverb > 0:
                     augmented[d, :] *= np.sqrt(power_before_reverb / power_after_reverb)
 

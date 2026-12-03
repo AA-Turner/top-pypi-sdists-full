@@ -27,10 +27,9 @@ class PluginAiCompleteResultResultsItem:
         input_tokens (int | Unset):
         output_tokens (int | Unset):
         charged_micros (int | Unset):
-        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️ `CLAUDE.md` §57,
-            owner ruling 2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether
-            **their own** account with that provider needs attention, and link that provider's own status board in a new
-            tab.
+        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling
+            2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether **their own**
+            account with that provider needs attention, and link that provider's own status board in a new tab.
 
             ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
             their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named:

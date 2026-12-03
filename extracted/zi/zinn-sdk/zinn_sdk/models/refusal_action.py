@@ -14,7 +14,9 @@ class RefusalAction:
     """P1-122: the way forward a limit, quota, allowance or not-on-plan refusal offers, present only on such a refusal and
     never for a reseller's client (whose panel must not show our pages). `label_key` is a catalogue key the client
     renders like `key`; `target` is an in-app dashboard path (always starts with `/`) where the limit is lifted. MCP and
-    the CLI may show it as a link into the dashboard.
+    the CLI may show it as a link into the dashboard. A target may name the subject of the refusal (r62: `/sites/<site
+    id>/plan` for a plan on another product line or infrastructure, where the site move is offered), always filled in;
+    with no subject known it falls back to a general page (`/sites`).
 
         Attributes:
             label_key (str):  Example: refusal.action.changePlan.

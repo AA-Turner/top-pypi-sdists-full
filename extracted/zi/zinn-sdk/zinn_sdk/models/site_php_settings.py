@@ -17,16 +17,16 @@ T = TypeVar("T", bound="SitePhpSettings")
 
 @_attrs_define
 class SitePhpSettings:
-    """A site's PHP extensions, its changeable `php.ini` settings with the plan's ceilings, and its LVE resource tier —
-    `docs/204` §5, §7 and §7b.
+    """A site's PHP extensions, its changeable `php.ini` settings with the plan's ceilings, and its LVE resource tier, §7
+    and §7b.
 
         Attributes:
             php_version (str): The alt-php version this site runs, dotted (`8.3`). Empty if unset.
             extensions (list[SitePhpExtension]):
             ini (list[SitePhpBandedOption]):
-            lve (SiteLveState): The site's CloudLinux LVE resource tier — `docs/204` §7b. ⭐ `ep` is the limit that emits
-                `508 Resource Limit Is Reached`, which is why this is on a customer screen at all: it converts "your server is
-                broken" into "you hit your plan's limit, here is the upgrade".
+            lve (SiteLveState): The site's CloudLinux LVE resource tier. ⭐ `ep` is the limit that emits `508 Resource Limit
+                Is Reached`, which is why this is on a customer screen at all: it converts "your server is broken" into "you hit
+                your plan's limit, here is the upgrade".
             applied_at (datetime.datetime | None): When these settings were last confirmed by the machine. `null` means they
                 have never been pushed — a different fact from "pushed and matched", and the only one of the two that needs an
                 engineer.

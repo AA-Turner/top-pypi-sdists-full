@@ -25,6 +25,7 @@ from ....foundation.request_identity.surface import ATTRIBUTION_HEADER, SURFACE_
 from ....foundation.safe_warn import safe_warn
 from ....foundation.tls.tls import ssl_context
 from ...agent_session import AGENT_SESSION_HEADER
+from ...own_credentials import to_redacted_json
 from .notices import NOTICE_WATCHER
 from .team_key import warn_if_team_default
 from ...settings.settings import Settings
@@ -263,7 +264,8 @@ class Transport(_TransportParts):
         if content is not None:
             raw_body = bytes(content)
         else:
-            raw_body = b"" if json_body is None else json.dumps(json_body).encode()
+            # Probe's own tokens never leave in a body, while the full scrub is off (`own_credentials`).
+            raw_body = b"" if json_body is None else to_redacted_json(json_body).encode()
         # Client identity: what this transport was built with, unless the caller bound a
         # per-request override. Read per request: the hosted MCP memoizes one transport per
         # token for many callers, so a construction-time identity would report the SERVER's

@@ -30,6 +30,12 @@ pub struct IdListManifestEntry {
     // Keep telemetry out of the public metadata and tolerate malformed optional fields.
     #[serde(default, deserialize_with = "optional_u64")]
     ts: Option<u64>,
+    #[serde(default, rename = "lookupMode", deserialize_with = "is_remote")]
+    remote: bool,
+}
+
+fn is_remote<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?.as_str() == Some("remote"))
 }
 
 fn optional_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
@@ -37,6 +43,10 @@ fn optional_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64
 }
 
 impl IdListManifestEntry {
+    pub(crate) fn is_remote(&self) -> bool {
+        self.remote
+    }
+
     pub(super) fn propagation_update(&self) -> IdListPropagationUpdate {
         IdListPropagationUpdate {
             file_id: self.metadata.file_id.clone(),

@@ -17,6 +17,7 @@ from polar.v2026_10.literals import (
     FilterOperator,
     Format,
     Func,
+    IdTokenSignedResponseAlg,
     LicenseKeyStatus,
     MemberRole,
     MeterUnit,
@@ -1569,7 +1570,7 @@ class CustomerOrderUpdate(typing.TypedDict):
     """The name of the customer that should appear on the invoice."""
 
     billing_address: typing.NotRequired[AddressInput | None]
-    """The address of the customer that should appear on the invoice. Address fields used for tax calculation cannot be updated."""
+    """The address of the customer that should appear on the invoice. Address fields used for tax calculation can only be updated on draft orders."""
 
 
 class CustomerPaymentMethodConfirm(typing.TypedDict):
@@ -2426,6 +2427,9 @@ class OAuth2ClientConfiguration(typing.TypedDict):
 
     response_types: typing.NotRequired[list[typing.Literal["code"]]]
 
+    id_token_signed_response_alg: typing.NotRequired[IdTokenSignedResponseAlg]
+    """Signing algorithm for ID tokens. Defaults to RS256."""
+
     scope: typing.NotRequired[str]
 
     client_name: str
@@ -2451,6 +2455,9 @@ class OAuth2ClientConfigurationUpdate(typing.TypedDict):
     ]
 
     response_types: typing.NotRequired[list[typing.Literal["code"]]]
+
+    id_token_signed_response_alg: typing.NotRequired[IdTokenSignedResponseAlg]
+    """Signing algorithm for ID tokens. Defaults to RS256."""
 
     scope: typing.NotRequired[str]
 
@@ -2491,12 +2498,6 @@ You can store up to **50 key-value pairs**."""
     organization_id: typing.NotRequired[str | None]
     """The ID of the organization the order belongs to. **Required unless you use an organization token.** The customer and product must belong to this organization."""
 
-    customer_id: str
-    """The ID of the customer the order is for. Must belong to the order's organization."""
-
-    product_id: str
-    """The ID of the one-time product to charge for. Must belong to the order's organization. Only fixed-price, free and unit-based products are supported."""
-
     currency: typing.NotRequired[str | None]
     """The currency to charge in (ISO 4217, lowercase, e.g. `usd`). Defaults to the organization's default currency; specify it to force a different one, or when the product isn't priced in the organization's default currency."""
 
@@ -2508,6 +2509,12 @@ You can store up to **50 key-value pairs**."""
 
     description: typing.NotRequired[str | None]
     """A custom description for the order's line item, shown on the invoice and receipt (e.g. `5,000 tokens`). Defaults to the product name."""
+
+    customer_id: str
+    """The ID of the customer the order is for. Must belong to the order's organization."""
+
+    product_id: str
+    """The ID of the one-time product to charge for. Must belong to the order's organization. Only fixed-price, free and unit-based products are supported."""
 
 
 class OrderFinalize(typing.TypedDict):
@@ -2524,7 +2531,7 @@ class OrderUpdate(typing.TypedDict):
     """The name of the customer that should appear on the invoice."""
 
     billing_address: typing.NotRequired[AddressInput | None]
-    """The address of the customer that should appear on the invoice. Address fields used for tax calculation cannot be updated."""
+    """The address of the customer that should appear on the invoice. Address fields used for tax calculation can only be updated on draft orders."""
 
 
 class OrganizationAvatarFileCreate(typing.TypedDict):
@@ -2762,8 +2769,6 @@ class OrganizationUpdate(typing.TypedDict):
 
     dispute_settings: typing.NotRequired[OrganizationDisputeSettingsUpdate | None]
 
-    embed_hosts: typing.NotRequired[list[str] | None]
-
     default_presentment_currency: typing.NotRequired[PresentmentCurrency | None]
     """Default presentment currency for the organization"""
 
@@ -2772,6 +2777,8 @@ class OrganizationUpdate(typing.TypedDict):
 
     sso_enforced: typing.NotRequired[bool | None]
     """Whether members must access this organization through its SSO connection. Turning this on requires an active SSO session for this organization and at least one enabled SSO connection."""
+
+    embed_hosts: typing.NotRequired[list[str] | None]
 
 
 class ProductBenefitsUpdate(typing.TypedDict):

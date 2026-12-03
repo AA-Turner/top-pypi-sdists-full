@@ -61,13 +61,12 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutMethodList]:
     """Where this seller can be paid, and the rails they may choose (PayPal, bank, crypto).
 
-     docs/82 §7c. ⛔ The destination is **masked** — enough for the seller to recognise which of their
-    accounts it is, never enough to reproduce it. A wallet address on a screen is a wallet address in a
-    screenshot.
+     ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
+    never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because docs/82 §7 requires the
-    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
-    receive", and a fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
+    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
+    fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -92,13 +91,12 @@ def sync(
 ) -> Error | MarketplacePayoutMethodList | None:
     """Where this seller can be paid, and the rails they may choose (PayPal, bank, crypto).
 
-     docs/82 §7c. ⛔ The destination is **masked** — enough for the seller to recognise which of their
-    accounts it is, never enough to reproduce it. A wallet address on a screen is a wallet address in a
-    screenshot.
+     ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
+    never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because docs/82 §7 requires the
-    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
-    receive", and a fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
+    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
+    fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -119,13 +117,12 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutMethodList]:
     """Where this seller can be paid, and the rails they may choose (PayPal, bank, crypto).
 
-     docs/82 §7c. ⛔ The destination is **masked** — enough for the seller to recognise which of their
-    accounts it is, never enough to reproduce it. A wallet address on a screen is a wallet address in a
-    screenshot.
+     ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
+    never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because docs/82 §7 requires the
-    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
-    receive", and a fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
+    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
+    fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,13 +145,12 @@ async def asyncio(
 ) -> Error | MarketplacePayoutMethodList | None:
     """Where this seller can be paid, and the rails they may choose (PayPal, bank, crypto).
 
-     docs/82 §7c. ⛔ The destination is **masked** — enough for the seller to recognise which of their
-    accounts it is, never enough to reproduce it. A wallet address on a screen is a wallet address in a
-    screenshot.
+     ⛔ The destination is **masked** — enough for the seller to recognise which of their accounts it is,
+    never enough to reproduce it. A wallet address on a screen is a wallet address in a screenshot.
 
-    The `rails` block carries each rail's **minimum and fee note**, because docs/82 §7 requires the
-    seller to see them *where they choose the rail*: "the rail they pick changes what they actually
-    receive", and a fee discovered on the statement is a support ticket.
+    The `rails` block carries each rail's **minimum and fee note**, because requires the seller to see
+    them *where they choose the rail*: "the rail they pick changes what they actually receive", and a
+    fee discovered on the statement is a support ticket.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

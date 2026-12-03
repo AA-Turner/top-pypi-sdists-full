@@ -95,9 +95,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceMessage]:
     """Ask a seller a question before buying.
 
-     docs/133 D26. **Attachments are refused here entirely**: an attachment bypasses text scanning, we
-    have no OCR, and on the one surface where nobody has paid there are therefore no files. Saying so is
-    honest; scanning an image we cannot read would not be.
+     **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
+    on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
+    an image we cannot read would not be.
 
     Args:
         listing_id (UUID):
@@ -134,9 +134,9 @@ def sync(
 ) -> Error | MarketplaceMessage | None:
     """Ask a seller a question before buying.
 
-     docs/133 D26. **Attachments are refused here entirely**: an attachment bypasses text scanning, we
-    have no OCR, and on the one surface where nobody has paid there are therefore no files. Saying so is
-    honest; scanning an image we cannot read would not be.
+     **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
+    on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
+    an image we cannot read would not be.
 
     Args:
         listing_id (UUID):
@@ -168,9 +168,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceMessage]:
     """Ask a seller a question before buying.
 
-     docs/133 D26. **Attachments are refused here entirely**: an attachment bypasses text scanning, we
-    have no OCR, and on the one surface where nobody has paid there are therefore no files. Saying so is
-    honest; scanning an image we cannot read would not be.
+     **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
+    on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
+    an image we cannot read would not be.
 
     Args:
         listing_id (UUID):
@@ -205,9 +205,9 @@ async def asyncio(
 ) -> Error | MarketplaceMessage | None:
     """Ask a seller a question before buying.
 
-     docs/133 D26. **Attachments are refused here entirely**: an attachment bypasses text scanning, we
-    have no OCR, and on the one surface where nobody has paid there are therefore no files. Saying so is
-    honest; scanning an image we cannot read would not be.
+     **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
+    on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
+    an image we cannot read would not be.
 
     Args:
         listing_id (UUID):

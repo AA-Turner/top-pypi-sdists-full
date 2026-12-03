@@ -92,14 +92,14 @@ def sync_detailed(
 ) -> Response[Error | SiteFormEntryList]:
     """List the entries a site's own forms received (newest first).
 
-     docs/1185 §Data (P4-148). Every entry `submitSiteForm` accepted (past the honeypot, the site's own
-    Turnstile check and the organisation's good standing) is kept for 90 days for the dashboard's "Form
-    submissions" view and is also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail
-    could not be sent. Every field is the visitor's raw text: render it as text, never as HTML. `404`
-    for a site that is not the caller's. Requires `sites.view`.
+     Every entry `submitSiteForm` accepted (past the honeypot, the site's own Turnstile check and the
+    organisation's good standing) is kept for 90 days for the dashboard's "Form submissions" view and is
+    also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail could not be sent. Every
+    field is the visitor's raw text: render it as text, never as HTML. `404` for a site that is not the
+    caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -134,14 +134,14 @@ def sync(
 ) -> Error | SiteFormEntryList | None:
     """List the entries a site's own forms received (newest first).
 
-     docs/1185 §Data (P4-148). Every entry `submitSiteForm` accepted (past the honeypot, the site's own
-    Turnstile check and the organisation's good standing) is kept for 90 days for the dashboard's "Form
-    submissions" view and is also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail
-    could not be sent. Every field is the visitor's raw text: render it as text, never as HTML. `404`
-    for a site that is not the caller's. Requires `sites.view`.
+     Every entry `submitSiteForm` accepted (past the honeypot, the site's own Turnstile check and the
+    organisation's good standing) is kept for 90 days for the dashboard's "Form submissions" view and is
+    also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail could not be sent. Every
+    field is the visitor's raw text: render it as text, never as HTML. `404` for a site that is not the
+    caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -171,14 +171,14 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteFormEntryList]:
     """List the entries a site's own forms received (newest first).
 
-     docs/1185 §Data (P4-148). Every entry `submitSiteForm` accepted (past the honeypot, the site's own
-    Turnstile check and the organisation's good standing) is kept for 90 days for the dashboard's "Form
-    submissions" view and is also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail
-    could not be sent. Every field is the visitor's raw text: render it as text, never as HTML. `404`
-    for a site that is not the caller's. Requires `sites.view`.
+     Every entry `submitSiteForm` accepted (past the honeypot, the site's own Turnstile check and the
+    organisation's good standing) is kept for 90 days for the dashboard's "Form submissions" view and is
+    also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail could not be sent. Every
+    field is the visitor's raw text: render it as text, never as HTML. `404` for a site that is not the
+    caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -211,14 +211,14 @@ async def asyncio(
 ) -> Error | SiteFormEntryList | None:
     """List the entries a site's own forms received (newest first).
 
-     docs/1185 §Data (P4-148). Every entry `submitSiteForm` accepted (past the honeypot, the site's own
-    Turnstile check and the organisation's good standing) is kept for 90 days for the dashboard's "Form
-    submissions" view and is also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail
-    could not be sent. Every field is the visitor's raw text: render it as text, never as HTML. `404`
-    for a site that is not the caller's. Requires `sites.view`.
+     Every entry `submitSiteForm` accepted (past the honeypot, the site's own Turnstile check and the
+    organisation's good standing) is kept for 90 days for the dashboard's "Form submissions" view and is
+    also e-mailed to the site's mailbox. `emailed` is `false` when that e-mail could not be sent. Every
+    field is the visitor's raw text: render it as text, never as HTML. `404` for a site that is not the
+    caller's. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.

@@ -12,7 +12,7 @@ T = TypeVar("T", bound="DataCentreLocation")
 class DataCentreLocation:
     """One data centre the platform has activated and can create sites in. Carries no display name on purpose: the
     customer-facing city and country are translated strings the client resolves from `code`, and a flag is decorative —
-    never the accessible name (docs/62 §3.5).
+    never the accessible name.
 
         Attributes:
             code (str): The lowercase vendor location code, and the i18n key suffix. Example: lhr.

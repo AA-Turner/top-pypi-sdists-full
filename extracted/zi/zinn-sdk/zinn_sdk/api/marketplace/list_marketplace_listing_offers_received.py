@@ -70,8 +70,8 @@ def sync_detailed(
 ) -> Response[Error | ListMarketplaceListingOffersReceivedResponse200]:
     """Every negotiation on your listing (seller).
 
-     s1014 L69 (docs/1068 §8). Your own listing only; each offer carries the buyer organisation's name.
-    Empty while the deal-room switch is off.
+     Your own listing only; each offer carries the buyer organisation's name. Empty while the deal-room
+    switch is off.
 
     Args:
         listing_id (UUID):
@@ -102,8 +102,8 @@ def sync(
 ) -> Error | ListMarketplaceListingOffersReceivedResponse200 | None:
     """Every negotiation on your listing (seller).
 
-     s1014 L69 (docs/1068 §8). Your own listing only; each offer carries the buyer organisation's name.
-    Empty while the deal-room switch is off.
+     Your own listing only; each offer carries the buyer organisation's name. Empty while the deal-room
+    switch is off.
 
     Args:
         listing_id (UUID):
@@ -129,8 +129,8 @@ async def asyncio_detailed(
 ) -> Response[Error | ListMarketplaceListingOffersReceivedResponse200]:
     """Every negotiation on your listing (seller).
 
-     s1014 L69 (docs/1068 §8). Your own listing only; each offer carries the buyer organisation's name.
-    Empty while the deal-room switch is off.
+     Your own listing only; each offer carries the buyer organisation's name. Empty while the deal-room
+    switch is off.
 
     Args:
         listing_id (UUID):
@@ -159,8 +159,8 @@ async def asyncio(
 ) -> Error | ListMarketplaceListingOffersReceivedResponse200 | None:
     """Every negotiation on your listing (seller).
 
-     s1014 L69 (docs/1068 §8). Your own listing only; each offer carries the buyer organisation's name.
-    Empty while the deal-room switch is off.
+     Your own listing only; each offer carries the buyer organisation's name. Empty while the deal-room
+    switch is off.
 
     Args:
         listing_id (UUID):

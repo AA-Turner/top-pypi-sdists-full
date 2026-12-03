@@ -11,7 +11,11 @@ from types import TracebackType, FrameType
 from typing import List, Optional, Union
 
 from novita_sandbox.core.exceptions import TemplateException
-from novita_sandbox.core.template.consts import BASE_STEP_NAME, FINALIZE_STEP_NAME
+from novita_sandbox.core.template.consts import (
+    BASE_STEP_NAME,
+    FINALIZE_STEP_NAME,
+    MIN_TEMPLATE_DISK_SIZE_MB,
+)
 
 
 def make_traceback(caller_frame: Optional[FrameType]) -> Optional[TracebackType]:
@@ -100,6 +104,25 @@ def normalize_build_arguments(
     if alias and len(alias) > 0:
         return alias
     raise TemplateException("Name must be provided")
+
+
+def validate_disk_size_mb(disk_size_mb: Optional[int]) -> None:
+    """
+    Validate optional template build disk size in MiB.
+
+    :param disk_size_mb: Optional free disk space in MiB for sandboxes created from the template
+    :raises ValueError: If disk_size_mb is not None and is not an int >= 1024
+    """
+    if disk_size_mb is None:
+        return
+    if (
+        isinstance(disk_size_mb, bool)
+        or not isinstance(disk_size_mb, int)
+        or disk_size_mb < MIN_TEMPLATE_DISK_SIZE_MB
+    ):
+        raise ValueError(
+            f"disk_size_mb must be an integer of at least {MIN_TEMPLATE_DISK_SIZE_MB} MiB, got {disk_size_mb!r}"
+        )
 
 
 def read_dockerignore(context_path: str) -> List[str]:

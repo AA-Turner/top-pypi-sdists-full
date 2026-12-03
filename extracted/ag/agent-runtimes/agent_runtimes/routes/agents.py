@@ -66,6 +66,7 @@ from ..models.models import (
     remember_agentspec_instance,
     resolve_model_for_inference_provider,
 )
+from ..node_mode import is_node_enabled
 from ..services import (
     SandboxVariant,
     create_codemode_toolset,
@@ -79,13 +80,8 @@ from ..services import (
 )
 from ..specs.agents import AGENTSPECS
 from ..specs.agents import list_agentspecs as list_library_agents
+from ..specs.events import EVENT_KIND_AGENT_ASSIGNED
 from ..specs.library import get_library_agent_spec
-
-try:
-    from ..specs.events import EVENT_KIND_AGENT_ASSIGNED
-except Exception:  # pragma: no cover - compatibility fallback during regen drift
-    EVENT_KIND_AGENT_ASSIGNED = "agent-assigned"
-from ..node_mode import is_node_enabled
 from ..specs.models import DEFAULT_MODEL
 from ..tools.decisions import (
     NoDecisions,
@@ -297,10 +293,9 @@ def _catalogue_tools_deferred(approvals_disabled: bool, running_app: Any) -> boo
 
     Never for the agent an agent extends: its Rules decide every tool call, and
     *Ask me first* asks the person through the tool-approvals service before
-    the call runs (`apps.enforcement`). Deferred, the call ended its run
+    the call runs (`agents.enforcement`). Deferred, the call would end its run
     with pydantic-ai's error instead, since the agent an agent extends takes no
-    ``DeferredToolRequests`` (seen 16 October 2026 with ``runtime-send-mail``
-    on a hosted agent).
+    ``DeferredToolRequests``.
     """
     return not approvals_disabled and running_app is None
 
@@ -583,12 +578,9 @@ async def _run_agent_hooks(
                 sandbox = sandbox_manager.get_agent_sandbox(agent_id)
             if sandbox is None:
                 if effective_variant:
-                    # Whatever the agent asked for, not only the two variants
-                    # this branch used to admit. A hook installs packages and
+                    # Whatever the agent asked for. A hook installs packages and
                     # sets variables the agent's code then reads, so it has to
-                    # run where that code runs; for a Kaggle, Modal, Daytona,
-                    # E2B, CoreWeave or Cloudflare agent it ran in whatever
-                    # sandbox the manager happened to be holding instead.
+                    # run where that code runs.
                     sandbox_manager.configure(
                         variant=cast(SandboxVariant, effective_variant)
                     )
@@ -950,11 +942,8 @@ def _build_sandbox_only_system_prompt(
     is not.  The agent can call ``execute_code`` directly; MCP server discovery
     tools are disabled.
 
-    Skills are mentioned only when the agent has them. The line used to be
-    unconditional, and an agent with no skills read it as a promise: asked for
-    a surface, it ran ``await list_skills()`` in the sandbox to find one, and
-    the sandbox answered ``NameError: name 'list_skills' is not defined`` —
-    the bindings that define it are generated only for an agent with skills.
+    Skills are mentioned only when the agent has them: the bindings that
+    define ``list_skills`` are generated only for an agent with skills.
 
     Args:
         variant: The effective sandbox variant.
@@ -1279,7 +1268,7 @@ class CreateAgentRequest(BaseModel):
         """Refuse `tools`: the field is `backend_tools` (`backendTools`)."""
         if isinstance(data, dict) and "tools" in data:
             raise ValueError(
-                "`tools` is now `backend_tools` (`backendTools`): the tools that run "
+                "a request says `backend_tools` (`backendTools`), not `tools`: the tools that run "
                 "on the runtime, as `frontend_tools` are those that run on the page"
             )
         return data
@@ -1475,6 +1464,16 @@ class CreateAgentRequest(BaseModel):
             "can be exercised on demand (never raised above the model limit)."
         ),
     )
+    agent_uid: str | None = Field(
+        default=None,
+        alias="agentUid",
+        description=(
+            "The agent's ULID, what its sessions are addressed under: the one "
+            "recorded for it (the Operator resuming a paused runtime passes it, "
+            "so addresses survive the pause); unsaid, a new one on a cloud "
+            "runtime, the one its agentspec keeps on this machine."
+        ),
+    )
 
 
 class CreateAgentResponse(BaseModel):
@@ -1485,6 +1484,8 @@ class CreateAgentResponse(BaseModel):
     description: str
     transport: str
     status: str = "running"
+    agent_uid: str = ""
+    """Its ULID: what its sessions are addressed under (`<agent_uid>:<session_uid>`)."""
 
 
 class AgentListResponse(BaseModel):
@@ -1656,6 +1657,50 @@ async def _harness_agent_of(
     return agent
 
 
+async def _under_its_recorded_uid(
+    agent_id: str, request: "CreateAgentRequest"
+) -> CreateAgentResponse | None:
+    """The agent already here, answered under the ULID the create names.
+
+    The Operator resuming a paused runtime creates each recorded agent with
+    its recorded ``agent_uid``, so the sessions it gives back keep their
+    addresses; the pod's setup made the agent already, under a ULID of its
+    own, holding no session yet. The agent is then the one made, re-keyed to
+    the recorded ULID — nothing of it is remade. ``None`` when the create is
+    not that: no ``agent_uid`` named, or the agent holds sessions already
+    (its addresses are in use: the create is a conflict, as before).
+    """
+    from agent_runtimes.sessions import NotAnAddress, sessions_of, ulid_of
+
+    given = str(request.agent_uid or "").strip()
+    sessions = sessions_of(agent_id)
+    if not given or sessions is None:
+        return None
+    try:
+        wanted = ulid_of(given, "An agent's uid")
+    except NotAnAddress as wrong:
+        raise HTTPException(status_code=422, detail=str(wrong)) from None
+    if sessions.agent_uid != wanted:
+        if await sessions.list(limit=1):
+            return None
+        logger.info(
+            "Agent %s is now addressed under %s, the ULID recorded for it (was %s).",
+            agent_id,
+            wanted,
+            sessions.agent_uid,
+        )
+        sessions.agent_uid = wanted
+    _, info = _agents[agent_id]
+    return CreateAgentResponse(
+        id=agent_id,
+        name=info.name,
+        description=info.description,
+        transport=info.transport,
+        status="running",
+        agent_uid=wanted,
+    )
+
+
 @router.post("", response_model=CreateAgentResponse)
 async def create_agent(
     request: CreateAgentRequest, http_request: Request
@@ -1699,10 +1744,16 @@ async def create_agent(
 
     # Check if agent already exists
     if agent_id in _agents:
+        rekeyed = await _under_its_recorded_uid(agent_id, request)
+        if rekeyed is not None:
+            return rekeyed
         raise HTTPException(
             status_code=409, detail=f"Agent with ID '{agent_id}' already exists"
         )
 
+    from agent_runtimes.sessions import forget_sessions
+
+    sessions_made = False
     try:
         library_spec: Agentspec | None = None
         selected_mcp_servers_explicit = (
@@ -1733,7 +1784,7 @@ async def create_agent(
             agentspec_instance=request.agentspec_instance,
             resolve_agent=get_library_agent_spec,
         )
-        # Who launched this runtime, learnt before deciding what its sandbox may hold (7 November 2026).
+        # Who launched this runtime, learnt before deciding what its sandbox may hold.
         from agent_runtimes.agents.principal import ensure_launcher_known
 
         await ensure_launcher_known()
@@ -2101,12 +2152,11 @@ async def create_agent(
         # in its owner's account to a server outside the gateway take their
         # secrets from the platform account's own alone, for that account's
         # deployment (`battle_books`): the Traveller's google-maps.
+        from agent_runtimes.agents.anonymous_shared import anonymous_shared_runtime
         from agent_runtimes.agents.battle_books import (
             owners_secret_servers,
             owners_secrets_of,
         )
-        from agent_runtimes.agents.anonymous_shared import anonymous_shared_runtime
-
         from agent_runtimes.agents.loading import connections_of
 
         app_connections = connections_of(request.agentspec)
@@ -2123,7 +2173,7 @@ async def create_agent(
             else {}
         )
         # What it declares optional and is not set up for is left out, and
-        # it is told which (agentspecs 0.0.188, the user, 14 November 2026).
+        # it is told which.
         left_out = _left_out(declared_by_it, owners_env, owners_fenced)
         if left_out:
             request.skills = [
@@ -2184,7 +2234,7 @@ async def create_agent(
                     detail={"problems": refused.problems},
                 ) from None
             # It runs flat, as agentspecs resolves it over the agent it
-            # extends (the user, 29 November 2026): its `ui`, tags and
+            # extends: its `ui`, tags and
             # protocols after those it extends, its memory, presentation, goal
             # and description where it says nothing, what it says `null`
             # reset. Its skills and backend tools (the Online Shop's
@@ -2228,6 +2278,7 @@ async def create_agent(
             # A deployment's agent acts as its agent's principal, with
             # the token ai-agents mints for it from the caller's: it is not
             # made without one.
+            from agent_runtimes.agents.anonymous_shared import anonymous_shared_runtime
             from agent_runtimes.agents.principal import (
                 DeploymentCodeUnread,
                 PrincipalTokenMissing,
@@ -2235,7 +2286,6 @@ async def create_agent(
                 ensure_principal_token,
                 read_deployment_code,
             )
-            from agent_runtimes.agents.anonymous_shared import anonymous_shared_runtime
 
             serving_deployment = deployment_of(request.agentspec_instance)
             # The version's own code is the deployment's, read from it: a request never brings code of its own (`app_code` is
@@ -2483,7 +2533,7 @@ async def create_agent(
             "jupyter-server" if request.jupyter_sandbox else "eval"
         )
         # The `browser` sandbox is Pyodide in the page: no sandbox of a
-        # runtime is it, and none stands in for it (2026-10-08).
+        # runtime is it, and none stands in for it.
         if effective_variant == BROWSER_SANDBOX:
             raise HTTPException(
                 status_code=422,
@@ -2564,8 +2614,7 @@ async def create_agent(
                             agent_id,
                         )
                     else:
-                        # Backward-compatible fallback for simple/dummy managers
-                        # used in tests that only expose configure/get_sandbox.
+                        # A manager without per-agent sandboxes gives its one sandbox.
                         # jupyter_sandbox URL is already applied above when provided;
                         # without URL, manager may start local jupyter (standalone).
                         await asyncio.to_thread(sandbox_manager.get_sandbox)
@@ -2663,8 +2712,7 @@ async def create_agent(
                         )
                         logger.info(f"Per-agent Jupyter sandbox ready for '{agent_id}'")
                     else:
-                        # Backward-compatible fallback for simple managers used
-                        # in tests that expose only get_sandbox().
+                        # A manager without per-agent sandboxes gives its one sandbox.
                         shared_sandbox = await asyncio.to_thread(
                             sandbox_manager.get_sandbox
                         )
@@ -2751,8 +2799,8 @@ async def create_agent(
         if request.enable_codemode:
             # In the background, codemode starts with no MCP binding: its
             # codegen connects to every server, and a server that cannot start
-            # held the configure for as long as its start took (72 s on r1,
-            # 8 November 2026). The bindings of each server are added once it
+            # would hold the configure for as long as its start takes. The
+            # bindings of each server are added once it
             # is up (`_start_mcp_servers_for_agent`).
             disable_mcp_for_codemode = (
                 request.mcp_servers_in_background
@@ -2900,9 +2948,7 @@ async def create_agent(
             and running_app.system_prompt_append.strip()
         ):
             final_system_prompt = (
-                final_system_prompt
-                + "\n\n"
-                + running_app.system_prompt_append.strip()
+                final_system_prompt + "\n\n" + running_app.system_prompt_append.strip()
             )
 
         # Create the agent based on the library — or the harness:
@@ -3012,8 +3058,8 @@ async def create_agent(
                 )
             )
             # After the defaults, not before: they carry the MCP and skills
-            # approval guardrails too, and an agent that asked for no
-            # approvals used to get them back from here.
+            # approval guardrails too, which an agent that asked for no
+            # approvals does not get.
             if tool_approvals_disabled:
                 capabilities = _without_approval_capabilities(capabilities)
             # An agent's rules decide every tool call, in place of the
@@ -3073,6 +3119,22 @@ async def create_agent(
                     LLMContextUsageCapability(agent_id=agent_id, enabled=True)
                 )
 
+            # Its sessions: a Pydantic AI capability of its own, under its
+            # ULID — the one the create names (a resume), else its agentspec's
+            # kept on this machine, else a new one (a cloud runtime).
+            from agent_runtimes.sessions import NotAnAddress, new_sessions
+
+            try:
+                sessions = new_sessions(
+                    agent_id,
+                    str(request.agent_spec_id or agent_id),
+                    agent_uid=str(request.agent_uid or ""),
+                )
+            except NotAnAddress as wrong:
+                raise HTTPException(status_code=422, detail=str(wrong)) from None
+            sessions_made = True
+            capabilities = [*(capabilities or []), sessions]
+
             # Raise the output-token ceiling to the selected model's capability
             # (also enforced across delegated subagent runs).
             usage_limits = apply_model_output_tokens_limit(usage_limits, request.model)
@@ -3084,10 +3146,8 @@ async def create_agent(
             }
             if capabilities:
                 agent_kwargs["capabilities"] = capabilities
-            if usage_limits is not None:
-                agent_kwargs["usage_limits"] = usage_limits
             # Its spec's max_tokens and temperature, else the model's own output capacity: a provider's
-            # default cut a long-thinking answer before it began (29 November 2026).
+            # default cut a long-thinking answer before it began.
             model_settings = model_settings_from(
                 _spec_value(
                     "modelConfig",
@@ -3166,7 +3226,9 @@ async def create_agent(
             # The agent instance it serves names every model call it
             # makes through ai-inference, so its owner reads what each
             # agent and deployment spent.
-            serving_app = request.agentspec_instance if running_app is not None else None
+            serving_app = (
+                request.agentspec_instance if running_app is not None else None
+            )
             # A typed-decision model, or a model ai-inference said it does
             # not serve, is refused here, in a sentence, rather than at the
             # first message.
@@ -3213,30 +3275,12 @@ async def create_agent(
             agent_kwargs["capabilities"] = credentials_withheld(
                 list(agent_kwargs.get("capabilities") or [])
             )
-            try:
-                resolved_model = resolve_model_for_inference_provider(
-                    request.model,
-                    request.inference_provider,
-                    agentspec_instance=serving_app,
-                )
-                pydantic_agent = PydanticAgent(resolved_model, **agent_kwargs)
-            except Exception as exc:
-                # Newer/older pydantic-ai builds can reject constructor kwargs
-                # like `usage_limits`; retry without it for compatibility.
-                if "usage_limits" in agent_kwargs and "usage_limits" in str(exc):
-                    logger.warning(
-                        "PydanticAgent constructor rejected usage_limits for agent '%s'; retrying without usage_limits.",
-                        agent_id,
-                    )
-                    agent_kwargs.pop("usage_limits", None)
-                    resolved_model = resolve_model_for_inference_provider(
-                        request.model,
-                        request.inference_provider,
-                        agentspec_instance=serving_app,
-                    )
-                    pydantic_agent = PydanticAgent(resolved_model, **agent_kwargs)
-                else:
-                    raise
+            resolved_model = resolve_model_for_inference_provider(
+                request.model,
+                request.inference_provider,
+                agentspec_instance=serving_app,
+            )
+            pydantic_agent = PydanticAgent(resolved_model, **agent_kwargs)
 
             # Register runtime tools declared in the request/spec.
             register_agent_tools(
@@ -3341,8 +3385,9 @@ async def create_agent(
 
                 def rebuild_codemode_with_skills(
                     new_servers: list[str | dict[str, str]],
+                    enable_discovery_tools: bool = True,
                 ) -> Any:
-                    new_ts = _original_rebuild(new_servers)
+                    new_ts = _original_rebuild(new_servers, enable_discovery_tools)
                     if new_ts is not None and skills_enabled:
                         _sk = next(
                             (
@@ -3392,7 +3437,7 @@ async def create_agent(
             description=request.description,
             # The transport the agent is registered on, so a listing says
             # `a2a` for an A2A agent rather than the model's default.
-            protocol=request.transport,
+            transport=request.transport,
             capabilities=AgentCapabilities(
                 streaming=True,
                 tool_calling=True,
@@ -3423,6 +3468,9 @@ async def create_agent(
         # Strip jupyter_sandbox — the sandbox lifecycle is independent of
         # the agent spec and should not cause a spec-diff restart.
         stored = request.model_dump()
+        from agent_runtimes.sessions import agent_uid_of
+
+        stored["agent_uid"] = agent_uid_of(agent_id)
         stored.pop("jupyter_sandbox", None)
         if isinstance(resolved_pre_hooks, dict):
             stored["pre_hooks"] = resolved_pre_hooks
@@ -3559,11 +3607,16 @@ async def create_agent(
             description=request.description,
             transport=request.transport,
             status="running",
+            agent_uid=agent_uid_of(agent_id),
         )
 
     except HTTPException:
+        if sessions_made:
+            forget_sessions(agent_id)
         raise
     except Exception as e:
+        if sessions_made:
+            forget_sessions(agent_id)
         logger.error(f"Failed to create agent: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to create agent: {str(e)}")
 
@@ -3792,20 +3845,20 @@ def _get_agent_details(agent: Any, agent_id: str, info: Any) -> dict[str, Any]:
             if len(system_prompt) > 100:
                 system_prompt = system_prompt[:97] + "..."
 
+    from agent_runtimes.sessions import agent_uid_of
+
     return {
         "id": agent_id,
+        # Its ULID: what its sessions are addressed under.
+        "agent_uid": agent_uid_of(agent_id),
+        "agent_spec_id": str(
+            (_agentspecs.get(agent_id) or {}).get("agent_spec_id") or ""
+        ),
         "name": info.name,
         "description": info.description,
         "status": "running",
-        # The transport the agent answers on. `protocol` is the older name for
-        # the same thing; both are given, and neither is guessed as ag-ui when
-        # the agent was created on another transport.
-        "protocol": getattr(info, "protocol", None)
-        or getattr(info, "transport", None)
-        or "ag-ui",
-        "transport": getattr(info, "transport", None)
-        or getattr(info, "protocol", None)
-        or "ag-ui",
+        # The transport the agent answers on, as it was created.
+        "transport": info.transport,
         "model": model_name,
         "system_prompt": system_prompt,
         "capabilities": info.capabilities.model_dump() if info.capabilities else {},
@@ -3816,9 +3869,10 @@ def _get_agent_details(agent: Any, agent_id: str, info: Any) -> dict[str, Any]:
 
 
 @router.get("", response_model=AgentListResponse)
-async def list_agents() -> AgentListResponse:
+async def list_agents(agent_spec_id: str = "") -> AgentListResponse:
     """
-    List all registered agents.
+    List all registered agents, each with its ULID (``agent_uid``); those of
+    one agentspec alone with ``?agent_spec_id=``.
 
     Returns:
         List of agent information including toolset details.
@@ -3827,6 +3881,8 @@ async def list_agents() -> AgentListResponse:
     for agent_id, (agent, info) in list(_agents.items()):
         # Get detailed agent information
         agent_details = _get_agent_details(agent, agent_id, info)
+        if agent_spec_id and agent_details["agent_spec_id"] != agent_spec_id:
+            continue
         agents.append(agent_details)
 
     return AgentListResponse(agents=agents)
@@ -4054,6 +4110,10 @@ async def delete_agent(
     keep_agent_recorder(agent_id, None)
     serve_agent_code(agent_id, None)
     keep_running(agent_id, None)
+    # Its sessions capability goes with it (a local agent's files stay).
+    from agent_runtimes.sessions import forget_sessions
+
+    forget_sessions(agent_id)
     # The browser of its computer, when it opened one.
     from agent_runtimes.agents.browser import close_browser
 
@@ -4129,9 +4189,7 @@ async def delete_agent(
     if stop_runtime:
         token = (os.environ.get("DATALAYER_API_KEY") or "").strip() or None
         runtimes_base_url = (
-            os.environ.get("DATALAYER_RUNTIMES_URL")
-            or os.environ.get("RUNTIMES_URL")
-            or "https://run1.datalayer.run"
+            os.environ.get("DATALAYER_RUNTIMES_URL") or "https://run1.datalayer.run"
         )
         # The runtime's uid, which the Operator sets on the pod: what the
         # platform knows this runtime by. The pod's own name is not it.
@@ -4182,9 +4240,7 @@ async def update_agent_transport(
         raise HTTPException(status_code=404, detail=f"Agent not found: {agent_id}")
 
     agent, info = _agents[agent_id]
-    current_transport = getattr(info, "transport", None) or getattr(
-        info, "protocol", None
-    )
+    current_transport = info.transport
     new_transport = request.transport
 
     if current_transport == new_transport:
@@ -4287,9 +4343,7 @@ async def update_agent_transport(
             )
 
     # Update the stored info transport field
-    info.protocol = new_transport
-    if hasattr(info, "transport"):
-        info.transport = new_transport
+    info.transport = new_transport
 
     logger.info(
         f"Updated agent {agent_id} transport: {current_transport} -> {new_transport}"
@@ -4347,7 +4401,6 @@ async def update_agent_mcp_servers(
         )
 
         # Check if adapter supports updating MCP servers
-        # Renamed method consistent with new interface
         if hasattr(adapter, "update_mcp_servers"):
             # Log current state
             if hasattr(adapter, "_selected_mcp_servers"):
@@ -4393,10 +4446,6 @@ async def update_agent_mcp_servers(
             # Update the adapter
             adapter.update_mcp_servers(request.selected_mcp_servers)
 
-        elif hasattr(adapter, "update_selected_mcp_servers"):
-            # Legacy fallback if needed (but we changed the adapter)
-            logger.warning("Using legacy update_selected_mcp_servers method")
-            adapter.update_selected_mcp_servers(request.selected_mcp_servers)
         else:
             raise HTTPException(
                 status_code=400,
@@ -4985,8 +5034,7 @@ async def _start_mcp_servers_for_agent(
             return
         if lifecycle_manager.is_start_under_way(server_id):
             # Started once: another start of it is not asked for, its result
-            # is the one said (the user, 8 November 2026 — tavily was started
-            # twice on r1, once without its secrets).
+            # is the one said.
             logger.info(
                 f"_start_mcp_servers_for_agent: Server '{server_id}' is starting already"
             )
@@ -5407,11 +5455,7 @@ def _emit_agent_assigned_event(
         )
         return
 
-    base_url = (
-        os.environ.get("DATALAYER_AI_AGENTS_URL")
-        or os.environ.get("AI_AGENTS_URL")
-        or "https://run1.datalayer.run"
-    )
+    base_url = os.environ.get("DATALAYER_AI_AGENTS_URL") or "https://run1.datalayer.run"
     assigned_at = datetime.now(timezone.utc).isoformat()
     try:
         logger.info(
@@ -6046,7 +6090,7 @@ async def declared_secrets_endpoint(body: DeclaredSecretsRequest) -> dict[str, A
     Names only, never a value: ``runtime`` (what the process may hold),
     ``kernel`` (what the code sandbox gets: the skills'), ``consumers`` (who
     needs which). The companion gives the runtime those of the account's
-    secrets and no other (decided 2026-10-07).
+    secrets and no other.
 
     A runtime launched for a deployment answers what that deployment declares,
     whatever it is asked about (`_launch_of`).
@@ -6071,7 +6115,9 @@ async def declared_secrets_endpoint(body: DeclaredSecretsRequest) -> dict[str, A
     else:
         declared = _declared_for_agents(list(_agents))
     if body.agentspec:
-        declared = declared.merged(_declared_for_app(body.agentspec, body.agentspec_instance))
+        declared = declared.merged(
+            _declared_for_app(body.agentspec, body.agentspec_instance)
+        )
     return declared.as_names()
 
 
@@ -6323,8 +6369,7 @@ async def configure_from_spec_endpoint(
         **({"model": body.model} if body.model else {}),
         **({"selected_mcp_servers": []} if body.without_mcp_servers else {}),
         # Its MCP servers are started below, in the background, once, with
-        # their secrets: the agent answers with its model meanwhile (the
-        # user, 8 November 2026).
+        # their secrets: the agent answers with its model meanwhile.
         mcp_servers_in_background=True,
         **(
             (
@@ -6516,7 +6561,7 @@ async def configure_from_spec_endpoint(
                 )
 
     # Said "starting" from now: the page reads the agent ready, its servers
-    # starting, before the background has begun (the user, 8 November 2026).
+    # starting, before the background has begun.
     mcp_server_ids = _mcp_server_ids_of(target_agent_name)
     get_mcp_lifecycle_manager().announce(mcp_server_ids)
     _in_background(_background_mcp_and_sandbox())
@@ -6612,27 +6657,15 @@ async def trigger_run(
         if lib_spec is not None:
             trigger_config = _extract_trigger_config(lib_spec)
 
-    # Legacy fallback: derive by fuzzy-matching spec id from runtime-generated agent_id.
-    if not trigger_config:
-        for spec_id, spec in AGENTSPECS.items():
-            if agent_id.endswith(spec_id.replace("_", "-")) or spec_id in agent_id:
-                agent_spec_id = spec_id
-                trigger_config = _extract_trigger_config(spec)
-                break
-
     # Extract user token from Authorization header
     auth_header = request.headers.get("Authorization", "")
     token = auth_header.removeprefix("Bearer ").strip() if auth_header else ""
 
     events_base_url = (
-        os.environ.get("DATALAYER_AI_AGENTS_URL")
-        or os.environ.get("AI_AGENTS_URL")
-        or "https://run1.datalayer.run"
+        os.environ.get("DATALAYER_AI_AGENTS_URL") or "https://run1.datalayer.run"
     )
     runtimes_base_url = (
-        os.environ.get("DATALAYER_RUNTIMES_URL")
-        or os.environ.get("RUNTIMES_URL")
-        or "https://run1.datalayer.run"
+        os.environ.get("DATALAYER_RUNTIMES_URL") or "https://run1.datalayer.run"
     )
     runtime_id = os.environ.get("DATALAYER_RUNTIME_ID")
 

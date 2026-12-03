@@ -19,8 +19,8 @@ from typing_extensions import Annotated
 from pydantic import Field, StrictStr
 from typing import Optional
 from typing_extensions import Annotated
+from arthur_client.api_bindings.models.dashboard_type import DashboardType
 from arthur_client.api_bindings.models.default_dashboard import DefaultDashboard
-from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from arthur_client.api_bindings.models.put_default_dashboard import PutDefaultDashboard
 from arthur_client.api_bindings.models.put_model_default_dashboard import PutModelDefaultDashboard
 from arthur_client.api_bindings.models.resource_list_default_dashboard import ResourceListDefaultDashboard
@@ -46,7 +46,7 @@ class DefaultDashboardsV1Api:
     @validate_call
     def delete_default_dashboard(
         self,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -64,8 +64,8 @@ class DefaultDashboardsV1Api:
 
         Removes the organization default for the dashboard type, so applications of that type use the built-in dashboard again. Requires organization_update permission.
 
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -116,7 +116,7 @@ class DefaultDashboardsV1Api:
     @validate_call
     def delete_default_dashboard_with_http_info(
         self,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -134,8 +134,8 @@ class DefaultDashboardsV1Api:
 
         Removes the organization default for the dashboard type, so applications of that type use the built-in dashboard again. Requires organization_update permission.
 
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -186,7 +186,7 @@ class DefaultDashboardsV1Api:
     @validate_call
     def delete_default_dashboard_without_preload_content(
         self,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -204,8 +204,8 @@ class DefaultDashboardsV1Api:
 
         Removes the organization default for the dashboard type, so applications of that type use the built-in dashboard again. Requires organization_update permission.
 
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -317,7 +317,7 @@ class DefaultDashboardsV1Api:
     def delete_model_default_dashboard(
         self,
         model_id: StrictStr,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -337,8 +337,8 @@ class DefaultDashboardsV1Api:
 
         :param model_id: (required)
         :type model_id: str
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -391,7 +391,7 @@ class DefaultDashboardsV1Api:
     def delete_model_default_dashboard_with_http_info(
         self,
         model_id: StrictStr,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -411,8 +411,8 @@ class DefaultDashboardsV1Api:
 
         :param model_id: (required)
         :type model_id: str
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -465,7 +465,7 @@ class DefaultDashboardsV1Api:
     def delete_model_default_dashboard_without_preload_content(
         self,
         model_id: StrictStr,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -485,8 +485,8 @@ class DefaultDashboardsV1Api:
 
         :param model_id: (required)
         :type model_id: str
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1188,7 +1188,7 @@ class DefaultDashboardsV1Api:
     @validate_call
     def put_default_dashboard(
         self,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         put_default_dashboard: PutDefaultDashboard,
         _request_timeout: Union[
             None,
@@ -1207,8 +1207,8 @@ class DefaultDashboardsV1Api:
 
         Copies the source Upsolve dashboard into a new global dashboard and makes it the organization default for the dashboard type, replacing any previous default. Requires organization_update permission.
 
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param put_default_dashboard: (required)
         :type put_default_dashboard: PutDefaultDashboard
         :param _request_timeout: timeout setting for this request. If one
@@ -1261,7 +1261,7 @@ class DefaultDashboardsV1Api:
     @validate_call
     def put_default_dashboard_with_http_info(
         self,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         put_default_dashboard: PutDefaultDashboard,
         _request_timeout: Union[
             None,
@@ -1280,8 +1280,8 @@ class DefaultDashboardsV1Api:
 
         Copies the source Upsolve dashboard into a new global dashboard and makes it the organization default for the dashboard type, replacing any previous default. Requires organization_update permission.
 
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param put_default_dashboard: (required)
         :type put_default_dashboard: PutDefaultDashboard
         :param _request_timeout: timeout setting for this request. If one
@@ -1334,7 +1334,7 @@ class DefaultDashboardsV1Api:
     @validate_call
     def put_default_dashboard_without_preload_content(
         self,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         put_default_dashboard: PutDefaultDashboard,
         _request_timeout: Union[
             None,
@@ -1353,8 +1353,8 @@ class DefaultDashboardsV1Api:
 
         Copies the source Upsolve dashboard into a new global dashboard and makes it the organization default for the dashboard type, replacing any previous default. Requires organization_update permission.
 
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param put_default_dashboard: (required)
         :type put_default_dashboard: PutDefaultDashboard
         :param _request_timeout: timeout setting for this request. If one
@@ -1484,7 +1484,7 @@ class DefaultDashboardsV1Api:
     def put_model_default_dashboard(
         self,
         model_id: StrictStr,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         put_model_default_dashboard: PutModelDefaultDashboard,
         _request_timeout: Union[
             None,
@@ -1505,8 +1505,8 @@ class DefaultDashboardsV1Api:
 
         :param model_id: (required)
         :type model_id: str
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param put_model_default_dashboard: (required)
         :type put_model_default_dashboard: PutModelDefaultDashboard
         :param _request_timeout: timeout setting for this request. If one
@@ -1561,7 +1561,7 @@ class DefaultDashboardsV1Api:
     def put_model_default_dashboard_with_http_info(
         self,
         model_id: StrictStr,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         put_model_default_dashboard: PutModelDefaultDashboard,
         _request_timeout: Union[
             None,
@@ -1582,8 +1582,8 @@ class DefaultDashboardsV1Api:
 
         :param model_id: (required)
         :type model_id: str
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param put_model_default_dashboard: (required)
         :type put_model_default_dashboard: PutModelDefaultDashboard
         :param _request_timeout: timeout setting for this request. If one
@@ -1638,7 +1638,7 @@ class DefaultDashboardsV1Api:
     def put_model_default_dashboard_without_preload_content(
         self,
         model_id: StrictStr,
-        dashboard_type: Annotated[ModelProblemType, Field(description="The application dashboard type (model problem type).")],
+        dashboard_type: Annotated[DashboardType, Field(description="The application dashboard type.")],
         put_model_default_dashboard: PutModelDefaultDashboard,
         _request_timeout: Union[
             None,
@@ -1659,8 +1659,8 @@ class DefaultDashboardsV1Api:
 
         :param model_id: (required)
         :type model_id: str
-        :param dashboard_type: The application dashboard type (model problem type). (required)
-        :type dashboard_type: ModelProblemType
+        :param dashboard_type: The application dashboard type. (required)
+        :type dashboard_type: DashboardType
         :param put_model_default_dashboard: (required)
         :type put_model_default_dashboard: PutModelDefaultDashboard
         :param _request_timeout: timeout setting for this request. If one

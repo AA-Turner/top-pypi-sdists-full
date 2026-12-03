@@ -44,8 +44,6 @@ _HOMES = {
     "_sender": "sender",
     "_flush_registered": "sender",
     # analytics
-    "DESKTOP_HUMAN_ENV": "analytics",
-    "DESKTOP_SURFACE": "analytics",
     "ASKED_BY_ENV": "analytics",
     "is_person_asking": "analytics",
     "is_agent_asking": "analytics",

@@ -25,7 +25,7 @@ T = TypeVar("T", bound="AdsAudience")
 
 @_attrs_define
 class AdsAudience:
-    """A customer's own Customer Match list (docs/1006 §72). Counts only, never an identifier.
+    """A customer's own Customer Match list. Counts only, never an identifier.
 
     Attributes:
         id (UUID):

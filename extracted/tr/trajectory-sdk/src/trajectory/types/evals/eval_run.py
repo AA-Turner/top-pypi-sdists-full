@@ -32,6 +32,12 @@ class EvalRun(BaseModel):
 
   options: RecordedRunOptions
 
+  resolved_options: RecordedRunOptions | None = None
+  """
+    Evaluation options the current execution runs with after model and checkpoint defaults
+    are applied; null for evaluations started before these were recorded.
+    """
+
   status: EvalRunLifecycleStatus | None
   """Current evaluation lifecycle status; null for legacy rows."""
 

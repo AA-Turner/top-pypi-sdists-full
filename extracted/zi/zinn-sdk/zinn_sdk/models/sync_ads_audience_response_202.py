@@ -18,7 +18,7 @@ class SyncAdsAudienceResponse202:
     """
     Attributes:
         sync_started (bool):
-        audience (AdsAudience): A customer's own Customer Match list (docs/1006 §72). Counts only, never an identifier.
+        audience (AdsAudience): A customer's own Customer Match list. Counts only, never an identifier.
     """
 
     sync_started: bool

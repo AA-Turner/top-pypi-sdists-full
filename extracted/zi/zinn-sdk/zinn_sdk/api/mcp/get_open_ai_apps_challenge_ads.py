@@ -52,8 +52,8 @@ def sync_detailed(
 
      The Zinn® Ads plugin (`/v1/mcp/ads`) cannot use the token above, which belongs to the Zinn Digital®
     plugin on this host, so it verifies on the parent origin `zinndigital.com`, whose Worker serves this
-    value at `https://zinndigital.com/.well-known/openai-apps-challenge` (docs/925 §1b). Vault
-    `secret/platform/openai-apps-challenge-ads#token`; `404` while unset. Unauthenticated.
+    value at `https://zinndigital.com/.well-known/openai-apps-challenge`. Vault `secret/platform/openai-
+    apps-challenge-ads#token`; `404` while unset. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -80,8 +80,8 @@ def sync(
 
      The Zinn® Ads plugin (`/v1/mcp/ads`) cannot use the token above, which belongs to the Zinn Digital®
     plugin on this host, so it verifies on the parent origin `zinndigital.com`, whose Worker serves this
-    value at `https://zinndigital.com/.well-known/openai-apps-challenge` (docs/925 §1b). Vault
-    `secret/platform/openai-apps-challenge-ads#token`; `404` while unset. Unauthenticated.
+    value at `https://zinndigital.com/.well-known/openai-apps-challenge`. Vault `secret/platform/openai-
+    apps-challenge-ads#token`; `404` while unset. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,8 +104,8 @@ async def asyncio_detailed(
 
      The Zinn® Ads plugin (`/v1/mcp/ads`) cannot use the token above, which belongs to the Zinn Digital®
     plugin on this host, so it verifies on the parent origin `zinndigital.com`, whose Worker serves this
-    value at `https://zinndigital.com/.well-known/openai-apps-challenge` (docs/925 §1b). Vault
-    `secret/platform/openai-apps-challenge-ads#token`; `404` while unset. Unauthenticated.
+    value at `https://zinndigital.com/.well-known/openai-apps-challenge`. Vault `secret/platform/openai-
+    apps-challenge-ads#token`; `404` while unset. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,8 +130,8 @@ async def asyncio(
 
      The Zinn® Ads plugin (`/v1/mcp/ads`) cannot use the token above, which belongs to the Zinn Digital®
     plugin on this host, so it verifies on the parent origin `zinndigital.com`, whose Worker serves this
-    value at `https://zinndigital.com/.well-known/openai-apps-challenge` (docs/925 §1b). Vault
-    `secret/platform/openai-apps-challenge-ads#token`; `404` while unset. Unauthenticated.
+    value at `https://zinndigital.com/.well-known/openai-apps-challenge`. Vault `secret/platform/openai-
+    apps-challenge-ads#token`; `404` while unset. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

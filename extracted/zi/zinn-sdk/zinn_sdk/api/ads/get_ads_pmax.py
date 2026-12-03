@@ -68,13 +68,13 @@ def sync_detailed(
 ) -> Response[Error]:
     """The account's Performance Max reading (za-185).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §78) — never a
-    network call in the request: each enabled Performance Max campaign with its asset groups and
-    Google's ad strength, each asset rated `best` / `good` / `low` / `learning` against the other assets
-    of its kind (Google API v25 has no performance label), Google's search categories and the real
-    searches, cost and conversions per channel, whether a brand list is excluded, and its negative
-    keywords against Google's limit of 10,000. `reading` is `null` until the first audit after the
-    account was connected (a Google account only). Changes are approve-first findings (`GET
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
+    asset rated `best` / `good` / `low` / `learning` against the other assets of its kind (Google API
+    v25 has no performance label), Google's search categories and the real searches, cost and
+    conversions per channel, whether a brand list is excluded, and its negative keywords against
+    Google's limit of 10,000. `reading` is `null` until the first audit after the account was connected
+    (a Google account only). Changes are approve-first findings (`GET
     /v1/ads/connections/{id}/findings`).
 
     Args:
@@ -106,13 +106,13 @@ def sync(
 ) -> Error | None:
     """The account's Performance Max reading (za-185).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §78) — never a
-    network call in the request: each enabled Performance Max campaign with its asset groups and
-    Google's ad strength, each asset rated `best` / `good` / `low` / `learning` against the other assets
-    of its kind (Google API v25 has no performance label), Google's search categories and the real
-    searches, cost and conversions per channel, whether a brand list is excluded, and its negative
-    keywords against Google's limit of 10,000. `reading` is `null` until the first audit after the
-    account was connected (a Google account only). Changes are approve-first findings (`GET
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
+    asset rated `best` / `good` / `low` / `learning` against the other assets of its kind (Google API
+    v25 has no performance label), Google's search categories and the real searches, cost and
+    conversions per channel, whether a brand list is excluded, and its negative keywords against
+    Google's limit of 10,000. `reading` is `null` until the first audit after the account was connected
+    (a Google account only). Changes are approve-first findings (`GET
     /v1/ads/connections/{id}/findings`).
 
     Args:
@@ -139,13 +139,13 @@ async def asyncio_detailed(
 ) -> Response[Error]:
     """The account's Performance Max reading (za-185).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §78) — never a
-    network call in the request: each enabled Performance Max campaign with its asset groups and
-    Google's ad strength, each asset rated `best` / `good` / `low` / `learning` against the other assets
-    of its kind (Google API v25 has no performance label), Google's search categories and the real
-    searches, cost and conversions per channel, whether a brand list is excluded, and its negative
-    keywords against Google's limit of 10,000. `reading` is `null` until the first audit after the
-    account was connected (a Google account only). Changes are approve-first findings (`GET
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
+    asset rated `best` / `good` / `low` / `learning` against the other assets of its kind (Google API
+    v25 has no performance label), Google's search categories and the real searches, cost and
+    conversions per channel, whether a brand list is excluded, and its negative keywords against
+    Google's limit of 10,000. `reading` is `null` until the first audit after the account was connected
+    (a Google account only). Changes are approve-first findings (`GET
     /v1/ads/connections/{id}/findings`).
 
     Args:
@@ -175,13 +175,13 @@ async def asyncio(
 ) -> Error | None:
     """The account's Performance Max reading (za-185).
 
-     Gated on `ads.view`. The reading the connection's daily audit stored (docs/1006 §78) — never a
-    network call in the request: each enabled Performance Max campaign with its asset groups and
-    Google's ad strength, each asset rated `best` / `good` / `low` / `learning` against the other assets
-    of its kind (Google API v25 has no performance label), Google's search categories and the real
-    searches, cost and conversions per channel, whether a brand list is excluded, and its negative
-    keywords against Google's limit of 10,000. `reading` is `null` until the first audit after the
-    account was connected (a Google account only). Changes are approve-first findings (`GET
+     Gated on `ads.view`. The reading the connection's daily audit stored — never a network call in the
+    request: each enabled Performance Max campaign with its asset groups and Google's ad strength, each
+    asset rated `best` / `good` / `low` / `learning` against the other assets of its kind (Google API
+    v25 has no performance label), Google's search categories and the real searches, cost and
+    conversions per channel, whether a brand list is excluded, and its negative keywords against
+    Google's limit of 10,000. `reading` is `null` until the first audit after the account was connected
+    (a Google account only). Changes are approve-first findings (`GET
     /v1/ads/connections/{id}/findings`).
 
     Args:

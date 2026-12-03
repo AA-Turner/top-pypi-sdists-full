@@ -1,6 +1,6 @@
 [project]
 name = "tyba-client"
-version = "0.6.0"
+version = "0.6.1"
 description = "A Python API client for the Tyba Public API"
 requires-python = ">=3.10,<4.0"
 license = "MIT"

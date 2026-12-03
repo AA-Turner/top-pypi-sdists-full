@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mdformat_front_matters
-Version: 2.0.0
+Version: 2.2.0
 Summary: An mdformat plugin to format YAML, TOML, or JSON front matter
 Keywords: markdown,markdown-it,mdformat,mdformat_plugin_template
 Author: kyleking
@@ -9,15 +9,22 @@ License-Expression: MIT
 License-File: LICENSE
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
-Classifier: Programming Language :: Python :: 3
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Dist: mdformat>=0.7.19
 Requires-Dist: mdit-py-plugins>=0.4.1
 Requires-Dist: ruamel-yaml>=0.18.16
 Requires-Dist: toml>=0.10.0
+Requires-Dist: hypothesis>=6.100.0 ; extra == 'test'
 Requires-Dist: pytest>=9.0.1 ; extra == 'test'
 Requires-Dist: pytest-beartype>=0.2.0 ; extra == 'test'
 Requires-Dist: pytest-cov>=7.0.0 ; extra == 'test'
+Requires-Dist: pytest-timeout>=2.3.0 ; extra == 'test'
 Requires-Dist: typing-extensions>=4.15.0 ; extra == 'test'
 Requires-Python: >=3.10.0
 Project-URL: Bug Tracker, https://github.com/kyleking/mdformat-front-matters/issues
@@ -41,7 +48,9 @@ An [mdformat](https://github.com/executablebooks/mdformat) plugin for normalizin
 
 - **Multi-format support**: Handles YAML (`---`), TOML (`+++`), and JSON (`{...}`) front matter
 - **Automatic normalization**: Formats front matter consistently (preserves key order by default, standardized indentation)
+- **Quote preservation**: YAML string quotes (`"double"`, `'single'`, `|` block literal, `>` block folded) are preserved by default
 - **Configurable sorting**: Option to sort keys alphabetically with `--sort-front-matter`
+- **YAML normalization modes**: `--normalize-front-matter {none,minimal,1.2}` — from style-only cleanup to full YAML 1.1 → 1.2 upgrade
 - **Error resilient**: Preserves original content if parsing fails. Will error only if `strict` mode is set
 - **Zero configuration**: Works out of the box with mdformat
 
@@ -101,14 +110,14 @@ tags = ["example", "demo"]
 
 ## `mdformat` Usage
 
-Add this package wherever you use `mdformat` and the plugin will be auto-recognized. No additional configuration necessary. See [additional information on `mdformat` plugins here](https://mdformat.readthedocs.io/en/stable/users/plugins.html)
+Add this package wherever you use `mdformat`; it auto-recognizes the plugin, no configuration needed. See [more on `mdformat` plugins](https://mdformat.readthedocs.io/en/stable/users/plugins.html)
 
 ### pre-commit / prek
 
 ```yaml
 repos:
   - repo: https://github.com/executablebooks/mdformat
-    rev: 0.7.19
+    rev: 1.0.0
     hooks:
       - id: mdformat
         additional_dependencies:
@@ -118,7 +127,7 @@ repos:
 ### uvx
 
 ```sh
-uvx --with mdformat-front-matters mdformat
+uvx --with=mdformat-front-matters mdformat
 ```
 
 Or with pipx:
@@ -129,6 +138,8 @@ pipx inject mdformat mdformat-front-matters
 ```
 
 ### Configuration Options
+
+All options are independent and composable — use any combination.
 
 #### Key Sorting
 
@@ -141,6 +152,68 @@ mdformat document.md
 # Sort keys alphabetically
 mdformat document.md --sort-front-matter
 ```
+
+#### YAML Normalization Modes
+
+Use `--normalize-front-matter` to apply progressively more opinionated YAML normalization. The flag accepts one of three values:
+
+| Mode             | What changes                                                 |
+| ---------------- | ------------------------------------------------------------ |
+| `none` (default) | Nothing — full round-trip, all styles preserved              |
+| `minimal`        | Strip unnecessary quotes + null normalization + boolean case |
+| `1.2`            | Everything in `minimal` + YAML 1.1 boolean word upgrade      |
+
+```sh
+# Default — preserve everything
+mdformat document.md
+
+# Strip quotes, normalize null and boolean casing
+mdformat document.md --normalize-front-matter minimal
+
+# Everything in minimal, plus upgrade YAML 1.1 boolean words
+mdformat document.md --normalize-front-matter 1.2
+```
+
+**`minimal` example:**
+
+```yaml
+# Before
+---
+title: "My Post"
+draft: True
+empty: ~
+---
+
+# After --normalize-front-matter minimal
+---
+title: My Post
+draft: true
+empty: null
+---
+```
+
+**`1.2` example** (additionally converts YAML 1.1 boolean words):
+
+```yaml
+# Before
+---
+draft: yes
+published: no
+label: "yes"
+---
+
+# After --normalize-front-matter 1.2
+---
+draft: true
+published: false
+label: yes
+---
+```
+
+> [!NOTE]
+> In the example above, `label: "yes"` becomes `label: yes` — the value is treated as the string "yes" (not a boolean), and the optional quotes are removed during normalization.
+
+Semantically necessary quotes are always preserved (values containing colons, empty strings, etc.). Block scalar styles (`|` and `>`) are always preserved. Quoted values like `"yes"` or `'no'` retain their string semantics. Optional surrounding quotes may be removed during normalization, but the value remains a string (not a boolean). Only unquoted `yes`/`no`/`on`/`off` (and capitalized variants) are treated as YAML 1.1 booleans. TOML and JSON are unaffected.
 
 #### Strict Mode
 
@@ -169,9 +242,32 @@ repos:
           - mdformat-front-matters
 ```
 
+#### Configuration File
+
+All options can be set in `.mdformat.toml` instead of passing CLI flags:
+
+```toml
+[plugin.front_matters]
+sort_front_matter = true
+normalize_front_matter = "minimal"  # or "1.2" or "none"
+strict_front_matter = true
+```
+
+Or via the Python API:
+
+```python
+import mdformat
+
+mdformat.text(
+    content,
+    extensions={"front_matters"},
+    options={"plugin": {"front_matters": {"normalize_front_matter": "minimal"}}},
+)
+```
+
 ## HTML Rendering
 
-To hide Front Matter from generated HTML output, `front_matters_plugin` can be imported from `mdit_plugins`. For more guidance on `MarkdownIt`, see the docs: <https://markdown-it-py.readthedocs.io/en/latest/using.html#the-parser>
+To hide Front Matter from generated HTML output, import `front_matters_plugin` from `mdit_plugins`. For more on `MarkdownIt`, see the docs: <https://markdown-it-py.readthedocs.io/en/latest/using.html#the-parser>
 
 ```py
 from markdown_it import MarkdownIt
@@ -191,8 +287,6 @@ draft = false
 md.render(text)
 # <h1>Example</h1>
 ```
-
--->
 
 ## Contributing
 

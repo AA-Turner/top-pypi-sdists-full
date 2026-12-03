@@ -96,80 +96,6 @@ class BaseResultsAnalysis(System.Object, metaclass=abc.ABCMeta):
         ...
 
 
-class PerformanceRelativeToBenchmarkAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """Compares the full-period Sharpe ratio of the strategy to the benchmark."""
-
-    @property
-    def runs_in_run(self) -> bool:
-        """This analysis compares the equity and benchmark curves, which are only built for the final analysis."""
-        ...
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the underperformance relative to benchmark issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for the benchmark comparison analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the performance relative to benchmark analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, backtest_equity: System.Collections.Generic.SortedList[datetime.datetime, float], benchmark_equity: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Calculates the Sharpe ratio of the strategy over the full backtest period and compares it to the benchmark.
-        
-        :param algorithm: The algorithm instance used to obtain the risk-free rate model.
-        :param backtest_equity: Daily equity values for the strategy, keyed by date.
-        :param benchmark_equity: Daily equity values for the benchmark (SPY), keyed by date.
-        :returns: Analysis results when the strategy's Sharpe ratio is lower than the benchmark's.
-        """
-        ...
-
-
-class ParameterCountAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """Warns when too many numeric parameters are detected in the algorithm."""
-
-    @property
-    def runs_in_run(self) -> bool:
-        """
-        This analysis reads the algorithm's parameters, and its overfitting-risk warning is only
-        meaningful for the completed run.
-        """
-        ...
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the excessive parameter count issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for the parameter count analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the parameter count analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Counts the algorithm's parameters and flags the backtest when more than 10 are detected.
-        
-        :param algorithm: The algorithm instance whose parameters are inspected.
-        :param language: The programming language the algorithm is written in.
-        :returns: Analysis results when the parameter count exceeds the threshold.
-        """
-        ...
-
-
 class PortfolioValueIsNotPositiveAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
     """Flags backtests whose ending equity is zero or negative."""
 
@@ -207,66 +133,38 @@ class PortfolioValueIsNotPositiveAnalysis(QuantConnect.Lean.Engine.Results.Analy
         ...
 
 
-class StaleOrderFillsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """Detects orders filled at stale (outdated) prices."""
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the stale order fill issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for this stale fills analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the stale order fills analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, order_events: typing.Sequence[QuantConnect.Orders.OrderEvent], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Searches order events for fill messages that contain a stale-price warning.
-        
-        :param order_events: The list of order events from the backtest result.
-        :param language: The programming language the algorithm is written in.
-        :returns: Analysis results when stale fill events are detected.
-        """
-        ...
-
-
-class FlatEquityCurveAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """Detects prolonged flat (zero-change) segments in the equity curve."""
+class PerformanceRelativeToBenchmarkAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """Compares the full-period Sharpe ratio of the strategy to the benchmark."""
 
     @property
     def runs_in_run(self) -> bool:
-        """This analysis scans the equity curve, which is only built for the final analysis."""
+        """This analysis compares the equity and benchmark curves, which are only built for the final analysis."""
         ...
 
     @property
     def issue(self) -> str:
-        """Gets the description of the flat equity curve issue."""
+        """Gets the description of the underperformance relative to benchmark issue."""
         ...
 
     @property
     def weight(self) -> int:
-        """Gets the severity weight for the flat equity curve analysis."""
+        """Gets the severity weight for the benchmark comparison analysis."""
         ...
 
     @overload
     def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the flat equity curve analysis against the provided backtest parameters."""
+        """Runs the performance relative to benchmark analysis against the provided backtest parameters."""
         ...
 
     @overload
-    def run(self, equity_curve: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
+    def run(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, backtest_equity: System.Collections.Generic.SortedList[datetime.datetime, float], benchmark_equity: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
         """
-        Scans the equity curve for consecutive flat (unchanged) segments.
+        Calculates the Sharpe ratio of the strategy over the full backtest period and compares it to the benchmark.
         
-        :param equity_curve: Daily equity values from the backtest, keyed by date.
-        :returns: Analysis results describing any detected flat segments.
+        :param algorithm: The algorithm instance used to obtain the risk-free rate model.
+        :param backtest_equity: Daily equity values for the strategy, keyed by date.
+        :param benchmark_equity: Daily equity values for the benchmark (SPY), keyed by date.
+        :returns: Analysis results when the strategy's Sharpe ratio is lower than the benchmark's.
         """
         ...
 
@@ -313,226 +211,6 @@ class TakeProfitAndStopLossOrdersAnalysis(QuantConnect.Lean.Engine.Results.Analy
         ...
 
 
-class InsightsEmittedForDelistedSecuritiesAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects the QC warning about emitting insights for delisted securities."""
-
-    @property
-    def issue(self) -> str:
-        """Description of the delisted-security insight emission issue detected by this analysis."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Relative weight indicating the severity of emitting insights for delisted securities."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Log messages indicating that insights were emitted for delisted securities.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Returns suggested solutions for avoiding insight emissions on delisted securities.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class StatisticalSignificanceOfDailyReturnsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """
-    One-sample t-test: tests whether the strategy's excess daily returns
-    (over benchmark) have a mean significantly greater than zero.
-    Mirrors tests/statistical_significance_of_daily_returns.py.
-    """
-
-    @property
-    def runs_in_run(self) -> bool:
-        """This analysis compares the equity and benchmark curves, which are only built for the final analysis."""
-        ...
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the statistical insignificance issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for this statistical significance analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the statistical significance of daily returns analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, backtest_equity: System.Collections.Generic.SortedList[datetime.datetime, float], benchmark_equity: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Computes excess daily returns (strategy minus benchmark) and applies a one-tailed
-        one-sample t-test at the 5 % significance level.
-        
-        :param backtest_equity: Daily equity values for the strategy, keyed by date.
-        :param benchmark_equity: Daily equity values for the benchmark (SPY), keyed by date.
-        :returns: Analysis results when the strategy's excess returns are not statistically significant.
-        """
-        ...
-
-
-class OrderFillsDuringExtendedMarketHoursAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """Detects order fills that occurred outside regular market hours."""
-
-    @property
-    def runs_in_run(self) -> bool:
-        """This analysis reads the algorithm's securities, which are not safe to access while it runs."""
-        ...
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the extended market hours fill issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for the extended market hours analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the extended market hours order fill analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, order_events: typing.Sequence[QuantConnect.Orders.OrderEvent], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Iterates filled order events and flags those that occurred when the exchange was not open.
-        
-        :param algorithm: The algorithm instance used to check market-open status at the fill time.
-        :param order_events: The list of order events from the backtest result.
-        :param language: The programming language the algorithm is written in.
-        :returns: Analysis results when fills outside regular hours are detected.
-        """
-        ...
-
-
-class MonteCarloPercentileAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """
-    Block-bootstrap Monte Carlo test: flags strategies whose total return
-    is in the top 10 % of simulated outcomes (potentially lucky).
-    """
-
-    @property
-    def runs_in_run(self) -> bool:
-        """This analysis runs simulations over the equity curve, which is only built for the final analysis."""
-        ...
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the overly optimistic equity curve issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for the Monte Carlo percentile analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the Monte Carlo percentile analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, backtest_equity: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Runs the Monte Carlo percentile test against the given equity curve.
-        
-        :param backtest_equity: Daily equity values from the backtest, keyed by date.
-        :returns: Analysis results indicating whether the strategy's return is suspiciously high.
-        """
-        ...
-
-
-class MarginCallsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects margin-call events in the backtest logs."""
-
-    @property
-    def issue(self) -> str:
-        """Description of the margin-call issue detected by this analysis."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Relative weight indicating the severity of margin-call events."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Log messages indicating that a margin-call order was executed.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Returns suggested solutions for preventing or handling margin calls.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class PortfolioMarginUsageAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """
-    Detects periods where the portfolio under-utilises available margin
-    (3-day SMA of margin usage drops below 50 %).
-    """
-
-    @property
-    def is_state_based(self) -> bool:
-        """
-        This analysis reads the current margin chart instead of scanning the order event
-        and log streams, so its in-run findings are replaced on every run.
-        """
-        ...
-
-    @property
-    def issue(self) -> str:
-        """Gets the description of the detected margin under-utilisation issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the severity weight for this margin usage analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the portfolio margin usage analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, backtest_result: QuantConnect.Result) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Reads the "Portfolio Margin" chart from the backtest result and counts trading days
-        where the 3-day SMA of total margin usage drops below 50%.
-        
-        :param backtest_result: The backtest result whose charts are inspected.
-        :returns: Analysis results when any such days are detected.
-        """
-        ...
-
-
 class CrisisEventsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
     """
     Compares the strategy's Sharpe ratio to the benchmark's across known
@@ -574,50 +252,42 @@ class CrisisEventsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Ba
         ...
 
 
-class SingleTimeLoopTimeoutRuntimeErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+class StatisticalSignificanceOfDailyReturnsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
     """
-    Detects algorithms terminated by an Isolator time limit, inspecting the error
-    message for known text fragments. The runtime error is read from the result state, falling
-    back to the "Runtime Error:" log line for results that carry no state. It covers a single
-    time loop exceeding the per-loop limit ("Algorithm took longer than N minutes on a single
-    time loop"), the whole run outliving the maximum allowed wall-clock time ("Execution
-    Security Error: Operation timed out - N minutes max", "Failed to complete algorithm within
-    N seconds"), and code still running once the shutdown grace period expires after a stop
-    request ("Operation was canceled").
+    One-sample t-test: tests whether the strategy's excess daily returns
+    (over benchmark) have a mean significantly greater than zero.
+    Mirrors tests/statistical_significance_of_daily_returns.py.
     """
 
     @property
     def runs_in_run(self) -> bool:
-        """A timeout runtime error terminates the backtest, so there is no in-progress run to analyze."""
+        """This analysis compares the equity and benchmark curves, which are only built for the final analysis."""
         ...
 
     @property
     def issue(self) -> str:
-        """Gets the description of the timeout issue."""
+        """Gets the description of the statistical insignificance issue."""
         ...
 
     @property
     def weight(self) -> int:
-        """
-        Gets the severity weight for this analysis. A timeout is a fatal error that terminated
-        the run, so it ranks above every non-fatal finding.
-        """
+        """Gets the severity weight for this statistical significance analysis."""
         ...
 
     @overload
     def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the runtime error analysis against the provided backtest parameters."""
+        """Runs the statistical significance of daily returns analysis against the provided backtest parameters."""
         ...
 
     @overload
-    def run(self, state: System.Collections.Generic.IDictionary[str, str], logs: typing.Sequence[str], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+    def run(self, backtest_equity: System.Collections.Generic.SortedList[datetime.datetime, float], benchmark_equity: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
         """
-        Runs the runtime error analysis against the algorithm state and logs.
+        Computes excess daily returns (strategy minus benchmark) and applies a one-tailed
+        one-sample t-test at the 5 % significance level.
         
-        :param state: The algorithm state of the result, holding the runtime error message if any.
-        :param logs: The full list of log lines produced by the backtest.
-        :param language: The programming language the algorithm is written in.
-        :returns: A single response with the matched error message and solutions, or without them when the error is not found.
+        :param backtest_equity: Daily equity values for the strategy, keyed by date.
+        :param benchmark_equity: Daily equity values for the benchmark (SPY), keyed by date.
+        :returns: Analysis results when the strategy's excess returns are not statistically significant.
         """
         ...
 
@@ -732,6 +402,399 @@ class AlgorithmSpeedAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.
         ...
 
 
+class OrderFillsDuringExtendedMarketHoursAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """Detects order fills that occurred outside regular market hours."""
+
+    @property
+    def runs_in_run(self) -> bool:
+        """This analysis reads the algorithm's securities, which are not safe to access while it runs."""
+        ...
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the extended market hours fill issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the severity weight for the extended market hours analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the extended market hours order fill analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, order_events: typing.Sequence[QuantConnect.Orders.OrderEvent], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Iterates filled order events and flags those that occurred when the exchange was not open.
+        
+        :param algorithm: The algorithm instance used to check market-open status at the fill time.
+        :param order_events: The list of order events from the backtest result.
+        :param language: The programming language the algorithm is written in.
+        :returns: Analysis results when fills outside regular hours are detected.
+        """
+        ...
+
+
+class PortfolioMarginUsageAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """
+    Detects periods where the portfolio under-utilises available margin
+    (3-day SMA of margin usage drops below 50 %).
+    """
+
+    @property
+    def is_state_based(self) -> bool:
+        """
+        This analysis reads the current margin chart instead of scanning the order event
+        and log streams, so its in-run findings are replaced on every run.
+        """
+        ...
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the detected margin under-utilisation issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the severity weight for this margin usage analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the portfolio margin usage analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, backtest_result: QuantConnect.Result) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Reads the "Portfolio Margin" chart from the backtest result and counts trading days
+        where the 3-day SMA of total margin usage drops below 50%.
+        
+        :param backtest_result: The backtest result whose charts are inspected.
+        :returns: Analysis results when any such days are detected.
+        """
+        ...
+
+
+class SingleTimeLoopTimeoutRuntimeErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """
+    Detects algorithms terminated by an Isolator time limit, inspecting the error
+    message for known text fragments. The runtime error is read from the result state, falling
+    back to the "Runtime Error:" log line for results that carry no state. It covers a single
+    time loop exceeding the per-loop limit ("Algorithm took longer than N minutes on a single
+    time loop"), the whole run outliving the maximum allowed wall-clock time ("Execution
+    Security Error: Operation timed out - N minutes max", "Failed to complete algorithm within
+    N seconds"), and code still running once the shutdown grace period expires after a stop
+    request ("Operation was canceled").
+    """
+
+    @property
+    def runs_in_run(self) -> bool:
+        """A timeout runtime error terminates the backtest, so there is no in-progress run to analyze."""
+        ...
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the timeout issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """
+        Gets the severity weight for this analysis. A timeout is a fatal error that terminated
+        the run, so it ranks above every non-fatal finding.
+        """
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the runtime error analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, state: System.Collections.Generic.IDictionary[str, str], logs: typing.Sequence[str], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Runs the runtime error analysis against the algorithm state and logs.
+        
+        :param state: The algorithm state of the result, holding the runtime error message if any.
+        :param logs: The full list of log lines produced by the backtest.
+        :param language: The programming language the algorithm is written in.
+        :returns: A single response with the matched error message and solutions, or without them when the error is not found.
+        """
+        ...
+
+
+class MonteCarloPercentileAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """
+    Block-bootstrap Monte Carlo test: flags strategies whose total return
+    is in the top 10 % of simulated outcomes (potentially lucky).
+    """
+
+    @property
+    def runs_in_run(self) -> bool:
+        """This analysis runs simulations over the equity curve, which is only built for the final analysis."""
+        ...
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the overly optimistic equity curve issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the severity weight for the Monte Carlo percentile analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the Monte Carlo percentile analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, backtest_equity: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Runs the Monte Carlo percentile test against the given equity curve.
+        
+        :param backtest_equity: Daily equity values from the backtest, keyed by date.
+        :returns: Analysis results indicating whether the strategy's return is suspiciously high.
+        """
+        ...
+
+
+class StaleOrderFillsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """Detects orders filled at stale (outdated) prices."""
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the stale order fill issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the severity weight for this stale fills analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the stale order fills analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, order_events: typing.Sequence[QuantConnect.Orders.OrderEvent], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Searches order events for fill messages that contain a stale-price warning.
+        
+        :param order_events: The list of order events from the backtest result.
+        :param language: The programming language the algorithm is written in.
+        :returns: Analysis results when stale fill events are detected.
+        """
+        ...
+
+
+class InsightsEmittedForDelistedSecuritiesAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects the QC warning about emitting insights for delisted securities."""
+
+    @property
+    def issue(self) -> str:
+        """Description of the delisted-security insight emission issue detected by this analysis."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Relative weight indicating the severity of emitting insights for delisted securities."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Log messages indicating that insights were emitted for delisted securities.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Returns suggested solutions for avoiding insight emissions on delisted securities.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class MarginCallsAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects margin-call events in the backtest logs."""
+
+    @property
+    def issue(self) -> str:
+        """Description of the margin-call issue detected by this analysis."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Relative weight indicating the severity of margin-call events."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Log messages indicating that a margin-call order was executed.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Returns suggested solutions for preventing or handling margin calls.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class FlatEquityCurveAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """Detects prolonged flat (zero-change) segments in the equity curve."""
+
+    @property
+    def runs_in_run(self) -> bool:
+        """This analysis scans the equity curve, which is only built for the final analysis."""
+        ...
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the flat equity curve issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the severity weight for the flat equity curve analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the flat equity curve analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, equity_curve: System.Collections.Generic.SortedList[datetime.datetime, float]) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Scans the equity curve for consecutive flat (unchanged) segments.
+        
+        :param equity_curve: Daily equity values from the backtest, keyed by date.
+        :returns: Analysis results describing any detected flat segments.
+        """
+        ...
+
+
+class ParameterCountAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """Warns when too many numeric parameters are detected in the algorithm."""
+
+    @property
+    def runs_in_run(self) -> bool:
+        """
+        This analysis reads the algorithm's parameters, and its overfitting-risk warning is only
+        meaningful for the completed run.
+        """
+        ...
+
+    @property
+    def issue(self) -> str:
+        """Gets the description of the excessive parameter count issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the severity weight for the parameter count analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the parameter count analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Counts the algorithm's parameters and flags the backtest when more than 10 are detected.
+        
+        :param algorithm: The algorithm instance whose parameters are inspected.
+        :param language: The programming language the algorithm is written in.
+        :returns: Analysis results when the parameter count exceeds the threshold.
+        """
+        ...
+
+
+class ExceedsShortableQuantityOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """Detects orders rejected because they exceed the available shortable quantity."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the exceeded shortable quantity issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the exceeds shortable quantity analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, order_events: typing.Sequence[QuantConnect.Orders.OrderEvent], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Searches order events for exceeds-shortable-quantity rejection messages.
+        
+        :param order_events: The order events from the backtest result.
+        :param language: The programming language the algorithm is written in.
+        :returns: Analysis results when shortable quantity violations are detected.
+        """
+        ...
+
+
+class ExceededMaximumOrdersOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects the "exceeded maximum orders" error."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the exceeded maximum orders issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify the exceeded-maximum-orders error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for upgrading the account tier or reducing order count.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
 class OrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis, metaclass=abc.ABCMeta):
     """
     Abstract base class for analyses that detect specific order-response errors
@@ -805,474 +868,6 @@ class BrokerageModelRefusedToUpdateOrderOrderResponseErrorAnalysis(QuantConnect.
     def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
         """
         Returns an empty list because solutions are provided by the per-brokerage sub-analyses.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class OrderQuantityZeroOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects zero-quantity order errors."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the zero order quantity issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify a zero-quantity order error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for ensuring non-zero order quantities or increasing starting cash.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class AlgorithmWarmingUpOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """
-    Detects orders placed during the algorithm warm-up period.
-    Error code: OrderResponseErrorCode.ALGORITHM_WARMING_UP (-24)
-    """
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the warm-up period ordering violation."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_pattern(self) -> System.Text.RegularExpressions.Regex:
-        """
-        Gets the pattern that identifies a warm-up period order error. The method names are
-        language-formatted in the message (OnWarmupFinished for C#, on_warmup_finished for
-        Python), so a pattern is used instead of text fragments to match both.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions suggesting moving orders out of the warm-up period.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class SecurityPriceZeroOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects orders placed when the security price is zero."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the zero security price ordering issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragment that identifies a zero security price error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for seeding initial prices or investigating missing data.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class OrderQuantityLessThanLotSizeOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects orders with quantity below the security's lot size."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the order quantity below lot size issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify a quantity-less-than-lot-size error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for validating order quantity against the lot size.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class MarketOnOpenNotAllowedDuringRegularHoursOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects MarketOnOpen orders submitted during regular trading hours."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the market-on-open during regular hours issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragment that identifies a market-on-open during regular hours error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for placing market-on-open orders outside regular hours.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class ExceededMaximumOrdersOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects the "exceeded maximum orders" error."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the exceeded maximum orders issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify the exceeded-maximum-orders error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for upgrading the account tier or reducing order count.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class ExchangeNotOpenOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """
-    Detects "exchange not open" order response errors.
-    Returns the first sub-test that fires.
-    """
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the exchange-not-open ordering issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the exchange not open analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, logs: typing.Sequence[str], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Runs the first sub-analysis that produces a match, covering exercise-while-closed
-        and MOC-on-Futures scenarios.
-        
-        :param logs: The log lines produced by the backtest.
-        :param language: The programming language the algorithm is written in.
-        :returns: The results of the first matching sub-analysis, or a single empty response when none match.
-        """
-        ...
-
-
-class InsufficientBuyingPowerOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.OrderResponseErrorAnalysis):
-    """Detects insufficient-buying-power order rejections."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the insufficient buying power issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragment that identifies an insufficient buying power error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for ensuring sufficient margin or adjusting the buying power buffer.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class NonTradableSecurityOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects orders placed for non-tradable securities."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the non-tradable security ordering issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify a non-tradable security error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for checking the IsTradable flag before placing orders.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class UnsupportedOptionExerciseQuantityAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects attempts to exercise more Option contracts than are currently held in the portfolio."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the excess-quantity option exercise issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify an excess-quantity option exercise error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for capping the exercise quantity to what is actually held.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class ForexConversionRateZeroOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects zero Forex conversion rate errors."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the zero Forex conversion rate issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify a zero conversion rate error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions suggesting investigation of missing data.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class ExceedsShortableQuantityOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
-    """Detects orders rejected because they exceed the available shortable quantity."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the exceeded shortable quantity issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @overload
-    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
-        """Runs the exceeds shortable quantity analysis against the provided backtest parameters."""
-        ...
-
-    @overload
-    def run(self, order_events: typing.Sequence[QuantConnect.Orders.OrderEvent], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
-        """
-        Searches order events for exceeds-shortable-quantity rejection messages.
-        
-        :param order_events: The order events from the backtest result.
-        :param language: The programming language the algorithm is written in.
-        :returns: Analysis results when shortable quantity violations are detected.
-        """
-        ...
-
-
-class EuropeanOptionNotExpiredOnExerciseOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """
-    Detects attempts to exercise a European option before expiry.
-    Error code: OrderResponseErrorCode.EUROPEAN_OPTION_NOT_EXPIRED_ON_EXERCISE (-33)
-    """
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the premature European option exercise issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify a European option early exercise error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for verifying option style and expiry before exercising.
-        
-        
-        This Class is protected.
-        """
-        ...
-
-
-class MarketOnCloseOrderTooLateOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
-    """Detects MarketOnClose orders submitted too early in the day."""
-
-    @property
-    def issue(self) -> str:
-        """Gets a description of the MOC order submitted too late issue."""
-        ...
-
-    @property
-    def weight(self) -> int:
-        """Gets the priority weight for this analysis."""
-        ...
-
-    @property
-    def expected_message_text(self) -> typing.List[str]:
-        """
-        Gets the message fragments that identify a MOC order timing error.
-        
-        
-        This Property is protected.
-        """
-        ...
-
-    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
-        """
-        Gets solutions for adjusting MOC order timing or the submission time buffer.
         
         
         This Class is protected.
@@ -1360,6 +955,72 @@ class OptionOrderOnStockSplitOrderResponseErrorAnalysis(QuantConnect.Lean.Engine
         ...
 
 
+class SecurityPriceZeroOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects orders placed when the security price is zero."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the zero security price ordering issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragment that identifies a zero security price error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for seeding initial prices or investigating missing data.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class ForexConversionRateZeroOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects zero Forex conversion rate errors."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the zero Forex conversion rate issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify a zero conversion rate error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions suggesting investigation of missing data.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
 class UnsupportedOptionShortPositionExerciseAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
     """Detects attempts to exercise an Option contract while holding a short position."""
 
@@ -1389,6 +1050,345 @@ class UnsupportedOptionShortPositionExerciseAnalysis(QuantConnect.Lean.Engine.Re
         
         
         This Class is protected.
+        """
+        ...
+
+
+class AlgorithmWarmingUpOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """
+    Detects orders placed during the algorithm warm-up period.
+    Error code: OrderResponseErrorCode.ALGORITHM_WARMING_UP (-24)
+    """
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the warm-up period ordering violation."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_pattern(self) -> System.Text.RegularExpressions.Regex:
+        """
+        Gets the pattern that identifies a warm-up period order error. The method names are
+        language-formatted in the message (OnWarmupFinished for C#, on_warmup_finished for
+        Python), so a pattern is used instead of text fragments to match both.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions suggesting moving orders out of the warm-up period.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class NonTradableSecurityOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects orders placed for non-tradable securities."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the non-tradable security ordering issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify a non-tradable security error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for checking the IsTradable flag before placing orders.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class UnsupportedOptionExerciseQuantityAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects attempts to exercise more Option contracts than are currently held in the portfolio."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the excess-quantity option exercise issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify an excess-quantity option exercise error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for capping the exercise quantity to what is actually held.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class EuropeanOptionNotExpiredOnExerciseOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """
+    Detects attempts to exercise a European option before expiry.
+    Error code: OrderResponseErrorCode.EUROPEAN_OPTION_NOT_EXPIRED_ON_EXERCISE (-33)
+    """
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the premature European option exercise issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify a European option early exercise error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for verifying option style and expiry before exercising.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class MarketOnCloseOrderTooLateOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects MarketOnClose orders submitted too early in the day."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the MOC order submitted too late issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify a MOC order timing error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for adjusting MOC order timing or the submission time buffer.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class MarketOnOpenNotAllowedDuringRegularHoursOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects MarketOnOpen orders submitted during regular trading hours."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the market-on-open during regular hours issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragment that identifies a market-on-open during regular hours error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for placing market-on-open orders outside regular hours.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class OrderQuantityZeroOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects zero-quantity order errors."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the zero order quantity issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify a zero-quantity order error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for ensuring non-zero order quantities or increasing starting cash.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class OrderQuantityLessThanLotSizeOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.Messages.MessageAnalysis):
+    """Detects orders with quantity below the security's lot size."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the order quantity below lot size issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragments that identify a quantity-less-than-lot-size error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for validating order quantity against the lot size.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class InsufficientBuyingPowerOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.OrderResponseErrorAnalysis):
+    """Detects insufficient-buying-power order rejections."""
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the insufficient buying power issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @property
+    def expected_message_text(self) -> typing.List[str]:
+        """
+        Gets the message fragment that identifies an insufficient buying power error.
+        
+        
+        This Property is protected.
+        """
+        ...
+
+    def solutions(self, language: QuantConnect.Language) -> typing.List[str]:
+        """
+        Gets solutions for ensuring sufficient margin or adjusting the buying power buffer.
+        
+        
+        This Class is protected.
+        """
+        ...
+
+
+class ExchangeNotOpenOrderResponseErrorAnalysis(QuantConnect.Lean.Engine.Results.Analysis.Analyses.BaseResultsAnalysis):
+    """
+    Detects "exchange not open" order response errors.
+    Returns the first sub-test that fires.
+    """
+
+    @property
+    def issue(self) -> str:
+        """Gets a description of the exchange-not-open ordering issue."""
+        ...
+
+    @property
+    def weight(self) -> int:
+        """Gets the priority weight for this analysis."""
+        ...
+
+    @overload
+    def run(self, parameters: QuantConnect.Lean.Engine.Results.Analysis.ResultsAnalysisRunParameters) -> typing.Sequence[QuantConnect.Analysis]:
+        """Runs the exchange not open analysis against the provided backtest parameters."""
+        ...
+
+    @overload
+    def run(self, logs: typing.Sequence[str], language: QuantConnect.Language) -> typing.Sequence[QuantConnect.Analysis]:
+        """
+        Runs the first sub-analysis that produces a match, covering exercise-while-closed
+        and MOC-on-Futures scenarios.
+        
+        :param logs: The log lines produced by the backtest.
+        :param language: The programming language the algorithm is written in.
+        :returns: The results of the first matching sub-analysis, or a single empty response when none match.
         """
         ...
 

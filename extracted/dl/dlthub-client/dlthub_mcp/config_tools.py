@@ -1,9 +1,8 @@
-"""Read-only tools over a workspace's variables and configuration files.
+"""Read-only tools over the variables and configuration files of a workspace.
 
-Secret values are never served: the agent's own file tools are denied
-credential files while this server inherits the credential environment, so
-serving one here would route around that. Plain variables and configuration file
-listings are served as the platform reports them.
+The tools never serve secret values, because this server has the credentials that
+the file tools of the agent cannot read. They serve plain variables and
+configuration file listings as the runtime reports them.
 """
 
 from __future__ import annotations
@@ -13,10 +12,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
-# Other libraries
-from dlt.common.typing import Annotated
-
 # Current package
+from dlthub_dlt_shim import Annotated
+from dlthub_dlt_shim.mcp_context import (
+    TEnvironmentArgument,
+    TProfileArgument,
+    with_mcp_tool_telemetry,
+)
 from dlthub_mcp._access import CONTEXT_READ
 from dlthub_mcp._client import tool, workspace
 from dlthub_sdk import FileEntry
@@ -24,11 +26,11 @@ from dlthub_sdk import FileEntry
 
 @dataclass(frozen=True)
 class VariableInfo:
-    """One variable as the platform reports it.
+    """One variable as the runtime reports it.
 
     Attributes:
-        name: The variable's name, unique within its scope.
-        secret: Whether the platform stores it as a secret.
+        name: The name of the variable, unique within its scope.
+        secret: Whether the runtime stores it as a secret.
         value: A plain variable's value, or ``None`` for a secret.
         updated_at: When it was last changed.
         updated_by: Who last changed it.
@@ -48,7 +50,7 @@ class VariableScopeInfo:
     Attributes:
         profile: The profile these belong to, or ``None`` for the
             workspace-level scope every profile inherits.
-        variables: The scope's variables, in the platform's order.
+        variables: The variables of the scope, in the order of the runtime.
     """
 
     profile: str | None
@@ -61,15 +63,15 @@ class ConfigurationFiles:
 
     Attributes:
         version: Which version this is, counting up from 1 per workspace.
-        id: Its uuid.
+        id: Its ID.
         profiles: The profiles the configuration files define.
-        file_count: How many files it holds, as the platform recorded it.
+        file_count: How many files it holds, as the runtime recorded it.
         size: Total size in bytes.
         content_hash: Hash of the uploaded content, so two versions can be told
             apart without reading them.
         created_at: When it was uploaded.
         created_by: Who uploaded it.
-        files: One entry per file — path, size and hash, never content.
+        files: One entry per file, with its path, size and hash, never its content.
     """
 
     version: int
@@ -83,34 +85,35 @@ class ConfigurationFiles:
     files: tuple[FileEntry, ...]
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_list_variables(
-    profile: Optional[str] = None, workspace_scope: bool = False
+    profile: TProfileArgument = None,
+    workspace_scope: bool = False,
+    environment: TEnvironmentArgument = None,
 ) -> Annotated[tuple[VariableScopeInfo, ...], CONTEXT_READ]:
-    """Which variables this workspace defines, in which scope, SECRETS WITHHELD.
+    """List the variables of the dltHub workspace per scope, without secret values.
 
-    Reach for this to find out whether a job's configuration is even present —
-    a run failing on a missing credential shows up here as a name that is not
-    set, in a scope you can name. Plain values come back as stored; a secret's
-    never does, so for a secret it tells you only that it exists.
-
-    A workspace has one scope per profile plus a workspace-level scope that
-    every profile inherits, so a name can be set in one and not another. Every
-    scope is readable whatever profile this run executes under.
+    There is one scope per profile, and a workspace scope that every profile
+    inherits. Each variable carries its secret flag, its plain value and its latest
+    change. Outside a job run on the runtime, workspace viewers and developers
+    cannot read variables.
 
     Args:
-        profile: Limit to one profile's scope, by name. Omit for every scope.
-        workspace_scope: Read only the workspace-level scope every profile
-            inherits. Ignored when ``profile`` is given.
+        profile: Only the scope of this profile.
+        workspace_scope: Only the workspace scope. The tool ignores it when
+            `profile` is set.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of `profile`, else of the active profile.
 
     Returns:
-        One entry per scope, each listing its variables' names, whether they
-        are stored as secrets, plain values, and when they last changed.
+        One entry per scope.
 
     Raises:
-        Exception: A ``ToolError`` when the caller may not read this
-            workspace's variables — a workspace viewer or developer outside a
-            platform run.
+        Exception: A ``ToolError`` when the caller cannot read the variables of
+            this workspace, or ``profile`` is not a profile of the environment.
+            Outside a job run on the runtime, workspace viewers and developers
+            cannot read them.
     """
     if profile is not None:
         scopes = workspace().variables.list(profile=profile)
@@ -136,23 +139,24 @@ def dlthub_list_variables(
     )
 
 
+@with_mcp_tool_telemetry()
 @tool
 def dlthub_get_configuration_files(
-    version: Optional[int] = None,
+    version: Optional[int] = None, environment: TEnvironmentArgument = None
 ) -> Annotated[ConfigurationFiles, CONTEXT_READ]:
-    """Which files a configuration version holds, and which profiles it defines.
+    """Get one configuration version with its profiles and its file list.
 
-    Reach for this to see what configuration a run had available — the file
-    paths and the profiles, which is what tells you whether a profile a job
-    names is actually defined. File contents are never served.
+    Each file carries its path, size and hash. The tool never returns file
+    contents. New job runs use the latest configuration version.
 
     Args:
-        version: The configuration version, counting from 1. Omit for the
-            latest, which is what a new run uses.
+        version: Version number, from 1. Without it, the tool reads the latest
+            configuration version.
+        environment: The environment whose remote workspace to read. The default
+            is the environment of the active profile.
 
     Returns:
-        The version's metadata and one entry per file, each with its path, size
-        and content hash.
+        The configuration version and its files.
 
     Raises:
         Exception: A ``ToolError`` when no such version exists, or the

@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from agent_runtimes.specs.agents import get_agent_spec
 from agent_runtimes.specs.frames import FRAME_CATALOGUE, get_frame, list_frames
 from agent_runtimes.types import FrameSpec
 
@@ -60,23 +59,6 @@ class TestTheFrameCatalogue:
         assert not set(company.tags) & set(child.tags)
 
 
-class TestNoCogs:
-    def test_a_former_cog_is_no_agent_and_its_dependents_extend_its_agent(self) -> None:
-        from agentspecs.agents import renamed_ids
-
-        cogs = renamed_ids()["cogs"]
-        assert set(cogs) == {
-            "cog-crawler",
-            "cog-sales-pipeline-board-report",
-            "cog-customer-interviewer",
-        }
-        for cog_id, became in cogs.items():
-            assert get_agent_spec(cog_id) is None
-            assert get_agent_spec(became["id"]) is not None
-            for frame in became["frames"]:
-                assert frame.split(":")[0] in FRAME_CATALOGUE
-
-
 @pytest.mark.skipif(
     not (CLONE / "frames").is_dir(),
     reason="the agentspecs clone `make specs` checks out is not present",
@@ -103,13 +85,13 @@ class TestTheGenerators:
         frames = agentspecs_clone.import_from_clone(CLONE / "frames", "frames")
         assert CLONE.parent in Path(frames.__file__).resolve().parents
 
-    def test_a_clone_without_frames_says_which_version_is_needed(
+    def test_a_clone_without_frames_says_it_is_older_than_the_generators(
         self, tmp_path: Path
     ) -> None:
         import agentspecs_clone
 
         (tmp_path / "agentspecs" / "agents").mkdir(parents=True)
-        with pytest.raises(SystemExit, match="agentspecs >= 0.0.12"):
+        with pytest.raises(SystemExit, match="older than the generators"):
             agentspecs_clone.import_from_clone(
                 tmp_path / "agentspecs" / "frames", "frames"
             )

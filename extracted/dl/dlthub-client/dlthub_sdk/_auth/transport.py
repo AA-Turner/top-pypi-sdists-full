@@ -1,8 +1,8 @@
 """Transport: the only layer that touches the generated auth client.
 
 Each method is one request and one result. Nothing here loops, sleeps, prints,
-or opens a browser — a device flow is driven by its caller, which is the only
-side that knows how long a human should be kept waiting.
+or opens a browser. The caller drives a device flow, because only the caller
+knows how long a person waits.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ _PENDING_STATUS = 403
 
 
 class AuthTransport:
-    """Calls the auth service. Holds no token: these calls are how you get one."""
+    """Calls to the auth service. It holds no token, because these calls get one."""
 
     def __init__(
         self,
@@ -68,10 +68,10 @@ class AuthTransport:
         """Build a transport against one auth service.
 
         Args:
-            base_url: The auth service's base URL.
-            headers: Sent with every request. The caller owns what goes in here;
+            base_url: The base URL of the auth service.
+            headers: Headers sent with every request. The caller owns them, and
                 the SDK adds nothing of its own.
-            verify_ssl: Whether to verify the service's certificate.
+            verify_ssl: Whether to verify the certificate of the service.
         """
         self._client_update: ClientUpdate | None = None
         # Undeclared statuses must raise rather than parse to None, so the
@@ -88,7 +88,7 @@ class AuthTransport:
         """Begin a device-code login.
 
         Returns:
-            The codes and URLs to show a human, and how often to poll.
+            The codes and URLs to show a person, and how often to poll.
 
         Raises:
             ApiError: The service refused to start a flow.
@@ -108,14 +108,14 @@ class AuthTransport:
         )
 
     def device_flow_complete(self, *, device_code: str) -> Tokens | Pending:
-        """Ask once whether a device code has been approved.
+        """Ask once whether a person approved the device code.
 
         Args:
             device_code: From :meth:`device_flow_start`.
 
         Returns:
-            The tokens once approved, or :class:`~dlthub_sdk._auth.types.Pending`
-            while nobody has approved it yet.
+            The tokens after the approval, or
+            :class:`~dlthub_sdk._auth.types.Pending` before it.
 
         Raises:
             ApiError: The code was rejected, or has expired.
@@ -134,7 +134,7 @@ class AuthTransport:
     def auth_code_start(
         self, *, redirect_uri: str, code_challenge: str, state: str
     ) -> str:
-        """Ask for the authorization URL a browser should be sent to.
+        """Ask for the authorization URL that the browser opens.
 
         Args:
             redirect_uri: Where the browser comes back to.
@@ -163,10 +163,10 @@ class AuthTransport:
         return parsed.authorization_url
 
     def auth_code_exchange(self, *, code: str, code_verifier: str) -> Tokens:
-        """Trade an authorization code for tokens.
+        """Exchange an authorization code for tokens.
 
         Args:
-            code: The code the callback carried.
+            code: The code that the callback carried.
             code_verifier: The PKCE verifier matching the challenge.
 
         Returns:
@@ -195,9 +195,9 @@ class AuthTransport:
             refresh_token: The stored refresh token.
 
         Returns:
-            The new pair, or ``None`` when the service rejected the token —
+            The new pair, or ``None`` when the service rejected the token as
             expired, revoked, or already used. A rejection is an answer, not a
-            failure; anything else raises.
+            failure. Anything else raises.
 
         Raises:
             ApiError: The service failed for a reason other than rejection.
@@ -215,7 +215,7 @@ class AuthTransport:
         )
 
     def create_session_swap_code(self, *, refresh_token: str) -> str | None:
-        """Mint a single-use code that signs the web app into this session.
+        """Mint a single-use code that signs the dltHub web app into this session.
 
         Args:
             refresh_token: The stored refresh token.
@@ -237,11 +237,11 @@ class AuthTransport:
         return resp.parsed.swap_code
 
     def _record_client_update(self, response: httpx.Response) -> None:
-        # The generated `UnexpectedStatus` drops headers, so read them off the wire.
+        # The generated `UnexpectedStatus` drops headers, so read them from the wire.
         self._client_update = ClientUpdate.from_headers(response.headers)
 
     def _call(self, op: Callable[[], T]) -> T:
-        """Run one generated operation, turning every failure into an SDK error.
+        """Run one generated operation, and map every failure to an SDK error.
 
         Args:
             op: Calls the generated operation.
@@ -251,8 +251,9 @@ class AuthTransport:
 
         Raises:
             TransportTimeout: The request timed out.
-            ConnectionFailed: The service could not be reached.
-            ApiError: The service answered a status the operation does not declare.
+            ConnectionFailed: The SDK did not reach the service.
+            ApiError: The service answered a status that the operation does not
+                declare.
         """
         try:
             return op()
@@ -261,7 +262,9 @@ class AuthTransport:
         except httpx.TimeoutException as e:
             raise TransportTimeout(f"auth service timed out: {e}") from e
         except httpx.HTTPError as e:
-            raise ConnectionFailed(f"auth service could not be reached: {e}") from e
+            raise ConnectionFailed(
+                f"the SDK did not reach the auth service: {e}"
+            ) from e
 
     def _call_pollable(self, op: Callable[[], T]) -> T | Pending:
         """Run an operation whose "not finished yet" answer is a status, not a body.
@@ -284,10 +287,12 @@ class AuthTransport:
         except httpx.TimeoutException as e:
             raise TransportTimeout(f"auth service timed out: {e}") from e
         except httpx.HTTPError as e:
-            raise ConnectionFailed(f"auth service could not be reached: {e}") from e
+            raise ConnectionFailed(
+                f"the SDK did not reach the auth service: {e}"
+            ) from e
 
     def _unwrap(self, resp: Any, model: type[T]) -> T:
-        """Return the success model off a generated response, or raise.
+        """Return the success model of a generated response, or raise.
 
         Args:
             resp: The generated ``Response``.

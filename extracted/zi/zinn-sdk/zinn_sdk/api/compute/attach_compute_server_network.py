@@ -101,7 +101,7 @@ def sync_detailed(
      The machine and the network must be in the same region. No charge. Requires `sites.restart`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAttachNetworkRequest):
 
@@ -136,7 +136,7 @@ def sync(
      The machine and the network must be in the same region. No charge. Requires `sites.restart`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAttachNetworkRequest):
 
@@ -166,7 +166,7 @@ async def asyncio_detailed(
      The machine and the network must be in the same region. No charge. Requires `sites.restart`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAttachNetworkRequest):
 
@@ -199,7 +199,7 @@ async def asyncio(
      The machine and the network must be in the same region. No charge. Requires `sites.restart`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeAttachNetworkRequest):
 

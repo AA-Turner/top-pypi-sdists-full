@@ -99,13 +99,13 @@ def sync_detailed(
 
      Opens a refund request per the policy: within the 30-day money-back window the refund is issued
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
-    request is recorded `pending` for staff approval (docs/05 §4.13). Domain registrations are final,
-    cloud servers are excluded, and an order that is held or still being delivered is not refundable:
-    those return 422 and nothing is recorded (owner ruling 2026-11-28). The amount and approval path
-    come from the server, never the client. Requires `billing.payment.manage`.
+    request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
+    excluded, and an order that is held or still being delivered is not refundable: those return 422 and
+    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
+    never the client. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundRequestCreate | Unset): Optional body for opening a refund request — the
             amount is server-decided.
@@ -140,13 +140,13 @@ def sync(
 
      Opens a refund request per the policy: within the 30-day money-back window the refund is issued
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
-    request is recorded `pending` for staff approval (docs/05 §4.13). Domain registrations are final,
-    cloud servers are excluded, and an order that is held or still being delivered is not refundable:
-    those return 422 and nothing is recorded (owner ruling 2026-11-28). The amount and approval path
-    come from the server, never the client. Requires `billing.payment.manage`.
+    request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
+    excluded, and an order that is held or still being delivered is not refundable: those return 422 and
+    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
+    never the client. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundRequestCreate | Unset): Optional body for opening a refund request — the
             amount is server-decided.
@@ -176,13 +176,13 @@ async def asyncio_detailed(
 
      Opens a refund request per the policy: within the 30-day money-back window the refund is issued
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
-    request is recorded `pending` for staff approval (docs/05 §4.13). Domain registrations are final,
-    cloud servers are excluded, and an order that is held or still being delivered is not refundable:
-    those return 422 and nothing is recorded (owner ruling 2026-11-28). The amount and approval path
-    come from the server, never the client. Requires `billing.payment.manage`.
+    request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
+    excluded, and an order that is held or still being delivered is not refundable: those return 422 and
+    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
+    never the client. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundRequestCreate | Unset): Optional body for opening a refund request — the
             amount is server-decided.
@@ -215,13 +215,13 @@ async def asyncio(
 
      Opens a refund request per the policy: within the 30-day money-back window the refund is issued
     immediately (status `auto_approved`), once per customer per product family; otherwise a pro-rata
-    request is recorded `pending` for staff approval (docs/05 §4.13). Domain registrations are final,
-    cloud servers are excluded, and an order that is held or still being delivered is not refundable:
-    those return 422 and nothing is recorded (owner ruling 2026-11-28). The amount and approval path
-    come from the server, never the client. Requires `billing.payment.manage`.
+    request is recorded `pending` for staff approval. Domain registrations are final, cloud servers are
+    excluded, and an order that is held or still being delivered is not refundable: those return 422 and
+    nothing is recorded (owner ruling 2026-11-28). The amount and approval path come from the server,
+    never the client. Requires `billing.payment.manage`.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (RefundRequestCreate | Unset): Optional body for opening a refund request — the
             amount is server-decided.

@@ -83,11 +83,11 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVerificationSubject]:
     """Correct a person already on a file that is still editable.
 
-     Sets the person's name parts and date of birth (DAC7, docs/298 §2a) without removing them, so
-    documents already uploaded against the person are kept. Only the keys sent are changed. Refused once
-    the file is in review or approved. ⛔ Exists because an individual seller saved without first name,
-    last name and date of birth had no way to add them — one person per individual file, and no edit
-    path — and the payout gate demanded all three.
+     Sets the person's name parts and date of birth without removing them, so documents already uploaded
+    against the person are kept. Only the keys sent are changed. Refused once the file is in review or
+    approved. ⛔ Exists because an individual seller saved without first name, last name and date of
+    birth had no way to add them — one person per individual file, and no edit path — and the payout
+    gate demanded all three.
 
     Args:
         subject_id (UUID):
@@ -121,11 +121,11 @@ def sync(
 ) -> Error | MarketplaceVerificationSubject | None:
     """Correct a person already on a file that is still editable.
 
-     Sets the person's name parts and date of birth (DAC7, docs/298 §2a) without removing them, so
-    documents already uploaded against the person are kept. Only the keys sent are changed. Refused once
-    the file is in review or approved. ⛔ Exists because an individual seller saved without first name,
-    last name and date of birth had no way to add them — one person per individual file, and no edit
-    path — and the payout gate demanded all three.
+     Sets the person's name parts and date of birth without removing them, so documents already uploaded
+    against the person are kept. Only the keys sent are changed. Refused once the file is in review or
+    approved. ⛔ Exists because an individual seller saved without first name, last name and date of
+    birth had no way to add them — one person per individual file, and no edit path — and the payout
+    gate demanded all three.
 
     Args:
         subject_id (UUID):
@@ -154,11 +154,11 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVerificationSubject]:
     """Correct a person already on a file that is still editable.
 
-     Sets the person's name parts and date of birth (DAC7, docs/298 §2a) without removing them, so
-    documents already uploaded against the person are kept. Only the keys sent are changed. Refused once
-    the file is in review or approved. ⛔ Exists because an individual seller saved without first name,
-    last name and date of birth had no way to add them — one person per individual file, and no edit
-    path — and the payout gate demanded all three.
+     Sets the person's name parts and date of birth without removing them, so documents already uploaded
+    against the person are kept. Only the keys sent are changed. Refused once the file is in review or
+    approved. ⛔ Exists because an individual seller saved without first name, last name and date of
+    birth had no way to add them — one person per individual file, and no edit path — and the payout
+    gate demanded all three.
 
     Args:
         subject_id (UUID):
@@ -190,11 +190,11 @@ async def asyncio(
 ) -> Error | MarketplaceVerificationSubject | None:
     """Correct a person already on a file that is still editable.
 
-     Sets the person's name parts and date of birth (DAC7, docs/298 §2a) without removing them, so
-    documents already uploaded against the person are kept. Only the keys sent are changed. Refused once
-    the file is in review or approved. ⛔ Exists because an individual seller saved without first name,
-    last name and date of birth had no way to add them — one person per individual file, and no edit
-    path — and the payout gate demanded all three.
+     Sets the person's name parts and date of birth without removing them, so documents already uploaded
+    against the person are kept. Only the keys sent are changed. Refused once the file is in review or
+    approved. ⛔ Exists because an individual seller saved without first name, last name and date of
+    birth had no way to add them — one person per individual file, and no edit path — and the payout
+    gate demanded all three.
 
     Args:
         subject_id (UUID):

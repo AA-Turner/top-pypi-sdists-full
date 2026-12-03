@@ -1,22 +1,15 @@
 #!/usr/bin/python
 import sys
 
-if sys.version_info[:2] < (3, 4):
-    raise RuntimeError("Python version >= 3.4 required.")
-
-import warnings
-
 if sys.version_info[:2] < (3, 6):
-    warnings.warn("Python version >= 3.6 required.")
+    raise RuntimeError("Python version >= 3.6 required.")
 
-version = '0.1.15'
+version = '0.2.0'
 
 
 import os.path
 
-from setuptools import setup, find_packages
-from distutils.cmd import Command
-
+from setuptools import setup, find_packages, Command
 
 with open("README.rst") as f:
     try:
@@ -100,8 +93,6 @@ class test(Command):
         if self.distribution.install_requires:
             self.distribution.fetch_build_eggs(
                 self.distribution.install_requires)
-        if self.distribution.tests_require:
-            self.distribution.fetch_build_eggs(self.distribution.tests_require)
         self.run_command('egg_info')
 
         import unittest
@@ -113,17 +104,27 @@ class test(Command):
 
 setup(name="pdfreader",
       version=version,
-      description="Pythonic API for parsing PDF files",
+      description=("Read PDF structure and extract text, images, forms, "
+                   "annotations, metadata, and other PDF objects"),
       long_description=readme_content,
       long_description_content_type='text/x-rst',
       author="Maksym Polshcha",
       author_email="maxp@sterch.net",
       maintainer="Maksym Polshcha",
       maintainer_email="maxp@sterch.net",
-      url="http://github.com/maxpmaxp/pdfreader",
-      keywords=["pdf", "pdfreader", "pdfparser", "adobe", "parser", "cmap"],
+      url="https://github.com/maxpmaxp/pdfreader",
+      project_urls={
+          "Documentation": "https://pdfreader.readthedocs.io/en/latest/",
+          "Source": "https://github.com/maxpmaxp/pdfreader",
+          "Issues": "https://github.com/maxpmaxp/pdfreader/issues",
+      },
+      keywords=[
+          "pdf", "pdf reader", "pdf parser", "pdf extraction",
+          "text extraction", "pdf forms", "pdf images", "fonts", "cmap",
+          "unicode", "glyphs",
+      ],
       license="MIT Licence",
-      python_requires=">=3.4",
+      python_requires=">=3.6",
       classifiers=[
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -132,6 +133,13 @@ setup(name="pdfreader",
         "Operating System :: POSIX",
         "Programming Language :: Python :: 3.6",
         "Programming Language :: Python :: 3.7",
+        "Programming Language :: Python :: 3.8",
+        "Programming Language :: Python :: 3.9",
+        "Programming Language :: Python :: 3.10",
+        "Programming Language :: Python :: 3.11",
+        "Programming Language :: Python :: 3.12",
+        "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
         "Topic :: Software Development",
         "Topic :: Software Development :: Libraries :: Python Modules",
       ],
@@ -140,7 +148,26 @@ setup(name="pdfreader",
       package_data={'doc': ['doc/*'],
                     'pdfreader.codecs': ['cmaps/*']},
       zip_safe=False,
-      install_requires=['bitarray>=1.1.0', 'pillow>=7.1.0', 'pycryptodome>=3.9.9', 'python-dateutil>=2.8.1'],
+      install_requires=['bitarray>=2.9.2,<3; python_version < "3.7"',
+                        'bitarray>=2.9.2; python_version >= "3.7"',
+                        'pillow>=7.1.0',
+                        'pycryptodome>=3.19.1',
+                        'python-dateutil>=2.8.1',
+                        'importlib_resources>=5.4,<6; python_version < "3.9"'],
+      extras_require={
+          'test': [
+              'coverage[toml]>=5.5,<6; python_version < "3.7"',
+              'coverage[toml]>=7.0; python_version >= "3.7"',
+              'flake8>=3.9,<4; python_version < "3.8"',
+              'flake8>=7.0; python_version >= "3.8"',
+              'importlib-metadata<5; python_version < "3.8"',
+          ],
+          'docs': [
+              'sphinx>=4.5,<5; python_version < "3.8"',
+              'sphinx>=7.0; python_version >= "3.8"',
+              'setuptools<81',
+          ],
+      },
       entry_points={
         'console_scripts':
                 [],

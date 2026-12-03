@@ -67,9 +67,9 @@ def sync_detailed(
 ) -> Response[Error]:
     """Validate a managed database, and say where to buy it.
 
-     ⛔ **This endpoint no longer creates a database — it always answers `422`** (`docs/497` §8). Until
-    2026-09-05 it created a real cluster for nothing: no order, no invoice, no subscription and no
-    charge, so a customer could run a highly-available database that never appeared on any bill.
+     ⛔ **This endpoint no longer creates a database — it always answers `422`**. Until 2026-09-05 it
+    created a real cluster for nothing: no order, no invoice, no subscription and no charge, so a
+    customer could run a highly-available database that never appeared on any bill.
 
     A managed database is **bought**: `POST /v1/carts/{cartId}/lines` with `kind=managed_database` and a
     `database` block, then checkout. Fulfilment creates the instance in `provisioning` and starts the
@@ -112,9 +112,9 @@ def sync(
 ) -> Error | None:
     """Validate a managed database, and say where to buy it.
 
-     ⛔ **This endpoint no longer creates a database — it always answers `422`** (`docs/497` §8). Until
-    2026-09-05 it created a real cluster for nothing: no order, no invoice, no subscription and no
-    charge, so a customer could run a highly-available database that never appeared on any bill.
+     ⛔ **This endpoint no longer creates a database — it always answers `422`**. Until 2026-09-05 it
+    created a real cluster for nothing: no order, no invoice, no subscription and no charge, so a
+    customer could run a highly-available database that never appeared on any bill.
 
     A managed database is **bought**: `POST /v1/carts/{cartId}/lines` with `kind=managed_database` and a
     `database` block, then checkout. Fulfilment creates the instance in `provisioning` and starts the
@@ -152,9 +152,9 @@ async def asyncio_detailed(
 ) -> Response[Error]:
     """Validate a managed database, and say where to buy it.
 
-     ⛔ **This endpoint no longer creates a database — it always answers `422`** (`docs/497` §8). Until
-    2026-09-05 it created a real cluster for nothing: no order, no invoice, no subscription and no
-    charge, so a customer could run a highly-available database that never appeared on any bill.
+     ⛔ **This endpoint no longer creates a database — it always answers `422`**. Until 2026-09-05 it
+    created a real cluster for nothing: no order, no invoice, no subscription and no charge, so a
+    customer could run a highly-available database that never appeared on any bill.
 
     A managed database is **bought**: `POST /v1/carts/{cartId}/lines` with `kind=managed_database` and a
     `database` block, then checkout. Fulfilment creates the instance in `provisioning` and starts the
@@ -195,9 +195,9 @@ async def asyncio(
 ) -> Error | None:
     """Validate a managed database, and say where to buy it.
 
-     ⛔ **This endpoint no longer creates a database — it always answers `422`** (`docs/497` §8). Until
-    2026-09-05 it created a real cluster for nothing: no order, no invoice, no subscription and no
-    charge, so a customer could run a highly-available database that never appeared on any bill.
+     ⛔ **This endpoint no longer creates a database — it always answers `422`**. Until 2026-09-05 it
+    created a real cluster for nothing: no order, no invoice, no subscription and no charge, so a
+    customer could run a highly-available database that never appeared on any bill.
 
     A managed database is **bought**: `POST /v1/carts/{cartId}/lines` with `kind=managed_database` and a
     `database` block, then checkout. Fulfilment creates the instance in `provisioning` and starts the

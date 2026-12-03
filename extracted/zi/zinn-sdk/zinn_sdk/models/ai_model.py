@@ -38,7 +38,7 @@ class AiModel:
             context_window (int | Unset): 0 means the provider did not tell us.
             verified_at (datetime.datetime | None | Unset): When OUR verification last succeeded. ⛔ Not a release date and
                 not an ordering key: the nightly job walks the provider's newest-first list in order, so this column ascends
-                exactly as release date descends. Ordering by it returns the provider's OLDEST model (D12409).
+                exactly as release date descends. Ordering by it returns the provider's OLDEST model.
             released_at (datetime.datetime | None | Unset): The PROVIDER's own release date, read from its models endpoint
                 (Anthropic sends `created_at`; OpenAI a unix `created`). This is what "newest" means, and what `GET
                 /v1/ai/models` orders by. `null` when the vendor publishes none — such a model sorts LAST, so an unknown date

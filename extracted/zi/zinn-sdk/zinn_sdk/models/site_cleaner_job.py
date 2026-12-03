@@ -8,9 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 
 from ..models.site_cleaner_job_kind import SiteCleanerJobKind
-from ..models.site_cleaner_job_message_code_type_1 import SiteCleanerJobMessageCodeType1
-from ..models.site_cleaner_job_message_code_type_2_type_1 import SiteCleanerJobMessageCodeType2Type1
-from ..models.site_cleaner_job_message_code_type_3_type_1 import SiteCleanerJobMessageCodeType3Type1
+from ..models.site_cleaner_job_message_code import SiteCleanerJobMessageCode
 from ..models.site_cleaner_job_state import SiteCleanerJobState
 from ..models.site_cleaner_job_trigger import SiteCleanerJobTrigger
 from ..types import UNSET, Unset
@@ -39,8 +37,7 @@ class SiteCleanerJob:
         created_at (datetime.datetime | None):
         cms (str | Unset): The application detected: wordpress, joomla, drupal, prestashop, opencart, grav, mediawiki,
             laravel, phpbb, matomo, owncloud, nextcloud or other.
-        message_code (None | SiteCleanerJobMessageCodeType1 | SiteCleanerJobMessageCodeType2Type1 |
-            SiteCleanerJobMessageCodeType3Type1 | Unset): The class of a failed job's message, for wording it in the
+        message_code (SiteCleanerJobMessageCode | Unset): The class of a failed job's message, for wording it in the
             reader's language; null when the job did not fail or the sentence has no class.
         message_params (SiteCleanerJobMessageParams | Unset): Values the message_code sentence needs; cms_no_answer
             carries cms (the application's name, e.g. WordPress).
@@ -66,13 +63,7 @@ class SiteCleanerJob:
     has_backup: bool
     created_at: datetime.datetime | None
     cms: str | Unset = UNSET
-    message_code: (
-        None
-        | SiteCleanerJobMessageCodeType1
-        | SiteCleanerJobMessageCodeType2Type1
-        | SiteCleanerJobMessageCodeType3Type1
-        | Unset
-    ) = UNSET
+    message_code: SiteCleanerJobMessageCode | Unset = UNSET
     message_params: SiteCleanerJobMessageParams | Unset = UNSET
     totals: SiteCleanerJobTotals | Unset = UNSET
     selected: list[str] | Unset = UNSET
@@ -107,17 +98,9 @@ class SiteCleanerJob:
 
         cms = self.cms
 
-        message_code: None | str | Unset
-        if isinstance(self.message_code, Unset):
-            message_code = UNSET
-        elif isinstance(self.message_code, SiteCleanerJobMessageCodeType1):
+        message_code: str | Unset = UNSET
+        if not isinstance(self.message_code, Unset):
             message_code = self.message_code.value
-        elif isinstance(self.message_code, SiteCleanerJobMessageCodeType2Type1):
-            message_code = self.message_code.value
-        elif isinstance(self.message_code, SiteCleanerJobMessageCodeType3Type1):
-            message_code = self.message_code.value
-        else:
-            message_code = self.message_code
 
         message_params: dict[str, Any] | Unset = UNSET
         if not isinstance(self.message_params, Unset):
@@ -258,53 +241,12 @@ class SiteCleanerJob:
 
         cms = d.pop("cms", UNSET)
 
-        def _parse_message_code(
-            data: object,
-        ) -> (
-            None
-            | SiteCleanerJobMessageCodeType1
-            | SiteCleanerJobMessageCodeType2Type1
-            | SiteCleanerJobMessageCodeType3Type1
-            | Unset
-        ):
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                message_code_type_1 = SiteCleanerJobMessageCodeType1(data)
-
-                return message_code_type_1
-            except (TypeError, ValueError, AttributeError, KeyError):
-                pass
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                message_code_type_2_type_1 = SiteCleanerJobMessageCodeType2Type1(data)
-
-                return message_code_type_2_type_1
-            except (TypeError, ValueError, AttributeError, KeyError):
-                pass
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                message_code_type_3_type_1 = SiteCleanerJobMessageCodeType3Type1(data)
-
-                return message_code_type_3_type_1
-            except (TypeError, ValueError, AttributeError, KeyError):
-                pass
-            return cast(
-                None
-                | SiteCleanerJobMessageCodeType1
-                | SiteCleanerJobMessageCodeType2Type1
-                | SiteCleanerJobMessageCodeType3Type1
-                | Unset,
-                data,
-            )
-
-        message_code = _parse_message_code(d.pop("message_code", UNSET))
+        _message_code = d.pop("message_code", UNSET)
+        message_code: SiteCleanerJobMessageCode | Unset
+        if isinstance(_message_code, Unset):
+            message_code = UNSET
+        else:
+            message_code = SiteCleanerJobMessageCode(_message_code)
 
         _message_params = d.pop("message_params", UNSET)
         message_params: SiteCleanerJobMessageParams | Unset

@@ -34,7 +34,7 @@ Example usage:
 # the server, so it must exist on the partially-initialized module. Also the
 # version source for hatch (`[tool.hatch.version]` in pyproject.toml) and
 # the release-tag guard in `.github/workflows/river-client-release.yml`.
-__version__ = "0.23.0"
+__version__ = "0.24.0"
 
 from river_client.capacity import CapacityStatus
 from river_client.images import ImageHandle
@@ -64,6 +64,7 @@ from river_client.types import (
     DeploymentReplicas,
     ExpertRouting,
     ForwardResult,
+    ImportReport,
     LoraConfig,
     ModelNotFoundError,
     OptimStepResult,
@@ -80,12 +81,14 @@ from river_client.types import (
     TopLogprobs,
     TrainingDataArtifact,
     TrainingDataAttestation,
+    routing_chunk_datum_keys,
 )
 
 from river_client.sampling import (
     PendingSamplingBatch,
     SamplingCompletion,
     SamplingResultCollector,
+    TransportOptions,
 )
 
 from river_client import rl
@@ -110,6 +113,7 @@ __all__ = [
     "DeploymentReplicas",
     "ExpertRouting",
     "ForwardResult",
+    "ImportReport",
     "LoraConfig",
     "Model",
     "MODEL_TOKENIZER_ALIASES",
@@ -133,7 +137,9 @@ __all__ = [
     "TopLogprobs",
     "TrainingDataArtifact",
     "TrainingDataAttestation",
+    "TransportOptions",
     "inject_metrics",
     "load_tokenizer",
     "resolve_tokenizer_name",
+    "routing_chunk_datum_keys",
 ]

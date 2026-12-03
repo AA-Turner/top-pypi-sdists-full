@@ -107,15 +107,15 @@ def sync_detailed(
     `total_minor`:
 
     - `"payment"` — the order has something to pay and is left `pending_payment`.
-      Taking payment is the authenticated step that follows, because a brand-new
-      organization has no payment mandate on file.
+     Taking payment is the authenticated step that follows, because a brand-new
+     organization has no payment mandate on file.
 
     - `"done"` — the total is **zero** (a free trial, a zero-priced plan, a 100%
-      discount), so the order is **settled and provisioned inside this call**: a zero
-      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
-      starts. No gateway is contacted — a brand-new organization has none to resolve,
-      and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
-      card and starts immediately.*
+     discount), so the order is **settled and provisioned inside this call**: a zero
+     `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
+     starts. No gateway is contacted — a brand-new organization has none to resolve,
+     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     card and starts immediately.*
 
 
     ⛔ Between that ruling and 2026-08-12 this endpoint answered `"done"` and performed **none** of it —
@@ -134,7 +134,7 @@ def sync_detailed(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         body (PublicCheckoutRequest):
@@ -175,15 +175,15 @@ def sync(
     `total_minor`:
 
     - `"payment"` — the order has something to pay and is left `pending_payment`.
-      Taking payment is the authenticated step that follows, because a brand-new
-      organization has no payment mandate on file.
+     Taking payment is the authenticated step that follows, because a brand-new
+     organization has no payment mandate on file.
 
     - `"done"` — the total is **zero** (a free trial, a zero-priced plan, a 100%
-      discount), so the order is **settled and provisioned inside this call**: a zero
-      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
-      starts. No gateway is contacted — a brand-new organization has none to resolve,
-      and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
-      card and starts immediately.*
+     discount), so the order is **settled and provisioned inside this call**: a zero
+     `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
+     starts. No gateway is contacted — a brand-new organization has none to resolve,
+     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     card and starts immediately.*
 
 
     ⛔ Between that ruling and 2026-08-12 this endpoint answered `"done"` and performed **none** of it —
@@ -202,7 +202,7 @@ def sync(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         body (PublicCheckoutRequest):
@@ -238,15 +238,15 @@ async def asyncio_detailed(
     `total_minor`:
 
     - `"payment"` — the order has something to pay and is left `pending_payment`.
-      Taking payment is the authenticated step that follows, because a brand-new
-      organization has no payment mandate on file.
+     Taking payment is the authenticated step that follows, because a brand-new
+     organization has no payment mandate on file.
 
     - `"done"` — the total is **zero** (a free trial, a zero-priced plan, a 100%
-      discount), so the order is **settled and provisioned inside this call**: a zero
-      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
-      starts. No gateway is contacted — a brand-new organization has none to resolve,
-      and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
-      card and starts immediately.*
+     discount), so the order is **settled and provisioned inside this call**: a zero
+     `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
+     starts. No gateway is contacted — a brand-new organization has none to resolve,
+     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     card and starts immediately.*
 
 
     ⛔ Between that ruling and 2026-08-12 this endpoint answered `"done"` and performed **none** of it —
@@ -265,7 +265,7 @@ async def asyncio_detailed(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         body (PublicCheckoutRequest):
@@ -304,15 +304,15 @@ async def asyncio(
     `total_minor`:
 
     - `"payment"` — the order has something to pay and is left `pending_payment`.
-      Taking payment is the authenticated step that follows, because a brand-new
-      organization has no payment mandate on file.
+     Taking payment is the authenticated step that follows, because a brand-new
+     organization has no payment mandate on file.
 
     - `"done"` — the total is **zero** (a free trial, a zero-priced plan, a 100%
-      discount), so the order is **settled and provisioned inside this call**: a zero
-      `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
-      starts. No gateway is contacted — a brand-new organization has none to resolve,
-      and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
-      card and starts immediately.*
+     discount), so the order is **settled and provisioned inside this call**: a zero
+     `Payment` is recorded, the order becomes `paid`, and the fulfilment workflow
+     starts. No gateway is contacted — a brand-new organization has none to resolve,
+     and there is nothing to charge. Owner ruling 2026-08-09: *a free trial takes no
+     card and starts immediately.*
 
 
     ⛔ Between that ruling and 2026-08-12 this endpoint answered `"done"` and performed **none** of it —
@@ -331,7 +331,7 @@ async def asyncio(
     sites' on-page free trial — zinnhosting.com, zinnhosting.co.uk and the zinndigital country sites
     (`engine.api.trial_cors`, list generated from the product-sites registry into
     `engine/engine/api/trial_origins.json`). Exact origins only, never credentials; the route's own
-    budgets, Turnstile and trial guard apply unchanged (docs/749 §16).
+    budgets, Turnstile and trial guard apply unchanged.
 
     Args:
         body (PublicCheckoutRequest):

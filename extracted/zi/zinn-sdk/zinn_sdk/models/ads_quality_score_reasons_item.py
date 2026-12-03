@@ -17,9 +17,9 @@ class AdsQualityScoreReasonsItem:
     `keywordsNotInDescriptions`, `shortLines`, `overPinned`, `fewSitelinks` — with `have` / `want` where they apply;
     `singlePin` (a position holding ONE pinned asset, `positions`: Google held every such ad at AVERAGE or below) and
     `popularKeywordsMissing` (none of the group's most searched `keywords` in a headline; `share` = impressions the
-    headlines cover) — ADSTRENGTH1, docs/1006 §50; `headlineKeywordCoverage` and `descriptionKeywordCoverage` (the
-    share, in percent, of the group's own keywords the free headlines / the descriptions carry, `have` under `want`,
-    with the missing `keywords`, most searched first: Google held such ads below GOOD) — ADSTRENGTH3.
+    headlines cover); `headlineKeywordCoverage` and `descriptionKeywordCoverage` (the share, in percent, of the group's
+    own keywords the free headlines / the descriptions carry, `have` under `want`, with the missing `keywords`, most
+    searched first: Google held such ads below GOOD).
 
         Attributes:
             code (str):

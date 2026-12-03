@@ -68,13 +68,13 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePayoutStatement]:
     """One paid payout's statement — also the self-billed invoice.
 
-     docs/78 §11.4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net),
-    the at-cost provider fee, what reached the seller, the method and the provider's reference. Under
-    self-billing it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A
-    payout that is not paid has no statement (404), and another seller's payout is a 404, never a 403.
+     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+    provider fee, what reached the seller, the method and the provider's reference. Under self-billing
+    it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
+    not paid has no statement (404), and another seller's payout is a 404, never a 403.
 
     Args:
-        payout_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        payout_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -103,13 +103,13 @@ def sync(
 ) -> Error | MarketplacePayoutStatement | None:
     """One paid payout's statement — also the self-billed invoice.
 
-     docs/78 §11.4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net),
-    the at-cost provider fee, what reached the seller, the method and the provider's reference. Under
-    self-billing it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A
-    payout that is not paid has no statement (404), and another seller's payout is a 404, never a 403.
+     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+    provider fee, what reached the seller, the method and the provider's reference. Under self-billing
+    it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
+    not paid has no statement (404), and another seller's payout is a 404, never a 403.
 
     Args:
-        payout_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        payout_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -133,13 +133,13 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePayoutStatement]:
     """One paid payout's statement — also the self-billed invoice.
 
-     docs/78 §11.4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net),
-    the at-cost provider fee, what reached the seller, the method and the provider's reference. Under
-    self-billing it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A
-    payout that is not paid has no statement (404), and another seller's payout is a 404, never a 403.
+     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+    provider fee, what reached the seller, the method and the provider's reference. Under self-billing
+    it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
+    not paid has no statement (404), and another seller's payout is a 404, never a 403.
 
     Args:
-        payout_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        payout_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -166,13 +166,13 @@ async def asyncio(
 ) -> Error | MarketplacePayoutStatement | None:
     """One paid payout's statement — also the self-billed invoice.
 
-     docs/78 §11.4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net),
-    the at-cost provider fee, what reached the seller, the method and the provider's reference. Under
-    self-billing it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A
-    payout that is not paid has no statement (404), and another seller's payout is a 404, never a 403.
+     4 + §13.2. Every paid payout has a statement listing each sale (gross, commission, net), the at-cost
+    provider fee, what reached the seller, the method and the provider's reference. Under self-billing
+    it doubles as the seller's invoice to us, numbered from the gapless `SBI` series. ⛔ A payout that is
+    not paid has no statement (404), and another seller's payout is a 404, never a 403.
 
     Args:
-        payout_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        payout_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

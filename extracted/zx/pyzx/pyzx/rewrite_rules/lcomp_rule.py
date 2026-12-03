@@ -32,8 +32,8 @@ __all__ = [
 
 from fractions import Fraction
 
-from ..utils import EdgeType, VertexType
-from ..graph.base import BaseGraph, VT, ET
+from ..graph.base import ET, VT, BaseGraph
+from ..utils import VertexType, is_subgraph_graph_like, phase_is_clifford, phase_is_pauli
 
 
 def check_lcomp(
@@ -46,24 +46,25 @@ def check_lcomp(
     :param v: An instance of a ZX-vertex.
     """
 
-    types = g.types()
+    if v not in g.vertices():
+        return False
 
-    if not (v in g.vertices()): return False
+    # Run the cheap local checks before the graph-like check on the whole
+    # neighbourhood, which costs time proportional to its number of edges.
+    if g.type(v) != VertexType.Z:
+        return False
 
-    vt = types[v]
-    va = g.phase(v)
+    # Phase must be 1/2 or 3/2
+    phase = g.phase(v)
+    if not phase_is_clifford(phase) or phase_is_pauli(phase):
+        return False
 
-    if vt != VertexType.Z: return False
-    if not (va == Fraction(1, 2) or va == Fraction(3, 2)): return False
-    # if not phase_is_clifford(va) or phase_is_pauli(va): return False
+    if g.is_ground(v):
+        return False
 
-    if g.is_ground(v): return False
-
-    if not (all(g.edge_type(e) == EdgeType.HADAMARD for e in g.incident_edges(v))): return False
-
-    vn = list(g.neighbors(v))
-
-    if not all(types[n] == VertexType.Z for n in vn): return False
+    vs = {v, *g.neighbors(v)}
+    if not is_subgraph_graph_like(g, vs):
+        return False
 
     return True
 

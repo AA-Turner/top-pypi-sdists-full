@@ -92,12 +92,12 @@ def sync_detailed(
     export`) hands it back here so the engine and the repo hold one truth. Each item is accepted only
     while `source_hash` still equals the string's current English hash; an item whose English moved on
     (`stale`) or whose string is unknown (`missing`) is reported and left alone, so a changed source
-    keeps re-translating through the ordinary batched pipeline (CLAUDE.md §2.19). An accepted row is
-    `up_to_date`, its `translated_at` is now, and it is attributed `repo` — indistinguishable from any
-    other translation to every consumer. Idempotent: the same text again changes nothing. An item whose
-    text drops a required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g.
-    de "Zinn® Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as
-    it outranks a new machine answer.
+    keeps re-translating through the ordinary batched pipeline. An accepted row is `up_to_date`, its
+    `translated_at` is now, and it is attributed `repo` — indistinguishable from any other translation
+    to every consumer. Idempotent: the same text again changes nothing. An item whose text drops a
+    required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g. de "Zinn®
+    Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as it
+    outranks a new machine answer.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -136,12 +136,12 @@ def sync(
     export`) hands it back here so the engine and the repo hold one truth. Each item is accepted only
     while `source_hash` still equals the string's current English hash; an item whose English moved on
     (`stale`) or whose string is unknown (`missing`) is reported and left alone, so a changed source
-    keeps re-translating through the ordinary batched pipeline (CLAUDE.md §2.19). An accepted row is
-    `up_to_date`, its `translated_at` is now, and it is attributed `repo` — indistinguishable from any
-    other translation to every consumer. Idempotent: the same text again changes nothing. An item whose
-    text drops a required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g.
-    de "Zinn® Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as
-    it outranks a new machine answer.
+    keeps re-translating through the ordinary batched pipeline. An accepted row is `up_to_date`, its
+    `translated_at` is now, and it is attributed `repo` — indistinguishable from any other translation
+    to every consumer. Idempotent: the same text again changes nothing. An item whose text drops a
+    required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g. de "Zinn®
+    Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as it
+    outranks a new machine answer.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -175,12 +175,12 @@ async def asyncio_detailed(
     export`) hands it back here so the engine and the repo hold one truth. Each item is accepted only
     while `source_hash` still equals the string's current English hash; an item whose English moved on
     (`stale`) or whose string is unknown (`missing`) is reported and left alone, so a changed source
-    keeps re-translating through the ordinary batched pipeline (CLAUDE.md §2.19). An accepted row is
-    `up_to_date`, its `translated_at` is now, and it is attributed `repo` — indistinguishable from any
-    other translation to every consumer. Idempotent: the same text again changes nothing. An item whose
-    text drops a required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g.
-    de "Zinn® Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as
-    it outranks a new machine answer.
+    keeps re-translating through the ordinary batched pipeline. An accepted row is `up_to_date`, its
+    `translated_at` is now, and it is attributed `repo` — indistinguishable from any other translation
+    to every consumer. Idempotent: the same text again changes nothing. An item whose text drops a
+    required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g. de "Zinn®
+    Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as it
+    outranks a new machine answer.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -217,12 +217,12 @@ async def asyncio(
     export`) hands it back here so the engine and the repo hold one truth. Each item is accepted only
     while `source_hash` still equals the string's current English hash; an item whose English moved on
     (`stale`) or whose string is unknown (`missing`) is reported and left alone, so a changed source
-    keeps re-translating through the ordinary batched pipeline (CLAUDE.md §2.19). An accepted row is
-    `up_to_date`, its `translated_at` is now, and it is attributed `repo` — indistinguishable from any
-    other translation to every consumer. Idempotent: the same text again changes nothing. An item whose
-    text drops a required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g.
-    de "Zinn® Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as
-    it outranks a new machine answer.
+    keeps re-translating through the ordinary batched pipeline. An accepted row is `up_to_date`, its
+    `translated_at` is now, and it is attributed `repo` — indistinguishable from any other translation
+    to every consumer. Idempotent: the same text again changes nothing. An item whose text drops a
+    required term rendering for its locale (`engine/engine/i18n/term_renderings.py`, e.g. de "Zinn®
+    Managed WordPress") is `refused` and left alone: a pin outranks the repository, exactly as it
+    outranks a new machine answer.
 
     Args:
         idempotency_key (UUID | Unset):

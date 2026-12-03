@@ -22,10 +22,8 @@ T = TypeVar("T", bound="AgencyBoardComment")
 class AgencyBoardComment:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        card_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        card_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (str):
         visibility (AgencyBoardVisibility): Who may see this object. `internal` is always the default. A **card**
             reaches the client only when it is `client` **and its column is too** — an AND, not inheritance, because that is

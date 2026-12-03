@@ -33,11 +33,11 @@ class MarketplaceVerificationDocument:
             uploaded_at (datetime.datetime):
             subject_id (None | Unset | UUID):
             rejection_reason (str | Unset):
-            expiry_basis (MarketplaceDocumentExpiryBasis | Unset): Why a document stops being valid — docs/82 §7a's two
-                deliberately different rules. `document_date` is a photo ID expiring on its own printed date, read off it by a
-                reviewer. `fixed_window` is a proof of address refreshed 12 months from acceptance regardless of what the
-                document says, because it is evidence of *current* residence and its age is the only thing that matters. Both
-                write one `valid_until`, so the payout gate compares one date.
+            expiry_basis (MarketplaceDocumentExpiryBasis | Unset): Why a document stops being valid — §7a's two deliberately
+                different rules. `document_date` is a photo ID expiring on its own printed date, read off it by a reviewer.
+                `fixed_window` is a proof of address refreshed 12 months from acceptance regardless of what the document says,
+                because it is evidence of *current* residence and its age is the only thing that matters. Both write one
+                `valid_until`, so the payout gate compares one date.
             valid_until (datetime.date | None | Unset): The one date the payout gate and the warning job compare against.
                 Null until the document is accepted, and for documents that do not expire.
     """

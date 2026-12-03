@@ -345,7 +345,7 @@ def session_env_of_process(pid: int) -> dict[str, str]:
     from it upward (Kimi Code) or the nearest of two agents whose variables it
     carries, then `session_agent_from_env`'s precedence. {}
     when none. Never raises. For the Probe service's caller: the service hands
-    its pid to the child that answers it (`probe.core.run desktop`)."""
+    its pid to the action's child (`probe.core.run`)."""
     try:
         from probe.foundation.harness_registry import get_registry
         from probe.sdk import session_marker

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -15,7 +15,8 @@ class KeywordCheckPackageType1:
     Attributes:
         code (str):
         name (str):
-        monthly_minor (int): The monthly list price in minor units of `currency`.
+        monthly_minor (int | None): The monthly list price in minor units of `currency`, read from the catalogue row
+            (the plan's current version); null when no sellable row exists, and the page then shows no package.
         currency (str):
         max_keywords (int):
         casino (bool):
@@ -23,7 +24,7 @@ class KeywordCheckPackageType1:
 
     code: str
     name: str
-    monthly_minor: int
+    monthly_minor: int | None
     currency: str
     max_keywords: int
     casino: bool
@@ -34,6 +35,7 @@ class KeywordCheckPackageType1:
 
         name = self.name
 
+        monthly_minor: int | None
         monthly_minor = self.monthly_minor
 
         currency = self.currency
@@ -64,7 +66,12 @@ class KeywordCheckPackageType1:
 
         name = d.pop("name")
 
-        monthly_minor = d.pop("monthly_minor")
+        def _parse_monthly_minor(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        monthly_minor = _parse_monthly_minor(d.pop("monthly_minor"))
 
         currency = d.pop("currency")
 

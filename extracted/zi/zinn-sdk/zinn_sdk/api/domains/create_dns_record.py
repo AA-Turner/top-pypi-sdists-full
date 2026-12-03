@@ -120,14 +120,14 @@ def sync_detailed(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed.
 
-    **Adding an apex `MX` is not additive** (issue #622). MX preference is lowest-number-wins, so a new
-    record at or below the best existing preference takes delivery away from the host the customer's
-    mail reaches today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
+    **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
+    below the best existing preference takes delivery away from the host the customer's mail reaches
+    today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true`; a strictly higher preference number is an ordinary backup MX and is
     allowed, as is the first `MX` on a domain that has none.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         confirm_mail_change (bool | Unset):
         body (DnsRecordWrite): Create/replace a DNS record. Priority is required for
@@ -170,14 +170,14 @@ def sync(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed.
 
-    **Adding an apex `MX` is not additive** (issue #622). MX preference is lowest-number-wins, so a new
-    record at or below the best existing preference takes delivery away from the host the customer's
-    mail reaches today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
+    **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
+    below the best existing preference takes delivery away from the host the customer's mail reaches
+    today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true`; a strictly higher preference number is an ordinary backup MX and is
     allowed, as is the first `MX` on a domain that has none.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         confirm_mail_change (bool | Unset):
         body (DnsRecordWrite): Create/replace a DNS record. Priority is required for
@@ -215,14 +215,14 @@ async def asyncio_detailed(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed.
 
-    **Adding an apex `MX` is not additive** (issue #622). MX preference is lowest-number-wins, so a new
-    record at or below the best existing preference takes delivery away from the host the customer's
-    mail reaches today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
+    **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
+    below the best existing preference takes delivery away from the host the customer's mail reaches
+    today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true`; a strictly higher preference number is an ordinary backup MX and is
     allowed, as is the first `MX` on a domain that has none.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         confirm_mail_change (bool | Unset):
         body (DnsRecordWrite): Create/replace a DNS record. Priority is required for
@@ -263,14 +263,14 @@ async def asyncio(
     an A/AAAA record (or a `CNAME` to an IP literal, which resolves to one) is refused with a 422 —
     those are platform-managed.
 
-    **Adding an apex `MX` is not additive** (issue #622). MX preference is lowest-number-wins, so a new
-    record at or below the best existing preference takes delivery away from the host the customer's
-    mail reaches today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
+    **Adding an apex `MX` is not additive**. MX preference is lowest-number-wins, so a new record at or
+    below the best existing preference takes delivery away from the host the customer's mail reaches
+    today, without removing its record. That is refused `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true`; a strictly higher preference number is an ordinary backup MX and is
     allowed, as is the first `MX` on a domain that has none.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         confirm_mail_change (bool | Unset):
         body (DnsRecordWrite): Create/replace a DNS record. Priority is required for

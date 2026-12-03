@@ -115,7 +115,7 @@ def sync_detailed(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpConfigUpdate): The **complete** set of overrides to apply. An omitted name is
             cleared; `{}` resets every setting to the machine's defaults.
@@ -162,7 +162,7 @@ def sync(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpConfigUpdate): The **complete** set of overrides to apply. An omitted name is
             cleared; `{}` resets every setting to the machine's defaults.
@@ -204,7 +204,7 @@ async def asyncio_detailed(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpConfigUpdate): The **complete** set of overrides to apply. An omitted name is
             cleared; `{}` resets every setting to the machine's defaults.
@@ -249,7 +249,7 @@ async def asyncio(
     `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SitePhpConfigUpdate): The **complete** set of overrides to apply. An omitted name is
             cleared; `{}` resets every setting to the machine's defaults.

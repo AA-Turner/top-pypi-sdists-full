@@ -19,12 +19,12 @@ import threading
 import time
 import warnings
 from collections.abc import Callable
-from importlib.metadata import version
 from typing import Any
 
 import grippo
 
 from ..._env_compat import control_var
+from ..._grippo import panics_as_errors
 from ..filters import SensitiveDataFilter, credential_scrubber, credential_terms
 from .config import ScrubConfig
 from .metrics import ScrubMetrics
@@ -181,6 +181,11 @@ class LayeredScrubber:
 
     def _built_once(self, scrubber: grippo.Scrubber) -> None:
         """Report the build to the metrics: each rule grippo left out, and grippo's version."""
+        if not self._metrics.enabled:
+            return
+        # Imported here because importlib.metadata costs more than the rest of this module's import.
+        from importlib.metadata import version
+
         for rule, _reason in scrubber.skipped():
             self._metrics.set_skipped("secret", rule)
         self._metrics.set_pattern_version("grippo", version("grippo"))
@@ -198,7 +203,8 @@ class LayeredScrubber:
         """Return ``run()``, its duration observed and a failure counted before it propagates."""
         start = time.perf_counter()
         try:
-            out = run()
+            with panics_as_errors():
+                out = run()
         except Exception as exc:
             self._metrics.inc_error(_ALL_LAYERS, type(exc).__name__)
             raise

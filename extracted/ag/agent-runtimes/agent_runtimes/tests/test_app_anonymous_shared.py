@@ -25,12 +25,7 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_runtimes.agents import callers, opening, anonymous_shared
-from agent_runtimes.agents.callers import Caller, CallerRefused
-from agent_runtimes.agents.loading import load_agent
-from agent_runtimes.agents.memory import NOT_SIGNED_IN, remember_for, withheld
-from agent_runtimes.agents.record import AgentRecorder
-from agent_runtimes.agents.rules import ASK_FIRST, DO_IT
+from agent_runtimes.agents import anonymous_shared, callers, opening
 from agent_runtimes.agents.anonymous_shared import (
     NOT_HERE,
     ONLY_VISITORS,
@@ -44,6 +39,11 @@ from agent_runtimes.agents.anonymous_shared import (
     use_turn_token,
     visitor_refusal,
 )
+from agent_runtimes.agents.callers import Caller, CallerRefused
+from agent_runtimes.agents.loading import load_agent
+from agent_runtimes.agents.memory import NOT_SIGNED_IN, remember_for, withheld
+from agent_runtimes.agents.record import AgentRecorder
+from agent_runtimes.agents.rules import ASK_FIRST, DO_IT
 from agent_runtimes.models.offered import InferenceTokenMissing
 from agent_runtimes.routes import agents as agent_routes
 from agent_runtimes.routes import agentspecs as routes
@@ -52,10 +52,12 @@ from agent_runtimes.routes import agentspecs as routes
 from agent_runtimes.tests.test_app_sessions import (
     ASSISTANT,
     Runtime,
+    S,
     answer_of,
     events_of,
     remote,  # noqa: F401  (the fixture, registered under its own name)
     runtime,  # noqa: F401  (the fixture, registered under its own name)
+    uid,
 )
 
 
@@ -97,7 +99,7 @@ def as_visitor(visitor: str, app: str = "notes-assistant") -> Dict[str, str]:
 
 def agui(thread: str, text: str = "Hello") -> Dict[str, Any]:
     return {
-        "threadId": thread,
+        "threadId": uid(thread),
         "runId": f"run-{thread}",
         "state": None,
         "messages": [{"id": f"m-{thread}", "role": "user", "content": text}],
@@ -131,7 +133,7 @@ def test_one_visitor_never_reaches_anothers_session_on_the_same_runtime(
     )
     assert answer_of(ada)
     said = anonymous_shared_runtime.get(
-        "/api/v1/agents/sessions/thread-ada", headers=as_visitor("tab-ada-0001")
+        f"{S()}/{uid('thread-ada')}", headers=as_visitor("tab-ada-0001")
     ).json()
     assert said["opened_by"] == {"kind": "visitor", "uid": "tab-ada-0001"}
     assert said["acts_as"] == {"kind": "visitor", "uid": "tab-ada-0001"}
@@ -140,13 +142,13 @@ def test_one_visitor_never_reaches_anothers_session_on_the_same_runtime(
     # Not read, not driven, not listed, not stopped: it is not said to exist.
     assert (
         anonymous_shared_runtime.get(
-            "/api/v1/agents/sessions/thread-ada", headers=bob
+            f"{S()}/{uid('thread-ada')}", headers=bob
         ).status_code
         == 404
     )
     assert (
         anonymous_shared_runtime.post(
-            "/api/v1/agents/sessions/thread-ada/messages",
+            f"{S()}/{uid('thread-ada')}/messages",
             headers=bob,
             json={"text": "What did they say?"},
         ).status_code
@@ -160,16 +162,11 @@ def test_one_visitor_never_reaches_anothers_session_on_the_same_runtime(
     )
     assert (
         anonymous_shared_runtime.post(
-            "/api/v1/agents/sessions/thread-ada/stop", headers=bob
+            f"{S()}/{uid('thread-ada')}/stop", headers=bob
         ).status_code
         == 404
     )
-    assert anonymous_shared_runtime.get(
-        "/api/v1/agents/sessions", headers=bob
-    ).json() == {
-        "sessions": [],
-        "has_more": False,
-    }
+    assert anonymous_shared_runtime.get(S(), headers=bob).json() == {"sessions": []}
 
     # Their own, on the same agent, apart.
     own = events_of(
@@ -177,9 +174,9 @@ def test_one_visitor_never_reaches_anothers_session_on_the_same_runtime(
     )
     assert "My secret plan" not in answer_of(own)
     listed = anonymous_shared_runtime.get(
-        "/api/v1/agents/sessions", headers=as_visitor("tab-ada-0001")
+        S(), headers=as_visitor("tab-ada-0001")
     ).json()
-    assert [entry["uid"] for entry in listed["sessions"]] == ["thread-ada"]
+    assert [entry["uid"] for entry in listed["sessions"]] == [uid("thread-ada")]
 
 
 def test_a_token_reaches_the_one_application_it_names(
@@ -212,9 +209,9 @@ def test_nothing_is_kept_so_nothing_is_resumed_or_judged(
     make_example(runtime)
     headers = as_visitor("tab-ada-0001")
     resumed = anonymous_shared_runtime.post(
-        "/api/v1/agents/sessions/gone-0001/resume",
+        f"{S()}/{uid('gone-0001')}/resume",
         headers=headers,
-        json={"agent": "notes-assistant"},
+        json={},
     )
     assert (
         resumed.status_code == 404
@@ -232,7 +229,11 @@ def test_only_the_application_routes_answer_anybody_but_itself(
     assert path_answered("GET", "/health/ready")
     assert not path_answered("PUT", "/api/v1/configure/inference/provider")
     assert not path_answered("POST", "/api/v1/runtime-agents")
-    made = anonymous_shared_runtime.post("/api/v1/runtime-agents", json={"name": "mine"})
+    # Its agents are read (a session is addressed under its agent's ULID), never made.
+    assert path_answered("GET", "/api/v1/runtime-agents")
+    made = anonymous_shared_runtime.post(
+        "/api/v1/runtime-agents", json={"name": "mine"}
+    )
     assert made.status_code == 404
     assert (
         made.json()["detail"]
@@ -285,7 +286,11 @@ def test_the_anonymous_shared_runtime_refuses_a_person_and_asks_ai_inference_for
             return httpx.Response(401, json={"detail": "no"})
         return httpx.Response(
             200,
-            json={"visitor": "tab-ada-0001", "agent": "web-research", "expires_in": 200},
+            json={
+                "visitor": "tab-ada-0001",
+                "agent": "web-research",
+                "expires_in": 200,
+            },
         )
 
     real = httpx.AsyncClient
@@ -296,7 +301,9 @@ def test_the_anonymous_shared_runtime_refuses_a_person_and_asks_ai_inference_for
     )
     token = _token(sub="anonymous:j", aud=anonymous_shared.ANONYMOUS_AUDIENCE)
     caller = _verify(token)
-    assert caller == Caller(kind="visitor", uid="tab-ada-0001", agentspec_uid="web-research")
+    assert caller == Caller(
+        kind="visitor", uid="tab-ada-0001", agentspec_uid="web-research"
+    )
     assert caller.turns_unlimited is False
     assert asked == ["https://inference.example/api/ai-inference/v1/anonymous/whoami"]
     with pytest.raises(CallerRefused) as lapsed:
@@ -707,7 +714,7 @@ def test_no_runtime_but_the_visitors_makes_a_visitors_agent(remote: TestClient) 
     assert refused.status_code == 404 and refused.json()["detail"] == NOT_HERE
 
 
-# --- a Python agent, on the runtime it is kept on (decided 14 October 2026) ---
+# --- a Python agent, on the runtime it is kept on ---
 
 
 def test_the_anonymous_shared_runtime_never_runs_an_address_with_code_of_its_own(
@@ -854,7 +861,8 @@ def test_a_visitors_token_is_verified_where_a_deployment_is_served(
 
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
-            200, json={"visitor": "tab-ada-0001", "agent": "at:notes", "expires_in": 200}
+            200,
+            json={"visitor": "tab-ada-0001", "agent": "at:notes", "expires_in": 200},
         )
 
     real = httpx.AsyncClient
@@ -905,10 +913,12 @@ def test_nothing_is_kept_of_the_agent_only_visitors_talk_to() -> None:
 
 
 def test_an_example_it_keeps_is_made_when_asked_for_and_not_twice(
-    runtime: Runtime, anonymous_shared_runtime: TestClient, monkeypatch: pytest.MonkeyPatch
+    runtime: Runtime,
+    anonymous_shared_runtime: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """What the Operator asks when it warms a runtime and checks it again: a kept example's agent,
-    made if it is not (the user, 30 November 2026)."""
+    made if it is not."""
     made: List[str] = []
 
     async def make(name: str, body: Any) -> Any:
@@ -916,8 +926,12 @@ def test_an_example_it_keeps_is_made_when_asked_for_and_not_twice(
         make_example(runtime)
         return 200, ""
 
-    monkeypatch.setattr(anonymous_shared, "example_spec", lambda example: {"id": example})
-    monkeypatch.setattr(anonymous_shared, "_create_body", lambda name, spec, instance: {"name": name})
+    monkeypatch.setattr(
+        anonymous_shared, "example_spec", lambda example: {"id": example}
+    )
+    monkeypatch.setattr(
+        anonymous_shared, "_create_body", lambda name, spec, instance: {"name": name}
+    )
     monkeypatch.setitem(anonymous_shared._maker, "make", make)
     first = anonymous_shared_runtime.post(AGENT, headers=as_visitor("tab-ada-0001"))
     assert first.json() == {"agent": "notes-assistant", "app_id": "notes-assistant"}
@@ -931,4 +945,6 @@ def test_an_example_that_cannot_be_made_is_said_in_its_sentence(
     monkeypatch.setattr(anonymous_shared, "example_spec", lambda example: None)
     said = anonymous_shared_runtime.post(AGENT, headers=as_visitor("tab-ada-0001"))
     assert said.status_code == 503
-    assert said.json()["detail"] == "There is no example notes-assistant in the catalogue."
+    assert (
+        said.json()["detail"] == "There is no example notes-assistant in the catalogue."
+    )

@@ -78,11 +78,11 @@ def sync_detailed(
 ) -> Response[Error | SiteSmartUpdateList]:
     """The site's recent smart updates, newest first.
 
-     Up to five recent smart updates (docs/1135 §8) with their status, what they updated, how much of the
-    page changed on the staging copy, and presigned before/after pictures. Requires `sites.view`.
+     Up to five recent smart updates with their status, what they updated, how much of the page changed
+    on the staging copy, and presigned before/after pictures. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -111,11 +111,11 @@ def sync(
 ) -> Error | SiteSmartUpdateList | None:
     """The site's recent smart updates, newest first.
 
-     Up to five recent smart updates (docs/1135 §8) with their status, what they updated, how much of the
-    page changed on the staging copy, and presigned before/after pictures. Requires `sites.view`.
+     Up to five recent smart updates with their status, what they updated, how much of the page changed
+    on the staging copy, and presigned before/after pictures. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -139,11 +139,11 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteSmartUpdateList]:
     """The site's recent smart updates, newest first.
 
-     Up to five recent smart updates (docs/1135 §8) with their status, what they updated, how much of the
-    page changed on the staging copy, and presigned before/after pictures. Requires `sites.view`.
+     Up to five recent smart updates with their status, what they updated, how much of the page changed
+    on the staging copy, and presigned before/after pictures. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -170,11 +170,11 @@ async def asyncio(
 ) -> Error | SiteSmartUpdateList | None:
     """The site's recent smart updates, newest first.
 
-     Up to five recent smart updates (docs/1135 §8) with their status, what they updated, how much of the
-    page changed on the staging copy, and presigned before/after pictures. Requires `sites.view`.
+     Up to five recent smart updates with their status, what they updated, how much of the page changed
+    on the staging copy, and presigned before/after pictures. Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

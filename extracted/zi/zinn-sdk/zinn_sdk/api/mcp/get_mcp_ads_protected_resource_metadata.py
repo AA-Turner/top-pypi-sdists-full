@@ -51,8 +51,7 @@ def sync_detailed(
     """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
-    `scopes_supported` lists only the permissions a Zinn® Ads tool needs (docs/925 §1b).
-    Unauthenticated.
+    `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -78,8 +77,7 @@ def sync(
     """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
-    `scopes_supported` lists only the permissions a Zinn® Ads tool needs (docs/925 §1b).
-    Unauthenticated.
+    `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -101,8 +99,7 @@ async def asyncio_detailed(
     """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
-    `scopes_supported` lists only the permissions a Zinn® Ads tool needs (docs/925 §1b).
-    Unauthenticated.
+    `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,8 +123,7 @@ async def asyncio(
     """The Zinn® Ads MCP endpoint's protected-resource metadata (RFC 9728 §3.1).
 
      The document a `401` from `/v1/mcp/ads` points at. Its `resource` is `…/v1/mcp/ads` and
-    `scopes_supported` lists only the permissions a Zinn® Ads tool needs (docs/925 §1b).
-    Unauthenticated.
+    `scopes_supported` lists only the permissions a Zinn® Ads tool needs. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

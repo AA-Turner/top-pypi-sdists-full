@@ -12,9 +12,9 @@ T = TypeVar("T", bound="SiteVisitUsage")
 
 @_attrs_define
 class SiteVisitUsage:
-    """One site's metered visits for the current billing period, with the organisation-wide totals they count against
-    (#1675). The allowance belongs to the plan and is shared across every site it pays for, so the site figure is
-    reported with its denominator — 40,000 views is unremarkable on Agency Growth and a chargeable overage on Starter.
+    """One site's metered visits for the current billing period, with the organisation-wide totals they count against. The
+    allowance belongs to the plan and is shared across every site it pays for, so the site figure is reported with its
+    denominator — 40,000 views is unremarkable on Agency Growth and a chargeable overage on Starter.
 
         Attributes:
             period_start (datetime.datetime):

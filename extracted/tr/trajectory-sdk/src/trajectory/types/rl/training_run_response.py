@@ -33,6 +33,10 @@ class SftRecordedRunOptions(BaseModel):
 
   batch_size: int | None = None
 
+  train_on_prior_turns: bool | None = None
+
+  loss_normalization: Literal["none", "batch", "datum"] | None = None
+
   max_tokens_per_turn: int | None = None
 
   tokens_per_batch: int | None = None

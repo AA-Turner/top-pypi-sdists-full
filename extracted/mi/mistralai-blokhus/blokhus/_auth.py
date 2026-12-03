@@ -1,20 +1,43 @@
-import aiohttp
-from yarl import URL
+import os
+from urllib.parse import urlsplit
 
 try:
-    from blokhus_internal.auth import credentials, handshake_authorization
+    from blokhus_internal import defaults
 except ModuleNotFoundError as error:
     if error.name != "blokhus_internal":
         raise
+    INTERNAL = False
+else:
+    INTERNAL = True
 
-    async def credentials(
-        request: aiohttp.ClientRequest, handler: aiohttp.ClientHandlerType
-    ) -> aiohttp.ClientResponse:
-        return await handler(request)
+_MISTRAL_API_HOST = "api.mistral.ai"
+_PUBLIC_API_URL = f"https://{_MISTRAL_API_HOST}/v1/blokhus"
 
-    async def handshake_authorization(api_origin: str) -> str | None:  # noqa: RUF029
+
+def regional_routing() -> bool:
+    value = os.environ.get("BLOKHUS_REGIONAL_ROUTING")
+    if value is None:
+        return INTERNAL and defaults.regional_gateway_resolves()
+    return value == "1"
+
+
+def default_api_url() -> str:
+    return defaults.api_url(regional_routing()) if INTERNAL else _PUBLIC_API_URL
+
+
+def _mistral_env(base_url: str, name: str) -> str | None:
+    url = urlsplit(base_url)
+    mistral = (
+        url.scheme == "https"
+        and url.hostname == _MISTRAL_API_HOST
+        and "\\" not in base_url
+    )
+    if INTERNAL and not mistral:
         return None
+    return os.environ.get(name) or None
 
 
-def origin(url: str | URL) -> str:
-    return str(URL(url).origin())
+def default_api_key(base_url: str) -> str | None:
+    if _mistral_env(base_url, "MISTRAL_SA_TOKEN_PATH"):
+        return None
+    return _mistral_env(base_url, "MISTRAL_API_KEY")

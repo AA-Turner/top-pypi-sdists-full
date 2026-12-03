@@ -18,9 +18,9 @@ class PublicCartTotals:
     """Pre-tax totals. Tax appears on the order, once a billing country exists.
 
     Attributes:
-        subtotal (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
-        discount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
-        total (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        subtotal (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
+        discount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
+        total (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
     """
 
     subtotal: MoneyAmount

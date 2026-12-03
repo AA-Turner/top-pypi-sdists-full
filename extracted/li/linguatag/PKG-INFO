@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: linguatag
-Version: 0.22.1a1
+Version: 0.23.5a4
 Summary: BCP-47 language tags: standardization, distance, closest match, and the default region of a bare tag
 Author-email: JarbasAi <jarbasai@mailfence.com>
 License-Expression: Apache-2.0
@@ -32,7 +32,7 @@ verify: python scripts/check_doc_page.py README.md
 see: docs/index.md, docs/getting-started.md, docs/reference.md, AGENTS.md
 -->
 
-linguatag reads BCP 47 language tags. It puts a tag in one canonical form and gives a bare tag its default region and its likely script. It also measures how near two tags are. It picks the best tag from a list of available tags. The package carries all its data: CLDR 49, the IANA Language Subtag Registry, and a cited genealogy of languages and dialects.
+linguatag reads BCP 47 language tags. It puts a tag in one canonical form and gives a bare tag its default region and its likely script. It also measures how near two tags are. It picks the best tag from a list of available tags. The package carries all its data: CLDR 49, the IANA Language Subtag Registry, and a genealogy of languages and dialects. A `sources` table in the data records the source check of some parent links; most links have no record.
 
 Try it in the browser: [linguatag on Hugging Face](https://huggingface.co/spaces/TigreGotico/linguatag).
 
@@ -73,6 +73,7 @@ linguatag needs Python 3.11 or later and has no dependencies. The `langcodes` ex
 | [Likely subtags and default regions](docs/likely-subtags.md) | `likely_script`, `default_region`, `with_default_region` and `maximize` |
 | [Matching](docs/matching.md) | `lang_distance`, `closest_lang`, `lang_matches`, `max_distance`, `und` and private-use tags |
 | [Dialects](docs/dialects.md) | The `lects` argument for tags with a private-use dialect subtag |
+| [Lect tags](docs/lects.md) | The list of dialect tags with a private-use subtag |
 | [Genealogy, place and time](docs/genealogy.md) | `parent`, `ancestors`, `family` and the distance of two languages or two scripts |
 | [Data and licence](docs/data-and-licence.md) | The CLDR 49 and IANA data files, and how to regenerate them |
 | [Performance](docs/performance.md) | The cost of the first call and of a warm call |

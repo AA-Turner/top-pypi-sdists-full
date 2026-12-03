@@ -16,7 +16,13 @@ import pytest
 from cmpnd.cli import api_client
 from cmpnd.cli.commands import assessments, valsets
 from tests.e2e.conftest import CMPND_E2E_API_KEY, E2E_ENDPOINT, flush_and_wait
-from tests.e2e.helpers import cli_args, declaring_program, named_program, platform_client
+from tests.e2e.helpers import (
+    cli_args,
+    declaring_program,
+    named_program,
+    platform_client,
+    retry_while_trace_arrives,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -90,14 +96,16 @@ class TestValsetsCliE2E:
         client = api_client.ApiClient(CMPND_E2E_API_KEY, E2E_ENDPOINT)
 
         # An assessment of the trace, then an entry created from it.
-        assessment = assessments.handle_create(
-            client,
-            _ns(
-                trace_id=trace_id,
-                conclusion="down",
-                body="corrected",
-                annotations=[["span", span_id, "wrong field"]],
-            ),
+        assessment = retry_while_trace_arrives(
+            lambda: assessments.handle_create(
+                client,
+                _ns(
+                    trace_id=trace_id,
+                    conclusion="down",
+                    body="corrected",
+                    annotations=[["span", span_id, "wrong field"]],
+                ),
+            )
         )
         vs = valsets.handle_create(client, _ns(program=program_id, name=f"e2e from-assessment {uuid.uuid4().hex[:8]}"))
         entry = valsets.handle_entries_create(

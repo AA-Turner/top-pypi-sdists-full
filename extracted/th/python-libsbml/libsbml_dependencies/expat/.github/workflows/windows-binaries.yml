@@ -73,10 +73,17 @@ jobs:
     - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57  # v3.0.0
 
     - name: Install Inno Setup
-      shell: pwsh
+      env:
+        version: 7.1.1
+        sha256sum: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
       run: |-
-        Invoke-WebRequest -Uri https://github.com/jrsoftware/issrc/releases/download/is-6_1_2/innosetup-6.1.2.exe -OutFile D:\\is.exe
-        Start-Process -FilePath D:\\is.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+        set -x
+        aria2c.exe -d /d/ -o is.exe "https://github.com/jrsoftware/issrc/releases/download/is-${version//./_}/innosetup-${version}-x64.exe"
+        sha256sum --check - <<<"${sha256sum}  /d/is.exe"
+        MSYS2_ARG_CONV_EXCL='*' /d/is.exe \
+          /VERYSILENT \
+          /SUPPRESSMSGBOXES \
+          /NORESTART
 
     - name: 'Add Inno Setup compiler to ${PATH}'
       run: |-
@@ -84,14 +91,17 @@ jobs:
 
     - name: Install Innoextract
       env:
-        version: 1.9
+        version: 1.13.0
+        sha256sum: 5700fb1e82e6812bb341b964470537161e07a127d29eecfe176f5198cf215a59
       run: |-
+        filename=innoextract-windows-amd64.exe
         set -x
         mkdir innoextract
         cd innoextract
         export PATH="${PATH}:/c/msys64/usr/bin"  # for wget
-        wget -q https://github.com/dscharrer/innoextract/releases/download/${version}/innoextract-${version}-windows.zip
-        unzip innoextract-${version}-windows.zip
+        wget -q https://github.com/crazy-max/innoextract/releases/download/v${version}/${filename}
+        sha256sum --check - <<<"${sha256sum}  ${filename}"
+        mv ${filename} innoextract.exe
         echo "${GITHUB_WORKSPACE}\innoextract" >> "${GITHUB_PATH}"
 
     - name: Prepare win64 installer
@@ -139,14 +149,6 @@ jobs:
         cd "expat/${expat_platform}"
         zip_name="$(echo expat-*bin-*.exe | sed 's,\.exe$,.zip,')"
 
-        # Workaround issues with innoextract 1.9 as documented at
-        # https://github.com/dscharrer/innoextract/issues/178#issue-2505033557
-        innoextract -l expat-*bin-*.exe \
-            | awk -F'"' '{print $2}' \
-            | xargs dirname \
-            | sort -u \
-            | xargs mkdir -v -p
-
         innoextract -e expat-*bin-*.exe
 
         ls -lh app/Bin/
@@ -154,16 +156,18 @@ jobs:
         ( cd app && 7z a -tzip -mx=9 ../"${zip_name}" . )
 
     - name: Offer binaries for download
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: expat_${{ matrix.expat_platform }}_${{ github.sha }}
         path: expat/${{ matrix.expat_platform }}/expat-win*bin-*.*.*.*
         if-no-files-found: error
 
     - name: Run installer
-      shell: pwsh
       run: |-
-        Start-Process -FilePath D:\\expat-installer.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+        MSYS2_ARG_CONV_EXCL='*' /d/expat-installer.exe \
+          /VERYSILENT \
+          /SUPPRESSMSGBOXES \
+          /NORESTART
 
     - name: Build installed code — Configure
       env:

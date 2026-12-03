@@ -834,7 +834,7 @@ def get_team_features_key(base_url: str, token: str) -> str:
     """An entry's key: the daemon's (`probe_api.fetch_team_features`), never the token itself."""
     import hashlib  # noqa: PLC0415 -- off the status line's path
 
-    return hashlib.sha256(f"{base_url.rstrip('/')}\0{token}".encode()).hexdigest()
+    return hashlib.sha256(f"{get_key_server(base_url)}\0{token}".encode()).hexdigest()
 
 
 def _load_team_features_file() -> dict:

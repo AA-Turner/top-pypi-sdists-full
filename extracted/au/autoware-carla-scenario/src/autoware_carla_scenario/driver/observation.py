@@ -36,6 +36,7 @@ __all__ = [
     "camera_extrinsics_to_rig",
     "encode_frame_jpeg",
     "ego_observation",
+    "ego_observations",
     "lidar_points_to_rig",
     "rear_axle_offset",
     "RouteLine",
@@ -43,6 +44,7 @@ __all__ = [
     "route_waypoints_in_rig",
     "sensor_pose_in_rig",
     "to_local_pose",
+    "to_local_pose_3d",
     "to_local_vector",
 ]
 
@@ -113,6 +115,44 @@ def to_local_pose(
     yaw = -math.radians(transform.rotation.yaw)
     pose = Pose.from_xyz_yaw(
         transform.location.x, -transform.location.y, transform.location.z, yaw
+    )
+    if rear_axle_offset_m == 0.0:
+        return pose
+    shift = Pose.from_xyz_yaw(rear_axle_offset_m, 0.0, 0.0, 0.0)
+    return pose @ shift
+
+
+def to_local_pose_3d(
+    transform: "carla.Transform", rear_axle_offset_m: float = 0.0
+) -> Pose:
+    """Return the right-handed local pose of a CARLA transform, with its full rotation.
+
+    :func:`to_local_pose` keeps the yaw only (the driver contract's rig sits on the
+    ground); this keeps the roll and the pitch too, as a ROS 2 ``base_link`` does.
+    CARLA's ``yaw * pitch * roll`` rotation, rebuilt in the right-handed frame, is the
+    same rotation with the yaw and pitch negated and the roll kept, as in
+    :func:`camera_extrinsics_to_rig`.
+
+    Args:
+        transform: CARLA actor transform.
+        rear_axle_offset_m: Signed offset along the vehicle's own forward axis (its
+            body x, pitched and rolled with it) from the actor origin to the rig
+            origin.  Negative values move the origin backwards.
+    """
+    rotation = camera_extrinsics_to_rig(
+        0.0,
+        0.0,
+        0.0,
+        transform.rotation.roll,
+        transform.rotation.pitch,
+        transform.rotation.yaw,
+    )
+    pose = Pose(
+        np.array(
+            [transform.location.x, -transform.location.y, transform.location.z],
+            dtype=np.float64,
+        ),
+        rotation.quat_xyzw,
     )
     if rear_axle_offset_m == 0.0:
         return pose
@@ -319,12 +359,70 @@ def ego_observation(
         timestamp_us: Simulation time of this observation.
         rear_axle_offset_m: Offset from the actor origin to the rig origin.
     """
-    pose = to_local_pose(actor.get_transform(), rear_axle_offset_m)
-    rotation = pose.rotation_matrix
+    return _observation_at(
+        to_local_pose(actor.get_transform(), rear_axle_offset_m),
+        actor.get_velocity(),
+        actor.get_acceleration(),
+        actor.get_angular_velocity(),
+        timestamp_us,
+        rear_axle_offset_m,
+    )
 
+
+def ego_observations(
+    actor: "carla.Actor", timestamp_us: int, rear_axle_offset_m: float = 0.0
+) -> Tuple[EgoObservation, EgoObservation]:
+    """Return :func:`ego_observation`'s observation and its full-3D counterpart.
+
+    The first is :func:`ego_observation`'s, field for field.  The second is the
+    ego's ``base_link`` as ROS 2 has it: the pose with its roll and pitch
+    (:func:`to_local_pose_3d`, the rear-axle offset along the vehicle's own,
+    pitched, x axis), and the velocities and the acceleration rotated into that
+    frame by the full rotation, so on a grade the forward speed is all along
+    ``x``.  The actor is read once for both.
+
+    Args:
+        actor: The ego vehicle actor.
+        timestamp_us: Simulation time of this observation.
+        rear_axle_offset_m: Offset from the actor origin to the rig origin.
+    """
+    transform = actor.get_transform()
     velocity = actor.get_velocity()
     acceleration = actor.get_acceleration()
     angular = actor.get_angular_velocity()
+    return (
+        _observation_at(
+            to_local_pose(transform, rear_axle_offset_m),
+            velocity,
+            acceleration,
+            angular,
+            timestamp_us,
+            rear_axle_offset_m,
+        ),
+        _observation_at(
+            to_local_pose_3d(transform, rear_axle_offset_m),
+            velocity,
+            acceleration,
+            angular,
+            timestamp_us,
+            rear_axle_offset_m,
+        ),
+    )
+
+
+def _observation_at(
+    pose: Pose,
+    velocity: "carla.Vector3D",
+    acceleration: "carla.Vector3D",
+    angular: "carla.Vector3D",
+    timestamp_us: int,
+    rear_axle_offset_m: float,
+) -> EgoObservation:
+    """The ego's observation at *pose*, its world vectors rotated into its frame.
+
+    See :func:`ego_observation`.
+    """
+    rotation = pose.rotation_matrix
 
     linear_local = to_local_vector(velocity.x, velocity.y, velocity.z)
     accel_local = to_local_vector(acceleration.x, acceleration.y, acceleration.z)
@@ -579,7 +677,8 @@ class RouteLine:
     lanes straight on, to the left and to the right overlap, or wide of or
     inside a turn -- rather than along the lane CARLA finds the ego on.
     *end* is the lane point at the route's end, from which the road ahead is
-    walked on past it.
+    walked on past it; once the ego is past it, from the ego's own place on
+    that lane.
     """
 
     points: List[Tuple[float, float, float]]
@@ -587,6 +686,9 @@ class RouteLine:
     end: "Optional[carla.Waypoint]"
     #: How far along the line the ego was last found.
     progress_m: float
+    #: The lane point past the line's end the ego was last level with, from
+    #: which the next walk to the ego starts; ``None`` while the ego is on it.
+    past_end: "Optional[carla.Waypoint]"
 
     def __init__(
         self,
@@ -609,6 +711,7 @@ class RouteLine:
         self.stations = stations
         self.end = end
         self.progress_m = 0.0
+        self.past_end = None
 
     @property
     def length_m(self) -> float:
@@ -763,10 +866,16 @@ def _along_the_route_line(
 ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
     """:func:`route_waypoints_in_rig` along *route_line*: its points from
     level with the rig for *horizon_m*, walked on from its end when it ends
-    sooner."""
+    sooner.  Once the ego is within a step of its end, or past it, the lane is
+    walked on from the ego's own place on it instead (:func:`_rolled_on`), so
+    the road ahead still starts at the rig and runs *horizon_m*."""
     step = max(resolution_m, 0.1)
     rig = ego_pose.transform_points(np.zeros((1, 3)))[0]
     here = route_line.locate(float(rig[0]), float(rig[1]))
+    end = route_line.end
+    if end is not None and here >= route_line.length_m - step:
+        return _rolled_on(route_line, here, end, ego_pose, horizon_m, step, route_roads)
+    route_line.past_end = None
     points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = [
         np.array([x, y, z])
         for x, y, z in route_line.between(here, here + horizon_m, step)
@@ -777,6 +886,94 @@ def _along_the_route_line(
     if not points:
         return np.zeros((0, 3))
     return ego_pose.inverse().transform_points(np.stack(points))
+
+
+def _rolled_on(
+    route_line: RouteLine,
+    here: float,
+    end: "carla.Waypoint",
+    ego_pose: Pose,
+    horizon_m: float,
+    step: float,
+    route_roads: Optional[set[str]],
+) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    """The road ahead of an ego at or past *route_line*'s end, in the rig
+    frame: the lane on from *end*, walked up to level with the rig, then on for
+    *horizon_m* from there, taking the way onto *route_roads* at a fork.
+    On the way to the rig a fork takes the branch nearest the rig, as
+    :func:`_back_to_the_rig` does: the ego is on it, whatever the route's
+    roads, which end before it.  While *end* is still ahead of the rig, the
+    road ahead starts at the rig's projection onto the line, *here* along it.
+
+    The walk to the rig starts where the last one stopped
+    (``route_line.past_end``), unless the ego has come back behind it.
+    """
+    to_rig = ego_pose.inverse()
+    current = end
+    cached = route_line.past_end
+    if cached is not None and float(_in_rig(cached, to_rig)[0]) <= _ALREADY_LEVEL_M:
+        current = cached
+    behind = -float(_in_rig(current, to_rig)[0])
+    while behind > step:
+        ahead = _nearest_on(current, step, to_rig)
+        if ahead is None:
+            break
+        nearer = -float(_in_rig(ahead, to_rig)[0])
+        if nearer >= behind:
+            break  # the lane turns away from the ego: it is as near as it gets
+        current, behind = ahead, nearer
+    route_line.past_end = current
+    if behind > _ALREADY_LEVEL_M:
+        level = _nearest_on(current, behind, to_rig)
+        if level is not None:
+            current = level
+    points: List[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+    if behind < -_ALREADY_LEVEL_M:
+        x, y, z = route_line.at(here)
+        points.append(np.array([x, y, z]))
+    location = current.transform.location
+    points.append(to_local_vector(location.x, location.y, location.z))
+    points.extend(_walked_on(current, horizon_m, step, route_roads))
+    return to_rig.transform_points(np.stack(points))
+
+
+def _nearest_on(
+    current: "carla.Waypoint", step: float, to_rig: Pose
+) -> "Optional[carla.Waypoint]":
+    """The lane point *step* on from *current*, at a fork the branch nearest
+    the rig (*to_rig* maps local into the rig frame); ``None`` where the lane
+    ends."""
+    following = list(current.next(step))
+    if not following:
+        return None
+    best = following[0]
+    if len(following) > 1:
+        best_distance_sq = math.inf
+        for way in following:
+            point = _in_rig(way, to_rig)
+            distance_sq = float(point[0]) ** 2 + float(point[1]) ** 2
+            if distance_sq < best_distance_sq:
+                best = way
+                best_distance_sq = distance_sq
+    return best
+
+
+def _next_on(
+    current: "carla.Waypoint",
+    step: float,
+    route_roads: Optional[set[str]],
+    reach_m: float,
+) -> "Optional[carla.Waypoint]":
+    """The lane point *step* on from *current*, the way onto *route_roads* at
+    a fork, else the first; ``None`` where the lane ends."""
+    following = list(current.next(step))
+    if not following:
+        return None
+    if route_roads is not None and len(following) > 1:
+        for way in following:
+            if _leads_onto(way, route_roads, step, reach_m):
+                return way
+    return following[0]
 
 
 def _walked_on(
@@ -792,15 +989,10 @@ def _walked_on(
     current = start
     travelled = 0.0
     while travelled < length_m:
-        following = list(current.next(step))
-        if not following:
+        ahead = _next_on(current, step, route_roads, length_m)
+        if ahead is None:
             break
-        current = following[0]
-        if route_roads is not None and len(following) > 1:
-            for way in following:
-                if _leads_onto(way, route_roads, step, length_m):
-                    current = way
-                    break
+        current = ahead
         travelled += step
         location = current.transform.location
         points.append(to_local_vector(location.x, location.y, location.z))

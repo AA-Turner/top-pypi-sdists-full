@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from bitfab import google_calls
 from bitfab.google_calls import CREDENTIAL_PARAM, HTTP_ERROR_KEY, request_credentials
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 from bitfab.sandbox import (
@@ -1665,6 +1666,7 @@ def google_sandbox_http(account: str | None = None) -> GoogleSandboxHttp:
         account: The address whose mailbox answers this client's calls.
             ``None`` uses the only mailbox.
     """
+    google_calls.install()
     return GoogleSandboxHttp(account)
 
 

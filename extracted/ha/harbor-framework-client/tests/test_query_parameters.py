@@ -31,7 +31,11 @@ async def test_native_array_filters_preserve_every_repeated_value(
     path, verb, operation, parameter, asynchronous, values
 ):
     item_schema = parameter["schema"]["items"]
-    if item_schema.get("pattern"):
+    if "$ref" in item_schema:
+        item_schema = SPEC["components"]["schemas"][item_schema["$ref"].split("/")[-1]]
+    if "enum" in item_schema:
+        values = item_schema["enum"][: len(values)]
+    elif item_schema.get("pattern"):
         values = [example(item_schema, allow_null=False)] * len(values)
     payload = response_fixture(path, verb)
     seen = []

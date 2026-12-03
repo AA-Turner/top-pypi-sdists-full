@@ -15,8 +15,8 @@ T = TypeVar("T", bound="AdsCheckoutSource")
 
 @_attrs_define
 class AdsCheckoutSource:
-    """One checkout provider sending its sales, trials and refunds to this ad account by signed webhook (docs/1006 §22).
-    The signing secret is write-only and lives only in Vault.
+    """One checkout provider sending its sales, trials and refunds to this ad account by signed webhook. The signing secret
+    is write-only and lives only in Vault.
 
         Attributes:
             id (UUID):

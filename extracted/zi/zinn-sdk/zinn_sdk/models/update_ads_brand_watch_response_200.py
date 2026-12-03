@@ -17,8 +17,8 @@ T = TypeVar("T", bound="UpdateAdsBrandWatchResponse200")
 class UpdateAdsBrandWatchResponse200:
     """
     Attributes:
-        data (AdsBrandWatch): za-N9 (docs/1006 §80) — a connection's competitor watch: its settings, and the competitors
-            seen bidding on its brand terms.
+        data (AdsBrandWatch): za-N9 — a connection's competitor watch: its settings, and the competitors seen bidding on
+            its brand terms.
     """
 
     data: AdsBrandWatch

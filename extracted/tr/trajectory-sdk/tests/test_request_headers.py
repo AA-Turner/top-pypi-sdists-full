@@ -125,7 +125,7 @@ def test_inference_respects_explicit_idempotency_key_or_opt_out(
 
 
 def test_client_and_device_login_send_the_published_api_version() -> None:
-  spec = json.loads((Path(__file__).parents[1] / "docs" / "openapi.json").read_text())
+  spec = json.loads((Path(__file__).parent / "fixtures/openapi.public.json").read_text())
   published = spec["info"]["x-trajectory-api-version"]
   sent: list[str] = []
 

@@ -77,12 +77,12 @@ def sync_detailed(
     """The Zinn® Campaigns WordPress plugin pulls the opt-outs of every list fed from its site.
 
      Store token only (`Authorization: Bearer zou_…`). Opt-outs flow back by the site PULLING them: the
-    read-only database login a site source uses never writes (docs/1052 §14). Only site sources of the
-    token's own org whose site's primary domain is the store's host are read; a paused source still
-    answers (pausing stops the import, never consent). One page per source: an unsubscribed member of
-    the source's list, or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep
-    calling, passing each source's `cursor` back, while any source returns a non-null `next`; nothing is
-    capped. A cursor that cannot be read restarts that source from the beginning.
+    read-only database login a site source uses never writes. Only site sources of the token's own org
+    whose site's primary domain is the store's host are read; a paused source still answers (pausing
+    stops the import, never consent). One page per source: an unsubscribed member of the source's list,
+    or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep calling, passing each
+    source's `cursor` back, while any source returns a non-null `next`; nothing is capped. A cursor that
+    cannot be read restarts that source from the beginning.
 
     Args:
         after (list[str] | Unset):
@@ -114,12 +114,12 @@ def sync(
     """The Zinn® Campaigns WordPress plugin pulls the opt-outs of every list fed from its site.
 
      Store token only (`Authorization: Bearer zou_…`). Opt-outs flow back by the site PULLING them: the
-    read-only database login a site source uses never writes (docs/1052 §14). Only site sources of the
-    token's own org whose site's primary domain is the store's host are read; a paused source still
-    answers (pausing stops the import, never consent). One page per source: an unsubscribed member of
-    the source's list, or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep
-    calling, passing each source's `cursor` back, while any source returns a non-null `next`; nothing is
-    capped. A cursor that cannot be read restarts that source from the beginning.
+    read-only database login a site source uses never writes. Only site sources of the token's own org
+    whose site's primary domain is the store's host are read; a paused source still answers (pausing
+    stops the import, never consent). One page per source: an unsubscribed member of the source's list,
+    or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep calling, passing each
+    source's `cursor` back, while any source returns a non-null `next`; nothing is capped. A cursor that
+    cannot be read restarts that source from the beginning.
 
     Args:
         after (list[str] | Unset):
@@ -146,12 +146,12 @@ async def asyncio_detailed(
     """The Zinn® Campaigns WordPress plugin pulls the opt-outs of every list fed from its site.
 
      Store token only (`Authorization: Bearer zou_…`). Opt-outs flow back by the site PULLING them: the
-    read-only database login a site source uses never writes (docs/1052 §14). Only site sources of the
-    token's own org whose site's primary domain is the store's host are read; a paused source still
-    answers (pausing stops the import, never consent). One page per source: an unsubscribed member of
-    the source's list, or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep
-    calling, passing each source's `cursor` back, while any source returns a non-null `next`; nothing is
-    capped. A cursor that cannot be read restarts that source from the beginning.
+    read-only database login a site source uses never writes. Only site sources of the token's own org
+    whose site's primary domain is the store's host are read; a paused source still answers (pausing
+    stops the import, never consent). One page per source: an unsubscribed member of the source's list,
+    or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep calling, passing each
+    source's `cursor` back, while any source returns a non-null `next`; nothing is capped. A cursor that
+    cannot be read restarts that source from the beginning.
 
     Args:
         after (list[str] | Unset):
@@ -181,12 +181,12 @@ async def asyncio(
     """The Zinn® Campaigns WordPress plugin pulls the opt-outs of every list fed from its site.
 
      Store token only (`Authorization: Bearer zou_…`). Opt-outs flow back by the site PULLING them: the
-    read-only database login a site source uses never writes (docs/1052 §14). Only site sources of the
-    token's own org whose site's primary domain is the store's host are read; a paused source still
-    answers (pausing stops the import, never consent). One page per source: an unsubscribed member of
-    the source's list, or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep
-    calling, passing each source's `cursor` back, while any source returns a non-null `next`; nothing is
-    capped. A cursor that cannot be read restarts that source from the beginning.
+    read-only database login a site source uses never writes. Only site sources of the token's own org
+    whose site's primary domain is the store's host are read; a paused source still answers (pausing
+    stops the import, never consent). One page per source: an unsubscribed member of the source's list,
+    or a contact suppressed everywhere (unsubscribed, bounced, complained). Keep calling, passing each
+    source's `cursor` back, while any source returns a non-null `next`; nothing is capped. A cursor that
+    cannot be read restarts that source from the beginning.
 
     Args:
         after (list[str] | Unset):

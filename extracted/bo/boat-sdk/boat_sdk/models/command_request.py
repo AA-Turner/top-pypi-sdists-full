@@ -30,10 +30,13 @@ class CommandRequest(BaseModel):
     """ # noqa: E501
     command: StrictStr
     cwd: Optional[StrictStr] = Field(default=None, description="Relative working directory inside the sandbox work directory.")
+    env: Optional[Dict[str, StrictStr]] = Field(default=None, description="Variables for this command only. Not saved in the command history. Maximum 32 KB and 1,000 variables.")
+    stdin: Optional[StrictStr] = Field(default=None, description="Text that the command reads on its standard input. Not saved in the command history. Maximum 5 MB.")
+    user: Optional[StrictStr] = Field(default=None, description="Linux user that runs the command, for example root. Default: the sandbox user.")
     timeout_seconds: Optional[Annotated[int, Field(le=600, strict=True, ge=1)]] = Field(default=30, description="Command timeout in seconds. Values outside 1-600 are rejected with a 400 invalid_timeout error.", alias="timeoutSeconds")
     detached: Optional[StrictBool] = Field(default=False, description="Start the command in the background and return a process id immediately instead of waiting for it to finish. Output goes to a log file on the sandbox; poll the status endpoint for it.")
     stream: Optional[StrictBool] = Field(default=False, description="Stream the output as the command writes it: the response is newline-delimited JSON (application/x-ndjson), one CommandStreamFrame per line. Ignored with detached.")
-    __properties: ClassVar[List[str]] = ["command", "cwd", "timeoutSeconds", "detached", "stream"]
+    __properties: ClassVar[List[str]] = ["command", "cwd", "env", "stdin", "user", "timeoutSeconds", "detached", "stream"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -88,6 +91,9 @@ class CommandRequest(BaseModel):
         _obj = cls.model_validate({
             "command": obj.get("command"),
             "cwd": obj.get("cwd"),
+            "env": obj.get("env"),
+            "stdin": obj.get("stdin"),
+            "user": obj.get("user"),
             "timeoutSeconds": obj.get("timeoutSeconds") if obj.get("timeoutSeconds") is not None else 30,
             "detached": obj.get("detached") if obj.get("detached") is not None else False,
             "stream": obj.get("stream") if obj.get("stream") is not None else False

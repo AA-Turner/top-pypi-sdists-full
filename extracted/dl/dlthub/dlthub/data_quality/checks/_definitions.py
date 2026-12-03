@@ -7,6 +7,7 @@ from typing import Any, TypeVar, overload
 from dlt.common.typing import ParamSpec
 
 import dlt
+from dlt.common import logger
 from dlt.extract import DltResource, DltSource
 from dlt.extract.decorators import (
     DltSourceFactoryWrapper,
@@ -17,12 +18,14 @@ from dlt.extract.decorators import (
     TDltSourceImpl,
     TSourceFunParams,
 )
-from dlt.common.schema import TColumnSchema, utils as schema_utils
+from dlt.common.schema import TColumnSchema, TTableSchema, utils as schema_utils
 
 from dlthub.data_quality.checks._base import LazyCheck
 from dlthub.data_quality.checks import checks
+from dlthub.data_quality.checks.checks import requires_match
 from dlthub.data_quality.typing import (
     CHECKS_HINT_KEY,
+    TSourceChecksDefinitions,
     TSourceChecksHints,
     TCheckHint,
 )
@@ -62,28 +65,71 @@ def get_schema_check_hints(schema: dlt.Schema) -> TSourceChecksHints:
 
 
 def create_check_hints_from_schema(schema: dlt.Schema) -> TSourceChecksHints:
+    """Hints of checks derived from hints of columns and references of tables in `schema`:
+    not nullable, unique and primary key columns, and references that require a match.
+    Columns that did not receive data are not checked."""
     checks_hints: TSourceChecksHints = {
         "dataset": [],
         "tables": {},
     }
+    data_table_names = set(schema.data_table_names(seen_data_only=True))
 
     for table_schema in schema.data_tables(seen_data_only=True):
         table_name = table_schema["name"]
+        table_checks_hints = checks_hints["tables"].setdefault(table_name, [])
+        primary_key: list[str] = []
         for column_name, column_schema in table_schema["columns"].items():
             if schema_utils.is_dlt_table_or_column(column_name, schema._dlt_tables_prefix):
                 continue
+            if column_schema.get("primary_key") is True:
+                primary_key.append(column_name)
+            # a column with hints but without data may not exist in the destination
+            if schema_utils.is_complete_column(column_schema):
+                table_checks_hints.extend(_column_hints_to_check_hints(column_name, column_schema))
 
-            if table_name not in checks_hints["tables"]:
-                checks_hints["tables"][table_name] = []
-
-            checks_hints["tables"][table_name].extend(
-                _column_hints_to_check_hints(
-                    column_name,
-                    column_schema,
-                )
+        # a compound primary key is checked once over all its columns
+        if primary_key and _has_complete_columns(table_schema, primary_key):
+            table_checks_hints.append(
+                TCheckHint(name="is_primary_key", args={"columns": primary_key})
             )
 
+        # references to tables that have no data or belong to another schema are not checked
+        for reference in table_schema.get("references") or []:
+            referenced_table = reference["referenced_table"]
+            if (
+                requires_match(reference)
+                and referenced_table in data_table_names
+                and _has_complete_columns(table_schema, reference["columns"])
+                and _has_complete_columns(
+                    schema.tables[referenced_table], reference["referenced_columns"]
+                )
+            ):
+                table_checks_hints.append(
+                    _check_def_to_hints(checks.references(reference["columns"]))
+                )
+
     return checks_hints
+
+
+def _has_complete_columns(table_schema: TTableSchema, column_names: Sequence[str]) -> bool:
+    columns = table_schema["columns"]
+    return all(
+        name in columns and schema_utils.is_complete_column(columns[name]) for name in column_names
+    )
+
+
+def get_check_definitions_from_schema_hints(schema: dlt.Schema) -> TSourceChecksDefinitions:
+    """Checks derived from hints of columns and references of tables in `schema`, see
+    `create_check_hints_from_schema`."""
+    checks_hints = create_check_hints_from_schema(schema)
+    return {
+        "dataset": [],
+        "tables": {
+            table_name: [_check_hints_to_def(check_hint) for check_hint in table_checks_hints]
+            for table_name, table_checks_hints in checks_hints["tables"].items()
+            if table_checks_hints
+        },
+    }
 
 
 def _column_hints_to_check_hints(
@@ -98,23 +144,7 @@ def _column_hints_to_check_hints(
             )
         )
 
-    if column_schema.get("unique") is True:
-        check_hints.append(
-            TCheckHint(
-                name="is_unique",
-                args={"column": column_name},
-            )
-        )
-
-    if column_schema.get("primary_key") is True:
-        check_hints.append(
-            TCheckHint(
-                name="is_primary_key",
-                args={"columns": [column_name]},
-            )
-        )
-
-    if column_schema.get("row_key") is True:
+    if column_schema.get("unique") is True or column_schema.get("row_key") is True:
         check_hints.append(
             TCheckHint(
                 name="is_unique",
@@ -125,7 +155,28 @@ def _column_hints_to_check_hints(
     return check_hints
 
 
+def get_check_definitions_from_schema(schema: dlt.Schema) -> TSourceChecksDefinitions:
+    checks_hints = get_schema_check_hints(schema)
+    if checks_hints["dataset"]:
+        logger.warning(
+            "Checks registered on a source are not supported and will not be executed:"
+            f" {checks_hints['dataset']}. Register them on resources instead."
+        )
+    return {
+        "dataset": [],
+        "tables": {
+            table_name: [_check_hints_to_def(check_hint) for check_hint in table_checks_hints]
+            for table_name, table_checks_hints in checks_hints["tables"].items()
+        },
+    }
+
+
 def _check_def_to_hints(check: LazyCheck) -> TCheckHint:
+    if getattr(checks, check.name, None) is not type(check):
+        raise ValueError(
+            f"Check `{check.name}` is not a built-in check and can't be stored with the schema."
+            " Pass it to `dq.run(checks=...)` instead."
+        )
     return TCheckHint(
         name=check.name,
         args=dict(check.arguments),
@@ -193,30 +244,15 @@ def with_checks(
     return _with_checks(source_or_resource=source_or_resource, checks=checks)
 
 
-def _check_defs_to_source_hints(checks: Sequence[LazyCheck]) -> TSourceChecksHints:
-    return TSourceChecksHints(
-        dataset=[_check_def_to_hints(check) for check in checks],
-        tables={},
-    )
-
-
 def _with_checks(
     source_or_resource: Any,
     checks: Sequence[LazyCheck],
 ) -> Any:
-    if isinstance(source_or_resource, DltSource):
-        source_check_hints = _check_defs_to_source_hints(checks)
-        source_or_resource.schema._settings[CHECKS_HINT_KEY] = source_check_hints  # type: ignore[literal-required]
-
-    elif isinstance(source_or_resource, DltSourceFactoryWrapper):
-        source_check_hints = _check_defs_to_source_hints(checks)
-
-        def _postprocess(source: DltSource) -> DltSource:
-            source.schema._settings[CHECKS_HINT_KEY] = source_check_hints  # type: ignore[literal-required]
-            return source
-
-        source_or_resource.add_postprocessor(_postprocess)
-
+    if isinstance(source_or_resource, (DltSource, DltSourceFactoryWrapper)):
+        raise ValueError(
+            "`with_checks()` can't be applied to a source because checks are evaluated on"
+            " tables. Apply it to the resources of the source instead."
+        )
     elif isinstance(source_or_resource, DltResource):
         # resolving checks outside allows to fail early
         resource_check_hints = [_check_def_to_hints(check) for check in checks]

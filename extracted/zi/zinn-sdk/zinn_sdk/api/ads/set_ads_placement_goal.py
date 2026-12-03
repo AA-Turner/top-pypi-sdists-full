@@ -105,9 +105,9 @@ def sync_detailed(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsPlacementGoalInput): A campaign's top-of-page goal (za-187, docs/1006 §47). Money
-            is integer micros of the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from
-            the network's own top-of-page bid estimates.
+        body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
+            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
+            top-of-page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,9 +148,9 @@ def sync(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsPlacementGoalInput): A campaign's top-of-page goal (za-187, docs/1006 §47). Money
-            is integer micros of the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from
-            the network's own top-of-page bid estimates.
+        body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
+            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
+            top-of-page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,9 +186,9 @@ async def asyncio_detailed(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsPlacementGoalInput): A campaign's top-of-page goal (za-187, docs/1006 §47). Money
-            is integer micros of the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from
-            the network's own top-of-page bid estimates.
+        body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
+            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
+            top-of-page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,9 +227,9 @@ async def asyncio(
     Args:
         connection_id (UUID):
         campaign_id (str):
-        body (AdsPlacementGoalInput): A campaign's top-of-page goal (za-187, docs/1006 §47). Money
-            is integer micros of the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from
-            the network's own top-of-page bid estimates.
+        body (AdsPlacementGoalInput): A campaign's top-of-page goal. Money is integer micros of
+            the account's currency (§2.8); 0 leaves it to Zinn® Ads to price from the network's own
+            top-of-page bid estimates.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

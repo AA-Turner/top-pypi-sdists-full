@@ -71,6 +71,7 @@ from .functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,
 )
+from .keyspace import lineage_reads
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -676,6 +677,31 @@ def _rows_filtered_by(
     return result
 
 
+def _set_keyed_by_its_groups(gid: str, scope: "_PlacementScope") -> bool:
+    """A set whose condition needs a group of an aggregate whose keys
+    determine its value (`tree_form ? max(height) by city, tree_form > 2`):
+    the group forms only where a gated row holds that value, so a value read
+    off an ungated row is one a gated row also has. Not where the keys miss
+    the value: B's broadleaf passed by its city's count, which no gated
+    broadleaf formed (`Filters.set_rows_pass_an_or_gate`)."""
+    env = scope.environment
+    sets = [
+        (lineage.where.conditional, content.address)
+        for member in scope.buckets[gid].primary_members
+        if isinstance(lineage := env.concepts[member].lineage, BuildFilterItem)
+        and isinstance(content := lineage.content, BuildConcept)
+    ]
+    return any(
+        arg.is_aggregate
+        and arg.address not in args_holding_on_absent(condition)
+        and arg.grain is not None
+        and (keys := set(pairing_keys(arg.grain.components)))
+        and build_fd_determines_all(env, keys, {value})
+        for condition, value in sets
+        for arg in condition.row_arguments
+    )
+
+
 def _hosts_reading_unfiltered_rows(
     chosen: tuple[str, ...],
     candidates: list[str],
@@ -698,13 +724,17 @@ def _hosts_reading_unfiltered_rows(
     if not any(_emits_group_by(gid, buckets) for gid in chosen):
         return ()
     below = set().union(*(nx.descendants(host_graph, gid) for gid in chosen))
+    row_inputs = {c.address for c in atom.row_arguments} if atom else set()
     pool = [
         gid
         for gid in candidates
         if gid in scope.main_lineage
         and (
             gid in below
-            and buckets[gid].derivation in _EMITS_GROUP_BY
+            and (
+                buckets[gid].derivation in _EMITS_GROUP_BY
+                or _derives_atom_input(buckets[gid], row_inputs)
+            )
             or windows
             and _window_over_rows(gid, scope)
         )
@@ -713,10 +743,10 @@ def _hosts_reading_unfiltered_rows(
     set_filters = (
         [
             gid
-            for gid in candidates
-            if gid in below
-            and gid in scope.main_lineage
+            for gid in below
+            if gid in scope.main_lineage
             and buckets[gid].derivation == Derivation.FILTER
+            and (gid in candidates or not _set_keyed_by_its_groups(gid, scope))
         ]
         if IN_SET_PLAN.get()
         else []
@@ -741,6 +771,16 @@ def _hosts_reading_unfiltered_rows(
         if not extra:
             return hosts[len(chosen) :]
         hosts += tuple(_upstream_most(extra, host_graph))
+
+
+def _derives_atom_input(bucket: GroupBucket, row_inputs: set[str]) -> bool:
+    """A scalar group recomputing what the atom reads: below a GROUP BY host it
+    reads the host's values beside rows the host never filtered, so the value
+    it shows is the unfiltered one (`order_status` of `min(amount) by user_id`
+    hosted at that aggregate)."""
+    return bucket.derivation == Derivation.BASIC and bool(
+        row_inputs & set(bucket.primary_members)
+    )
 
 
 def _row_scans(gid: str, scope: "_PlacementScope") -> list[str]:
@@ -1515,6 +1555,18 @@ def _grain_within_a_span(bucket: GroupBucket, buckets: dict[str, GroupBucket]) -
     )
 
 
+def _lineage_closure(addresses: set[str], environment: BuildEnvironment) -> set[str]:
+    """`addresses` and every concept their lineage reads, transitively."""
+    seen: set[str] = set()
+    stack = list(addresses)
+    while stack:
+        address = stack.pop()
+        if address not in seen:
+            seen.add(address)
+            stack.extend(lineage_reads(address, environment))
+    return seen
+
+
 def _region_domain_grouping_hosts(
     candidates: list[str],
     buckets: dict[str, GroupBucket],
@@ -1539,6 +1591,17 @@ def _region_domain_grouping_hosts(
             and edge_kind(group_edges, pred, gid) == EdgeKind.LINEAGE
             for pred in group_graph.predecessors(gid)
         )
+    )
+
+
+def _window_hosts(
+    candidates: list[str], buckets: dict[str, GroupBucket]
+) -> tuple[str, ...]:
+    """The select-phase windows over the rows: the WHERE keeps their rows
+    before they rank them (a pre-window input filter), as it does where
+    nothing pads. FINAL still tests the region's rows."""
+    return tuple(
+        gid for gid in candidates if buckets[gid].derivation == Derivation.WINDOW
     )
 
 
@@ -2280,6 +2343,12 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         hosts = _region_domain_grouping_hosts(
             candidates, buckets, group_graph, scope.group_edges
         )
+        # an aggregate the atom's own value reads is decided before the atom
+        # (`order_status` of `min(amount) by user_id`): it never filters its
+        # input
+        read = _lineage_closure(row_inputs, scope.environment)
+        hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
+        hosts += _window_hosts(candidates, buckets)
         if _over_aggregates_by_span(
             row_inputs, buckets, scope.keyspace, scope.environment
         ):

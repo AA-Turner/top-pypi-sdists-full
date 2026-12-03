@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TriggeredJobStatusType0(str, Enum):
+class TriggeredJobStatusType0(StrEnum):
     SKIPPED_ALREADY_COVERED = "skipped_already_covered"
     SKIPPED_CONCURRENCY_LIMIT = "skipped_concurrency_limit"
     SKIPPED_FRESH = "skipped_fresh"

@@ -265,7 +265,24 @@ class TestOfflineMutateContract(_Base):
             with self.assertRaises(RuntimeError) as ctx:
                 OUMVGateway.mutate(path="c.py", replacement="z = 2\n", workspace_dir=self.ws)
         self.assertIn("VERSION_REQUIRED", str(ctx.exception))
+        self.assertIn("-32011", str(ctx.exception))
         self.assertIn(_version("z = 1\n"), str(ctx.exception))
+
+    def test_syntax_runs_before_the_version_check(self):
+        """Guard order is syntax (-32002) before expectedVersion/OCC (§3.1 rule 5)."""
+        self.write("c.py", "z = 1\n")
+        with self.offline():
+            with self.assertRaises(RuntimeError) as ctx:
+                OUMVGateway.mutate(
+                    path="c.py",
+                    replacement="def broken(:\n",
+                    expected_version="sha256:" + "0" * 64,
+                    workspace_dir=self.ws,
+                )
+        self.assertIn("SYNTAX_ERROR", str(ctx.exception))
+        self.assertNotIn("CONFLICT", str(ctx.exception))
+        with open(os.path.join(self.ws, "c.py"), "r", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "z = 1\n")
 
     def test_expected_version_for_a_missing_file_conflicts(self):
         with self.offline():
@@ -274,6 +291,21 @@ class TestOfflineMutateContract(_Base):
                                    expected_version="sha256:" + "0" * 64, workspace_dir=self.ws)
         self.assertIn("CONFLICT", str(ctx.exception))
         self.assertFalse(os.path.exists(os.path.join(self.ws, "new.py")))
+
+    def test_an_offline_edit_invalidates_the_warm_graph(self):
+        self.write("graph_target.py", "value = 1\n")
+        calls = []
+        from tokensafe.graph_engine import GraphEngine
+        with patch.object(GraphEngine, "invalidate_paths", classmethod(lambda cls, *a, **k: calls.append(a))), \
+             patch.object(GraphEngine, "invalidate", classmethod(lambda cls, *a, **k: calls.append(a))):
+            with self.offline():
+                OUMVGateway.mutate(
+                    path="graph_target.py",
+                    replacement="value = 2\n",
+                    expected_version=_version("value = 1\n"),
+                    workspace_dir=self.ws,
+                )
+        self.assertTrue(calls, "a successful write must invalidate the cached graph")
 
     def test_new_file_gets_ordinary_permissions(self):
         with self.offline():

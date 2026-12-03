@@ -21,14 +21,13 @@ class CertificateOrder:
     """One certificate ordered for this organisation.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_code (str): The stable machine key (`positive_ssl`). ⛔ Match on this, never on `product_name` — the name
             is the certificate authority's marketing string and can be corrected without the product changing.
         product_name (str): What the customer reads — the authority's own product name (`PositiveSSL`, `S/MIME
             Personal`, `Unified Communications Certificate (UCC)`). ⛔ Never a translation key: these are trademarks and are
             identical in all 58 locales. Falls back to `product_code` for a product an operator added without a name, which
-            reads as an unfilled identifier rather than as a plausible product name (D19055/D19058).
+            reads as an unfilled identifier rather than as a plausible product name.
         state (CertificateOrderState): ⛔⛔ **`awaiting_validation` means PAID AND NOT ISSUED.** The authority charges at
             order time and then waits for the customer to prove they control the domain. It is deliberately not folded into
             `pending`, which would read as "we are working on it" — an order in this state resolves only when a **human

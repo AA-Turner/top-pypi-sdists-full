@@ -69,7 +69,7 @@ ticket_files="$(grep -rIlo 'CMP-[0-9]\+' "$root" 2>/dev/null | wc -l | tr -d ' '
 echo "    files bearing internal ticket ids: $ticket_files"
 if [ "$ticket_files" != "0" ]; then
     echo "    top paths:"
-    grep -rIlo 'CMP-[0-9]\+' "$root" 2>/dev/null | sed "s|$root/||" | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head -8 | sed 's|^|      |'
+    grep -rIlo 'CMP-[0-9]\+' "$root" 2>/dev/null | sed "s|$root/||" | cut -d/ -f1-2 | sort | uniq -c | sort -rn | sed -n '1,8s|^|      |p'
 fi
 
 echo

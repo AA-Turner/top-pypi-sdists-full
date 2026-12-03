@@ -207,7 +207,8 @@ def _after(body) -> float:
 # chat began with the agent's turn - nothing said what started it): a routine's run, a report's or a dashboard's run that started its agent,
 # drawn at the top as an arrival is - where it came from, named, and what the agent was asked. Read from the task's own facts, never a model
 def started_by(store, t: dict) -> dict | None:
-    """{head, channel, words} for task `t` begun by a routine, a report/dashboard run or an Advisor idea - drawn above his line where he typed one
+    """{head, channel, words[, message]} for task `t` begun by a routine, a report/dashboard run, an Advisor idea or his own promise - THE ITEM
+    THAT MADE IT, the chat's first row, the box's chip and (origin_material) the agent's first material - drawn above his line where he typed one
     on the item - None where a person's message or his words alone began it."""
     if not t: return None
     if t.get('Source') == 'workflow':
@@ -223,6 +224,13 @@ def started_by(store, t: dict) -> dict | None:
         from .assistant import raised_by
         r = raised_by(store, t, store.list_messages(t['TaskId']))
         return {'head': f"From the {r['by']}", 'channel': 'assistant', 'words': r['text']} if r else None
+    # ...AND HIS OWN PROMISE (the owner, 2026-12-01: Send to agent on a "you told her you would go through the reports" task opened on the
+    # thread's newest line, "ok, sure"): what he promised, to whom and when - and his own words where the mail is not on this task (store.made_from)
+    if (ref := str(t.get('SourceRef') or '')).startswith('promise:') and ref[8:].isdigit():
+        m = store.get_message(int(ref[8:])) or {}
+        mine = '' if not m or m.get('TaskId') == t['TaskId'] else _flat(m.get('BodyText'))
+        said = '\n\n'.join(x for x in (_flat(t.get('Summary')) or _flat(t.get('Title')), mine and f'You wrote: "{mine}"') if x)
+        return {'head': 'From your promise', 'channel': m.get('Channel') or 'email', 'words': said}
     m = next((m for m in store.list_messages(t['TaskId']) if (m.get('Channel') or '') == 'report'), None) if t.get('Source') == 'report' else None
     if not m: return None
     from .dashboards import is_dashboard
@@ -233,7 +241,19 @@ def started_by(store, t: dict) -> dict | None:
     kind, name = 'dashboard' if dash else 'report', str(m.get('SourceName') or m.get('Subject') or '').strip()
     # ...what it was asked: the job its start read off the run (the task's own ask), else what the run said
     said = _flat(t.get('Summary')) or _flat(m.get('Subject')) or name
-    return {'head': f'From the {kind} {name}'.strip(), 'channel': kind, 'words': said}
+    # ...`message`: the run's own message on the task is that item, drawn as it came - this line goes above only a turn or his line, never it
+    return {'head': f'From the {kind} {name}'.strip(), 'channel': kind, 'words': said, 'message': True}
+
+
+def origin_material(store, tid: int) -> str:
+    """WHAT MADE TASK `tid`, as its agent's material, read first on every turn before his words (general.prompt_parts): the Advisor idea it was
+    taken up from (assistant.idea_material), or his own promise (started_by) - whose summary the brief otherwise drops once the task has
+    messages. '' where a message, a report or his words made it: those are the task's own material already."""
+    from .assistant import idea_material
+    if (idea := idea_material(store, tid)): return idea
+    t = store.get_task(tid) or {}
+    by = started_by(store, t) if str(t.get('SourceRef') or '').startswith('promise:') else None
+    return f"WHAT MADE THIS TASK - the owner's own promise:\n{by['words']}" if by else ''
 
 
 def came(x: dict) -> tuple:
@@ -271,7 +291,9 @@ def hear(store, tid: int, lines=(), turn: bool = False, sid: str = '', standing:
     refs += [((1, *came(x)), 'line', str(x.get('LineId') or '')) if isinstance(x, dict) else ((2, i), 'line', str(x))
              for i, x in enumerate(lines) if x]
     refs = [(k, r) for _, k, r in sorted(refs, key=lambda x: x[0]) if r]
-    if turn: refs += [('turn', ns := str(time.time_ns()))] + ([('own', ns)] if own else [])
+    # ...a key never made twice (events._ns - Windows CI: two turns begun in one tick of its clock were one, the second never heard)
+    from .events import _ns
+    if turn: refs += [('turn', ns := str(_ns()))] + ([('own', ns)] if own else [])
     if not refs: return 0
     n = 0
     with store.lock:
@@ -340,20 +362,23 @@ def take_back(store, tid: int, said: str = None, why: str = '', since: float = 0
     it ended in the same line - a saved sign-in takes seconds to type, and all that time the answer that only handed it over stood in the
     chat as the agent's answer ("I have no saved sign-in for it ...", recorded 2026-11-14)."""
     from .general import ASSISTANT_TYPE
-    rows = store.list_comments(int(tid), internal=True)
-    c = next((c for c in reversed(rows) if c.get('ActorType') == ASSISTANT_TYPE), None)
-    nxt = f">{max((r['CommentId'] for r in rows), default=0)}"
-    if said is None:
-        filed = bool(c) and ep(c['CreatedAt']) >= since - 1
-        if not filed and not ahead: return
-        ref = str(c['CommentId']) if filed else nxt
-    else: ref = str(c['CommentId']) if c and str(c.get('Body') or '')[:4000] == said[:4000] else nxt
-    store._exec('INSERT OR IGNORE INTO heard (TaskId,Kind,Ref,At,Grp,Seq,Sid) VALUES (?,?,?,?,?,?,?)', (int(tid), 'back', ref, time.time(), 0, 0, why))
-    if ahead and why: store._exec("UPDATE heard SET Sid=? WHERE TaskId=? AND Kind='back' AND (Ref=? OR (Ref LIKE '>%' AND At>=?))", (why, int(tid), ref, since - 1))
-    if ref[:1] != '>':                              # ...an answer already filed: its turn in the log says it in its own step, in place
-        from . import chatlog
-        chatlog.took_back(store, tid, int(ref), (store._one("SELECT Sid FROM heard WHERE TaskId=? AND Kind='back' AND Ref=?", (int(tid), ref)) or {}).get('Sid')
-                          or TOOK_BACK)
+    # ...THE READ AND THE MARK ARE ONE STEP WITH THE FILING (macOS CI, 2026-12-01): an answer filed between them landed in the log before its
+    # mark, and nothing applied it after - the answer stood (add_comment files and writes the log under this same lock)
+    with store.lock:
+        rows = store.list_comments(int(tid), internal=True)
+        c = next((c for c in reversed(rows) if c.get('ActorType') == ASSISTANT_TYPE), None)
+        nxt = f">{max((r['CommentId'] for r in rows), default=0)}"
+        if said is None:
+            filed = bool(c) and ep(c['CreatedAt']) >= since - 1
+            if not filed and not ahead: return
+            ref = str(c['CommentId']) if filed else nxt
+        else: ref = str(c['CommentId']) if c and str(c.get('Body') or '')[:4000] == said[:4000] else nxt
+        store._exec('INSERT OR IGNORE INTO heard (TaskId,Kind,Ref,At,Grp,Seq,Sid) VALUES (?,?,?,?,?,?,?)', (int(tid), 'back', ref, time.time(), 0, 0, why))
+        if ahead and why: store._exec("UPDATE heard SET Sid=? WHERE TaskId=? AND Kind='back' AND (Ref=? OR (Ref LIKE '>%' AND At>=?))", (why, int(tid), ref, since - 1))
+        if ref[:1] != '>':                              # ...an answer already filed: its turn in the log says it in its own step, in place
+            from . import chatlog
+            chatlog.took_back(store, tid, int(ref), (store._one("SELECT Sid FROM heard WHERE TaskId=? AND Kind='back' AND Ref=?", (int(tid), ref)) or {}).get('Sid')
+                              or TOOK_BACK)
     store._poke('task-changed', task_id=int(tid))
 
 
@@ -570,35 +595,6 @@ def _session_steps(store, tid: int) -> list:
     return out
 
 
-def _card(r) -> dict:
-    # ...one an earlier build set aside on his next line (proposals.passed) says so by its own name: read as `superseded` - a draft a later
-    # turn rewrote - the page drew "Earlier draft" where it stood and the card itself again under everything, below the live one
-    # ...and a step he approved that then failed is a card HE PRESSED (`failed`), so it stays under the answer he pressed it under: settled
-    # as `superseded` it read as a rewritten draft and went back to the turn that first raised it - nothing stood where he had pressed
-    # (the recorded held step, 2026-11-11)
-    from .proposals import passed
-    from .shellgate import FAILED, NOT_RUN
-    from .wrapup import WITHDRAWN
-    failed = r['Status'] == 'superseded' and (r.get('DecideNote') in (FAILED, NOT_RUN) or bool(r.get('ActError')))   # ...any act's press that failed
-    # ...A DRAFT ITS AGENT TOOK BACK STAYS WHERE IT STOOD, greyed, with its words (the owner's live task, 2026-11-12: he wrote again, the agent
-    # withdrew its reply in the turn that answered him, and the card went from the chat - no page draws a draft "closed unsent")
-    # ...and one set aside as he wrote past it (proposals.set_aside_drafts) the same way: a draft is its words, which the page draws greyed
-    words = str(r.get('DraftText') or '').strip() if r['Kind'] in (*DRAFTS, 'slot') else ''
-    # ...and an action's is what it would do (its proposal's own words) - so one he wrote past is drawn greyed with them, in the frame he wrote
-    if r['Kind'] == 'action':
-        try: d = json.loads(r.get('DraftText') or '{}') or {}
-        except (TypeError, ValueError): d = {}
-        words = ' '.join(str((d.get('what') or d.get('command') or r.get('Reason') or '') if isinstance(d, dict) else r.get('Reason') or '').split())[:300]
-        # ...but an act a connector declares a card for (a post, a tracker comment) is drawn by that card (ActionCard) with its own words,
-        # dismissed too: handed `was`, the page swapped it for "Not sent" over the agent's reason a beat after it said "dismissed" (2026-11-18)
-        from .connectorcatalog import action_for
-        if r['Status'] == 'rejected' and isinstance(d, dict) and d.get('action') == 'run_tool' and action_for(d.get('type')): words = ''
-    gone = r['Status'] == 'closed_unsent' and str(r.get('DecideNote') or '').startswith(WITHDRAWN) and words
-    # ...AND ONE HE SAID NO TO STAYS TOO, its words under "not sent" (the real-CLI walk, 2026-11-16: Don't send took the card off the chat, and
-    # only "You dropped the email" was left - the basic flow's "no card gone from the canvas")
-    st = 'passed' if passed(r) else 'failed' if failed else 'withdrawn' if gone else r['Status']
-    return {'id': f"r:{r['ReviewId']}", 'kind': 'card', 'review': r['ReviewId'], 'what': r['Kind'], 'status': st,
-            'at': r['CreatedAt'], 'decided': r.get('DecidedAt'), **({'was': {'text': words if r['Kind'] == 'action' else r['DraftText']}} if words and st in ('passed', 'withdrawn', 'pending', 'rejected') else {})}
 DRAFTS = ('draft_reply', 'draft')
 
 def unwritten(r: dict) -> bool:
@@ -623,8 +619,7 @@ def failed_try(store, tid: int) -> None:
 
 
 def items(store, tid: int) -> dict:
-    """The task's conversation, read from its one log (chatlog.serve): {rev, items, pending, working, started, asking, ...}.
-    The old build that pieced it together on every read is kept only to freeze a task into the log once (conversation_legacy)."""
+    "The task's conversation, read from its one log (chatlog.serve): {rev, items, pending, working, started, asking, ...}."
     from . import chatlog
     return chatlog.serve(store, tid)
 
@@ -641,10 +636,7 @@ def flow_breaks(got: dict, was: dict = None) -> list:
     c nothing on the canvas goes: every item and every card of the list before is in this one
     d nothing is drawn empty
     e "working" is one fact: one turn at work, the last one, exactly when the list says working
-    f nothing is drawn above what was there, and nothing that was there changes place; a past turn's words never change - BUT A CARD THAT WAITS
-      IS THE LAST THING (chatlog.waits_last, the owner 2026-11-26): it stands under what its agent said after it, this side of his next line
-    g a turn at work draws no card of its own (its card comes when it has ended, as its last thing) - one that waited before it stands at its
-      foot; a step it is stopped at is its permission
+    f nothing is drawn above what was there, and nothing that was there changes place; a past turn's words never change
     h an input is in exactly one place: waiting (`pending`) or on the canvas, never both, and one that leaves the waiting room is on the
       canvas in the same read - unless he took it back (`dropped`)"""
     xs, out = got.get('items') or [], []
@@ -677,11 +669,6 @@ def flow_breaks(got: dict, was: dict = None) -> list:
     if at and not got.get('working'): say(f"e: {at[0]['id']} reads at work and the list says nothing works")
     turns = [x for x in xs if x['kind'] == 'turn']
     if got.get('working') and turns and not live(turns[-1]) and at: say(f"e: the turn at work {at[-1]['id']} is not the last turn")
-    # g: a turn at work draws no NEW card - one already on the canvas before it worked stays (never closed under him, 2026-11-13)
-    seen = {c['id'] for x in (was or {}).get('items') or [] for c in ([x] if x.get('kind') == 'card' else x.get('cards') or [])}
-    for x in at:
-        for c in x.get('cards') or []:
-            if c['id'] not in seen and c.get('under') != x['id']: say(f"g: the turn at work {x['id']} draws its card {c['id']}")
     # h: ONE PLACE AT A TIME (the owner, 2026-11-12: "it does not show in 2 places"): waiting by the box or on the canvas, never both...
     for i in {p['id'] for p in got.get('pending') or []} & set(ids): say(f'h: {i} waits by the box AND stands on the canvas')
     if was is None: return out
@@ -693,12 +680,9 @@ def flow_breaks(got: dict, was: dict = None) -> list:
     now, by = {x['id']: i for i, x in enumerate(xs)}, {x['id']: x for x in xs}
     for x in old:
         if x['kind'] != 'card' and x['id'] not in now and not (live(x) and not (x.get('text') or x.get('steps'))): say(f"c: {x['id']} was on the canvas and is gone")
-    # ...but a card still waiting for his press that the turn now at work holds back (it goes on from the turn that left it - `items`)
     had = {c['id']: c for x in old for c in ([x] if x['kind'] == 'card' else x.get('cards') or [] if x['kind'] == 'turn' else [])}
-    # ...nor an offer outside the line (his own email), drawn only while no card of the line waits (chatlog._drawn: one box) - one stands again
-    for c in had.keys() - {c['id'] for _, c in cards}:
-        if not (at and had[c].get('status') == 'pending') and not (had[c].get('offer') and lit): say(f'c: the card {c} was on the canvas and is gone')
-    kept = [x['id'] for x in old if x['id'] in now and x['kind'] != 'card']          # ...a card is set down under what was said after it (waits_last)
+    for c in had.keys() - {c['id'] for _, c in cards}: say(f'c: the card {c} was on the canvas and is gone')
+    kept = [x['id'] for x in old if x['id'] in now]
     if [i for i in ids if i in set(kept)] != kept: say('f: items already drawn changed their order')
     top = max((now[i] for i in kept), default=-1)
     for x in xs[:max(top, 0)]:

@@ -21,7 +21,7 @@ T = TypeVar("T", bound="OriginLoadState")
 
 @_attrs_define
 class OriginLoadState:
-    """One site's origin-load state (s1014 ORIGINGUARD, docs/1110).
+    """One site's origin-load state.
 
     Attributes:
         state (OriginLoadStateState):
@@ -40,8 +40,8 @@ class OriginLoadState:
         cleared_at (datetime.datetime | None | Unset):
         last_pass_at (datetime.datetime | None | Unset):
         cache_bypass (None | OriginLoadCacheBypass | Unset): Set while the site is flagged (watching or slow) AND its
-            guest pages miss the page cache AND a guest request to its home page was answered with cookies (ORIGINSLOW,
-            docs/1110 §4a). null = no such evidence (not measured, or the pages are cached).
+            guest pages miss the page cache AND a guest request to its home page was answered with cookies. null = no such
+            evidence (not measured, or the pages are cached).
     """
 
     state: OriginLoadStateState

@@ -83,10 +83,10 @@ def sync_detailed(
     """The WordPress plugin posts one visitor's sign-up from the site's server (double opt-in).
 
      Store token only. The plugin sends it only when the visitor ticked the consent box. The same path as
-    the hosted form (F20, docs/1052 §10f): ONE confirmation e-mail goes out and nobody is a contact
-    until they click it. No oracle: a new, pending, confirmed, throttled, suppressed or over-allowance
-    address all answer `ok`; `closed` is a fact about the form (off, Campaigns not open, or the account
-    not in good standing). A form of another org is 404.
+    the hosted form: ONE confirmation e-mail goes out and nobody is a contact until they click it. No
+    oracle: a new, pending, confirmed, throttled, suppressed or over-allowance address all answer `ok`;
+    `closed` is a fact about the form (off, Campaigns not open, or the account not in good standing). A
+    form of another org is 404.
 
     Args:
         body (SubmitStoreFormBody):
@@ -118,10 +118,10 @@ def sync(
     """The WordPress plugin posts one visitor's sign-up from the site's server (double opt-in).
 
      Store token only. The plugin sends it only when the visitor ticked the consent box. The same path as
-    the hosted form (F20, docs/1052 §10f): ONE confirmation e-mail goes out and nobody is a contact
-    until they click it. No oracle: a new, pending, confirmed, throttled, suppressed or over-allowance
-    address all answer `ok`; `closed` is a fact about the form (off, Campaigns not open, or the account
-    not in good standing). A form of another org is 404.
+    the hosted form: ONE confirmation e-mail goes out and nobody is a contact until they click it. No
+    oracle: a new, pending, confirmed, throttled, suppressed or over-allowance address all answer `ok`;
+    `closed` is a fact about the form (off, Campaigns not open, or the account not in good standing). A
+    form of another org is 404.
 
     Args:
         body (SubmitStoreFormBody):
@@ -148,10 +148,10 @@ async def asyncio_detailed(
     """The WordPress plugin posts one visitor's sign-up from the site's server (double opt-in).
 
      Store token only. The plugin sends it only when the visitor ticked the consent box. The same path as
-    the hosted form (F20, docs/1052 §10f): ONE confirmation e-mail goes out and nobody is a contact
-    until they click it. No oracle: a new, pending, confirmed, throttled, suppressed or over-allowance
-    address all answer `ok`; `closed` is a fact about the form (off, Campaigns not open, or the account
-    not in good standing). A form of another org is 404.
+    the hosted form: ONE confirmation e-mail goes out and nobody is a contact until they click it. No
+    oracle: a new, pending, confirmed, throttled, suppressed or over-allowance address all answer `ok`;
+    `closed` is a fact about the form (off, Campaigns not open, or the account not in good standing). A
+    form of another org is 404.
 
     Args:
         body (SubmitStoreFormBody):
@@ -181,10 +181,10 @@ async def asyncio(
     """The WordPress plugin posts one visitor's sign-up from the site's server (double opt-in).
 
      Store token only. The plugin sends it only when the visitor ticked the consent box. The same path as
-    the hosted form (F20, docs/1052 §10f): ONE confirmation e-mail goes out and nobody is a contact
-    until they click it. No oracle: a new, pending, confirmed, throttled, suppressed or over-allowance
-    address all answer `ok`; `closed` is a fact about the form (off, Campaigns not open, or the account
-    not in good standing). A form of another org is 404.
+    the hosted form: ONE confirmation e-mail goes out and nobody is a contact until they click it. No
+    oracle: a new, pending, confirmed, throttled, suppressed or over-allowance address all answer `ok`;
+    `closed` is a fact about the form (off, Campaigns not open, or the account not in good standing). A
+    form of another org is 404.
 
     Args:
         body (SubmitStoreFormBody):

@@ -17,7 +17,7 @@ T = TypeVar("T", bound="PublicDocumentTranslationSet")
 class PublicDocumentTranslationSet:
     """
     Attributes:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         documents (PublicDocumentTranslationSetDocuments): `object_ref -> (field -> translated text)`. **Every
             `object_ref` the caller asked for is a key**, even when its inner object is empty — an omitted key would be
             indistinguishable from a document the caller forgot to request, which silently serves English. The field names

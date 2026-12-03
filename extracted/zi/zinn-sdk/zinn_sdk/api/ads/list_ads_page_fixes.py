@@ -80,7 +80,7 @@ def sync_detailed(
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
-    own rows — never a network call (docs/1006 §111).
+    own rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -113,7 +113,7 @@ def sync(
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
-    own rows — never a network call (docs/1006 §111).
+    own rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -141,7 +141,7 @@ async def asyncio_detailed(
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
-    own rows — never a network call (docs/1006 §111).
+    own rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -172,7 +172,7 @@ async def asyncio(
 
      Gated on `ads.view`. Every open fix of the connection (being written, ready to preview, being
     applied, applied and still undoable, being undone) and the 20 most recent closed ones. Read from our
-    own rows — never a network call (docs/1006 §111).
+    own rows — never a network call.
 
     Args:
         connection_id (UUID):

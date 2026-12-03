@@ -23,6 +23,7 @@ helpers, none of which imports ``ugrid.dataset``.
 
 from __future__ import annotations
 
+import warnings
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -43,6 +44,34 @@ from pyramids.netcdf.ugrid.engines._base import _MeshEngine
 if TYPE_CHECKING:
     from pyramids.netcdf.ugrid.dataset import MeshDataset
     from pyramids.netcdf.ugrid.models import MeshVariable
+
+
+def _cumulative_skipna(data: Any, axis: int, accumulate: Any) -> Any:
+    """Running total/product along ``axis`` with gaps skipped, matching the datacube `_CumSum`.
+
+    ``data`` arrives gap-blanked to NaN (``_transform_time`` applies ``gaps_as_nan`` first). A gap
+    adds/multiplies nothing (``np.nancumsum`` / ``np.nancumprod``) and holds the running value, but a
+    step **before the first valid cell** is a gap -- where xarray invents ``0.0`` / ``1.0``, this does
+    not. Left as NaN here, a declared sentinel is then stamped back by ``_transform_time``'s
+    ``restore_sentinel``. The ``seen`` mask and the leading-gap rule mirror
+    :class:`pyramids.netcdf.engines._along_dim._CumSum` so the mesh result equals the datacube's
+    cell for cell.
+
+    Args:
+        data: The values along ``axis``, gaps already NaN.
+        axis: The axis to accumulate along.
+        accumulate: ``np.nancumsum`` (sum) or ``np.nancumprod`` (product).
+
+    Returns:
+        The running total/product, with steps before the first valid cell left as NaN.
+    """
+    with warnings.catch_warnings():
+        # Match the datacube `_CumSum.apply`: a float64 overflow in the running product is an
+        # expected `inf`, not a problem to warn about.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        total = accumulate(data, axis=axis)
+    seen = np.cumsum(~np.isnan(data), axis=axis) > 0
+    return np.where(seen, total, np.nan)
 
 
 class _MeshSelection(_MeshEngine):
@@ -284,8 +313,9 @@ class _MeshSelection(_MeshEngine):
 
         Each time step becomes a statistic of the window of steps it owns (ending at it, or
         centred on it), cut where the window runs off the axis. Gaps are skipped; a step whose
-        window holds fewer than ``min_periods`` valid cells is NaN. The time dimension keeps
-        its length.
+        window holds fewer than ``min_periods`` valid cells is no-data -- the variable's
+        declared sentinel, or NaN when it declares none, matching the raster `rolling`. The
+        time dimension keeps its length.
 
         Args:
             window: Steps per window.
@@ -294,8 +324,8 @@ class _MeshSelection(_MeshEngine):
             center: Centre each window on its step rather than ending at it. Defaults to False.
             min_periods: Valid cells a window needs before its step holds a value. ``None``
                 means the full ``window``, matching the raster `rolling`, so a step whose
-                window runs off the axis is NaN rather than a partial statistic. Defaults to
-                ``None``.
+                window runs off the axis is no-data rather than a partial statistic. Defaults
+                to ``None``.
             q: The quantile in ``[0, 1]``, required when ``how="quantile"`` and rejected
                 otherwise. Defaults to ``None``.
             dim: The dimension to roll along. A mesh rolls along ``"time"`` only, so any
@@ -437,6 +467,11 @@ class _MeshSelection(_MeshEngine):
             MeshDataset: A new dataset in which each temporal variable holds the running
             sum of its steps along the time axis; static variables are unchanged.
 
+        Note:
+            Gaps are skipped, matching the datacube `NetCDF.cumsum`: a gap adds nothing and holds
+            the total so far, while a step before the first valid cell is itself a gap -- stored as
+            the variable's declared no-data sentinel, or NaN when it declares none.
+
         Raises:
             ValueError: No variable has a time dimension, or a temporal variable has no
                 loaded data.
@@ -459,7 +494,9 @@ class _MeshSelection(_MeshEngine):
                 ```
         """
         return self._ds._transform_time(
-            "cumsum", lambda d, axis: np.cumsum(d, axis=axis)
+            "cumsum",
+            lambda d, axis: _cumulative_skipna(d, axis, np.nancumsum),
+            restore_sentinel=True,
         )
 
     def cumprod(self) -> MeshDataset:
@@ -469,12 +506,19 @@ class _MeshSelection(_MeshEngine):
             MeshDataset: A new dataset in which each temporal variable holds the running
             product of its steps along the time axis; static variables are unchanged.
 
+        Note:
+            Gaps are skipped like `cumsum`, matching the datacube `NetCDF.cumprod`: a gap multiplies
+            by nothing and holds the product so far, and a step before the first valid cell is a gap
+            stored as the declared no-data sentinel (or NaN when none is declared).
+
         Raises:
             ValueError: No variable has a time dimension, or a temporal variable has no
                 loaded data.
         """
         return self._ds._transform_time(
-            "cumprod", lambda d, axis: np.cumprod(d, axis=axis)
+            "cumprod",
+            lambda d, axis: _cumulative_skipna(d, axis, np.nancumprod),
+            restore_sentinel=True,
         )
 
     def argmax(self) -> MeshDataset:
@@ -603,13 +647,19 @@ class _MeshSelection(_MeshEngine):
             MeshDataset: A new dataset with each temporal variable's gaps carried forward
             from the previous valid step; static variables are unchanged.
 
+        Note:
+            A gap with no earlier valid step to carry (a leading gap) holds the variable's declared
+            no-data sentinel, or NaN when it declares none -- matching the datacube `NetCDF.ffill`.
+
         Raises:
             ValueError: ``dim`` names anything but ``"time"``, no variable has a time
                 dimension, or a temporal variable has no loaded data.
         """
         self._ds._check_time_dim("ffill", dim)
         return self._ds._transform_time(
-            "ffill", lambda d, axis: pushed(d, axis, limit, False)
+            "ffill",
+            lambda d, axis: pushed(d, axis, limit, False),
+            restore_sentinel=True,
         )
 
     def bfill(self, *, limit: int | None = None, dim: str | None = None) -> MeshDataset:
@@ -624,13 +674,19 @@ class _MeshSelection(_MeshEngine):
             MeshDataset: A new dataset with each temporal variable's gaps carried backward
             from the next valid step; static variables are unchanged.
 
+        Note:
+            A gap with no later valid step to carry (a trailing gap) holds the variable's declared
+            no-data sentinel, or NaN when it declares none -- matching the datacube `NetCDF.bfill`.
+
         Raises:
             ValueError: ``dim`` names anything but ``"time"``, no variable has a time
                 dimension, or a temporal variable has no loaded data.
         """
         self._ds._check_time_dim("bfill", dim)
         return self._ds._transform_time(
-            "bfill", lambda d, axis: pushed(d, axis, limit, True)
+            "bfill",
+            lambda d, axis: pushed(d, axis, limit, True),
+            restore_sentinel=True,
         )
 
     def interpolate_na(
@@ -994,6 +1050,148 @@ class _MeshSelection(_MeshEngine):
             variable_name,
             lambda values, axis, nodata, _coord: _timeseries.rank_axis(
                 values, axis, nodata, pct
+            ),
+        )
+
+    def mann_kendall(
+        self, variable_name: str | None = None, *, alpha: float = 0.05
+    ) -> MeshDataset:
+        """Mann-Kendall trend test with Sen's slope per element along time (#1712).
+
+        The mesh counterpart of :meth:`NetCDF.mann_kendall <pyramids.netcdf.NetCDF.mann_kendall>`
+        and :meth:`DatasetCollection.mann_kendall
+        <pyramids.dataset.DatasetCollection.mann_kendall>`, over the same ``base/_timeseries``
+        kernels. The time axis is replaced by a ``statistic`` axis of length 4, in the order
+        ``tau, p_value, direction, sens_slope`` — the same band order the raster and collection
+        results use — so the result is static and the time coordinate is dropped with it.
+
+        Gaps (the declared sentinel and ``NaN``) are excluded per element; an element with fewer
+        than four valid steps is all-``NaN``.
+
+        Args:
+            variable_name: Variable to test (default: every temporal variable).
+            alpha: Two-sided significance level deciding the ``direction`` band (-1 / 0 / +1).
+
+        Returns:
+            MeshDataset: A new dataset whose variables carry the four statistics along a
+            ``statistic`` axis.
+
+        Raises:
+            ValueError: No variable has a time dimension.
+
+        See Also:
+            polyfit: A least-squares trend rather than the non-parametric test.
+        """
+        self._ds._require_variable_name("mann_kendall", variable_name)
+        self._ds._alongtime_coord("mann_kendall")
+
+        def _kernel(values: Any, axis: int, nodata: Any, coord: Any) -> Any:
+            # `mann_kendall_axis` returns one array with the length-4 stat axis AT `axis`, not a
+            # 4-tuple — take the wanted bands along `axis` rather than iterating the leading one
+            # (correct only when `axis == 0`). S (band 2) is replaced by the Theil-Sen slope.
+            mk = _timeseries.mann_kendall_axis(
+                values, axis=axis, nodata=nodata, alpha=alpha
+            )
+            tau = np.take(mk, 0, axis=axis)
+            p_value = np.take(mk, 1, axis=axis)
+            direction = np.take(mk, 3, axis=axis)
+            sens = _timeseries.theil_sen_axis(values, coord, axis=axis, nodata=nodata)
+            return np.stack([tau, p_value, direction, sens], axis=axis)
+
+        return self._ds._fit_alongtime(variable_name, _kernel, "statistic")
+
+    def harmonic(
+        self,
+        variable_name: str | None = None,
+        *,
+        n_harmonics: int = 2,
+        period: float = 365.25,
+    ) -> MeshDataset:
+        """Harmonic (seasonal) decomposition per element along time (#1712).
+
+        The mesh counterpart of :meth:`NetCDF.harmonic <pyramids.netcdf.NetCDF.harmonic>` and
+        :meth:`DatasetCollection.harmonic <pyramids.dataset.DatasetCollection.harmonic>`, over
+        the same kernel. The time axis is replaced by a ``harmonic`` axis of length
+        ``2 * n_harmonics + 1``, in the order ``amp_1, phase_1, …, amp_K, phase_K,
+        resid_sigma``, so the result is static.
+
+        ``period`` is read in **days** — a decoded datetime axis is measured in days elapsed from
+        the first stamp, so ``period=365.25`` is the annual cycle, agreeing with the
+        ``DatasetCollection`` and ``NetCDF`` siblings (a positional / numeric axis is taken in its
+        own units, where ``period`` is a step count).
+
+        Args:
+            variable_name: Variable to decompose (default: every temporal variable).
+            n_harmonics: Number of harmonics K (>= 1).
+            period: The fundamental period in days (``365.25`` = an annual cycle) for a datetime
+                axis, or in the axis's own units for a positional one.
+
+        Returns:
+            MeshDataset: A new dataset whose variables carry the ``2 * n_harmonics + 1`` bands
+            along a ``harmonic`` axis.
+
+        Raises:
+            ValueError: No variable has a time dimension.
+        """
+        self._ds._require_variable_name("harmonic", variable_name)
+        self._ds._alongtime_coord("harmonic")
+        return self._ds._fit_alongtime(
+            variable_name,
+            lambda values, axis, nodata, coord: _timeseries.harmonic_axis(
+                values,
+                coord,
+                axis=axis,
+                n_harmonics=n_harmonics,
+                period=period,
+                nodata=nodata,
+            ),
+            "harmonic",
+        )
+
+    def anomaly(
+        self,
+        variable_name: str | None = None,
+        *,
+        climatology: str = "month",
+        z: bool = True,
+    ) -> MeshDataset:
+        """Per-element departure from a per-calendar-group climatology (#1712).
+
+        The mesh counterpart of :meth:`NetCDF.anomaly <pyramids.netcdf.NetCDF.anomaly>` and
+        :meth:`DatasetCollection.anomaly <pyramids.dataset.DatasetCollection.anomaly>`, over the
+        same kernel. Keeps the time axis: each step becomes its anomaly (or z-score) against the
+        normal for its calendar group. The grouping reads each variable's decoded time stamps,
+        so a model calendar groups day-of-year correctly.
+
+        Gaps stay gaps; under ``z=True`` a calendar group with fewer than two valid samples, or
+        zero spread, yields ``NaN`` for its steps.
+
+        Args:
+            variable_name: Variable to de-seasonalise (default: every temporal variable).
+            climatology: ``"month"`` (group by calendar month) or ``"doy"`` (day-of-year).
+            z: Standardise by each group's standard deviation (a z-score) when ``True``;
+                otherwise the plain anomaly ``x - mu``.
+
+        Returns:
+            MeshDataset: A new dataset of the same shape, each step the anomaly of the input
+            step.
+
+        Raises:
+            ValueError: No variable has a time dimension, or ``climatology`` is neither
+                ``"month"`` nor ``"doy"``.
+        """
+        self._ds._require_variable_name("anomaly", variable_name)
+        self._ds._alongtime_coord("anomaly")
+        return self._ds._map_alongtime(
+            "anomaly",
+            variable_name,
+            lambda values, axis, nodata, coord: _timeseries.anomaly_axis(
+                values,
+                coord,
+                axis=axis,
+                climatology=climatology,
+                z=z,
+                nodata=nodata,
             ),
         )
 

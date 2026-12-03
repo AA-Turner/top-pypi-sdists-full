@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: baseten_performance_client
-Version: 0.1.21
+Version: 0.1.23
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -172,6 +172,11 @@ Comparison against `pip install openai` for `/v1/embeddings`. Tested with the `.
 ### General Batch POST
 
 The batch_post method is generic. It can be used to send POST requests to any URL, not limited to Baseten endpoints. The input and output can be any JSON item.
+
+Requests use JSON by default. For an endpoint that accepts MessagePack, pass
+`RequestProcessingPreference(request_body_format="msgpack")`. The client sets
+`Content-Type: application/msgpack` and handles response negotiation separately.
+Pre-serialized JSON bytes are converted to MessagePack when this option is enabled.
 
 #### Synchronous Batch POST
 ```python

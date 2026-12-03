@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 
 from pydantic import Field, model_validator
@@ -58,7 +59,7 @@ ATTEMPT_KIND_FIELDS = {AttemptKind.START: "start", AttemptKind.PROGRESS: "progre
 _GENERATOR, _TRAINER, _SCORER, _HARBOR, _ATTEMPT, _REREAD = (PartRole.GENERATOR, PartRole.TRAINER, PartRole.SCORER,
                                                              PartRole.HARBOR, PartRole.ATTEMPT, PartRole.REREAD)
 _TASK = ("task_key", "scenario")
-_CONTENT = ("group_key", "segment", "segment_count", "split", "scheduled_step", "generated_by", "response",
+_CONTENT = ("group_key", "segment", "segment_count", "scheduled_step", "generated_by", "response",
             "response_blob", "finish_reason", "prompt_tokens", "response_tokens", "timing", "engine_stats", "sampling",
             "tokens", "events", "evidence_ref")
 #: The turns: the generator's, else a Harbor trial's read from its folder after Harbor's secret scrub (T27), else a
@@ -87,6 +88,9 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     **dict.fromkeys(("environment", "trace_span_id"), (_HARBOR, _GENERATOR)),
     **dict.fromkeys(("heartbeat_at", "last_command_at", "attempt_kind", *ATTEMPT_KIND_FIELDS.values()), (_ATTEMPT,)),
     "attempt_key": (_GENERATOR, _ATTEMPT),
+    #: A live attempt names its split in its start part, so an eval try reads eval before its sample lands
+    #: (`GENERATOR_DECIDES`).
+    "split": (_GENERATOR, _ATTEMPT),
     #: The episode labels a live attempt can name before its sample lands; the rest are the generator's (D7). A Harbor
     #: trial names its dataset as the environment, also where a trainer's generator part holds the content.
     **dict.fromkeys(("episode_key", "agent"), (_GENERATOR, _ATTEMPT)),
@@ -101,6 +105,17 @@ CONVERSATION_FIELDS = ("turns", "turns_blob", "turns_source")
 #: Fields a read unions over every selected part instead of picking one: by key (by `name` for scored_by),
 #: the owner order above breaking a tie.
 UNION_FIELDS = frozenset({"scored_by", "reward_parts", "metrics", "extras"})
+#: Fields a read takes from the generator alone once its part is in, even naming none (an SDK leaves `train` out of
+#: `split`): an attempt's holds only until then.
+GENERATOR_DECIDES = frozenset({"split"})
+
+
+def get_present_owners(name: str, roles: Collection[PartRole]) -> tuple[PartRole, ...]:
+    """`name`'s owners among `roles`, in read order; the generator alone for `GENERATOR_DECIDES` once it is among
+    them. A stored (SQL) merge passes every role: its facts keep no attempt `split`, so it reads the generator's."""
+    if name in GENERATOR_DECIDES and PartRole.GENERATOR in roles:
+        return (PartRole.GENERATOR,)
+    return tuple(role for role in FIELD_OWNERS[name] if role in roles)
 #: What a part carries besides its role: the producer-writable fields of `Sample`.
 PART_FIELDS = tuple(name for name in Sample.model_fields if name in FIELD_OWNERS)
 _SAMPLE_PART = Sample.project(
@@ -156,6 +171,8 @@ class SamplePartIn(_SAMPLE_PART):
         for kind, name in ATTEMPT_KIND_FIELDS.items():
             if getattr(self, name) is not None and self.attempt_kind is not kind:
                 raise ValueError(f"only an attempt_kind={kind} part sends `{name}`")
+        if self.split is not None and self.attempt_kind is not AttemptKind.START:
+            raise ValueError("only an attempt_kind=start part names its `split`")
         if self.attempt_kind is AttemptKind.END and self.end is None:
             raise ValueError("an end part says how it ended (`end.outcome`)")
         is_canceled = self.end is not None and self.end.outcome is AttemptOutcome.CANCELED

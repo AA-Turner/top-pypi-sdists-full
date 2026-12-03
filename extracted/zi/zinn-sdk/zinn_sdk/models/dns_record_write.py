@@ -21,10 +21,10 @@ class DnsRecordWrite:
 
         Attributes:
             name (str): The record name — `@`/empty for the apex, or a relative/absolute host. Example: www.
-            type_ (DnsRecordType): A DNS resource-record type the shared editor supports (docs/31 §5.2). Not every provider
-                holds every type: the record list's `supported_types` names the ones this zone's provider can hold, and a write
-                of any other type is refused with `422` (`refusal.dns.typeNotSupported`). `DS` is not here because it lives in
-                the parent zone (the registrar's DNSSEC call); `SOA` is the provider's own.
+            type_ (DnsRecordType): A DNS resource-record type the shared editor supports. Not every provider holds every
+                type: the record list's `supported_types` names the ones this zone's provider can hold, and a write of any other
+                type is refused with `422` (`refusal.dns.typeNotSupported`). `DS` is not here because it lives in the parent
+                zone (the registrar's DNSSEC call); `SOA` is the provider's own.
 
                 Value grammar for the structured types (stored in one canonical spelling): `SRV` `weight port target` with
                 `priority`; `CAA` `flags tag "value"` (tag `issue`, `issuewild`, `iodef`, `issuemail`, `issuevmc`,

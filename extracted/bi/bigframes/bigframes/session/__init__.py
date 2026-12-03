@@ -1263,7 +1263,7 @@ class Session(
         local_block = blocks.Block.from_pyarrow(pa_table, self)
         return dataframe.DataFrame(local_block)
 
-    def read_csv(
+    def read_csv(  # type: ignore[bad-override]
         self,
         filepath_or_buffer: str | IO["bytes"],
         *,
@@ -1470,7 +1470,7 @@ class Session(
                     df[column] = df[column].astype(dtype)
         return df
 
-    def read_pickle(
+    def read_pickle(  # type: ignore[bad-override]
         self,
         filepath_or_buffer: FilePath | ReadPickleBuffer,
         compression: CompressionOptions = "infer",
@@ -1516,7 +1516,7 @@ class Session(
             table_id = self._loader.load_file(path, job_config=job_config)
             return self._loader.read_gbq_table(table_id)
         else:
-            if "*" in path:
+            if isinstance(path, str) and "*" in path:
                 raise ValueError(
                     "The provided path contains a wildcard character (*), which is not "
                     "supported by the current engine. To read files from wildcard paths, "
@@ -1618,7 +1618,7 @@ class Session(
         table_id = self._loader.load_file(path, job_config=job_config)
         return self._loader.read_gbq_table(table_id)
 
-    def read_json(
+    def read_json(  # type: ignore[bad-override]
         self,
         path_or_buf: str | IO["bytes"],
         *,
@@ -1893,9 +1893,11 @@ class Session(
                 the function, and leaves it for the user to manage the function
                 and the associated cloud function directly.
             packages (str[], Optional):
-                Explicit name of the external package dependencies. Each dependency
-                is added to the `requirements.txt` as is, and can be of the form
-                supported in https://pip.pypa.io/en/stable/reference/requirements-file-format/.
+                Explicit names of the external package dependencies as PEP 508
+                dependency specifiers (for example, ``"numpy"`` or
+                ``"pandas>=2.0.0"``). Pip options/flags (such as
+                ``--extra-index-url``), direct URL references, and multi-line
+                entries are not supported.
             cloud_function_service_account (str):
                 Service account to use for the cloud functions. If "default" provided
                 then the default service account would be used. See
@@ -2172,10 +2174,11 @@ class Session(
                 this function, and leaves it for the user to manage the function
                 directly.
             packages (str[], Optional):
-                Explicit name of the external package dependencies. Each
-                dependency is added to the `requirements.txt` as is, and can be
-                of the form supported in
-                https://pip.pypa.io/en/stable/reference/requirements-file-format/.
+                Explicit names of the external package dependencies as PEP 508
+                dependency specifiers (for example, ``"numpy"`` or
+                ``"pandas>=2.0.0"``). Pip options/flags (such as
+                ``--extra-index-url``), direct URL references, and multi-line
+                entries are not supported.
             max_batching_rows (int, Optional):
                 The maximum number of rows in each batch. If you specify
                 max_batching_rows, BigQuery determines the number of rows in a
@@ -2488,12 +2491,13 @@ class Session(
         connection_parts = connection.split(".")
         assert len(connection_parts) == 3
 
-        self.bqconnectionmanager.create_bq_connection(
-            project_id=connection_parts[0],
-            location=connection_parts[1],
-            connection_id=connection_parts[2],
-            iam_role=iam_role,
-        )
+        if not self._skip_bq_connection_check:
+            self.bqconnectionmanager.create_bq_connection(
+                project_id=connection_parts[0],
+                location=connection_parts[1],
+                connection_id=connection_parts[2],
+                iam_role=iam_role,
+            )
 
         return connection
 

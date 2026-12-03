@@ -99,7 +99,7 @@ def sync_detailed(
 ) -> Response[Any | Error | SiteFormResult]:
     """Send a static site's form to a mailbox on that site's own domain.
 
-     **Anonymous** — the house form backend for a STATIC site we host (docs/1185). A plain HTML `<form
+     **Anonymous** — the house form backend for a STATIC site we host. A plain HTML `<form
     method="post">` on the site posts here; the engine e-mails the answers to `<_to>@<the site's
     domain>` with the visitor as `Reply-To`, sends the visitor a short confirmation, and **stores
     nothing**.
@@ -113,7 +113,9 @@ def sync_detailed(
     A browser form gets a `303` back to the same site: `_next?sent=1` on success,
     `_back?sent=0&reason=<code>` on refusal. A caller sending `Accept: application/json` gets JSON and a
     status code instead. Every body field not starting with `_` is a question and its answer, mailed in
-    the order sent.
+    the order sent, except the visitor opt-in box (`zinn_optin`, `zinn_optin_v`, `zinn_optin_locale`):
+    when ticked, and only after every check above passed, the visitor's address is handed to the site
+    opt-in intake as evidence; that box never blocks or changes the mail.
 
     Args:
         origin (str | Unset):
@@ -125,7 +127,7 @@ def sync_detailed(
             same name, which the engine reads as a list exactly as it does a repeated urlencoded key.
             ⛔ Kept a plain string on purpose: openapi-python-client 0.29.1 emits unparseable Python
             for a multipart body whose `additionalProperties` is a `oneOf` or an `array` (the zinn-sdk
-            release failed on it, D60130); `scripts/sdk-release.py --check-spec` refuses that shape.
+            release failed on it); `scripts/sdk-release.py --check-spec` refuses that shape.
         body (SiteFormSubmission): Reserved fields start with `_`; every other field is one
             question and its answer (repeat a name for several answers, e.g. checkboxes). Up to 80
             questions, 5000 characters per answer.
@@ -158,7 +160,7 @@ def sync(
 ) -> Any | Error | SiteFormResult | None:
     """Send a static site's form to a mailbox on that site's own domain.
 
-     **Anonymous** — the house form backend for a STATIC site we host (docs/1185). A plain HTML `<form
+     **Anonymous** — the house form backend for a STATIC site we host. A plain HTML `<form
     method="post">` on the site posts here; the engine e-mails the answers to `<_to>@<the site's
     domain>` with the visitor as `Reply-To`, sends the visitor a short confirmation, and **stores
     nothing**.
@@ -172,7 +174,9 @@ def sync(
     A browser form gets a `303` back to the same site: `_next?sent=1` on success,
     `_back?sent=0&reason=<code>` on refusal. A caller sending `Accept: application/json` gets JSON and a
     status code instead. Every body field not starting with `_` is a question and its answer, mailed in
-    the order sent.
+    the order sent, except the visitor opt-in box (`zinn_optin`, `zinn_optin_v`, `zinn_optin_locale`):
+    when ticked, and only after every check above passed, the visitor's address is handed to the site
+    opt-in intake as evidence; that box never blocks or changes the mail.
 
     Args:
         origin (str | Unset):
@@ -184,7 +188,7 @@ def sync(
             same name, which the engine reads as a list exactly as it does a repeated urlencoded key.
             ⛔ Kept a plain string on purpose: openapi-python-client 0.29.1 emits unparseable Python
             for a multipart body whose `additionalProperties` is a `oneOf` or an `array` (the zinn-sdk
-            release failed on it, D60130); `scripts/sdk-release.py --check-spec` refuses that shape.
+            release failed on it); `scripts/sdk-release.py --check-spec` refuses that shape.
         body (SiteFormSubmission): Reserved fields start with `_`; every other field is one
             question and its answer (repeat a name for several answers, e.g. checkboxes). Up to 80
             questions, 5000 characters per answer.
@@ -212,7 +216,7 @@ async def asyncio_detailed(
 ) -> Response[Any | Error | SiteFormResult]:
     """Send a static site's form to a mailbox on that site's own domain.
 
-     **Anonymous** — the house form backend for a STATIC site we host (docs/1185). A plain HTML `<form
+     **Anonymous** — the house form backend for a STATIC site we host. A plain HTML `<form
     method="post">` on the site posts here; the engine e-mails the answers to `<_to>@<the site's
     domain>` with the visitor as `Reply-To`, sends the visitor a short confirmation, and **stores
     nothing**.
@@ -226,7 +230,9 @@ async def asyncio_detailed(
     A browser form gets a `303` back to the same site: `_next?sent=1` on success,
     `_back?sent=0&reason=<code>` on refusal. A caller sending `Accept: application/json` gets JSON and a
     status code instead. Every body field not starting with `_` is a question and its answer, mailed in
-    the order sent.
+    the order sent, except the visitor opt-in box (`zinn_optin`, `zinn_optin_v`, `zinn_optin_locale`):
+    when ticked, and only after every check above passed, the visitor's address is handed to the site
+    opt-in intake as evidence; that box never blocks or changes the mail.
 
     Args:
         origin (str | Unset):
@@ -238,7 +244,7 @@ async def asyncio_detailed(
             same name, which the engine reads as a list exactly as it does a repeated urlencoded key.
             ⛔ Kept a plain string on purpose: openapi-python-client 0.29.1 emits unparseable Python
             for a multipart body whose `additionalProperties` is a `oneOf` or an `array` (the zinn-sdk
-            release failed on it, D60130); `scripts/sdk-release.py --check-spec` refuses that shape.
+            release failed on it); `scripts/sdk-release.py --check-spec` refuses that shape.
         body (SiteFormSubmission): Reserved fields start with `_`; every other field is one
             question and its answer (repeat a name for several answers, e.g. checkboxes). Up to 80
             questions, 5000 characters per answer.
@@ -269,7 +275,7 @@ async def asyncio(
 ) -> Any | Error | SiteFormResult | None:
     """Send a static site's form to a mailbox on that site's own domain.
 
-     **Anonymous** — the house form backend for a STATIC site we host (docs/1185). A plain HTML `<form
+     **Anonymous** — the house form backend for a STATIC site we host. A plain HTML `<form
     method="post">` on the site posts here; the engine e-mails the answers to `<_to>@<the site's
     domain>` with the visitor as `Reply-To`, sends the visitor a short confirmation, and **stores
     nothing**.
@@ -283,7 +289,9 @@ async def asyncio(
     A browser form gets a `303` back to the same site: `_next?sent=1` on success,
     `_back?sent=0&reason=<code>` on refusal. A caller sending `Accept: application/json` gets JSON and a
     status code instead. Every body field not starting with `_` is a question and its answer, mailed in
-    the order sent.
+    the order sent, except the visitor opt-in box (`zinn_optin`, `zinn_optin_v`, `zinn_optin_locale`):
+    when ticked, and only after every check above passed, the visitor's address is handed to the site
+    opt-in intake as evidence; that box never blocks or changes the mail.
 
     Args:
         origin (str | Unset):
@@ -295,7 +303,7 @@ async def asyncio(
             same name, which the engine reads as a list exactly as it does a repeated urlencoded key.
             ⛔ Kept a plain string on purpose: openapi-python-client 0.29.1 emits unparseable Python
             for a multipart body whose `additionalProperties` is a `oneOf` or an `array` (the zinn-sdk
-            release failed on it, D60130); `scripts/sdk-release.py --check-spec` refuses that shape.
+            release failed on it); `scripts/sdk-release.py --check-spec` refuses that shape.
         body (SiteFormSubmission): Reserved fields start with `_`; every other field is one
             question and its answer (repeat a name for several answers, e.g. checkboxes). Up to 80
             questions, 5000 characters per answer.

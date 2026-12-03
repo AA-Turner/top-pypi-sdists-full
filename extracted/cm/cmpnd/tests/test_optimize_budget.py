@@ -44,7 +44,9 @@ def test_optimize_refuses_a_run_with_no_budget():
 def test_optimize_refuses_two_budgets():
     """Refused rather than ranked. GEPA's precedence would silently drop one, and a
     caller who set both disagreed with themselves about how much to spend."""
-    with pytest.raises(ValueError, match=r"more than one budget.*\['auto', 'max_full_evals', 'max_metric_calls'\]"):
+    with pytest.raises(
+        ValueError, match=r"more than one budget.*\['auto', 'max_full_evals', 'max_metric_calls', 'max_proposals'\]"
+    ):
         _sdk().optimize_deployment(
             "d_0123456789ab",
             optimizer="gepa",
@@ -146,3 +148,74 @@ def test_the_declaration_about_code_travels_only_when_it_is_made():
             assert "may_author_code" not in sent[0], "an unset declaration must not be sent"
         else:
             assert sent[0]["may_author_code"] is want
+
+
+# Every combination of the budget terms, and whether a run states a budget with it: one
+# term, or max_proposals with max_metric_calls, which stops at whichever the run reaches
+# first. The optimizer's Config.validate and serve's checkGEPABudget hold the same rule.
+_BUDGET_COMBINATIONS = [
+    ({"max_proposals": 10}, True),
+    ({"max_metric_calls": 400}, True),
+    ({"auto": "light"}, True),
+    ({"config": {"max_full_evals": 2}}, True),
+    ({"max_proposals": 10, "max_metric_calls": 400}, True),
+    ({"max_proposals": 10, "config": {"max_metric_calls": 400}}, True),
+    ({}, False),
+    ({"max_proposals": 0}, False),
+    ({"max_proposals": -2}, False),
+    ({"max_proposals": True}, False),
+    ({"max_proposals": 2.5}, False),
+    ({"max_proposals": 10, "auto": "light"}, False),
+    ({"max_proposals": 10, "config": {"max_full_evals": 2}}, False),
+    ({"max_metric_calls": 400, "auto": "light"}, False),
+    ({"max_proposals": 10, "max_metric_calls": 400, "auto": "light"}, False),
+    ({"auto": "light", "config": {"max_full_evals": 2}}, False),
+]
+
+
+@pytest.mark.parametrize(("budget", "accepted"), _BUDGET_COMBINATIONS)
+def test_apply_budget_holds_every_combination_to_the_rule(budget, accepted):
+    config = dict(budget.get("config", {}))
+    arguments = {
+        "max_metric_calls": budget.get("max_metric_calls"),
+        "auto": budget.get("auto"),
+        "max_proposals": budget.get("max_proposals"),
+    }
+    if accepted:
+        optimization._apply_budget(config, **arguments)
+        for key in ("max_metric_calls", "auto", "max_proposals"):
+            if budget.get(key) is not None:
+                assert config[key] == budget[key]
+    else:
+        with pytest.raises(ValueError, match="budget"):
+            optimization._apply_budget(config, **arguments)
+
+
+def test_a_refusal_names_the_proposal_budget_and_the_pair():
+    with pytest.raises(ValueError) as refused:
+        optimization._apply_budget({}, max_metric_calls=None, auto=None, max_proposals=None)
+    message = str(refused.value)
+    assert "max_proposals=N" in message and "max_metric_calls" in message and "both" in message
+
+
+def test_a_proposal_budget_reaches_the_runs_config(monkeypatch):
+    """`max_proposals` rides the run's config to serve, beside the reflection model."""
+    monkeypatch.setattr(optimization, "_deployment_signature_facts", lambda *args: None)
+    seen: list[dict] = []
+
+    def reached(*args, **kwargs):
+        seen.append(kwargs["config"])
+        raise RuntimeError("reached the step loop")
+
+    monkeypatch.setattr(optimization, "_run_optimization", reached)
+    with pytest.raises(RuntimeError, match="reached the step loop"):
+        _sdk().optimize_deployment(
+            "d_0123456789ab",
+            optimizer="gepa",
+            trainset=[],
+            valset=[],
+            metric=_feedback_metric,
+            reflection_lm="openai/gpt-4o",
+            max_proposals=10,
+        )
+    assert seen and seen[0]["max_proposals"] == 10

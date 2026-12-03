@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Iterable
 
 EVENT_BRIEFING = "briefing"
@@ -114,6 +115,16 @@ EVENT_VERIFICATION = "verification"
 # future parser can resolve `target=`/`issue=` back to the new issue without
 # re-scraping comment text.
 EVENT_WRONG_REPO = "wrong_repo"
+# #4286: a native-evidence leg's result — routed to a capability-matched
+# host, ran the `mac-native` driver (launch + settle + capture, or the
+# issue/repo's own spec steps) there, and either carries the resulting
+# window capture(s) or names why none exist. Posted on BOTH the issue and
+# the PR, on success as well as failure (#4284: the point is a human- and
+# reviewer-visible picture, not a pass/fail gate by itself) — distinct from
+# EVENT_VERIFICATION (that one narrates a MERGE; this narrates one native
+# run, which can happen well before merge, and sometimes with nothing to
+# merge at all when it comes back "no capable host").
+EVENT_NATIVE_EVIDENCE = "native_evidence"
 
 
 @dataclass
@@ -1199,4 +1210,105 @@ def format_verification(
         "_Assembled automatically by the coordinator from board state and "
         "the merged diff — not worker-authored._",
     ]
+    return "\n".join(lines)
+
+
+def format_native_evidence(
+    *,
+    assignment_id: str,
+    capability: str,
+    machine_name: str | None,
+    tests: Iterable[dict] = (),
+    capture_paths: Iterable[str] = (),
+    capture_urls: Iterable[str | None] = (),
+    unavailable_reason: str | None = None,
+    routing_note: str | None = None,
+) -> str:
+    """Build the #4286 native-evidence comment.
+
+    *tests* is the normalized ``{"id", "status", "message", ...}`` list
+    :func:`coord.mac_native_driver.run_evidence_capture` (or the GTK/
+    Windows equivalents) already produce — this never re-derives pass/fail
+    from raw driver output, only formats what the driver itself verdicted.
+    *capture_paths* are the on-disk PNG(s) a caller wrote from any
+    ``capture_b64`` entries (mirrors :class:`coord.bugbash.BugFinding`'s
+    own ``captures`` field — a path/description, never an inline upload;
+    #3487 deliberately doesn't specify an artifact store, and this reuses
+    that same convention rather than inventing a second one). *capture_urls*
+    are linkable (``raw.githubusercontent.com``) URLs for the same captures,
+    paired with *capture_paths* by position: an entry with a URL renders as
+    an inline Markdown image so the PNG itself is visible on the PR/issue,
+    and an entry whose URL is ``None`` (or missing, when *capture_urls* is
+    shorter) falls back to its own bare path — one failed upload never
+    hides that capture, nor any other. Pass *machine_name* and
+    leave *tests*/*capture_paths*/*capture_urls* empty with
+    *unavailable_reason* set when :func:`coord.dispatch.
+    route_native_evidence_host` found no capable host at all (#4284's
+    "park, don't merge, when the only thing missing is the native check"
+    case) — the comment then names why, instead of silently omitting
+    evidence a reviewer would otherwise expect to find here. *routing_note*
+    is an optional one-line caveat — e.g. the host this leg was routed to
+    versus the host that actually ran it — surfaced right under "Ran on"
+    rather than silently reconciled.
+
+    Posted on success as well as failure (#4284) — there is no verdict
+    computed here at all, deliberately: this is evidence for a human (and
+    the #4287 review gate) to look at, not a second pass/fail gate of its
+    own.
+    """
+    tests = list(tests)
+    capture_paths = list(capture_paths)
+    capture_urls = list(capture_urls)
+    marker = _marker(
+        EVENT_NATIVE_EVIDENCE,
+        assignment=assignment_id,
+        capability=capability,
+        machine=machine_name or "",
+    )
+    lines = [
+        f"## 📸 Coordinator: Native evidence ({capability})",
+        marker,
+    ]
+    if unavailable_reason:
+        lines += [
+            "**No capable host was available.**",
+            "",
+            unavailable_reason,
+            "",
+            "Parked — needs native evidence.",
+        ]
+        return "\n".join(lines)
+
+    lines.append(f"**Ran on:** `{machine_name}`")
+    if routing_note:
+        lines.append(f"_{routing_note}_")
+    lines.append("")
+    if not tests:
+        lines += [
+            "**No structured result at all** — the native driver produced "
+            "zero steps. A run with zero observed steps can never certify "
+            "this artifact (#2096: unconfirmed success is a defect).",
+        ]
+    else:
+        status_icon = {"pass": "✅", "fail": "❌", "unavailable": "⚠️"}
+        lines.append("### Steps")
+        for t in tests:
+            status = str(t.get("status", "?"))
+            icon = status_icon.get(status, "•")
+            line = f"- {icon} `{t.get('id', '')}` — {status}"
+            message = str(t.get("message", "") or "")
+            if message:
+                line += f": {message}"
+            lines.append(line)
+
+    captures = list(zip_longest(capture_paths, capture_urls))
+    if captures:
+        lines.append("")
+        lines.append("### Window capture(s)")
+        for path, url in captures:
+            if url:
+                lines.append(f"![native capture]({url})")
+            elif path:
+                lines.append(f"- `{path}` (not uploaded — on the capture host's disk only)")
+
     return "\n".join(lines)

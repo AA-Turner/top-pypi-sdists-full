@@ -91,9 +91,9 @@ quality:
   local_gates: []
 
   # Every tool below takes a bare mode (`blocking` / `warn` / `disabled`) or a
-  # mapping carrying `mode` plus options. A SECURITY tool (gitleaks, semgrep,
-  # ruff_security, pip_audit, audit, deny, osv_scanner, gosec, govulncheck) set
-  # BELOW the default shipped here needs a `reason` in that mapping, or the
+  # mapping carrying `mode` plus options. A SECURITY tool (blocked_words,
+  # gitleaks, semgrep, ruff_security, pip_audit, audit, deny, osv_scanner, gosec,
+  # govulncheck) set BELOW the default shipped here needs a `reason` in that mapping, or the
   # stage fails:
   #
   #   pip_audit:
@@ -102,6 +102,9 @@ quality:
   #
   # Matching the shipped default is not a downgrade and needs nothing.
   # See docs/quality-gate.md#relaxing-a-security-gate.
+  # Customer names (the HYPERCI_BLOCKED_WORDS org secret) in tracked files,
+  # commit messages and PR text. Runs in the commit-check job.
+  blocked_words: blocking
   gitleaks: blocking
   semgrep: warn              # Semgrep SAST (cross-language) - runs once at dispatch, like gitleaks
   # Each shipped dependency's licence against config/licensing.yaml. A
@@ -235,7 +238,8 @@ quality:
     audit: blocking
     osv_scanner: warn          # malicious-package (MAL-*) scan; OSV feed not in RustSec
     deny: blocking
-    features: all
+    # `features` is unset on purpose: unset, quality takes test.rust.features,
+    # else "all" (dispatch._normalize_rust_features).
     # Feature-matrix check: clippy on each feature alone. Catches a module
     # behind feature X using a crate only feature Y declares, and a lint that
     # fires only on a single-feature build. Always-on. Opt-out with a reason.
@@ -363,6 +367,8 @@ test:
 
   rust:
     tier: all
+    # "all", not quality's feature matrix: a full suite needs every feature,
+    # testcontainers included. Unset quality.rust.features falls back here.
     features: all
     # Test runner. `auto` takes cargo-nextest when installed and cargo test
     # when not; `true` REQUIRES nextest and fails the stage without it;

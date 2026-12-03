@@ -17,7 +17,7 @@ T = TypeVar("T", bound="DismissAdsBidStrategySwitchResponse200")
 class DismissAdsBidStrategySwitchResponse200:
     """
     Attributes:
-        data (AdsBidLadderRow): One campaign on the bid-strategy ladder (za-183, docs/1006 §39).
+        data (AdsBidLadderRow): One campaign on the bid-strategy ladder.
     """
 
     data: AdsBidLadderRow

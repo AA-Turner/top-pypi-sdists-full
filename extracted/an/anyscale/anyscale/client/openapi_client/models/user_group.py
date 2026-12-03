@@ -243,7 +243,7 @@ class UserGroup(object):
     def source(self):
         """Gets the source of this UserGroup.  # noqa: E501
 
-        Where the group came from: created in the console ('user') or synced from an identity provider directory ('scim').  # noqa: E501
+        Where the group came from: managed in Anyscale ('user'), including a group a deleted directory released, or synced from an identity provider directory ('scim').  # noqa: E501
 
         :return: The source of this UserGroup.  # noqa: E501
         :rtype: str
@@ -254,7 +254,7 @@ class UserGroup(object):
     def source(self, source):
         """Sets the source of this UserGroup.
 
-        Where the group came from: created in the console ('user') or synced from an identity provider directory ('scim').  # noqa: E501
+        Where the group came from: managed in Anyscale ('user'), including a group a deleted directory released, or synced from an identity provider directory ('scim').  # noqa: E501
 
         :param source: The source of this UserGroup.  # noqa: E501
         :type: str

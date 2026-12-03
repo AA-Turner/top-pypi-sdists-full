@@ -1032,6 +1032,7 @@ class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, StrictAdapter):
         valid_from_column: str,
         valid_to_column: str,
         initial_valid_from: str | None,
+        updated_at_type: str | None = None,
     ) -> tuple[str, ...]:
         return self.render_create_table_as(
             destination=destination,
@@ -1043,6 +1044,7 @@ class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, StrictAdapter):
                 valid_from_column=valid_from_column,
                 valid_to_column=valid_to_column,
                 initial_valid_from=initial_valid_from,
+                updated_at_type=updated_at_type,
                 current_timestamp=self.render_current_timestamp(),
             ),
         )
@@ -1050,30 +1052,20 @@ class BaseAdapter(RetentionAdapterMixin, RunsTableMixin, StrictAdapter):
     def render_apply_timestamp_snapshot_changes(
         self,
         *,
-        destination: str,
-        origin: str,
-        unique_key: tuple[str, ...],
+        target: SnapshotChangeTarget,
         updated_at_column: str,
         observed_at_column: str | None,
-        valid_from_column: str,
-        valid_to_column: str,
         initial_valid_from: str | None,
-        output_columns: tuple[str, ...],
         invalidate_hard_deletes: bool,
+        updated_at_type: str | None = None,
     ) -> tuple[str, ...]:
         return SnapshotSql(dialect=self._snapshot_sql_dialect).timestamp_changes_sql(
-            target=SnapshotChangeTarget(
-                destination=destination,
-                origin=origin,
-                unique_key=unique_key,
-                valid_from_column=valid_from_column,
-                valid_to_column=valid_to_column,
-                output_columns=output_columns,
-            ),
+            target=target,
             updated_at_column=updated_at_column,
             observed_at_column=observed_at_column,
             initial_valid_from=initial_valid_from,
             invalidate_hard_deletes=invalidate_hard_deletes,
+            updated_at_type=updated_at_type,
             current_timestamp=self.render_current_timestamp(),
         )
 
@@ -2621,12 +2613,15 @@ def _build_names_filter(
     *,
     names: tuple[str, ...] | None,
     column_name: str = "table_name",
+    fold_unquoted: bool = False,
 ) -> str:
-    """Build an AND clause filtering to the given relation names."""
+    """Build an AND clause filtering to the given relation names, or also their lowered forms."""
 
     if not names:
         return ""
-    quoted: str = ", ".join(_quote_sql_string(name) for name in names)
+    lowered: tuple[str, ...] = tuple(name.lower() for name in names) if fold_unquoted else ()
+    wanted: tuple[str, ...] = tuple(dict.fromkeys(names + lowered))
+    quoted: str = ", ".join(_quote_sql_string(name) for name in wanted)
     return f" AND {column_name} IN ({quoted})"
 
 

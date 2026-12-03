@@ -87,11 +87,11 @@ def sync_detailed(
 
     Requires `sites.view` and `billing.payment.manage`, the same pair as buying one. Through a staff-
     arranged delegation, `billing.entitlement.manage` in the delegated account is enough, on the same
-    terms as buying (`docs/1104` §7). ⛔ Not `sites.delete`: cancelling destroys no customer data, it
-    stops a cost — and putting it behind the wipe key would stop a customer turning off something they
-    are paying for. ⛔⛔ And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no
-    customer role holds that key, so the customer paying $29 a month for the managed service was the one
-    person who could not stop paying it.
+    terms as buying. ⛔ Not `sites.delete`: cancelling destroys no customer data, it stops a cost — and
+    putting it behind the wipe key would stop a customer turning off something they are paying for. ⛔⛔
+    And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no customer role holds
+    that key, so the customer paying $29 a month for the managed service was the one person who could
+    not stop paying it.
 
     The machine's recurring price falls by the add-on's amount **from the next period**. The period
     already paid for is honoured rather than clawed back.
@@ -106,7 +106,7 @@ def sync_detailed(
     customer a serial still locked to somebody else.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -139,11 +139,11 @@ def sync(
 
     Requires `sites.view` and `billing.payment.manage`, the same pair as buying one. Through a staff-
     arranged delegation, `billing.entitlement.manage` in the delegated account is enough, on the same
-    terms as buying (`docs/1104` §7). ⛔ Not `sites.delete`: cancelling destroys no customer data, it
-    stops a cost — and putting it behind the wipe key would stop a customer turning off something they
-    are paying for. ⛔⛔ And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no
-    customer role holds that key, so the customer paying $29 a month for the managed service was the one
-    person who could not stop paying it.
+    terms as buying. ⛔ Not `sites.delete`: cancelling destroys no customer data, it stops a cost — and
+    putting it behind the wipe key would stop a customer turning off something they are paying for. ⛔⛔
+    And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no customer role holds
+    that key, so the customer paying $29 a month for the managed service was the one person who could
+    not stop paying it.
 
     The machine's recurring price falls by the add-on's amount **from the next period**. The period
     already paid for is honoured rather than clawed back.
@@ -158,7 +158,7 @@ def sync(
     customer a serial still locked to somebody else.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -186,11 +186,11 @@ async def asyncio_detailed(
 
     Requires `sites.view` and `billing.payment.manage`, the same pair as buying one. Through a staff-
     arranged delegation, `billing.entitlement.manage` in the delegated account is enough, on the same
-    terms as buying (`docs/1104` §7). ⛔ Not `sites.delete`: cancelling destroys no customer data, it
-    stops a cost — and putting it behind the wipe key would stop a customer turning off something they
-    are paying for. ⛔⛔ And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no
-    customer role holds that key, so the customer paying $29 a month for the managed service was the one
-    person who could not stop paying it.
+    terms as buying. ⛔ Not `sites.delete`: cancelling destroys no customer data, it stops a cost — and
+    putting it behind the wipe key would stop a customer turning off something they are paying for. ⛔⛔
+    And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no customer role holds
+    that key, so the customer paying $29 a month for the managed service was the one person who could
+    not stop paying it.
 
     The machine's recurring price falls by the add-on's amount **from the next period**. The period
     already paid for is honoured rather than clawed back.
@@ -205,7 +205,7 @@ async def asyncio_detailed(
     customer a serial still locked to somebody else.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -236,11 +236,11 @@ async def asyncio(
 
     Requires `sites.view` and `billing.payment.manage`, the same pair as buying one. Through a staff-
     arranged delegation, `billing.entitlement.manage` in the delegated account is enough, on the same
-    terms as buying (`docs/1104` §7). ⛔ Not `sites.delete`: cancelling destroys no customer data, it
-    stops a cost — and putting it behind the wipe key would stop a customer turning off something they
-    are paying for. ⛔⛔ And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no
-    customer role holds that key, so the customer paying $29 a month for the managed service was the one
-    person who could not stop paying it.
+    terms as buying. ⛔ Not `sites.delete`: cancelling destroys no customer data, it stops a cost — and
+    putting it behind the wipe key would stop a customer turning off something they are paying for. ⛔⛔
+    And not `billing.entitlement.manage`, which is what it was until 2026-08-17: no customer role holds
+    that key, so the customer paying $29 a month for the managed service was the one person who could
+    not stop paying it.
 
     The machine's recurring price falls by the add-on's amount **from the next period**. The period
     already paid for is honoured rather than clawed back.
@@ -255,7 +255,7 @@ async def asyncio(
     customer a serial still locked to somebody else.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

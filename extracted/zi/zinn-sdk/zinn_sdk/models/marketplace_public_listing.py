@@ -47,9 +47,9 @@ class MarketplacePublicListing:
         sales_count (int):
         fields (list[MarketplacePublicField]):
         packages (list[MarketplacePackage]):
-        source_locale (str | Unset): The language the **seller** wrote this listing in (#2606 slice E), or `""` when
-            nothing has been translated and the question does not arise. ⭐ The owner's ruling was *"translate it, show the
-            original language"* — a machine translation of a third party's sales copy presented as their own words is a
+        source_locale (str | Unset): The language the **seller** wrote this listing in (slice E), or `""` when nothing
+            has been translated and the question does not arise. ⭐ The owner's ruling was *"translate it, show the original
+            language"* — a machine translation of a third party's sales copy presented as their own words is a
             misattribution, on the page where a buyer is judging that vendor. Render it as *"translated from X"* whenever
             `copy_locale` is set and differs from it.
         copy_locale (str | Unset): The language `title` and `summary` are actually IN — the requested locale when a
@@ -60,7 +60,7 @@ class MarketplacePublicListing:
         storefront_layout (MarketplaceStorefrontLayout | Unset): How a vertical's results are laid out on the public
             storefront. Owner instruction 2026-08-08: *"layouts suited to what is sold — a guest post is a list/table, not a
             product card."* A column on the vertical rather than a constant in the frontend, so adding a vertical stays
-            admin data entry (docs/83 §2).
+            admin data entry.
         category_path (None | str | Unset):
         first_party (bool | Unset): Always true: Zinn Digital® is merchant of record on every marketplace sale, so a
             storefront shows no "by …" byline on any listing (owner, s1014 MKTPLACE-r1, 2026-10-31; supersedes the
@@ -74,8 +74,8 @@ class MarketplacePublicListing:
             nothing: a signed-in buyer is offered no "show the full details" panel there, rather than one that always fails
             (s1014 MKTPLACE).
         published_at (datetime.datetime | None | Unset):
-        inclusion_items (list[MarketplaceInclusionItem] | Unset): docs/83 §4.1 — what a buyer gets, shown BEFORE they
-            pay, translated for the reader with `source_locale` on each translated row.
+        inclusion_items (list[MarketplaceInclusionItem] | Unset): what a buyer gets, shown BEFORE they pay, translated
+            for the reader with `source_locale` on each translated row.
         inclusion_revision (int | Unset):
         description (str | Unset): s1006 — the long description, plain text, translated for the reader (falls back per
             string to the source).
@@ -92,18 +92,17 @@ class MarketplacePublicListing:
             the marketplace's exchange rate (`rate` units of `currency` per dollar), or null when no current rate exists.
             `kept_verified` is true while the seller keeps it refreshed weekly. An empty object when there is no reading
             with a known MRR.
-        verified_badge (MarketplaceVerifiedBadgeType0 | None | Unset): s1014 L69 (docs/1068 §9, owner Q8) — the listing-
-            level Verified badge. Earned only by a reading Zinn® took itself from the source — Stripe payouts (`revenue`,
-            read with the seller's read-only key) or Google Analytics 4 sessions (`traffic`, read over the seller's grant) —
-            younger than the staff-set maximum age. Never a figure the seller typed or a file the seller uploaded. It says
-            what we read and when, not that the business is good. `null` when the badge switch is off or no reading is fresh
-            enough.
-        multiple (MarketplaceListingMultipleType0 | None | Unset): s1014 L69 (docs/1068 Q17) — the business multiple:
-            the asking price divided by the annual profit (12 x the listing's monthly profit), in hundredths (`250` =
-            2.50x). An ESTIMATE and NOT ADVICE (`estimate` and `not_advice` are always true). `basis` says where the profit
-            came from: `verified` (a reading Zinn® took itself), `supplied` (a file the seller uploaded) or `declared`
-            (typed by the seller, unverified). Null when the listing has no positive profit or no price, and while the
-            valuation switch is OFF (except a pilot organisation's listings).
+        verified_badge (MarketplaceVerifiedBadgeType0 | None | Unset): the listing-level Verified badge. Earned only by
+            a reading Zinn® took itself from the source — Stripe payouts (`revenue`, read with the seller's read-only key)
+            or Google Analytics 4 sessions (`traffic`, read over the seller's grant) — younger than the staff-set maximum
+            age. Never a figure the seller typed or a file the seller uploaded. It says what we read and when, not that the
+            business is good. `null` when the badge switch is off or no reading is fresh enough.
+        multiple (MarketplaceListingMultipleType0 | None | Unset): the business multiple: the asking price divided by
+            the annual profit (12 x the listing's monthly profit), in hundredths (`250` = 2.50x). An ESTIMATE and NOT ADVICE
+            (`estimate` and `not_advice` are always true). `basis` says where the profit came from: `verified` (a reading
+            Zinn® took itself), `supplied` (a file the seller uploaded) or `declared` (typed by the seller, unverified).
+            Null when the listing has no positive profit or no price, and while the valuation switch is OFF (except a pilot
+            organisation's listings).
     """
 
     id: UUID

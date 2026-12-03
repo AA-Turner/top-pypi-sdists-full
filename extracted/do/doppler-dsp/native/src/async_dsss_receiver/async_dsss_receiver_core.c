@@ -1,12 +1,18 @@
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_private.h"
+#include "doppler/correlation/correlation_core.h"
 #include "doppler/detection/detection_core.h"
+#include "doppler/dsss_receiver/sym_hold_private.h"
 #include "doppler/loop_filter/loop_filter_core.h"
 #include "doppler/state_filter/state_filter_core.h"
 #include "doppler/util/util_core.h"
+#include <assert.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+static size_t adr_chain_bound (const dp_async_dsss_receiver_state_t *s,
+                               size_t                                x_len);
 
 /* Defined below, beside the refine chain that uses it. */
 static dp_carrier_acq_state_t *
@@ -1441,13 +1447,13 @@ adr_align_skip (dp_async_dsss_receiver_state_t *s, size_t x_len)
   return (size_t)owed;
 }
 
-/* One signal's code phase: the one key, dp__adsss_same_code_phase()
- * (async_dsss_receiver_private.h), which the pool's duplicate test calls
- * too. */
+/* One signal's code phase: the one key, dp_correlator_same_code_phase()
+ * (correlation_core.h), which the pool's duplicate test calls too; here
+ * over the receiver's own code length. */
 static int
 adr_same_code_phase (double a, double b, size_t code_len)
 {
-  return dp__adsss_same_code_phase (a, b, (double)code_len);
+  return dp_correlator_same_code_phase (a, b, (double)code_len);
 }
 
 /* A dwell's peak list, strongest first, to the one this receiver takes.
@@ -1964,6 +1970,14 @@ dp_async_dsss_receiver_create (
     obj->refine_hist_len  = 0;
     obj->refine_hist_head = 0;
   }
+  /* The store holds what one call of a code period can produce, so a call of
+     up to a period always consumes, even into one slot (#2469). */
+  obj->hold_len  = 0;
+  obj->hold_cap  = adr_chain_bound (obj, obj->tsamps);
+  obj->hold_buf  = dp_xmallocn (obj->hold_cap, sizeof *obj->hold_buf);
+  obj->steps_buf = NULL;
+  obj->steps_cap = 0;
+  obj->consumed  = 0;
   return obj;
 }
 
@@ -2004,6 +2018,8 @@ dp_async_dsss_receiver_destroy (dp_async_dsss_receiver_state_t *state)
   free (state->track_rc_out_buf);
   free (state->car_wiped_buf);
   free (state->car_carry_buf);
+  free (state->hold_buf);
+  free (state->steps_buf);
   dp_correlator_destroy (state->acq);
   dp_resamp_destroy (state->srch_rs);
   free (state->srch_buf);
@@ -2033,6 +2049,9 @@ dp_async_dsss_receiver_reset (dp_async_dsss_receiver_state_t *state)
   state->doppler_hz_est      = 0.0;
   state->cn0_dbhz_est        = 0.0;
   state->refused_hits        = 0;
+  /* reset() discards held symbols, as it discards the carry */
+  state->hold_len = 0;
+  state->consumed = 0;
 }
 
 int
@@ -2107,12 +2126,60 @@ dp_async_dsss_receiver_set_telemetry (dp_async_dsss_receiver_state_t *state,
   return rc;
 }
 
-size_t
-dp_async_dsss_receiver_steps_max_out (dp_async_dsss_receiver_state_t *state)
+/* The most the tracking chain can produce from one call of x_len samples.
+ * The derivation is the header's (dp_async_dsss_receiver_steps_max_out());
+ * each term is a stage's own bound, so a stage that changes moves it. */
+static size_t
+adr_chain_bound (const dp_async_dsss_receiver_state_t *s, size_t x_len)
 {
-  (void)state;
-  return 0; /* caller falls back to allocating x_len -- always sufficient,
-               symbols emitted <= raw samples in. */
+  size_t h = s->tsamps - 1;
+  if (s->refine_hist_cap > h)
+    h = s->refine_hist_cap;
+  if (s->srch_hist_cap > h)
+    h = s->srch_hist_cap;
+  size_t run;
+  if (!dp_size_add (x_len, h, &run))
+    return SIZE_MAX;
+  const size_t parts = dp_dll_steps_max_out (s->dll, run);
+  if (parts == SIZE_MAX)
+    return SIZE_MAX;
+  const double ratio = s->rc->rate;
+  /* the stream's partials, the RateConverter's +1, and one hand-over's
+     fresh Dll close and fresh RateConverter output */
+  const double p = ceil (ratio * (double)parts) + 1.0
+                   + ceil ((double)s->segments * ratio) + 1.0;
+  size_t       bound;
+  return dp_size_from_double (p, &bound) ? bound : SIZE_MAX;
+}
+
+/* P(x_len): the chain's bound, or 0 in a state that cannot reach the chain
+ * within a call: a search-only receiver reports its hits and never seeds,
+ * a pooled one waits idle for a seed between calls, and lost (without
+ * reacquire) leaves only through reset(). */
+static size_t
+adr_steps_bound (const dp_async_dsss_receiver_state_t *s, size_t x_len)
+{
+  if (s->state == ASYNC_DSSS_RX_IDLE || s->state == ASYNC_DSSS_RX_LOST
+      || (s->state == ASYNC_DSSS_RX_SEARCHING && s->pick_want))
+    return 0;
+  return adr_chain_bound (s, x_len);
+}
+
+size_t
+dp_async_dsss_receiver_steps_max_out (dp_async_dsss_receiver_state_t *state,
+                                      size_t                          x_len)
+{
+  size_t n;
+  if (!dp_size_add (state->hold_len, adr_steps_bound (state, x_len), &n))
+    return SIZE_MAX;
+  return n;
+}
+
+size_t
+dp_async_dsss_receiver_get_consumed (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return state->consumed;
 }
 
 int
@@ -2647,10 +2714,11 @@ adr_steps (dp_async_dsss_receiver_state_t *state, const float _Complex *x,
   return n_out;
 }
 
-size_t
-dp_async_dsss_receiver_steps (dp_async_dsss_receiver_state_t *state,
-                              const float _Complex *x, size_t x_len,
-                              float _Complex *out, size_t max_out)
+/* One call's work as it was before the store: every symbol it produces is
+   written to `out`, which holds `max_out`, the call's bound plus one. */
+static size_t
+adr_steps_call (dp_async_dsss_receiver_state_t *state, const float _Complex *x,
+                size_t x_len, float _Complex *out, size_t max_out)
 {
   /* Counted up front: every tail adr_steps() recurses on ends where this
      call's input ends, so a tail of t samples starts at samples_in - t. */
@@ -2687,6 +2755,25 @@ dp_async_dsss_receiver_steps (dp_async_dsss_receiver_state_t *state,
                        : 0.0);
     }
   return n_out;
+}
+
+/* The receiver's own call, in the shape the store calls it. */
+static size_t
+adr_steps_call_cb (void *ctx, const float _Complex *x, size_t x_len,
+                   float _Complex *out, size_t max_out)
+{
+  return adr_steps_call (ctx, x, x_len, out, max_out);
+}
+
+size_t
+dp_async_dsss_receiver_steps (dp_async_dsss_receiver_state_t *state,
+                              const float _Complex *x, size_t x_len,
+                              float _Complex *out, size_t max_out)
+{
+  return dp_sym_hold_steps (state->hold_buf, &state->hold_len, state->hold_cap,
+                            &state->steps_buf, &state->steps_cap,
+                            &state->consumed, adr_steps_bound (state, x_len),
+                            adr_steps_call_cb, state, x, x_len, out, max_out);
 }
 
 int
@@ -2863,7 +2950,10 @@ dp_async_dsss_receiver_configure_chain_raw (
      anything is rebuilt: a period past what the Dll's aid takes, or an `n`
      MpskReceiver refuses, would abort the rebuild under dp_xnn (doppler#2103,
      #2421). A negative `n` is refused before the cast. */
-  if (n < 0 || !mpsk_rx_m_out_ok ((double)sps, (size_t)n, 0)
+  /* Held symbols belong to the grid that made them and size its store: a
+     grid change while any are held is refused, so the caller drains first
+     and none is dropped (#2469). */
+  if (state->hold_len || n < 0 || !mpsk_rx_m_out_ok ((double)sps, (size_t)n, 0)
       || !adr_track_chain_ok (state->code_len, state->chip_rate,
                               state->symbol_rate, segments, sps, state->spc))
     return -1;
@@ -2879,6 +2969,12 @@ dp_async_dsss_receiver_configure_chain_raw (
 
   adr_rebuild_track_chain (state, chip_phase, doppler_hz_now, segments, sps,
                            n);
+  /* The store follows the grid: the chain's bound at a code period on the
+     new one. Nothing is held (refused above), so it is resized empty. */
+  const size_t cap = adr_chain_bound (state, state->tsamps);
+  state->hold_buf
+      = dp_xreallocn (state->hold_buf, cap, sizeof *state->hold_buf);
+  state->hold_cap = cap;
   return 0;
 }
 
@@ -2919,20 +3015,23 @@ dp_async_dsss_receiver_status (const dp_async_dsss_receiver_state_t *s)
       doppler_hz = 0.0;
     }
   async_dsss_receiver_status_t r = {
-    .state                 = s->state,
-    .doppler_hz            = doppler_hz,
-    .chip_phase            = dp_async_dsss_receiver_get_chip_phase (s),
-    .code_rate             = dp_async_dsss_receiver_get_code_rate (s),
-    .cn0_dbhz_est          = s->cn0_dbhz_est,
-    .code_locked           = dp_async_dsss_receiver_get_code_locked (s),
-    .locked                = dp_async_dsss_receiver_get_locked (s),
-    .lock_metric           = s->lock_metric,
-    .lock_threshold        = dp_async_dsss_receiver_get_lock_threshold (s),
-    .car_last_error        = dp_async_dsss_receiver_get_car_last_error (s),
-    .mpsk_last_error       = dp_async_dsss_receiver_get_mpsk_last_error (s),
-    .state_samples         = s->state_samples,
-    .both_down_samples     = s->both_down_samples,
-    .refused_hits          = s->refused_hits,
+    .state                = s->state,
+    .doppler_hz           = doppler_hz,
+    .chip_phase           = dp_async_dsss_receiver_get_chip_phase (s),
+    .code_rate            = dp_async_dsss_receiver_get_code_rate (s),
+    .cn0_dbhz_est         = s->cn0_dbhz_est,
+    .code_locked          = dp_async_dsss_receiver_get_code_locked (s),
+    .locked               = dp_async_dsss_receiver_get_locked (s),
+    .carrier_locked       = dp_carrier_nda_get_locked (&s->car),
+    .demod_carrier_locked = s->rx ? dp_mpsk_receiver_get_locked (s->rx) : 0,
+    .sync_locked       = s->rx ? dp_mpsk_receiver_get_sync_locked (s->rx) : 0,
+    .lock_metric       = s->lock_metric,
+    .lock_threshold    = dp_async_dsss_receiver_get_lock_threshold (s),
+    .car_last_error    = dp_async_dsss_receiver_get_car_last_error (s),
+    .mpsk_last_error   = dp_async_dsss_receiver_get_mpsk_last_error (s),
+    .state_samples     = s->state_samples,
+    .both_down_samples = s->both_down_samples,
+    .refused_hits      = s->refused_hits,
     .carrier_lock_n_noncoh = s->car_blk,
   };
   return r;
@@ -3079,6 +3178,13 @@ dp_async_dsss_receiver_get_code_locked (
 }
 
 double
+dp_async_dsss_receiver_get_settle_time (
+    const dp_async_dsss_receiver_state_t *state)
+{
+  return dp_mpsk_receiver_get_settle_time (state->rx);
+}
+
+double
 dp_async_dsss_receiver_get_car_last_error (
     const dp_async_dsss_receiver_state_t *state)
 {
@@ -3116,7 +3222,8 @@ dp_async_dsss_receiver_state_bytes (const dp_async_dsss_receiver_state_t *s)
          + s->srch_hist_cap * sizeof (float _Complex)
          + s->tsamps * sizeof (float _Complex)
          + s->refine_hist_cap * sizeof (float _Complex)
-         + s->fine_cap * sizeof (float _Complex);
+         + s->fine_cap * sizeof (float _Complex)
+         + s->hold_cap * sizeof (float _Complex);
 }
 
 void
@@ -3163,6 +3270,8 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
     .excl_at             = s->excl_at,
     .ho_src              = (uint64_t)s->ho_src,
     .fine_n              = (uint64_t)s->fine_n,
+    .hold_cap            = (uint64_t)s->hold_cap,
+    .hold_len            = (uint64_t)s->hold_len,
   };
   memcpy (extra.pick_at, s->pick_at, sizeof extra.pick_at);
   memcpy (extra.excl, s->excl, sizeof extra.excl); /* tail kept zeroed */
@@ -3205,6 +3314,9 @@ dp_async_dsss_receiver_get_state (const dp_async_dsss_receiver_state_t *s,
   /* The fine hand-over's sums, then zeros. */
   dp_w_cf32 (&_w, s->fine_buf, s->fine_n);
   dp_w_zeros (&_w, (s->fine_cap - s->fine_n) * sizeof (float _Complex));
+  /* The held symbols, oldest first, then zeros. */
+  dp_w_cf32 (&_w, s->hold_buf, s->hold_len);
+  dp_w_zeros (&_w, (s->hold_cap - s->hold_len) * sizeof (float _Complex));
 }
 
 /* Is c the carrier loop create() builds for s (adr_build_track_chain)? The
@@ -3263,6 +3375,8 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
       || extra.srch_origin > extra.samples_in
       || extra.srch_hist_len > (uint64_t)s->srch_hist_cap
       || extra.refine_hist_cap != (uint64_t)s->refine_hist_cap
+      || extra.hold_cap != (uint64_t)s->hold_cap
+      || extra.hold_len > extra.hold_cap
       || extra.refine_hist_len
              != (extra.refine_samples_fed < extra.refine_hist_cap
                      ? extra.refine_samples_fed
@@ -3374,6 +3488,8 @@ dp_async_dsss_receiver_set_state (dp_async_dsss_receiver_state_t *s,
   dp_r_cf32 (&_r, s->refine_hist, s->refine_hist_cap);
   if (s->fine_cap)
     dp_r_cf32 (&_r, s->fine_buf, s->fine_cap);
+  dp_r_cf32 (&_r, s->hold_buf, s->hold_cap);
+  s->hold_len            = (size_t)extra.hold_len;
   s->fine_n              = (size_t)extra.fine_n;
   s->refine_hist_len     = (size_t)extra.refine_hist_len;
   s->refine_hist_head    = s->refine_hist_len % s->refine_hist_cap;

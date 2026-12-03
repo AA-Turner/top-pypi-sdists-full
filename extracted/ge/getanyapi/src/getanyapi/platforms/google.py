@@ -346,6 +346,27 @@ class GoogleTrendsInput(TypedDict, total=False):
     """The window to chart, ending now: 1h, 4h, 1d or 7d (hours and days), 1m or 3m (months), 12m, 5y, or all (back to January 2004). Buckets grow with the window: minutes up to 1d, hours for 7d, days for 1m and 3m, weeks for 12m and 5y, months for all. Default: 12m."""
 
 
+class GoogleTrendsRegionsInput(TypedDict, total=False):
+    """Input for Google Trends Regions."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    geo: NotRequired[str]
+    """Where to break interest down: an uppercase ISO country code (US, GB, DE) for one row per state or province of that country. Omit it, or send worldwide, for one row per country. Default: worldwide."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    keywords: Required[list[str]]
+    """Search terms to compare, 1 to 5, each 2 to 100 characters and without commas (e.g. ["coffee", "tea"]). One term gives each place a 0-100 interest score; several give each place the share of searches each term took there."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+    timeframe: NotRequired[
+        Literal["1h", "4h", "1d", "7d", "1m", "3m", "12m", "5y", "all"]
+    ]
+    """The window to measure, ending now: 1h, 4h, 1d or 7d (hours and days), 1m or 3m (months), 12m, 5y, or all (back to January 2004). Default: 12m."""
+
+
 class GoogleVideosInput(TypedDict, total=False):
     """Input for Google Videos."""
 
@@ -1014,6 +1035,49 @@ class GoogleTrendsPoint(BaseModel):
     )
 
 
+class GoogleTrendsRegionsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    geo: str = Field(
+        description="The place broken down: the country code you sent, or worldwide."
+    )
+    regions: list[GoogleTrendsRegionsRegion] = Field(
+        description="One row per country (worldwide) or per state or province (a country), for the places Google Trends holds data for. Places without enough searches are left out. Populated whenever the provider has data for the entity."
+    )
+    timeframe: str = Field(
+        description="The window measured: the timeframe you sent, or 12m when you sent none."
+    )
+    value_type: Literal["index", "share"] = Field(
+        alias="valueType",
+        description="What each value means. index (one term): the place's search interest on a 0-100 scale, where 100 is the place where the term is most popular as a fraction of all its searches. share (several terms): the percentage of the place's searches for these terms that each term took, so a place's values add up to about 100.",
+    )
+
+
+class GoogleTrendsRegionsRegion(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    geo: str = Field(
+        description="The place's code: an ISO country code (SG) worldwide, or a subdivision code (US-WY) inside a country. Populated whenever the provider has data for the entity."
+    )
+    name: str = Field(
+        description="The place's English name (Wyoming). Populated whenever the provider has data for the entity."
+    )
+    values: list[GoogleTrendsRegionsValue] = Field(
+        description="One value per search term, in the order you sent the terms. Populated whenever the provider has data for the entity."
+    )
+
+
+class GoogleTrendsRegionsValue(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    keyword: str = Field(
+        description="The search term this value is for. Populated whenever the provider has data for the entity."
+    )
+    value: int = Field(
+        description="The term's value in this place, read as valueType says: a 0-100 interest score for one term, or the term's percentage share for several. Populated whenever the provider has data for the entity. Range: 0 to 100."
+    )
+
+
 class GoogleVideosData(BaseModel):
     query: str = Field(description="The query that was searched.")
     results: list[GoogleVideosResult] = Field(
@@ -1271,7 +1335,7 @@ class GoogleNamespace:
         Search Google News by keyword and get fresh articles (headlines, sources,
         links, and publish times) as clean JSON.
 
-        Price: $0.00078 per request.
+        Price: $0.00076 per request.
 
         Example:
             res = client.google.news(gl="us", hl="en", query="openai")
@@ -1448,6 +1512,33 @@ class GoogleNamespace:
             "google.trends", dict(input), options
         )
         return RunResult[GoogleTrendsData].model_validate(raw)
+
+    def trends_regions(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[GoogleTrendsRegionsInput],
+    ) -> RunResult[GoogleTrendsRegionsData]:
+        """Google Trends Regions
+
+        Google Trends interest by region for up to 5 search terms: one row per
+        country worldwide, or per state or province inside one country, with each
+        term's value there. One term gives each place a 0-100 interest score;
+        several give the share of searches each term took in that place. Choose the
+        country with geo (worldwide when omitted) and the window with timeframe (the
+        past 12 months when omitted); both are echoed in the response. Places
+        without enough searches are left out. Regions only, not interest over time
+        or cities.
+
+        Price: $0.002 per request.
+
+        Example:
+            res = client.google.trends_regions(geo="US", keywords=["coffee"], timeframe="12m")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "google.trends_regions", dict(input), options
+        )
+        return RunResult[GoogleTrendsRegionsData].model_validate(raw)
 
     def videos(
         self,
@@ -1700,7 +1791,7 @@ class AsyncGoogleNamespace:
         Search Google News by keyword and get fresh articles (headlines, sources,
         links, and publish times) as clean JSON.
 
-        Price: $0.00078 per request.
+        Price: $0.00076 per request.
 
         Example:
             res = client.google.news(gl="us", hl="en", query="openai")
@@ -1877,6 +1968,33 @@ class AsyncGoogleNamespace:
             "google.trends", dict(input), options
         )
         return RunResult[GoogleTrendsData].model_validate(raw)
+
+    async def trends_regions(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[GoogleTrendsRegionsInput],
+    ) -> RunResult[GoogleTrendsRegionsData]:
+        """Google Trends Regions
+
+        Google Trends interest by region for up to 5 search terms: one row per
+        country worldwide, or per state or province inside one country, with each
+        term's value there. One term gives each place a 0-100 interest score;
+        several give the share of searches each term took in that place. Choose the
+        country with geo (worldwide when omitted) and the window with timeframe (the
+        past 12 months when omitted); both are echoed in the response. Places
+        without enough searches are left out. Regions only, not interest over time
+        or cities.
+
+        Price: $0.002 per request.
+
+        Example:
+            res = client.google.trends_regions(geo="US", keywords=["coffee"], timeframe="12m")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "google.trends_regions", dict(input), options
+        )
+        return RunResult[GoogleTrendsRegionsData].model_validate(raw)
 
     async def videos(
         self,

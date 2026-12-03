@@ -27,8 +27,8 @@ class SiteIntegrityFinding:
     Attributes:
         id (UUID):
         kind (SiteIntegrityFindingKind): core_modified, core_missing, core_extra and address come from the hourly core
-            check (docs/1027 §6); malware_file, rogue_admin, injected_content and attacker_persistence from the daily
-            intrusion deep check, V1's detectors (docs/1142).
+            check; malware_file, rogue_admin, injected_content and attacker_persistence from the daily intrusion deep check,
+            V1's detectors.
         state (SiteIntegrityFindingState):
         first_seen_at (datetime.datetime):
         last_seen_at (datetime.datetime):
@@ -42,11 +42,11 @@ class SiteIntegrityFinding:
         repaired_at (datetime.datetime | None | Unset):
         repair_note (str | Unset): Staff's free-text note in English; customer surfaces show repair_reason instead.
         repair_reason (SiteIntegrityFindingRepairReason | Unset): Why an automatic repair did not run or did not finish,
-            as a code the customer's card translates (docs/1027 §6): backup_failed = the backup taken before every automatic
-            repair failed, so nothing was changed; box_unreachable = the site's server could not be reached; repair_failed =
-            the repair ran and did not work; files_unmovable = some files sit inside a theme or plugin and are never moved
-            automatically; needs_person = what was found is left for a person to review. Empty when nothing was refused; a
-            repair that works clears it.
+            as a code the customer's card translates: backup_failed = the backup taken before every automatic repair failed,
+            so nothing was changed; box_unreachable = the site's server could not be reached; repair_failed = the repair ran
+            and did not work; files_unmovable = some files sit inside a theme or plugin and are never moved automatically;
+            needs_person = what was found is left for a person to review. Empty when nothing was refused; a repair that
+            works clears it.
         site_id (str | Unset): Staff only.
         org_id (str | Unset): Staff only.
         domain (str | Unset): Staff list only.

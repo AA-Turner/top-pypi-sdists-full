@@ -308,15 +308,23 @@ _enum_AsyncDsssReceiver_async_dsss_rx_state_name (long v)
 
 static PyObject *
 AsyncDsssReceiverObj_steps_max_out (AsyncDsssReceiverObject *self,
-                                    PyObject *Py_UNUSED (ignored))
+                                    PyObject                *args)
 {
   if (!self->handle)
     {
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
+  Py_ssize_t x_len = 0;
+  if (!PyArg_ParseTuple (args, "n", &x_len))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
   return PyLong_FromSize_t (
-      dp_async_dsss_receiver_steps_max_out (self->handle));
+      dp_async_dsss_receiver_steps_max_out (self->handle, (size_t)x_len));
 }
 
 static PyObject *
@@ -373,10 +381,9 @@ AsyncDsssReceiverObj_steps (AsyncDsssReceiverObject *self, PyObject *args,
           PyErr_SetString (PyExc_RuntimeError, "destroyed");
           return NULL;
         }
-      size_t _omax    = dp_async_dsss_receiver_steps_max_out (self->handle);
-      size_t _min_cap = _omax > (size_t)PyArray_SIZE (x_arr)
-                            ? _omax
-                            : ((size_t)PyArray_SIZE (x_arr));
+      size_t _omax = dp_async_dsss_receiver_steps_max_out (
+          self->handle, (size_t)PyArray_SIZE (x_arr));
+      size_t _min_cap = _omax;
       if (_cap < _min_cap)
         {
           PyErr_Format (PyExc_ValueError, "out has %zu elements, need >= %zu",
@@ -437,9 +444,9 @@ AsyncDsssReceiverObj_steps (AsyncDsssReceiverObject *self, PyObject *args,
       return NULL;
     }
   size_t _need = (size_t)PyArray_SIZE (x_arr);
-  size_t _cap  = dp_async_dsss_receiver_steps_max_out (self->handle);
-  if (!_cap || _cap < _need)
-    _cap = _need;
+  size_t _cap  = dp_async_dsss_receiver_steps_max_out (
+      self->handle, (size_t)PyArray_SIZE (x_arr));
+  (void)_need;
   size_t _adim_need = (size_t)(_cap);
   if (_adim_need > (size_t)NPY_MAX_INTP)
     {
@@ -556,6 +563,19 @@ static PyStructSequence_Field AsyncDsssReceiverObj_status_fields[] = {
   { "cn0_dbhz_est", "C/N0 estimate, dB-Hz (the seed's)." },
   { "code_locked", "Presence flag: the Dll's lock detector." },
   { "locked", "Health flag: the symbol-lock detector." },
+  { "carrier_locked", "The pre-despread carrier loop's lock detector (loop 1, "
+                      "the NDA tracker), dp_carrier_nda_get_locked()." },
+  { "demod_carrier_locked",
+    "The demodulator's (loop 2's) carrier lock detector, "
+    "dp_mpsk_receiver_get_locked(); 0 with no demodulator built." },
+  { "sync_locked",
+    "The demodulator's timing (sync) lock detector, "
+    "dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With "
+    "`locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, "
+    "the five flags the error-rate window opens on, each read as up only "
+    "while `state` is tracking: the flags of a receiver searching or refining "
+    "are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, \"The "
+    "error-rate window\")." },
   { "lock_metric", "cos(2*phi) over the symbols, drives `locked`." },
   { "lock_threshold", "`locked` declares strictly above this." },
   { "car_last_error", "Pre-despread loop's residual, rad (slope 1)." },
@@ -576,9 +596,9 @@ static PyStructSequence_Field AsyncDsssReceiverObj_status_fields[] = {
 static PyStructSequence_Desc AsyncDsssReceiverObj_status_desc
     = { "doppler.dsss.ReceiverStatus",
         "AsyncDsssReceiver's status record: state (0 searching, 1 refining, 2 "
-        "tracking, 4 lost), the live estimates, both lock flags, and the two "
-        "clocks in input samples.",
-        AsyncDsssReceiverObj_status_fields, 15 };
+        "tracking, 4 lost), the live estimates, the five lock flags, and the "
+        "two clocks in input samples.",
+        AsyncDsssReceiverObj_status_fields, 18 };
 static PyTypeObject *AsyncDsssReceiverObj_status_type = NULL;
 
 static PyObject *
@@ -614,21 +634,25 @@ AsyncDsssReceiverObj_status (AsyncDsssReceiverObject *self,
   PyStructSequence_SET_ITEM (_o, 4, PyFloat_FromDouble (_r.cn0_dbhz_est));
   PyStructSequence_SET_ITEM (_o, 5, PyLong_FromLong ((long)_r.code_locked));
   PyStructSequence_SET_ITEM (_o, 6, PyLong_FromLong ((long)_r.locked));
-  PyStructSequence_SET_ITEM (_o, 7, PyFloat_FromDouble (_r.lock_metric));
-  PyStructSequence_SET_ITEM (_o, 8, PyFloat_FromDouble (_r.lock_threshold));
-  PyStructSequence_SET_ITEM (_o, 9, PyFloat_FromDouble (_r.car_last_error));
-  PyStructSequence_SET_ITEM (_o, 10, PyFloat_FromDouble (_r.mpsk_last_error));
-  PyStructSequence_SET_ITEM (
-      _o, 11,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.state_samples));
-  PyStructSequence_SET_ITEM (
-      _o, 12,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.both_down_samples));
-  PyStructSequence_SET_ITEM (
-      _o, 13,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.refused_hits));
+  PyStructSequence_SET_ITEM (_o, 7, PyLong_FromLong ((long)_r.carrier_locked));
+  PyStructSequence_SET_ITEM (_o, 8,
+                             PyLong_FromLong ((long)_r.demod_carrier_locked));
+  PyStructSequence_SET_ITEM (_o, 9, PyLong_FromLong ((long)_r.sync_locked));
+  PyStructSequence_SET_ITEM (_o, 10, PyFloat_FromDouble (_r.lock_metric));
+  PyStructSequence_SET_ITEM (_o, 11, PyFloat_FromDouble (_r.lock_threshold));
+  PyStructSequence_SET_ITEM (_o, 12, PyFloat_FromDouble (_r.car_last_error));
+  PyStructSequence_SET_ITEM (_o, 13, PyFloat_FromDouble (_r.mpsk_last_error));
   PyStructSequence_SET_ITEM (
       _o, 14,
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.state_samples));
+  PyStructSequence_SET_ITEM (
+      _o, 15,
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.both_down_samples));
+  PyStructSequence_SET_ITEM (
+      _o, 16,
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.refused_hits));
+  PyStructSequence_SET_ITEM (
+      _o, 17,
       PyLong_FromUnsignedLongLong (
           (unsigned long long)_r.carrier_lock_n_noncoh));
   return _o;
@@ -1224,6 +1248,18 @@ AsyncDsssReceiver_getprop_threads (AsyncDsssReceiverObject *self,
       (long)dp_async_dsss_receiver_get_threads (self->handle));
 }
 static PyObject *
+AsyncDsssReceiver_getprop_consumed (AsyncDsssReceiverObject *self,
+                                    void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyLong_FromUnsignedLongLong (
+      (unsigned long long)dp_async_dsss_receiver_get_consumed (self->handle));
+}
+static PyObject *
 AsyncDsssReceiver_getprop_rank (AsyncDsssReceiverObject *self,
                                 void                    *Py_UNUSED (closure))
 {
@@ -1534,6 +1570,18 @@ AsyncDsssReceiver_getprop_code_locked (AsyncDsssReceiverObject *self,
   return PyLong_FromLong (
       (long)dp_async_dsss_receiver_get_code_locked (self->handle));
 }
+static PyObject *
+AsyncDsssReceiver_getprop_settle_time (AsyncDsssReceiverObject *self,
+                                       void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (
+      dp_async_dsss_receiver_get_settle_time (self->handle));
+}
 
 static PyGetSetDef AsyncDsssReceiver_getset[] = {
   { "refine_min_blocks", (getter)AsyncDsssReceiver_getprop_refine_min_blocks,
@@ -1547,6 +1595,10 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
   { "threads", (getter)AsyncDsssReceiver_getprop_threads, NULL,
     "Workers the searcher runs, the calling thread included; 1 = serial. Set "
     "with dp_async_dsss_receiver_set_threads().\n",
+    NULL },
+  { "consumed", (getter)AsyncDsssReceiver_getprop_consumed, NULL,
+    "Inputs the last dp_async_dsss_receiver_steps() call took: its x_len, or "
+    "0 when it held its input back.\n",
     NULL },
   { "rank", (getter)AsyncDsssReceiver_getprop_rank, NULL,
     "Which surviving peak of a dwell the search takes; 0 = the strongest. Set "
@@ -1670,6 +1722,10 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
     "(pfa-tuned) lock detector — the fundamental DSSS \"am I despreading\" "
     "lock, de-chattered by up/down hysteresis.\n",
     NULL },
+  { "settle_time", (getter)AsyncDsssReceiver_getprop_settle_time, NULL,
+    "Symbols a track emits before its demodulator has settled: where a "
+    "steady-state measurement of a track's symbols may start.\n",
+    NULL },
   { NULL, NULL, NULL, NULL, NULL }
 };
 
@@ -1729,6 +1785,22 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "\n"
     "Stream raw cf32 samples; emit demodulated symbols once tracking.\n"
     "\n"
+    "**No symbol is dropped** while the code loop stays within its rate\n"
+    "headroom (dp_dll_steps_max_out(): twice nominal); a loop past it, as\n"
+    "one acquiring can be, drops partials inside the Dll, before they reach\n"
+    "this receiver. Symbols held by an earlier call are delivered first, in\n"
+    "order. A call consumes its input only when nothing stays held after\n"
+    "that and its symbols fit: `P(x_len)` (see\n"
+    "dp_async_dsss_receiver_steps_max_out()) is at most the room left in out\n"
+    "plus the store, which holds what one call of a code period can produce.\n"
+    "What does not fit in out is held for the next call. A call that cannot\n"
+    "consume returns what it delivered and takes nothing:\n"
+    "dp_async_dsss_receiver_get_consumed() reads 0, and the caller calls\n"
+    "again with the same x. A C caller that sizes out below\n"
+    "dp_async_dsss_receiver_steps_max_out() for a call longer than a code\n"
+    "period meets this every time, so it must check consumed() or size out\n"
+    "from that function, as the Python binding does.\n"
+    "\n"
     "Drives the state machine. It emits nothing while searching or refining\n"
     "(an empty return is normal, not an error): a hit seeds the\n"
     "frozen-carrier refine chain, `CarrierAcquisition` sharpens the coarse\n"
@@ -1761,8 +1833,9 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "Returns\n"
     "-------\n"
     "NDArray[np.complex64]\n"
-    "    Number of symbols written: 0 while searching, refining or lost, or\n"
-    "    before a full symbol's worth of input.\n"
+    "    Number of symbols written: held ones first, then this call's; 0\n"
+    "    while searching, refining or lost with nothing held, or before a\n"
+    "    full symbol's worth of input.\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -1807,23 +1880,51 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     ">>> bool(np.mean(syms.real**2) > 10 * np.mean(syms.imag**2))\n"
     "True\n" },
   { "steps_max_out", (PyCFunction)AsyncDsssReceiverObj_steps_max_out,
-    METH_NOARGS,
-    "steps_max_out() -> int\n"
+    METH_VARARGS,
+    "steps_max_out(x_len) -> int\n"
     "\n"
-    "The output capacity steps() needs beyond the input's.\n"
+    "The capacity that lets the next steps() call on x_len samples\n"
+    "deliver everything it can: the symbols held, plus the most the call can\n"
+    "produce.\n"
     "\n"
-    "Returns 0, which is NOT a bound. A call runs more samples than its\n"
-    "`x_len` through the tracking chain at a hand-over: the hand-over ring's\n"
-    "tail (up to refine_hist_cap samples) or the search history's, through a\n"
-    "fresh chain. Their symbols can outnumber `x_len`, and those past\n"
-    "`max_out` are dropped (see dp_async_dsss_receiver_steps()). A call that\n"
-    "completes a carried code period adds at most one symbol: create()\n"
-    "refuses a symbol shorter than a code period. A true bound is #2469.\n"
+    "Sized to this, a call never holds and never refuses its input\n"
+    "(dp_async_dsss_receiver_steps()), which is how the Python binding calls\n"
+    "it. The most a call can produce, `P(x_len)`, is bounded by the chain's\n"
+    "structure, not by the nominal rate:\n"
+    "\n"
+    "- the call runs at most `x_len + H` samples through the tracking chain,\n"
+    "  `H = max(tsamps - 1, refine_hist_cap, srch_hist_cap)`: the carry, or\n"
+    "  at a hand-over the refine ring's tail or the search history's;\n"
+    "- the live Dll emits at most dp_dll_steps_max_out() of them, its own\n"
+    "  bound, which carries its rate headroom;\n"
+    "- the RateConverter emits at most `ceil(ratio x n) + 1` of `n` partials\n"
+    "  (`ratio = sps x symbol_rate / (segments x chip_rate / code_len)`,\n"
+    "  fixed by configuration), and MpskReceiver at most one symbol per\n"
+    "  input;\n"
+    "- a hand-over rebuilds the Dll and the RateConverter with fresh phases,\n"
+    "  one more close and one more output: `ceil(segments x ratio) + 1`. A\n"
+    "  call holds at most one: the release clock runs once a call, at its\n"
+    "  end, and the call returns after it, so no call can release, search,\n"
+    "  refine and hand over again.\n"
+    "\n"
+    "So `P(x_len) = ceil(ratio x dp_dll_steps_max_out(dll, x_len + H)) + 1 +\n"
+    "ceil(segments x ratio) + 1`. It is 0 in a state that cannot reach the\n"
+    "chain within a call: a search-only receiver\n"
+    "(dp_async_dsss_receiver_set_search_only()) reports its hits and never\n"
+    "seeds, a pooled receiver waits idle for a seed given between calls, and\n"
+    "lost leaves only through reset(); so such a receiver consumes into any\n"
+    "out, 0 included. A Debug build holds the bound to the chain: a call\n"
+    "that produces more than it aborts (#2469).\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "x_len : int\n"
+    "    Input samples the call will be given.\n"
     "\n"
     "Returns\n"
     "-------\n"
     "int\n"
-    "    0.\n" },
+    "    Held symbols plus `P(x_len)`; SIZE_MAX if that overflows.\n" },
   { "seed", (PyCFunction)(void *)AsyncDsssReceiverObj_seed,
     METH_VARARGS | METH_KEYWORDS,
     "seed(chip_phase, doppler_hz_est, cn0_dbhz_est) -> None\n"
@@ -1896,21 +1997,23 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "ValueError: seed refused: ...\n" },
   { "status", (PyCFunction)AsyncDsssReceiverObj_status, METH_NOARGS,
     "status() -> ReceiverStatus record (state, doppler_hz, chip_phase, "
-    "code_rate, cn0_dbhz_est, code_locked, locked, lock_metric, "
-    "lock_threshold, car_last_error, mpsk_last_error, state_samples, "
-    "both_down_samples, refused_hits, carrier_lock_n_noncoh)\n"
+    "code_rate, cn0_dbhz_est, code_locked, locked, carrier_locked, "
+    "demod_carrier_locked, sync_locked, lock_metric, lock_threshold, "
+    "car_last_error, mpsk_last_error, state_samples, both_down_samples, "
+    "refused_hits, carrier_lock_n_noncoh)\n"
     "\n"
     "Read the status record, by value: the state; where the emitter is\n"
-    "now (the live carrier), its chip phase, code rate and C/N0; both lock\n"
-    "flags with the symbol-lock metric and threshold; both carrier\n"
+    "now (the live carrier), its chip phase, code rate and C/N0; the five\n"
+    "lock flags with the symbol-lock metric and threshold; both carrier\n"
     "residuals; and the two clocks in input samples (since the state was\n"
     "entered; both flags down without a break).\n"
     "\n"
     "Cheap and allocation-free: every field is a read of live state. The\n"
     "one-at-a-time getters report the same fields, `doppler_hz` apart (see\n"
-    "the record); this is the face a controller reads. No timestamp: the\n"
-    "clocks are in input samples, and the holder, which owns the sample\n"
-    "clock, stamps the record.\n"
+    "the record), and the three loop flags past `locked` are published here\n"
+    "alone; this is the face a controller reads. No timestamp: the clocks\n"
+    "are in input samples, and the holder, which owns the sample clock,\n"
+    "stamps the record.\n"
     "\n"
     "Returns\n"
     "-------\n"
@@ -1928,6 +2031,8 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     ">>> st = rx.status()\n"
     ">>> (st.state, st.doppler_hz, st.code_locked, st.locked)   # searching\n"
     "(0, 0.0, 0, 0)\n"
+    ">>> (st.carrier_locked, st.demod_carrier_locked, st.sync_locked)\n"
+    "(0, 0, 0)\n"
     ">>> rx.seed(chip_phase=100.0, doppler_hz_est=-250.0, cn0_dbhz_est=50.0)\n"
     ">>> st = rx.status()\n"
     ">>> (st.state, round(st.doppler_hz, 6), st.cn0_dbhz_est)  # refining\n"
@@ -2772,8 +2877,9 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "the\n"
     "    budget's (the design page, §2.3). False is sized on the nearer row: "
     "it\n"
-    "    is accepted only while half the search's Doppler row, `chip_rate /\n"
-    "    (code_len * coherent_bins)`, is inside the carrier loop's "
+    "    is accepted only while half the search's Doppler row, `chip_rate / "
+    "(2 *\n"
+    "    code_len * coherent_bins)`, is inside the carrier loop's "
     "acquisition\n"
     "    bound, ASYNC_DSSS_RX_CARRIER_PULLIN_HZ: that is `coherent_bins >=\n"
     "    ASYNC_DSSS_RX_NO_REFINE_MIN_BINS(bn)`, with `bn` the receiver's "

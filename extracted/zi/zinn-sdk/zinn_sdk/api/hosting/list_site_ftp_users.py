@@ -92,11 +92,10 @@ def sync_detailed(
     true`, `credential: ssh`), with `host` and `port`: SFTP rides the plan's SSH keys there, so the
     login always exists and is never an SFTP-only account to switch on.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any FTP or database
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any FTP or database change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
     `limit` is the **effective** ceiling — the lower of what the package permits and what the customer
     bought, with either side being unlimited yielding to the other. `permitted` and `can_create` are
@@ -107,7 +106,7 @@ def sync_detailed(
     went with it; no server is asked). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -145,11 +144,10 @@ def sync(
     true`, `credential: ssh`), with `host` and `port`: SFTP rides the plan's SSH keys there, so the
     login always exists and is never an SFTP-only account to switch on.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any FTP or database
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any FTP or database change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
     `limit` is the **effective** ceiling — the lower of what the package permits and what the customer
     bought, with either side being unlimited yielding to the other. `permitted` and `can_create` are
@@ -160,7 +158,7 @@ def sync(
     went with it; no server is asked). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -193,11 +191,10 @@ async def asyncio_detailed(
     true`, `credential: ssh`), with `host` and `port`: SFTP rides the plan's SSH keys there, so the
     login always exists and is never an SFTP-only account to switch on.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any FTP or database
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any FTP or database change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
     `limit` is the **effective** ceiling — the lower of what the package permits and what the customer
     bought, with either side being unlimited yielding to the other. `permitted` and `can_create` are
@@ -208,7 +205,7 @@ async def asyncio_detailed(
     went with it; no server is asked). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -244,11 +241,10 @@ async def asyncio(
     true`, `credential: ssh`), with `host` and `port`: SFTP rides the plan's SSH keys there, so the
     login always exists and is never an SFTP-only account to switch on.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any FTP or database
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any FTP or database change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
     `limit` is the **effective** ceiling — the lower of what the package permits and what the customer
     bought, with either side being unlimited yielding to the other. `permitted` and `can_create` are
@@ -259,7 +255,7 @@ async def asyncio(
     went with it; no server is asked). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

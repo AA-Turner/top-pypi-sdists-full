@@ -128,7 +128,7 @@ def sync_detailed(
     recurring charge, which is a money authority rather than a hosting one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         resource (UpgradeSiteQuotaResourceResource):
         body (SiteQuotaUpgradeRequest):
@@ -194,7 +194,7 @@ def sync(
     recurring charge, which is a money authority rather than a hosting one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         resource (UpgradeSiteQuotaResourceResource):
         body (SiteQuotaUpgradeRequest):
@@ -255,7 +255,7 @@ async def asyncio_detailed(
     recurring charge, which is a money authority rather than a hosting one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         resource (UpgradeSiteQuotaResourceResource):
         body (SiteQuotaUpgradeRequest):
@@ -319,7 +319,7 @@ async def asyncio(
     recurring charge, which is a money authority rather than a hosting one.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         resource (UpgradeSiteQuotaResourceResource):
         body (SiteQuotaUpgradeRequest):

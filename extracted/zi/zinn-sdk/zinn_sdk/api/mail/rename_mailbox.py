@@ -119,7 +119,7 @@ def sync_detailed(
     `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxRename): The new local part for `renameMailbox`. Deliberately a body of its
             own rather than a field on `MailboxUpdate` — a rename moves where mail is delivered and a
@@ -173,7 +173,7 @@ def sync(
     `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxRename): The new local part for `renameMailbox`. Deliberately a body of its
             own rather than a field on `MailboxUpdate` — a rename moves where mail is delivered and a
@@ -222,7 +222,7 @@ async def asyncio_detailed(
     `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxRename): The new local part for `renameMailbox`. Deliberately a body of its
             own rather than a field on `MailboxUpdate` — a rename moves where mail is delivered and a
@@ -274,7 +274,7 @@ async def asyncio(
     `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxRename): The new local part for `renameMailbox`. Deliberately a body of its
             own rather than a field on `MailboxUpdate` — a rename moves where mail is delivered and a

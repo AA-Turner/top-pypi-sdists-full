@@ -7,6 +7,7 @@ state is its rail lane in the rail's own words; a move into a lane that needs th
 memory store, no model call.
 """
 import json, threading, time
+from .card import waiting_row
 from email.utils import parseaddr
 from datetime import datetime, timedelta
 
@@ -78,7 +79,9 @@ def state(store, tid: int, rail: list = None) -> tuple:
         return 'finished', ('done' + (f': {found}' if found else '') if t.get('Status') == 'done' else 'dropped')
     row = next((i for i in (rail if rail is not None else _rail(store)) if i.get('tid') == tid), None)
     # ...and a task the turn's rail was built before is not quiet while its agent works: said in the rail's own words for that lane
-    if not row: return ('working', funnel.LANE_WORDS['working'][0]) if _live(tid) else ('quiet', '')
+    if not row:
+        from . import lanes, taskstate
+        return ('working', lanes.word('working')) if taskstate.working(store, tid) else ('quiet', '')
     lane, says = row.get('lane') or 'quiet', str(row.get('why') or '').strip()
     owed = slots.all_(store, tid)
     if owed and lane == 'approve':
@@ -120,10 +123,7 @@ def phone_text(store, t: dict, lane: str, says: str) -> tuple:
     blocks, rows, ready = [f"{task_ref(tid)} {_title(t)} - {says or lane}."], [], []
     if lane == 'approve':
         emails = [(i, store.get_review(i['rid'])) for i in slots.open_(store, tid) if i.get('rid')]
-        # ...an email held behind another card is offered nowhere (cardqueue): the phone sends what stands, as the desk does
-        from . import cardqueue
-        held = cardqueue.held(store, tid)
-        emails = [(i, rv) for i, rv in emails if rv and rv.get('Status') == 'pending' and rv['ReviewId'] not in held]
+        emails = [(i, rv) for i, rv in emails if rv and rv.get('Status') == 'pending']
         for n, (i, rv) in enumerate(emails, 1):
             o = i['out']; addr = o['to'] if '@' in str(o.get('to')) else ''
             who = o.get('name') or o['to']
@@ -137,7 +137,7 @@ def phone_text(store, t: dict, lane: str, says: str) -> tuple:
         if len(ready) > 1:
             rows.append((f"Send {'both' if len(ready) == 2 else f'all {len(ready)}'} ready ones",
                          {'t': 'sendall', 'sends': [[rv['ReviewId'], _sig(store, rv)] for rv in ready]}))
-        reply = None if emails else store.waiting_on_owner(tid, ('draft', 'draft_reply'))
+        reply = None if emails else waiting_row(store, tid, ('draft', 'draft_reply'))
         if reply and str(reply.get('DraftText') or '').strip():
             blocks.append(str(reply['DraftText']).strip())
             rows.append(('Send the reply', {'t': 'send', 'rid': reply['ReviewId'], 'sig': _sig(store, reply)}))

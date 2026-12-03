@@ -128,7 +128,7 @@ def sync_detailed(
     the order settles when the gateway's webhook confirms it.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PayOrderBody | Unset):
 
@@ -184,7 +184,7 @@ def sync(
     the order settles when the gateway's webhook confirms it.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PayOrderBody | Unset):
 
@@ -235,7 +235,7 @@ async def asyncio_detailed(
     the order settles when the gateway's webhook confirms it.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PayOrderBody | Unset):
 
@@ -289,7 +289,7 @@ async def asyncio(
     the order settles when the gateway's webhook confirms it.
 
     Args:
-        order_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PayOrderBody | Unset):
 

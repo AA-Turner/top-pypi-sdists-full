@@ -117,7 +117,7 @@ def sync_detailed(
     or a machine that is not `active`. Requires `sites.view` **and** `sites.delete`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeRebuildRequest): ⛔ **Destructive.** `confirm` must be the server's exact
             name. It is checked server-side, not merely in a dialog: a confirmation a client alone
@@ -173,7 +173,7 @@ def sync(
     or a machine that is not `active`. Requires `sites.view` **and** `sites.delete`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeRebuildRequest): ⛔ **Destructive.** `confirm` must be the server's exact
             name. It is checked server-side, not merely in a dialog: a confirmation a client alone
@@ -224,7 +224,7 @@ async def asyncio_detailed(
     or a machine that is not `active`. Requires `sites.view` **and** `sites.delete`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeRebuildRequest): ⛔ **Destructive.** `confirm` must be the server's exact
             name. It is checked server-side, not merely in a dialog: a confirmation a client alone
@@ -278,7 +278,7 @@ async def asyncio(
     or a machine that is not `active`. Requires `sites.view` **and** `sites.delete`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeRebuildRequest): ⛔ **Destructive.** `confirm` must be the server's exact
             name. It is checked server-side, not merely in a dialog: a confirmation a client alone

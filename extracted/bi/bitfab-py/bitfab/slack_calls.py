@@ -76,7 +76,11 @@ def _slack_sandbox() -> Any:
 
 
 def slack_sandbox_on() -> bool:
-    return _slack_sandbox() is not None
+    if _slack_sandbox() is not None:
+        return True
+    if service_calls.lost_replay_context():
+        raise service_calls.held_back_without_replay_context("A Slack call")
+    return False
 
 
 def _is_file_download(host: str | None, path: str, http_method: str) -> bool:
@@ -476,7 +480,7 @@ def _patched_webhook(original: Any, response_type: Any) -> Any:
     @functools.wraps(original)
     def perform(self: Any, *, body: Any, headers: Any) -> Any:
         url = str(getattr(self, "url", "") or "")
-        if not slack_sandbox_on() or not _is_slack_host(urlsplit(url).hostname):
+        if not _is_slack_host(urlsplit(url).hostname) or not slack_sandbox_on():
             return original(self, body=body, headers=headers)
         answer, content_type = _webhook_answer(url, body)
         return response_type(
@@ -494,7 +498,7 @@ def _patched_async_webhook(original: Any, response_type: Any) -> Any:
     @functools.wraps(original)
     async def perform(self: Any, *, body: Any, headers: Any) -> Any:
         url = str(getattr(self, "url", "") or "")
-        if not slack_sandbox_on() or not _is_slack_host(urlsplit(url).hostname):
+        if not _is_slack_host(urlsplit(url).hostname) or not slack_sandbox_on():
             return await original(self, body=body, headers=headers)
         answer, content_type = await asyncio.to_thread(_webhook_answer, url, body)
         return response_type(

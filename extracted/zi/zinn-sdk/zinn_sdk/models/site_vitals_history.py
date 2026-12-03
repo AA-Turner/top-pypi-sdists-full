@@ -18,8 +18,7 @@ T = TypeVar("T", bound="SiteVitalsHistory")
 
 @_attrs_define
 class SiteVitalsHistory:
-    """A site's speed over time, everything that changed on it, and what we would recommend — in one payload (docs/85
-    §4.1).
+    """A site's speed over time, everything that changed on it, and what we would recommend — in one payload.
 
     **One response rather than three endpoints.** The chart cannot be drawn without both series, and a client fetching
     them separately would render markers belonging to a different window than its points.
@@ -31,14 +30,14 @@ class SiteVitalsHistory:
             events (list[SiteEvent]): Oldest → newest, on the same axis as `points`.
             stack_type (str): The site's configured stack — `static`, `php`, `wordpress`, `woocommerce`, `node`,
                 `one_click`. Decides which advice and which events apply: a static site must never be given WordPress advice,
-                which is what happened before the vitals path branched on this at all (docs/85 §5).
+                which is what happened before the vitals path branched on this at all.
             stack_packs (list[str]): What the newest lab run detected. Resolves `one_click`, which is a container for
                 "whatever the customer installed" and therefore knows nothing about itself.
             opportunities (list[SiteVitalsOpportunity]): The newest lab run's opportunities. On a customer surface these are
                 the same rows `getSiteVitals` returns; on the staff surface they additionally include `owner: platform` audits,
                 which is the only place our own TTFB findings are visible to anyone.
             recommendation (SpeedUpRecommendation): Which optimisation tier to lead with for this site, and the evidence for
-                it (docs/85 §7).
+                it.
 
                 Before this, the speed-up offer fired on a traffic-light band alone while the platform stored ranked,
                 quantified, priced-in-milliseconds opportunities and read none of them.

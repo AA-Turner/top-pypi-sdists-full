@@ -25,8 +25,7 @@ class SupportRecommendation:
     """One thing the support AI told a customer, and whether they did it.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (SupportRecommendationKind): Why the platform said something. `upgrade_plan` — the site needs a bigger
             plan; `customer_action` — something only the customer can do; `fix_applied` — we fixed it ourselves. Only the
             first two can be ignored.

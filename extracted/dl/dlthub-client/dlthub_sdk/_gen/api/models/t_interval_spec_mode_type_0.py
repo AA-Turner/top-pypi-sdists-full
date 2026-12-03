@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TIntervalSpecModeType0(str, Enum):
+class TIntervalSpecModeType0(StrEnum):
     PARALLEL = "parallel"
     SEQUENTIAL = "sequential"
 

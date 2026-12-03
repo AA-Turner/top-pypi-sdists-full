@@ -171,6 +171,7 @@ from arthur_client.api_bindings.models.d_type import DType
 from arthur_client.api_bindings.models.dashboard import Dashboard
 from arthur_client.api_bindings.models.dashboard_preferences import DashboardPreferences
 from arthur_client.api_bindings.models.dashboard_template import DashboardTemplate
+from arthur_client.api_bindings.models.dashboard_type import DashboardType
 from arthur_client.api_bindings.models.dashboard_visibility import DashboardVisibility
 from arthur_client.api_bindings.models.data_plane import DataPlane
 from arthur_client.api_bindings.models.data_plane_association import DataPlaneAssociation
@@ -190,6 +191,7 @@ from arthur_client.api_bindings.models.dataset_column import DatasetColumn
 from arthur_client.api_bindings.models.dataset_connector import DatasetConnector
 from arthur_client.api_bindings.models.dataset_join_kind import DatasetJoinKind
 from arthur_client.api_bindings.models.dataset_join_spec import DatasetJoinSpec
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.dataset_list_type import DatasetListType
 from arthur_client.api_bindings.models.dataset_locator import DatasetLocator
 from arthur_client.api_bindings.models.dataset_locator_field import DatasetLocatorField
@@ -311,6 +313,7 @@ from arthur_client.api_bindings.models.llm_model_response import LLMModelRespons
 from arthur_client.api_bindings.models.list_datasets_job_spec import ListDatasetsJobSpec
 from arthur_client.api_bindings.models.list_type import ListType
 from arthur_client.api_bindings.models.logit_bias_item import LogitBiasItem
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from arthur_client.api_bindings.models.manual_agent_creation_source_input import ManualAgentCreationSourceInput
 from arthur_client.api_bindings.models.manual_agent_creation_source_output import ManualAgentCreationSourceOutput
 from arthur_client.api_bindings.models.metric_response import MetricResponse

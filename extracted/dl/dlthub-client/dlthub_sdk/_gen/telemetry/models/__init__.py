@@ -27,6 +27,7 @@ from .pipeline_run_trace_response_execution_context import (
 )
 from .pipeline_run_trace_response_steps_item import PipelineRunTraceResponseStepsItem
 from .pipeline_stats_response import PipelineStatsResponse
+from .recent_pipeline_run_response import RecentPipelineRunResponse
 from .telemetry_watermark_response import TelemetryWatermarkResponse
 from .write_disposition import WriteDisposition
 
@@ -56,6 +57,7 @@ __all__ = (
     "PipelineRunTraceResponseExecutionContext",
     "PipelineRunTraceResponseStepsItem",
     "PipelineStatsResponse",
+    "RecentPipelineRunResponse",
     "TelemetryWatermarkResponse",
     "WriteDisposition",
 )

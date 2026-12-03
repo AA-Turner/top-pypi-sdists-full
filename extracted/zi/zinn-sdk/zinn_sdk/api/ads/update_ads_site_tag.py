@@ -96,7 +96,7 @@ def sync_detailed(
 
     Args:
         tag_id (UUID):
-        body (AdsSiteTagUpdate): The editable settings of a site tag (za-128, docs/1006 §84).
+        body (AdsSiteTagUpdate): The editable settings of a site tag.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -133,7 +133,7 @@ def sync(
 
     Args:
         tag_id (UUID):
-        body (AdsSiteTagUpdate): The editable settings of a site tag (za-128, docs/1006 §84).
+        body (AdsSiteTagUpdate): The editable settings of a site tag.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -165,7 +165,7 @@ async def asyncio_detailed(
 
     Args:
         tag_id (UUID):
-        body (AdsSiteTagUpdate): The editable settings of a site tag (za-128, docs/1006 §84).
+        body (AdsSiteTagUpdate): The editable settings of a site tag.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -200,7 +200,7 @@ async def asyncio(
 
     Args:
         tag_id (UUID):
-        body (AdsSiteTagUpdate): The editable settings of a site tag (za-128, docs/1006 §84).
+        body (AdsSiteTagUpdate): The editable settings of a site tag.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

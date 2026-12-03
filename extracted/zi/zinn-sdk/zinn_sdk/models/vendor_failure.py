@@ -15,9 +15,9 @@ T = TypeVar("T", bound="VendorFailure")
 
 @_attrs_define
 class VendorFailure:
-    """One vendor failure, in the shape every AI surface renders. ⚖️ `CLAUDE.md` §57, owner ruling 2026-09-03: when an AI
-    call fails, tell the customer whether the **provider** is down or whether **their own** account with that provider
-    needs attention, and link that provider's own status board in a new tab.
+    """One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling 2026-09-03: when an AI call fails, tell
+    the customer whether the **provider** is down or whether **their own** account with that provider needs attention,
+    and link that provider's own status board in a new tab.
 
     ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
     their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named: the

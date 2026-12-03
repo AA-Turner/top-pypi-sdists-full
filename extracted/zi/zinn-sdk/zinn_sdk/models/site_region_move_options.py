@@ -24,8 +24,7 @@ T = TypeVar("T", bound="SiteRegionMoveOptions")
 class SiteRegionMoveOptions:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         current_region (str): The city code the site is in now.
         offered (bool): Whether region moves are sold to this account.
         blocked_reason (SiteRegionMoveOptionsBlockedReason):
@@ -36,10 +35,10 @@ class SiteRegionMoveOptions:
         estimate (None | SiteRegionMoveOptionsEstimateType0): The MEASURED move time, from click to serving in the new
             city: the median and p90 in minutes over the newest finished moves, re-measured on every staff save of the
             switch. null while fewer than three moves have finished.
-        fee (RegionMoveFee): What the NEXT move of this site costs (P4-037, `docs/88` §1c), shown before the click. One
-            move per site every 12 months is free; then the `region_move` price row (USD 19.99, converted to the account
-            currency), NET of tax. A reseller's client is never charged: the reseller pays at wholesale on its statement
-            (`payer: reseller`, no amount shown).
+        fee (RegionMoveFee): What the NEXT move of this site costs (P4-037), shown before the click. One move per site
+            every 12 months is free; then the `region_move` price row (USD 19.99, converted to the account currency), NET of
+            tax. A reseller's client is never charged: the reseller pays at wholesale on its statement (`payer: reseller`,
+            no amount shown).
     """
 
     site_id: UUID

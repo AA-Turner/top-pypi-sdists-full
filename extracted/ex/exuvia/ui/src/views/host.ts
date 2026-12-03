@@ -6,6 +6,9 @@
  * `/api/views/{name}/query`), which refuse other nodes on the server too.
  * It reads a document only when the view lists it in `docs`, and opens what
  * a view links to through the page's own `open` (frame.tsx `ViewOpenContext`).
+ * An action (`copyLink`, `share`, `run`) it passes to the page only when the
+ * view lists it in `actions` and a click in the view asked for it; the page
+ * then does it in its own UI, for someone allowed to (frame.tsx).
  */
 import { api, apiUrl, type ProjectView, type ViewData } from "../api";
 import { docNameOf, docPathOf } from "../docLinks";
@@ -14,6 +17,8 @@ import {
   CHANNEL,
   NO_PACKAGES,
   isToHost,
+  type ActionKind,
+  type ConsoleMessage,
   type PackageModules,
   type ErrorPhase,
   type Method,
@@ -22,8 +27,11 @@ import {
   type ParamsState,
   type RequestArgs,
   type ResultOf,
+  type ScriptOutcome,
   type ToFrameBody,
   type ToHost,
+  type ViewSession,
+  type ViewStep,
 } from "./protocol";
 
 declare const __EXUVIA_BUILD__: string;
@@ -101,7 +109,7 @@ export function frameDocument(n = nonce()): string {
 
 export type FrameStatus =
   | { phase: "loading" | "compiled" | "rendered" }
-  | { phase: ErrorPhase; error: string; file?: string; stack?: string };
+  | { phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string; ms?: number };
 
 /** A frame's status when something went wrong: what the view's error list shows. */
 export type FrameError = Extract<FrameStatus, { error: string }>;
@@ -110,10 +118,50 @@ export interface BridgeOptions {
   /** Change the parameter set the view shows; resolves with the new state. */
   setParams: (params: Params) => Promise<ParamsState>;
   onStatus: (s: FrameStatus) => void;
+  /** What the view wrote to its console. */
+  onConsole?: (m: ConsoleMessage) => void;
   /** Where the view's files and data come from instead of the view as it is now: a timeline post's view, pinned. */
   source?: ViewSource;
   /** Open what the view links to (`open`, `<Link>`); rejects with why when there is no such thing. */
   open: (kind: OpenKind, target: string) => Promise<void>;
+  /** Who is looking and where (`useSession`), as the frame is loaded. */
+  session: ViewSession;
+  /** Do an action the view declares and a click asked for; rejects with why when this person or page can't. */
+  act: PageActions;
+  /** Whether a person just clicked or typed in the view; by default `userActivated(frame)`. */
+  activated?: () => boolean;
+}
+
+/** The page's side of a view's actions, once the bridge has let one through. */
+export interface PageActions {
+  /** Copy the view's address; resolves with it. */
+  copyLink: () => Promise<string>;
+  share: () => Promise<void>;
+  /** Ask the person to confirm running `nodes` at `params`; resolves with the nodes started (none: they said no, or `nodes` is empty). Rejects when this person may not run. */
+  run: (nodes: string[], params: Params) => Promise<string[]>;
+}
+
+/**
+ * Whether a person just clicked or typed in `frame`. A click in a frame
+ * gives the page transient user activation too, but so does a click
+ * anywhere on the page, such as the one that opened the view: the frame
+ * must also hold the focus, which a click in it gives it and a sandboxed
+ * frame can't take by itself. (Without `navigator.userActivation`, the
+ * focus alone.)
+ */
+export function userActivated(frame: HTMLIFrameElement): boolean {
+  const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  return (ua ? ua.isActive : true) && document.activeElement === frame;
+}
+
+/** Why the view may not ask for `kind`, or null when its view.json lists it in `actions`. */
+export function actionRefusal(view: Pick<ProjectView, "name" | "actions">, kind: ActionKind): string | null {
+  return (view.actions ?? []).includes(kind) ? null : `View ${view.name} does not declare the action ${kind}: add it to "actions" in view.json.`;
+}
+
+/** What `run()` with no list runs: the read nodes with no output for these parameters, or an out-of-date one, that are not already on their way. */
+export function nodesToRun(view: Pick<ProjectView, "outputs">): string[] {
+  return view.outputs.filter((o) => (o.state !== "fresh" || !o.artifact_id) && o.state !== "running" && o.state !== "queued").map((o) => o.node);
 }
 
 /** A view's files and data from somewhere other than the live view routes (a timeline post, pinned). */
@@ -177,6 +225,9 @@ export class ViewBridge {
   private dark: boolean;
   private cache = new Map<string, Promise<ResultOf["table"] | ResultOf["json"]>>();
   private refreshing: string[] = [];
+  private session: ViewSession;
+  private scripts = new Map<number, (o: ScriptOutcome) => void>();
+  private scriptSeq = 0;
 
   constructor(
     private frame: HTMLIFrameElement,
@@ -188,6 +239,7 @@ export class ViewBridge {
     this.view = view;
     this.params = params;
     this.dark = dark;
+    this.session = opts.session;
   }
 
   /** Start answering the frame; returns the function that stops it. */
@@ -221,10 +273,30 @@ export class ViewBridge {
     this.post({ type: "refreshing", nodes });
   }
 
+  /** Who is looking, or what the view may ask for, changed (`useSession`). */
+  setSession(session: ViewSession): void {
+    if (JSON.stringify(session) === JSON.stringify(this.session)) return;
+    this.session = session;
+    this.post({ type: "session", session });
+  }
+
   setTheme(dark: boolean): void {
     if (dark === this.dark) return;
     this.dark = dark;
     this.post({ type: "theme", dark });
+  }
+
+  /**
+   * Replay `steps` in the frame (script.ts), once it has rendered: resolves
+   * with what each step did. Nothing a step does counts as a click of the
+   * person's, so it sets off none of the view's actions.
+   */
+  runScript(steps: ViewStep[]): Promise<ScriptOutcome> {
+    const id = ++this.scriptSeq;
+    return new Promise((resolve) => {
+      this.scripts.set(id, resolve);
+      this.post({ type: "script", id, steps });
+    });
   }
 
   private async handle(msg: ToHost): Promise<void> {
@@ -254,10 +326,11 @@ export class ViewBridge {
         ]);
         this.post({
           type: "load",
-          view: { ...got, docs: this.view.docs ?? [], packages },
+          view: { ...got, docs: this.view.docs ?? [], actions: this.view.actions ?? [], packages },
           params: this.params,
           dark: this.dark,
           refreshing: this.refreshing,
+          session: this.session,
         });
       } catch (e) {
         this.opts.onStatus({ phase: "compile", error: `Could not load the view: ${(e as Error).message}` });
@@ -265,7 +338,18 @@ export class ViewBridge {
       return;
     }
     if (msg.type === "status") {
-      this.opts.onStatus("error" in msg ? { phase: msg.phase, error: msg.error, file: msg.file, stack: msg.stack } : { phase: msg.phase });
+      this.opts.onStatus(
+        "error" in msg ? { phase: msg.phase, error: msg.error, file: msg.file, line: msg.line, stack: msg.stack, ms: msg.ms } : { phase: msg.phase },
+      );
+      return;
+    }
+    if (msg.type === "console") {
+      this.opts.onConsole?.({ level: msg.level, text: msg.text, file: msg.file, line: msg.line, ms: msg.ms });
+      return;
+    }
+    if (msg.type === "scripted") {
+      this.scripts.get(msg.id)?.({ steps: msg.steps, requests: msg.requests });
+      this.scripts.delete(msg.id);
       return;
     }
     try {
@@ -292,6 +376,30 @@ export class ViewBridge {
         const a = args as RequestArgs["open"];
         await this.opts.open(a.kind, a.target);
         return null;
+      }
+      case "copyLink":
+      case "share":
+      case "run": {
+        const kind = method as ActionKind;
+        const refused = actionRefusal(this.view, kind);
+        if (refused) throw new Error(refused);
+        // A view can't pop a dialog or start runs on its own, as it loads or on a timer: a person asks, with a click.
+        if (!(this.opts.activated ? this.opts.activated() : userActivated(this.frame)))
+          throw new Error(`${kind}() needs a click in the view: call it from an event handler, such as a button's onClick.`);
+        if (kind === "copyLink") return this.opts.act.copyLink();
+        if (kind === "share") {
+          await this.opts.act.share();
+          return null;
+        }
+        if (source) throw new Error(source.fixed);
+        const asked = (args as RequestArgs["run"]).nodes;
+        for (const n of asked ?? []) {
+          const why = refusal(this.view, n);
+          if (why) throw new Error(why);
+        }
+        // Even with nothing to run, the page says whether this person may: the answer doesn't depend on the data's state.
+        const nodes = asked ? [...new Set(asked.map((n) => splitOutput(n).node))] : nodesToRun(this.view);
+        return { started: await this.opts.act.run(nodes, this.params.params) };
       }
       case "doc": {
         // The document as it is now, also in a timeline post's view: documents are not pinned with it.

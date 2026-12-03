@@ -12,9 +12,11 @@ from ..models.word_press_fleet_site_ssl import WordPressFleetSiteSsl
 from ..models.word_press_probe_error_code import WordPressProbeErrorCode
 from ..models.word_press_reachability import WordPressReachability
 from ..models.word_press_update_state import WordPressUpdateState
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.word_press_admin import WordPressAdmin
+    from ..models.word_press_adopted_install_summary import WordPressAdoptedInstallSummary
     from ..models.word_press_allowance import WordPressAllowance
     from ..models.word_press_component import WordPressComponent
     from ..models.word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities
@@ -99,6 +101,9 @@ class WordPressFleetSiteDetail:
         plugins (list[WordPressComponent]):
         themes (list[WordPressComponent]):
         admins (list[WordPressAdmin]):
+        adopted_installs (list[WordPressAdoptedInstallSummary] | Unset): The WordPress copies in this site's sub-folders
+            that are managed here (P3-062), by path. Empty for most sites. Manage them with `scanWordPressInstalls`,
+            `adoptWordPressInstall` and `detachWordPressInstall`.
     """
 
     site_id: UUID
@@ -128,6 +133,7 @@ class WordPressFleetSiteDetail:
     plugins: list[WordPressComponent]
     themes: list[WordPressComponent]
     admins: list[WordPressAdmin]
+    adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -208,6 +214,13 @@ class WordPressFleetSiteDetail:
             admins_item = admins_item_data.to_dict()
             admins.append(admins_item)
 
+        adopted_installs: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.adopted_installs, Unset):
+            adopted_installs = []
+            for adopted_installs_item_data in self.adopted_installs:
+                adopted_installs_item = adopted_installs_item_data.to_dict()
+                adopted_installs.append(adopted_installs_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -241,12 +254,15 @@ class WordPressFleetSiteDetail:
                 "admins": admins,
             }
         )
+        if adopted_installs is not UNSET:
+            field_dict["adopted_installs"] = adopted_installs
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.word_press_admin import WordPressAdmin  # noqa: PLC0415
+        from ..models.word_press_adopted_install_summary import WordPressAdoptedInstallSummary  # noqa: PLC0415
         from ..models.word_press_allowance import WordPressAllowance  # noqa: PLC0415
         from ..models.word_press_component import WordPressComponent  # noqa: PLC0415
         from ..models.word_press_fleet_site_capabilities import WordPressFleetSiteCapabilities  # noqa: PLC0415
@@ -359,6 +375,15 @@ class WordPressFleetSiteDetail:
 
             admins.append(admins_item)
 
+        _adopted_installs = d.pop("adopted_installs", UNSET)
+        adopted_installs: list[WordPressAdoptedInstallSummary] | Unset = UNSET
+        if _adopted_installs is not UNSET:
+            adopted_installs = []
+            for adopted_installs_item_data in _adopted_installs:
+                adopted_installs_item = WordPressAdoptedInstallSummary.from_dict(adopted_installs_item_data)
+
+                adopted_installs.append(adopted_installs_item)
+
         word_press_fleet_site_detail = cls(
             site_id=site_id,
             name=name,
@@ -387,6 +412,7 @@ class WordPressFleetSiteDetail:
             plugins=plugins,
             themes=themes,
             admins=admins,
+            adopted_installs=adopted_installs,
         )
 
         word_press_fleet_site_detail.additional_properties = d

@@ -16,10 +16,8 @@ T = TypeVar("T", bound="AgencyBoardLabel")
 class AgencyBoardLabel:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         name (str):
         colour (AgencyBoardLabelColour): ⛔ A palette **token**, never a hex string. The consoles render in the viewer's
             theme and every colour the design system owns has a dark variant; a hex an agency picked in daylight is a white-

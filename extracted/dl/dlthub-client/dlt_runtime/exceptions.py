@@ -3,14 +3,14 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import Enum
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 # Other libraries
 import httpx
-from dlt._workspace.exceptions import WorkspaceException
-from dlt.common.exceptions import DltException
 
 # Current package
+from dlthub_dlt_shim import DltException
+from dlthub_dlt_shim.workspace import WorkspaceException, active
 from dlthub_sdk.errors import (
     ConnectionFailed as SdkConnectionFailed,
     DataplaneTokenRejected as SdkDataplaneTokenRejected,
@@ -21,14 +21,9 @@ from dlthub_sdk.errors import (
     WaitTimeout as SdkWaitTimeout,
 )
 
-if TYPE_CHECKING:
-    # Avoid runtime import cycle: runtime.py imports from this module.
-    # Current package
-    from dlt_runtime.typing import WorkspaceInfo
-
 
 class ErrorCode(str, Enum):
-    """The platform error codes the CLI branches on."""
+    """The runtime error codes that the CLI branches on."""
 
     REGION_REQUIRED = "region_required"
     WORKSPACE_LIMIT_REACHED = "workspace_limit_reached"
@@ -43,18 +38,16 @@ class RuntimeNotAuthenticated(RuntimeClientException):
 
 
 class ApiKeyInvalid(RuntimeClientException):
-    """The provided API key is not valid.
+    """The API key is not valid.
 
-    Not a subclass of RuntimeNotAuthenticated: a bad api-key isn't a
-    session/login problem, so JWT-recovery code paths (`@requires_auth`
-    in helpers, `RuntimeNotAuthenticated` handlers in commands.py)
-    shouldn't catch it.
+    It does not subclass `RuntimeNotAuthenticated`, so the login recovery does not
+    catch it.
     """
 
     def __init__(self, detail: Optional[str] = None) -> None:
         base = (
-            "Your API key is not valid. Generate a new one, "
-            "or remove the configured API key to authenticate via login."
+            "Your API key is not valid. Create a new API key, or remove the configured"
+            " API key and run `dlthub login`."
         )
         super().__init__(f"{base} ({detail})" if detail else base)
 
@@ -76,25 +69,27 @@ class NoRunnableRun(RuntimeClientException):
 
 
 class WorkspaceNotFound(RuntimeClientException):
-    """Workspace name/UUID does not match any owned workspace."""
+    """The workspace ID matches none of the workspaces of the caller."""
 
-    def __init__(self, workspace: str, is_uuid: bool):
+    def __init__(self, workspace: str):
         super().__init__(
-            f"Workspace '{workspace}' not found among your owned workspaces."
+            f"Workspace ID `{workspace}` is not found among your workspaces."
         )
         self.workspace = workspace
-        self.is_uuid = is_uuid
 
 
 class OrgRegionRequired(RuntimeClientException):
-    """Organization has no region set; one must be chosen before creating a workspace.
+    """The organization has no region, which a new workspace needs.
 
-    Only reachable by the org owner: the region gate on invites/member-adds means
-    a region-less org has no members other than its owner.
+    Only the owner gets it: an organization without a region cannot invite or add
+    members.
     """
 
     def __init__(self) -> None:
-        super().__init__("Organization region must be set before creating workspaces.")
+        super().__init__(
+            "The organization has no region. Set the region before you create a"
+            " workspace."
+        )
 
 
 class WorkspaceLimitReached(RuntimeClientException):
@@ -107,19 +102,6 @@ class WorkspaceLimitReached(RuntimeClientException):
         )
 
 
-class AmbiguousWorkspaceName(ValueError, RuntimeClientException):
-    """Multiple owned workspaces share the requested name."""
-
-    def __init__(self, name: str, workspaces: list["WorkspaceInfo"]):
-        ids = ", ".join(ws["id"] for ws in workspaces)
-        super().__init__(
-            f"Multiple owned workspaces are named '{name}' ({ids}). "
-            "Pass the workspace ID instead to avoid ambiguity."
-        )
-        self.name = name
-        self.workspaces = workspaces
-
-
 @contextmanager
 def handle_client_exceptions(message: Optional[str] = None) -> Iterator[None]:
     """Translate HTTP/network errors, from the SDK or a generated client, to typed ones."""
@@ -127,20 +109,19 @@ def handle_client_exceptions(message: Optional[str] = None) -> Iterator[None]:
     try:
         yield
     except RuntimeClientException:
-        # Already ours, already classified. The catch-all below would flatten it
-        # into a RuntimeError and lose the type callers recover on.
+        # Already classified. The catch-all below turns it into a RuntimeError, and
+        # the callers lose the type that they recover on.
         raise
     except SdkDataplaneTokenRejected as e:
-        # The caller's credential obtained this token, so neither a new login nor
-        # a new API key would help; must precede the NotAuthenticated arm.
+        # The credential of the caller got this token, so a new login or API key does
+        # not help. This clause must come before the `SdkNotAuthenticated` clause.
         raise RuntimeClientException(
             f"{message}. The data plane rejected the access token issued for "
             f"this workspace: {e}"
         ) from e
     except SdkNotAuthenticated as e:
-        # Must precede the DlthubError arm: commands.py:execute() routes this one
-        # to device-flow recovery, and the generic arm would hide it. An API key
-        # has no login to recover with, so it takes the other type.
+        # Before the `DlthubError` clause, which hides the type that the login recovery
+        # needs. An API key has no login to recover with, so it gets `ApiKeyInvalid`.
         if _api_key_configured():
             raise ApiKeyInvalid(str(e)) from e
         raise RuntimeNotAuthenticated(f"{message}. {e}") from e
@@ -148,45 +129,41 @@ def handle_client_exceptions(message: Optional[str] = None) -> Iterator[None]:
         raise RuntimeOperationNotAuthorized(f"{message}. {e}") from e
     except SdkTransportTimeout as e:
         raise TimeoutError(
-            f"{message}. The request timed out. "
-            "Please check your connection and try again."
+            f"{message}. The request timed out. Make sure that your network connection"
+            " works. Then run the command again."
         ) from e
     except SdkWaitTimeout as e:
-        # Not a transport failure: the platform is still working on it.
+        # Not a transport failure: the runtime is still working on it.
         raise TimeoutError(f"{message}. {e}") from e
     except SdkConnectionFailed as e:
         raise ConnectionError(f"{message}. Underlying error: {e}") from e
     except DlthubError as e:
-        # Every remaining SDK failure is already classified and carries the
-        # platform's code and field reasons in its str().
+        # The SDK already classified every other failure, and its str() carries the
+        # error code and the field reasons of the runtime.
         raise RuntimeClientException(f"{message}. {e}") from e
     except httpx.TimeoutException as e:
         raise TimeoutError(
-            f"{message}. The request timed out. "
-            "Please check your connection and try again."
+            f"{message}. The request timed out. Make sure that your network connection"
+            " works. Then run the command again."
         ) from e
     except httpx.NetworkError as e:
-        # Include the socket-level cause (e.g. `[Errno 111] Connection refused`)
-        # so users can act on it; the wrapped str otherwise shows nothing useful.
+        # The socket error, for example `[Errno 111] Connection refused`, tells the user
+        # what to fix. The wrapped str() shows nothing useful.
         raise ConnectionError(f"{message}. Underlying error: {e}") from e
     except json.JSONDecodeError as e:
         # Malformed server response — programmer-side, not a user error.
         raise RuntimeError(
-            "Error parsing the JSON response from the dltHub API. "
-            "It's likely due to server issues, please contact support"
+            "dlt cannot parse the JSON response from the dltHub API. The likely cause"
+            " is a server error. Contact support."
         ) from e
     except Exception as e:
-        # Anything else is unexpected (protocol-level, etc.); surface as RuntimeError
-        # so it doesn't get formatted as a normal user-facing CLI error.
+        # Any other error is unexpected. A RuntimeError keeps it out of the format of
+        # a user-facing CLI error.
         raise RuntimeError(f"{message}. Underlying error: {e}") from e
 
 
 def _api_key_configured() -> bool:
     """Whether this invocation authenticates with an API key rather than a JWT."""
-    # Late import: runtime.py imports this module.
-    # Other libraries
-    from dlt._workspace._workspace_context import active  # noqa: PLC0415
-
     try:
         return bool(active().runtime_config.api_key)
     except Exception:

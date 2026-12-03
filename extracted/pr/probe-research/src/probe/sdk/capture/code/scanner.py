@@ -25,7 +25,7 @@ class ScanDepth(StrEnum):
 
     FULL = "full"  # every rule, with the decoding layer (base64, %xx, \uXXXX)
     QUICK = "quick"  # every rule near its keywords, no decoding: for text past FULL_SCAN_MAX_BYTES
-    VENDOR = "vendor"  # only the vendor-shaped rules, no decoding: source files and output files (T51)
+    VENDOR = "vendor"  # only the vendor-shaped rules, no decoding: output files (T51)
 
 
 _SCANNERS: dict[ScanDepth, SecretScanner] = {

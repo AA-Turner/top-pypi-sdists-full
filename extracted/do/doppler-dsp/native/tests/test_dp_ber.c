@@ -352,8 +352,8 @@ test_marker_skips_a_degenerate_stretch (void)
   DP_CHECK (!sy.ok);
 
   /* Placed: past the window, and the same detector resolves the lag. */
-  size_t t = dp_ber_marker_place (truth, NSYM, m, t_old, 0, DP_BER_LAG_SPAN,
-                                  DP_BER_SYNC_PFA, 1);
+  size_t t = dp_ber_marker_place (truth, NSYM, rx, NSYM, m, t_old, 0,
+                                  DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
   DP_CHECK (t != SIZE_MAX && t > t_old);
   mk.t0 = t;
   sy    = dp_ber_sync (rx, NSYM, truth, NSYM, &mk, m, DP_BER_LAG_SPAN,
@@ -363,7 +363,7 @@ test_marker_skips_a_degenerate_stretch (void)
 
   /* Backward from the end, the same: the last frame's window is at
      5381..5655, and a marker asked for at 5400 moves earlier. */
-  t = dp_ber_marker_place (truth, NSYM, m, 5400, 0, DP_BER_LAG_SPAN,
+  t = dp_ber_marker_place (truth, NSYM, rx, NSYM, m, 5400, 0, DP_BER_LAG_SPAN,
                            DP_BER_SYNC_PFA, -1);
   DP_CHECK (t != SIZE_MAX && t < 5400);
   mk.t0 = t;
@@ -374,8 +374,8 @@ test_marker_skips_a_degenerate_stretch (void)
   /* A resolvable position is left where it is, so no caller that never sat
      in a degenerate stretch changes the symbols it measures. */
   DP_CHECK ((2881u + OFF) % FRAME == 500u); /* data either side */
-  DP_CHECK (dp_ber_marker_place (truth, NSYM, m, 2881, 0, DP_BER_LAG_SPAN,
-                                 DP_BER_SYNC_PFA, 1)
+  DP_CHECK (dp_ber_marker_place (truth, NSYM, rx, NSYM, m, 2881, 0,
+                                 DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1)
             == 2881);
 
   /* At the record's end there is no lag span of truth past the marker,
@@ -383,8 +383,9 @@ test_marker_skips_a_degenerate_stretch (void)
      (A placement that wanted the span refused here, and a validator's
      end-of-burst slip check read a clean burst as SLIPPED.) */
   DP_CHECK (((size_t)NSYM - DP_BER_SYNC_SYMS + OFF) % FRAME == 363u);
-  DP_CHECK (dp_ber_marker_place (truth, NSYM, m, NSYM - DP_BER_SYNC_SYMS, 0,
-                                 DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, -1)
+  DP_CHECK (dp_ber_marker_place (truth, NSYM, rx, NSYM, m,
+                                 NSYM - DP_BER_SYNC_SYMS, 0, DP_BER_LAG_SPAN,
+                                 DP_BER_SYNC_PFA, -1)
             == (size_t)NSYM - DP_BER_SYNC_SYMS);
 
   /* And the one-call path aligns the burst the old placement lost. */
@@ -400,9 +401,241 @@ test_marker_skips_a_degenerate_stretch (void)
 
   /* A record that is all one run has nowhere to place one. */
   memset (truth, 0, sizeof truth);
-  DP_CHECK (dp_ber_marker_place (truth, NSYM, m, t_old, 0, DP_BER_LAG_SPAN,
-                                 DP_BER_SYNC_PFA, 1)
+  DP_CHECK (dp_ber_marker_place (truth, NSYM, NULL, 0, m, t_old, 0,
+                                 DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1)
             == SIZE_MAX);
+}
+
+/* A stretch the clean replay resolves can still refuse a perfect link: the
+ * received noise adds to every off-peak lag's power, the CFAR floor rises,
+ * and a marker that overlaps a constant run (whose own correlation already
+ * lifts that floor) falls under the threshold with every decision right
+ * (doppler#3131: 256 of 256 correct at 10 dB, 0.63 dB short, at the 415.1
+ * pull-in's seed 8). The same stimulus as above, 10 dB, every start across
+ * one frame:
+ *   - the defect exists: some start the noiseless guard (rx NULL) accepts
+ *     is refused by the sync on the received symbols;
+ *   - the fix holds: from EVERY start, the guarded placement (rx given)
+ *     lands where the sync aligns, at the true lag.
+ * Sabotage: drop the measured noise (s2 = 0), fix the lag sweep at 0, or
+ * drop the peak's quantile -> some placement is refused, red. The
+ * runner's noise term does not bind here; it is pinned on its own, by
+ * test_marker_runner_bears_the_noise(). */
+/* The guard as it was before doppler#3131, the control: the truth replayed
+   noiselessly around the marker, aligned at lag 0 by the detector. */
+static int
+_clean_replay_aligns (const uint8_t *truth, size_t n_truth, int m, size_t t)
+{
+  const size_t span = (size_t)DP_BER_LAG_SPAN, n = DP_BER_SYNC_SYMS;
+  const size_t a = t > span ? t - span : 0;
+  const size_t b = t + n + span < n_truth ? t + n + span : n_truth;
+  float _Complex rep[DP_BER_SYNC_SYMS + 2 * DP_BER_LAG_SPAN];
+  if (t + n > n_truth)
+    return 0;
+  for (size_t i = 0; i < b - a; i++)
+    rep[i]
+        = cexpf (I * (float)(2.0 * M_PI * truth[a + i] / m + mpsk_phi0 (m)));
+  const ber_align_t al
+      = dp_ber_align_detect (rep, b - a, truth + a, b - a, m, t - a, n, 0,
+                             (int)DP_BER_LAG_SPAN, DP_BER_SYNC_PFA);
+  return al.ok && al.lag == 0;
+}
+
+/* The placement scan over one frame: a constant run of IDLE zero symbols in
+   every FRAME, the rest uniform over the m symbols, the link at lag 37 and
+   Es/N0 `esn0_db`, every start in [1000, 2000). Counts the starts the clean
+   replay accepts that the sync refuses (the defect), the starts placed,
+   and the placements the sync refuses (the guard's failures). */
+static void
+_placement_scan (int m, double esn0_db, uint64_t seed, size_t *clean_refused,
+                 size_t *placed, size_t *guarded_refused)
+{
+  enum
+  {
+    NSYM  = 6000,
+    FRAME = 1000,
+    IDLE  = 275,
+    OFF   = 619
+  };
+  static uint8_t truth[NSYM];
+  static float _Complex rx[NSYM];
+  uint64_t     st    = seed;
+  const long   lag   = 37;
+  const double sigma = sqrt (0.5 / pow (10.0, esn0_db / 10.0));
+  for (int i = 0; i < NSYM; i++)
+    {
+      size_t pos = ((size_t)i + OFF) % FRAME;
+      if (pos < IDLE)
+        {
+          truth[i] = 0u;
+          continue;
+        }
+      /* one draw a data symbol, as the m = 2 scan always drew */
+      const uint64_t r = dp_xs64 (&st);
+      truth[i] = m == 2 ? (uint8_t)(r & 1u) : (uint8_t)(r % (uint64_t)m);
+    }
+  build (rx, NSYM, truth, NSYM, m, lag, 0.4, sigma, &st);
+  *clean_refused = *guarded_refused = *placed = 0;
+  for (size_t t = 1000; t < 2000; t++)
+    {
+      dp_ber_marker_t mk = { NULL, DP_BER_SYNC_SYMS, 0, 0, 0 };
+      dp_ber_sync_t   sy;
+      if (_clean_replay_aligns (truth, NSYM, m, t))
+        {
+          mk.t0 = t;
+          sy    = dp_ber_sync (rx, NSYM, truth, NSYM, &mk, m, DP_BER_LAG_SPAN,
+                               DP_BER_SYNC_PFA);
+          *clean_refused += !(sy.ok && sy.lag == lag);
+        }
+      const size_t at = dp_ber_marker_place (
+          truth, NSYM, rx, NSYM, m, t, 0, DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1);
+      if (at == SIZE_MAX)
+        continue;
+      (*placed)++;
+      mk.t0 = at;
+      sy    = dp_ber_sync (rx, NSYM, truth, NSYM, &mk, m, DP_BER_LAG_SPAN,
+                           DP_BER_SYNC_PFA);
+      *guarded_refused += !(sy.ok && sy.lag == lag);
+    }
+}
+
+static void
+test_marker_placement_survives_the_noise (void)
+{
+  size_t clean_refused, placed, guarded_refused;
+  _placement_scan (2, 10.0, 2026u, &clean_refused, &placed, &guarded_refused);
+  printf ("  placement over one frame at 10 dB: starts the clean replay "
+          "accepted refused %zu, the guarded placement's %zu of %zu\n",
+          clean_refused, guarded_refused, placed);
+  DP_CHECK_MSG (clean_refused > 0,
+                "the defect exists: a clean-accepted start refuses the link");
+  DP_CHECK_MSG (placed == 1000, "every start finds a placement");
+  DP_CHECK_MSG (guarded_refused == 0,
+                "the guarded placement never refuses a link that aligns");
+}
+
+/* The same guard at 8PSK (doppler#3387). Its noise term s2 is per complex
+ * symbol and its self-correlation R(d) takes the M-PSK phase difference
+ * 2 pi (b' - b) / m: written for any m, and pinned at m = 2 above. Here the
+ * same frame, symbols uniform over 8, at 25 dB:
+ *   - the defect exists at m = 8 too: some start the noiseless guard
+ *     accepts is refused by the sync (3 of them);
+ *   - the guarded placement never refuses a link that aligns.
+ * Why 25 dB: the phase convention decides the floor only where the truth's
+ * own correlation, not the noise, dominates it. Measured with this
+ * stimulus, the guard with R(d) at the BPSK convention (2 pi (b' - b) / 2)
+ * places 0 of 1000 refused starts from 4 to 12 dB, 1 to 2 from 14 to
+ * 20 dB, and 3 at 25 and 30 dB. Sabotage: /2 in place of /m in
+ * ber_marker_holds()'s R(d) -> 3 placements refused, red. */
+static void
+test_marker_placement_8psk (void)
+{
+  size_t clean_refused, placed, guarded_refused;
+  _placement_scan (8, 25.0, 2026u, &clean_refused, &placed, &guarded_refused);
+  printf ("  8PSK placement over one frame at 25 dB: starts the clean replay "
+          "accepted refused %zu, the guarded placement's %zu of %zu\n",
+          clean_refused, guarded_refused, placed);
+  DP_CHECK_MSG (clean_refused > 0, "the defect exists at m = 8 too");
+  DP_CHECK_MSG (placed == 1000, "every start finds a placement at m = 8");
+  DP_CHECK_MSG (guarded_refused == 0,
+                "at m = 8 the guarded placement never refuses a link");
+}
+
+/* The runner gate bears the received noise too. A stretch whose truth
+ * repeats 164 of the marker's 256 symbols 300 symbols on (the other 92
+ * alternate agree and disagree, so they sum to 0) has its runner-up at
+ * |R(300)| = 164 exactly: 20 log10 (256 / 164) = 3.9 dB clean, outside
+ * the clean replay's +-200 search, and inside the window of every true
+ * lag of 100 or more. At 10 dB the peak's low quantile (Q^-1(1e-6) noise
+ * sigmas, about 17) leaves 3.3 dB, still over the detector's 3 dB gate;
+ * the runner's own noise term (sqrt (n s2 ln 401), about 12) takes it
+ * under. So: the noiseless question accepts the stretch, the guard on the
+ * received symbols refuses it. That shows the term binds, not that this
+ * link is lost: the rx here sits at lag 37, whose search never reaches
+ * offset 300 (its sync reads the runner 12.8 dB down), and even at a lag
+ * of 100 or more the noise adds in random phase, so the expected runner
+ * stays near 3.9 dB. The noise term and the quantile bound the runner at
+ * the sync's own Pfa, not at its mean: conservative by construction.
+ * Sabotage: drop the runner's noise term -> accepted, red. */
+/* The stretch, at any even m: the truth's marker at T repeats KEEP of its
+   256 symbols D on, and the other 92 alternate a phase step of 0 and pi
+   (+0 and +m/2), so they cancel and |R(D)| = KEEP exactly; the link at
+   lag 37 and 10 dB. Returns whether the clean replay accepts T, whether the
+   noiseless question accepts it, and whether the guard on the received
+   symbols does. At m = 2 the step is the XOR the BPSK test always used. */
+static void
+_runner_scan (int m, unsigned keep, uint64_t seed, int *clean_ok,
+              int *noiseless_ok, int *received_ok)
+{
+  enum
+  {
+    NSYM = 3000,
+    T    = 1000,
+    D    = 300
+  };
+  static uint8_t truth[NSYM];
+  static float _Complex rx[NSYM];
+  uint64_t     st    = seed;
+  const double sigma = sqrt (0.5 / pow (10.0, 10.0 / 10.0));
+  for (int i = 0; i < NSYM; i++)
+    {
+      const uint64_t r = dp_xs64 (&st);
+      truth[i] = m == 2 ? (uint8_t)(r & 1u) : (uint8_t)(r % (uint64_t)m);
+    }
+  for (unsigned j = 0; j < DP_BER_SYNC_SYMS; j++)
+    truth[T + D + j]
+        = (uint8_t)((truth[T + j]
+                     + (j < keep ? 0u : (j & 1u) * (unsigned)(m / 2)))
+                    % (unsigned)m);
+  build (rx, NSYM, truth, NSYM, m, 37, 0.4, sigma, &st);
+  *clean_ok     = _clean_replay_aligns (truth, NSYM, m, T);
+  *noiseless_ok = dp_ber_marker_place (truth, NSYM, NULL, 0, m, T, 0,
+                                       DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1)
+                  == T;
+  *received_ok  = dp_ber_marker_place (truth, NSYM, rx, NSYM, m, T, 0,
+                                       DP_BER_LAG_SPAN, DP_BER_SYNC_PFA, 1)
+                  == T;
+}
+
+static void
+test_marker_runner_bears_the_noise (void)
+{
+  int clean_ok, noiseless_ok, received_ok;
+  _runner_scan (2, 164u, 3131u, &clean_ok, &noiseless_ok, &received_ok);
+  DP_CHECK_MSG (clean_ok,
+                "premise: the offset is outside the clean replay's search");
+  DP_CHECK_MSG (noiseless_ok, "the noiseless question accepts the stretch");
+  DP_CHECK_MSG (!received_ok,
+                "the runner's noise refuses it on the received symbols");
+}
+
+/* The runner's noise terms at 8PSK (doppler#3387): s2 is the output noise
+ * PER COMPLEX SYMBOL, the M2M4 estimate, whatever m is, and the peak's low
+ * quantile splits it between the two quadratures, sqrt (n s2 / 2). The
+ * same stretch at m = 8, its cancelling symbols a step of 0 and pi (+0,
+ * +4), with KEEP = 160 so |R(300)| = 160 (4.08 dB clean): sized so BOTH
+ * terms decide. At 10 dB, s2 = 0.1, k = Q^-1(1e-6) = 4.75:
+ *   head:            a_lo = 256 - k sqrt (256 s2 / 2) = 239.0 against a
+ *                    runner of 160 + sqrt (256 s2 ln 401) = 172.4: 2.84 dB,
+ *                    under the 3 dB gate, refused;
+ *   /8 in a_lo:      247.5 against 172.4: 3.14 dB, accepted;
+ *   s2 scaled 2/m:   247.5 against 166.2: 3.46 dB, accepted.
+ * KEEP = 164 (the BPSK test's) leaves /8 at 2.96 dB, which nothing sees;
+ * the window for KEEP is (156.8, 162.8]. The margins are 0.16 and 0.14 dB
+ * against the measured s2, on this seed: a change to the noise draw can
+ * move them, and the case says which way. Sabotages: s2 *= 2.0 / m in
+ * ber_marker_holds(), or sqrt (nn * s2 / 8.0) in a_lo -> accepted, red;
+ * the m = 2 twin stays green under the first, where 2/m is 1. */
+static void
+test_marker_runner_bears_the_noise_8psk (void)
+{
+  int clean_ok, noiseless_ok, received_ok;
+  _runner_scan (8, 160u, 3131u, &clean_ok, &noiseless_ok, &received_ok);
+  DP_CHECK_MSG (clean_ok, "premise at m = 8: outside the clean replay");
+  DP_CHECK_MSG (noiseless_ok, "at m = 8 the noiseless question accepts it");
+  DP_CHECK_MSG (!received_ok,
+                "at m = 8 the runner's noise refuses it on the received "
+                "symbols");
 }
 
 /* The false-alarm gate: a marker correlated against a stream that does NOT
@@ -866,6 +1099,10 @@ main (void)
   test_sync_resolves ();
   test_sync_rejects_garbage ();
   test_marker_skips_a_degenerate_stretch ();
+  test_marker_placement_survives_the_noise ();
+  test_marker_placement_8psk ();
+  test_marker_runner_bears_the_noise ();
+  test_marker_runner_bears_the_noise_8psk ();
   test_score_counts_exactly ();
   test_settle ();
   test_sanity_gate ();

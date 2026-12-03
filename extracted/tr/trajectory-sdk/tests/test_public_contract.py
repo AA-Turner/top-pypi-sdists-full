@@ -24,7 +24,7 @@ from trajectory.types.specs.diagnostics.findings.findings_create_params import (
 )
 from trajectory.types.trajectory_rollout_status import HarnessDiagnostic
 
-PUBLIC_SPEC = json.loads((Path(__file__).parents[1] / "docs/openapi.json").read_text())
+PUBLIC_SPEC = json.loads((Path(__file__).parent / "fixtures/openapi.public.json").read_text())
 
 
 @pytest.mark.parametrize(

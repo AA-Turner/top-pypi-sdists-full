@@ -80,9 +80,9 @@ def sync_detailed(
     has no picture, or the picture is no longer available — take a new snapshot. Reading costs nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        run_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        run_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         phrase (int | Unset):  Default: 0.
 
@@ -120,9 +120,9 @@ def sync(
     has no picture, or the picture is no longer available — take a new snapshot. Reading costs nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        run_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        run_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         phrase (int | Unset):  Default: 0.
 
@@ -155,9 +155,9 @@ async def asyncio_detailed(
     has no picture, or the picture is no longer available — take a new snapshot. Reading costs nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        run_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        run_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         phrase (int | Unset):  Default: 0.
 
@@ -193,9 +193,9 @@ async def asyncio(
     has no picture, or the picture is no longer available — take a new snapshot. Reading costs nothing.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        run_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        run_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         phrase (int | Unset):  Default: 0.
 

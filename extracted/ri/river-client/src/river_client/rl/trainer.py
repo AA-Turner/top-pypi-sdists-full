@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import copy
 import dataclasses
 import inspect
 import math
+import os
 import signal
+import threading
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -17,10 +20,11 @@ from datetime import timedelta
 from functools import partial
 from typing import Literal
 
-
 from river_client.client import (
+    _FORWARD_BACKWARD_SUB_BATCH_BYTES,
     Model,
     _ForwardBackwardNeedsSubBatches,
+    _measure_datum,
     _merge_forward_backward_sub_batch_results,
 )
 from river_client.types import Checkpoint, RiverError
@@ -34,18 +38,22 @@ from .advantages import (
     _training_rewards,
     accumulation_scale,
 )
-from .batch import TrainingBatch, _Build, _Item
-from .spill import Spill, resolve_spill, scratch_spill
+from river_client import _native_request
+
+from ._native import native_data as _native_data
+from .batch import TrainingBatch, _Build, _Item, admission_window
+from .spill import Spill, resolve_spill
 from .checkpoint import (
     Checkpointing,
-    StateStore,
     fingerprint,
     row_order_fingerprint,
     training_plan_fingerprint,
 )
+from .checkpoint import ArrivalTarget, ScratchStore, StateStore
 from .config import (
     Adam,
     Admission,
+    Batching,
     ForwardBackwardBatch,
     GroupCompletion,
     Truncation,
@@ -57,6 +65,7 @@ from .engine import (
     call,
     group_from_state,
     group_state,
+    spill_directory,
     trajectory_capture,
     trajectory_spill,
 )
@@ -73,7 +82,16 @@ from .losses import (
 from .metrics import Metrics, MetricsReporter
 from .progress import Activities
 from .streaming_custom_loss import StreamingCustomLoss
-from .trajectory import Trajectory, decode_state
+from .blobs import load_messages, needs_messages
+from .trajectory import (
+    Trajectory,
+    decode_state,
+    load_spans,
+    summary_layout,
+    unloaded,
+)
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -240,6 +258,101 @@ def _resolve_metrics(metrics, log_step_metrics, metrics_interval):
     return metrics
 
 
+# Pieces are sized to this share of the upload limit, leaving room for the
+# estimate's error and each request's other fields.
+_PIECE_SHARE = 0.95
+
+
+def _request_slices(batch):
+    """Slices of ``batch`` that each fit one request; None when it all does.
+
+    Builds one datum to measure its wire bytes per input token and estimates
+    the rest from their lengths: every array a datum carries is per token.
+    """
+    lengths = batch.lengths()
+    size, _ = _measure_datum(batch[0], 0)
+    per_token = size / max(1, lengths[0])
+    budget = _PIECE_SHARE * _FORWARD_BACKWARD_SUB_BATCH_BYTES
+    sizes = [per_token * max(1, length) for length in lengths]
+    if sum(sizes) <= budget:
+        return None
+    pieces, start, total = [], 0, 0.0
+    for index, estimate in enumerate(sizes):
+        if index > start and total + estimate > budget:
+            pieces.append(slice(start, index))
+            start, total = index, 0.0
+        total += estimate
+    pieces.append(slice(start, len(sizes)))
+    return pieces
+
+
+# The step save's calls the next step's backward requests wait for
+# (``AsyncTrainer._save_after_step``).
+_BOUNDARY_OPERATIONS = frozenset({"checkpoint_weights", "sampling_snapshot"})
+
+
+def _built_submit(submit):
+    """``submit`` for requests whose datums are each built once.
+
+    A ``TrainingBatch`` builds a datum, reading its spans' arrays, whenever an
+    element is read; the client reads each twice (to plan the request, then
+    to encode it). Datums built here serve both, and the request's
+    sub-batches if it is too large for one (``split.built``). River's
+    ``Model`` submits off the event loop.
+    """
+
+    def built(data):
+        return list(data) if isinstance(data, TrainingBatch) else data
+
+    if inspect.iscoroutinefunction(submit):
+
+        async def run(data, **kwargs):
+            data = built(data)
+            try:
+                return await submit(data, **kwargs)
+            except _ForwardBackwardNeedsSubBatches as split:
+                split.built = data
+                raise
+
+        return run
+
+    def run(data, **kwargs):
+        data = built(data)
+        try:
+            return submit(data, **kwargs)
+        except _ForwardBackwardNeedsSubBatches as split:
+            split.built = data
+            raise
+
+    return run
+
+
+def _saved_member_ids(engine_state):
+    """The trajectory ids of each group a saved engine state still holds
+    (its live groups' members and its undelivered results), by group id."""
+
+    def ids(trajectories):
+        for traj in trajectories:
+            if traj is None:
+                continue
+            found = (
+                traj.get("id") if isinstance(traj, dict) else getattr(traj, "id", None)
+            )
+            if found is not None:
+                yield found
+
+    groups = {}
+    for group in engine_state.get("groups", ()):
+        groups.setdefault(group["id"], set()).update(
+            ids(member.get("traj") for member in group.get("members", ()))
+        )
+    for result in engine_state.get("outbox", ()):
+        groups.setdefault(result["id"], set()).update(
+            ids(result.get("trajectories", ()))
+        )
+    return groups
+
+
 class AsyncTrainer:
     """Train a model from rollout groups while sampling continues.
 
@@ -248,6 +361,19 @@ class AsyncTrainer:
     synchronously or allow bounded policy lag for asynchronous training.
     Use one trainer to update a given model.
     """
+
+    # The task that admits once a deferring publication ends (run sets it).
+    _admitting = None
+    # The step save running (run sets it), and when the last optimizer step
+    # returned; None outside run().
+    _step_save = None
+    # Set while backward requests may be sent; the step save clears it until
+    # the step's weights save and sampler publication are sent.
+    _submit_gate = None
+    _boundary_executor = None
+    _optimized_at = None
+    # The publication running (run sets it); None outside run().
+    _publishing = None
 
     def __init__(
         self,
@@ -282,11 +408,14 @@ class AsyncTrainer:
         routing_replay: bool = False,
         repeat_dataset: bool = True,
         batch_order: str = "completion",
+        batching: Batching | None = None,
         validate_batch=None,
         dataset_scheduler=None,
         forward_backward_groups: int | None = None,
         forward_backward_batch: ForwardBackwardBatch | Literal["auto"] | None = "auto",
         max_pending_forward_backward: int = 16,
+        max_concurrent_backward_uploads: int = 1,
+        backward_spool_dir: str | os.PathLike | None = None,
         metrics: Metrics | None = None,
         log_step_metrics: bool | None = None,
         metrics_interval: float | None = None,
@@ -355,8 +484,11 @@ class AsyncTrainer:
             allow_unbounded_staleness: Acknowledge ``stale_policy="keep"``.
             truncation: Reward or drop policy for truncated trajectories.
             checkpoint: Durable trainer-state checkpoint settings.
-            spill: Keep span arrays of completed trajectories on disk instead
-                of in memory, reading them back when needed. ``None`` spills
+            spill: Keep span arrays on disk instead of in memory, reading
+                them back when needed: sampled logprobs, top-K candidates and
+                sampling log masses as each span arrives, token ids once no
+                turn resends them. Rollout worker processes write their own
+                and send this process references. ``None`` spills
                 into the checkpoint's run directory when ``checkpoint`` is set
                 and keeps arrays in memory otherwise. ``False`` keeps them in
                 memory; ``True`` or ``rl.Spill()`` spills into the run
@@ -370,6 +502,10 @@ class AsyncTrainer:
             routing_replay: Replay captured expert routing during training.
             repeat_dataset: Cycle dataset rows when more groups are needed.
             batch_order: Consume groups by ``"completion"`` or ``"admission"``.
+                ``"admission"`` trains exactly the oldest ``groups_per_step``
+                groups; ``batching`` replaces this option.
+            batching: Batch order; see ``rl.Batching``. Combine it only with
+                the default ``batch_order``.
             validate_batch: Optional callback before a full batch trains.
             dataset_scheduler: Optional durable row scheduler implementing contract(),
                 row(index, rows), commit(batch, groups), state_dict() and
@@ -381,6 +517,22 @@ class AsyncTrainer:
                 submission when eligible; set a ``ForwardBackwardBatch`` or
                 ``None`` explicitly to override.
             max_pending_forward_backward: Limit concurrent submitted operations.
+            max_concurrent_backward_uploads: Backward submissions of one update
+                uploading at once. The update's first chunk, which resets the
+                gradients, is always sent alone; later chunks may then upload
+                together, since the server sums them in whatever order it
+                accepts them. The result differs only in floating-point
+                summation order. Not part of the resume fingerprint.
+            backward_spool_dir: Where backward datums built in Python wait,
+                in unnamed temporary files, for Rust to send them (the
+                system's temporary directory by default). Rust builds and
+                uploads every backward request: datums' arrays
+                are read from the run directory and encoded on its own
+                threads, off the GIL, byte for byte the Python builder's
+                requests; datums whose arrays Python code computes (a
+                ``custom_loss_inputs`` adapter, proximal corrections,
+                images) are built in Python and sent by Rust. Not part of
+                the resume fingerprint.
             metrics: Opt-in River Console reporting; see ``rl.Metrics``.
                 ``None`` (default) reports nothing automatically.
             log_step_metrics: Deprecated; use ``metrics=rl.Metrics(steps=...)``.
@@ -402,6 +554,14 @@ class AsyncTrainer:
             )
         _integer(max_pending_forward_backward, "max_pending_forward_backward", 1)
         self.max_pending_forward_backward = max_pending_forward_backward
+        _integer(max_concurrent_backward_uploads, "max_concurrent_backward_uploads", 1)
+        self.max_concurrent_backward_uploads = max_concurrent_backward_uploads
+        # Rust builds and uploads backward requests; a stale build of the
+        # extension refuses here.
+        self._native = _native_request.module()
+        self.backward_spool_dir = (
+            None if backward_spool_dir is None else os.fspath(backward_spool_dir)
+        )
         self.metrics = _resolve_metrics(metrics, log_step_metrics, metrics_interval)
         _integer(groups_per_step, "groups_per_step", 1)
         _integer(group_size, "group_size", 1)
@@ -475,6 +635,19 @@ class AsyncTrainer:
                 raise TypeError(f"{name} must be a boolean")
         if batch_order not in {"completion", "admission"}:
             raise ValueError("batch_order must be completion or admission")
+        if batching is not None:
+            if not isinstance(batching, Batching):
+                raise TypeError("batching must be an rl.Batching")
+            if batch_order != "completion":
+                raise ValueError("choose batching or batch_order, not both")
+            batch_order = batching.order
+        # Admission order through rl.Batching also lets finished groups wait
+        # outside the lookahead budget; batch_order="admission" keeps the
+        # strict window and the original budget.
+        self._batching = batching if batch_order == "admission" else None
+        self._max_skipped_groups = (
+            0 if self._batching is None else batching.skipped_groups(groups_per_step)
+        )
         if (
             not repeat_dataset or batch_order == "admission"
         ) and stale_policy != "wait":
@@ -564,6 +737,11 @@ class AsyncTrainer:
         self.forward_backward_groups = forward_backward_groups
         self._accumulating_groups = []
         self._prepared_groups = {}
+        # Backward requests the client resent without routing replay because
+        # the server refused their saved captures (an older server; a newer
+        # one falls back in place, per datum, and reports nothing).
+        self._routing_resends = 0
+        self._routing_resent_datums = 0
         if self.normalize == "prompt" and completion.on_stragglers == "carry_over":
             raise ValueError(
                 "prompt normalization does not support carry_over; splitting a "
@@ -656,6 +834,7 @@ class AsyncTrainer:
         self._status = "idle"
         self._dataset_exhausted = False
         self._backward_group_batches = []
+        self._uploads, self._upload_backlog = [], []
         self._activities = Activities()
 
     # Existing attribute access delegates to the binding; it owns all loss state.
@@ -689,20 +868,60 @@ class AsyncTrainer:
         ``model_step`` reports the last completed optimizer update, including
         while another update is in flight.
         """
+        rollouts = self.engine.progress()
+        finished = getattr(self, "_finished", ())
+        retained = {
+            g.id for g in getattr(self, "_pending", ()) if g.final or g.id in finished
+        }
+        receiving = getattr(self, "_receiving_group", None)
+        if receiving is not None and (receiving.final or receiving.id in finished):
+            retained.add(receiving.id)
         return {
             "status": self._status,
             "batches": getattr(self, "_n", 0),
             "backward_groups_completed": sum(
                 count
-                for count, indices in self._backward_group_batches
-                if all(self._streamed_results[i] is not None for i in indices)
+                for count, needs, indices in self._backward_group_batches
+                if not needs
+                or (
+                    indices
+                    and all(self._streamed_results[i] is not None for i in indices)
+                )
             ),
             "backward_chunks": len(getattr(self, "_streamed_chunks", ())),
-            "pending_backward_requests": len(getattr(self, "_pending_backwards", ())),
+            "pending_backward_requests": sum(
+                not task.done() for _, task in getattr(self, "_pending_backwards", ())
+            )
+            + len(getattr(self, "_uploads", ()))
+            + len(getattr(self, "_upload_backlog", ())),
             "model_step": getattr(self, "_committed_step", None),
+            "routing_resent_requests": self._routing_resends,
+            "routing_resent_datums": self._routing_resent_datums,
             "pending_groups": len(getattr(self, "_pending", [])),
+            **(
+                {
+                    "finished_groups_awaiting_training": len(retained)
+                    + rollouts["finished_groups"]
+                }
+                if "finished_groups" in rollouts
+                else {}
+            ),
+            # Rollouts whose spans and messages this process holds: finished
+            # ones waiting to train, and copies of running ones.
+            "loaded_rollouts": {
+                "pending": sum(
+                    unloaded(t) is None
+                    for group in getattr(self, "_pending", [])
+                    for t in group.trajectories
+                ),
+                **(
+                    {"running": self.engine.loaded_running()}
+                    if hasattr(self.engine, "loaded_running")
+                    else {}
+                ),
+            },
             "operations": self._activities.snapshot(),
-            "rollouts": self.engine.progress(),
+            "rollouts": rollouts,
             **(
                 {"checkpoint": copy.deepcopy(self._store.stats)}
                 if getattr(self, "_store", None)
@@ -711,7 +930,28 @@ class AsyncTrainer:
         }
 
     async def _call(self, operation, function, *args, **kwargs):
+        if (
+            operation in ("backward_submit", "backward")
+            and self._optimized_at is not None
+        ):
+            # From the optimizer step's return to the next step's first
+            # backward submission: the time the trainer pool waits on us.
+            self._step_timings["step_gap"] = time.monotonic() - self._optimized_at
+            self._optimized_at = None
         with self._activities.measure(operation):
+            if operation in _BOUNDARY_OPERATIONS and not inspect.iscoroutinefunction(
+                function
+            ):
+                # Their own threads: backward requests waiting at the submit
+                # gate for them hold the default executor's.
+                if self._boundary_executor is None:
+                    self._boundary_executor = ThreadPoolExecutor(
+                        max_workers=len(_BOUNDARY_OPERATIONS),
+                        thread_name_prefix="rl-step-save",
+                    )
+                return await asyncio.get_running_loop().run_in_executor(
+                    self._boundary_executor, partial(function, *args, **kwargs)
+                )
             return await call(function, *args, **kwargs)
 
     async def _model_data(self, data):
@@ -795,6 +1035,11 @@ class AsyncTrainer:
             ),
             "repeat_dataset": self.repeat_dataset,
             "batch_order": self.batch_order,
+            **(
+                {"max_skipped_group_ratio": self._batching.max_skipped_group_ratio}
+                if self._batching is not None
+                else {}
+            ),
             # Checkpoint schema keys are stable across public option renames.
             "backward_groups": self.forward_backward_groups,
             **(
@@ -930,6 +1175,7 @@ class AsyncTrainer:
             )
         # The previous write has committed, so only newer content is copied.
         capture = self._store.capture()
+        self._writing_step = self.engine.model.step
         state = {
             "version": 1,
             **self._fingerprints,
@@ -999,6 +1245,10 @@ class AsyncTrainer:
             # This also releases the trajectories an update's batches build from.
             self._journal = [self._store.release(update) for update in self._journal]
             self._saved_model_step = state["model_step"]
+            self._unload_pending()
+            unload_running = getattr(self.engine, "unload_running", None)
+            if unload_running is not None and self._spill_arrays:
+                await unload_running(self._store)
             self._last_state_save = time.monotonic()
 
         self._state_write = asyncio.create_task(persist())
@@ -1006,12 +1256,46 @@ class AsyncTrainer:
             await self._wait_state_write(self._state_write)
         return self._state_write
 
+    async def _bind_arrivals(self, bind):
+        """Write sampled span arrays to disk as they arrive, or stop.
+
+        With checkpointing they go to the run directory, where saves
+        reference them; with ``Spill(directory)`` to the scratch directory.
+        Rollout workers write their own and send this process references.
+        """
+        target = None
+        if bind and self._spill_arrays and self._store:
+            target = ArrivalTarget(
+                self._store.files,
+                durable=True,
+                worker_root=self._store.directory / "rollout-workers",
+            )
+        elif bind and self._spill_directory is not None:
+            if self._scratch is None:
+                self._scratch = await asyncio.to_thread(
+                    ScratchStore, self._spill_directory
+                )
+            target = ArrivalTarget(
+                self._scratch.files,
+                durable=False,
+                worker_root=self._spill_directory,
+            )
+        bind_workers = getattr(type(self.engine), "_bind_arrivals", None)
+        if bind_workers is not None:
+            bind_workers(self.engine, target)
+            return
+        self.engine._arrivals = None if target is None else target.writer()
+
     async def _engine_state(self, capture):
         token = trajectory_capture.set(capture.trajectory)
         spill = trajectory_spill.set(capture.spill)
+        directory = spill_directory.set(
+            self._store.directory if self._spill_arrays else None
+        )
         try:
             return await self.engine.state_dict()
         finally:
+            spill_directory.reset(directory)
             trajectory_spill.reset(spill)
             trajectory_capture.reset(token)
 
@@ -1043,6 +1327,27 @@ class AsyncTrainer:
             raise RuntimeError(
                 "RL requires a server with committed policy-version support"
             )
+        self._bind_policy_offset()
+
+    def _bind_policy_offset(self):
+        """Have the engine stamp samples as _apply_policy_provenance would:
+        the model step minus the committed policy's step, which both
+        advance by one per optimizer step, so a sample of policy version v is
+        stamped v + offset and keeps that stamp until the offset changes (a
+        resume onto another base).
+
+        Only with latest-snapshot sampling: there admission waits for the
+        committed policy's publication, so a sample's version is at least
+        the admission policy's and its stamp at least the admission step,
+        which receipt checks. A sampler that may serve an older policy (a
+        pinned trajectory or checkpoint) keeps its own step as the stamp,
+        restamped at preparation."""
+        policy = getattr(self, "_policy", None)
+        self.engine.policy_step_offset = (
+            self.engine.model.step - policy.step
+            if policy is not None and self.engine._latest_snapshot_sampling
+            else None
+        )
 
     def _policy_guard(self):
         policy = getattr(self, "_policy", None)
@@ -1053,6 +1358,10 @@ class AsyncTrainer:
         if policy is None:
             return
         for trajectory in trajectories:
+            if self._stamped(trajectory, policy):
+                continue
+            # A restamp edits span metadata only: messages stay on disk.
+            load_spans([trajectory])
             spans = []
             for span in trajectory.spans:
                 if span.kind != "generated":
@@ -1082,11 +1391,64 @@ class AsyncTrainer:
             if any(new is not old for new, old in zip(spans, trajectory._spans)):
                 trajectory._spans = spans
 
+    async def _load_restamped(self, trajectories):
+        """Off the loop, the spans of restored rollouts that
+        ``_apply_policy_provenance`` restamps; their messages stay on disk."""
+        policy = getattr(self, "_policy", None)
+        if policy is None:
+            return
+        waiting = [
+            t
+            for t in trajectories
+            if unloaded(t) is not None and not self._stamped(t, policy)
+        ]
+        if waiting:
+            await asyncio.to_thread(load_spans, waiting)
+
+    def _weights_name(self, kind, number):
+        """A saved weights' name. With policy versions it names the policy
+        too: a step redone after a crash, under another policy, must not
+        reuse an immutable name the lost attempt may have taken."""
+        policy = getattr(self, "_policy", None)
+        suffix = "" if policy is None else f"-{policy.id}"
+        return f"rl-{self._run_key}-{kind}-{number:08d}{suffix}"
+
+    def _stamped(self, trajectory, policy):
+        """Whether a trajectory not loaded, by its saved layout, already
+        carries the policy steps ``_apply_policy_provenance`` would give it
+        and passes its checks; then it stays unloaded."""
+        layout = summary_layout(trajectory)
+        if layout is None:
+            return False
+        lineages = layout["lineages"]
+        for _, _, _, entries in layout["runs"]:
+            for entry in entries:
+                if len(entry) == 1:
+                    continue
+                _, policy_step, version_step, lineage = entry
+                if version_step is None or lineages[lineage] != policy.lineage_id:
+                    return False
+                age = policy.step - version_step
+                if age < 0 or (
+                    self.stale_policy == "wait" and age > self.max_staleness
+                ):
+                    return False
+                if policy_step != self.engine.model.step - age:
+                    return False
+        return True
+
     async def _save_weights(self, *, durable=False):
+        self._adopt_base(await self._save_weights_call(durable=durable), durable)
+        # Captured now; written while the next step's backward runs. Only a
+        # durable save, at the end, waits for its write.
+        await self._save_state(background=not durable)
+
+    async def _save_weights_call(self, *, durable):
+        """Save the training weights; changes no trainer state."""
         checkpoint = await self._call(
             "checkpoint_weights",
             self.engine.model.save_weights,
-            f"rl-{self._run_key}-batch-{self._n:08d}",
+            self._weights_name("batch", self._n),
             mode="training",
             durable=durable,
             **(
@@ -1107,21 +1469,154 @@ class AsyncTrainer:
             raise ValueError(
                 "saved training weights disagree with the trainer's model step"
             )
+        return checkpoint
+
+    def _adopt_base(self, checkpoint, durable):
+        """The saved weights become the base the journal replays onto."""
         self._base, self._journal = checkpoint, []
         self._durable_base = durable
         self._updates_since_save = 0
-        await self._save_state()
 
-    async def _publish_sampling_snapshot(self, *, recovering=False):
-        if not self.engine._latest_snapshot_sampling:
+    async def _save_after_step(self):
+        """Save the weights and capture the state of the step just taken,
+        while the next step's backward runs.
+
+        The optimizer step has returned, so the server's training weights are
+        the new step's: it runs a model's operations in order and answers an
+        optimizer step once applied, and a later forward-backward syncs any
+        auxiliary replica to them first. Saving weights and publishing for
+        sampling only read them, so the next step's backward need not wait.
+
+        The capture is taken under the lock, as a periodic one is: no group
+        is received or admitted while it runs, and backward submission pauses
+        between groups. The workers' snapshots, most of a capture, are
+        gathered before it, while training goes on.
+        """
+        started = time.monotonic()
+        try:
+            checkpoint = await self._save_weights_call(durable=False)
+            self._step_timings["save_weights"] = time.monotonic() - started
+            # Published before the capture, at the step boundary: the server
+            # runs a model's operations in the order it receives them, and a
+            # publication sent among the next step's backward requests would
+            # wait for those before it and hold back those after it.
+            started = time.monotonic()
+            await self._publish_sampling_snapshot(capture=False)
+            self._step_timings["publish"] = time.monotonic() - started
+        finally:
+            self._submit_gate.set()
+        started = time.monotonic()
+        await self._prepare_engine_state()
+        while self._state_write is not None and not self._state_write.done():
+            await self._wait_state_write(self._state_write)
+        async with self._lock:
+            self._adopt_base(checkpoint, False)
+            await self._save_state(background=True)
+        self._step_timings["state_capture"] = time.monotonic() - started
+
+    async def _finish_step_save(self):
+        """Wait for the step save, raising its failure. Call without the lock:
+        the save takes it. Every caller waits (the periodic checkpoint, the
+        next step's commit, the final save); the task is dropped once done."""
+        task = self._step_save
+        if task is None:
             return
+        await self._wait_state_write(task)
+        if self._step_save is task:
+            self._step_save = None
+
+    async def _prepare_engine_state(self):
+        """Rollout workers' snapshots, gathered before the lock."""
+        prepare = getattr(self.engine, "prepare_state", None)
+        if prepare is None:
+            return
+        directory = spill_directory.set(
+            self._store.directory if self._spill_arrays else None
+        )
+        try:
+            await prepare()
+        finally:
+            spill_directory.reset(directory)
+
+    async def _snapshot_published(self):
+        """Whether new groups may sample: the step's policy is published.
+
+        Called under the lock. Publication runs as its own task once the
+        step's state is captured (committed, for a full-weight run), so
+        backward submission goes on meanwhile; a failed publication raises
+        here.
+        """
+        task = self._publishing
+        if task is not None and task.done():
+            self._publishing = None
+            task.result()
+        if not self.engine._latest_snapshot_sampling or (
+            self._published_sampling_step == self.engine.model.step
+        ):
+            return True
+        if self._step_save is not None and not self._step_save.done():
+            # The step save publishes this step's policy.
+            return False
+        if task is None or task.done():
+            write = self._state_write
+            if (
+                self._store
+                and self._saved_model_step != self.engine.model.step
+                and (
+                    write is None
+                    or write.done()
+                    or self._writing_step != self.engine.model.step
+                )
+            ):
+                # Nothing commits this step's state yet: capture it now.
+                await self._save_state(background=True)
+            self._publishing = asyncio.create_task(self._publish_when_ready())
+        return False
+
+    async def _publish_when_ready(self):
+        step = self.engine.model.step
+        while (
+            self._full_weight
+            and self._saved_model_step != step
+            and self._state_write is not None
+            and not self._state_write.done()
+        ):
+            await self._wait_state_write(self._state_write)
+        if not await self._publish_sampling_snapshot():
+            raise RuntimeError("the policy's state was not committed for publication")
+
+    async def _publish_sampling_snapshot(self, *, recovering=False, capture=True):
+        """Publish the committed policy for sampling. Returns False, without
+        waiting, while the state of this step is still being written.
+        ``capture=False`` (the step save, which captures the step's state
+        after) publishes before the capture."""
+        if not self.engine._latest_snapshot_sampling:
+            return True
         step = self.engine.model.step
         if self._published_sampling_step == step:
-            return
-        # Called before new admissions, after committed training state is
-        # recoverable. Full-weight publication also updates active trajectories.
-        if self._store and not recovering and self._saved_model_step != step:
-            await self._save_state()
+            return True
+        # Called before new admissions. A crash before this step's state
+        # commits resumes the step before, which a resumed run publishes
+        # again: the lost attempt's snapshot keeps its own name
+        # (_weights_name), and no committed state refers to it or to what
+        # was sampled from it, as saves commit in order and every later one
+        # captures this step's state. Full-weight publication also updates
+        # active trajectories, so it waits for the commit.
+        if (
+            self._store
+            and capture
+            and not recovering
+            and self._saved_model_step != step
+        ):
+            write = self._state_write
+            writing = write is not None and not write.done()
+            if writing and self._writing_step == step:
+                if self._full_weight:
+                    return False
+            elif self._full_weight:
+                await self._save_state()
+            else:
+                await self._save_state(background=True)
         # A full-weight run pushes its weights to the run's own sampler and
         # stores nothing, so there is no snapshot version to keep. Other runs
         # keep each snapshot on NFS only, with no cloud copy.
@@ -1131,7 +1626,7 @@ class AsyncTrainer:
         checkpoint = await self._call(
             "sampling_snapshot",
             self.engine.model.save_weights,
-            f"rl-{self._run_key}-sampling-{step:08d}",
+            self._weights_name("sampling", step),
             mode=mode,
             **storage,
             **({**immutable, **self._policy_guard()} if self._policy else {}),
@@ -1145,6 +1640,7 @@ class AsyncTrainer:
                 "published sampling snapshot does not match the committed policy"
             )
         self._published_sampling_step = step
+        return True
 
     def _admit(self, row, group_id):
         group_id = self.engine.submit(
@@ -1157,6 +1653,29 @@ class AsyncTrainer:
         if self.stale_policy == "wait":
             self._admitted_policy_steps[group_id] = self._committed_step
         self._active.add(group_id)
+
+    def _readmit_reruns(self, group_ids):
+        """Readmit groups that rerun from reset at the committed policy.
+
+        As on resume, every token such a group returns is sampled after now,
+        so its reservation moves after every existing one. Returns the
+        scheduling priority to give them, or None to keep theirs.
+        """
+        if self.stale_policy != "wait":
+            return None
+        step = self._committed_step
+        if (
+            self.engine._latest_snapshot_sampling
+            and self._published_sampling_step is not None
+        ):
+            # They sample the latest published snapshot, which can trail an
+            # update whose publication has not finished yet.
+            step = min(step, self._published_sampling_step)
+        for group_id in group_ids:
+            if self._admitted_policy_steps.get(group_id, step) < step:
+                del self._admitted_policy_steps[group_id]
+                self._admitted_policy_steps[group_id] = step
+        return step
 
     async def _resume_full_weight(self, saved):
         """Resume at the server's committed step, never the saved one (R56).
@@ -1263,6 +1782,15 @@ class AsyncTrainer:
             await asyncio.sleep(
                 max(0, self._last_state_save + interval - time.monotonic())
             )
+            # A step save captures the state itself.
+            await self._finish_step_save()
+            # Rollout workers' snapshots, gathered before the lock: training
+            # goes on while they arrive.
+            await self._prepare_engine_state()
+            # A write still running (the one after an optimizer step) is
+            # waited for here, not under the lock backward submission takes.
+            while self._state_write is not None and not self._state_write.done():
+                await self._wait_state_write(self._state_write)
             async with self._lock:
                 # A required save may have completed while we waited for the lock.
                 if time.monotonic() - self._last_state_save < interval:
@@ -1283,7 +1811,8 @@ class AsyncTrainer:
         replay = self.routing_replay and all(handle for handle, _ in routing)
         if self.routing_replay and not replay:
             warnings.warn(
-                "Recovered training data has no routing capture; this backward batch "
+                "Recovered training data has no routing capture, or the sampler "
+                "returned one that could not be placed; this backward batch "
                 "will use trainer-computed routing.",
                 RuntimeWarning,
                 stacklevel=2,
@@ -1302,11 +1831,11 @@ class AsyncTrainer:
             ),
             **self._loss_binding.config,
             **self._policy_guard(),
-            **(
-                {"allow_routing_fallback": True}
-                if replay and any(recovered for _, recovered in routing)
-                else {}
-            ),
+            # A capture the API has already deleted (its routing cleanup expires
+            # captures after a few hours, and a group can wait longer than that
+            # to train) is rejected before admission; the request then trains
+            # with trainer-computed routing instead of failing the run.
+            **({"allow_routing_fallback": True} if replay else {}),
         }
 
     def _backward_data(self, data, *, preserve_recovery=False):
@@ -1330,11 +1859,12 @@ class AsyncTrainer:
 
     async def _backward(self, data, *, zero_out=True):
         before = self.engine.model.step
+        kwargs = self._backward_kwargs(data, zero_out=zero_out)
+        model_data = await self._native_request_data(data, kwargs["loss_fn"])
+        if model_data is None:
+            model_data = await self._model_data(self._backward_data(data))
         fb = await self._call(
-            "backward",
-            self.engine.model.forward_backward,
-            await self._model_data(self._backward_data(data)),
-            **self._backward_kwargs(data, zero_out=zero_out),
+            "backward", self.engine.model.forward_backward, model_data, **kwargs
         )
         # Deliberately wait for successful backward before submitting Adam.
         # Model.train_step pipelines Adam even if backward subsequently fails.
@@ -1360,26 +1890,190 @@ class AsyncTrainer:
             )
 
     async def _collect_backwards(self, *, all_pending=False):
-        while self._pending_backwards:
-            index, task = self._pending_backwards[0]
-            if not all_pending and not task.done():
-                break
-            self._streamed_results[index] = await asyncio.shield(task)
-            self._pending_backwards.pop(0)
-            self._check_step()
-        # Surface an out-of-order failure without waiting for an earlier RPC.
-        for index, task in self._pending_backwards:
+        """Give each finished backward request its result slot, in whatever
+        order they finish, so the pending cap counts only requests still
+        running; ``all_pending`` waits for every one."""
+        await self._collect_uploads(all_pending=all_pending)
+        if all_pending:
+            for _, task in self._pending_backwards:
+                await asyncio.shield(task)
+        # A failure surfaces as soon as its request finishes, before any
+        # earlier one does.
+        for _, task in self._pending_backwards:
             if task.done():
                 task.result()
+        still = []
+        for index, task in self._pending_backwards:
+            if task.done():
+                self._streamed_results[index] = task.result()
+                self._check_step()
+            else:
+                still.append((index, task))
+        self._pending_backwards = still
+
+    def _running_backwards(self):
+        """Backward requests accepted and not yet finished."""
+        return [task for _, task in self._pending_backwards if not task.done()]
+
+    async def _request_pieces(self, data):
+        """Request-sized slices of ``data``, or None to send it as one.
+
+        Sizes come from datum lengths and one built datum's bytes per token,
+        so a batch too large for one request is never built whole: each
+        piece's datums are built when that piece is sent. The client still
+        splits a piece the estimate got wrong.
+        """
+        if (
+            not isinstance(data, TrainingBatch)
+            or len(data) < 2
+            or not isinstance(self.engine.model, Model)
+            or self._streaming_custom_loss is not None
+        ):
+            return None
+        return await call(_request_slices, data)
+
+    async def _native_request_data(self, data, loss):
+        """``data``'s request datums for River's ``Model`` and ``loss``
+        described to Rust, off the event loop; None when Python builds them
+        (another model)."""
+        if not (
+            self._native is not None
+            and isinstance(data, TrainingBatch)
+            and len(data)
+            and isinstance(self.engine.model, Model)
+        ):
+            return None
+        return await call(
+            lambda: _native_data(
+                self._backward_data(data), loss, self.backward_spool_dir
+            )
+        )
+
+    def _launch_upload(self, data, prepared, indices):
+        """Upload a later chunk of the update while others upload."""
+        request_data, request_kwargs = prepared
+        task = asyncio.create_task(
+            self._call(
+                "backward_submit",
+                _built_submit(self.engine.model.submit_forward_backward),
+                request_data,
+                **{**request_kwargs, "zero_out": False},
+                **self._submit_gating(self.engine.model.submit_forward_backward),
+            )
+        )
+        self._uploads.append((data, prepared, indices, task))
+
+    def _submit_gating(self, submit):
+        """``before_submit`` for ``submit``, when it takes one: a request
+        waits, uploaded, for the step save's weights save and publication to
+        be sent (``_save_after_step``)."""
+        try:
+            parameters = inspect.signature(submit).parameters
+        except (TypeError, ValueError):
+            return {}
+        if "before_submit" not in parameters or self._submit_gate is None:
+            # No gate outside run() (a request sent directly).
+            return {}
+        return {"before_submit": self._submit_gate.wait}
+
+    async def _collect_uploads(self, *, all_pending=False):
+        """Give each accepted upload its result slot and journal place, in the
+        order the server accepted them, and start backlogged uploads as slots
+        free. ``all_pending`` waits until every upload is accepted."""
+        while True:
+            # A backlogged piece is a request like any other: it launches
+            # within both the upload and the open-request limits.
+            while (
+                self._upload_backlog
+                and len(self._uploads) < self.max_concurrent_backward_uploads
+                and len(self._running_backwards()) + len(self._uploads)
+                < self.max_pending_forward_backward
+            ):
+                self._launch_upload(*self._upload_backlog.pop(0))
+            done = [entry for entry in self._uploads if entry[3].done()]
+            if not done:
+                if not all_pending:
+                    return
+                # Wait for an upload, or, with only a backlog left, for a
+                # running request to free its slot.
+                waits = [entry[3] for entry in self._uploads] or (
+                    self._running_backwards() if self._upload_backlog else []
+                )
+                if not waits:
+                    return
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+                continue
+            for entry in done:
+                self._uploads.remove(entry)
+                data, (request_data, request_kwargs), indices, task = entry
+                try:
+                    pending = task.result()
+                except _ForwardBackwardNeedsSubBatches as split:
+                    # As in _submit_backward_chunk: the pieces replace the
+                    # chunk, each with its own result and replay data.
+                    data = self._backward_data(data, preserve_recovery=True)
+                    built = split.built
+                    self._upload_backlog.extend(
+                        (data[s], (built[s], request_kwargs), indices)
+                        for s in split.sub_batch_slices
+                    )
+                    continue
+                self._count_routing_resend(pending, data)
+                index = len(self._streamed_results)
+                self._streamed_results.append(None)
+                indices.append(index)
+                self._pending_backwards.append(
+                    (index, asyncio.create_task(self._wait_backward(pending)))
+                )
+                self._streamed_chunks.append(data)
+
+    def _count_routing_resend(self, pending, data):
+        """Count, and log for audit, a request the client resent without
+        routing replay because the server refused its saved captures."""
+        if getattr(pending, "resent_without_routing", False):
+            self._routing_resends += 1
+            self._routing_resent_datums += len(data)
+            _logger.warning(
+                "backward request %s: the server refused its saved routing "
+                "captures; its %d datums were resent and trained with "
+                "trainer-computed routing (%d requests, %d datums so far)",
+                getattr(pending, "request_id", None),
+                len(data),
+                self._routing_resends,
+                self._routing_resent_datums,
+            )
+
+    async def _drain_uploads(self):
+        """Wait for uploads in flight, so accepted ones are drained too."""
+        self._upload_backlog.clear()
+        if not self._uploads:
+            return None
+        uploads = asyncio.gather(
+            *(entry[3] for entry in self._uploads), return_exceptions=True
+        )
+        cancelled = None
+        while not uploads.done():
+            try:
+                await asyncio.shield(uploads)
+            except asyncio.CancelledError as error:
+                cancelled = error
+        for result in uploads.result():
+            if not isinstance(result, BaseException):
+                self._pending_backwards.append(
+                    (None, asyncio.create_task(self._wait_backward(result)))
+                )
+        self._uploads.clear()
+        return cancelled
 
     async def _drain_backwards(self):
         # Accepted RPCs outlive cancellation of their waiter. Drain them before
         # closing the model, including when recovery fails before the main loop.
+        cancelled_upload = await self._drain_uploads()
         drain = asyncio.gather(
             *(task for index, task in self._pending_backwards),
             return_exceptions=True,
         )
-        cancelled = None
+        cancelled = cancelled_upload
         while not drain.done():
             try:
                 await asyncio.shield(drain)
@@ -1392,31 +2086,87 @@ class AsyncTrainer:
         if self._backward_executor is not None:
             self._backward_executor.shutdown(wait=True)
             self._backward_executor = None
+        if self._boundary_executor is not None:
+            self._boundary_executor.shutdown(wait=False)
+            self._boundary_executor = None
         if cancelled is not None:
             raise cancelled
         return next((r for r in results if isinstance(r, BaseException)), None)
 
     async def _submit_backward(self, data, group_count):
-        first = len(self._streamed_results)
-        if data:
-            await self._submit_backward_chunk(data)
+        # Each accepted request of this data adds its result index here.
+        indices = []
+        # Rust measures native datums exactly; the client splits a batch too
+        # large for one request into pieces (``split.built``), each sent as a
+        # request of its own, as below.
+        sent = (
+            data
+            and self._native is not None
+            and await self._submit_backward_chunk(data, indices=indices, native=True)
+        )
+        if data and not sent:
+            pieces = await self._request_pieces(data)
+            if pieces is None:
+                await self._submit_backward_chunk(data, indices=indices)
+            else:
+                # As when the client splits a request: the batch decides
+                # routing and loss settings once, and each piece is a request
+                # of its own, built only when it is sent and counted against
+                # max_pending_forward_backward like any other.
+                request_data = await self._model_data(self._backward_data(data))
+                kwargs = self._backward_kwargs(data)
+                replay = self._backward_data(data, preserve_recovery=True)
+                for piece in pieces:
+                    await self._submit_backward_chunk(
+                        replay[piece],
+                        prepared=(request_data[piece], kwargs),
+                        indices=indices,
+                    )
         # Register only after successful submission. Failed or cancelled
         # submissions cannot count their groups as completed.
-        self._backward_group_batches.append(
-            (group_count, range(first, len(self._streamed_results)))
-        )
+        self._backward_group_batches.append((group_count, bool(data), indices))
 
-    async def _submit_backward_chunk(self, data, *, prepared=None):
+    async def _submit_backward_chunk(
+        self, data, *, prepared=None, indices=None, native=False
+    ):
+        """Submit ``data`` once a backward slot is free. With ``native``, its
+        datums are described to Rust then, holding the slot; returns False,
+        having sent nothing, when Python builds them instead."""
+        if indices is None:
+            indices = []
         await self._collect_backwards()
-        if len(self._pending_backwards) >= self.max_pending_forward_backward:
-            await asyncio.shield(self._pending_backwards[0][1])
+        while (
+            len(self._running_backwards())
+            + len(self._uploads)
+            + len(self._upload_backlog)
+            >= self.max_pending_forward_backward
+        ):
+            # Whichever finishes first frees a slot: an upload, or any
+            # running request (not only the oldest).
+            await asyncio.wait(
+                [entry[3] for entry in self._uploads] + self._running_backwards(),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
             await self._collect_backwards()
-        zero_out = not self._streamed_chunks
+        # Only the update's first request resets the gradients; later ones
+        # follow it, so they may wait to upload or upload together.
+        zero_out = not (self._streamed_chunks or self._uploads or self._upload_backlog)
         cancelled = None
         submit = getattr(self.engine.model, "submit_forward_backward", None)
+        if native:
+            kwargs = self._backward_kwargs(data) if submit is not None else None
+            described = (
+                None
+                if kwargs is None
+                else await self._native_request_data(data, kwargs["loss_fn"])
+            )
+            if described is None:
+                return False
+            prepared = (described, kwargs)
         if submit is None:
             # Custom model adapters can still expose only the blocking method.
             result = await self._backward(data, zero_out=zero_out)
+            indices.append(len(self._streamed_results))
             self._streamed_results.append(result)
         else:
             if prepared is None:
@@ -1424,15 +2174,30 @@ class AsyncTrainer:
                     await self._model_data(self._backward_data(data)),
                     self._backward_kwargs(data),
                 )
+            if (
+                not zero_out
+                and self.max_concurrent_backward_uploads > 1
+                and self._streaming_custom_loss is None
+            ):
+                while len(self._uploads) >= self.max_concurrent_backward_uploads:
+                    await asyncio.wait(
+                        [entry[3] for entry in self._uploads],
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    await self._collect_uploads()
+                self._launch_upload(data, prepared, indices)
+                return True
             request_data, request_kwargs = prepared
-            # Await submission in order, not GPU completion: seq_id and the
-            # initial gradient reset must precede every later contribution.
+            # Await the first submission, not GPU completion: its gradient
+            # reset must precede every later contribution, and the server
+            # applies requests in the order it accepts them.
             submission = asyncio.create_task(
                 self._call(
                     "backward_submit",
-                    submit,
+                    _built_submit(submit),
                     request_data,
                     **{**request_kwargs, "zero_out": zero_out},
+                    **self._submit_gating(submit),
                 )
             )
             try:
@@ -1459,16 +2224,20 @@ class AsyncTrainer:
                     # repartitioning must not change the payload we measured.
                     await self._submit_backward_chunk(
                         data[sub_batch],
-                        prepared=(request_data[sub_batch], request_kwargs),
+                        prepared=(split.built[sub_batch], request_kwargs),
+                        indices=indices,
                     )
-                return
+                return True
+            self._count_routing_resend(pending, data)
             index = len(self._streamed_results)
             self._streamed_results.append(None)
+            indices.append(index)
             task = asyncio.create_task(self._wait_backward(pending))
             self._pending_backwards.append((index, task))
         self._streamed_chunks.append(data)
         if cancelled is not None:
             raise cancelled
+        return True
 
     async def _optimize(self, optimizer_kwargs):
         before = self.engine.model.step
@@ -1494,6 +2263,8 @@ class AsyncTrainer:
             raise RuntimeError(
                 "optimizer completion did not advance the model by exactly one step"
             )
+        self._bind_policy_offset()
+        self._optimized_at = time.monotonic()
         return optim
 
     async def _update(self, data, optimizer_kwargs, *, chunks=None, recovering=False):
@@ -1584,6 +2355,19 @@ class AsyncTrainer:
         estimator = self.advantage
         if estimator.standardize == "batch":
             estimator = dataclasses.replace(estimator, standardize=False)
+        # Finished rollouts not loaded are batched from the layouts their saves
+        # record; their records are read where their datums are built. A head
+        # written without a layout loads first.
+        waiting = [
+            t
+            for t in group.trajectories
+            if unloaded(t) is not None and summary_layout(t) is None
+        ]
+        if waiting:
+            # Restored and not used since: read their spans off the loop; a
+            # datum needs no message, which stays on disk.
+            await asyncio.to_thread(load_spans, waiting)
+        await self._load_restamped(group.trajectories)
         self._apply_policy_provenance(group.trajectories)
         data, metrics = await call(
             _build_batch,
@@ -1615,155 +2399,186 @@ class AsyncTrainer:
         """
         if not self._overlap:
             return
+        # Requests that finished since the last submission get their result
+        # slots now, not only when another is submitted: while a batch waits
+        # for its oldest groups, nothing else would collect them.
         async with self._lock:
-            while not self._stop.is_set():
-                estimator = self.advantage
-                if estimator.standardize == "batch":
-                    estimator = dataclasses.replace(estimator, standardize=False)
-                batch_groups = (
-                    self._wait_accumulation_groups()
-                    if self.max_staleness > 0
-                    else self._pending
-                )
-                groups = [g for g in batch_groups if g.id not in self._streamed_groups]
-                # Excluded members can force a group's baseline to use the
-                # whole batch. Only these groups wait for the final rewards.
-                if not flush:
-                    groups = [
-                        g
-                        for g in groups
-                        if sum(
-                            value is not None
-                            for value in _training_rewards(
-                                [g.trajectories],
-                                self.truncation,
-                                estimator=estimator,
-                                min_members=self.completion.min_members,
-                            )[0]
-                        )
-                        >= self.completion.min_members
-                    ]
-                # Complete groups with local baselines are stable within an
-                # update. Retain their token arrays while the threshold fills,
-                # but never reuse preparations at another step or after a
-                # reservation change removes a group from this selection.
-                eligible = {(self._committed_step, g.id) for g in groups}
-                self._prepared_groups = {
-                    key: prepared
-                    for key, prepared in self._prepared_groups.items()
-                    if key in eligible
-                }
-                if not groups:
+            await self._collect_backwards()
+        # One group per hold of the lock: a step's backward requests can take
+        # most of a step to submit, and a due checkpoint or a delivered group
+        # must not wait for all of them. Between groups the state is as
+        # consistent as when this returns.
+        while not self._stop.is_set():
+            # Wait for room among open requests before taking the lock; a
+            # group's later pieces may still wait for room while holding it.
+            await self._backward_room()
+            async with self._lock:
+                if self._stop.is_set() or not await self._accumulate_next(flush):
                     return
-                starting_custom = (
-                    self._streaming_custom_loss is not None
-                    and not self._streamed_chunks
-                    and not self._loss_binding.train_zero_advantage_batches
-                )
-                if self.forward_backward_batch is None:
-                    if len(groups) < self.forward_backward_groups and not flush:
-                        return
-                    if not starting_custom:
-                        groups = groups[: self.forward_backward_groups]
-                if any(
-                    not g.final or len(g.trajectories) != self.group_size
-                    for g in groups
-                ):
-                    raise RuntimeError(
-                        "streaming backward requires complete reward groups"
-                    )
-                by_id = None
-                if flush:
-                    all_values = estimator(
-                        _training_rewards(
-                            [g.trajectories for g in batch_groups],
-                            self.truncation,
-                            estimator=estimator,
-                            min_members=self.completion.min_members,
-                        ),
+
+    async def _backward_room(self):
+        """Wait, without changing state, until a request may be submitted."""
+        while True:
+            running = self._running_backwards()
+            # A finished upload frees its slot once collected, which the
+            # submission under the lock does: it is not waited for here.
+            uploading = [entry[3] for entry in self._uploads if not entry[3].done()]
+            if (
+                len(running) + len(uploading) + len(self._upload_backlog)
+                < self.max_pending_forward_backward
+            ):
+                return
+            # Any request or upload finishing frees a slot.
+            waits = running + uploading
+            if not waits:
+                return
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+
+    async def _accumulate_next(self, flush):
+        """Submit the next ready groups' backward; False when none are ready."""
+        estimator = self.advantage
+        if estimator.standardize == "batch":
+            estimator = dataclasses.replace(estimator, standardize=False)
+        batch_groups = (
+            self._wait_accumulation_groups()
+            if self.max_staleness > 0
+            else self._pending
+        )
+        groups = [g for g in batch_groups if g.id not in self._streamed_groups]
+        # Excluded members can force a group's baseline to use the
+        # whole batch. Only these groups wait for the final rewards.
+        if not flush:
+            groups = [
+                g
+                for g in groups
+                if sum(
+                    value is not None
+                    for value in _training_rewards(
+                        [g.trajectories],
+                        self.truncation,
+                        estimator=estimator,
                         min_members=self.completion.min_members,
-                    )
-                    by_id = {
-                        g.id: values
-                        for g, values in zip(batch_groups, all_values, strict=True)
-                    }
-                self._check_step()
-                # Prepared groups hold trajectory references, not datums.
-                data, selected = TrainingBatch(), []
-                tokens = 0
-                for group in groups:
-                    key = (self._committed_step, group.id)
-                    if key not in self._prepared_groups:
-                        self._prepared_groups[key] = await self._prepare_group(
-                            group,
-                            advantages=None if by_id is None else [by_id[group.id]],
-                        )
-                    contribution, input_tokens = self._prepared_groups[key]
-                    if starting_custom and not contribution.advantaged():
-                        continue
-                    data += contribution
-                    selected.append(group)
-                    tokens += input_tokens
-                    if (
-                        self.forward_backward_batch is not None
-                        and self.forward_backward_batch.reached(len(data), tokens)
-                    ):
-                        break
-                    if (
-                        self.forward_backward_batch is None
-                        and len(selected) >= self.forward_backward_groups
-                    ):
-                        break
-                if starting_custom and not selected:
-                    if not flush:
-                        return
-                    selected = groups
-                wait_for_more = (
-                    not flush
-                    and self.forward_backward_batch is not None
-                    and not self.forward_backward_batch.reached(len(data), tokens)
+                    )[0]
                 )
-                # Consume empty groups without an RPC; only useful work waits
-                # for the submission threshold.
-                if wait_for_more and data:
-                    return
-                groups = selected
-                if self.max_staleness > 0:
-                    self._accumulating_groups.extend(
-                        g.id for g in groups if g.id not in self._accumulating_groups
-                    )
-                if data:
-                    if self._loss_binding.requires_proximal_forward:
-                        forward = await self._call(
-                            "forward",
-                            self.engine.model.forward,
-                            await self._model_data(data),
-                            **self._policy_guard(),
-                            loss_fn="importance_sampling",
-                            logprob_temperature=self.engine.temperature,
-                        )
-                        data, correction, corrected = await call(
-                            _decouple,
-                            data,
-                            forward.logprobs,
-                            max_importance_weight=self._loss_binding.max_importance_weight,
-                        )
-                        self._streamed_corrections.append((corrected, correction))
-                if self._streaming_custom_loss is not None:
-                    data = await call(
-                        custom_batch,
-                        data,
-                        self._loss_binding.loss,
-                        self._loss_binding.input_adapter,
-                    )
-                await self._submit_backward(data, len(groups))
-                if self._streaming_custom_loss is not None:
-                    self._streaming_custom_loss.group_order.extend(g.id for g in groups)
-                self._streamed_groups.update(g.id for g in groups)
-                for group in groups:
-                    del self._prepared_groups[self._committed_step, group.id]
-                if wait_for_more:
-                    return
+                >= self.completion.min_members
+            ]
+        # Complete groups with local baselines are stable within an
+        # update. Retain their token arrays while the threshold fills,
+        # but never reuse preparations at another step or after a
+        # reservation change removes a group from this selection.
+        eligible = {(self._committed_step, g.id) for g in groups}
+        self._prepared_groups = {
+            key: prepared
+            for key, prepared in self._prepared_groups.items()
+            if key in eligible
+        }
+        if not groups:
+            return False
+        starting_custom = (
+            self._streaming_custom_loss is not None
+            and not self._streamed_chunks
+            and not self._loss_binding.train_zero_advantage_batches
+        )
+        if self.forward_backward_batch is None:
+            if len(groups) < self.forward_backward_groups and not flush:
+                return False
+            if not starting_custom:
+                groups = groups[: self.forward_backward_groups]
+        if any(not g.final or len(g.trajectories) != self.group_size for g in groups):
+            raise RuntimeError("streaming backward requires complete reward groups")
+        by_id = None
+        if flush:
+            all_values = estimator(
+                _training_rewards(
+                    [g.trajectories for g in batch_groups],
+                    self.truncation,
+                    estimator=estimator,
+                    min_members=self.completion.min_members,
+                ),
+                min_members=self.completion.min_members,
+            )
+            by_id = {
+                g.id: values for g, values in zip(batch_groups, all_values, strict=True)
+            }
+        self._check_step()
+        # Prepared groups hold trajectory references, not datums.
+        data, selected = TrainingBatch(), []
+        tokens = 0
+        for group in groups:
+            key = (self._committed_step, group.id)
+            if key not in self._prepared_groups:
+                self._prepared_groups[key] = await self._prepare_group(
+                    group,
+                    advantages=None if by_id is None else [by_id[group.id]],
+                )
+            contribution, input_tokens = self._prepared_groups[key]
+            if starting_custom and not contribution.advantaged():
+                continue
+            data += contribution
+            selected.append(group)
+            tokens += input_tokens
+            if (
+                self.forward_backward_batch is not None
+                and self.forward_backward_batch.reached(len(data), tokens)
+            ):
+                break
+            if (
+                self.forward_backward_batch is None
+                and len(selected) >= self.forward_backward_groups
+            ):
+                break
+        if starting_custom and not selected:
+            if not flush:
+                return False
+            selected = groups
+        wait_for_more = (
+            not flush
+            and self.forward_backward_batch is not None
+            and not self.forward_backward_batch.reached(len(data), tokens)
+        )
+        # Consume empty groups without an RPC; only useful work waits
+        # for the submission threshold.
+        if wait_for_more and data:
+            return False
+        groups = selected
+        if self.max_staleness > 0:
+            self._accumulating_groups.extend(
+                g.id for g in groups if g.id not in self._accumulating_groups
+            )
+        if data:
+            if self._loss_binding.requires_proximal_forward:
+                forward = await self._call(
+                    "forward",
+                    self.engine.model.forward,
+                    await self._model_data(data),
+                    **self._policy_guard(),
+                    loss_fn="importance_sampling",
+                    logprob_temperature=self.engine.temperature,
+                )
+                data, correction, corrected = await call(
+                    _decouple,
+                    data,
+                    forward.logprobs,
+                    max_importance_weight=self._loss_binding.max_importance_weight,
+                )
+                self._streamed_corrections.append((corrected, correction))
+        if self._streaming_custom_loss is not None:
+            data = await call(
+                custom_batch,
+                data,
+                self._loss_binding.loss,
+                self._loss_binding.input_adapter,
+            )
+        await self._submit_backward(data, len(groups))
+        if self._streaming_custom_loss is not None:
+            self._streaming_custom_loss.group_order.extend(g.id for g in groups)
+        self._streamed_groups.update(g.id for g in groups)
+        for group in groups:
+            # A save may have unloaded the group and dropped it meanwhile.
+            self._prepared_groups.pop((self._committed_step, group.id), None)
+        if wait_for_more:
+            return False
+        return True
 
     async def _prepare_custom_loss(self):
         if (
@@ -1788,11 +2603,81 @@ class AsyncTrainer:
                 "model step changed outside the trainer; exclusive update ownership is required"
             )
 
+    def _next_groups(self):
+        """The finished groups the next batch takes: the first
+        ``groups_per_step`` in training order besides those accumulating."""
+        order = {g: i for i, g in enumerate(self._reservation_order())}
+        accumulating = set(self._accumulating_groups)
+        waiting = [g for g in self._pending if g.id not in accumulating]
+        waiting.sort(key=lambda g: order.get(g.id, len(order)))
+        return waiting[: self.groups_per_step]
+
+    async def _load_pending(self):
+        """Load finished groups' rollouts the next batch takes, one group at
+        a time, in the order training takes them, ahead of training and off
+        the loop.
+
+        A resume reads only each rollout's head, and a save unloads groups
+        waiting further back (``_unload_pending``); this reads the rest
+        before a backward request needs it, at most one batch ahead of the
+        one accumulating, so the copies held in memory stay bounded by what
+        training takes next.
+        """
+        while True:
+            waiting = [
+                g
+                for g in self._next_groups()
+                if any(needs_messages(t) for t in g.trajectories)
+            ]
+            if not waiting:
+                await asyncio.sleep(1)
+                continue
+            try:
+                # Whole, messages too: the step yields these trajectories.
+                # One batch ahead, so what is held stays bounded.
+                await asyncio.to_thread(load_messages, waiting[0].trajectories)
+            except Exception:  # noqa: BLE001 - the backward path loads it again
+                # Loading ahead only saves time: a failure here leaves the
+                # group to load when its backward request is built, which
+                # reports the error.
+                _logger.warning(
+                    "loading group %s ahead of training failed",
+                    waiting[0].id,
+                    exc_info=True,
+                )
+                await asyncio.sleep(1)
+
+    def _unload_pending(self):
+        """After a commit, keep finished groups that wait behind the next
+        batch as a resume would: their records hold their spans and
+        messages, which load again when they come up (``_load_pending``)."""
+        if not self._store or not self._spill_arrays:
+            return
+        keep = {g.id for g in self._next_groups()}
+        keep.update(self._accumulating_groups)
+        for group in self._pending:
+            if group.id in keep:
+                continue
+            unloaded_any = False
+            for trajectory in group.trajectories:
+                unloaded_any |= self._store.unload(trajectory)
+            if unloaded_any:
+                # Prepared batches share the span lists; prepared again when
+                # the group comes up.
+                for key in [k for k in self._prepared_groups if k[1] == group.id]:
+                    del self._prepared_groups[key]
+
     def _reservation_order(self):
         # Admission is a conservative lower bound on all subsequent segments,
         # including a first sampling request that has not returned yet. Never
         # refresh this bound when a later turn uses newer weights.
         return sorted(self._admitted_policy_steps, key=self._admitted_policy_steps.get)
+
+    def _batch_window(self, order, count):
+        """Reservations a batch of ``count`` groups may draw from."""
+        if self.batch_order != "admission":
+            return order
+        return admission_window(order, count, self._max_skipped_groups)
 
     def _validate_reservations(self):
         for count, group_id in enumerate(self._reservation_order(), 1):
@@ -1867,8 +2752,7 @@ class AsyncTrainer:
 
         if not can_finish(selected):
             raise RuntimeError("accumulation selection cannot meet rollout deadlines")
-        candidates = order[:count] if self.batch_order == "admission" else order
-        for group_id in candidates:
+        for group_id in self._batch_window(order, count):
             if len(selected) == count:
                 break
             if (
@@ -1889,13 +2773,10 @@ class AsyncTrainer:
         ready = {g.id: g for g in self._pending}
         order = self._reservation_order()
         count = self._batch_group_count()
-        candidates = (
-            order
-            if self.batch_order == "admission"
-            else [g for g in order if g in ready]
-        )
-        selected_ids = candidates[:count]
-        if len(selected_ids) < count or any(g not in ready for g in selected_ids):
+        selected_ids = [g for g in self._batch_window(order, count) if g in ready][
+            :count
+        ]
+        if len(selected_ids) < count:
             return None
         selected_set = set(selected_ids)
         # After this update, every deadline prefix must still fit in the
@@ -1971,15 +2852,29 @@ class AsyncTrainer:
             await asyncio.gather(evaluation, stopped, return_exceptions=True)
 
     async def _receive(self):
+        # A failed publication ends the admission task; nothing is admitted
+        # after it, so no group would come to wake this.
+        self._raise_if_admission_failed()
         result_task = asyncio.create_task(self.engine.next_group())
         stop_task = asyncio.create_task(self._stop.wait())
         try:
             watch = {result_task, stop_task}
             if self._checkpoint_task is not None:
                 watch.add(self._checkpoint_task)
+            if self._admission_deferred:
+                # Admission waits for publication; wake to admit after it.
+                for task in (
+                    self._state_write,
+                    self._publishing,
+                    self._step_save,
+                    self._admitting,
+                ):
+                    if task is not None and not task.done():
+                        watch.add(task)
             done = (await asyncio.wait(watch, return_when=asyncio.FIRST_COMPLETED))[0]
             if self._checkpoint_task in done:
                 self._checkpoint_task.result()
+            self._raise_if_admission_failed()
             if result_task not in done:
                 return None
             result = result_task.result()
@@ -2005,10 +2900,9 @@ class AsyncTrainer:
                     if self.stale_policy == "wait":
                         admitted = self._admitted_policy_steps[result.id]
                         if any(
-                            span.policy_step < admitted
+                            policy_step < admitted
                             for traj in unseen
-                            for span in traj.spans
-                            if span.kind == "generated"
+                            for _, policy_step in traj._generated_steps()
                         ):
                             raise RuntimeError(
                                 "sample policy predates its admission reservation; "
@@ -2053,12 +2947,21 @@ class AsyncTrainer:
                 self.engine.accept(result)
                 result.trajectories = unseen
                 if not self.dynamic_sampling:
-                    self._received.update(t.id for t in unseen)
+                    ids = {t.id for t in unseen}
+                    self._received.update(ids)
+                    self._received_groups.setdefault(result.id, set()).update(ids)
                 if result.final:
                     self.engine.acknowledge(result.id)
                     self._active.discard(result.id)
                     if not self.dynamic_sampling:
                         self._finished.add(result.id)
+                        # A finished group is never delivered again (the engine
+                        # drops a worker's late result for a released group,
+                        # and ``_finished`` drops any whole re-delivery), so
+                        # its members' ids no longer need deduplicating.
+                        self._received.difference_update(
+                            self._received_groups.pop(result.id, ())
+                        )
                 if unseen:
                     # Match reward/mean's raw environment scores, before
                     # truncation policies and group rejection select training data.
@@ -2088,17 +2991,19 @@ class AsyncTrainer:
                             )
                     if result.final:
                         self._dynamic_sampling_counts["kept"] += 1
+                    self._receiving_group = result
                     if self._spill_directory is not None:
                         # Completed trajectories gain no spans; their arrays
                         # wait on disk until training reads them.
                         if self._scratch is None:
                             self._scratch = await asyncio.to_thread(
-                                scratch_spill, self._spill_directory
+                                ScratchStore, self._spill_directory
                             )
                         await asyncio.to_thread(self._scratch.spill, unseen)
                     self._pending.append(result)
                 return True
         finally:
+            self._receiving_group = None
             for task in (result_task, stop_task):
                 if not task.done():
                     task.cancel()
@@ -2124,10 +3029,17 @@ class AsyncTrainer:
                 )
             return
         ahead = self.admission.batches_ahead
+        capacity = (1 + self.max_staleness) * self.groups_per_step
         desired = min(
-            (1 + self.max_staleness) * self.groups_per_step,
+            capacity,
             math.ceil((1 + ahead) * self.groups_per_step * self.admission.oversample),
         )
+        if self._batching is not None:
+            # Groups that finished and wait for older ones to train do not
+            # spend the lookahead, so waiting in admission order keeps the
+            # rollout slots busy. Every reservation must still train within
+            # its staleness deadline, which bounds them all by `capacity`.
+            desired = min(capacity, desired + len(self._pending))
         if self.dynamic_sampling:
             # Attempts have unique ids and advance the dataset cursor, but only
             # retained groups spend the training horizon. Every outstanding
@@ -2142,8 +3054,15 @@ class AsyncTrainer:
                 limit = min(limit, len(rows))
         else:
             limit = min(self._total_groups, self._n * self.groups_per_step + desired)
-        if self._submitted < limit:
-            await self._publish_sampling_snapshot()
+        if self._submitted < limit and not await self._snapshot_published():
+            # Admit once the policy is published (_admit_after_publication).
+            self._admission_deferred = True
+            if self._admitting is None or self._admitting.done():
+                self._admitting = asyncio.create_task(
+                    self._admit_after_publication(rows)
+                )
+            return
+        self._admission_deferred = False
         while self._submitted < limit:
             row = (
                 rows[self._submitted % len(rows)]
@@ -2152,6 +3071,60 @@ class AsyncTrainer:
             )
             self._admit(row, f"group-{self._submitted}")
             self._submitted += 1
+
+    async def _admit_after_publication(self, rows):
+        """Admit as soon as the publication that deferred admission ends.
+
+        Batch starts and received groups admit too, but while enough finished
+        groups wait to train the next batch neither runs before that batch
+        has trained, so admission would wait a whole step for every policy.
+        Admission reads and changes its state under the lock, so a group is
+        admitted once whichever path gets there first. A publication that
+        fails is left to the training loop, which raises it.
+        """
+        while not self._stop.is_set():
+            # A step save running captures the step, then publishes it.
+            for task in (self._step_save, self._publishing):
+                if task is not None and not task.done():
+                    await asyncio.wait((task,))
+            async with self._lock:
+                if self._stop.is_set() or not self._admission_deferred:
+                    return
+                if self._publication_failed():
+                    # The training loop takes this failure from
+                    # _snapshot_published and raises it; taking it here would
+                    # hide it and start another publication.
+                    return
+                await self._admit_available(rows)
+                publishing, step_save = self._publishing, self._step_save
+                if not self._admission_deferred or (
+                    (publishing is None or publishing.done())
+                    and (step_save is None or step_save.done())
+                ):
+                    # Admitted, or admission stopped short of publishing (the
+                    # dataset or the sampling budget ran out): nothing new to
+                    # wait for, so a batch start or a received group admits.
+                    return
+
+    def _publication_failed(self):
+        task = self._publishing
+        return (
+            task is not None
+            and task.done()
+            and (task.cancelled() or task.exception() is not None)
+        )
+
+    def _raise_if_admission_failed(self):
+        task = self._admitting
+        if task is not None and task.done():
+            self._admitting = None
+            task.result()
+
+    async def _stop_admitting(self):
+        task, self._admitting = self._admitting, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def run(self, dataset, *, steps: int, after_recovery=None):
         """Yield a :class:`Step` after each completed training batch.
@@ -2215,6 +3188,7 @@ class AsyncTrainer:
         self._dataset_exhausted = False
         self._dynamic_sampling_counts = {"kept": 0, "rejected": 0}
         self._active, self._finished, self._received = set(), set(), set()
+        self._received_groups = {}
         self._pending, self._journal = [], []
         self._updates_since_save = 0
         self._prepared_groups.clear()
@@ -2225,9 +3199,23 @@ class AsyncTrainer:
         self._stop, self._lock = asyncio.Event(), asyncio.Lock()
         self._state_write = None
         self._saved_model_step = None
+        self._writing_step = None
+        self._admission_deferred = False
+        self._admitting = None
+        self._publishing = None
+        # The weights save and state capture after an optimizer step, run
+        # while the next step's backward goes on (``_save_after_step``).
+        self._step_save = None
+        self._submit_gate = threading.Event()
+        self._submit_gate.set()
+        # When the last optimizer step returned, until the next backward
+        # submission; and the step-save timings the next step reports.
+        self._optimized_at = None
+        self._step_timings = {}
         self._last_state_save = time.monotonic()
         self._checkpoint_task = None
         self._pending_backwards = []
+        self._uploads, self._upload_backlog = [], []
         self._backward_group_batches = []
         self._streamed_chunks, self._streamed_results = [], []
         self._committed_step = None
@@ -2355,7 +3343,11 @@ class AsyncTrainer:
                         if image.session_id == image_session.session_id
                     }
                 )
+                await self._bind_arrivals(True)
                 async with self.engine:
+                    if hasattr(self.engine, "_readmit"):
+                        # Worker processes rerun the groups of one that crashed.
+                        self.engine._readmit = self._readmit_reruns
                     reporter.include_rollouts = True
                     sampling_before = self.engine.sampling_metrics()
                     if self._full_weight and self.engine.server_capabilities:
@@ -2425,11 +3417,19 @@ class AsyncTrainer:
                                 "dynamic_sampling_counts", {"kept": 0, "rejected": 0}
                             )
                         )
-                        self._active, self._finished, self._received = (
+                        self._active, self._finished = (
                             set(saved["active"]),
                             set(saved["finished"]),
-                            set(saved["received"]),
                         )
+                        # Only members of groups still in the engine can be
+                        # delivered again; a state saved before ids were
+                        # pruned keeps every id ever received, dropped here.
+                        received = set(saved["received"])
+                        self._received_groups = {
+                            group: ids & received
+                            for group, ids in _saved_member_ids(saved["engine"]).items()
+                        }
+                        self._received = set().union(*self._received_groups.values())
                         restored_trajectories = {}
                         self._pending = [
                             group_from_state(g, restored_trajectories)
@@ -2454,11 +3454,29 @@ class AsyncTrainer:
                             self.dataset_scheduler.load_state_dict(
                                 saved["dataset_scheduler"]
                             )
-                        self.engine.load_state_dict(
+                        # A group that kept no generated tokens samples only
+                        # from the restored policy or newer: it reruns from
+                        # reset or had not sampled yet. It is readmitted at
+                        # that policy, after every saved reservation, so the
+                        # staleness bound does not force it into an earlier
+                        # batch. A group with any surviving sample keeps its
+                        # admission: those tokens really are that old.
+                        restored_step = self.engine.model.step
+                        rerun = self.engine.load_state_dict(
                             saved["engine"],
                             restart_pinned_trajectories=self.engine._latest_snapshot_sampling,
                             trajectories=restored_trajectories,
+                            rerun_priority=(
+                                restored_step if self.stale_policy == "wait" else None
+                            ),
                         )
+                        for group_id in [
+                            g
+                            for g, step in self._admitted_policy_steps.items()
+                            if g in rerun and step < restored_step
+                        ]:
+                            del self._admitted_policy_steps[group_id]
+                            self._admitted_policy_steps[group_id] = restored_step
                         del restored_trajectories
                         if self.evaluator:
                             self.evaluator.load_state_dict(
@@ -2514,6 +3532,7 @@ class AsyncTrainer:
                         self._checkpoint_task = asyncio.create_task(
                             self._periodic_checkpoint()
                         )
+                    prefetch = asyncio.create_task(self._load_pending())
                     try:
                         while self._n < steps and not self._stop.is_set():
                             self._backward_group_batches = []
@@ -2536,8 +3555,11 @@ class AsyncTrainer:
                                 and self._checkpoint_task.done()
                             ):
                                 self._checkpoint_task.result()
+                            if self._step_save is not None and self._step_save.done():
+                                await self._finish_step_save()
                             self._check_step()
                             self._validate_reservations()
+                            self._raise_if_admission_failed()
                             async with self._lock:
                                 await self._admit_available(rows)
                             wait_seconds, wait_count = 0.0, 0
@@ -2545,7 +3567,7 @@ class AsyncTrainer:
                             # worker gradients in the old process. Rebuild them.
                             await self._accumulate_ready()
                             while not self._pending_ready() and not self._stop.is_set():
-                                if not self._active:
+                                if not self._active and not self._admission_deferred:
                                     break
                                 blocked = (
                                     self.stale_policy == "wait"
@@ -2553,7 +3575,12 @@ class AsyncTrainer:
                                 )
                                 wait_started = time.monotonic()
                                 await self._receive()
-                                if self.dynamic_sampling and not self._stop.is_set():
+                                self._raise_if_admission_failed()
+                                if (
+                                    self.dynamic_sampling
+                                    or self._batching is not None
+                                    or self._admission_deferred
+                                ) and not self._stop.is_set():
                                     async with self._lock:
                                         await self._admit_available(rows)
                                 await self._accumulate_ready()
@@ -2573,6 +3600,8 @@ class AsyncTrainer:
                             await self._collect_backwards(all_pending=True)
                             if self._stop.is_set():
                                 break
+                            # The last step's save, before this step commits.
+                            await self._finish_step_save()
                             async with self._lock:
                                 self._check_step()
                                 selected, remaining_pending = self._select_batch()
@@ -2598,6 +3627,7 @@ class AsyncTrainer:
                                 trajectories = [
                                     t for g in selected for t in g.trajectories
                                 ]
+                                await self._load_restamped(trajectories)
                                 self._apply_policy_provenance(trajectories)
                                 data, metrics = await call(
                                     _build_batch,
@@ -2657,6 +3687,18 @@ class AsyncTrainer:
                                         self._n, steps
                                     )
                                     self._check_step()
+                                    if self._publishing is not None:
+                                        # A snapshot must not race the update.
+                                        await asyncio.shield(self._publishing)
+                                        # Admission that waited for it runs
+                                        # first: _admit_after_publication
+                                        # needs the lock held here, and after
+                                        # the update it would publish again.
+                                        if (
+                                            self._admission_deferred
+                                            and not self._stop.is_set()
+                                        ):
+                                            await self._admit_available(rows)
                                     self._updating = True
                                     if not self._overlap:
                                         fb, optim = await self._update(
@@ -2818,7 +3860,9 @@ class AsyncTrainer:
                                         )
                                         / len(selected),
                                         "throughput/queue_depth": float(
-                                            self.engine._ready.qsize()
+                                            self.engine.sampling_metrics()[
+                                                "ready_prompts"
+                                            ]
                                         ),
                                         "recovery/steps_replayed": float(recovered),
                                         **{
@@ -2844,18 +3888,45 @@ class AsyncTrainer:
                                     metrics[f"train/{operation}_seconds"] = (
                                         total - previous
                                     )
+                                metrics.update(
+                                    {
+                                        f"train/{name}_seconds": seconds
+                                        for name, seconds in self._step_timings.items()
+                                    }
+                                )
+                                self._step_timings = {}
                                 if (
                                     self._store
                                     and self._updates_since_save
                                     >= self.checkpoint.weights_every
                                 ):
-                                    await self._save_weights(
-                                        durable=self._n == steps
-                                        or (
-                                            self._dataset_exhausted
-                                            and not self._pending
-                                        )
+                                    durable = self._n == steps or (
+                                        self._dataset_exhausted and not self._pending
                                     )
+                                    if (
+                                        self._overlap
+                                        and not durable
+                                        and not self._full_weight
+                                        and not self.evaluator
+                                    ):
+                                        # Saved and captured while the next
+                                        # step's backward goes on; waited for
+                                        # before its optimizer step. Its
+                                        # weights save and publication reach
+                                        # the server before that backward:
+                                        # requests upload meanwhile, then
+                                        # wait at the gate to be sent.
+                                        self._submit_gate.clear()
+                                        self._step_save = asyncio.create_task(
+                                            self._save_after_step()
+                                        )
+                                        # Opened however the task ends, even
+                                        # cancelled before it starts.
+                                        self._step_save.add_done_callback(
+                                            lambda _: self._submit_gate.set()
+                                        )
+                                    else:
+                                        await self._save_weights(durable=durable)
                                 if self.evaluator:
                                     try:
                                         await self.evaluator.launch(
@@ -2883,6 +3954,12 @@ class AsyncTrainer:
                                     self.engine.model.step,
                                     metrics,
                                     trajectories,
+                                )
+                            if any(needs_messages(t) for t in step.trajectories):
+                                # A restored rollout trained before its load
+                                # ahead: the step yields every message.
+                                await asyncio.to_thread(
+                                    load_messages, step.trajectories
                                 )
                             reporter.log_step(step)
                             yield step
@@ -2945,6 +4022,13 @@ class AsyncTrainer:
                         # outstanding backward calls are being drained.
                         if self._checkpoint_task:
                             self._checkpoint_task.cancel()
+                        prefetch.cancel()
+                        await self._stop_admitting()
+                        if self._publishing is not None:
+                            self._publishing.cancel()
+                            await asyncio.gather(
+                                self._publishing, return_exceptions=True
+                            )
                         # Submitted RPCs keep running even if their waiter is
                         # cancelled. Drain before closing/checkpointing a model;
                         # failed contributions must never reach an optimizer.
@@ -2968,6 +4052,24 @@ class AsyncTrainer:
                         # the writer has finished, even if that write failed.
                         if checkpoint_failure is not None:
                             raise checkpoint_failure
+                        # The last step's weights save and capture finish
+                        # before the final save replaces them.
+                        step_save_failure = None
+                        try:
+                            await self._finish_step_save()
+                        except Exception as error:
+                            healthy = False
+                            step_save_failure = error
+                        # A capture started for publication may still be
+                        # writing; the store closes after this, healthy or
+                        # not, and releases the directory to other writers.
+                        state_write_failure = None
+                        if self._state_write is not None:
+                            try:
+                                await self._wait_state_write(self._state_write)
+                            except Exception as error:
+                                healthy = False
+                                state_write_failure = error
                         if self._store and healthy and not self._updating:
                             async with self._lock:
                                 if (
@@ -2981,6 +4083,10 @@ class AsyncTrainer:
                                     await self._save_state()
                         if backward_failure is not None:
                             raise backward_failure
+                        if step_save_failure is not None:
+                            raise step_save_failure
+                        if state_write_failure is not None:
+                            raise state_write_failure
         except BaseException as error:
             self._status = (
                 "stopped"
@@ -3001,6 +4107,7 @@ class AsyncTrainer:
                 raise
             finally:
                 self._prepared_groups.clear()
+                await self._bind_arrivals(False)
                 self.engine._latest_snapshot_sampling = previous_snapshot_sampling
                 if self._status == "running":
                     self._status = (

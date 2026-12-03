@@ -19,8 +19,8 @@ T = TypeVar("T", bound="DnsRecordList")
 
 @_attrs_define
 class DnsRecordList:
-    """A **page** of a zone's records. This was the platform's last unbounded collection (issue #466): the whole zone came
-    back in one response and the dashboard rendered it unvirtualised, so a 5,000-record zone was 5,000 DOM rows. Walk
+    """A **page** of a zone's records. This was the platform's last unbounded collection: the whole zone came back in one
+    response and the dashboard rendered it unvirtualised, so a 5,000-record zone was 5,000 DOM rows. Walk
     `page.next_cursor` until `page.has_more` is false — a client that reads only the first page has read only the first
     page.
 

@@ -82,18 +82,18 @@ def sync_detailed(
 ) -> Response[Error | StoreEventsAccepted]:
     """The store plugin posts order events; each new one sends the shopper an update in their language.
 
-     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events (docs/1297 §4.4). `id` is
-    the plugin's idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts
-    nothing and never sends twice (`duplicates`). Each new event starts one durable send that picks the
-    language (the shopper's `locale`, then the store's first language, then English), checks the
-    shopper's order-updates consent and every Campaigns guard (line and channel switches, good standing,
-    STOP opt-out, spike pause, own sender, prepaid credit), and records its outcome on the event. A kind
-    with no template is stored and skipped. 503 when the workflow service is down: the rows are kept and
-    a retry of the same batch starts them. Zinn® Campaigns flows (docs/1052 §11.9a): `cart_abandoned`,
-    `product_viewed` and `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`,
-    `product_viewed` and `post_purchase` when `marketing_consent` was ticked for e-mail at or before
-    `occurred_at` (or the contact already holds an e-mail consent by then); `cart_recovered` ends an
-    open cart flow; `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
+     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events. `id` is the plugin's
+    idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts nothing and
+    never sends twice (`duplicates`). Each new event starts one durable send that picks the language
+    (the shopper's `locale`, then the store's first language, then English), checks the shopper's order-
+    updates consent and every Campaigns guard (line and channel switches, good standing, STOP opt-out,
+    spike pause, own sender, prepaid credit), and records its outcome on the event. A kind with no
+    template is stored and skipped. 503 when the workflow service is down: the rows are kept and a retry
+    of the same batch starts them. Zinn® Campaigns flows: `cart_abandoned`, `product_viewed` and
+    `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`, `product_viewed` and
+    `post_purchase` when `marketing_consent` was ticked for e-mail at or before `occurred_at` (or the
+    contact already holds an e-mail consent by then); `cart_recovered` ends an open cart flow;
+    `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
     `customer.email` finds the contact and is not kept on the event. A suppressed or unsubscribed
     shopper is never enrolled.
 
@@ -126,18 +126,18 @@ def sync(
 ) -> Error | StoreEventsAccepted | None:
     """The store plugin posts order events; each new one sends the shopper an update in their language.
 
-     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events (docs/1297 §4.4). `id` is
-    the plugin's idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts
-    nothing and never sends twice (`duplicates`). Each new event starts one durable send that picks the
-    language (the shopper's `locale`, then the store's first language, then English), checks the
-    shopper's order-updates consent and every Campaigns guard (line and channel switches, good standing,
-    STOP opt-out, spike pause, own sender, prepaid credit), and records its outcome on the event. A kind
-    with no template is stored and skipped. 503 when the workflow service is down: the rows are kept and
-    a retry of the same batch starts them. Zinn® Campaigns flows (docs/1052 §11.9a): `cart_abandoned`,
-    `product_viewed` and `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`,
-    `product_viewed` and `post_purchase` when `marketing_consent` was ticked for e-mail at or before
-    `occurred_at` (or the contact already holds an e-mail consent by then); `cart_recovered` ends an
-    open cart flow; `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
+     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events. `id` is the plugin's
+    idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts nothing and
+    never sends twice (`duplicates`). Each new event starts one durable send that picks the language
+    (the shopper's `locale`, then the store's first language, then English), checks the shopper's order-
+    updates consent and every Campaigns guard (line and channel switches, good standing, STOP opt-out,
+    spike pause, own sender, prepaid credit), and records its outcome on the event. A kind with no
+    template is stored and skipped. 503 when the workflow service is down: the rows are kept and a retry
+    of the same batch starts them. Zinn® Campaigns flows: `cart_abandoned`, `product_viewed` and
+    `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`, `product_viewed` and
+    `post_purchase` when `marketing_consent` was ticked for e-mail at or before `occurred_at` (or the
+    contact already holds an e-mail consent by then); `cart_recovered` ends an open cart flow;
+    `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
     `customer.email` finds the contact and is not kept on the event. A suppressed or unsubscribed
     shopper is never enrolled.
 
@@ -165,18 +165,18 @@ async def asyncio_detailed(
 ) -> Response[Error | StoreEventsAccepted]:
     """The store plugin posts order events; each new one sends the shopper an update in their language.
 
-     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events (docs/1297 §4.4). `id` is
-    the plugin's idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts
-    nothing and never sends twice (`duplicates`). Each new event starts one durable send that picks the
-    language (the shopper's `locale`, then the store's first language, then English), checks the
-    shopper's order-updates consent and every Campaigns guard (line and channel switches, good standing,
-    STOP opt-out, spike pause, own sender, prepaid credit), and records its outcome on the event. A kind
-    with no template is stored and skipped. 503 when the workflow service is down: the rows are kept and
-    a retry of the same batch starts them. Zinn® Campaigns flows (docs/1052 §11.9a): `cart_abandoned`,
-    `product_viewed` and `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`,
-    `product_viewed` and `post_purchase` when `marketing_consent` was ticked for e-mail at or before
-    `occurred_at` (or the contact already holds an e-mail consent by then); `cart_recovered` ends an
-    open cart flow; `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
+     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events. `id` is the plugin's
+    idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts nothing and
+    never sends twice (`duplicates`). Each new event starts one durable send that picks the language
+    (the shopper's `locale`, then the store's first language, then English), checks the shopper's order-
+    updates consent and every Campaigns guard (line and channel switches, good standing, STOP opt-out,
+    spike pause, own sender, prepaid credit), and records its outcome on the event. A kind with no
+    template is stored and skipped. 503 when the workflow service is down: the rows are kept and a retry
+    of the same batch starts them. Zinn® Campaigns flows: `cart_abandoned`, `product_viewed` and
+    `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`, `product_viewed` and
+    `post_purchase` when `marketing_consent` was ticked for e-mail at or before `occurred_at` (or the
+    contact already holds an e-mail consent by then); `cart_recovered` ends an open cart flow;
+    `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
     `customer.email` finds the contact and is not kept on the event. A suppressed or unsubscribed
     shopper is never enrolled.
 
@@ -207,18 +207,18 @@ async def asyncio(
 ) -> Error | StoreEventsAccepted | None:
     """The store plugin posts order events; each new one sends the shopper an update in their language.
 
-     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events (docs/1297 §4.4). `id` is
-    the plugin's idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts
-    nothing and never sends twice (`duplicates`). Each new event starts one durable send that picks the
-    language (the shopper's `locale`, then the store's first language, then English), checks the
-    shopper's order-updates consent and every Campaigns guard (line and channel switches, good standing,
-    STOP opt-out, spike pause, own sender, prepaid credit), and records its outcome on the event. A kind
-    with no template is stored and skipped. 503 when the workflow service is down: the rows are kept and
-    a retry of the same batch starts them. Zinn® Campaigns flows (docs/1052 §11.9a): `cart_abandoned`,
-    `product_viewed` and `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`,
-    `product_viewed` and `post_purchase` when `marketing_consent` was ticked for e-mail at or before
-    `occurred_at` (or the contact already holds an e-mail consent by then); `cart_recovered` ends an
-    open cart flow; `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
+     Store token only (`Authorization: Bearer zou_…`). A batch of 1-100 events. `id` is the plugin's
+    idempotency key (`<site_uuid>:<integration>:<order>:<kind>:<seq>`): a known key inserts nothing and
+    never sends twice (`duplicates`). Each new event starts one durable send that picks the language
+    (the shopper's `locale`, then the store's first language, then English), checks the shopper's order-
+    updates consent and every Campaigns guard (line and channel switches, good standing, STOP opt-out,
+    spike pause, own sender, prepaid credit), and records its outcome on the event. A kind with no
+    template is stored and skipped. 503 when the workflow service is down: the rows are kept and a retry
+    of the same batch starts them. Zinn® Campaigns flows: `cart_abandoned`, `product_viewed` and
+    `payment_confirmed` enrol the org's active flows of trigger `cart_abandoned`, `product_viewed` and
+    `post_purchase` when `marketing_consent` was ticked for e-mail at or before `occurred_at` (or the
+    contact already holds an e-mail consent by then); `cart_recovered` ends an open cart flow;
+    `order_placed` and `payment_confirmed` end open cart and browse flows. The shopper's
     `customer.email` finds the contact and is not kept on the event. A suppressed or unsubscribed
     shopper is never enrolled.
 

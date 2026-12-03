@@ -255,9 +255,7 @@ def dev_boot_report_config() -> ModelDevBootReportConfig:
     )
 
     registry_root = Path(
-        os.environ.get("UNIT_DRIFT_REGISTRY_ROOT")
-        or os.environ.get("OMNI_HOME")
-        or Path(REPO_DIR).parent
+        os.environ.get("UNIT_DRIFT_REGISTRY_ROOT") or WORKSPACE_ROOT
     ).expanduser()
     plugin_setting = os.environ.get("DEPLOY_AGENT_REPORT_PLUGIN_DIR") or os.environ.get(
         "CLAUDE_PLUGIN_ROOT"
@@ -302,6 +300,9 @@ logger = logging.getLogger(__name__)
 REPO_DIR = os.environ.get(
     "DEPLOY_AGENT_REPO_DIR", "/data/omninode/omni_home/omnibase_infra"
 )
+# OMN-19998: the workspace root that holds the dispatch venv. REPO_DIR is a build worktree
+# under ``<root>/deploy-build`` (OMN-26724), so its parent is not that root.
+WORKSPACE_ROOT = os.environ.get("OMNI_HOME", "").strip() or str(Path(REPO_DIR).parent)
 DEPLOY_AGENT_DIR = os.environ.get(
     "DEPLOY_AGENT_DIR", "/data/omninode/omnibase_infra/scripts/deploy-agent"
 )
@@ -3581,9 +3582,10 @@ class DeployExecutor:
             )
             return
 
+        timeout = 60
         # OMN-23039: a live code-ref pin names the branch whose code this agent loads.
         branch = load_dev_boot_guard(_CODE_REF_PIN_MODULE).followed_branch(
-            load_tracking_ref_from_env(), os.environ, boundary.value
+            load_tracking_ref_from_env(), os.environ, boundary.value, _run, timeout
         )
 
         # The identity of the code THIS process imported, recorded at startup
@@ -3604,7 +3606,6 @@ class DeployExecutor:
 
         remote_ref = f"origin/{branch}"
         agent_dir = os.environ.get("DEPLOY_AGENT_DIR", DEPLOY_AGENT_DIR)
-        timeout = 60
         git = ["git", "-C", agent_dir]
 
         # Discard a job's rewrite of the known TRACKED byproducts BEFORE the dirty-check, one

@@ -24,33 +24,33 @@ class CreateNatRateLimitRuleRequest(DaraModel):
         self.bandwidth_limit = bandwidth_limit
         # The client token that is used to ensure the idempotence of the request.
         # 
-        # You can use the client to generate the value, but you must ensure that it is unique among different requests. The client token can contain only ASCII characters.
+        # You can use the client to generate the value, but you must ensure that the value is unique among different requests. The client token can contain only ASCII characters.
         # 
         # > If you do not specify this parameter, the system automatically uses the **RequestId** of the API request as the **ClientToken**. The **RequestId** of each API request is unique.
         self.client_token = client_token
-        # Specifies whether to only precheck the request. Valid values:
+        # Specifies whether to perform a dry run on the request. Valid values:
         # 
-        # - **true**: The system prechecks the request without creating the rate limiting rule. The system checks whether the required parameters are specified, and validates the request format and limits. If the request fails the precheck, the corresponding error is returned. If the request passes the precheck, the `DryRunOperation` error code is returned.
+        # - **true**: The system performs a dry run on the request without creating the rate limiting rule. The system checks whether the required parameters are specified, and validates the request format and limits. If the request fails the dry run, the corresponding error code is returned. If the request passes the dry run, the `DryRunOperation` error code is returned.
         # 
         # 
-        # - **false** (default): The system sends a normal request. If the request passes the precheck, the rate limiting rule is created.
+        # - **false** (default): The system sends a normal request. If the request passes the dry run, the rate limiting rule is created.
         self.dry_run = dry_run
-        # The source match type for rate limiting. Valid values:
+        # The source matching type for rate limiting. Valid values:
         # 
-        # CIDR: CIDR block match. This is the default value.
-        # TUNNEL: tunnel match. If you set the value to TUNNEL, a corresponding SNAT rule of the TUNNEL type must exist.
+        # CIDR: CIDR block matching. This is the default value.
+        # TUNNEL: tunnel matching. If you set the value to TUNNEL, a corresponding SNAT rule of the TUNNEL type must exist.
         self.match_type = match_type
         # The ID of the NAT gateway to which the rate limiting rule belongs.
         self.nat_gateway_id = nat_gateway_id
         # The region ID of the NAT gateway.
         # 
-        # You can call the DescribeRegions operation to query region IDs.
+        # You can call the DescribeRegions operation to query the region ID.
         self.region_id = region_id
         # The description of the rate limiting rule.
         self.rule_description = rule_description
         # The name of the rate limiting rule.
         self.rule_name = rule_name
-        # The list of source CIDR blocks to which the rate limiting rule applies.
+        # The list of source CIDR blocks to be rate-limited.
         self.source_cidrs = source_cidrs
         # The tunnel index. If MatchType is set to TUNNEL, a corresponding SNAT rule must exist.
         self.tunnel_index = tunnel_index

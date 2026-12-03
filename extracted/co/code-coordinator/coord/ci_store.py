@@ -211,6 +211,23 @@ class CIFailureDetail:
     fetched (non-empty) but nothing in any priority tier matched it —
     distinct from ``log_excerpt == ""`` meaning "no log was fetched at
     all", which says nothing either way.
+
+    ``verdictless_job`` (#4282) is :func:`is_verdictless_job` applied to the
+    SAME check/job pair this detail was built from — "the job never
+    produced a verdict about the code" (never assigned a runner, or died
+    on the very first "Set up job" step), decided from job/step METADATA,
+    never from ``log_excerpt``'s content or emptiness. That distinction
+    matters because ``log_excerpt`` is already filtered down to rustc/
+    ``##[error]``/Rust-test-harness shapes by
+    :func:`coord.ci_github._extract_relevant_log_lines` — a non-Rust
+    framework's real failure (a pytest ``FAILED``/``AssertionError``, a
+    jest/go-test failure, a mypy/ruff finding) matches none of those and
+    comes back empty too, so "the excerpt is empty" is not proof the job
+    never ran a build or test step. Default ``False`` so every pre-#4282
+    stored ``ci_fix_detail_json`` row — and any hand-built
+    ``CIFailureDetail(...)`` missing this kwarg — decodes/constructs
+    unchanged and reads as "carries a verdict" (#1892's own false-negative
+    bias).
     """
 
     check_name: str
@@ -220,6 +237,7 @@ class CIFailureDetail:
     run_url: str = ""
     truncated: bool = False
     no_diagnostics_matched: bool = False
+    verdictless_job: bool = False
 
 
 def ci_failure_detail_to_json(detail: "CIFailureDetail | None") -> str:
@@ -777,8 +795,21 @@ def is_unreadable_check_name(name: str) -> bool:
     One question, one answer: :func:`is_unreadable_check` delegates here for
     its own name check rather than re-deriving the same prefix/substring
     test, so the two can never drift apart.
+
+    Also true for a name still carrying an unexpanded GitHub Actions
+    expression (``${{ ... }}``) — the placeholder a matrix job's check
+    carries while queued, before GitHub expands its ``matrix.*`` context into
+    the real name (#4277). That placeholder is observed once, during the
+    queued window, and then permanently replaced by the expanded name(s); a
+    literal string match on it can never "reappear", so #3263's shrinkage
+    guard (`_ci_seen_check_names`/`_ci_record_seen_check_names` in
+    :mod:`coord.merge_queue`) would otherwise wait forever for a name GitHub
+    will never report again. Filtering it here — rather than in the guard
+    itself — keeps it out of ``ci_seen_check_names_json`` in the first place
+    and repairs any row already poisoned before this fix, the same as the
+    #1525 stand-in above.
     """
-    return name.startswith("coord: ") and "read CI status" in name
+    return (name.startswith("coord: ") and "read CI status" in name) or "${{" in name
 
 
 def is_unreadable_check(check) -> bool:

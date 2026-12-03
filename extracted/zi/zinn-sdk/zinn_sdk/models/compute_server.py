@@ -20,6 +20,9 @@ from ..models.compute_server_message_code_type_3_type_1 import ComputeServerMess
 from ..models.compute_server_panel_state import ComputeServerPanelState
 from ..models.compute_server_power_state import ComputeServerPowerState
 from ..models.compute_server_status import ComputeServerStatus
+from ..models.compute_server_traffic_badge_type_1 import ComputeServerTrafficBadgeType1
+from ..models.compute_server_traffic_badge_type_2_type_1 import ComputeServerTrafficBadgeType2Type1
+from ..models.compute_server_traffic_badge_type_3_type_1 import ComputeServerTrafficBadgeType3Type1
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -37,8 +40,7 @@ class ComputeServer:
     the whole reseller account.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             name (str): What the customer called it. ⛔ At the provider a machine's name is its row id; confusing the two is
                 a cross-tenant defect, so this is the customer's string and nothing else.
             deploy_target (str): Which compute range the machine belongs to.
@@ -90,11 +92,11 @@ class ComputeServer:
                 ⛔ An **empty array is a real answer**, not an error: we could not establish what this range supports, and every
                 optional control should hide. It is never a failure of the request — one machine whose credential will not
                 resolve must not take a customer's whole fleet listing down with it.
-            billing (ComputeServerBilling): How a machine is paid for (W43-47, `docs/687`). `term` machines are charged
-                ahead by a per-machine subscription. `metered` machines are charged per started hour from the account balance,
-                at the rate pinned when they were ordered, and a calendar month never costs more than `monthly_cap_minor`.
-            login_user (str): The account to sign in as (W43-49, `docs/689`). `admin` — key-only, passwordless `sudo`, root
-                login refused — on a Zinn® Cloud machine built under the access model; `root` on one built before it.
+            billing (ComputeServerBilling): How a machine is paid for. `term` machines are charged ahead by a per-machine
+                subscription. `metered` machines are charged per started hour from the account balance, at the rate pinned when
+                they were ordered, and a calendar month never costs more than `monthly_cap_minor`.
+            login_user (str): The account to sign in as. `admin` — key-only, passwordless `sudo`, root login refused — on a
+                Zinn® Cloud machine built under the access model; `root` on one built before it.
             blueprint (ComputeServerBlueprint): The software stack installed at first boot. Blank for none.
             cluster_id (str): The cluster this machine is a node of, or blank.
             cluster_role (ComputeServerClusterRole):
@@ -108,6 +110,11 @@ class ComputeServer:
             management_mode (ComputeServerManagementMode | Unset): SERVERCARE-r1: who looks after this machine
                 (`engine.compute.care`). `zinn_managed_paused` = care add-on held while the account is not in good standing
                 (§2.46). SERVERWATCH: `zinn_watch` / `zinn_watch_paused` = Server Watch held, paid / not in good standing.
+            traffic_badge (ComputeServerTrafficBadgeType1 | ComputeServerTrafficBadgeType2Type1 |
+                ComputeServerTrafficBadgeType3Type1 | None | Unset): the servers-list traffic badge. `stopped` = the traffic cap
+                has the machine powered off (add a pack, or it starts at the reset); `run_out` = this month's use has reached
+                the allowance plus active packs. `null` = on track, no reading yet, unmetered, or a family account (never
+                metered). An allowance of 0 or unknown is never a cap.
             kind (ComputeServerKind | Unset): What kind of machine it is, read server-side from the real size.
             licence (ComputeServerLicence | Unset): `windows` when the size carries a Windows Server licence, else `""`;
                 read server-side from the real size.
@@ -160,6 +167,13 @@ class ComputeServer:
     panel_state: ComputeServerPanelState
     panel_message: str
     management_mode: ComputeServerManagementMode | Unset = UNSET
+    traffic_badge: (
+        ComputeServerTrafficBadgeType1
+        | ComputeServerTrafficBadgeType2Type1
+        | ComputeServerTrafficBadgeType3Type1
+        | None
+        | Unset
+    ) = UNSET
     kind: ComputeServerKind | Unset = UNSET
     licence: ComputeServerLicence | Unset = UNSET
     message_code: (
@@ -240,6 +254,18 @@ class ComputeServer:
         management_mode: str | Unset = UNSET
         if not isinstance(self.management_mode, Unset):
             management_mode = self.management_mode.value
+
+        traffic_badge: None | str | Unset
+        if isinstance(self.traffic_badge, Unset):
+            traffic_badge = UNSET
+        elif isinstance(self.traffic_badge, ComputeServerTrafficBadgeType1):
+            traffic_badge = self.traffic_badge.value
+        elif isinstance(self.traffic_badge, ComputeServerTrafficBadgeType2Type1):
+            traffic_badge = self.traffic_badge.value
+        elif isinstance(self.traffic_badge, ComputeServerTrafficBadgeType3Type1):
+            traffic_badge = self.traffic_badge.value
+        else:
+            traffic_badge = self.traffic_badge
 
         kind: str | Unset = UNSET
         if not isinstance(self.kind, Unset):
@@ -322,6 +348,8 @@ class ComputeServer:
         )
         if management_mode is not UNSET:
             field_dict["management_mode"] = management_mode
+        if traffic_badge is not UNSET:
+            field_dict["traffic_badge"] = traffic_badge
         if kind is not UNSET:
             field_dict["kind"] = kind
         if licence is not UNSET:
@@ -420,6 +448,54 @@ class ComputeServer:
             management_mode = UNSET
         else:
             management_mode = ComputeServerManagementMode(_management_mode)
+
+        def _parse_traffic_badge(
+            data: object,
+        ) -> (
+            ComputeServerTrafficBadgeType1
+            | ComputeServerTrafficBadgeType2Type1
+            | ComputeServerTrafficBadgeType3Type1
+            | None
+            | Unset
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                traffic_badge_type_1 = ComputeServerTrafficBadgeType1(data)
+
+                return traffic_badge_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                traffic_badge_type_2_type_1 = ComputeServerTrafficBadgeType2Type1(data)
+
+                return traffic_badge_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                traffic_badge_type_3_type_1 = ComputeServerTrafficBadgeType3Type1(data)
+
+                return traffic_badge_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                ComputeServerTrafficBadgeType1
+                | ComputeServerTrafficBadgeType2Type1
+                | ComputeServerTrafficBadgeType3Type1
+                | None
+                | Unset,
+                data,
+            )
+
+        traffic_badge = _parse_traffic_badge(d.pop("traffic_badge", UNSET))
 
         _kind = d.pop("kind", UNSET)
         kind: ComputeServerKind | Unset
@@ -562,6 +638,7 @@ class ComputeServer:
             panel_state=panel_state,
             panel_message=panel_message,
             management_mode=management_mode,
+            traffic_badge=traffic_badge,
             kind=kind,
             licence=licence,
             message_code=message_code,

@@ -29,12 +29,13 @@ if __name__ == '__main__':
 from pyzx.graph import EdgeType, Graph
 from pyzx.circuit import Circuit
 from pyzx.circuit.qasmparser import qasm
-from pyzx.symbolic import Poly
+from pyzx.symbolic import Poly, Term, Var
 from fractions import Fraction
 from pyzx.generate import cliffordT
 from pyzx.simplify import *
 from pyzx.simplify import supplementarity_simp, to_clifford_normal_form_graph, copy_simp
 from pyzx import compare_tensors
+from pyzx.extract import extract_circuit
 from pyzx.generate import cliffordT
 from tests import STEANE_X_STABILISER_QASM
 
@@ -385,11 +386,38 @@ class TestSimplify(unittest.TestCase):
                 c2 = Circuit.from_graph(teleport_reduce(g))
                 self.assertTrue(c.verify_equality(c2))
 
+    def test_teleport_reduce_non_clifford_t_phases(self):
+        """Regression test for #586: phase teleportation must keep track of the sign of a
+        non-Clifford phase that was already fused into a Clifford vertex, which only shows up
+        with phases that are not multiples of pi/4."""
+        template = ("OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[2];\n"
+                    "t q[1];\nx q[1];\nt q[0];\nt q[1];\ncx q[0], q[1];\nt q[1];\n"
+                    "h q[0];\ncz q[1], q[0];\nh q[0];\np(PHASE*pi) q[0];\n")
+        for phase in ["1/8", "3/8", "1/3", "1/4"]:
+            with self.subTest(phase=phase):
+                c = qasm(template.replace("PHASE", phase))
+                g = teleport_reduce(c.to_graph())
+                self.assertTrue(compare_tensors(c, g))
+                self.assertTrue(compare_tensors(c, Circuit.from_graph(g)))
+
     def test_to_graph_like_introduce_boundary_vertices(self):
         c = qasm(qasm_5)
         g = c.to_graph()
         to_graph_like(g)
         self.assertTrue(compare_tensors(c,g))
+
+    def test_to_graph_like_keeps_boundary_hadamard_edge(self):
+        # full_reduce leaves input 0 connected to output 0 by a Hadamard edge
+        c = Circuit(2)
+        c.add_gate("HAD", 0)
+        c.add_gate("T", 1)
+        g = c.to_graph()
+        full_reduce(g)
+        to_graph_like(g)
+        self.assertTrue(is_graph_like(g, strict=True))
+        self.assertTrue(compare_tensors(c, g, preserve_scalar=False))
+        c2 = extract_circuit(g.copy())
+        self.assertTrue(compare_tensors(c, c2, preserve_scalar=False))
 
     def test_full_reduce_with_h_box(self):
         """Test that calls to :func:`full_reduce` with a graph containing general H-boxes raises an error.
@@ -506,7 +534,7 @@ class TestSimplify(unittest.TestCase):
             g0 = g.copy()
             to_clifford_normal_form_graph(g)
             self.assertTrue(compare_tensors(g0, g, preserve_scalar=True))
-    
+
     def test_copy_simp(self):
         g = Graph()
 
@@ -529,7 +557,6 @@ class TestSimplify(unittest.TestCase):
         self.assertTrue(g1.num_vertices() == 4)
         self.assertTrue(compare_tensors(g1.to_tensor(),g.to_tensor()))
 
-    
     def test_copy_simp_full_reduce(self):
         g = Graph()
 
@@ -552,6 +579,92 @@ class TestSimplify(unittest.TestCase):
         self.assertTrue(g.num_vertices() == g1.num_vertices())
         self.assertTrue(compare_tensors(g1.to_tensor(),g.to_tensor()))
 
+    def test_reduce_symbolic_phases(self):
+        """Verify that symbolic phase reduction prioritises the intended variables."""
+
+        a, b, c, x, y, z,d  = Var("a"), Var("b"), Var("c"), Var("x"), Var("y"), Var("z"), Var("d")
+
+        g = Graph()
+
+        v1 = g.add_vertex(VertexType.Z, 0, 0, phase=Poly([
+            (1, Term([(a, 1)]))
+        ])) # a
+
+        v2 = g.add_vertex(VertexType.Z, 0, 0, phase=Poly([
+            (4, Term([(b, 2)]))
+        ])) # 4b^2
+
+        v3 = g.add_vertex(VertexType.Z, 0, 0, phase=Poly([
+            (8, Term([(a, 2)])),
+            (-4, Term([(c, 4)]))
+        ])) # 8a^2 - 4c^4
+
+        v4 = g.add_vertex(VertexType.Z, 0, 0, phase=Poly([
+            (4, Term([(a, 1), (b, 1), (c, 2)]))
+        ])) # 4abc^2
+
+        v5 = g.add_vertex(VertexType.Z, 0, 0, phase=Poly([
+            (3, Term([(x, 10)]))
+        ])) # 3x^10
+
+        v6 = g.add_vertex(VertexType.Z, 0, 0, phase=Poly([
+            (1, Term([(d, 1)]))
+        ])) # d
+
+        g.scalar.add_node(Poly([
+            (1, Term([(a, 1)])),
+            (1, Term([(x, 1)]))
+        ])) # a + x
+        g.scalar.add_node(Poly([
+            (2, Term([(b, 1)])),
+            (1, Term([(y, 1)])),
+            (1, Term([(z, 1)]))
+        ])) # 2b + y + z
+        g.scalar.add_node(Poly([
+            (1, Term([(c, 2)])),
+            (1, Term([(a, 1), (b, 1)]))
+        ])) # c^2 + ab
+        g.scalar.add_node(Poly([
+            (1, Term([(d, 1)])),
+            (1, Term([(a, 10)]))
+        ])) # d + a^10
+        g.scalar.add_node(Poly([
+            (1, Term([(a, 10)])),
+            (1, Term([(x, 1)]))
+        ])) # a^10 + x
+
+        g.reduce_symbolic_phases("x", "y", "z")
+
+        self.assertEqual(
+            g.phase(v1),
+            Poly([(-1, Term([(x, 1)]))])
+        ) # -x
+
+        self.assertEqual(
+            g.phase(v2),
+            Poly([(1, Term([(y, 2)])), (2, Term([(y, 1), (z, 1)])), (1, Term([(z, 2)]))])
+        ) # y^2 + 2yz + z^2
+
+        self.assertEqual(
+            g.phase(v3),
+            Poly([(-1, Term([(x, 2), (y, 2)])), (-2, Term([(x, 2), (y, 1), (z, 1)])), (-1, Term([(x, 2), (z, 2)])), (8, Term([(x, 2)]))])
+        ) # -x^2y^2 + -2x^2yz + -1x^2z^2 + 8x^2
+
+        self.assertEqual(
+            g.phase(v4),
+            Poly([(-1, Term([(x, 2), (y, 2)])), (-2, Term([(x, 2), (y, 1), (z, 1)])), (-1, Term([(x, 2), (z, 2)]))])
+        ) # -x^2y^2 + -2x^2yz + -1x^2z^2
+
+        self.assertEqual(
+            g.phase(v5),
+            Poly([(-3, Term([(x, 1)]))])
+        ) # -3x
+
+        self.assertEqual(
+            g.phase(v6),
+            Poly([(1, Term([(x, 1)]))])
+        ) # x
+
     def test_measurement_outcomes_survive_reduction(self):
         """Symbolic measurement outcomes must survive full_reduce.
 
@@ -563,6 +676,9 @@ class TestSimplify(unittest.TestCase):
         c = Circuit.from_qasm(STEANE_X_STABILISER_QASM)
         g = c.to_graph()
         full_reduce(g)
+
+        # Ensure measurement outcomes take priority over reset variables
+        g.reduce_symbolic_phases('c[0]', 'c[1]', 'c[2]')
 
         # Collect measurement-outcome vertices by phase label, keeping
         # all matches so duplicate labels can be detected. Filter to
@@ -631,6 +747,9 @@ class TestSimplify(unittest.TestCase):
         """)
         g = c.to_graph()
         full_reduce(g)
+
+        # Ensure measurement outcomes take priority over reset variables
+        g.reduce_symbolic_phases('c[0]', 'c[1]')
 
         # Both c[0] and c[1] must appear in a remaining symbolic phase
         # (possibly XOR-combined in a single Poly, e.g. ``c[0] + c[1]``,

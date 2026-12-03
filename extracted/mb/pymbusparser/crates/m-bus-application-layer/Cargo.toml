@@ -1,6 +1,6 @@
 [package]
 name = "m-bus-application-layer"
-version = "0.7.4"
+version = "0.8.0"
 edition = "2021"
 description = "M-Bus application layer parser (DIF/VIF, data records)"
 license = "MIT"
@@ -8,6 +8,9 @@ repository = "https://github.com/maebli/m-bus-parser"
 readme = "README.md"
 
 [features]
+dlms-cosem = ["dep:dlms-cosem-kit"]
+oms-gen2 = []
+oms-gen5 = []
 default = []
 std = ["m-bus-core/std"]
 serde = ["dep:serde", "bitflags/serde", "m-bus-core/serde"]
@@ -21,10 +24,11 @@ decryption-mode-13 = ["decryption-api", "m-bus-core/decryption-mode-13"]
 plaintext-before-extension = []
 
 [dependencies]
+dlms-cosem-kit = { version = "0.3", default-features = false, features = ["sn"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 defmt = { version = "1.0.1", optional = true }
 bitflags = "2.8.0"
-m-bus-core = { version = "0.7.4", path = "../m-bus-core" }
+m-bus-core = { version = "0.8.0", path = "../m-bus-core" }
 
 [dev-dependencies]
 bincode = "=1.3.3"

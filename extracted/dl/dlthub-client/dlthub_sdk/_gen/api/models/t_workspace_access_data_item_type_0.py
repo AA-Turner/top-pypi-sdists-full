@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TWorkspaceAccessDataItemType0(str, Enum):
+class TWorkspaceAccessDataItemType0(StrEnum):
     ALL = "all"
     READ = "read"
     WRITE = "write"

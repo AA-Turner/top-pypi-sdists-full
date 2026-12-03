@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 if TYPE_CHECKING:
     from ..models.compute_server_capacity import ComputeServerCapacity
     from ..models.compute_server_site import ComputeServerSite
+    from ..models.compute_server_sites_php_versions_by_line import ComputeServerSitesPhpVersionsByLine
 
 
 T = TypeVar("T", bound="ComputeServerSites")
@@ -26,7 +27,11 @@ class ComputeServerSites:
         refusal (None | str):
         capacity (ComputeServerCapacity | None):
         applications (list[str]):
-        php_versions (list[str]):
+        php_versions (list[str]): The PHP versions offered for the default (`mainstream`) line.
+        product_lines (list[str]): P3-016. The lines a site can be deployed here as, default first (`mainstream`,
+            `footprint_free`).
+        php_versions_by_line (ComputeServerSitesPhpVersionsByLine): The PHP versions offered per entry of
+            `product_lines`, newest first.
         data (list[ComputeServerSite]):
     """
 
@@ -37,6 +42,8 @@ class ComputeServerSites:
     capacity: ComputeServerCapacity | None
     applications: list[str]
     php_versions: list[str]
+    product_lines: list[str]
+    php_versions_by_line: ComputeServerSitesPhpVersionsByLine
     data: list[ComputeServerSite]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -62,6 +69,10 @@ class ComputeServerSites:
 
         php_versions = self.php_versions
 
+        product_lines = self.product_lines
+
+        php_versions_by_line = self.php_versions_by_line.to_dict()
+
         data = []
         for data_item_data in self.data:
             data_item = data_item_data.to_dict()
@@ -78,6 +89,8 @@ class ComputeServerSites:
                 "capacity": capacity,
                 "applications": applications,
                 "php_versions": php_versions,
+                "product_lines": product_lines,
+                "php_versions_by_line": php_versions_by_line,
                 "data": data,
             }
         )
@@ -88,6 +101,7 @@ class ComputeServerSites:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.compute_server_capacity import ComputeServerCapacity  # noqa: PLC0415
         from ..models.compute_server_site import ComputeServerSite  # noqa: PLC0415
+        from ..models.compute_server_sites_php_versions_by_line import ComputeServerSitesPhpVersionsByLine  # noqa: PLC0415
 
         d = dict(src_dict)
         server_id = UUID(d.pop("server_id"))
@@ -122,6 +136,10 @@ class ComputeServerSites:
 
         php_versions = cast(list[str], d.pop("php_versions"))
 
+        product_lines = cast(list[str], d.pop("product_lines"))
+
+        php_versions_by_line = ComputeServerSitesPhpVersionsByLine.from_dict(d.pop("php_versions_by_line"))
+
         data = []
         _data = d.pop("data")
         for data_item_data in _data:
@@ -137,6 +155,8 @@ class ComputeServerSites:
             capacity=capacity,
             applications=applications,
             php_versions=php_versions,
+            product_lines=product_lines,
+            php_versions_by_line=php_versions_by_line,
             data=data,
         )
 

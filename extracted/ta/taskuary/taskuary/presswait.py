@@ -8,19 +8,23 @@ on with the result; Dismiss, and that call is answered with his no. Nothing is d
 own answer is what the agent hears.
 
 A waiter lost - a restart, a hook that gave up - leaves the card as it stands, deferred (locked rule 7): his press then runs the exact act
-through perform, as before, and the agent is woken once with what came of it.
+through perform, as before, and the agent is woken once with what came of it. The same call made again (a retried call after a restart) waits
+on that standing card again (`new` with its token): its press is then that call's answer, never a replay beside it.
 """
-import threading, uuid
+import contextvars, threading, uuid
 
 _W: dict = {}
 _LOCK = threading.Lock()
 APPROVED, DISMISSED = 'approved', 'dismissed'
 
 
-def new() -> str:
-    "A token for one held call - put on its card, and waited on by the road that made the call."
-    t = uuid.uuid4().hex
-    with _LOCK: _W[t] = {'ev': threading.Event(), 'answer': None, 'said': '', 'live': True}     # ...live from its filing: a press before wait() begins is kept
+def new(token: str = None) -> str:
+    """A token for one held call - put on its card, and waited on by the road that made the call. `token`: a standing card's own, waited on
+    again by the same call made again - its press not yet given."""
+    t = str(token or uuid.uuid4().hex)
+    with _LOCK:
+        if not (w := _W.get(t)) or not w['live']:                   # ...live from its filing: a press before wait() begins is kept
+            _W[t] = {'ev': threading.Event(), 'answer': None, 'said': '', 'live': True, 'n': 0}
     return t
 
 
@@ -29,32 +33,143 @@ def live(token) -> bool:
     with _LOCK: return bool(token) and bool((_W.get(str(token)) or {}).get('live'))
 
 
+# ...THE CARD IT WAITS ON, READ AS IT STANDS (his live task, 2026-12-02: his line set the held card aside, nothing released the token, and the
+# Codex turn sat blocked for good under "agent working"): a card the chat moved past answers its call no, with why - as hold() reads its cards
+_CARD: dict = {}                 # token -> (store, task id) of the card that carries it (shellgate.check)
+def card(token, store, tid) -> None:
+    if token:
+        with _LOCK: _CARD[str(token)] = (store, int(tid))
+def _passed(token) -> str:
+    "Why the card carrying `token` was set aside - '' while it stands, or when no card is known for it."
+    if not (c := _CARD.get(str(token))): return ''
+    from . import proposals
+    store, tid = c
+    try: r = store._one("SELECT * FROM review WHERE TaskId=? AND Kind='action' AND DraftText LIKE ? ORDER BY ReviewId DESC LIMIT 1", (tid, f'%{token}%'))
+    except Exception: return ''
+    return (proposals.passed_why(store, r) or 'the chat moved past its card') if proposals.passed(r) else ''
+
+
 def wait(token: str, timeout: float = None, gone=None) -> tuple:
     """(answer, said): APPROVED or DISMISSED with his words, or (None, '') when the wait ended with no press (timeout, shutdown) - the card
-    then stays, and his press runs the step later (perform). `gone()` true ends it the same way: the call's session or turn is over."""
+    then stays, and his press runs the step later (perform). `gone()` true ends it the same way: the call's session or turn is over. Its
+    card set aside (the chat moved past it) is DISMISSED with why - never his no, and never a wait nothing will end.
+    TWO WAITERS ON ONE TOKEN (the hook and the ACP gate holding one call) both hear his press: the token stays live while either waits."""
     from .workerstate import STOP
+    timeout = capped(timeout)
     with _LOCK:
         w = _W.get(str(token))
         if w is None or not w['live']: return None, ''
+        w['n'] += 1
     try:
         step, left = 1.0, timeout
         while not w['ev'].wait(step if left is None else min(step, max(left, 0))):
             if STOP.is_set() or (gone and gone()): return None, ''
+            if (why := _passed(token)): return DISMISSED, why
             if left is not None:
                 left -= step
                 if left <= 0: return None, ''
         return w['answer'], w['said']
     finally:
         with _LOCK:
-            w['live'] = False
-            if w['ev'].is_set(): _W.pop(str(token), None)
+            if (n := w['n'] - 1) > 0: w['n'] = n
+            else:
+                w['n'], w['live'] = 0, False
+                if _W.get(str(token)) is w: _W.pop(str(token), None); _CARD.pop(str(token), None)
 
 
+_ANSWERED: set = set()           # tokens his press answered this run: their card is settled, never a later call's to wait on
 def release(token, answer: str, said: str = '') -> bool:
     "His press on the card: True when a call was waiting on it and now has his answer - else the card is deferred and its press runs the act."
     with _LOCK:
         w = _W.get(str(token or ''))
         if not w or not w['live'] or w['ev'].is_set(): return False        # ...nobody waits now: the card is deferred
         w['answer'], w['said'] = answer, said
-        w['ev'].set()
+        w['ev'].set(); _ANSWERED.add(str(token))
     return True
+def answered(token) -> bool:
+    "Has his press already answered the call that waited on this token? (its card's row may not be marked yet)"
+    with _LOCK: return bool(token) and str(token) in _ANSWERED
+
+
+# A CARD THE AGENT RAISED HOLDS IT AT THE CALL TOO (the owner, 2026-12-01: "for action cards or approval cards it can hold up writing until
+# that's clear then move on"): a call that put a card to him - an email, a post, an act, his step on a page, a questions card - waits here until
+# every card it raised is settled, however: pressed and done or failed, dismissed, set aside because the chat moved past it, withdrawn. What
+# came of it is read from the store (`settled`), so there is no second road that has to remember to let it go.
+_HELD: dict = {}                 # review id (or a card with no review row: land(tid)) -> the calls that wait on it now: each its gone()
+# ...READ AS IT IS NOW, NEVER AS THE WAIT LAST LOOKED (the stand-in eval, 2026-12-02: his line came in the half second between the turn's end and
+# the wait's next look, was taken as the call's answer, and went to a call nobody read): a call whose turn has ended holds nothing
+# ...WHAT ONE CALL RAISED, AS THE STORE FILED IT (store.add_review): a card some other road raised on the task while the call ran - a reply
+# owed to a mail that came in - is not the call's to wait on
+RAISED = contextvars.ContextVar('presswait_raised', default=None)
+def raised(rid) -> None:
+    if (got := RAISED.get()) is not None and rid: got.append(rid if isinstance(rid, str) else int(rid))
+def land(tid) -> str:
+    "The key the landing question of task `tid` is held at: a card with no review row (landing.record)."
+    return f'land:{int(tid)}'
+SETTLE_EVERY = 0.5
+HOLD_MAX = None                  # seconds a card call is held at most - none: his press may come days later (the tests cap it, conftest)
+def capped(timeout):
+    "Every wait for his press, a held call's or a tool's: as asked, no longer than HOLD_MAX where one is set (the tests' safety net only)."
+    return timeout if HOLD_MAX is None else HOLD_MAX if timeout is None else min(timeout, HOLD_MAX)
+
+
+def holding(rid) -> bool:
+    "Is a call waiting on card `rid` right now? Its press is then that call's answer - nobody is woken for it."
+    with _LOCK: gs = list(_HELD.get(rid if isinstance(rid, str) and not rid.isdigit() else int(rid), ())) if rid else []
+    return any(_on(g) for g in gs)
+def _on(gone) -> bool:
+    "Is the call whose gone() this is still waiting - its turn and session on?"
+    try: return not (gone and gone())
+    except Exception: return True
+def _held_now() -> list:
+    "The keys a call waits on now, its turn still on."
+    with _LOCK: got = [(r, list(gs)) for r, gs in _HELD.items()]
+    return [r for r, gs in got if any(_on(g) for g in gs)]
+
+
+def hold(rids, settled, gone=None, timeout: float = None) -> bool:
+    """Wait while the cards `rids` stand: True once `settled()` says every one of them is, False when the wait ended first (`gone()`: the
+    call's session is over; `timeout`; shutdown) - the cards then stay, and his press wakes the agent once, as for any card no call waits on."""
+    import time
+    from .workerstate import STOP
+    rids = [r if isinstance(r, str) else int(r) for r in rids]
+    with _LOCK:
+        for r in rids: _HELD.setdefault(r, []).append(gone)
+    try:
+        timeout = capped(timeout)
+        end = None if timeout is None else time.time() + timeout
+        while not settled():
+            if end is not None and time.time() > end:
+                from loguru import logger; logger.warning(f'presswait: the hold on cards {rids} ran out after {timeout:.0f}s')
+                return False
+            if STOP.is_set() or (gone and gone()): return False
+            STOP.wait(SETTLE_EVERY)
+        return True
+    finally:
+        with _LOCK:
+            for r in rids:
+                if (gs := _HELD.get(r)) and gone in gs: gs.remove(gone)
+                if not _HELD.get(r): _HELD.pop(r, None)
+
+
+def task_held(store, tid) -> dict | None:
+    """The card of task `tid` a call of its agent waits on now (its review row), else None - the task is then his to move (general.needs_him).
+    EVERY HELD CALL, WHATEVER ROAD HOLDS IT (the visual check, 2026-12-01: a shell line the hook held read "agent working", its clock counting,
+    a "Running ... push --force" under the card that still waited): a card a tool's call waits on (hold), and one a CLI's own call waits on
+    through its token (wait - the hook, the ACP gate, the API loop)."""
+    rids = [r for r in _held_now() if not isinstance(r, str)]
+    with _LOCK: toks = {t for t, w in _W.items() if w['n'] > 0}
+    if not (rids or toks): return None
+    import json
+    for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status IN ('pending','held') ORDER BY ReviewId", (int(tid),)):
+        if r['ReviewId'] in rids: return r
+        try: tok = (json.loads(r.get('DraftText') or '{}') or {}).get('wait') if toks and r.get('Kind') == 'action' else None
+        except (TypeError, ValueError, AttributeError): tok = None
+        if tok and tok in toks: return r
+    return None
+
+
+def holds_task(store, tid) -> bool:
+    "Is a call of task `tid`'s agent held at one of its cards, settled or not yet let go? What Taskuary tells it then is that call's answer."
+    now = _held_now(); rids, lands = [r for r in now if not isinstance(r, str)], land(tid) in now
+    return lands or bool(rids) and bool(store._one(f"SELECT 1 AS x FROM review WHERE TaskId=? AND ReviewId IN ({','.join('?' * len(rids))}) LIMIT 1", (int(tid), *rids)))

@@ -78,12 +78,12 @@ def sync_detailed(
 ) -> Response[Error | GetMarketplaceListingDataRoomResponse200]:
     """A live listing's data room as your organisation sees it (buyer).
 
-     s1014 L69 (docs/1068 §7, Q11). Re-checked on every read: the switch, the seller's NDA policy, your
-    organisation's signature, at or above the threshold your approved KYC and a staff proof-of-funds
-    check covering the asking price, and the seller's approval. `missing` names every unmet condition
-    (`ndaRequired`, `kycRequired`, `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` /
-    `noDataRoom`); `documents` lists the approved documents only when `open`. A member of several
-    organisations names one with `X-Zinn-Org`.
+     Re-checked on every read: the switch, the seller's NDA policy, your organisation's signature, at or
+    above the threshold your approved KYC and a staff proof-of-funds check covering the asking price,
+    and the seller's approval. `missing` names every unmet condition (`ndaRequired`, `kycRequired`,
+    `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` / `noDataRoom`); `documents` lists
+    the approved documents only when `open`. A member of several organisations names one with `X-Zinn-
+    Org`.
 
     Args:
         listing_id (UUID):
@@ -114,12 +114,12 @@ def sync(
 ) -> Error | GetMarketplaceListingDataRoomResponse200 | None:
     """A live listing's data room as your organisation sees it (buyer).
 
-     s1014 L69 (docs/1068 §7, Q11). Re-checked on every read: the switch, the seller's NDA policy, your
-    organisation's signature, at or above the threshold your approved KYC and a staff proof-of-funds
-    check covering the asking price, and the seller's approval. `missing` names every unmet condition
-    (`ndaRequired`, `kycRequired`, `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` /
-    `noDataRoom`); `documents` lists the approved documents only when `open`. A member of several
-    organisations names one with `X-Zinn-Org`.
+     Re-checked on every read: the switch, the seller's NDA policy, your organisation's signature, at or
+    above the threshold your approved KYC and a staff proof-of-funds check covering the asking price,
+    and the seller's approval. `missing` names every unmet condition (`ndaRequired`, `kycRequired`,
+    `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` / `noDataRoom`); `documents` lists
+    the approved documents only when `open`. A member of several organisations names one with `X-Zinn-
+    Org`.
 
     Args:
         listing_id (UUID):
@@ -145,12 +145,12 @@ async def asyncio_detailed(
 ) -> Response[Error | GetMarketplaceListingDataRoomResponse200]:
     """A live listing's data room as your organisation sees it (buyer).
 
-     s1014 L69 (docs/1068 §7, Q11). Re-checked on every read: the switch, the seller's NDA policy, your
-    organisation's signature, at or above the threshold your approved KYC and a staff proof-of-funds
-    check covering the asking price, and the seller's approval. `missing` names every unmet condition
-    (`ndaRequired`, `kycRequired`, `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` /
-    `noDataRoom`); `documents` lists the approved documents only when `open`. A member of several
-    organisations names one with `X-Zinn-Org`.
+     Re-checked on every read: the switch, the seller's NDA policy, your organisation's signature, at or
+    above the threshold your approved KYC and a staff proof-of-funds check covering the asking price,
+    and the seller's approval. `missing` names every unmet condition (`ndaRequired`, `kycRequired`,
+    `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` / `noDataRoom`); `documents` lists
+    the approved documents only when `open`. A member of several organisations names one with `X-Zinn-
+    Org`.
 
     Args:
         listing_id (UUID):
@@ -179,12 +179,12 @@ async def asyncio(
 ) -> Error | GetMarketplaceListingDataRoomResponse200 | None:
     """A live listing's data room as your organisation sees it (buyer).
 
-     s1014 L69 (docs/1068 §7, Q11). Re-checked on every read: the switch, the seller's NDA policy, your
-    organisation's signature, at or above the threshold your approved KYC and a staff proof-of-funds
-    check covering the asking price, and the seller's approval. `missing` names every unmet condition
-    (`ndaRequired`, `kycRequired`, `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` /
-    `noDataRoom`); `documents` lists the approved documents only when `open`. A member of several
-    organisations names one with `X-Zinn-Org`.
+     Re-checked on every read: the switch, the seller's NDA policy, your organisation's signature, at or
+    above the threshold your approved KYC and a staff proof-of-funds check covering the asking price,
+    and the seller's approval. `missing` names every unmet condition (`ndaRequired`, `kycRequired`,
+    `proofOfFundsRequired`, `sellerApprovalRequired`; or `switchOff` / `noDataRoom`); `documents` lists
+    the approved documents only when `open`. A member of several organisations names one with `X-Zinn-
+    Org`.
 
     Args:
         listing_id (UUID):

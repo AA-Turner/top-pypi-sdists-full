@@ -368,6 +368,14 @@ class Repo:
     # no precheck is declared for this repo — a leg sees no such
     # instruction, byte-for-byte the pre-#4166 behaviour.
     precheck: str | None = None
+    # The shell command that launches this repo's app in its NATIVE
+    # (non-headless) UI mode -- e.g. quadrapost's `node src/main.ts --gui`.
+    # Distinct from `run_cmd` (manual-smoke launch, which may already be
+    # headless/TUI): lets `coord.config.is_native_visible` tell "this repo
+    # HAS a native mode" apart from "a human might want to run it". `None`
+    # (the default) means no native UI, so signal (a) of that predicate
+    # never fires regardless of what an issue's body says.
+    native_run_cmd: str | None = None
     # #296: optional shell command to interactively run the app for manual
     # smoke testing.  Surfaced in the TUI Test stage detail panel so the
     # tester knows exactly what to launch.

@@ -18,9 +18,9 @@ class SitePreviewUrl:
             domain (str): The customer's own domain that this preview host stands in for. Example: example.co.uk.
             host (str): The preview hostname the platform serves today. Example: example-co-uk.zinnhosting.com.
             url (str): The URL a customer can open. Always `https://`. Example: https://example-co-uk.zinnhosting.com/.
-            vendor_branded (bool): True when `host` is **not** under our configured preview domain — a docs/62 §3.7 breach
-                (no vendor-branded URL is ever shown to a customer). Reported so staff can see it; a client must never offer
-                such a URL to a customer.
+            vendor_branded (bool): True when `host` is **not** under our configured preview domain — a breach (no vendor-
+                branded URL is ever shown to a customer). Reported so staff can see it; a client must never offer such a URL to
+                a customer.
             platform (bool): True when Zinn® mints and serves this address, false when it is the hosting vendor's own. It is
                 the discriminator for everything a client says about the address's lifetime: a platform address is withdrawn a
                 fortnight after the customer's own domain starts reaching us, and is re-issued automatically if their DNS later

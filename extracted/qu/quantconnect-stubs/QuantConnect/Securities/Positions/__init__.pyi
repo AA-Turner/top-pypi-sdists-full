@@ -18,493 +18,6 @@ QuantConnect_Securities_Positions_PositionGroupKey = typing.Any
 QuantConnect_Securities_Positions_IPositionGroupBuyingPowerModel = typing.Any
 
 
-class PositionGroupMaintenanceMarginParameters(System.Object):
-    """Defines parameters for IPositionGroupBuyingPowerModel.get_maintenance_margin"""
-
-    @property
-    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
-        """Gets the algorithm's portfolio manager"""
-        ...
-
-    @property
-    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
-        """Gets the position group"""
-        ...
-
-    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> None:
-        """
-        Initializes a new instance of the PositionGroupMaintenanceMarginParameters class
-        
-        :param portfolio: The algorithm's portfolio manager
-        :param position_group: The position group
-        """
-        ...
-
-
-class PositionGroupInitialMarginForOrderParameters(System.Object):
-    """Defines parameters for IPositionGroupBuyingPowerModel.get_initial_margin_required_for_order"""
-
-    @property
-    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
-        """Gets the algorithm's portfolio manager"""
-        ...
-
-    @property
-    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
-        """Gets the position group"""
-        ...
-
-    @property
-    def order(self) -> QuantConnect.Orders.Order:
-        """Gets the order"""
-        ...
-
-    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, order: QuantConnect.Orders.Order) -> None:
-        """
-        Initializes a new instance of the PositionGroupInitialMarginForOrderParameters class
-        
-        :param portfolio: The algorithm's portfolio manager
-        :param position_group: The position group
-        :param order: The order
-        """
-        ...
-
-
-class ReservedBuyingPowerImpactParameters(System.Object):
-    """Parameters for the IPositionGroupBuyingPowerModel.get_reserved_buying_power_impact"""
-
-    @property
-    def contemplated_changes(self) -> QuantConnect.Securities.Positions.IPositionGroup:
-        """Gets the position changes being contemplated"""
-        ...
-
-    @property
-    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
-        """Gets the algorithm's portfolio manager"""
-        ...
-
-    @property
-    def orders(self) -> typing.List[QuantConnect.Orders.Order]:
-        """The orders associated with this request"""
-        ...
-
-    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, contemplated_changes: QuantConnect.Securities.Positions.IPositionGroup, orders: typing.List[QuantConnect.Orders.Order]) -> None:
-        """
-        Initializes a new instance of the ReservedBuyingPowerImpactParameters class
-        
-        :param portfolio: The algorithm's portfolio manager
-        :param contemplated_changes: The position changes being contemplated
-        :param orders: The orders associated with this request
-        """
-        ...
-
-
-class HasSufficientPositionGroupBuyingPowerForOrderParameters(System.Object):
-    """Defines the parameters for IPositionGroupBuyingPowerModel.has_sufficient_buying_power_for_order"""
-
-    @property
-    def orders(self) -> typing.List[QuantConnect.Orders.Order]:
-        """The orders associated with this request"""
-        ...
-
-    @property
-    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
-        """Gets the position group representing the holdings changes contemplated by the order"""
-        ...
-
-    @property
-    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
-        """Gets the algorithm's portfolio manager"""
-        ...
-
-    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, orders: typing.List[QuantConnect.Orders.Order]) -> None:
-        """
-        Initializes a new instance of the HasSufficientPositionGroupBuyingPowerForOrderParameters class
-        
-        :param portfolio: The algorithm's portfolio manager
-        :param position_group: The position group
-        :param orders: The orders
-        """
-        ...
-
-    def error(self, reason: str) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
-        """Creates a new result indicating that there was an error"""
-        ...
-
-    def insufficient(self, reason: str) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
-        """Creates a new result indicating that there is insufficient buying power for the contemplated order"""
-        ...
-
-    def sufficient(self) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
-        """Creates a new result indicating that there is sufficient buying power for the contemplated order"""
-        ...
-
-
-class ReservedBuyingPowerForPositionGroup(System.Object):
-    """Defines the result for IBuyingPowerModel.get_reserved_buying_power_for_position"""
-
-    @property
-    def absolute_used_buying_power(self) -> float:
-        """Gets the reserved buying power"""
-        ...
-
-    @overload
-    def __add__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
-        ...
-
-    @overload
-    def __add__(self, other: float) -> float:
-        ...
-
-    def __float__(self) -> float:
-        ...
-
-    @overload
-    def __ge__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
-        ...
-
-    @overload
-    def __ge__(self, other: float) -> bool:
-        ...
-
-    @overload
-    def __gt__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
-        ...
-
-    @overload
-    def __gt__(self, other: float) -> bool:
-        ...
-
-    def __init__(self, reserved_buying_power_for_position: float) -> None:
-        """
-        Initializes a new instance of the ReservedBuyingPowerForPosition class
-        
-        :param reserved_buying_power_for_position: The reserved buying power for the security's holdings
-        """
-        ...
-
-    def __int__(self) -> int:
-        ...
-
-    @overload
-    def __le__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
-        ...
-
-    @overload
-    def __le__(self, other: float) -> bool:
-        ...
-
-    @overload
-    def __lt__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
-        ...
-
-    @overload
-    def __lt__(self, other: float) -> bool:
-        ...
-
-    @overload
-    def __mul__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
-        ...
-
-    @overload
-    def __mul__(self, other: float) -> float:
-        ...
-
-    def __neg__(self) -> float:
-        ...
-
-    def __radd__(self, other: float) -> float:
-        ...
-
-    def __rmul__(self, other: float) -> float:
-        ...
-
-    def __rsub__(self, other: float) -> float:
-        ...
-
-    def __rtruediv__(self, other: float) -> float:
-        ...
-
-    @overload
-    def __sub__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
-        ...
-
-    @overload
-    def __sub__(self, other: float) -> float:
-        ...
-
-    @overload
-    def __truediv__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
-        ...
-
-    @overload
-    def __truediv__(self, other: float) -> float:
-        ...
-
-
-class GetMaximumLotsResult(System.Object):
-    """
-    Result type for IPositionGroupBuyingPowerModel.get_maximum_lots_for_delta_buying_power
-    and IPositionGroupBuyingPowerModel.get_maximum_lots_for_target_buying_power
-    """
-
-    @property
-    def number_of_lots(self) -> float:
-        """
-        Returns the maximum number of lots of the position group that can be
-        ordered. This is a whole number and is the IPositionGroup.quantity
-        """
-        ...
-
-    @property
-    def reason(self) -> str:
-        """Returns the reason for which the maximum order quantity is zero"""
-        ...
-
-    @property
-    def is_error(self) -> bool:
-        """Returns true if the zero order quantity is an error condition and will be shown to the user."""
-        ...
-
-    @overload
-    def __init__(self, number_of_lots: float, reason: str = None) -> None:
-        """
-        Initializes a new instance of the GetMaximumOrderQuantityResult class
-        
-        :param number_of_lots: Returns the maximum number of lots of the position group that can be ordered
-        :param reason: The reason for which the maximum order quantity is zero
-        """
-        ...
-
-    @overload
-    def __init__(self, number_of_lots: float, reason: str, is_error: bool = True) -> None:
-        """
-        Initializes a new instance of the GetMaximumOrderQuantityResult class
-        
-        :param number_of_lots: Returns the maximum number of lots of the position group that can be ordered
-        :param reason: The reason for which the maximum order quantity is zero
-        :param is_error: True if the zero order quantity is an error condition
-        """
-        ...
-
-
-class PositionGroupBuyingPower(System.Object):
-    """Defines the result for IPositionGroupBuyingPowerModel.get_position_group_buying_power"""
-
-    @property
-    def value(self) -> float:
-        """Gets the buying power"""
-        ...
-
-    @overload
-    def __add__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
-        ...
-
-    @overload
-    def __add__(self, other: float) -> float:
-        ...
-
-    def __float__(self) -> float:
-        ...
-
-    @overload
-    def __ge__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
-        ...
-
-    @overload
-    def __ge__(self, other: float) -> bool:
-        ...
-
-    @overload
-    def __gt__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
-        ...
-
-    @overload
-    def __gt__(self, other: float) -> bool:
-        ...
-
-    def __init__(self, buying_power: float) -> None:
-        """
-        Initializes a new instance of the PositionGroupBuyingPower class
-        
-        :param buying_power: The buying power
-        """
-        ...
-
-    def __int__(self) -> int:
-        ...
-
-    @overload
-    def __le__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
-        ...
-
-    @overload
-    def __le__(self, other: float) -> bool:
-        ...
-
-    @overload
-    def __lt__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
-        ...
-
-    @overload
-    def __lt__(self, other: float) -> bool:
-        ...
-
-    @overload
-    def __mul__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
-        ...
-
-    @overload
-    def __mul__(self, other: float) -> float:
-        ...
-
-    def __neg__(self) -> float:
-        ...
-
-    def __radd__(self, other: float) -> float:
-        ...
-
-    def __rmul__(self, other: float) -> float:
-        ...
-
-    def __rsub__(self, other: float) -> float:
-        ...
-
-    def __rtruediv__(self, other: float) -> float:
-        ...
-
-    @overload
-    def __sub__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
-        ...
-
-    @overload
-    def __sub__(self, other: float) -> float:
-        ...
-
-    @overload
-    def __truediv__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
-        ...
-
-    @overload
-    def __truediv__(self, other: float) -> float:
-        ...
-
-
-class PositionGroupBuyingPowerParameters(System.Object):
-    """Defines the parameters for IPositionGroupBuyingPowerModel.get_position_group_buying_power"""
-
-    @property
-    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
-        """Gets the position group"""
-        ...
-
-    @property
-    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
-        """Gets the algorithm's portfolio manager"""
-        ...
-
-    @property
-    def direction(self) -> QuantConnect.Orders.OrderDirection:
-        """Gets the direction in which buying power is to be computed"""
-        ...
-
-    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, direction: QuantConnect.Orders.OrderDirection) -> None:
-        """
-        Initializes a new instance of the PositionGroupBuyingPowerParameters class
-        
-        :param portfolio: The algorithm's portfolio manager
-        :param position_group: The position group
-        :param direction: The direction to compute buying power in
-        """
-        ...
-
-
-class IPositionGroupBuyingPowerModel(System.IEquatable[QuantConnect_Securities_Positions_IPositionGroupBuyingPowerModel], metaclass=abc.ABCMeta):
-    """Represents a position group's model of buying power"""
-
-    def get_initial_margin_required_for_order(self, parameters: QuantConnect.Securities.Positions.PositionGroupInitialMarginForOrderParameters) -> QuantConnect.Securities.InitialMargin:
-        """
-        Gets the total margin required to execute the specified order in units of the account currency including fees
-        
-        :param parameters: An object containing the portfolio, the security and the order
-        :returns: The total margin in terms of the currency quoted in the order.
-        """
-        ...
-
-    def get_initial_margin_requirement(self, parameters: QuantConnect.Securities.Positions.PositionGroupInitialMarginParameters) -> QuantConnect.Securities.InitialMargin:
-        """
-        The margin that must be held in order to increase the position by the provided quantity
-        
-        :param parameters: An object containing the security and quantity
-        """
-        ...
-
-    def get_maintenance_margin(self, parameters: QuantConnect.Securities.Positions.PositionGroupMaintenanceMarginParameters) -> QuantConnect.Securities.MaintenanceMargin:
-        """
-        Gets the margin currently allocated to the specified holding
-        
-        :param parameters: An object containing the security
-        :returns: The maintenance margin required for the.
-        """
-        ...
-
-    def get_maximum_lots_for_delta_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForDeltaBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
-        """
-        Get the maximum market position group order quantity to obtain a delta in the buying power used by a position group.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
-        
-        :param parameters: An object containing the portfolio, the position group and the delta buying power
-        :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
-        """
-        ...
-
-    def get_maximum_lots_for_target_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForTargetBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
-        """
-        Get the maximum position group order quantity to obtain a position with a given buying power
-        percentage. Will not take into account free buying power.
-        
-        :param parameters: An object containing the portfolio, the position group and the target
-            signed buying power percentage
-        :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
-        """
-        ...
-
-    def get_position_group_buying_power(self, parameters: QuantConnect.Securities.Positions.PositionGroupBuyingPowerParameters) -> QuantConnect.Securities.Positions.PositionGroupBuyingPower:
-        """
-        Gets the buying power available for a position group trade
-        
-        :param parameters: A parameters object containing the algorithm's portfolio, security, and order direction
-        :returns: The buying power available for the trade.
-        """
-        ...
-
-    def get_reserved_buying_power_for_position_group(self, parameters: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroupParameters) -> QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup:
-        """Computes the amount of buying power reserved by the provided position group"""
-        ...
-
-    def get_reserved_buying_power_impact(self, parameters: QuantConnect.Securities.Positions.ReservedBuyingPowerImpactParameters) -> QuantConnect.Securities.Positions.ReservedBuyingPowerImpact:
-        """
-        Computes the impact on the portfolio's buying power from adding the position group to the portfolio. This is
-        a 'what if' analysis to determine what the state of the portfolio would be if these changes were applied. The
-        delta (before - after) is the margin requirement for adding the positions and if the margin used after the changes
-        are applied is less than the total portfolio value, this indicates sufficient capital.
-        
-        :param parameters: An object containing the portfolio and a position group containing the contemplated
-        changes to the portfolio
-        :returns: Returns the portfolio's total portfolio value and margin used before and after the position changes are applied.
-        """
-        ...
-
-    def has_sufficient_buying_power_for_order(self, parameters: QuantConnect.Securities.Positions.HasSufficientPositionGroupBuyingPowerForOrderParameters) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
-        """
-        Check if there is sufficient buying power for the position group to execute this order.
-        
-        :param parameters: An object containing the portfolio, the position group and the order
-        :returns: Returns buying power information for an order against a position group.
-        """
-        ...
-
-
 class IPosition(metaclass=abc.ABCMeta):
     """Defines a position for inclusion in a group"""
 
@@ -561,93 +74,6 @@ class IPosition(metaclass=abc.ABCMeta):
         
         :param number_of_lots: The number of lots for the new position
         :returns: A new position with the specified number of lots.
-        """
-        ...
-
-
-class PositionGroupKey(System.Object, System.IEquatable[QuantConnect_Securities_Positions_PositionGroupKey]):
-    """Defines a unique and deterministic key for IPositionGroup"""
-
-    @property
-    def is_default_group(self) -> bool:
-        """Gets whether or not this key defines a default group"""
-        ...
-
-    @property
-    def buying_power_model(self) -> QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel:
-        """Gets the IPositionGroupBuyingPowerModel being used by the group"""
-        ...
-
-    @property
-    def unit_quantities(self) -> typing.Sequence[System.Tuple[QuantConnect.Symbol, float]]:
-        """Gets the unit quantities defining the ratio between position quantities in the group"""
-        ...
-
-    def __eq__(self, right: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
-        """Equals operator"""
-        ...
-
-    @overload
-    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, security: QuantConnect.Securities.Security) -> None:
-        """
-        Initializes a new instance of the PositionGroupKey class for groups with a single security
-        
-        :param buying_power_model: The group's buying power model
-        :param security: The security
-        """
-        ...
-
-    @overload
-    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> None:
-        """
-        Initializes a new instance of the PositionGroupKey class
-        
-        :param buying_power_model: The group's buying power model
-        :param positions: The positions comprising the group
-        """
-        ...
-
-    def __ne__(self, right: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
-        """Not equals operator"""
-        ...
-
-    def create_empty_positions(self) -> typing.List[QuantConnect.Securities.Positions.IPosition]:
-        """Creates a new array of empty positions with unit quantities according to this key"""
-        ...
-
-    @overload
-    def equals(self, other: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
-        """
-        Indicates whether the current object is equal to another object of the same type.
-        
-        :param other: An object to compare with this object.
-        :returns: true if the current object is equal to the other parameter; otherwise, false.
-        """
-        ...
-
-    @overload
-    def equals(self, obj: typing.Any) -> bool:
-        """
-        Determines whether the specified object is equal to the current object.
-        
-        :param obj: The object to compare with the current object.
-        :returns: true if the specified object  is equal to the current object; otherwise, false.
-        """
-        ...
-
-    def get_hash_code(self) -> int:
-        """
-        Serves as the default hash function.
-        
-        :returns: A hash code for the current object.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
         """
         ...
 
@@ -886,113 +312,31 @@ class IPositionGroup(typing.Sequence[QuantConnect.Securities.Positions.IPosition
         ...
 
 
-class PositionGroupCollection(System.Object, typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup], typing.Iterable[QuantConnect.Securities.Positions.IPositionGroup]):
-    """Provides a collection type for IPositionGroup"""
-
-    EMPTY: QuantConnect.Securities.Positions.PositionGroupCollection
-    """Gets an empty instance of the PositionGroupCollection class"""
+class PositionGroupBuyingPowerParameters(System.Object):
+    """Defines the parameters for IPositionGroupBuyingPowerModel.get_position_group_buying_power"""
 
     @property
-    def count(self) -> int:
-        """Gets the number of positions in this group"""
+    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """Gets the position group"""
         ...
 
     @property
-    def is_only_default_groups(self) -> bool:
-        """Gets whether or not this collection contains only default position groups"""
+    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
+        """Gets the algorithm's portfolio manager"""
         ...
 
     @property
-    def keys(self) -> typing.Sequence[QuantConnect.Securities.Positions.PositionGroupKey]:
-        """Gets the position groups keys in this collection"""
+    def direction(self) -> QuantConnect.Orders.OrderDirection:
+        """Gets the direction in which buying power is to be computed"""
         ...
 
-    @property
-    def values(self) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
-        """Gets the position groups in this collection"""
-        ...
-
-    def __getitem__(self, key: QuantConnect.Securities.Positions.PositionGroupKey) -> QuantConnect.Securities.Positions.IPositionGroup:
+    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, direction: QuantConnect.Orders.OrderDirection) -> None:
         """
-        Gets the IPositionGroup matching the specified key. If one does not exist, then an empty
-        group is returned matching the unit quantities defined in the key
+        Initializes a new instance of the PositionGroupBuyingPowerParameters class
         
-        :param key: The position group key to search for
-        :returns: The position group matching the specified key, or a new empty group if no matching group is found.
-        """
-        ...
-
-    @overload
-    def __init__(self, groups: System.Collections.Generic.Dictionary[QuantConnect.Securities.Positions.PositionGroupKey, QuantConnect.Securities.Positions.IPositionGroup], groups_by_symbol: System.Collections.Generic.Dictionary[QuantConnect.Symbol, System.Collections.Generic.HashSet[QuantConnect.Securities.Positions.IPositionGroup]]) -> None:
-        """
-        Initializes a new instance of the PositionGroupCollection class
-        
-        :param groups: The position groups keyed by their group key
-        :param groups_by_symbol: The position groups keyed by the symbol of each position
-        """
-        ...
-
-    @overload
-    def __init__(self, groups: typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]) -> None:
-        """
-        Initializes a new instance of the PositionGroupCollection class
-        
-        :param groups: The position groups
-        """
-        ...
-
-    def __iter__(self) -> typing.Iterator[QuantConnect.Securities.Positions.IPositionGroup]:
-        ...
-
-    def __len__(self) -> int:
-        ...
-
-    def add(self, group: QuantConnect.Securities.Positions.IPositionGroup) -> QuantConnect.Securities.Positions.PositionGroupCollection:
-        """
-        Creates a new PositionGroupCollection that contains all of the position groups
-        in this collection in addition to the specified group. If a group with the
-        same key already exists then it is overwritten.
-        """
-        ...
-
-    def combine_with(self, other: QuantConnect.Securities.Positions.PositionGroupCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
-        """Merges this position group collection with the provided other collection."""
-        ...
-
-    def contains(self, key: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
-        """
-        Determines whether or not a group with the specified key exists in this collection
-        
-        :param key: The group key to search for
-        :returns: True if a group with the specified key was found, false otherwise.
-        """
-        ...
-
-    def get_enumerator(self) -> System.Collections.Generic.IEnumerator[QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Returns an enumerator that iterates through the collection.
-        
-        :returns: An enumerator that can be used to iterate through the collection.
-        """
-        ...
-
-    def try_get_group(self, key: QuantConnect.Securities.Positions.PositionGroupKey, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Attempts to retrieve the group with the specified key
-        
-        :param key: The group key to search for
-        :param group: The position group
-        :returns: True if group with key found, otherwise false.
-        """
-        ...
-
-    def try_get_groups(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], groups: typing.Optional[typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]]) -> typing.Tuple[bool, typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]]:
-        """
-        Attempts to retrieve all groups that contain the provided symbol
-        
-        :param symbol: The symbol
-        :param groups: The groups if any were found, otherwise null
-        :returns: True if groups were found for the specified symbol, otherwise false.
+        :param portfolio: The algorithm's portfolio manager
+        :param position_group: The position group
+        :param direction: The direction to compute buying power in
         """
         ...
 
@@ -1066,111 +410,22 @@ class PositionCollection(System.Object, typing.Iterable[QuantConnect.Securities.
         ...
 
 
-class IPositionGroupResolver(metaclass=abc.ABCMeta):
-    """Resolves position groups from a collection of positions."""
-
-    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Determines the position groups that would be evaluated for grouping of the specified
-        positions were passed into the resolve method.
-        
-        :param groups: The existing position groups
-        :param positions: The positions being changed
-        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
-        """
-        ...
-
-    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
-        """
-        Resolves the position groups that exist within the specified collection of positions.
-        
-        :param positions: The collection of positions
-        :returns: An enumerable of position groups.
-        """
-        ...
-
-    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Attempts to group the specified positions into a new IPositionGroup using an
-        appropriate IPositionGroupBuyingPowerModel for position groups created via this
-        resolver.
-        
-        :param new_positions: The positions to be grouped
-        :param current_positions: The currently grouped positions
-        :param group: The grouped positions when this resolver is able to, otherwise null
-        :returns: True if this resolver can group the specified positions, otherwise false.
-        """
-        ...
-
-
-class OptionStrategyPositionGroupResolver(System.Object, QuantConnect.Securities.Positions.IPositionGroupResolver):
-    """Class in charge of resolving option strategy groups which will use the OptionStrategyPositionGroupBuyingPowerModel"""
-
-    @overload
-    def __init__(self, securities: QuantConnect.Securities.SecurityManager) -> None:
-        """Creates the default option strategy group resolver for OptionStrategyDefinitions.ALL_DEFINITIONS"""
-        ...
-
-    @overload
-    def __init__(self, securities: QuantConnect.Securities.SecurityManager, strategy_matcher_options: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyMatcherOptions) -> None:
-        """
-        Creates a custom option strategy group resolver
-        
-        :param strategy_matcher_options: The option strategy matcher options instance to use
-        :param securities: The algorithms securities
-        """
-        ...
-
-    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Determines the position groups that would be evaluated for grouping of the specified
-        positions were passed into the resolve method.
-        
-        :param groups: The existing position groups
-        :param positions: The positions being changed
-        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
-        """
-        ...
-
-    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
-        """
-        Resolves the position groups that exist within the specified collection of positions.
-        
-        :param positions: The collection of positions
-        :returns: An enumerable of position groups.
-        """
-        ...
-
-    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Attempts to group the specified positions into a new IPositionGroup using an
-        appropriate IPositionGroupBuyingPowerModel for position groups created via this
-        resolver.
-        
-        :param new_positions: The positions to be grouped
-        :param current_positions: The currently grouped positions
-        :param group: The grouped positions when this resolver is able to, otherwise null
-        :returns: True if this resolver can group the specified positions, otherwise false.
-        """
-        ...
-
-
-class ReservedBuyingPowerForPositionGroupParameters(System.Object):
-    """Defines the parameters for IBuyingPowerModel.get_reserved_buying_power_for_position"""
-
-    @property
-    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
-        """Gets the IPositionGroup"""
-        ...
+class PositionGroupMaintenanceMarginParameters(System.Object):
+    """Defines parameters for IPositionGroupBuyingPowerModel.get_maintenance_margin"""
 
     @property
     def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
         """Gets the algorithm's portfolio manager"""
         ...
 
+    @property
+    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """Gets the position group"""
+        ...
+
     def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> None:
         """
-        Initializes a new instance of the ReservedBuyingPowerForPositionGroupParameters class
+        Initializes a new instance of the PositionGroupMaintenanceMarginParameters class
         
         :param portfolio: The algorithm's portfolio manager
         :param position_group: The position group
@@ -1197,6 +452,35 @@ class PositionGroupInitialMarginParameters(System.Object):
         
         :param portfolio: The algorithm's portfolio manager
         :param position_group: The position group
+        """
+        ...
+
+
+class PositionGroupInitialMarginForOrderParameters(System.Object):
+    """Defines parameters for IPositionGroupBuyingPowerModel.get_initial_margin_required_for_order"""
+
+    @property
+    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
+        """Gets the algorithm's portfolio manager"""
+        ...
+
+    @property
+    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """Gets the position group"""
+        ...
+
+    @property
+    def order(self) -> QuantConnect.Orders.Order:
+        """Gets the order"""
+        ...
+
+    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, order: QuantConnect.Orders.Order) -> None:
+        """
+        Initializes a new instance of the PositionGroupInitialMarginForOrderParameters class
+        
+        :param portfolio: The algorithm's portfolio manager
+        :param position_group: The position group
+        :param order: The order
         """
         ...
 
@@ -1247,6 +531,247 @@ class ReservedBuyingPowerImpact(System.Object):
         :param impacted_groups: The groups impacted by the contemplated changes
         :param contemplated_changes: The position changes being contemplated
         :param contemplated_groups: The groups resulting from applying the contemplated changes
+        """
+        ...
+
+
+class ReservedBuyingPowerImpactParameters(System.Object):
+    """Parameters for the IPositionGroupBuyingPowerModel.get_reserved_buying_power_impact"""
+
+    @property
+    def contemplated_changes(self) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """Gets the position changes being contemplated"""
+        ...
+
+    @property
+    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
+        """Gets the algorithm's portfolio manager"""
+        ...
+
+    @property
+    def orders(self) -> typing.List[QuantConnect.Orders.Order]:
+        """The orders associated with this request"""
+        ...
+
+    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, contemplated_changes: QuantConnect.Securities.Positions.IPositionGroup, orders: typing.List[QuantConnect.Orders.Order]) -> None:
+        """
+        Initializes a new instance of the ReservedBuyingPowerImpactParameters class
+        
+        :param portfolio: The algorithm's portfolio manager
+        :param contemplated_changes: The position changes being contemplated
+        :param orders: The orders associated with this request
+        """
+        ...
+
+
+class HasSufficientPositionGroupBuyingPowerForOrderParameters(System.Object):
+    """Defines the parameters for IPositionGroupBuyingPowerModel.has_sufficient_buying_power_for_order"""
+
+    @property
+    def orders(self) -> typing.List[QuantConnect.Orders.Order]:
+        """The orders associated with this request"""
+        ...
+
+    @property
+    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """Gets the position group representing the holdings changes contemplated by the order"""
+        ...
+
+    @property
+    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
+        """Gets the algorithm's portfolio manager"""
+        ...
+
+    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, orders: typing.List[QuantConnect.Orders.Order]) -> None:
+        """
+        Initializes a new instance of the HasSufficientPositionGroupBuyingPowerForOrderParameters class
+        
+        :param portfolio: The algorithm's portfolio manager
+        :param position_group: The position group
+        :param orders: The orders
+        """
+        ...
+
+    def error(self, reason: str) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
+        """Creates a new result indicating that there was an error"""
+        ...
+
+    def insufficient(self, reason: str) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
+        """Creates a new result indicating that there is insufficient buying power for the contemplated order"""
+        ...
+
+    def sufficient(self) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
+        """Creates a new result indicating that there is sufficient buying power for the contemplated order"""
+        ...
+
+
+class ReservedBuyingPowerForPositionGroup(System.Object):
+    """Defines the result for IBuyingPowerModel.get_reserved_buying_power_for_position"""
+
+    @property
+    def absolute_used_buying_power(self) -> float:
+        """Gets the reserved buying power"""
+        ...
+
+    @overload
+    def __add__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
+        ...
+
+    @overload
+    def __add__(self, other: float) -> float:
+        ...
+
+    def __float__(self) -> float:
+        ...
+
+    @overload
+    def __ge__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
+        ...
+
+    @overload
+    def __ge__(self, other: float) -> bool:
+        ...
+
+    @overload
+    def __gt__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
+        ...
+
+    @overload
+    def __gt__(self, other: float) -> bool:
+        ...
+
+    def __init__(self, reserved_buying_power_for_position: float) -> None:
+        """
+        Initializes a new instance of the ReservedBuyingPowerForPosition class
+        
+        :param reserved_buying_power_for_position: The reserved buying power for the security's holdings
+        """
+        ...
+
+    def __int__(self) -> int:
+        ...
+
+    @overload
+    def __le__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
+        ...
+
+    @overload
+    def __le__(self, other: float) -> bool:
+        ...
+
+    @overload
+    def __lt__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> bool:
+        ...
+
+    @overload
+    def __lt__(self, other: float) -> bool:
+        ...
+
+    @overload
+    def __mul__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
+        ...
+
+    @overload
+    def __mul__(self, other: float) -> float:
+        ...
+
+    def __neg__(self) -> float:
+        ...
+
+    def __radd__(self, other: float) -> float:
+        ...
+
+    def __rmul__(self, other: float) -> float:
+        ...
+
+    def __rsub__(self, other: float) -> float:
+        ...
+
+    def __rtruediv__(self, other: float) -> float:
+        ...
+
+    @overload
+    def __sub__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
+        ...
+
+    @overload
+    def __sub__(self, other: float) -> float:
+        ...
+
+    @overload
+    def __truediv__(self, other: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup) -> float:
+        ...
+
+    @overload
+    def __truediv__(self, other: float) -> float:
+        ...
+
+
+class ReservedBuyingPowerForPositionGroupParameters(System.Object):
+    """Defines the parameters for IBuyingPowerModel.get_reserved_buying_power_for_position"""
+
+    @property
+    def position_group(self) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """Gets the IPositionGroup"""
+        ...
+
+    @property
+    def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
+        """Gets the algorithm's portfolio manager"""
+        ...
+
+    def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> None:
+        """
+        Initializes a new instance of the ReservedBuyingPowerForPositionGroupParameters class
+        
+        :param portfolio: The algorithm's portfolio manager
+        :param position_group: The position group
+        """
+        ...
+
+
+class GetMaximumLotsResult(System.Object):
+    """
+    Result type for IPositionGroupBuyingPowerModel.get_maximum_lots_for_delta_buying_power
+    and IPositionGroupBuyingPowerModel.get_maximum_lots_for_target_buying_power
+    """
+
+    @property
+    def number_of_lots(self) -> float:
+        """
+        Returns the maximum number of lots of the position group that can be
+        ordered. This is a whole number and is the IPositionGroup.quantity
+        """
+        ...
+
+    @property
+    def reason(self) -> str:
+        """Returns the reason for which the maximum order quantity is zero"""
+        ...
+
+    @property
+    def is_error(self) -> bool:
+        """Returns true if the zero order quantity is an error condition and will be shown to the user."""
+        ...
+
+    @overload
+    def __init__(self, number_of_lots: float, reason: str = None) -> None:
+        """
+        Initializes a new instance of the GetMaximumOrderQuantityResult class
+        
+        :param number_of_lots: Returns the maximum number of lots of the position group that can be ordered
+        :param reason: The reason for which the maximum order quantity is zero
+        """
+        ...
+
+    @overload
+    def __init__(self, number_of_lots: float, reason: str, is_error: bool = True) -> None:
+        """
+        Initializes a new instance of the GetMaximumOrderQuantityResult class
+        
+        :param number_of_lots: Returns the maximum number of lots of the position group that can be ordered
+        :param reason: The reason for which the maximum order quantity is zero
+        :param is_error: True if the zero order quantity is an error condition
         """
         ...
 
@@ -1374,6 +899,492 @@ class GetMaximumLotsForDeltaBuyingPowerParameters(System.Object):
     @overload
     def zero(self, reason: str) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
         """Creates a new GetMaximumLotsResult with zero quantity and an info message."""
+        ...
+
+
+class PositionGroupBuyingPower(System.Object):
+    """Defines the result for IPositionGroupBuyingPowerModel.get_position_group_buying_power"""
+
+    @property
+    def value(self) -> float:
+        """Gets the buying power"""
+        ...
+
+    @overload
+    def __add__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
+        ...
+
+    @overload
+    def __add__(self, other: float) -> float:
+        ...
+
+    def __float__(self) -> float:
+        ...
+
+    @overload
+    def __ge__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
+        ...
+
+    @overload
+    def __ge__(self, other: float) -> bool:
+        ...
+
+    @overload
+    def __gt__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
+        ...
+
+    @overload
+    def __gt__(self, other: float) -> bool:
+        ...
+
+    def __init__(self, buying_power: float) -> None:
+        """
+        Initializes a new instance of the PositionGroupBuyingPower class
+        
+        :param buying_power: The buying power
+        """
+        ...
+
+    def __int__(self) -> int:
+        ...
+
+    @overload
+    def __le__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
+        ...
+
+    @overload
+    def __le__(self, other: float) -> bool:
+        ...
+
+    @overload
+    def __lt__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> bool:
+        ...
+
+    @overload
+    def __lt__(self, other: float) -> bool:
+        ...
+
+    @overload
+    def __mul__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
+        ...
+
+    @overload
+    def __mul__(self, other: float) -> float:
+        ...
+
+    def __neg__(self) -> float:
+        ...
+
+    def __radd__(self, other: float) -> float:
+        ...
+
+    def __rmul__(self, other: float) -> float:
+        ...
+
+    def __rsub__(self, other: float) -> float:
+        ...
+
+    def __rtruediv__(self, other: float) -> float:
+        ...
+
+    @overload
+    def __sub__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
+        ...
+
+    @overload
+    def __sub__(self, other: float) -> float:
+        ...
+
+    @overload
+    def __truediv__(self, other: QuantConnect.Securities.Positions.PositionGroupBuyingPower) -> float:
+        ...
+
+    @overload
+    def __truediv__(self, other: float) -> float:
+        ...
+
+
+class IPositionGroupBuyingPowerModel(System.IEquatable[QuantConnect_Securities_Positions_IPositionGroupBuyingPowerModel], metaclass=abc.ABCMeta):
+    """Represents a position group's model of buying power"""
+
+    def get_initial_margin_required_for_order(self, parameters: QuantConnect.Securities.Positions.PositionGroupInitialMarginForOrderParameters) -> QuantConnect.Securities.InitialMargin:
+        """
+        Gets the total margin required to execute the specified order in units of the account currency including fees
+        
+        :param parameters: An object containing the portfolio, the security and the order
+        :returns: The total margin in terms of the currency quoted in the order.
+        """
+        ...
+
+    def get_initial_margin_requirement(self, parameters: QuantConnect.Securities.Positions.PositionGroupInitialMarginParameters) -> QuantConnect.Securities.InitialMargin:
+        """
+        The margin that must be held in order to increase the position by the provided quantity
+        
+        :param parameters: An object containing the security and quantity
+        """
+        ...
+
+    def get_maintenance_margin(self, parameters: QuantConnect.Securities.Positions.PositionGroupMaintenanceMarginParameters) -> QuantConnect.Securities.MaintenanceMargin:
+        """
+        Gets the margin currently allocated to the specified holding
+        
+        :param parameters: An object containing the security
+        :returns: The maintenance margin required for the.
+        """
+        ...
+
+    def get_maximum_lots_for_delta_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForDeltaBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
+        """
+        Get the maximum market position group order quantity to obtain a delta in the buying power used by a position group.
+        The deltas sign defines the position side to apply it to, positive long, negative short.
+        
+        :param parameters: An object containing the portfolio, the position group and the delta buying power
+        :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
+        """
+        ...
+
+    def get_maximum_lots_for_target_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForTargetBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
+        """
+        Get the maximum position group order quantity to obtain a position with a given buying power
+        percentage. Will not take into account free buying power.
+        
+        :param parameters: An object containing the portfolio, the position group and the target
+            signed buying power percentage
+        :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
+        """
+        ...
+
+    def get_position_group_buying_power(self, parameters: QuantConnect.Securities.Positions.PositionGroupBuyingPowerParameters) -> QuantConnect.Securities.Positions.PositionGroupBuyingPower:
+        """
+        Gets the buying power available for a position group trade
+        
+        :param parameters: A parameters object containing the algorithm's portfolio, security, and order direction
+        :returns: The buying power available for the trade.
+        """
+        ...
+
+    def get_reserved_buying_power_for_position_group(self, parameters: QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroupParameters) -> QuantConnect.Securities.Positions.ReservedBuyingPowerForPositionGroup:
+        """Computes the amount of buying power reserved by the provided position group"""
+        ...
+
+    def get_reserved_buying_power_impact(self, parameters: QuantConnect.Securities.Positions.ReservedBuyingPowerImpactParameters) -> QuantConnect.Securities.Positions.ReservedBuyingPowerImpact:
+        """
+        Computes the impact on the portfolio's buying power from adding the position group to the portfolio. This is
+        a 'what if' analysis to determine what the state of the portfolio would be if these changes were applied. The
+        delta (before - after) is the margin requirement for adding the positions and if the margin used after the changes
+        are applied is less than the total portfolio value, this indicates sufficient capital.
+        
+        :param parameters: An object containing the portfolio and a position group containing the contemplated
+        changes to the portfolio
+        :returns: Returns the portfolio's total portfolio value and margin used before and after the position changes are applied.
+        """
+        ...
+
+    def has_sufficient_buying_power_for_order(self, parameters: QuantConnect.Securities.Positions.HasSufficientPositionGroupBuyingPowerForOrderParameters) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
+        """
+        Check if there is sufficient buying power for the position group to execute this order.
+        
+        :param parameters: An object containing the portfolio, the position group and the order
+        :returns: Returns buying power information for an order against a position group.
+        """
+        ...
+
+
+class PositionGroupKey(System.Object, System.IEquatable[QuantConnect_Securities_Positions_PositionGroupKey]):
+    """Defines a unique and deterministic key for IPositionGroup"""
+
+    @property
+    def is_default_group(self) -> bool:
+        """Gets whether or not this key defines a default group"""
+        ...
+
+    @property
+    def buying_power_model(self) -> QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel:
+        """Gets the IPositionGroupBuyingPowerModel being used by the group"""
+        ...
+
+    @property
+    def unit_quantities(self) -> typing.Sequence[System.Tuple[QuantConnect.Symbol, float]]:
+        """Gets the unit quantities defining the ratio between position quantities in the group"""
+        ...
+
+    def __eq__(self, right: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
+        """Equals operator"""
+        ...
+
+    @overload
+    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, security: QuantConnect.Securities.Security) -> None:
+        """
+        Initializes a new instance of the PositionGroupKey class for groups with a single security
+        
+        :param buying_power_model: The group's buying power model
+        :param security: The security
+        """
+        ...
+
+    @overload
+    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> None:
+        """
+        Initializes a new instance of the PositionGroupKey class
+        
+        :param buying_power_model: The group's buying power model
+        :param positions: The positions comprising the group
+        """
+        ...
+
+    def __ne__(self, right: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
+        """Not equals operator"""
+        ...
+
+    def create_empty_positions(self) -> typing.List[QuantConnect.Securities.Positions.IPosition]:
+        """Creates a new array of empty positions with unit quantities according to this key"""
+        ...
+
+    @overload
+    def equals(self, other: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
+        """
+        Indicates whether the current object is equal to another object of the same type.
+        
+        :param other: An object to compare with this object.
+        :returns: true if the current object is equal to the other parameter; otherwise, false.
+        """
+        ...
+
+    @overload
+    def equals(self, obj: typing.Any) -> bool:
+        """
+        Determines whether the specified object is equal to the current object.
+        
+        :param obj: The object to compare with the current object.
+        :returns: true if the specified object  is equal to the current object; otherwise, false.
+        """
+        ...
+
+    def get_hash_code(self) -> int:
+        """
+        Serves as the default hash function.
+        
+        :returns: A hash code for the current object.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+
+class PositionGroupCollection(System.Object, typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup], typing.Iterable[QuantConnect.Securities.Positions.IPositionGroup]):
+    """Provides a collection type for IPositionGroup"""
+
+    EMPTY: QuantConnect.Securities.Positions.PositionGroupCollection
+    """Gets an empty instance of the PositionGroupCollection class"""
+
+    @property
+    def count(self) -> int:
+        """Gets the number of positions in this group"""
+        ...
+
+    @property
+    def is_only_default_groups(self) -> bool:
+        """Gets whether or not this collection contains only default position groups"""
+        ...
+
+    @property
+    def keys(self) -> typing.Sequence[QuantConnect.Securities.Positions.PositionGroupKey]:
+        """Gets the position groups keys in this collection"""
+        ...
+
+    @property
+    def values(self) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
+        """Gets the position groups in this collection"""
+        ...
+
+    def __getitem__(self, key: QuantConnect.Securities.Positions.PositionGroupKey) -> QuantConnect.Securities.Positions.IPositionGroup:
+        """
+        Gets the IPositionGroup matching the specified key. If one does not exist, then an empty
+        group is returned matching the unit quantities defined in the key
+        
+        :param key: The position group key to search for
+        :returns: The position group matching the specified key, or a new empty group if no matching group is found.
+        """
+        ...
+
+    @overload
+    def __init__(self, groups: System.Collections.Generic.Dictionary[QuantConnect.Securities.Positions.PositionGroupKey, QuantConnect.Securities.Positions.IPositionGroup], groups_by_symbol: System.Collections.Generic.Dictionary[QuantConnect.Symbol, System.Collections.Generic.HashSet[QuantConnect.Securities.Positions.IPositionGroup]]) -> None:
+        """
+        Initializes a new instance of the PositionGroupCollection class
+        
+        :param groups: The position groups keyed by their group key
+        :param groups_by_symbol: The position groups keyed by the symbol of each position
+        """
+        ...
+
+    @overload
+    def __init__(self, groups: typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]) -> None:
+        """
+        Initializes a new instance of the PositionGroupCollection class
+        
+        :param groups: The position groups
+        """
+        ...
+
+    def __iter__(self) -> typing.Iterator[QuantConnect.Securities.Positions.IPositionGroup]:
+        ...
+
+    def __len__(self) -> int:
+        ...
+
+    def add(self, group: QuantConnect.Securities.Positions.IPositionGroup) -> QuantConnect.Securities.Positions.PositionGroupCollection:
+        """
+        Creates a new PositionGroupCollection that contains all of the position groups
+        in this collection in addition to the specified group. If a group with the
+        same key already exists then it is overwritten.
+        """
+        ...
+
+    def combine_with(self, other: QuantConnect.Securities.Positions.PositionGroupCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
+        """Merges this position group collection with the provided other collection."""
+        ...
+
+    def contains(self, key: QuantConnect.Securities.Positions.PositionGroupKey) -> bool:
+        """
+        Determines whether or not a group with the specified key exists in this collection
+        
+        :param key: The group key to search for
+        :returns: True if a group with the specified key was found, false otherwise.
+        """
+        ...
+
+    def get_enumerator(self) -> System.Collections.Generic.IEnumerator[QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Returns an enumerator that iterates through the collection.
+        
+        :returns: An enumerator that can be used to iterate through the collection.
+        """
+        ...
+
+    def try_get_group(self, key: QuantConnect.Securities.Positions.PositionGroupKey, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Attempts to retrieve the group with the specified key
+        
+        :param key: The group key to search for
+        :param group: The position group
+        :returns: True if group with key found, otherwise false.
+        """
+        ...
+
+    def try_get_groups(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], groups: typing.Optional[typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]]) -> typing.Tuple[bool, typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]]:
+        """
+        Attempts to retrieve all groups that contain the provided symbol
+        
+        :param symbol: The symbol
+        :param groups: The groups if any were found, otherwise null
+        :returns: True if groups were found for the specified symbol, otherwise false.
+        """
+        ...
+
+
+class IPositionGroupResolver(metaclass=abc.ABCMeta):
+    """Resolves position groups from a collection of positions."""
+
+    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Determines the position groups that would be evaluated for grouping of the specified
+        positions were passed into the resolve method.
+        
+        :param groups: The existing position groups
+        :param positions: The positions being changed
+        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
+        """
+        ...
+
+    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
+        """
+        Resolves the position groups that exist within the specified collection of positions.
+        
+        :param positions: The collection of positions
+        :returns: An enumerable of position groups.
+        """
+        ...
+
+    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Attempts to group the specified positions into a new IPositionGroup using an
+        appropriate IPositionGroupBuyingPowerModel for position groups created via this
+        resolver.
+        
+        :param new_positions: The positions to be grouped
+        :param current_positions: The currently grouped positions
+        :param group: The grouped positions when this resolver is able to, otherwise null
+        :returns: True if this resolver can group the specified positions, otherwise false.
+        """
+        ...
+
+
+class SecurityPositionGroupResolver(System.Object, QuantConnect.Securities.Positions.IPositionGroupResolver):
+    """Provides an implementation of IPositionGroupResolver that places all positions into a default group of one security."""
+
+    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel) -> None:
+        """
+        Initializes a new instance of the SecurityPositionGroupResolver class
+        
+        :param buying_power_model: The buying power model to use for created groups
+        """
+        ...
+
+    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Determines the position groups that would be evaluated for grouping of the specified
+        positions were passed into the IPositionGroupresolver.resolve method.
+        
+        :param groups: The existing position groups
+        :param positions: The positions being changed
+        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
+        """
+        ...
+
+    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
+        """
+        Resolves the position groups that exist within the specified collection of positions.
+        
+        :param positions: The collection of positions
+        :returns: An enumerable of position groups.
+        """
+        ...
+
+    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Attempts to group the specified positions into a new IPositionGroup using an
+        appropriate IPositionGroupBuyingPowerModel for position groups created via this
+        resolver.
+        
+        :param new_positions: The positions to be grouped
+        :param current_positions: The currently grouped positions
+        :param group: The grouped positions when this resolver is able to, otherwise null
+        :returns: True if this resolver can group the specified positions, otherwise false.
+        """
+        ...
+
+
+class NullSecurityPositionGroupModel(QuantConnect.Securities.Positions.SecurityPositionGroupModel):
+    """
+    Responsible for managing the resolution of position groups for an algorithm.
+    Will only resolve single position groups
+    """
+
+    def get_position_group_resolver(self) -> QuantConnect.Securities.Positions.IPositionGroupResolver:
+        """
+        Get the position group resolver instance to use
+        
+        
+        This Class is protected.
+        
+        :returns: The position group resolver instance.
+        """
         ...
 
 
@@ -1656,6 +1667,253 @@ class SecurityPositionGroupBuyingPowerModel(QuantConnect.Securities.Positions.Po
         ...
 
 
+class PositionGroup(System.Object, QuantConnect.Securities.Positions.IPositionGroup, typing.Iterable[QuantConnect.Securities.Positions.IPosition]):
+    """Provides a default implementation of IPositionGroup"""
+
+    @property
+    def count(self) -> int:
+        """Gets the number of positions in the group"""
+        ...
+
+    @property
+    def key(self) -> QuantConnect.Securities.Positions.PositionGroupKey:
+        """Gets the key identifying this group"""
+        ...
+
+    @property
+    def quantity(self) -> float:
+        """Gets the whole number of units in this position group"""
+        ...
+
+    @property
+    def positions(self) -> typing.Iterable[QuantConnect.Securities.Positions.IPosition]:
+        """Gets the positions in this group"""
+        ...
+
+    @property
+    def buying_power_model(self) -> QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel:
+        """Gets the buying power model defining how margin works in this group"""
+        ...
+
+    @overload
+    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, quantity: float, *positions: typing.Union[QuantConnect.Securities.Positions.IPosition, typing.Iterable[QuantConnect.Securities.Positions.IPosition]]) -> None:
+        """
+        Initializes a new instance of the PositionGroup class
+        
+        :param buying_power_model: The buying power model to use for this group
+        :param quantity: The group quantity, which must be the ratio of quantity to unit quantity of each position
+        :param positions: The positions comprising this group
+        """
+        ...
+
+    @overload
+    def __init__(self, key: QuantConnect.Securities.Positions.PositionGroupKey, quantity: float, *positions: typing.Union[QuantConnect.Securities.Positions.IPosition, typing.Iterable[QuantConnect.Securities.Positions.IPosition]]) -> None:
+        """
+        Initializes a new instance of the PositionGroup class
+        
+        :param key: The deterministic key for this group
+        :param quantity: The group quantity, which must be the ratio of quantity to unit quantity of each position
+        :param positions: The positions comprising this group
+        """
+        ...
+
+    @overload
+    def __init__(self, key: QuantConnect.Securities.Positions.PositionGroupKey, quantity: float, positions: System.Collections.Generic.Dictionary[QuantConnect.Symbol, QuantConnect.Securities.Positions.IPosition]) -> None:
+        """
+        Initializes a new instance of the PositionGroup class
+        
+        :param key: The deterministic key for this group
+        :param quantity: The group quantity, which must be the ratio of quantity to unit quantity of each position
+        :param positions: The positions comprising this group
+        """
+        ...
+
+    def __iter__(self) -> typing.Iterator[QuantConnect.Securities.Positions.IPosition]:
+        ...
+
+    def __len__(self) -> int:
+        ...
+
+    @staticmethod
+    def empty(buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel) -> QuantConnect.Securities.Positions.PositionGroup:
+        """
+        Instantiates a default empty position group instance
+        
+        :param buying_power_model: The buying power model to use for this group
+        """
+        ...
+
+    def get_enumerator(self) -> System.Collections.Generic.IEnumerator[QuantConnect.Securities.Positions.IPosition]:
+        """
+        Returns an enumerator that iterates through the collection.
+        
+        :returns: An enumerator that can be used to iterate through the collection.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Returns a string that represents the current object.
+        
+        :returns: A string that represents the current object.
+        """
+        ...
+
+    def try_get_position(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], position: typing.Optional[QuantConnect.Securities.Positions.IPosition]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPosition]:
+        """
+        Attempts to retrieve the position with the specified symbol
+        
+        :param symbol: The symbol
+        :param position: The position, if found
+        :returns: True if the position was found, otherwise false.
+        """
+        ...
+
+
+class OptionStrategyPositionGroupResolver(System.Object, QuantConnect.Securities.Positions.IPositionGroupResolver):
+    """Class in charge of resolving option strategy groups which will use the OptionStrategyPositionGroupBuyingPowerModel"""
+
+    @overload
+    def __init__(self, securities: QuantConnect.Securities.SecurityManager) -> None:
+        """Creates the default option strategy group resolver for OptionStrategyDefinitions.ALL_DEFINITIONS"""
+        ...
+
+    @overload
+    def __init__(self, securities: QuantConnect.Securities.SecurityManager, strategy_matcher_options: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyMatcherOptions) -> None:
+        """
+        Creates a custom option strategy group resolver
+        
+        :param strategy_matcher_options: The option strategy matcher options instance to use
+        :param securities: The algorithms securities
+        """
+        ...
+
+    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Determines the position groups that would be evaluated for grouping of the specified
+        positions were passed into the resolve method.
+        
+        :param groups: The existing position groups
+        :param positions: The positions being changed
+        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
+        """
+        ...
+
+    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
+        """
+        Resolves the position groups that exist within the specified collection of positions.
+        
+        :param positions: The collection of positions
+        :returns: An enumerable of position groups.
+        """
+        ...
+
+    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Attempts to group the specified positions into a new IPositionGroup using an
+        appropriate IPositionGroupBuyingPowerModel for position groups created via this
+        resolver.
+        
+        :param new_positions: The positions to be grouped
+        :param current_positions: The currently grouped positions
+        :param group: The grouped positions when this resolver is able to, otherwise null
+        :returns: True if this resolver can group the specified positions, otherwise false.
+        """
+        ...
+
+
+class CompositePositionGroupResolver(System.Object, QuantConnect.Securities.Positions.IPositionGroupResolver):
+    """
+    Provides an implementation of IPositionGroupResolver that invokes multiple wrapped implementations
+    in succession. Each successive call to IPositionGroupresolver.resolve will receive
+    the remaining positions that have yet to be grouped. Any non-grouped positions are placed into identity groups.
+    """
+
+    @property
+    def count(self) -> int:
+        """Gets the count of registered resolvers"""
+        ...
+
+    @overload
+    def __init__(self, *resolvers: typing.Union[QuantConnect.Securities.Positions.IPositionGroupResolver, typing.Iterable[QuantConnect.Securities.Positions.IPositionGroupResolver]]) -> None:
+        """
+        Initializes a new instance of the CompositePositionGroupResolver class
+        
+        :param resolvers: The position group resolvers to be invoked in order
+        """
+        ...
+
+    @overload
+    def __init__(self, resolvers: typing.List[QuantConnect.Securities.Positions.IPositionGroupResolver]) -> None:
+        """
+        Initializes a new instance of the CompositePositionGroupResolver class
+        
+        :param resolvers: The position group resolvers to be invoked in order
+        """
+        ...
+
+    @overload
+    def add(self, resolver: QuantConnect.Securities.Positions.IPositionGroupResolver) -> None:
+        """
+        Adds the specified resolver to the end of the list of resolvers. This resolver will run last.
+        
+        :param resolver: The resolver to be added
+        """
+        ...
+
+    @overload
+    def add(self, resolver: QuantConnect.Securities.Positions.IPositionGroupResolver, index: int) -> None:
+        """
+        Inserts the specified resolver into the list of resolvers at the specified index.
+        
+        :param resolver: The resolver to be inserted
+        :param index: The zero based index indicating where to insert the resolver, zero inserts to the beginning
+        of the list making this resolver un first and count inserts the resolver to the end of the list
+        making this resolver run last
+        """
+        ...
+
+    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Determines the position groups that would be evaluated for grouping of the specified
+        positions were passed into the resolve method.
+        
+        :param groups: The existing position groups
+        :param positions: The positions being changed
+        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
+        """
+        ...
+
+    def remove(self, resolver: QuantConnect.Securities.Positions.IPositionGroupResolver) -> bool:
+        """
+        Removes the specified resolver from the list of resolvers
+        
+        :param resolver: The resolver to be removed
+        :returns: True if the resolver was removed, false if it wasn't found in the list.
+        """
+        ...
+
+    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
+        """
+        Resolves the optimal set of IPositionGroup from the provided positions.
+        Implementations are required to deduct grouped positions from the positions collection.
+        """
+        ...
+
+    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
+        """
+        Attempts to group the specified positions into a new IPositionGroup using an
+        appropriate IPositionGroupBuyingPowerModel for position groups created via this
+        resolver.
+        
+        :param new_positions: The positions to be grouped
+        :param current_positions: The currently grouped positions
+        :param group: The grouped positions when this resolver is able to, otherwise null
+        :returns: True if this resolver can group the specified positions, otherwise false.
+        """
+        ...
+
+
 class PositionGroupState(System.Object):
     """Snapshot of a position group state"""
 
@@ -1773,6 +2031,43 @@ class PortfolioMarginChart(System.Object):
         ...
 
 
+class PositionGroupBuyingPowerModelExtensions(System.Object):
+    """
+    Provides methods aimed at reducing the noise introduced from having result/parameter types for each method.
+    These methods aim to accept raw arguments and return the desired value type directly.
+    """
+
+    @staticmethod
+    def get_initial_margin_required_for_order(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, order: QuantConnect.Orders.Order) -> float:
+        """Gets the total margin required to execute the specified order in units of the account currency including fees"""
+        ...
+
+    @staticmethod
+    def get_initial_margin_requirement(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> float:
+        """The margin that must be held in order to change positions by the changes defined by the provided position group"""
+        ...
+
+    @staticmethod
+    def get_maintenance_margin(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> float:
+        """Gets the margin currently allocated to the specified position group"""
+        ...
+
+    @staticmethod
+    def get_position_group_buying_power(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, direction: QuantConnect.Orders.OrderDirection) -> QuantConnect.Securities.Positions.PositionGroupBuyingPower:
+        """Gets the buying power available for a position group trade"""
+        ...
+
+    @staticmethod
+    def get_reserved_buying_power_for_position_group(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> float:
+        """Computes the amount of buying power reserved by the provided position group"""
+        ...
+
+    @staticmethod
+    def has_sufficient_buying_power_for_order(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, orders: typing.List[QuantConnect.Orders.Order]) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
+        """Check if there is sufficient buying power for the position group to execute this order."""
+        ...
+
+
 class PositionExtensions(System.Object):
     """Provides extension methods for IPosition"""
 
@@ -1827,61 +2122,6 @@ class PositionExtensions(System.Object):
         :param number_of_lots: The number of lots for the new position
         :returns: A new position with the specified number of lots.
         """
-        ...
-
-
-class NullSecurityPositionGroupModel(QuantConnect.Securities.Positions.SecurityPositionGroupModel):
-    """
-    Responsible for managing the resolution of position groups for an algorithm.
-    Will only resolve single position groups
-    """
-
-    def get_position_group_resolver(self) -> QuantConnect.Securities.Positions.IPositionGroupResolver:
-        """
-        Get the position group resolver instance to use
-        
-        
-        This Class is protected.
-        
-        :returns: The position group resolver instance.
-        """
-        ...
-
-
-class PositionGroupBuyingPowerModelExtensions(System.Object):
-    """
-    Provides methods aimed at reducing the noise introduced from having result/parameter types for each method.
-    These methods aim to accept raw arguments and return the desired value type directly.
-    """
-
-    @staticmethod
-    def get_initial_margin_required_for_order(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, order: QuantConnect.Orders.Order) -> float:
-        """Gets the total margin required to execute the specified order in units of the account currency including fees"""
-        ...
-
-    @staticmethod
-    def get_initial_margin_requirement(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> float:
-        """The margin that must be held in order to change positions by the changes defined by the provided position group"""
-        ...
-
-    @staticmethod
-    def get_maintenance_margin(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> float:
-        """Gets the margin currently allocated to the specified position group"""
-        ...
-
-    @staticmethod
-    def get_position_group_buying_power(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, direction: QuantConnect.Orders.OrderDirection) -> QuantConnect.Securities.Positions.PositionGroupBuyingPower:
-        """Gets the buying power available for a position group trade"""
-        ...
-
-    @staticmethod
-    def get_reserved_buying_power_for_position_group(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup) -> float:
-        """Computes the amount of buying power reserved by the provided position group"""
-        ...
-
-    @staticmethod
-    def has_sufficient_buying_power_for_order(model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, orders: typing.List[QuantConnect.Orders.Order]) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
-        """Check if there is sufficient buying power for the position group to execute this order."""
         ...
 
 
@@ -2006,246 +2246,6 @@ class PositionGroupExtensions(System.Object):
         :param group_quantity: The quantity of the new group
         :param position_mananger: The position manager to use to resolve positions
         :returns: A position group with the same position ratios as the template but with the specified group quantity.
-        """
-        ...
-
-
-class PositionGroup(System.Object, QuantConnect.Securities.Positions.IPositionGroup, typing.Iterable[QuantConnect.Securities.Positions.IPosition]):
-    """Provides a default implementation of IPositionGroup"""
-
-    @property
-    def count(self) -> int:
-        """Gets the number of positions in the group"""
-        ...
-
-    @property
-    def key(self) -> QuantConnect.Securities.Positions.PositionGroupKey:
-        """Gets the key identifying this group"""
-        ...
-
-    @property
-    def quantity(self) -> float:
-        """Gets the whole number of units in this position group"""
-        ...
-
-    @property
-    def positions(self) -> typing.Iterable[QuantConnect.Securities.Positions.IPosition]:
-        """Gets the positions in this group"""
-        ...
-
-    @property
-    def buying_power_model(self) -> QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel:
-        """Gets the buying power model defining how margin works in this group"""
-        ...
-
-    @overload
-    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel, quantity: float, *positions: typing.Union[QuantConnect.Securities.Positions.IPosition, typing.Iterable[QuantConnect.Securities.Positions.IPosition]]) -> None:
-        """
-        Initializes a new instance of the PositionGroup class
-        
-        :param buying_power_model: The buying power model to use for this group
-        :param quantity: The group quantity, which must be the ratio of quantity to unit quantity of each position
-        :param positions: The positions comprising this group
-        """
-        ...
-
-    @overload
-    def __init__(self, key: QuantConnect.Securities.Positions.PositionGroupKey, quantity: float, *positions: typing.Union[QuantConnect.Securities.Positions.IPosition, typing.Iterable[QuantConnect.Securities.Positions.IPosition]]) -> None:
-        """
-        Initializes a new instance of the PositionGroup class
-        
-        :param key: The deterministic key for this group
-        :param quantity: The group quantity, which must be the ratio of quantity to unit quantity of each position
-        :param positions: The positions comprising this group
-        """
-        ...
-
-    @overload
-    def __init__(self, key: QuantConnect.Securities.Positions.PositionGroupKey, quantity: float, positions: System.Collections.Generic.Dictionary[QuantConnect.Symbol, QuantConnect.Securities.Positions.IPosition]) -> None:
-        """
-        Initializes a new instance of the PositionGroup class
-        
-        :param key: The deterministic key for this group
-        :param quantity: The group quantity, which must be the ratio of quantity to unit quantity of each position
-        :param positions: The positions comprising this group
-        """
-        ...
-
-    def __iter__(self) -> typing.Iterator[QuantConnect.Securities.Positions.IPosition]:
-        ...
-
-    def __len__(self) -> int:
-        ...
-
-    @staticmethod
-    def empty(buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel) -> QuantConnect.Securities.Positions.PositionGroup:
-        """
-        Instantiates a default empty position group instance
-        
-        :param buying_power_model: The buying power model to use for this group
-        """
-        ...
-
-    def get_enumerator(self) -> System.Collections.Generic.IEnumerator[QuantConnect.Securities.Positions.IPosition]:
-        """
-        Returns an enumerator that iterates through the collection.
-        
-        :returns: An enumerator that can be used to iterate through the collection.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Returns a string that represents the current object.
-        
-        :returns: A string that represents the current object.
-        """
-        ...
-
-    def try_get_position(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], position: typing.Optional[QuantConnect.Securities.Positions.IPosition]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPosition]:
-        """
-        Attempts to retrieve the position with the specified symbol
-        
-        :param symbol: The symbol
-        :param position: The position, if found
-        :returns: True if the position was found, otherwise false.
-        """
-        ...
-
-
-class CompositePositionGroupResolver(System.Object, QuantConnect.Securities.Positions.IPositionGroupResolver):
-    """
-    Provides an implementation of IPositionGroupResolver that invokes multiple wrapped implementations
-    in succession. Each successive call to IPositionGroupresolver.resolve will receive
-    the remaining positions that have yet to be grouped. Any non-grouped positions are placed into identity groups.
-    """
-
-    @property
-    def count(self) -> int:
-        """Gets the count of registered resolvers"""
-        ...
-
-    @overload
-    def __init__(self, *resolvers: typing.Union[QuantConnect.Securities.Positions.IPositionGroupResolver, typing.Iterable[QuantConnect.Securities.Positions.IPositionGroupResolver]]) -> None:
-        """
-        Initializes a new instance of the CompositePositionGroupResolver class
-        
-        :param resolvers: The position group resolvers to be invoked in order
-        """
-        ...
-
-    @overload
-    def __init__(self, resolvers: typing.List[QuantConnect.Securities.Positions.IPositionGroupResolver]) -> None:
-        """
-        Initializes a new instance of the CompositePositionGroupResolver class
-        
-        :param resolvers: The position group resolvers to be invoked in order
-        """
-        ...
-
-    @overload
-    def add(self, resolver: QuantConnect.Securities.Positions.IPositionGroupResolver) -> None:
-        """
-        Adds the specified resolver to the end of the list of resolvers. This resolver will run last.
-        
-        :param resolver: The resolver to be added
-        """
-        ...
-
-    @overload
-    def add(self, resolver: QuantConnect.Securities.Positions.IPositionGroupResolver, index: int) -> None:
-        """
-        Inserts the specified resolver into the list of resolvers at the specified index.
-        
-        :param resolver: The resolver to be inserted
-        :param index: The zero based index indicating where to insert the resolver, zero inserts to the beginning
-        of the list making this resolver un first and count inserts the resolver to the end of the list
-        making this resolver run last
-        """
-        ...
-
-    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Determines the position groups that would be evaluated for grouping of the specified
-        positions were passed into the resolve method.
-        
-        :param groups: The existing position groups
-        :param positions: The positions being changed
-        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
-        """
-        ...
-
-    def remove(self, resolver: QuantConnect.Securities.Positions.IPositionGroupResolver) -> bool:
-        """
-        Removes the specified resolver from the list of resolvers
-        
-        :param resolver: The resolver to be removed
-        :returns: True if the resolver was removed, false if it wasn't found in the list.
-        """
-        ...
-
-    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
-        """
-        Resolves the optimal set of IPositionGroup from the provided positions.
-        Implementations are required to deduct grouped positions from the positions collection.
-        """
-        ...
-
-    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Attempts to group the specified positions into a new IPositionGroup using an
-        appropriate IPositionGroupBuyingPowerModel for position groups created via this
-        resolver.
-        
-        :param new_positions: The positions to be grouped
-        :param current_positions: The currently grouped positions
-        :param group: The grouped positions when this resolver is able to, otherwise null
-        :returns: True if this resolver can group the specified positions, otherwise false.
-        """
-        ...
-
-
-class SecurityPositionGroupResolver(System.Object, QuantConnect.Securities.Positions.IPositionGroupResolver):
-    """Provides an implementation of IPositionGroupResolver that places all positions into a default group of one security."""
-
-    def __init__(self, buying_power_model: QuantConnect.Securities.Positions.IPositionGroupBuyingPowerModel) -> None:
-        """
-        Initializes a new instance of the SecurityPositionGroupResolver class
-        
-        :param buying_power_model: The buying power model to use for created groups
-        """
-        ...
-
-    def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Determines the position groups that would be evaluated for grouping of the specified
-        positions were passed into the IPositionGroupresolver.resolve method.
-        
-        :param groups: The existing position groups
-        :param positions: The positions being changed
-        :returns: An enumerable containing the position groups that could be impacted by the specified position changes.
-        """
-        ...
-
-    def resolve(self, positions: QuantConnect.Securities.Positions.PositionCollection) -> QuantConnect.Securities.Positions.PositionGroupCollection:
-        """
-        Resolves the position groups that exist within the specified collection of positions.
-        
-        :param positions: The collection of positions
-        :returns: An enumerable of position groups.
-        """
-        ...
-
-    def try_group(self, new_positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition], current_positions: QuantConnect.Securities.Positions.PositionGroupCollection, group: typing.Optional[QuantConnect.Securities.Positions.IPositionGroup]) -> typing.Tuple[bool, QuantConnect.Securities.Positions.IPositionGroup]:
-        """
-        Attempts to group the specified positions into a new IPositionGroup using an
-        appropriate IPositionGroupBuyingPowerModel for position groups created via this
-        resolver.
-        
-        :param new_positions: The positions to be grouped
-        :param current_positions: The currently grouped positions
-        :param group: The grouped positions when this resolver is able to, otherwise null
-        :returns: True if this resolver can group the specified positions, otherwise false.
         """
         ...
 

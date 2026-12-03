@@ -49,7 +49,7 @@ class WorkspaceMembershipResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.workspace_response import WorkspaceResponse
+        from ..models.workspace_response import WorkspaceResponse  # noqa: PLC0415
 
         d = dict(src_dict)
 

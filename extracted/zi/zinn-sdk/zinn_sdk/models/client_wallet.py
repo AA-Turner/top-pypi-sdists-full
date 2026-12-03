@@ -26,8 +26,7 @@ class ClientWallet:
     their books, settled into their payment account.
 
         Attributes:
-            org_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            org_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             currency (str):
             balance_minor (int): What you are **owed** — the float your provider is holding for you.
             spendable_minor (int): What you can **spend today**. Lower than `balance_minor` when your provider's reseller

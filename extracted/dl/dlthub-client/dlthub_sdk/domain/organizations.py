@@ -1,4 +1,4 @@
-"""Organizations — the tenant a workspace belongs to."""
+"""Organizations: the tenant that a workspace belongs to."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Membership(Generic[M]):
-    """A workspace the caller belongs to, and their role in it."""
+    """A workspace that the caller belongs to, with the role of the caller."""
 
     # doc: sdk
     workspace: Workspace[M]
@@ -40,7 +40,7 @@ class Membership(Generic[M]):
 
 @dataclass(frozen=True)
 class OrganizationCaller(Generic[M]):
-    """Who the token belongs to, and what they may do in one organization."""
+    """Who the token belongs to, and what the caller can do in one organization."""
 
     email: str
     """The email of the current user."""
@@ -51,7 +51,7 @@ class OrganizationCaller(Generic[M]):
     role: str
     """The role of the user in this organization."""
     workspace_memberships: tuple[Membership[M], ...]
-    """The organization's workspaces the caller belongs to."""
+    """The workspaces of the organization that the caller belongs to."""
 
     @staticmethod
     def _from_payload(
@@ -77,7 +77,7 @@ class OrganizationCaller(Generic[M]):
 
 @dataclass(frozen=True, repr=False)
 class Organization(Entity[M]):
-    """An organization: what workspaces, members and billing hang off."""
+    """An organization: the tenant that owns workspaces, members and billing."""
 
     id: str
     """Unique ID (a UUID)."""
@@ -106,24 +106,24 @@ class Organization(Entity[M]):
     def set_dataplane(
         self, *, dataplane_id: str
     ) -> Organization[Any] | Awaitable[Organization[Any]]:
-        """Choose the data plane this organization's workspaces live on.
+        """Set the data plane that holds the workspaces of this organization.
 
-        Must be set before the organization can hold any workspace, and it
-        fixes where that data resides. One-time and irreversible.
+        The organization needs a data plane before it can hold a workspace. The
+        data plane fixes where the data of the workspaces resides. The choice is
+        final.
 
         Args:
             dataplane_id: The data plane to assign.
 
         Returns:
-            A fresh snapshot; awaitable in async mode.
+            A fresh snapshot. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: The organization already has a data plane.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The organization does not exist.
         """
         organization_id = self.id
@@ -141,17 +141,17 @@ class Organization(Entity[M]):
     def me(self: Organization[Async]) -> Awaitable[OrganizationCaller[Async]]: ...
 
     def me(self) -> OrganizationCaller[Any] | Awaitable[OrganizationCaller[Any]]:
-        """Who the caller is here, what they may do, and where they belong.
+        """Return who the caller is in this organization, with role and workspaces.
 
-        One call, and it answers for an API key as well as a user token.
+        It works for an API key and for a user token.
 
         Returns:
-            The caller's identity, role, and workspace memberships in this
-            organization; awaitable in async mode.
+            The identity, role and workspace memberships of the caller in this
+            organization. Async mode returns an awaitable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: The organization no longer exists.
         """
         organization_id = self.id
@@ -204,20 +204,20 @@ class Organizations(Collection[M]):
     ) -> Awaitable[Organization[Async]]: ...
 
     def get(self, *, id: str) -> Organization[Any] | Awaitable[Organization[Any]]:
-        """Return one organization by id.
+        """Return one organization by ID.
 
         Args:
-            id: The organization uuid.
+            id: The organization UUID.
 
         Returns:
-            The organization; awaitable in async mode.
+            The organization. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            NotFound: No such organization.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            NotFound: The organization does not exist.
         """
         return self._ctx.run(
             lambda t: t.get_organization(organization_id=id),
@@ -234,7 +234,8 @@ class Organizations(Collection[M]):
         """Return how many organizations the caller belongs to.
 
         Returns:
-            The organization count; awaitable in async mode. Saturates at 10,001.
+            The organization count, which saturates at 10,001. Async mode returns
+            an awaitable.
         """
         return self._ctx.count(self._listing())
 
@@ -251,18 +252,18 @@ class Organizations(Collection[M]):
     def list(
         self, *, limit: int | None = None, offset: int = 0
     ) -> Iterable[Organization[Any]] | AsyncIterable[Organization[Any]]:
-        """Yield the organizations the caller belongs to, paging lazily.
+        """Yield the organizations that the caller belongs to, page by page.
 
-        Needs no scope, so this is the entry point when the caller knows no ids
+        It needs no scope, so it is the entry point when the caller knows no IDs
         yet.
 
         Args:
-            limit: Return at most this many. ``None`` walks to the end, or
-                to row 10,100, past which the platform does not page.
-            offset: Skip this many, server-side.
+            limit: The most items to return. ``None`` returns every item up to
+                item 10,100, where the runtime stops paging.
+            offset: The number of items that the runtime skips first.
 
         Returns:
-            An iterable of organizations; async-iterable in async mode.
+            An iterable of organizations. Async mode returns an async iterable.
 
         Raises:
             ValueError: A negative ``limit`` or ``offset``.

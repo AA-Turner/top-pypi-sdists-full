@@ -22,8 +22,23 @@ distribution its value is drawn from, for each case of the sweep::
       samples: 6           # draws per case (1 when not given)
       seed: 7              # optional; the run's seed when not given
 
+A key may instead list the values it takes, ``type: values``: those are not
+drawn but **enumerated** -- every value is a case of its own, and several such
+keys make the product of their values (:func:`enumerate_values`)::
+
+    sweep:
+      constraints:
+        scenario.params.vut_speed_kmh:
+          - {type: values, values: [10, 20, 30, 40, 50, 60, 70, 80]}
+        scenario.params.impact_location_pct:
+          - {type: values, values: [-25, 0, 25, 50, 75, 100, 125]}
+
+That is 56 cases before anything else multiplies them (a lanelet constraint's
+cases, a route search's matches, each a product with them).
+
 Each case of the sweep (a lanelet the constraints match, a route match, a case
-drawn from the ODD, or the one case of a sweep with none of them) runs
+drawn from the ODD, an enumerated combination, or the one case of a sweep
+with none of them) runs
 ``samples`` times, each time with a value drawn for every distribution.  Each
 value is drawn from a seed of its own, a hash of ``sweep.seed`` (else the
 run's), the scenario's name, the case's overrides, the sample's number and the
@@ -48,7 +63,9 @@ from ..number_settings import finite_number_setting
 __all__ = [
     "NormalDistribution",
     "UniformDistribution",
+    "ValuesDistribution",
     "draw_case",
+    "enumerate_values",
     "fnv1a",
     "is_distribution",
     "parse_distribution",
@@ -89,11 +106,24 @@ class NormalDistribution:
     low: float = -math.inf
     high: float = math.inf
 
+    def _bounds(self) -> tuple[float, float, float]:
+        """``(sign, low, high)``: the bounds in standard deviations from the
+        mean, mirrored (*sign* ``-1.0``) when both lie above it.
+
+        The normal's CDF is 1 less a tail there, and near 1 a float holds
+        few values: ``[8, 9]`` standard deviations up would draw a handful
+        of distinct values (#2813).  Mirrored, the same tail is the CDF
+        itself, near 0, where a float keeps its precision."""
+        low = (self.low - self.mean) / self.std
+        high = (self.high - self.mean) / self.std
+        if low > 0.0:
+            return -1.0, -high, -low
+        return 1.0, low, high
+
     def mass(self) -> float:
         """The normal's probability inside ``[low, high]``."""
-        return _STANDARD.cdf((self.high - self.mean) / self.std) - _STANDARD.cdf(
-            (self.low - self.mean) / self.std
-        )
+        _sign, low, high = self._bounds()
+        return _STANDARD.cdf(high) - _STANDARD.cdf(low)
 
     def truncated(self, low: float, high: float) -> NormalDistribution:
         """The distribution inside ``[low, high]`` (``low < high``, both within
@@ -104,15 +134,58 @@ class NormalDistribution:
     def draw(self, rng: random.Random) -> float:
         """A value of the distribution, from *rng*: drawn uniformly between the
         bounds' quantiles and taken through the normal's quantile function, so
-        a truncated normal is one draw, not a rejection loop."""
-        lo = _STANDARD.cdf((self.low - self.mean) / self.std)
-        hi = _STANDARD.cdf((self.high - self.mean) / self.std)
+        a truncated normal is one draw, not a rejection loop.  Bounds both
+        above the mean are drawn between on the mirrored side and mirrored
+        back (:meth:`_bounds`), keeping the upper tail's precision."""
+        sign, low, high = self._bounds()
+        lo = _STANDARD.cdf(low)
+        hi = _STANDARD.cdf(high)
         # Kept inside (0, 1), which the quantile function needs: random() can
         # return 0.0, and a far bound can put lo or hi at 0 or 1.
         p = min(max(rng.uniform(lo, hi), 1e-300), 1.0 - 1e-16)
-        value = self.mean + self.std * _STANDARD.inv_cdf(p)
+        value = self.mean + sign * self.std * _STANDARD.inv_cdf(p)
         # Rounding at a bound may step a hair outside it.
         return min(max(value, self.low), self.high)
+
+
+@dataclass(frozen=True)
+class ValuesDistribution:
+    """A list of values, each a case of its own: enumerated, never drawn.
+
+    Not a distribution a draw takes a value of; a sweep turns every value
+    into its own case (:func:`enumerate_values`).
+    """
+
+    #: A list: Codon types a tuple by its length.
+    values: list[float]
+
+    @property
+    def low(self) -> float:
+        """The least of the values."""
+        return min(self.values)
+
+    @property
+    def high(self) -> float:
+        """The greatest of the values."""
+        return max(self.values)
+
+
+def enumerate_values(
+    enumerated: Mapping[str, ValuesDistribution],
+) -> list[dict[str, float]]:
+    """Every combination of the *enumerated* keys' values: their product.
+
+    The keys in the order *enumerated* has them, the first varying slowest,
+    each key's values in the order written: ``{a: [1, 2], b: [10, 20]}`` is
+    ``a=1 b=10``, ``a=1 b=20``, ``a=2 b=10``, ``a=2 b=20``.  No key: one
+    empty combination.
+    """
+    combos: list[dict[str, float]] = [{}]
+    for key, distribution in enumerated.items():
+        combos = [
+            {**combo, key: value} for combo in combos for value in distribution.values
+        ]
+    return combos
 
 
 #: FNV-1a's 64-bit offset basis: the hash of no text.
@@ -145,6 +218,7 @@ def draw_case(distributions: Mapping[str, Any], h: int) -> dict[str, float]:
 _FIELDS: dict[str, list[str]] = {
     "uniform": ["type", "low", "high"],
     "normal": ["type", "mean", "std", "low", "high"],
+    "values": ["type", "values"],
 }
 
 
@@ -178,16 +252,17 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
     Raises:
         ValueError: Naming the key, if the list holds anything but one
             distribution, a field is unknown, missing or not a finite number,
-            ``low`` is not below ``high``, ``std`` is not positive, or a
-            truncated normal's bounds leave it no probability to draw from.
+            ``low`` is not below ``high``, ``std`` is not positive, a
+            truncated normal's bounds leave it no probability to draw from,
+            or ``values`` is not a non-empty list of distinct finite numbers.
     """
     spec = constraint_list[0] if len(constraint_list) == 1 else None
     kind = spec.get("type") if isinstance(spec, Mapping) else None
     if spec is None or kind not in _FIELDS:
         raise ValueError(
             f"sweep.constraints.{key} draws its value from a distribution, so it "
-            "holds that one distribution (- type: uniform or - type: normal) and "
-            f"nothing else; got {len(constraint_list)} item(s)"
+            "holds that one distribution (- type: uniform, - type: normal or "
+            f"- type: values) and nothing else; got {len(constraint_list)} item(s)"
         )
     for name in spec:
         if str(name) not in _FIELDS[kind]:
@@ -195,6 +270,8 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
                 f"sweep.constraints.{key}: a {kind} distribution takes "
                 f"{', '.join(_FIELDS[kind][1:])}, not {name!r}"
             )
+    if kind == "values":
+        return _values(key, spec.get("values"))
     if kind == "uniform":
         low = _number(key, spec, "low", math.nan)
         high = _number(key, spec, "high", math.nan)
@@ -224,3 +301,46 @@ def parse_distribution(key: str, constraint_list: Sequence[Any]) -> Any:
             f"a normal of mean {normal.mean} and std {std} to draw from"
         )
     return normal
+
+
+def _values(key: str, raw: Any) -> ValuesDistribution:
+    """``sweep.constraints.<key>``'s ``values`` (*raw*), checked.
+
+    Raises:
+        ValueError: Naming the key, if *raw* is not a list, is empty, holds
+            something that is no finite number (a boolean, a blank, a word),
+            or holds a value twice -- or two values that its overrides would
+            write alike, rounded to 1e-9.
+    """
+    where = f"sweep.constraints.{key}.values"
+    if (
+        raw is None
+        or isinstance(raw, (str, bytes, Mapping))
+        or not hasattr(raw, "__iter__")
+    ):
+        raise ValueError(f"{where} must be a list of numbers, got {raw!r}")
+    values = [
+        finite_number_setting(f"{where}[{index}]", value)
+        for index, value in enumerate(raw)
+    ]
+    if not values:
+        raise ValueError(f"{where} is empty: list at least one value (each is a case)")
+    # A case's override writes its value rounded to 1e-9
+    # (:func:`.grid.number_text`): two values that round alike would be one
+    # case run twice (#2813).  Rounded values are distinct exactly when
+    # their override texts are.
+    seen: dict[float, int] = {}
+    for index, value in enumerate(values):
+        rounded = round(value, 9)
+        if rounded in seen:
+            first = seen[rounded]
+            if values[first] == value:
+                raise ValueError(f"{where}[{index}] repeats the value {value:g}")
+            raise ValueError(
+                f"{where}[{index}] ({value!r}) and {where}[{first}] "
+                f"({values[first]!r}) are the same value once rounded to 9 "
+                "decimals, as a case's override writes it; list values that "
+                "differ once rounded to 9 decimals"
+            )
+        seen[rounded] = index
+    return ValuesDistribution(values=values)

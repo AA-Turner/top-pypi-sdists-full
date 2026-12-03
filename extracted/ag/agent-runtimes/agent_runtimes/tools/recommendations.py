@@ -32,7 +32,7 @@ state, a page of the Space the agent is granted to write, the same page
 when the same period is reported again) and sends it through the
 agent's channels with the page's link. The page is the agent's
 own report, built here from its record and not by its model, written as
-itself and signed (`apps.saving`'s authorship and signature); the tool says
+itself and signed (`agents.saving`'s authorship and signature); the tool says
 that it writes, so an agent does it alone only under a rule naming the
 tool. With no Space granted to write, the report is text only and its answer
 says so.
@@ -403,7 +403,7 @@ async def tell_high_severity(recommendation: Mapping[str, Any], session: str) ->
             "notified": False,
             "why": "No agent records this session: nobody to tell.",
         }
-    app = recorder.app.name.strip() or "Cloud Steward"
+    app = recorder.app.name.strip() or "Clouder"
     saving = _money((recommendation.get("estimate") or {}).get("monthly_saving_usd"))
     outcomes = await AgentNotifier(
         app=recorder.app,
@@ -1122,7 +1122,7 @@ async def recommendations_report(days: int = 7, send: bool = True) -> Any:
     if send:
         answer.update(await _write_report(recorder, listed, period))
         link = (answer.get("document") or {}).get("link")
-        app = recorder.app.name.strip() or "Cloud Steward"
+        app = recorder.app.name.strip() or "Clouder"
         answer["sent"] = await AgentNotifier(
             app=recorder.app,
             recorder=recorder,

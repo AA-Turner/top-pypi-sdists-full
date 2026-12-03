@@ -155,7 +155,7 @@ def state(store, tid: int) -> tuple:
     if t is None:
         return ('working', None) if any(r.get('TaskId') == tid for r in store.running_runs()) else ('no_session', None)
     if term.typing_into(t): return 'working', t         # its last delivery is still going in: nothing is typed over it, a held ask's answer included
-    # A HELD ASK IS ASKING, WHATEVER THE SCREEN SAYS (B11, the owner, 2026-10-11): while hooks.ask holds a question
+    # A HELD ASK IS ASKING, WHATEVER THE SCREEN SAYS (B11, the owner, 2026-10-11): while a hook holds an ask (reasonnet ask_user)
     # Claude keeps its spinner up, so the screen read `working` and the owner's typed answer queued until the 540 s
     # hold ran out - then went in as keystrokes on a form. The hold is waiting on exactly these words.
     if ws.held_for(tid):
@@ -217,14 +217,15 @@ _DELIVERING, _DLOCK = {}, threading.Lock()
 HELD = {'full', 'closed', 'no_provider', 'held_stranger', 'held_ask', 'held_teammate'}      # nothing will take the notes now (_deliver)
 
 
-def deliver(store, tid: int, new: int = None) -> dict:
+def deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
     """Hand this task's waiting notes over IF the agent has stopped. {'delivered': n, 'state': ...}
     - 'held' states are the ones where nothing moved: working, asking, closed, full, owner_typing.
-    `new`: the note written this moment (add) - handed to an agent at rest, it did not wait."""
+    `new`: the note written this moment (add) - handed to an agent at rest, it did not wait. `pressed`: his Send now - his press says he is
+    done typing, so no half-typed draft holds it."""
     # ONE NOTE, ONE HANDOVER (2026-11-09): the owner's POST steered a line in, and before it marked the line handed over (a slow store:
     # 4 s) the turn ended and the clock's deliver read it as still waiting - the chat drew it twice. A task's deliveries take turns.
     with _DLOCK: lk = _DELIVERING.setdefault(tid, threading.RLock())
-    with lk: out = _deliver(store, tid, new)
+    with lk: out = _deliver(store, tid, new, pressed)
     # ...held where nothing will take them now: kept by the box, and never "working" over nothing (general.OPENING)
     if out.get('state') in HELD and not out.get('delivered'):
         from . import general
@@ -243,16 +244,18 @@ def _lines(store, tid: int) -> list:
             for w in general.waiting_lines(store, tid)]
 
 
-def _handed(store, tid: int, notes: list, how: str, takes: bool = False):
+def _handed(store, tid: int, notes: list, how: str, takes: bool = False, into: bool = False):
     """The notes handed over: the waiting room's marked, and the owner's kept lines taken as his lines of the conversation (store.take_lines) -
     the record of what he typed - once the session holds them, never before (chatlog.beside reads them in that order). `takes`: the
-    session takes his lines itself as its turn begins (acpcoding._begins) - that is the hand-over, written once, there."""
+    session takes his lines itself as its turn begins (acpcoding._begins) - that is the hand-over, written once, there. `into`: steered into
+    the turn at work, which goes on - what came in is heard there, and no turn begins (his live task, 2026-12-02: a note of his own reply,
+    steered in, set the running turn done and stood a new one "starting" that nothing ran)."""
     from . import general
     store.deliver_waiting([x['WId'] for x in notes if x.get('WId') is not None], how)
     if takes: return
     # ...and what Taskuary's own note told it of (a message that came in, a press) is heard with that note - one hand-over (conversation.hear)
     ids, told = {x['line'] for x in notes if x.get('line')}, any(_by(x) == 'router' for x in notes)
-    if ids or told: general.take_kept(store, tid, ids, **({'turn': True} if told else {}))
+    if ids or told: general.take_kept(store, tid, ids, **({'standing': True} if told and into else {'turn': True} if told else {}))
     # ...typed into a PANE, its own phase says it works from here (a chat's turn and an ACP session's say so themselves, at their end): the
     # start in flight for these lines is over - marked before they were taken, it stayed "working" for good (the recorded walk, 2026-11-11)
     from . import terminal as term
@@ -266,7 +269,7 @@ def _shown(notes: list) -> list:
             for x in notes if _by(x) not in ('router', TEAMMATE)]
 
 
-def _deliver(store, tid: int, new: int = None) -> dict:
+def _deliver(store, tid: int, new: int = None, pressed: bool = False) -> dict:
     from . import terminal as term, peers
     from .ingest import has_room
     lines, waiting = _lines(store, tid), store.waiting_notes(tid)
@@ -303,7 +306,7 @@ def _deliver(store, tid: int, new: int = None) -> dict:
         return {'delivered': 0, 'state': 'held_stranger', 'why': why, 'left': len(pending)}
     # NEVER INTO THE OWNER'S HALF-TYPED WORDS (2026-11-02): the owner typed in the box while the agent worked, it stopped, and the note
     # went in mid-sentence - one garbled prompt, their words split around it. It keeps its place; the next tick looks again.
-    if (st in ('asking', 'parked') or steer) and term.owner_drafting(t):
+    if (st in ('asking', 'parked') or steer) and not pressed and term.owner_drafting(t):
         return {'delivered': 0, 'state': 'owner_typing', 'left': len(pending)}
     # A TEAMMATE NEVER ANSWERS WHAT THE AGENT ASKED THE OWNER (agentchannels.py): their line waits for its next plain stop, and the owner's
     # own answer - the card, the box, their reply on the channel - is what lets the question go
@@ -364,7 +367,7 @@ def _deliver(store, tid: int, new: int = None) -> dict:
                 sessionrecord.keep_seed(tid, said_)
             how = term.tell(t, said_)
         # ...a prompt queued for an ACP session at rest is its next turn's: the turn takes his lines as it begins, with all else it hears
-        _handed(store, tid, notes, 'typed', takes=term.is_acp(t) and not steer and not isinstance(t, general.GeneralSession))
+        _handed(store, tid, notes, 'typed', takes=term.is_acp(t) and not steer and not isinstance(t, general.GeneralSession), into=bool(steer))
         # ...the owner's own lines are his line in the chat and nothing more (a press is one quiet line): no machinery under them
         if not all(x.get('line') for x in notes):
             store.add_comment(tid, 'router', 'agent', f'{len(notes)} waiting-room note(s) {how} the live session'

@@ -13,7 +13,9 @@ SECRET_TRUST_ENVIRONMENT = (
     "REQUESTS_CA_BUNDLE",
     "NODE_EXTRA_CA_CERTS",
 )
-_GIT_SIGNING_ENVIRONMENT = re.compile(r"GIT_CONFIG_(?:COUNT|KEY_[0-9]+|VALUE_[0-9]+)")
+_GIT_SIGNING_ENVIRONMENT = re.compile(
+    r"GIT_CONFIG_(?:COUNT|KEY_[0-9]+|VALUE_[0-9]+)|GIT_COMMITTER_(?:NAME|EMAIL)"
+)
 _RESERVED_HEADERS = frozenset({
     "host",
     "connection",
@@ -38,8 +40,9 @@ _DOCKER_HUB_ALIASES = frozenset({
 })
 
 
+# WARNING: The API returns its message verbatim: never put a secret value in it.
 class SecretBindingError(ValueError):
-    """The API returns its message verbatim, so it must name no secret values."""
+    pass
 
 
 def image_registry_host(image: str) -> str:
@@ -138,6 +141,18 @@ def _header(value: str) -> str:
     return value
 
 
+def _path_prefix(value: str) -> str:
+    if re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@/-]*", value) is None or {
+        ".",
+        "..",
+    } & set(value.split("/")):
+        raise ValueError(
+            "secret paths must be absolute URL path prefixes without percent "
+            "encoding or dot segments"
+        )
+    return value
+
+
 def _printable(value: str) -> str:
     if any(ord(character) < 32 or ord(character) > 126 for character in value):
         raise ValueError("secret header prefix must contain printable ASCII only")
@@ -155,14 +170,21 @@ _SecretValue = Annotated[str, Field(min_length=1, max_length=8192, pattern=r"^[ 
 _UniqueSorted = AfterValidator(lambda hosts: tuple(sorted(set(hosts))))
 
 
+_SECRET_REFERENCE = (
+    r"secret:workspace:[a-zA-Z0-9_-]{1,128}(?:@v[1-9][0-9]*)?"
+    r"|cluster:[a-z0-9_-]{1,128}|blokhus:[0-9a-f]{32}"
+)
+CONNECTOR_PREFIX = "connector:"
 type SecretReference = Annotated[
+    str,
+    Field(max_length=256, pattern=f"^(?:{_SECRET_REFERENCE})$"),
+    AfterValidator(_reference),
+]
+type BindingReference = Annotated[
     str,
     Field(
         max_length=256,
-        pattern=(
-            r"^(?:secret:workspace:[a-zA-Z0-9_-]{1,128}(?:@v[1-9][0-9]*)?"
-            r"|cluster:[a-z0-9_-]{1,128}|blokhus:[0-9a-f]{32})$"
-        ),
+        pattern=f"^(?:{_SECRET_REFERENCE}|{CONNECTOR_PREFIX}[a-z0-9_-]{{1,128}})$",
     ),
     AfterValidator(_reference),
 ]
@@ -192,22 +214,49 @@ class SecretBase(WireModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
+_Environment = Annotated[
+    str,
+    Field(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$"),
+    AfterValidator(_environment),
+]
+_Hosts = Annotated[
+    tuple[_ExactHost, ...], Field(min_length=1, max_length=100), _UniqueSorted
+]
+_Paths = Annotated[
+    tuple[Annotated[str, Field(max_length=1024), AfterValidator(_path_prefix)], ...],
+    Field(max_length=32),
+    _UniqueSorted,
+]
+_PATHS = Field(default=(), exclude_if=lambda paths: not paths)
+
+
+def _uid(value: str) -> str:
+    if int(value) > 0xFFFF_FFFF:
+        raise ValueError(f"UID {value} is out of range")
+    return str(int(value))
+
+
+_Users = Annotated[
+    tuple[Annotated[str, Field(pattern=r"^[0-9]{1,10}$"), AfterValidator(_uid)], ...],
+    Field(max_length=16),
+    _UniqueSorted,
+]
+
+
 class _EnvironmentSecret(SecretBase):
     """The API keeps a `value` for its own sandbox and never returns it: status shows
     a `blokhus:` reference instead."""
 
-    reference: SecretReference | None = None
+    reference: BindingReference | None = None
     value: _SecretValue | None = Field(
         default=None, repr=False, exclude_if=lambda value: value is None
     )
-    env: Annotated[
-        str,
-        Field(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$"),
-        AfterValidator(_environment),
-    ]
-    hosts: Annotated[
-        tuple[_ExactHost, ...], Field(min_length=1, max_length=100), _UniqueSorted
-    ]
+    env: _Environment
+    hosts: _Hosts
+    paths: _Paths = _PATHS
+    """URL path prefixes, matched on segment boundaries, where the gateway injects the
+    credential; empty for every path on `hosts`."""
+    users: _Users = Field(default=(), exclude_if=lambda users: not users)
 
     @model_validator(mode="after")
     def validate_source(self) -> Self:
@@ -230,12 +279,63 @@ class HeaderSecret(_EnvironmentSecret):
 
 class BasicSecret(_EnvironmentSecret):
     type: Literal["basic"] = "basic"
+    username: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=256,
+        pattern=r"^[!-9;-~]+$",
+        exclude_if=lambda username: username is None,
+    )
+    """The username git's credential helper sends with the placeholder in sandboxes with
+    a git signing secret; x-access-token when unset."""
+
+    @model_validator(mode="after")
+    def validate_users(self) -> Self:
+        if self.users:
+            raise SecretBindingError("users limits header secrets only")
+        return self
+
+
+_PROJECT_ID = r"[a-z][a-z0-9-]{4,28}[a-z0-9](?:\.[a-z0-9-]{1,63}){0,4}"
+
+
+class GcpTarget(SecretBase):
+    """A Google Cloud service account that a workload identity pool provider lets
+    the sandbox's owner impersonate."""
+
+    cloud: Literal["gcp"] = "gcp"
+    service_account: str = Field(
+        max_length=128,
+        pattern=r"^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]@"
+        + _PROJECT_ID
+        + r"\.iam|[0-9]{1,20}-compute@developer|"
+        + _PROJECT_ID
+        + r"@appspot)\.gserviceaccount\.com$",
+    )
+    """The service account's email, such as
+    `reader@my-project.iam.gserviceaccount.com`, a default service account
+    (`NUMBER-compute@developer.gserviceaccount.com`,
+    `PROJECT_ID@appspot.gserviceaccount.com`), or one of a domain-scoped project
+    (`reader@my-project.example.com.iam.gserviceaccount.com`)."""
+    provider: str = Field(
+        max_length=256,
+        pattern=r"^//iam\.googleapis\.com/projects/[0-9]{1,20}/locations/global/"
+        r"workloadIdentityPools/[a-z0-9-]{4,32}/providers/[a-z0-9-]{4,32}$",
+    )
+    """The full resource name of the workload identity pool provider that trusts
+    Blokhus:
+    `//iam.googleapis.com/projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`."""
+
+
+GOOGLE_REGISTRY_USERNAME = "oauth2accesstoken"
 
 
 class DockerRegistrySecret(SecretBase):
-    """Without `username`, an image-scoped secret holds ``USERNAME:PASSWORD``."""
+    """Without `username`, an image-scoped secret holds `USERNAME:PASSWORD`. With
+    `identity`, Docker authenticates as that Google Cloud service account through
+    workload identity federation, and only Docker gets the credential."""
 
-    reference: SecretReference
+    reference: SecretReference | None = None
     type: Literal["docker_registry"] = "docker_registry"
     host: _ExactHost
     username: str | None = Field(
@@ -243,37 +343,32 @@ class DockerRegistrySecret(SecretBase):
     )
     auth_hosts: Annotated[
         tuple[_ExactHost, ...], Field(max_length=100), _UniqueSorted
-    ] = Field(
-        default=(),
-        description=(
-            "Additional allowed Bearer token-service hosts; "
-            "the registry host is implicitly allowed."
-        ),
-    )
-    scope: Literal["docker", "image", "both"] = Field(
-        default="docker",
-        description=(
-            "docker: Docker inside the VM. image: only Blokhus's pull of the VM "
-            "image from `host`; the guest gets nothing. both: the two."
-        ),
-    )
+    ] = ()
+    """Additional allowed Bearer token-service hosts; the registry host is implicitly
+    allowed."""
+    scope: Literal["docker", "image", "both"] = "docker"
+    """docker: Docker inside the VM. image: only Blokhus's pull of the VM image from
+    `host`; the guest gets nothing. both: the two."""
     config_paths: Annotated[
         tuple[
             Annotated[str, Field(max_length=1024), AfterValidator(_config_path)], ...
         ],
         Field(max_length=16),
         _UniqueSorted,
-    ] = Field(
-        default=(),
-        exclude_if=lambda paths: not paths,
-        description=(
-            "Files where the placeholder Docker config is also written, "
-            "e.g. /run/secrets/registry/config.json."
-        ),
+    ] = Field(default=(), exclude_if=lambda paths: not paths)
+    """Files where the placeholder Docker config is also written, e.g.
+    /run/secrets/registry/config.json."""
+    identity: GcpTarget | None = Field(
+        default=None, exclude_if=lambda identity: identity is None
     )
+    """The service account Docker pushes and pulls as, instead of a stored secret."""
 
     @model_validator(mode="after")
     def validate_username(self) -> Self:
+        if self.identity is not None:
+            return self._validate_identity()
+        if self.reference is None:
+            raise SecretBindingError("registry secrets need a reference or an identity")
         if self.username is None and self.scope != "image":
             raise SecretBindingError(
                 f"registry secrets with scope={self.scope!r} need a username"
@@ -281,6 +376,36 @@ class DockerRegistrySecret(SecretBase):
         if self.config_paths and self.scope == "image":
             raise SecretBindingError("config_paths need scope='docker' or 'both'")
         return self
+
+    def _validate_identity(self) -> Self:
+        if self.reference is not None and not self.reference.startswith("blokhus:"):
+            raise SecretBindingError(
+                "registry secrets take a reference or an identity, not both"
+            )
+        if self.scope != "docker" or self.auth_hosts:
+            raise SecretBindingError(
+                "registry identities need scope='docker' and no auth_hosts"
+            )
+        if self.username not in (None, GOOGLE_REGISTRY_USERNAME):
+            raise SecretBindingError(
+                f"registry identities use the username {GOOGLE_REGISTRY_USERNAME}"
+            )
+        return self
+
+    @classmethod
+    def gcp(
+        cls,
+        host: str,
+        *,
+        service_account: str,
+        provider: str,
+        config_paths: Sequence[str] = (),
+    ) -> Self:
+        return cls(
+            host=host,
+            identity=GcpTarget(service_account=service_account, provider=provider),
+            config_paths=tuple(config_paths),
+        )
 
     @classmethod
     def for_image(
@@ -305,8 +430,84 @@ class GitSigningSecret(SecretBase):
     type: Literal["git_signing"] = "git_signing"
 
 
+class TokenExchangeSecret(SecretBase):
+    """An access token for `audience` that OAuth 2.0 Token Exchange (RFC 8693) issues
+    to the sandbox's creator, with Blokhus as the actor. Blokhus renews it before it
+    expires. Requests to `hosts` carry it as `Authorization: Bearer`; the guest sees a
+    placeholder in `env`."""
+
+    type: Literal["token_exchange"] = "token_exchange"
+    audience: str = Field(min_length=1, max_length=256, pattern=r"^[!-~]+$")
+    token_url: str | None = Field(
+        default=None,
+        max_length=2048,
+        pattern=r"^https://[!-~]+$",
+        exclude_if=lambda url: url is None,
+    )
+    """The RFC 8693 token endpoint that issues the token; the deployment's default when
+    unset."""
+    reference: SecretReference | None = None
+    """Set by Blokhus: the `blokhus:` handle of the token."""
+    env: _Environment
+    hosts: _Hosts
+    paths: _Paths = _PATHS
+    """URL path prefixes, matched on segment boundaries, where the gateway injects the
+    credential; empty for every path on `hosts`."""
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> Self:
+        if self.reference is not None and not self.reference.startswith("blokhus:"):
+            raise SecretBindingError("token exchange secrets take no reference")
+        return self
+
+
+class S3Target(SecretBase):
+    """S3 object storage as the sandbox's creator, through the workload identity
+    federation of an object storage organization that trusts Blokhus. S3 clients
+    in the sandbox get short-lived credentials from the AWS container credentials
+    endpoint."""
+
+    cloud: Literal["s3"] = "s3"
+    organization: str = Field(pattern=r"^[a-z0-9]{1,32}$")
+    """The ID of the object storage organization, such as `a1b2c3`."""
+
+
+class WorkloadIdentity(SecretBase):
+    """Calls a cloud as `target` through workload identity federation, with no
+    long-lived key in the sandbox. The sandbox's cloud SDKs find the identity with
+    no configuration. Blokhus mints the federated token and renews it before it
+    expires. For Google Cloud the guest sees a placeholder; for S3 it gets
+    short-lived credentials, which S3 clients need to sign requests."""
+
+    type: Literal["workload_identity"] = "workload_identity"
+    target: GcpTarget | S3Target
+    reference: SecretReference | None = None
+    """Set by Blokhus: the `blokhus:` handle of the federated token."""
+
+    @classmethod
+    def gcp(cls, *, service_account: str, provider: str) -> Self:
+        return cls(target=GcpTarget(service_account=service_account, provider=provider))
+
+    @classmethod
+    def s3(cls, *, organization: str) -> Self:
+        return cls(target=S3Target(organization=organization))
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> Self:
+        if self.reference is not None and not self.reference.startswith("blokhus:"):
+            raise SecretBindingError("workload identities take no reference")
+        return self
+
+
+_MintedSecret = Annotated[
+    TokenExchangeSecret | WorkloadIdentity, Field(discriminator="type")
+]
 type SecretBinding = Annotated[
-    HeaderSecret | BasicSecret | DockerRegistrySecret | GitSigningSecret,
+    HeaderSecret
+    | BasicSecret
+    | DockerRegistrySecret
+    | GitSigningSecret
+    | _MintedSecret,
     Field(discriminator="type"),
 ]
 
@@ -315,7 +516,24 @@ def inline_value(binding: SecretBinding) -> str | None:
     match binding:
         case HeaderSecret() | BasicSecret():
             return binding.value
-        case DockerRegistrySecret() | GitSigningSecret():
+        case (
+            DockerRegistrySecret()
+            | GitSigningSecret()
+            | TokenExchangeSecret()
+            | WorkloadIdentity()
+        ):
+            return None
+
+
+def workload_target(binding: SecretBinding) -> GcpTarget | S3Target | None:
+    match binding:
+        case WorkloadIdentity():
+            return binding.target
+        case DockerRegistrySecret():
+            return binding.identity
+        case (
+            HeaderSecret() | BasicSecret() | GitSigningSecret() | TokenExchangeSecret()
+        ):
             return None
 
 
@@ -323,7 +541,13 @@ def secret_binding_key(binding: SecretBinding) -> str:
     if binding.type == "docker_registry":
         return f"registry:{binding.host}"
     if binding.type == "git_signing":
-        return "git_signing"
+        return binding.type
+    if binding.type == "workload_identity":
+        match binding.target:
+            case GcpTarget():
+                return "workload_identity:gcp"
+            case S3Target():
+                return "workload_identity:s3"
     return f"env:{binding.env}"
 
 
@@ -332,12 +556,11 @@ def _distinct_sorted(bindings: list[SecretBinding]) -> list[SecretBinding]:
     if len(keys) != len(set(keys)):
         raise ValueError(
             "secret bindings require distinct environment names and hosts, and at "
-            "most one git signing secret"
+            "most one git signing secret and one workload identity per cloud"
         )
     return sorted(bindings, key=secret_binding_key)
 
 
-# One binding per environment name or registry host, in a canonical order.
 type SecretBindings = Annotated[
     list[SecretBinding], Field(max_length=100), AfterValidator(_distinct_sorted)
 ]
@@ -346,7 +569,6 @@ type SecretBindings = Annotated[
 def validate_secret_bindings(
     bindings: Sequence[SecretBinding], environment: Mapping[str, str | EnvSecret] | None
 ) -> None:
-    """Reject bindings that collide with plain ``env`` or the gateway CA trust."""
     environment = environment or {}
     guest_bindings = [
         binding
@@ -359,16 +581,29 @@ def validate_secret_bindings(
             "NODE_EXTRA_CA_CERTS when secrets are bound"
         )
     if any(
-        isinstance(binding, _EnvironmentSecret) and binding.env in environment
+        isinstance(binding, _EnvironmentSecret | TokenExchangeSecret)
+        and binding.env in environment
         for binding in bindings
     ):
         raise ValueError("secret environment names must not also appear in env")
+    names = set(environment)
+    for binding in bindings:
+        match binding:
+            case (
+                HeaderSecret(env=env)
+                | BasicSecret(env=env)
+                | TokenExchangeSecret(env=env)
+            ):
+                names.add(env)
+            case DockerRegistrySecret() | GitSigningSecret() | WorkloadIdentity():
+                pass
     if any(binding.type == "git_signing" for binding in bindings) and any(
-        _GIT_SIGNING_ENVIRONMENT.fullmatch(name) for name in environment
+        _GIT_SIGNING_ENVIRONMENT.fullmatch(name) for name in names
     ):
         raise ValueError(
-            "env must not set GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n>, or "
-            "GIT_CONFIG_VALUE_<n> when a git signing secret is bound"
+            "env and secret environment names must not set GIT_CONFIG_COUNT, "
+            "GIT_CONFIG_KEY_<n>, GIT_CONFIG_VALUE_<n>, GIT_COMMITTER_NAME, or "
+            "GIT_COMMITTER_EMAIL when a git signing secret is bound"
         )
 
 

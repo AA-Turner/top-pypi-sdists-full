@@ -23,8 +23,7 @@ T = TypeVar("T", bound="PublicCartItem")
 class PublicCartItem:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (PublicCartItemKind): `marketplace_package` (s1014 J08): one package of a live marketplace listing, bought
             as a guest — the account is created at checkout and the line converts to the signed-in `marketplace_package`
             cart line; its `name` is "Listing — Package". What this line buys. The public funnel sold domain registrations
@@ -67,7 +66,7 @@ class PublicCartItem:
             `line_total_minor` is still positive. A client that treats it as "this line is free" will show the wrong price.
         privacy (bool): WHOIS privacy, when the TLD supports it (forced false when it does not).
         unit_amount_minor (int): Server-computed price in minor units — never a client-supplied figure.
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         discount_minor (int):
         line_total_minor (int): Unit price less discount. Tax is added at checkout, not here.
         allowed_years (None | PublicCartItemAllowedYearsType0 | Unset): s1014 DOMAINS: for a domain line, the terms
@@ -76,8 +75,8 @@ class PublicCartItem:
         listing_package_id (None | Unset | UUID): The package a `marketplace_package` line sells, for the checkout's tax
             quote (`POST /v1/public/pricing/tax-quote` rates it by the listing's service type); null on every other line
             (L66).
-        listed_amount_minor (int | None | Unset): L66 (docs/82 §2-fx) — on a marketplace line CHARGED in EUR/GBP, the
-            listed USD price (minor units) it was converted from at the locked rate; null on every other line.
+        listed_amount_minor (int | None | Unset): on a marketplace line CHARGED in EUR/GBP, the listed USD price (minor
+            units) it was converted from at the locked rate; null on every other line.
         listed_currency (None | str | Unset): The listing currency (`USD`) when `listed_amount_minor` is set, else null.
         region (str | Unset): On a `hosting_plan` line, the data centre its sites will be placed in, as the public city
             slug `GET /v1/catalog/regions` publishes (`helsinki`); `""` when the visitor left it to us, and on every other

@@ -85,14 +85,14 @@ def sync_detailed(
 ) -> Response[ComputeServer | Error]:
     """Order a server paid for by the hour from the account balance.
 
-     W43-47, `docs/687`. **Charges nothing now.** The same refusals as any order apply (verification, SSH
-    keys, zones, sizes), and three more: the account must be active, the range must be one we hold the
-    provider account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A
-    first pay-by-the-hour order grants the one-time Cloud trial credit — $10, converted into the
-    account's own currency — before that check. Every started hour is then rated at the pinned rate,
-    never exceeding the monthly price in a calendar month, and drawn from the balance with tax as a
-    `compute_usage` order. A card on file is never charged for these hours. `term_months` is ignored: a
-    metered machine has no term.
+     **Charges nothing now.** The same refusals as any order apply (verification, SSH keys, zones,
+    sizes), and three more: the account must be active, the range must be one we hold the provider
+    account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A first pay-
+    by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
+    currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
+    the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
+    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
+    has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -127,14 +127,14 @@ def sync(
 ) -> ComputeServer | Error | None:
     """Order a server paid for by the hour from the account balance.
 
-     W43-47, `docs/687`. **Charges nothing now.** The same refusals as any order apply (verification, SSH
-    keys, zones, sizes), and three more: the account must be active, the range must be one we hold the
-    provider account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A
-    first pay-by-the-hour order grants the one-time Cloud trial credit — $10, converted into the
-    account's own currency — before that check. Every started hour is then rated at the pinned rate,
-    never exceeding the monthly price in a calendar month, and drawn from the balance with tax as a
-    `compute_usage` order. A card on file is never charged for these hours. `term_months` is ignored: a
-    metered machine has no term.
+     **Charges nothing now.** The same refusals as any order apply (verification, SSH keys, zones,
+    sizes), and three more: the account must be active, the range must be one we hold the provider
+    account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A first pay-
+    by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
+    currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
+    the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
+    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
+    has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -164,14 +164,14 @@ async def asyncio_detailed(
 ) -> Response[ComputeServer | Error]:
     """Order a server paid for by the hour from the account balance.
 
-     W43-47, `docs/687`. **Charges nothing now.** The same refusals as any order apply (verification, SSH
-    keys, zones, sizes), and three more: the account must be active, the range must be one we hold the
-    provider account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A
-    first pay-by-the-hour order grants the one-time Cloud trial credit — $10, converted into the
-    account's own currency — before that check. Every started hour is then rated at the pinned rate,
-    never exceeding the monthly price in a calendar month, and drawn from the balance with tax as a
-    `compute_usage` order. A card on file is never charged for these hours. `term_months` is ignored: a
-    metered machine has no term.
+     **Charges nothing now.** The same refusals as any order apply (verification, SSH keys, zones,
+    sizes), and three more: the account must be active, the range must be one we hold the provider
+    account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A first pay-
+    by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
+    currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
+    the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
+    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
+    has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -204,14 +204,14 @@ async def asyncio(
 ) -> ComputeServer | Error | None:
     """Order a server paid for by the hour from the account balance.
 
-     W43-47, `docs/687`. **Charges nothing now.** The same refusals as any order apply (verification, SSH
-    keys, zones, sizes), and three more: the account must be active, the range must be one we hold the
-    provider account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A
-    first pay-by-the-hour order grants the one-time Cloud trial credit — $10, converted into the
-    account's own currency — before that check. Every started hour is then rated at the pinned rate,
-    never exceeding the monthly price in a calendar month, and drawn from the balance with tax as a
-    `compute_usage` order. A card on file is never charged for these hours. `term_months` is ignored: a
-    metered machine has no term.
+     **Charges nothing now.** The same refusals as any order apply (verification, SSH keys, zones,
+    sizes), and three more: the account must be active, the range must be one we hold the provider
+    account for, and the balance must cover `min_funded_hours` (24) at the machine's rate. A first pay-
+    by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
+    currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
+    the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
+    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
+    has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the

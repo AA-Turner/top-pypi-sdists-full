@@ -68,7 +68,7 @@
 
 find_program(F2PY_EXECUTABLE NAMES f2py f2py${PYTHON_VERSION_MAJOR} )
 
-# XXX This is required to support NumPy < v0.15.0. See note in module documentation above.
+# XXX This is required to support NumPy < v1.15.0. See note in module documentation above.
 if(NOT F2PY_EXECUTABLE)
   find_package(NumPy)
   set(F2PY_EXECUTABLE "${PYTHON_EXECUTABLE}" "-m" "numpy.f2py")
@@ -105,7 +105,7 @@ if(F2PY_EXECUTABLE)
   execute_process(COMMAND "${F2PY_EXECUTABLE}" -v
                   OUTPUT_VARIABLE F2PY_VERSION_STRING
                   OUTPUT_STRIP_TRAILING_WHITESPACE)
-  if("${F2PY_VERSION_STRING}" MATCHES "^([0-9]+)(.([0-9+]))?(.([0-9+]))?$")
+  if("${F2PY_VERSION_STRING}" MATCHES "^([0-9]+)(\\.([0-9]+))?(\\.([0-9]+))?$")
     set(F2PY_VERSION_MAJOR ${CMAKE_MATCH_1})
     set(F2PY_VERSION_MINOR "${CMAKE_MATCH_3}")
     set(F2PY_VERSION_PATCH "${CMAKE_MATCH_5}")

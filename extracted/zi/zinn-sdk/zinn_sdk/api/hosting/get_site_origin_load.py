@@ -71,19 +71,19 @@ def sync_detailed(
 ) -> Response[Error | SiteOriginLoad]:
     """Is this site's server slow to answer, and what kind of request is slow.
 
-     s1014 ORIGINGUARD (docs/1110). Every 5 minutes the engine counts each hosted site's requests that
-    took 2 seconds or more at its server over the last 10 minutes, by kind (`own_jobs` — the site's own
-    scheduled tasks and our checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP
-    entry-process denials (the 508 a full PHP pool answers). `state` is `slow` only when the site was
-    over the line on EVERY check for 30 minutes (`watching` before that; `quiet` otherwise), so one busy
-    minute never shows. `page_cache_ratio` is the share of guest page views answered from the page
-    cache; `edge_hit_ratio` the site's own Cloudflare zone's cache hit rate over a day (null = not
-    measured). `checked_at` null means no check has been published; `blind` means the last check could
-    not read the logs — neither is "fine". Reads stored state only, never a vendor. RLS-scoped
-    (`sites.view`); out-of-scope or unknown is a `404`.
+     Every 5 minutes the engine counts each hosted site's requests that took 2 seconds or more at its
+    server over the last 10 minutes, by kind (`own_jobs` — the site's own scheduled tasks and our
+    checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP entry-process denials (the
+    508 a full PHP pool answers). `state` is `slow` only when the site was over the line on EVERY check
+    for 30 minutes (`watching` before that; `quiet` otherwise), so one busy minute never shows.
+    `page_cache_ratio` is the share of guest page views answered from the page cache; `edge_hit_ratio`
+    the site's own Cloudflare zone's cache hit rate over a day (null = not measured). `checked_at` null
+    means no check has been published; `blind` means the last check could not read the logs — neither is
+    "fine". Reads stored state only, never a vendor. RLS-scoped (`sites.view`); out-of-scope or unknown
+    is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -112,19 +112,19 @@ def sync(
 ) -> Error | SiteOriginLoad | None:
     """Is this site's server slow to answer, and what kind of request is slow.
 
-     s1014 ORIGINGUARD (docs/1110). Every 5 minutes the engine counts each hosted site's requests that
-    took 2 seconds or more at its server over the last 10 minutes, by kind (`own_jobs` — the site's own
-    scheduled tasks and our checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP
-    entry-process denials (the 508 a full PHP pool answers). `state` is `slow` only when the site was
-    over the line on EVERY check for 30 minutes (`watching` before that; `quiet` otherwise), so one busy
-    minute never shows. `page_cache_ratio` is the share of guest page views answered from the page
-    cache; `edge_hit_ratio` the site's own Cloudflare zone's cache hit rate over a day (null = not
-    measured). `checked_at` null means no check has been published; `blind` means the last check could
-    not read the logs — neither is "fine". Reads stored state only, never a vendor. RLS-scoped
-    (`sites.view`); out-of-scope or unknown is a `404`.
+     Every 5 minutes the engine counts each hosted site's requests that took 2 seconds or more at its
+    server over the last 10 minutes, by kind (`own_jobs` — the site's own scheduled tasks and our
+    checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP entry-process denials (the
+    508 a full PHP pool answers). `state` is `slow` only when the site was over the line on EVERY check
+    for 30 minutes (`watching` before that; `quiet` otherwise), so one busy minute never shows.
+    `page_cache_ratio` is the share of guest page views answered from the page cache; `edge_hit_ratio`
+    the site's own Cloudflare zone's cache hit rate over a day (null = not measured). `checked_at` null
+    means no check has been published; `blind` means the last check could not read the logs — neither is
+    "fine". Reads stored state only, never a vendor. RLS-scoped (`sites.view`); out-of-scope or unknown
+    is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -148,19 +148,19 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteOriginLoad]:
     """Is this site's server slow to answer, and what kind of request is slow.
 
-     s1014 ORIGINGUARD (docs/1110). Every 5 minutes the engine counts each hosted site's requests that
-    took 2 seconds or more at its server over the last 10 minutes, by kind (`own_jobs` — the site's own
-    scheduled tasks and our checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP
-    entry-process denials (the 508 a full PHP pool answers). `state` is `slow` only when the site was
-    over the line on EVERY check for 30 minutes (`watching` before that; `quiet` otherwise), so one busy
-    minute never shows. `page_cache_ratio` is the share of guest page views answered from the page
-    cache; `edge_hit_ratio` the site's own Cloudflare zone's cache hit rate over a day (null = not
-    measured). `checked_at` null means no check has been published; `blind` means the last check could
-    not read the logs — neither is "fine". Reads stored state only, never a vendor. RLS-scoped
-    (`sites.view`); out-of-scope or unknown is a `404`.
+     Every 5 minutes the engine counts each hosted site's requests that took 2 seconds or more at its
+    server over the last 10 minutes, by kind (`own_jobs` — the site's own scheduled tasks and our
+    checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP entry-process denials (the
+    508 a full PHP pool answers). `state` is `slow` only when the site was over the line on EVERY check
+    for 30 minutes (`watching` before that; `quiet` otherwise), so one busy minute never shows.
+    `page_cache_ratio` is the share of guest page views answered from the page cache; `edge_hit_ratio`
+    the site's own Cloudflare zone's cache hit rate over a day (null = not measured). `checked_at` null
+    means no check has been published; `blind` means the last check could not read the logs — neither is
+    "fine". Reads stored state only, never a vendor. RLS-scoped (`sites.view`); out-of-scope or unknown
+    is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -187,19 +187,19 @@ async def asyncio(
 ) -> Error | SiteOriginLoad | None:
     """Is this site's server slow to answer, and what kind of request is slow.
 
-     s1014 ORIGINGUARD (docs/1110). Every 5 minutes the engine counts each hosted site's requests that
-    took 2 seconds or more at its server over the last 10 minutes, by kind (`own_jobs` — the site's own
-    scheduled tasks and our checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP
-    entry-process denials (the 508 a full PHP pool answers). `state` is `slow` only when the site was
-    over the line on EVERY check for 30 minutes (`watching` before that; `quiet` otherwise), so one busy
-    minute never shows. `page_cache_ratio` is the share of guest page views answered from the page
-    cache; `edge_hit_ratio` the site's own Cloudflare zone's cache hit rate over a day (null = not
-    measured). `checked_at` null means no check has been published; `blind` means the last check could
-    not read the logs — neither is "fine". Reads stored state only, never a vendor. RLS-scoped
-    (`sites.view`); out-of-scope or unknown is a `404`.
+     Every 5 minutes the engine counts each hosted site's requests that took 2 seconds or more at its
+    server over the last 10 minutes, by kind (`own_jobs` — the site's own scheduled tasks and our
+    checks; `visitor_ajax`; `admin`; `translated_paths`; `pages`), plus PHP entry-process denials (the
+    508 a full PHP pool answers). `state` is `slow` only when the site was over the line on EVERY check
+    for 30 minutes (`watching` before that; `quiet` otherwise), so one busy minute never shows.
+    `page_cache_ratio` is the share of guest page views answered from the page cache; `edge_hit_ratio`
+    the site's own Cloudflare zone's cache hit rate over a day (null = not measured). `checked_at` null
+    means no check has been published; `blind` means the last check could not read the logs — neither is
+    "fine". Reads stored state only, never a vendor. RLS-scoped (`sites.view`); out-of-scope or unknown
+    is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

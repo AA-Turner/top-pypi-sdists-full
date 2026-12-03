@@ -78,16 +78,16 @@ def sync_detailed(
 ) -> Response[Error | GetAdsPaidGeoResponse200]:
     """Paid revenue by country and by campaign device, and what it proposes (za-168).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §PAIDGEO) —
-    never a network call in the request. Only conversion actions on stage 3 of the signal ladder (a
-    sale) count: `sales` and `revenue_minor` (integer minor units of `currency`) are PAID-customer
-    figures; sign-ups, trials and activations never move a country or a device. Country `verdict`:
-    `campaign` (at least `min_sales` sales and `country_share_pct` percent of the account's paid revenue
-    — proposed its own campaign), `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`:
-    `up` / `down` (with `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`,
-    `approved`, `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or
-    empty. `state` `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the
-    window (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
+    `revenue_minor` (integer minor units of `currency`) are PAID-customer figures; sign-ups, trials and
+    activations never move a country or a device. Country `verdict`: `campaign` (at least `min_sales`
+    sales and `country_share_pct` percent of the account's paid revenue — proposed its own campaign),
+    `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`: `up` / `down` (with
+    `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`, `approved`,
+    `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or empty. `state`
+    `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the window
+    (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
     `recommended`). `reading` is `null` before the first audit.
 
     Args:
@@ -119,16 +119,16 @@ def sync(
 ) -> Error | GetAdsPaidGeoResponse200 | None:
     """Paid revenue by country and by campaign device, and what it proposes (za-168).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §PAIDGEO) —
-    never a network call in the request. Only conversion actions on stage 3 of the signal ladder (a
-    sale) count: `sales` and `revenue_minor` (integer minor units of `currency`) are PAID-customer
-    figures; sign-ups, trials and activations never move a country or a device. Country `verdict`:
-    `campaign` (at least `min_sales` sales and `country_share_pct` percent of the account's paid revenue
-    — proposed its own campaign), `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`:
-    `up` / `down` (with `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`,
-    `approved`, `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or
-    empty. `state` `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the
-    window (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
+    `revenue_minor` (integer minor units of `currency`) are PAID-customer figures; sign-ups, trials and
+    activations never move a country or a device. Country `verdict`: `campaign` (at least `min_sales`
+    sales and `country_share_pct` percent of the account's paid revenue — proposed its own campaign),
+    `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`: `up` / `down` (with
+    `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`, `approved`,
+    `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or empty. `state`
+    `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the window
+    (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
     `recommended`). `reading` is `null` before the first audit.
 
     Args:
@@ -155,16 +155,16 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsPaidGeoResponse200]:
     """Paid revenue by country and by campaign device, and what it proposes (za-168).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §PAIDGEO) —
-    never a network call in the request. Only conversion actions on stage 3 of the signal ladder (a
-    sale) count: `sales` and `revenue_minor` (integer minor units of `currency`) are PAID-customer
-    figures; sign-ups, trials and activations never move a country or a device. Country `verdict`:
-    `campaign` (at least `min_sales` sales and `country_share_pct` percent of the account's paid revenue
-    — proposed its own campaign), `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`:
-    `up` / `down` (with `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`,
-    `approved`, `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or
-    empty. `state` `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the
-    window (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
+    `revenue_minor` (integer minor units of `currency`) are PAID-customer figures; sign-ups, trials and
+    activations never move a country or a device. Country `verdict`: `campaign` (at least `min_sales`
+    sales and `country_share_pct` percent of the account's paid revenue — proposed its own campaign),
+    `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`: `up` / `down` (with
+    `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`, `approved`,
+    `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or empty. `state`
+    `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the window
+    (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
     `recommended`). `reading` is `null` before the first audit.
 
     Args:
@@ -194,16 +194,16 @@ async def asyncio(
 ) -> Error | GetAdsPaidGeoResponse200 | None:
     """Paid revenue by country and by campaign device, and what it proposes (za-168).
 
-     Gated on `ads.view`. The latest reading the connection's daily audit stored (docs/1006 §PAIDGEO) —
-    never a network call in the request. Only conversion actions on stage 3 of the signal ladder (a
-    sale) count: `sales` and `revenue_minor` (integer minor units of `currency`) are PAID-customer
-    figures; sign-ups, trials and activations never move a country or a device. Country `verdict`:
-    `campaign` (at least `min_sales` sales and `country_share_pct` percent of the account's paid revenue
-    — proposed its own campaign), `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`:
-    `up` / `down` (with `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`,
-    `approved`, `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or
-    empty. `state` `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the
-    window (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
+     Gated on `ads.view`. The latest reading the connection's daily audit stored — never a network call
+    in the request. Only conversion actions on stage 3 of the signal ladder (a sale) count: `sales` and
+    `revenue_minor` (integer minor units of `currency`) are PAID-customer figures; sign-ups, trials and
+    activations never move a country or a device. Country `verdict`: `campaign` (at least `min_sales`
+    sales and `country_share_pct` percent of the account's paid revenue — proposed its own campaign),
+    `ownCampaign`, `excluded`, `belowShare`, `learning`. Device `verdict`: `up` / `down` (with
+    `proposed_modifier`), `hold`, `learning`, `deviceExcluded`. `outcome`: `queued`, `approved`,
+    `alreadyProposed`, `campaignsOff`, `bidsOff`, `refused:adBelowGood`, `noAdGroups`, or empty. `state`
+    `noPaidSignal` while the account has fewer than `min_account_sales` paid sales in the window
+    (nothing is judged). Every threshold is the customer's own (`value`, `null` = following
     `recommended`). `reading` is `null` before the first audit.
 
     Args:

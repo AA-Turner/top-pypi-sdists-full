@@ -15,6 +15,8 @@ T = TypeVar("T", bound="VectorUsage")
 class VectorUsage:
     """
     Attributes:
+        included (bool): Whether the organisation's plan includes the managed vector database. When `false` the meters
+            read zero and creating an index is refused; offer the plan that includes it.
         indexes_used (int):
         storage_bytes_used (int):
         queries_this_month (int):
@@ -24,6 +26,7 @@ class VectorUsage:
         queries_monthly_limit (int | None | Unset):
     """
 
+    included: bool
     indexes_used: int
     storage_bytes_used: int
     queries_this_month: int
@@ -34,6 +37,8 @@ class VectorUsage:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        included = self.included
+
         indexes_used = self.indexes_used
 
         storage_bytes_used = self.storage_bytes_used
@@ -64,6 +69,7 @@ class VectorUsage:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "included": included,
                 "indexes_used": indexes_used,
                 "storage_bytes_used": storage_bytes_used,
                 "queries_this_month": queries_this_month,
@@ -82,6 +88,8 @@ class VectorUsage:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        included = d.pop("included")
+
         indexes_used = d.pop("indexes_used")
 
         storage_bytes_used = d.pop("storage_bytes_used")
@@ -118,6 +126,7 @@ class VectorUsage:
         queries_monthly_limit = _parse_queries_monthly_limit(d.pop("queries_monthly_limit", UNSET))
 
         vector_usage = cls(
+            included=included,
             indexes_used=indexes_used,
             storage_bytes_used=storage_bytes_used,
             queries_this_month=queries_this_month,

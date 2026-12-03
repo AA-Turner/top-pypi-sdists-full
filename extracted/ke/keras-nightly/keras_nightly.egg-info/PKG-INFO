@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: keras-nightly
-Version: 3.16.0.dev2026120104
+Version: 3.16.0.dev2026120303
 Summary: Multi-backend Keras
 Author-email: Keras team <keras-users@googlegroups.com>
 License: Apache License 2.0
@@ -28,6 +28,10 @@ Requires-Dist: ml-dtypes
 Requires-Dist: packaging
 Provides-Extra: gcs
 Requires-Dist: etils[epath-gcs]; extra == "gcs"
+Provides-Extra: openvino
+Requires-Dist: keras-openvino~=3.16.0; extra == "openvino"
+Provides-Extra: mlx
+Requires-Dist: keras-mlx~=3.16.0; extra == "mlx"
 
 # Keras 3: Deep Learning for Humans
 

@@ -4,18 +4,19 @@ import json
 import random
 import string
 import time
-from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, Literal
 
 from apify_client._docs import docs_group
 from apify_client._logging import create_redirect_logger
+from apify_client._logging import logger as library_logger
 from apify_client._models import Run, RunResponse
 from apify_client._pagination import DEFAULT_CHUNK_SIZE
 from apify_client._resource_clients._resource_client import _TERMINAL_STATUSES, ResourceClient, ResourceClientAsync
 from apify_client._status_message_watcher import StatusMessageWatcher, StatusMessageWatcherAsync
-from apify_client._streamed_log import StreamedLog, StreamedLogAsync
+from apify_client._streamed_log import StreamedLog, StreamedLogAsync, resolve_since
 from apify_client._utils.encoding import encode_key_value_store_record_value
-from apify_client._utils.http import response_to_dict, to_safe_id
+from apify_client._utils.http import response_to_dict, to_safe_id, validate_response
 from apify_client._utils.time import to_seconds
 
 if TYPE_CHECKING:
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
         RequestQueueClientAsync,
     )
     from apify_client._resource_clients.dataset import DatasetItemsPage
-    from apify_client.types import Timeout
+    from apify_client.types import ActorInput, Timeout
 
 
 @docs_group('Resource clients')
@@ -59,21 +60,25 @@ class RunClient(ResourceClient):
             **kwargs,
         )
 
-    def get(self, *, timeout: Timeout = 'short') -> Run | None:
+    def get(self, *, wait_for_finish: timedelta | int | None = None, timeout: Timeout = 'short') -> Run | None:
         """Return information about the Actor run.
 
         https://docs.apify.com/api/v2#/reference/actor-runs/run-object/get-run
 
         Args:
-            timeout: Timeout for the API HTTP request.
+            wait_for_finish: The maximum time the server waits for the run to finish, as a `timedelta` or a number of
+                seconds. The API holds the response for at most 60 seconds.
+            timeout: Timeout for the API HTTP request. A timeout tier is extended by `wait_for_finish`, so the
+                request outlasts the time the API holds the response.
 
         Returns:
             The retrieved Actor run data.
         """
-        result = self._get(timeout=timeout)
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
+        result = self._get(timeout=request_timeout, waitForFinish=wait_for_finish_secs)
         if result is None:
             return None
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def update(
         self,
@@ -102,7 +107,7 @@ class RunClient(ResourceClient):
             isStatusMessageTerminal=is_status_message_terminal,
             generalAccess=general_access,
         )
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def delete(self, *, timeout: Timeout = 'short') -> None:
         """Delete the run.
@@ -135,7 +140,7 @@ class RunClient(ResourceClient):
             timeout=timeout,
         )
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def wait_for_finish(
         self,
@@ -163,14 +168,14 @@ class RunClient(ResourceClient):
         if response is None:
             return None
 
-        return Run.model_validate(response)
+        return validate_response(Run, response)
 
     def metamorph(
         self,
         *,
         target_actor_id: str,
         target_actor_build: str | None = None,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         content_type: str | None = None,
         timeout: Timeout = 'medium',
     ) -> Run:
@@ -183,10 +188,9 @@ class RunClient(ResourceClient):
             target_actor_build: The build of the target Actor. It can be either a build tag or build number.
                 By default, the run uses the build specified in the default run configuration for the target Actor
                 (typically the latest build).
-            run_input: The input to pass to the new run. Accepts the same values as
-                `KeyValueStoreClient.set_record`, including an `io.IOBase` stream such as an open file, an iterable
-                of byte chunks, or a streamed `HttpResponse`, which are uploaded in chunks without being held in
-                memory. Streaming is experimental, and its behavior may change in future versions.
+            run_input: The input to pass to the new run. See `ActorInput` for the accepted values. A stream, such as an
+                open file, an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without being
+                held in memory. Streaming is experimental, and its behavior may change in future versions.
             content_type: The content type of the input.
             timeout: Timeout for the API HTTP request.
 
@@ -209,7 +213,7 @@ class RunClient(ResourceClient):
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def resurrect(
         self,
@@ -264,7 +268,7 @@ class RunClient(ResourceClient):
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def reboot(self, *, timeout: Timeout = 'medium') -> Run:
         """Reboot an Actor run. Only runs that are running, i.e. runs with status RUNNING can be rebooted.
@@ -283,7 +287,7 @@ class RunClient(ResourceClient):
             timeout=timeout,
         )
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def dataset(self) -> DatasetClient:
         """Get the client for the default dataset of the Actor run.
@@ -345,23 +349,29 @@ class RunClient(ResourceClient):
         self,
         to_logger: logging.Logger | None = None,
         *,
-        from_start: bool = True,
+        since: datetime | None = None,
+        from_start: bool | None = None,
         timeout: Timeout = 'long',
     ) -> StreamedLog:
         """Get `StreamedLog` instance that can be used to redirect logs.
 
-         `StreamedLog` can be explicitly started and stopped or used as a context manager.
+         `StreamedLog` can be explicitly started and stopped or used as a context manager. When the platform closes
+         the log stream while the run is still going, for example after the run has logged nothing for several
+         minutes, the stream is reopened and the redirection resumes after the last redirected message.
 
         Args:
             to_logger: `Logger` used for logging the redirected messages. If not provided, a new logger is created
-            from_start: If `True`, all logs from the start of the Actor run will be redirected. If `False`, only newly
-                arrived logs will be redirected. This can be useful for redirecting only a small portion of relevant
-                logs for long-running Actors in stand-by.
+            since: Redirect only the log messages logged at this time or later. A naive datetime is treated as UTC.
+                If `None`, the whole log is redirected. Redirecting only the recent messages can be useful for
+                long-running Actors, such as Server Actors.
+            from_start: Deprecated, use `since` instead. `True` is the same as `since=None`, and `False` the same as
+                `since=datetime.now(tz=UTC)`. Will be removed in v4.
             timeout: Timeout for the API HTTP request.
 
         Returns:
             `StreamedLog` instance for redirected logs.
         """
+        since = resolve_since(since=since, from_start=from_start)
         run_data = self.get(timeout=timeout)
         run_id = f'runId:{run_data.id}' if run_data and run_data.id else ''
 
@@ -382,7 +392,7 @@ class RunClient(ResourceClient):
             name = ' '.join(part for part in (actor_name, run_id) if part)
             to_logger = create_redirect_logger(f'apify.{name}')
 
-        return StreamedLog(log_client=self.log(), to_logger=to_logger, from_start=from_start)
+        return StreamedLog(log_client=self.log(), to_logger=to_logger, since=since)
 
     def charge(
         self,
@@ -594,6 +604,39 @@ class RunClient(ResourceClient):
             if end is not None and position >= end:
                 return
 
+    def _wait_with_logs(
+        self,
+        *,
+        logger: logging.Logger | Literal['default'] | None,
+        wait_duration: timedelta | None,
+        timeout: Timeout,
+    ) -> Run | None:
+        """Wait for the run to finish while redirecting its log and status messages to `logger`.
+
+        `'default'` redirects to a logger named after the Actor and run, and `None` waits without any redirection. A
+        failure to set up the redirection never fails the wait: the run is then waited for without it.
+        """
+        if logger is None:
+            return self.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
+        to_logger = None if logger == 'default' else logger
+
+        try:
+            # With the default logger, each helper rebuilds the same redirect logger from scratch, so both must exist
+            # before either starts polling; otherwise the streamed log reconfigures a logger the status watcher thread
+            # is already writing into.
+            status_watcher = self.get_status_message_watcher(to_logger=to_logger)
+            streamed_log = self.get_streamed_log(to_logger=to_logger)
+        except Exception as exc:
+            # The run has already started, so the caller must get it even when the redirection cannot be set up.
+            library_logger.warning(
+                'Waiting for run %s without log redirection, which could not be set up: %r', self.resource_id, exc
+            )
+            return self.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
+        with status_watcher, streamed_log:
+            return self.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
 
 @docs_group('Resource clients')
 class RunClientAsync(ResourceClientAsync):
@@ -616,21 +659,25 @@ class RunClientAsync(ResourceClientAsync):
             **kwargs,
         )
 
-    async def get(self, *, timeout: Timeout = 'short') -> Run | None:
+    async def get(self, *, wait_for_finish: timedelta | int | None = None, timeout: Timeout = 'short') -> Run | None:
         """Return information about the Actor run.
 
         https://docs.apify.com/api/v2#/reference/actor-runs/run-object/get-run
 
         Args:
-            timeout: Timeout for the API HTTP request.
+            wait_for_finish: The maximum time the server waits for the run to finish, as a `timedelta` or a number of
+                seconds. The API holds the response for at most 60 seconds.
+            timeout: Timeout for the API HTTP request. A timeout tier is extended by `wait_for_finish`, so the
+                request outlasts the time the API holds the response.
 
         Returns:
             The retrieved Actor run data.
         """
-        result = await self._get(timeout=timeout)
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
+        result = await self._get(timeout=request_timeout, waitForFinish=wait_for_finish_secs)
         if result is None:
             return None
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def update(
         self,
@@ -659,7 +706,7 @@ class RunClientAsync(ResourceClientAsync):
             isStatusMessageTerminal=is_status_message_terminal,
             generalAccess=general_access,
         )
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def abort(self, *, gracefully: bool | None = None, timeout: Timeout = 'medium') -> Run:
         """Abort the Actor run which is starting or currently running and return its details.
@@ -682,7 +729,7 @@ class RunClientAsync(ResourceClientAsync):
             timeout=timeout,
         )
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def wait_for_finish(
         self,
@@ -706,7 +753,7 @@ class RunClientAsync(ResourceClientAsync):
             wait_duration=wait_duration,
             timeout=timeout,
         )
-        return Run.model_validate(response) if response is not None else None
+        return validate_response(Run, response) if response is not None else None
 
     async def delete(self, *, timeout: Timeout = 'short') -> None:
         """Delete the run.
@@ -723,7 +770,7 @@ class RunClientAsync(ResourceClientAsync):
         *,
         target_actor_id: str,
         target_actor_build: str | None = None,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         content_type: str | None = None,
         timeout: Timeout = 'medium',
     ) -> Run:
@@ -736,10 +783,9 @@ class RunClientAsync(ResourceClientAsync):
             target_actor_build: The build of the target Actor. It can be either a build tag or build number.
                 By default, the run uses the build specified in the default run configuration for the target Actor
                 (typically the latest build).
-            run_input: The input to pass to the new run. Accepts the same values as
-                `KeyValueStoreClientAsync.set_record`, including an `io.IOBase` stream such as an open file, an iterable
-                of byte chunks, or a streamed `HttpResponse`, which are uploaded in chunks without being held in
-                memory. Streaming is experimental, and its behavior may change in future versions.
+            run_input: The input to pass to the new run. See `ActorInput` for the accepted values. A stream, such as an
+                open file, an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without being
+                held in memory. Streaming is experimental, and its behavior may change in future versions.
             content_type: The content type of the input.
             timeout: Timeout for the API HTTP request.
 
@@ -765,7 +811,7 @@ class RunClientAsync(ResourceClientAsync):
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def resurrect(
         self,
@@ -820,7 +866,7 @@ class RunClientAsync(ResourceClientAsync):
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def reboot(self, *, timeout: Timeout = 'medium') -> Run:
         """Reboot an Actor run. Only runs that are running, i.e. runs with status RUNNING can be rebooted.
@@ -839,7 +885,7 @@ class RunClientAsync(ResourceClientAsync):
             timeout=timeout,
         )
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def dataset(self) -> DatasetClientAsync:
         """Get the client for the default dataset of the Actor run.
@@ -901,23 +947,29 @@ class RunClientAsync(ResourceClientAsync):
         self,
         to_logger: logging.Logger | None = None,
         *,
-        from_start: bool = True,
+        since: datetime | None = None,
+        from_start: bool | None = None,
         timeout: Timeout = 'long',
     ) -> StreamedLogAsync:
         """Get `StreamedLog` instance that can be used to redirect logs.
 
-         `StreamedLog` can be explicitly started and stopped or used as a context manager.
+         `StreamedLog` can be explicitly started and stopped or used as a context manager. When the platform closes
+         the log stream while the run is still going, for example after the run has logged nothing for several
+         minutes, the stream is reopened and the redirection resumes after the last redirected message.
 
         Args:
             to_logger: `Logger` used for logging the redirected messages. If not provided, a new logger is created
-            from_start: If `True`, all logs from the start of the Actor run will be redirected. If `False`, only newly
-                arrived logs will be redirected. This can be useful for redirecting only a small portion of relevant
-                logs for long-running Actors in stand-by.
+            since: Redirect only the log messages logged at this time or later. A naive datetime is treated as UTC.
+                If `None`, the whole log is redirected. Redirecting only the recent messages can be useful for
+                long-running Actors, such as Server Actors.
+            from_start: Deprecated, use `since` instead. `True` is the same as `since=None`, and `False` the same as
+                `since=datetime.now(tz=UTC)`. Will be removed in v4.
             timeout: Timeout for the API HTTP request.
 
         Returns:
             `StreamedLog` instance for redirected logs.
         """
+        since = resolve_since(since=since, from_start=from_start)
         run_data = await self.get(timeout=timeout)
         run_id = f'runId:{run_data.id}' if run_data and run_data.id else ''
 
@@ -938,7 +990,7 @@ class RunClientAsync(ResourceClientAsync):
             name = ' '.join(part for part in (actor_name, run_id) if part)
             to_logger = create_redirect_logger(f'apify.{name}')
 
-        return StreamedLogAsync(log_client=self.log(), to_logger=to_logger, from_start=from_start)
+        return StreamedLogAsync(log_client=self.log(), to_logger=to_logger, since=since)
 
     async def charge(
         self,
@@ -1152,3 +1204,36 @@ class RunClientAsync(ResourceClientAsync):
             position += page_limit
             if end is not None and position >= end:
                 return
+
+    async def _wait_with_logs(
+        self,
+        *,
+        logger: logging.Logger | Literal['default'] | None,
+        wait_duration: timedelta | None,
+        timeout: Timeout,
+    ) -> Run | None:
+        """Wait for the run to finish while redirecting its log and status messages to `logger`.
+
+        `'default'` redirects to a logger named after the Actor and run, and `None` waits without any redirection. A
+        failure to set up the redirection never fails the wait: the run is then waited for without it.
+        """
+        if logger is None:
+            return await self.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
+        to_logger = None if logger == 'default' else logger
+
+        try:
+            # With the default logger, each helper rebuilds the same redirect logger from scratch, so both must exist
+            # before either starts polling; otherwise the streamed log reconfigures a logger the status watcher task
+            # is already writing into.
+            status_watcher = await self.get_status_message_watcher(to_logger=to_logger)
+            streamed_log = await self.get_streamed_log(to_logger=to_logger)
+        except Exception as exc:
+            # The run has already started, so the caller must get it even when the redirection cannot be set up.
+            library_logger.warning(
+                'Waiting for run %s without log redirection, which could not be set up: %r', self.resource_id, exc
+            )
+            return await self.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
+        async with status_watcher, streamed_log:
+            return await self.wait_for_finish(wait_duration=wait_duration, timeout=timeout)

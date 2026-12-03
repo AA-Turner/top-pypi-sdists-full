@@ -83,8 +83,7 @@ def sync_detailed(
     landing-page read of every product that spent, out-of-stock products still spending (linked to the
     stock pause), and product-level waste — spend with no sale over the threshold (the customer's own,
     or Recommended: the account's own cost per sale) — with each exclusion queued for approval. Read
-    from our own row; the audit runs in the connection's daily Temporal child, never in the request
-    (docs/1006 §80).
+    from our own row; the audit runs in the connection's daily Temporal child, never in the request.
 
     Args:
         connection_id (UUID):
@@ -120,8 +119,7 @@ def sync(
     landing-page read of every product that spent, out-of-stock products still spending (linked to the
     stock pause), and product-level waste — spend with no sale over the threshold (the customer's own,
     or Recommended: the account's own cost per sale) — with each exclusion queued for approval. Read
-    from our own row; the audit runs in the connection's daily Temporal child, never in the request
-    (docs/1006 §80).
+    from our own row; the audit runs in the connection's daily Temporal child, never in the request.
 
     Args:
         connection_id (UUID):
@@ -152,8 +150,7 @@ async def asyncio_detailed(
     landing-page read of every product that spent, out-of-stock products still spending (linked to the
     stock pause), and product-level waste — spend with no sale over the threshold (the customer's own,
     or Recommended: the account's own cost per sale) — with each exclusion queued for approval. Read
-    from our own row; the audit runs in the connection's daily Temporal child, never in the request
-    (docs/1006 §80).
+    from our own row; the audit runs in the connection's daily Temporal child, never in the request.
 
     Args:
         connection_id (UUID):
@@ -187,8 +184,7 @@ async def asyncio(
     landing-page read of every product that spent, out-of-stock products still spending (linked to the
     stock pause), and product-level waste — spend with no sale over the threshold (the customer's own,
     or Recommended: the account's own cost per sale) — with each exclusion queued for approval. Read
-    from our own row; the audit runs in the connection's daily Temporal child, never in the request
-    (docs/1006 §80).
+    from our own row; the audit runs in the connection's daily Temporal child, never in the request.
 
     Args:
         connection_id (UUID):

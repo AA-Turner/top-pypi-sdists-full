@@ -19,6 +19,8 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from typing import Optional, Set
 from typing_extensions import Self
@@ -31,9 +33,11 @@ class MetricsDatasetParameterSchema(BaseModel):
     friendly_name: StrictStr = Field(description="User facing name of the parameter.")
     description: StrictStr = Field(description="Description of the parameter.")
     parameter_type: Optional[StrictStr] = 'dataset'
+    dataset_kind: Optional[DatasetKind] = None
+    ml_task_type: Optional[MLTaskType] = None
     model_problem_type: Optional[ModelProblemType] = None
     optional: Optional[StrictBool] = Field(default=False, description="Boolean denoting if the parameter is optional.")
-    __properties: ClassVar[List[str]] = ["parameter_key", "friendly_name", "description", "parameter_type", "model_problem_type", "optional"]
+    __properties: ClassVar[List[str]] = ["parameter_key", "friendly_name", "description", "parameter_type", "dataset_kind", "ml_task_type", "model_problem_type", "optional"]
 
     @field_validator('parameter_type')
     def parameter_type_validate_enum(cls, value):
@@ -84,6 +88,16 @@ class MetricsDatasetParameterSchema(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # set to None if dataset_kind (nullable) is None
+        # and model_fields_set contains the field
+        if self.dataset_kind is None and "dataset_kind" in self.model_fields_set:
+            _dict['dataset_kind'] = None
+
+        # set to None if ml_task_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.ml_task_type is None and "ml_task_type" in self.model_fields_set:
+            _dict['ml_task_type'] = None
+
         # set to None if model_problem_type (nullable) is None
         # and model_fields_set contains the field
         if self.model_problem_type is None and "model_problem_type" in self.model_fields_set:
@@ -105,6 +119,8 @@ class MetricsDatasetParameterSchema(BaseModel):
             "friendly_name": obj.get("friendly_name"),
             "description": obj.get("description"),
             "parameter_type": obj.get("parameter_type") if obj.get("parameter_type") is not None else 'dataset',
+            "dataset_kind": obj.get("dataset_kind"),
+            "ml_task_type": obj.get("ml_task_type"),
             "model_problem_type": obj.get("model_problem_type"),
             "optional": obj.get("optional") if obj.get("optional") is not None else False
         })

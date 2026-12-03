@@ -63,10 +63,10 @@ class PipelineRunTraceResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.pipeline_run_trace_response_execution_context import (
-            PipelineRunTraceResponseExecutionContext,
+            PipelineRunTraceResponseExecutionContext,  # noqa: PLC0415
         )
         from ..models.pipeline_run_trace_response_steps_item import (
-            PipelineRunTraceResponseStepsItem,
+            PipelineRunTraceResponseStepsItem,  # noqa: PLC0415
         )
 
         d = dict(src_dict)

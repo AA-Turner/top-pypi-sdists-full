@@ -6,37 +6,10 @@ import numpy.typing as npt
 from numpy.typing import NDArray
 
 @final
-class PolynomialPhaseEstimate(tuple[float, float, float]):
-    """Polynomial-phase estimate: carrier frequency, chirp rate, and a rough
-    SNR confidence.
-
-    Attributes
-    ----------
-    freq_norm : float
-        frequency, cycles/sample, in [-0.5, 0.5).
-    rate_norm : float
-        chirp rate, cycles/sample^2.
-    snr_db : float
-        winning-row peak-to-mean (rough confidence).
-    """
-
-    @property
-    def freq_norm(self) -> float:
-        """frequency, cycles/sample, in [-0.5, 0.5)."""
-
-    @property
-    def rate_norm(self) -> float:
-        """chirp rate, cycles/sample^2."""
-
-    @property
-    def snr_db(self) -> float:
-        """winning-row peak-to-mean (rough confidence)."""
-
-@final
-class ReceiverStatus(tuple[int, float, float, float, float, int, int, float, float, float, float, int, int, int, int]):
+class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, float, float, float, float, int, int, int, int]):
     """AsyncDsssReceiver's status record: state (0 searching, 1 refining, 2
-    tracking, 4 lost), the live estimates, both lock flags, and the two clocks
-    in input samples.
+    tracking, 4 lost), the live estimates, the five lock flags, and the two
+    clocks in input samples.
 
     Attributes
     ----------
@@ -54,6 +27,12 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, float, flo
         Presence flag: the Dll's lock detector.
     locked : int
         Health flag: the symbol-lock detector.
+    carrier_locked : int
+        The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), dp_carrier_nda_get_locked().
+    demod_carrier_locked : int
+        The demodulator's (loop 2's) carrier lock detector, dp_mpsk_receiver_get_locked(); 0 with no demodulator built.
+    sync_locked : int
+        The demodulator's timing (sync) lock detector, dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, the five flags the error-rate window opens on, each read as up only while `state` is tracking: the flags of a receiver searching or refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate window").
     lock_metric : float
         cos(2*phi) over the symbols, drives `locked`.
     lock_threshold : float
@@ -110,6 +89,29 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, float, flo
     @property
     def locked(self) -> int:
         """Health flag: the symbol-lock detector."""
+
+    @property
+    def carrier_locked(self) -> int:
+        """The pre-despread carrier loop's lock detector (loop 1, the NDA
+        tracker), dp_carrier_nda_get_locked().
+        """
+
+    @property
+    def demod_carrier_locked(self) -> int:
+        """The demodulator's (loop 2's) carrier lock detector,
+        dp_mpsk_receiver_get_locked(); 0 with no demodulator built.
+        """
+
+    @property
+    def sync_locked(self) -> int:
+        """The demodulator's timing (sync) lock detector,
+        dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With
+        `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`,
+        the five flags the error-rate window opens on, each read as up only
+        while `state` is tracking: the flags of a receiver searching or
+        refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md,
+        "The error-rate window").
+        """
 
     @property
     def lock_metric(self) -> float:
@@ -153,11 +155,11 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, float, flo
         """
 
 @final
-class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, float, float, float, float, int, int, int, int]):
+class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, float, float, float, float, int, int, int, int]):
     """One AsyncDsssPool receiver's status record, read after the controller's
     step: state (1 refining, 2 tracking, 3 idle, 4 lost; a pooled receiver
-    never searches), the live estimates, both lock flags, and the two clocks in
-    input samples.
+    never searches), the live estimates, the five lock flags, and the two
+    clocks in input samples.
 
     Attributes
     ----------
@@ -175,6 +177,12 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, float,
         Presence flag: the Dll's lock detector.
     locked : int
         Health flag: the symbol-lock detector.
+    carrier_locked : int
+        The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), dp_carrier_nda_get_locked().
+    demod_carrier_locked : int
+        The demodulator's (loop 2's) carrier lock detector, dp_mpsk_receiver_get_locked(); 0 with no demodulator built.
+    sync_locked : int
+        The demodulator's timing (sync) lock detector, dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, the five flags the error-rate window opens on, each read as up only while `state` is tracking: the flags of a receiver searching or refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate window").
     lock_metric : float
         cos(2*phi) over the symbols, drives `locked`.
     lock_threshold : float
@@ -231,6 +239,29 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, float,
     @property
     def locked(self) -> int:
         """Health flag: the symbol-lock detector."""
+
+    @property
+    def carrier_locked(self) -> int:
+        """The pre-despread carrier loop's lock detector (loop 1, the NDA
+        tracker), dp_carrier_nda_get_locked().
+        """
+
+    @property
+    def demod_carrier_locked(self) -> int:
+        """The demodulator's (loop 2's) carrier lock detector,
+        dp_mpsk_receiver_get_locked(); 0 with no demodulator built.
+        """
+
+    @property
+    def sync_locked(self) -> int:
+        """The demodulator's timing (sync) lock detector,
+        dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With
+        `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`,
+        the five flags the error-rate window opens on, each read as up only
+        while `state` is tracking: the flags of a receiver searching or
+        refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md,
+        "The error-rate window").
+        """
 
     @property
     def lock_metric(self) -> float:
@@ -1214,155 +1245,6 @@ class BurstDespreader:
         """
 
 @final
-class PolynomialPhaseEstimator:
-    """Create a polynomial-phase estimator.
-
-    Parameters
-    ----------
-    max_len : int, default 4096
-        Maximum input sequence length (>= 4).
-    max_rate : float, default 0.0
-        Chirp-rate search half-span (cycles/sample^2); 0 searches frequency
-        only (a single FFT — near-static Doppler).
-
-    Examples
-    --------
-    Create with defaults:
-
-    >>> from doppler.dsss import PolynomialPhaseEstimator
-    >>> obj = PolynomialPhaseEstimator()
-
-    """
-
-    def __init__(self, max_len: int = 4096, max_rate: float = 0.0) -> None: ...
-    def reset(self) -> None:
-        """Do nothing — the estimator keeps no running state between calls.
-
-        A feedforward analyzer computes each estimate purely from the segment
-        it is handed, so there is nothing to clear. The method exists only to
-        satisfy the common object protocol; calling it is always safe and has
-        no effect.
-
-        Examples
-        --------
-        >>> from doppler.dsss import PolynomialPhaseEstimator
-        >>> p = PolynomialPhaseEstimator(max_len=512, max_rate=0.0)
-        >>> p.reset()   # no-op: an estimate depends only on the next
-        >>> #           segment
-
-        """
-
-    def estimate(self, x: complex, /) -> PolynomialPhaseEstimate:
-        """Estimate (freq, chirp-rate) of a complex sequence by dechirp and FFT
-        peak search over the chirp-rate hypotheses.
-
-        Runs the full 2-D matched-filter search in one shot: for each
-        chirp-rate hypothesis the segment is dechirped and FFT-ed, and the peak
-        of the resulting surface — refined sub-bin by parabolic interpolation
-        on both axes — gives the estimate. With max_rate = 0 the rate axis
-        collapses to a single FFT (pure Doppler) and the returned rate is
-        forced to exactly 0.
-
-        Feed a segment whose modulation has already been stripped (data-aided
-        by the known symbols, or non-data-aided by the M-th-power trick —
-        remembering that raising to the M-th power scales both returned values
-        by M). The result carries freq_norm (cycles/sample), rate_norm
-        (cycles/sample^2), and snr_db (a rough peak-to-mean confidence).
-
-        Parameters
-        ----------
-        x : complex
-            Complex segment (modulation already stripped by the caller).
-
-        Returns
-        -------
-        PolynomialPhaseEstimate
-            The estimate; all fields are zeroed if n_in is out of range.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from doppler.dsss import PolynomialPhaseEstimator
-        >>> m = np.arange(512)
-        >>> f, r = 0.05, 1e-5               # true Doppler + chirp rate
-        >>> x = np.exp(2j*np.pi*(f*m + 0.5*r*m*m)).astype(np.complex64)
-        >>> p = PolynomialPhaseEstimator(max_len=512, max_rate=5e-5)
-        >>> e = p.estimate(x)                        # one-shot coherent search
-        >>> round(e.freq_norm, 4), round(e.rate_norm, 7)
-        (0.0501, 1e-05)
-
-        """
-
-    @property
-    def max_len(self) -> int:
-        """max input length (sizes the plan/scratch)."""
-
-    @property
-    def nfft(self) -> int:
-        """zero-padded transform length: 4 * next_pow_two (max_len). The 4x is
-        deliberate -- a finer frequency grid before the parabolic peak
-        refinement, which matters because the input is often short (preamble
-        partials, symbol streams). It also sizes `buf`, `spec` and `mag`, so
-        the footprint is 4x what a bare next-pow2 would suggest.
-        """
-
-    @property
-    def max_rate(self) -> float:
-        """chirp-rate search half-span (cycles/sample^2)."""
-
-    @property
-    def n_rate(self) -> int:
-        """number of chirp-rate hypotheses (1 if max_rate=0)."""
-
-    def destroy(self) -> None:
-        """Release the underlying C resources immediately.
-
-        Ordinarily unnecessary: the resources are freed when the object is
-        garbage-collected. Call this to release them at a definite point
-        instead, or use the object as a context manager, which calls it on
-        exit.
-
-        Idempotent: calling it again on an already-released object does
-        nothing. Every other method raises ``RuntimeError`` once it has run.
-        """
-
-    def __enter__(self) -> "PolynomialPhaseEstimator":
-        """Enter a context manager, returning this object.
-
-        Lets a PolynomialPhaseEstimator be used in a `with` statement so its C
-        resources are released deterministically on exit rather than at
-        collection time.
-
-        Returns
-        -------
-        PolynomialPhaseEstimator
-            This same object, not a copy.
-        """
-
-    def __exit__(
-        self,
-        exc_type: object | None = ...,
-        exc: object | None = ...,
-        tb: object | None = ...,
-        /,
-    ) -> None:
-        """Exit a context manager, releasing the PolynomialPhaseEstimator.
-
-        Equivalent to calling `destroy()`. Returns ``None``, so an exception
-        raised inside the `with` body propagates normally; this never
-        suppresses one.
-
-        Parameters
-        ----------
-        exc_type : object | None
-            Exception class, or None. Ignored.
-        exc : object | None
-            Exception instance, or None. Ignored.
-        tb : object | None
-            Traceback object, or None. Ignored.
-        """
-
-@final
 class BurstDemod:
     """Demodulate one captured burst's frame, feedforward and with no tracking
     loops.
@@ -1942,6 +1824,22 @@ class DsssReceiver:
         -> RateConverter -> MpskReceiver in sequence and demodulated symbols
         are returned. Accepts any block size; state carries across calls.
 
+        **No symbol is dropped** while the code loop stays within its rate
+        headroom (dp_dll_steps_max_out(): twice nominal); a loop past it, as
+        one acquiring can be, drops partials inside the Dll, before they reach
+        this receiver. Symbols held by an earlier call are delivered first, in
+        order. A call consumes its input only when nothing stays held after
+        that and its symbols fit: `P(x_len)` (see
+        dp_dsss_receiver_steps_max_out()) is at most the room left in out plus
+        the store, which holds what one call of a code period can produce. What
+        does not fit in out is held for the next call. A call that cannot
+        consume returns what it delivered and takes nothing:
+        dp_dsss_receiver_get_consumed() reads 0, and the caller calls again
+        with the same x. A C caller that sizes out below
+        dp_dsss_receiver_steps_max_out() for a call longer than a code period
+        meets this every time, so it must check consumed() or size out from
+        that function, as the Python binding does.
+
         While searching, samples feed the embedded search and nothing is
         emitted (0 return is normal, not an error). The moment a hit fires,
         `Dll`/`RateConverter`/`MpskReceiver` are built and seeded from it, and
@@ -1965,8 +1863,9 @@ class DsssReceiver:
         Returns
         -------
         NDArray[np.complex64]
-            Number of symbols written (0 while searching, or while tracking
-            with not yet a full symbol's worth of input).
+            Number of symbols written: held ones first, then this call's; 0
+            while searching with nothing held, or while tracking with not yet a
+            full symbol's worth of input.
 
         Examples
         --------
@@ -2006,14 +1905,37 @@ class DsssReceiver:
 
         """
 
-    def steps_max_out(self) -> int:
-        """Output capacity hint for dp_dsss_receiver_steps().
+    def steps_max_out(self, x_len: int, /) -> int:
+        """The capacity that lets the next steps() call on x_len samples
+        deliver everything it can: the symbols held, plus the most the call can
+        produce.
+
+        Sized to this, a call never holds and never refuses its input
+        (dp_dsss_receiver_steps()), which is how the Python binding calls it.
+        The most a call can produce, `P(x_len)`, is bounded by the chain's
+        structure, not by the nominal rate: the call runs at most `x_len +
+        tsamps - 1` samples through the tracking chain (the carry); the Dll
+        emits at most dp_dll_steps_max_out() of them; the RateConverter at most
+        `ceil(ratio x n) + 1` of `n` partials (`ratio` fixed by configuration);
+        MpskReceiver at most one symbol per input; and the hand-over a hit
+        makes rebuilds the Dll and the RateConverter, one more close and one
+        more output. A call holds at most one hand-over: tracking never returns
+        to searching except through reset(). So `P(x_len) = ceil(ratio x
+        dp_dll_steps_max_out(dll, x_len + tsamps - 1)) + 1 + ceil(segments x
+        ratio) + 1`. A symbol may be shorter than a code period here, so a call
+        that completes a carried period can make many symbols (#2469's
+        127-chip, 250 ksym/s case: 31.75 a period); the bound carries them. A
+        Debug build aborts on a call that produces more than it.
+
+        Parameters
+        ----------
+        x_len : int
+            Input samples the call will be given.
 
         Returns
         -------
         int
-            Always 0: size out from the input length x_len, which is always
-            enough (at most one symbol per input sample).
+            Held symbols plus `P(x_len)`; SIZE_MAX if that overflows.
         """
 
     def configure_search_raw(self, doppler_bins: int, n_noncoh: int) -> None:
@@ -2248,6 +2170,12 @@ class DsssReceiver:
         """
 
     @property
+    def consumed(self) -> int:
+        """Inputs the last dp_dsss_receiver_steps() call took: its x_len, or 0
+        when it held its input back.
+        """
+
+    @property
     def tracking(self) -> int:
         """Routing state: searching or tracking."""
 
@@ -2286,6 +2214,12 @@ class DsssReceiver:
     @property
     def norm_freq(self) -> float:
         """MpskReceiver's tracked carrier frequency; 0.0 while searching."""
+
+    @property
+    def settle_time(self) -> float:
+        """Symbols a track emits before its demodulator has settled: where a
+        steady-state measurement of a track's symbols may start.
+        """
 
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
@@ -2459,8 +2393,8 @@ class AsyncDsssReceiver:
         the hand-over sample. Past half a row, the carrier loop meets it
         outside its budgeted edge, and its lock time is the pull-in's, not the
         budget's (the design page, §2.3). False is sized on the nearer row: it
-        is accepted only while half the search's Doppler row, `chip_rate /
-        (code_len * coherent_bins)`, is inside the carrier loop's acquisition
+        is accepted only while half the search's Doppler row, `chip_rate / (2 *
+        code_len * coherent_bins)`, is inside the carrier loop's acquisition
         bound, ASYNC_DSSS_RX_CARRIER_PULLIN_HZ: that is `coherent_bins >=
         ASYNC_DSSS_RX_NO_REFINE_MIN_BINS(bn)`, with `bn` the receiver's carrier
         bandwidth (dp_async_dsss_receiver_carrier_bn()): 25 at 0.04, at any
@@ -2556,6 +2490,22 @@ class AsyncDsssReceiver:
     ) -> NDArray[np.complex64]:
         """Stream raw cf32 samples; emit demodulated symbols once tracking.
 
+        **No symbol is dropped** while the code loop stays within its rate
+        headroom (dp_dll_steps_max_out(): twice nominal); a loop past it, as
+        one acquiring can be, drops partials inside the Dll, before they reach
+        this receiver. Symbols held by an earlier call are delivered first, in
+        order. A call consumes its input only when nothing stays held after
+        that and its symbols fit: `P(x_len)` (see
+        dp_async_dsss_receiver_steps_max_out()) is at most the room left in out
+        plus the store, which holds what one call of a code period can produce.
+        What does not fit in out is held for the next call. A call that cannot
+        consume returns what it delivered and takes nothing:
+        dp_async_dsss_receiver_get_consumed() reads 0, and the caller calls
+        again with the same x. A C caller that sizes out below
+        dp_async_dsss_receiver_steps_max_out() for a call longer than a code
+        period meets this every time, so it must check consumed() or size out
+        from that function, as the Python binding does.
+
         Drives the state machine. It emits nothing while searching or refining
         (an empty return is normal, not an error): a hit seeds the
         frozen-carrier refine chain, `CarrierAcquisition` sharpens the coarse
@@ -2588,8 +2538,9 @@ class AsyncDsssReceiver:
         Returns
         -------
         NDArray[np.complex64]
-            Number of symbols written: 0 while searching, refining or lost, or
-            before a full symbol's worth of input.
+            Number of symbols written: held ones first, then this call's; 0
+            while searching, refining or lost with nothing held, or before a
+            full symbol's worth of input.
 
         Examples
         --------
@@ -2636,21 +2587,49 @@ class AsyncDsssReceiver:
 
         """
 
-    def steps_max_out(self) -> int:
-        """The output capacity steps() needs beyond the input's.
+    def steps_max_out(self, x_len: int, /) -> int:
+        """The capacity that lets the next steps() call on x_len samples
+        deliver everything it can: the symbols held, plus the most the call can
+        produce.
 
-        Returns 0, which is NOT a bound. A call runs more samples than its
-        `x_len` through the tracking chain at a hand-over: the hand-over ring's
-        tail (up to refine_hist_cap samples) or the search history's, through a
-        fresh chain. Their symbols can outnumber `x_len`, and those past
-        `max_out` are dropped (see dp_async_dsss_receiver_steps()). A call that
-        completes a carried code period adds at most one symbol: create()
-        refuses a symbol shorter than a code period. A true bound is #2469.
+        Sized to this, a call never holds and never refuses its input
+        (dp_async_dsss_receiver_steps()), which is how the Python binding calls
+        it. The most a call can produce, `P(x_len)`, is bounded by the chain's
+        structure, not by the nominal rate:
+
+        - the call runs at most `x_len + H` samples through the tracking chain,
+          `H = max(tsamps - 1, refine_hist_cap, srch_hist_cap)`: the carry, or
+          at a hand-over the refine ring's tail or the search history's;
+        - the live Dll emits at most dp_dll_steps_max_out() of them, its own
+          bound, which carries its rate headroom;
+        - the RateConverter emits at most `ceil(ratio x n) + 1` of `n` partials
+          (`ratio = sps x symbol_rate / (segments x chip_rate / code_len)`,
+          fixed by configuration), and MpskReceiver at most one symbol per
+          input;
+        - a hand-over rebuilds the Dll and the RateConverter with fresh phases,
+          one more close and one more output: `ceil(segments x ratio) + 1`. A
+          call holds at most one: the release clock runs once a call, at its
+          end, and the call returns after it, so no call can release, search,
+          refine and hand over again.
+
+        So `P(x_len) = ceil(ratio x dp_dll_steps_max_out(dll, x_len + H)) + 1 +
+        ceil(segments x ratio) + 1`. It is 0 in a state that cannot reach the
+        chain within a call: a search-only receiver
+        (dp_async_dsss_receiver_set_search_only()) reports its hits and never
+        seeds, a pooled receiver waits idle for a seed given between calls, and
+        lost leaves only through reset(); so such a receiver consumes into any
+        out, 0 included. A Debug build holds the bound to the chain: a call
+        that produces more than it aborts (#2469).
+
+        Parameters
+        ----------
+        x_len : int
+            Input samples the call will be given.
 
         Returns
         -------
         int
-            0.
+            Held symbols plus `P(x_len)`; SIZE_MAX if that overflows.
         """
 
     def seed(
@@ -2730,16 +2709,17 @@ class AsyncDsssReceiver:
 
     def status(self) -> ReceiverStatus:
         """Read the status record, by value: the state; where the emitter is
-        now (the live carrier), its chip phase, code rate and C/N0; both lock
-        flags with the symbol-lock metric and threshold; both carrier
+        now (the live carrier), its chip phase, code rate and C/N0; the five
+        lock flags with the symbol-lock metric and threshold; both carrier
         residuals; and the two clocks in input samples (since the state was
         entered; both flags down without a break).
 
         Cheap and allocation-free: every field is a read of live state. The
         one-at-a-time getters report the same fields, `doppler_hz` apart (see
-        the record); this is the face a controller reads. No timestamp: the
-        clocks are in input samples, and the holder, which owns the sample
-        clock, stamps the record.
+        the record), and the three loop flags past `locked` are published here
+        alone; this is the face a controller reads. No timestamp: the clocks
+        are in input samples, and the holder, which owns the sample clock,
+        stamps the record.
 
         Returns
         -------
@@ -2757,6 +2737,8 @@ class AsyncDsssReceiver:
         >>> st = rx.status()
         >>> (st.state, st.doppler_hz, st.code_locked, st.locked)   # searching
         (0, 0.0, 0, 0)
+        >>> (st.carrier_locked, st.demod_carrier_locked, st.sync_locked)
+        (0, 0, 0)
         >>> rx.seed(chip_phase=100.0, doppler_hz_est=-250.0, cn0_dbhz_est=50.0)
         >>> st = rx.status()
         >>> (st.state, round(st.doppler_hz, 6), st.cn0_dbhz_est)  # refining
@@ -3393,6 +3375,12 @@ class AsyncDsssReceiver:
         """
 
     @property
+    def consumed(self) -> int:
+        """Inputs the last dp_async_dsss_receiver_steps() call took: its x_len,
+        or 0 when it held its input back.
+        """
+
+    @property
     def rank(self) -> int:
         """Which surviving peak of a dwell the search takes; 0 = the strongest.
         Set with dp_async_dsss_receiver_set_rank().
@@ -3564,6 +3552,12 @@ class AsyncDsssReceiver:
         despreading" lock, de-chattered by up/down hysteresis.
         """
 
+    @property
+    def settle_time(self) -> float:
+        """Symbols a track emits before its demodulator has settled: where a
+        steady-state measurement of a track's symbols may start.
+        """
+
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
 
@@ -3669,6 +3663,22 @@ class Ccsds415Receiver:
     ) -> NDArray[np.complex64]:
         """Stream raw cf32 samples; emit demodulated symbols once tracking.
 
+        **No symbol is dropped** while the code loop stays within its rate
+        headroom (dp_dll_steps_max_out(): twice nominal); a loop past it, as
+        one acquiring can be, drops partials inside the Dll, before they reach
+        this receiver. Symbols held by an earlier call are delivered first, in
+        order. A call consumes its input only when nothing stays held after
+        that and its symbols fit: `P(x_len)` (see
+        dp_async_dsss_receiver_steps_max_out()) is at most the room left in out
+        plus the store, which holds what one call of a code period can produce.
+        What does not fit in out is held for the next call. A call that cannot
+        consume returns what it delivered and takes nothing:
+        dp_async_dsss_receiver_get_consumed() reads 0, and the caller calls
+        again with the same x. A C caller that sizes out below
+        dp_async_dsss_receiver_steps_max_out() for a call longer than a code
+        period meets this every time, so it must check consumed() or size out
+        from that function, as the Python binding does.
+
         Drives the state machine. It emits nothing while searching or refining
         (an empty return is normal, not an error): a hit seeds the
         frozen-carrier refine chain, `CarrierAcquisition` sharpens the coarse
@@ -3701,8 +3711,9 @@ class Ccsds415Receiver:
         Returns
         -------
         NDArray[np.complex64]
-            Number of symbols written: 0 while searching, refining or lost, or
-            before a full symbol's worth of input.
+            Number of symbols written: held ones first, then this call's; 0
+            while searching, refining or lost with nothing held, or before a
+            full symbol's worth of input.
 
         Examples
         --------
@@ -3749,21 +3760,49 @@ class Ccsds415Receiver:
 
         """
 
-    def steps_max_out(self) -> int:
-        """The output capacity steps() needs beyond the input's.
+    def steps_max_out(self, x_len: int, /) -> int:
+        """The capacity that lets the next steps() call on x_len samples
+        deliver everything it can: the symbols held, plus the most the call can
+        produce.
 
-        Returns 0, which is NOT a bound. A call runs more samples than its
-        `x_len` through the tracking chain at a hand-over: the hand-over ring's
-        tail (up to refine_hist_cap samples) or the search history's, through a
-        fresh chain. Their symbols can outnumber `x_len`, and those past
-        `max_out` are dropped (see dp_async_dsss_receiver_steps()). A call that
-        completes a carried code period adds at most one symbol: create()
-        refuses a symbol shorter than a code period. A true bound is #2469.
+        Sized to this, a call never holds and never refuses its input
+        (dp_async_dsss_receiver_steps()), which is how the Python binding calls
+        it. The most a call can produce, `P(x_len)`, is bounded by the chain's
+        structure, not by the nominal rate:
+
+        - the call runs at most `x_len + H` samples through the tracking chain,
+          `H = max(tsamps - 1, refine_hist_cap, srch_hist_cap)`: the carry, or
+          at a hand-over the refine ring's tail or the search history's;
+        - the live Dll emits at most dp_dll_steps_max_out() of them, its own
+          bound, which carries its rate headroom;
+        - the RateConverter emits at most `ceil(ratio x n) + 1` of `n` partials
+          (`ratio = sps x symbol_rate / (segments x chip_rate / code_len)`,
+          fixed by configuration), and MpskReceiver at most one symbol per
+          input;
+        - a hand-over rebuilds the Dll and the RateConverter with fresh phases,
+          one more close and one more output: `ceil(segments x ratio) + 1`. A
+          call holds at most one: the release clock runs once a call, at its
+          end, and the call returns after it, so no call can release, search,
+          refine and hand over again.
+
+        So `P(x_len) = ceil(ratio x dp_dll_steps_max_out(dll, x_len + H)) + 1 +
+        ceil(segments x ratio) + 1`. It is 0 in a state that cannot reach the
+        chain within a call: a search-only receiver
+        (dp_async_dsss_receiver_set_search_only()) reports its hits and never
+        seeds, a pooled receiver waits idle for a seed given between calls, and
+        lost leaves only through reset(); so such a receiver consumes into any
+        out, 0 included. A Debug build holds the bound to the chain: a call
+        that produces more than it aborts (#2469).
+
+        Parameters
+        ----------
+        x_len : int
+            Input samples the call will be given.
 
         Returns
         -------
         int
-            0.
+            Held symbols plus `P(x_len)`; SIZE_MAX if that overflows.
         """
 
     def seed(
@@ -3843,16 +3882,17 @@ class Ccsds415Receiver:
 
     def status(self) -> ReceiverStatus:
         """Read the status record, by value: the state; where the emitter is
-        now (the live carrier), its chip phase, code rate and C/N0; both lock
-        flags with the symbol-lock metric and threshold; both carrier
+        now (the live carrier), its chip phase, code rate and C/N0; the five
+        lock flags with the symbol-lock metric and threshold; both carrier
         residuals; and the two clocks in input samples (since the state was
         entered; both flags down without a break).
 
         Cheap and allocation-free: every field is a read of live state. The
         one-at-a-time getters report the same fields, `doppler_hz` apart (see
-        the record); this is the face a controller reads. No timestamp: the
-        clocks are in input samples, and the holder, which owns the sample
-        clock, stamps the record.
+        the record), and the three loop flags past `locked` are published here
+        alone; this is the face a controller reads. No timestamp: the clocks
+        are in input samples, and the holder, which owns the sample clock,
+        stamps the record.
 
         Returns
         -------
@@ -3870,6 +3910,8 @@ class Ccsds415Receiver:
         >>> st = rx.status()
         >>> (st.state, st.doppler_hz, st.code_locked, st.locked)   # searching
         (0, 0.0, 0, 0)
+        >>> (st.carrier_locked, st.demod_carrier_locked, st.sync_locked)
+        (0, 0, 0)
         >>> rx.seed(chip_phase=100.0, doppler_hz_est=-250.0, cn0_dbhz_est=50.0)
         >>> st = rx.status()
         >>> (st.state, round(st.doppler_hz, 6), st.cn0_dbhz_est)  # refining
@@ -4506,6 +4548,12 @@ class Ccsds415Receiver:
         """
 
     @property
+    def consumed(self) -> int:
+        """Inputs the last dp_async_dsss_receiver_steps() call took: its x_len,
+        or 0 when it held its input back.
+        """
+
+    @property
     def rank(self) -> int:
         """Which surviving peak of a dwell the search takes; 0 = the strongest.
         Set with dp_async_dsss_receiver_set_rank().
@@ -4675,6 +4723,12 @@ class Ccsds415Receiver:
         """Binary code-lock flag from the live tracking Dll's own
         verify-counted (pfa-tuned) lock detector — the fundamental DSSS "am I
         despreading" lock, de-chattered by up/down hysteresis.
+        """
+
+    @property
+    def settle_time(self) -> float:
+        """Symbols a track emits before its demodulator has settled: where a
+        steady-state measurement of a track's symbols may start.
         """
 
     def destroy(self) -> None:

@@ -18,10 +18,8 @@ T = TypeVar("T", bound="AgencyBoardInvite")
 class AgencyBoardInvite:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         role (AgencyBoardInviteRole): What a share link grants. `viewer` is **link-only**: it creates no board seat and
             no organisation membership, because it grants no identity — it is read-through-the-token, which is what lets
             somebody open a pasted link with no account. The other three seat the person on the board and therefore require

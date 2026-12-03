@@ -28,6 +28,8 @@ __all__ = (
     "CapacityAllocationStatusType",
     "CapacityReservationStatusType",
     "ColumnNullableType",
+    "CompatibilityConfidenceType",
+    "CompatibilityStatusType",
     "ConnectionTypeType",
     "DataCatalogStatusType",
     "DataCatalogTypeType",
@@ -68,6 +70,10 @@ CapacityReservationStatusType = Literal[
     "ACTIVE", "CANCELLED", "CANCELLING", "FAILED", "PENDING", "UPDATE_PENDING"
 ]
 ColumnNullableType = Literal["NOT_NULL", "NULLABLE", "UNKNOWN"]
+CompatibilityConfidenceType = Literal[
+    "NO_TRANSLATION_NEEDED", "TRANSLATED_TO_TARGET_DIALECT", "TRANSLATION_NEEDS_HUMAN_REVIEW"
+]
+CompatibilityStatusType = Literal["FAILED", "SUCCEEDED"]
 ConnectionTypeType = Literal[
     "BIGQUERY",
     "CMDB",
@@ -168,6 +174,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -247,6 +254,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",

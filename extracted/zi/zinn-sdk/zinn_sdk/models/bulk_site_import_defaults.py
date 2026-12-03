@@ -23,11 +23,11 @@ class BulkSiteImportDefaults:
         Attributes:
             stack_type (str | Unset):
             source (str | Unset):
-            site_blueprint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            site_blueprint_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             php_version (str | Unset):
             application (str | Unset):
-            subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            subscription_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             region (str | Unset):
             cdn_vendor (str | Unset):

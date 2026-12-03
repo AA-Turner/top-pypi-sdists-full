@@ -21,15 +21,15 @@ class PaymentCoverage:
     wherever the period is now).
 
         Attributes:
-            debt_paid (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
-            subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            debt_paid (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
+            subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             covers_from (datetime.datetime):
             covers_to (datetime.datetime):
             periods (int):
             periods_owed_before (int):
             periods_owed_after (int):
-            amount_owed_after (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+            amount_owed_after (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
             services_resume (bool): Whether the services come back once this payment lands.
             owed_until (datetime.datetime): The date the subscription is paid through once everything owed is paid.
     """

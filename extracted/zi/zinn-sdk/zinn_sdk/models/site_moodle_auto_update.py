@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SiteMoodleAutoUpdate")
 
 @_attrs_define
 class SiteMoodleAutoUpdate:
-    """The paid automatic Moodle updates add-on for one site (s1014, docs/1160).
+    """The paid automatic Moodle updates add-on for one site.
 
     Attributes:
         site_id (UUID):

@@ -46,6 +46,7 @@ from sqlbuild.adapter.contract.constants import (
     DUCKDB_MISSING_OBJECT_MARKER,
     DUCKDB_NOT_FOUND_ERROR_CLASS_NAMES,
     DUCKDB_STORAGE_VERSION_KEY,
+    DUCKDB_UTC_TIME_ZONE_SQL,
     LATEST_DUCKDB_STORAGE_VERSION,
     QUALIFIED_NAME_SEPARATOR,
 )
@@ -528,6 +529,7 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
         valid_from_column: str,
         valid_to_column: str,
         initial_valid_from: str | None,
+        updated_at_type: str | None = None,
     ) -> tuple[str, ...]:
         return self.render_create_table_as(
             destination=destination,
@@ -539,6 +541,7 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
                 valid_from_column=valid_from_column,
                 valid_to_column=valid_to_column,
                 initial_valid_from=initial_valid_from,
+                updated_at_type=updated_at_type,
                 current_timestamp=self.render_current_timestamp(),
             ),
         )
@@ -546,30 +549,20 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
     def render_apply_timestamp_snapshot_changes(
         self,
         *,
-        destination: str,
-        origin: str,
-        unique_key: tuple[str, ...],
+        target: SnapshotChangeTarget,
         updated_at_column: str,
         observed_at_column: str | None,
-        valid_from_column: str,
-        valid_to_column: str,
         initial_valid_from: str | None,
-        output_columns: tuple[str, ...],
         invalidate_hard_deletes: bool,
+        updated_at_type: str | None = None,
     ) -> tuple[str, ...]:
         return SnapshotSql(dialect=self._snapshot_sql_dialect).timestamp_changes_sql(
-            target=SnapshotChangeTarget(
-                destination=destination,
-                origin=origin,
-                unique_key=unique_key,
-                valid_from_column=valid_from_column,
-                valid_to_column=valid_to_column,
-                output_columns=output_columns,
-            ),
+            target=target,
             updated_at_column=updated_at_column,
             observed_at_column=observed_at_column,
             initial_valid_from=initial_valid_from,
             invalidate_hard_deletes=invalidate_hard_deletes,
+            updated_at_type=updated_at_type,
             current_timestamp=self.render_current_timestamp(),
         )
 
@@ -1130,8 +1123,9 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
         return self._configured_connection(raw_connection=raw_connection, config={})
 
     def _configured_connection(self, *, raw_connection: Any, config: dict[str, Any]) -> Any:
-        """Wrap a DuckDB connection and apply the config's extensions, settings and attachments."""
+        """Wrap a DuckDB connection in UTC and apply its extensions, settings and attachments."""
 
+        self._set_utc_time_zone(raw_connection)
         connection: ObservedConnection = ObservedConnection(
             raw_connection=raw_connection, adapter=self.adapter_name
         )
@@ -1154,6 +1148,11 @@ class DuckDbBackedAdapter(UnkeyedDiffMixin, BaseAdapter):
             self.execute(connection=connection, sql=self.duckdb_build_attach_sql(attach_entry))
 
         return connection
+
+    def _set_utc_time_zone(self, raw_connection: Any) -> None:
+        """Read and write timestamps in UTC, as cursor bounds are. Setup, not a statement."""
+
+        _ = raw_connection.execute(DUCKDB_UTC_TIME_ZONE_SQL)
 
     def _execute(self, *, connection: Any, sql: str) -> Any:
         """Execute a SQL statement against a DuckDB connection."""

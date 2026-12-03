@@ -32,8 +32,7 @@ class ClientWalletTopUp:
     invoice has not settled, and a gateway that did not report a fee has not told us there was none.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             amount_minor (int):
             currency (str):
             status (ClientWalletTopUpStatus): ⛔ Credit is written on `captured` only. `pending` (a crypto invoice
@@ -62,9 +61,9 @@ class ClientWalletTopUp:
             client_secret (str | Unset): 3DSFIX-B (DAY-0755). Zinn® card top-ups only, and only on the response that started
                 a Stripe charge the bank wants to check (`requires_action`). The dashboard hands it, with `publishable_key`, to
                 Stripe.js so the 3-D Secure check opens IN THE PAGE, never a popup. Never stored and never in a list. Absent on
-                a reseller client's top-up (that Stripe account's key is not served, D52152). Never on an automatic top-up
-                (WALLET3DS): nobody is present to answer the bank, so it fails with the `authentication` decline class and the
-                customer is mailed a link to top up instead.
+                a reseller client's top-up (that Stripe account's key is not served). Never on an automatic top-up (WALLET3DS):
+                nobody is present to answer the bank, so it fails with the `authentication` decline class and the customer is
+                mailed a link to top up instead.
             publishable_key (str | Unset): The Zinn® Stripe publishable key (`pk_…`, public by design) that loads Stripe.js
                 for `client_secret`. Present exactly when `client_secret` is.
             gateway (str | Unset): The provider's driver — `stripe`, `paypal`, `nowpayments`. ⛔ Never a credential and never

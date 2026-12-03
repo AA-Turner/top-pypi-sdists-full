@@ -24,8 +24,7 @@ class SiteTranslation:
     null` — the screen renders the offer from it.
 
         Attributes:
-            site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             state (SiteTranslationState): ⛔ `paused_standing` is its own state, not a flavour of `disabled` — the remedies
                 differ and only one of them is the customer's to act on.
             tier (None | SiteTranslationTier):

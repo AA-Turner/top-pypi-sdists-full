@@ -83,12 +83,10 @@ class FeatureExtractor(metaclass=ABCMeta):
 
     @property
     @abstractmethod
-    def frame_shift(self) -> Seconds:
-        ...
+    def frame_shift(self) -> Seconds: ...
 
     @abstractmethod
-    def feature_dim(self, sampling_rate: int) -> int:
-        ...
+    def feature_dim(self, sampling_rate: int) -> int: ...
 
     @property
     def device(self) -> Union[str, torch.device]:
@@ -121,8 +119,11 @@ class FeatureExtractor(metaclass=ABCMeta):
     @staticmethod
     def compute_energy(features: np.ndarray) -> float:
         """
-        Compute the total energy of a feature matrix. How the energy is computed depends on a
+        Compute the mean energy of a feature matrix. How the energy is computed depends on a
         particular type of features.
+        It is averaged rather than summed, so that, like ``audio_energy`` for audio, it does not
+        depend on the number of frames; otherwise SNRs in feature-domain mixing would depend on
+        the length of the mixed signals.
         It is expected that when implemented, ``compute_energy`` will never return zero.
 
         :param features: A feature matrix.
@@ -557,6 +558,16 @@ class Features:
 
     def with_path_prefix(self, path: Pathlike) -> "Features":
         return fastcopy(self, storage_path=str(Path(path) / self.storage_path))
+
+    def copy_with(self, **kwargs) -> "Features":
+        """
+        Return a copy of this manifest with the selected fields overwritten.
+
+        This is a convenience wrapper around :func:`lhotse.utils.fastcopy`, e.g.::
+
+            >>> features2 = features.copy_with(start=5.0)
+        """
+        return fastcopy(self, **kwargs)
 
     def to_dict(self) -> dict:
         return asdict_nonull(self)

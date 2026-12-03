@@ -84,10 +84,10 @@ def sync_detailed(
     """Replace the whole package list.
 
      Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect **D824** recorded, and position ordering only means anything as a set.
+    read-then-write race defect recorded, and position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
-    would need a migration (CLAUDE.md §2.35).
+    would need a migration.
 
     Args:
         listing_id (UUID):
@@ -122,10 +122,10 @@ def sync(
     """Replace the whole package list.
 
      Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect **D824** recorded, and position ordering only means anything as a set.
+    read-then-write race defect recorded, and position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
-    would need a migration (CLAUDE.md §2.35).
+    would need a migration.
 
     Args:
         listing_id (UUID):
@@ -155,10 +155,10 @@ async def asyncio_detailed(
     """Replace the whole package list.
 
      Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect **D824** recorded, and position ordering only means anything as a set.
+    read-then-write race defect recorded, and position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
-    would need a migration (CLAUDE.md §2.35).
+    would need a migration.
 
     Args:
         listing_id (UUID):
@@ -191,10 +191,10 @@ async def asyncio(
     """Replace the whole package list.
 
      Whole-list, like the field schema and for the same reason: per-package create/delete reopens the
-    read-then-write race defect **D824** recorded, and position ordering only means anything as a set.
+    read-then-write race defect recorded, and position ordering only means anything as a set.
 
     The cap is `Marketplace.max_packages` — a ROW an operator can change, not a database constraint that
-    would need a migration (CLAUDE.md §2.35).
+    would need a migration.
 
     Args:
         listing_id (UUID):

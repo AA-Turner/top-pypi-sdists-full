@@ -91,6 +91,8 @@ from .type_defs import (
     GetQueryExecutionOutputTypeDef,
     GetQueryResultsInputTypeDef,
     GetQueryResultsOutputTypeDef,
+    GetQueryResultStreamInputTypeDef,
+    GetQueryResultStreamOutputTypeDef,
     GetQueryRuntimeStatisticsInputTypeDef,
     GetQueryRuntimeStatisticsOutputTypeDef,
     GetResourceDashboardRequestTypeDef,
@@ -182,6 +184,7 @@ class Exceptions(BaseClientExceptions):
     InternalServerException: type[BotocoreClientError]
     InvalidRequestException: type[BotocoreClientError]
     MetadataException: type[BotocoreClientError]
+    RangeNotSatisfiableException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     SessionAlreadyExistsException: type[BotocoreClientError]
     TooManyRequestsException: type[BotocoreClientError]
@@ -531,6 +534,17 @@ class AthenaClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/get_query_execution.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_athena/client/#get_query_execution)
+        """
+
+    def get_query_result_stream(
+        self, **kwargs: Unpack[GetQueryResultStreamInputTypeDef]
+    ) -> GetQueryResultStreamOutputTypeDef:
+        """
+        Returns query results as a raw binary stream for a single query execution
+        specified by <code>QueryExecutionId</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/get_query_result_stream.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_athena/client/#get_query_result_stream)
         """
 
     def get_query_results(

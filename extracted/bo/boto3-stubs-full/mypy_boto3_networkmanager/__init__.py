@@ -37,10 +37,13 @@ Usage::
         ListContextStoreAssociationsPaginator,
         ListContextStoresPaginator,
         ListContextsPaginator,
+        ListCoreNetworkDryRunRoutesPaginator,
         ListCoreNetworkPolicyVersionsPaginator,
         ListCoreNetworkPrefixListAssociationsPaginator,
         ListCoreNetworkRoutingInformationPaginator,
         ListCoreNetworksPaginator,
+        ListNetworkScopePrincipalsPaginator,
+        ListNetworkScopesPaginator,
         ListPeeringsPaginator,
         ListSSERegionsPaginator,
         ListSseConnectTransitGatewayAttachmentsPaginator,
@@ -77,10 +80,13 @@ Usage::
     list_context_store_associations_paginator: ListContextStoreAssociationsPaginator = client.get_paginator("list_context_store_associations")
     list_context_stores_paginator: ListContextStoresPaginator = client.get_paginator("list_context_stores")
     list_contexts_paginator: ListContextsPaginator = client.get_paginator("list_contexts")
+    list_core_network_dry_run_routes_paginator: ListCoreNetworkDryRunRoutesPaginator = client.get_paginator("list_core_network_dry_run_routes")
     list_core_network_policy_versions_paginator: ListCoreNetworkPolicyVersionsPaginator = client.get_paginator("list_core_network_policy_versions")
     list_core_network_prefix_list_associations_paginator: ListCoreNetworkPrefixListAssociationsPaginator = client.get_paginator("list_core_network_prefix_list_associations")
     list_core_network_routing_information_paginator: ListCoreNetworkRoutingInformationPaginator = client.get_paginator("list_core_network_routing_information")
     list_core_networks_paginator: ListCoreNetworksPaginator = client.get_paginator("list_core_networks")
+    list_network_scope_principals_paginator: ListNetworkScopePrincipalsPaginator = client.get_paginator("list_network_scope_principals")
+    list_network_scopes_paginator: ListNetworkScopesPaginator = client.get_paginator("list_network_scopes")
     list_peerings_paginator: ListPeeringsPaginator = client.get_paginator("list_peerings")
     list_sse_regions_paginator: ListSSERegionsPaginator = client.get_paginator("list_sse_regions")
     list_sse_connect_transit_gateway_attachments_paginator: ListSseConnectTransitGatewayAttachmentsPaginator = client.get_paginator("list_sse_connect_transit_gateway_attachments")
@@ -116,10 +122,13 @@ from .paginator import (
     ListContextsPaginator,
     ListContextStoreAssociationsPaginator,
     ListContextStoresPaginator,
+    ListCoreNetworkDryRunRoutesPaginator,
     ListCoreNetworkPolicyVersionsPaginator,
     ListCoreNetworkPrefixListAssociationsPaginator,
     ListCoreNetworkRoutingInformationPaginator,
     ListCoreNetworksPaginator,
+    ListNetworkScopePrincipalsPaginator,
+    ListNetworkScopesPaginator,
     ListPeeringsPaginator,
     ListSseConnectsPaginator,
     ListSseConnectTransitGatewayAttachmentsPaginator,
@@ -157,10 +166,13 @@ __all__ = (
     "ListContextStoreAssociationsPaginator",
     "ListContextStoresPaginator",
     "ListContextsPaginator",
+    "ListCoreNetworkDryRunRoutesPaginator",
     "ListCoreNetworkPolicyVersionsPaginator",
     "ListCoreNetworkPrefixListAssociationsPaginator",
     "ListCoreNetworkRoutingInformationPaginator",
     "ListCoreNetworksPaginator",
+    "ListNetworkScopePrincipalsPaginator",
+    "ListNetworkScopesPaginator",
     "ListPeeringsPaginator",
     "ListSSERegionsPaginator",
     "ListSseConnectTransitGatewayAttachmentsPaginator",

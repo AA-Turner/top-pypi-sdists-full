@@ -124,7 +124,7 @@ def sync_detailed(
     is being set up." (owner, 2026-11-25).
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (CheckoutRequest | Unset):
@@ -179,7 +179,7 @@ def sync(
     is being set up." (owner, 2026-11-25).
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (CheckoutRequest | Unset):
@@ -229,7 +229,7 @@ async def asyncio_detailed(
     is being set up." (owner, 2026-11-25).
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (CheckoutRequest | Unset):
@@ -282,7 +282,7 @@ async def asyncio(
     is being set up." (owner, 2026-11-25).
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (CheckoutRequest | Unset):

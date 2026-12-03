@@ -32,7 +32,7 @@ class CartCoupon:
         applied (bool): True when it took something off this basket.
         reason (CouponReasonType1 | CouponReasonType2Type1 | CouponReasonType3Type1 | None): Why a code does not apply
             (null when it does). Stable values the surfaces translate.
-        discount (MoneyAmount): A money value — integer minor units + an ISO 4217 code (CLAUDE.md §2.8).
+        discount (MoneyAmount): A money value — integer minor units + an ISO 4217 code.
         message (None | str | Unset): The English sentence for `reason`.
         kind (CartCouponKindType1 | CartCouponKindType2Type1 | CartCouponKindType3Type1 | None | Unset):
         percent_off (int | None | Unset):

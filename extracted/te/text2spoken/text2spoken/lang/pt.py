@@ -143,6 +143,40 @@ noun after it: `currency_noun_gender`, then the `noun_gender` parameter, then th
 of `gender_suffixes`. Priberam, "caixa", sense 1: "Qualquer recipiente rígido usado para guardar ou
 transportar alguma coisa.", "nome feminino"; sense 16, the employee: "Empregado que tem a caixa a seu cargo", "nome
 de dois géneros". The ending gives the common sense, so `Comprei 2 caixas.` reads "Comprei duas caixas."
+Priberam gives the nouns in -ã as a "nome feminino" ("maçã", "lã", "irmã", "romã", "manhã"), so `gender_suffixes`
+holds -ã and -ãs: `Comprei 2 maçãs.` reads "Comprei duas maçãs.". The `noun_gender` table holds the nouns in -ã that
+Priberam gives as a "nome masculino": "clã", "talismã", "ímã", "afã", "divã" and "tobogã".
+The first ending of `gender_suffixes` that matches gives the gender. Said Ali, Grammatica Historica da Lingua
+Portugueza (2nd edition, 1931), pages 57 to 61, and Gramática Elementar (9th edition, 1966), pages 28 to 30, give the
+rules. Grammatica Historica, page 58: "os innumeros termos abstractos em -ção, -são, -zão" are feminine, as are
+"multidão, solidão, fortidão", and "Usam-se, pelo contrario, no masculino os nomes concretos em -ão, exceptuando a
+mão". The table holds -ção, -idão and six longer endings in place of -são (-ssão, -nsão, -isão, -usão, -rsão,
+-osão), because `são` is also a verb and the page gives "diapasão" as a concrete masculine noun. No ending tells
+an abstract noun in -ião or -zão from "avião", so `noun_gender` holds "razão", "opinião", "ocasião", "legião" and
+"rebelião", which the page names, and it holds the masculine "coração". Gramática Elementar, page 30: "Os nomes
+abstratos formados por meio das terminações -dade, -ez, -ice, -ície, -ude são do gênero feminino". The table holds
+-ice, -tude and -idez; "talvez" and "xadrez" keep -ez out, and Grammatica Historica, page 59, names the masculine
+"açude, alaude, ataude, almude, embude, grude, talude", which -tude does not match. Priberam gives "grude" as a
+"nome feminino", and the table keeps it masculine, as page 59 lists it. `noun_gender` holds the nouns in -ice that
+Priberam gives as a "nome masculino", such as "índice", "vértice", "défice" and "coice", and the masculine nouns in
+-ão that the endings -ssão, -isão, -usão, -osão and -idão match, such as "blusão", "faisão", "travessão", "bidão" and
+"guidão". Said Ali, page 58, gives the nouns in -ão that name a concrete thing as masculine, so the augmentatives of a
+masculine noun hold the masculine: "maridão", "partidão". Grammatica Historica, page 60: "os terminados em -ie:
+effigie, serie, especie, congerie" are feminine, as are the words in "-ose". Every noun in -ie of these classes has
+an accent (série, espécie, cárie, barbárie), so the table holds -ície, -écie, -érie and -árie, which leave out
+English plurals such as "stories" and verb forms such as "crie". The table holds the English loans in -ice by name,
+as "service" and "device": no spelling tells them from "tolice". Priberam gives "slice" as a "nome feminino". Pages 57 and 58 give the Greek nouns in -ma as masculine, with "os compostos de -gramma (diagramma,
+epigramma, telegramma, monogramma, etc.)", so the table holds -grama, and `noun_gender` holds the other Greek nouns
+of that list and of the list of Gramática Elementar, page 28 ("o dogma", "o drama", "o clima", "o cometa", "o
+poema"), because "cama" and "forma" are feminine. Pages 59 to 61 of Grammatica Historica name the feminine nouns that
+end in -e, in a consonant or in a stressed vowel ("parede, rede, sede", "ave, chave, trave, clave", "cor, dor, flor",
+"foz, noz, tardoz, voz"); `noun_gender` holds them one by one, because an ending such as -ave or -ede also ends an
+adjective, a verb form or a masculine noun ("grave", "pede", "meses"). Priberam gives the class of each noun that no
+page names: "metade", "nave", "hipótese", "reunião", "questão" and "torre" are a "nome feminino"; "telefonema",
+"cinema", "sintoma", "trauma", "sutiã" and "calção" are a "nome masculino". A noun that Priberam gives as a "nome de
+dois géneros" and that names a person ("cúmplice", "artífice", "xamã") takes the masculine: Priberam, "cúmplice":
+"provou-se que ele teve dois cúmplices". A noun with two genders and two common senses ("corte", "moral", "tapa")
+has no entry.
 The `noun_gender` table holds the nouns whose ending gives the wrong gender, each with its class in Priberam: "ponte",
 "árvore", "mão", "mãe", "tribo", "região", "reda" and "edição" are a "nome feminino"; "capital" is a "nome feminino",
 "4. Lugar onde reside o governo central de uma nação."; "bienal" is a "nome feminino", "4. Evento que se realiza
@@ -264,10 +298,10 @@ presença da consoante «H», em qualquer posição"), so HIV reads letter by le
 numeral, which `ROMAN` declines in its context, takes no free consonant (design section 4.6). So `XIV` reads letter
 by letter where `ROMAN` does not read it, and `CIC`, which is no Roman numeral, reads as a word.
 
-The words of a date, a clock time and a year come from `ovos_date_parser.spoken` (design section 5.4), read with the
+The words of a date, a clock time and a year come from `chronologia.spoken` (design section 5.4), read with the
 variety tag: `1/5/2024` reads "primeiro de maio de dois mil e vinte e quatro", `14:30` "catorze e trinta" and
 `17h30` "dezassete horas e trinta minutos". text2spoken recognises the written form and gives the parser its fields.
-A field that the parser refuses (`UnsupportedForm` or `ValueError`) keeps the written text. The maintainer ruled
+A field that the parser refuses with `ValueError` (`UnsupportedForm` is a subclass) keeps the written text. The maintainer ruled
 that spoken text says "meia-noite" for 00:00 and "meio-dia" for 12:00, and that the preposition before the time
 agrees with the noun. So a whole hour written as a clock with no `h`, at 0 or 12, reads the 12-hour form of the
 parser, and the article in the word before it agrees: "às 0:00" reads "à meia-noite", "das 12:00" "do meio-dia" and
@@ -543,12 +577,14 @@ noun, as `1 500 pessoas`, reads as that number; `1 500` alone stays as written.
 """
 from __future__ import annotations
 
+import json
 import re
 import string
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
+from importlib.resources import files
 
 from text2spoken.core import parsers
 from text2spoken.core.color import speak_color
@@ -685,6 +721,8 @@ DATA = freeze({
                "Dr.ª": "Doutora", "D.ª": "Dona", "Prof.": "Professor", "Eng.": "Engenheiro"},
     "abbreviations_any_case": ["sr.", "sra.", "dr.", "dra.", "prof.", "eng."],
     "honorific_before_name": {"D.": {"masculine": "Dom", "feminine": "Dona"}},
+    "honorific_agreeing_titles": {"sr.": "masculine", "senhor": "masculine", "sra.": "feminine", "senhora": "feminine",
+                                  "sr.ª": "feminine", "srª": "feminine"},
     "abbreviations": {"Av.": "Avenida", "av.": "avenida", "etc.": "et cetera"},
     "sentence_final": ["etc."],
     "number_abbreviations": {"n.º": "número", "N.º": "Número"},
@@ -732,14 +770,149 @@ DATA = freeze({
         "congresso": "masculine", "congressos": "masculine",
         "mãe": "feminine", "mães": "feminine",
         "Elizabeth": "feminine",
+        "clã": "masculine", "clãs": "masculine", "talismã": "masculine", "talismãs": "masculine",
+        "ímã": "masculine", "ímãs": "masculine", "afã": "masculine", "afãs": "masculine", "divã": "masculine",
+        "divãs": "masculine", "tobogã": "masculine", "tobogãs": "masculine",
+        "dogma": "masculine", "dogmas": "masculine", "drama": "masculine", "dramas": "masculine",
+        "clima": "masculine", "climas": "masculine", "cometa": "masculine", "cometas": "masculine",
+        "estratagema": "masculine", "estratagemas": "masculine", "dilema": "masculine", "dilemas": "masculine",
+        "enigma": "masculine", "enigmas": "masculine", "aroma": "masculine", "aromas": "masculine",
+        "teorema": "masculine", "teoremas": "masculine", "lema": "masculine", "lemas": "masculine",
+        "fantasma": "masculine", "fantasmas": "masculine", "anátema": "masculine", "anátemas": "masculine",
+        "axioma": "masculine", "axiomas": "masculine", "diploma": "masculine", "diplomas": "masculine",
+        "paradigma": "masculine", "paradigmas": "masculine", "prisma": "masculine", "prismas": "masculine",
+        "sofisma": "masculine", "sofismas": "masculine", "diadema": "masculine", "diademas": "masculine",
+        "trema": "masculine", "tremas": "masculine", "esquema": "masculine", "esquemas": "masculine",
+        "poema": "masculine", "poemas": "masculine", "emblema": "masculine", "emblemas": "masculine",
+        "panorama": "masculine", "panoramas": "masculine", "cosmorama": "masculine", "cosmoramas": "masculine",
+        "diafragma": "masculine", "diafragmas": "masculine", "sintagma": "masculine", "sintagmas": "masculine",
+        "magma": "masculine", "magmas": "masculine", "plasma": "masculine", "plasmas": "masculine",
+        "protoplasma": "masculine", "protoplasmas": "masculine", "neoplasma": "masculine", "neoplasmas": "masculine",
+        "aneurisma": "masculine", "aneurismas": "masculine", "telefonema": "masculine", "telefonemas": "masculine",
+        "cinema": "masculine", "cinemas": "masculine", "sintoma": "masculine", "sintomas": "masculine",
+        "fonema": "masculine", "fonemas": "masculine", "trauma": "masculine", "traumas": "masculine",
+        "carisma": "masculine", "carismas": "masculine", "sutiã": "masculine", "sutiãs": "masculine",
+        "xamã": "masculine", "xamãs": "masculine", "coração": "masculine", "corações": "masculine",
+        "calção": "masculine", "calções": "masculine", "cação": "masculine", "cações": "masculine",
+        "índice": "masculine", "índices": "masculine", "vértice": "masculine", "vértices": "masculine",
+        "vórtice": "masculine", "vórtices": "masculine", "apêndice": "masculine", "apêndices": "masculine",
+        "cálice": "masculine", "cálices": "masculine", "códice": "masculine", "códices": "masculine",
+        "ápice": "masculine", "ápices": "masculine", "pontífice": "masculine", "pontífices": "masculine",
+        "cúmplice": "masculine", "cúmplices": "masculine", "artífice": "masculine", "artífices": "masculine",
+        "close": "masculine", "closes": "masculine", "parede": "feminine", "paredes": "feminine", "rede": "feminine",
+        "redes": "feminine", "sede": "feminine", "sedes": "feminine", "ave": "feminine", "aves": "feminine",
+        "chave": "feminine", "chaves": "feminine", "trave": "feminine", "traves": "feminine", "clave": "feminine",
+        "claves": "feminine", "nave": "feminine", "naves": "feminine", "neve": "feminine", "neves": "feminine",
+        "greve": "feminine", "greves": "feminine", "plebe": "feminine", "plebes": "feminine", "sebe": "feminine",
+        "sebes": "feminine", "base": "feminine", "bases": "feminine", "face": "feminine", "faces": "feminine",
+        "fase": "feminine", "alface": "feminine", "alfaces": "feminine", "prece": "feminine", "preces": "feminine",
+        "messe": "feminine", "messes": "feminine", "classe": "feminine", "tese": "feminine", "teses": "feminine",
+        "hipótese": "feminine", "hipóteses": "feminine", "síntese": "feminine", "sínteses": "feminine",
+        "prótese": "feminine", "próteses": "feminine", "diocese": "feminine", "dioceses": "feminine",
+        "análise": "feminine", "análises": "feminine", "catálise": "feminine", "catálises": "feminine",
+        "ênfase": "feminine", "ênfases": "feminine", "carne": "feminine", "carnes": "feminine", "glande": "feminine",
+        "glandes": "feminine", "lande": "feminine", "landes": "feminine", "falange": "feminine",
+        "falanges": "feminine", "fome": "feminine", "fomes": "feminine", "febre": "feminine", "febres": "feminine",
+        "laje": "feminine", "lajes": "feminine", "haste": "feminine", "hastes": "feminine", "peste": "feminine",
+        "pestes": "feminine", "veste": "feminine", "vestes": "feminine", "foice": "feminine", "foices": "feminine",
+        "prole": "feminine", "proles": "feminine", "pele": "feminine", "peles": "feminine", "hecatombe": "feminine",
+        "hecatombes": "feminine", "crise": "feminine", "crises": "feminine", "couve": "feminine",
+        "couves": "feminine", "gripe": "feminine", "gripes": "feminine", "sege": "feminine", "seges": "feminine",
+        "estirpe": "feminine", "estirpes": "feminine", "elipse": "feminine", "elipses": "feminine",
+        "tosse": "feminine", "tosses": "feminine", "posse": "feminine", "posses": "feminine", "hoste": "feminine",
+        "hostes": "feminine", "ode": "feminine", "odes": "feminine", "glote": "feminine", "glotes": "feminine",
+        "epiglote": "feminine", "epiglotes": "feminine", "fonte": "feminine", "fontes": "feminine",
+        "fronte": "feminine", "frontes": "feminine", "metrópole": "feminine", "metrópoles": "feminine",
+        "necrópole": "feminine", "necrópoles": "feminine", "arte": "feminine", "artes": "feminine",
+        "gente": "feminine", "gentes": "feminine", "frente": "feminine", "frentes": "feminine", "mente": "feminine",
+        "mentes": "feminine", "semente": "feminine", "sementes": "feminine", "aguardente": "feminine",
+        "aguardentes": "feminine", "vertente": "feminine", "vertentes": "feminine", "nascente": "feminine",
+        "nascentes": "feminine", "enchente": "feminine", "enchentes": "feminine", "torrente": "feminine",
+        "torrentes": "feminine", "corrente": "feminine", "correntes": "feminine", "tangente": "feminine",
+        "tangentes": "feminine", "serpente": "feminine", "serpentes": "feminine", "lente": "feminine",
+        "lentes": "feminine", "estante": "feminine", "estantes": "feminine", "variante": "feminine",
+        "variantes": "feminine", "constante": "feminine", "constantes": "feminine", "patente": "feminine",
+        "patentes": "feminine", "bronquite": "feminine", "bronquites": "feminine", "hepatite": "feminine",
+        "hepatites": "feminine", "artrite": "feminine", "artrites": "feminine", "meningite": "feminine",
+        "meningites": "feminine", "otite": "feminine", "otites": "feminine", "elite": "feminine",
+        "elites": "feminine", "sorte": "feminine", "sortes": "feminine", "morte": "feminine", "mortes": "feminine",
+        "coorte": "feminine", "coortes": "feminine", "efígie": "feminine", "efígies": "feminine", "praxe": "feminine",
+        "praxes": "feminine", "sintaxe": "feminine", "sintaxes": "feminine", "torre": "feminine",
+        "torres": "feminine", "equipe": "feminine", "equipes": "feminine", "pirâmide": "feminine",
+        "pirâmides": "feminine", "grade": "feminine", "grades": "feminine", "amizade": "feminine",
+        "amizades": "feminine", "metade": "feminine", "metades": "feminine", "vontade": "feminine",
+        "vontades": "feminine", "tempestade": "feminine", "tempestades": "feminine", "saúde": "feminine",
+        "fraude": "feminine", "fraudes": "feminine", "ordem": "feminine", "ordens": "feminine", "origem": "feminine",
+        "origens": "feminine", "margem": "feminine", "margens": "feminine", "vertigem": "feminine",
+        "vertigens": "feminine", "ferrugem": "feminine", "ferrugens": "feminine", "nuvem": "feminine",
+        "nuvens": "feminine", "razão": "feminine", "razões": "feminine", "legião": "feminine", "legiões": "feminine",
+        "opinião": "feminine", "opiniões": "feminine", "ocasião": "feminine", "ocasiões": "feminine",
+        "rebelião": "feminine", "rebeliões": "feminine", "religião": "feminine", "religiões": "feminine",
+        "união": "feminine", "uniões": "feminine", "reunião": "feminine", "reuniões": "feminine",
+        "questão": "feminine", "questões": "feminine", "gestão": "feminine", "gestões": "feminine",
+        "sugestão": "feminine", "sugestões": "feminine", "paixão": "feminine", "paixões": "feminine",
+        "conexão": "feminine", "conexões": "feminine", "reflexão": "feminine", "reflexões": "feminine",
+        "invasão": "feminine", "invasões": "feminine", "lesão": "feminine", "lesões": "feminine",
+        "adesão": "feminine", "adesões": "feminine", "tez": "feminine", "tezes": "feminine", "perdiz": "feminine",
+        "perdizes": "feminine", "codorniz": "feminine", "codornizes": "feminine", "cerviz": "feminine",
+        "cervizes": "feminine", "cicatriz": "feminine", "cicatrizes": "feminine", "matriz": "feminine",
+        "matrizes": "feminine", "raiz": "feminine", "raízes": "feminine", "foz": "feminine", "fozes": "feminine",
+        "noz": "feminine", "nozes": "feminine", "voz": "feminine", "vozes": "feminine", "cruz": "feminine",
+        "cruzes": "feminine", "luz": "feminine", "luzes": "feminine", "paz": "feminine", "pazes": "feminine",
+        "tenaz": "feminine", "tenazes": "feminine", "rês": "feminine", "reses": "feminine", "pá": "feminine",
+        "pás": "feminine", "fé": "feminine", "fés": "feminine", "sé": "feminine", "sés": "feminine",
+        "galé": "feminine", "galés": "feminine", "maré": "feminine", "marés": "feminine", "ralé": "feminine",
+        "ralés": "feminine", "libré": "feminine", "librés": "feminine", "enxó": "feminine", "enxós": "feminine",
+        "filhó": "feminine", "filhós": "feminine", "mó": "feminine", "mós": "feminine", "cal": "feminine",
+        "catedral": "feminine", "catedrais": "feminine", "filial": "feminine", "filiais": "feminine",
+        "colher": "feminine", "colheres": "feminine", "cor": "feminine", "cores": "feminine", "dor": "feminine",
+        "dores": "feminine", "nau": "feminine", "naus": "feminine", "grei": "feminine", "greis": "feminine",
+        "fezes": "feminine",
+        "blusão": "masculine", "blusões": "masculine", "faisão": "masculine", "faisões": "masculine",
+        "bisão": "masculine", "bisões": "masculine", "pisão": "masculine", "pisões": "masculine",
+        "travessão": "masculine", "travessões": "masculine", "bosão": "masculine", "bosões": "masculine",
+        "bidão": "masculine", "bidões": "masculine", "guidão": "masculine", "guidões": "masculine",
+        "busão": "masculine", "busões": "masculine", "camisão": "masculine", "camisões": "masculine",
+        "tosão": "masculine", "tosões": "masculine", "frisão": "masculine", "frisões": "masculine",
+        "sansão": "masculine", "sansões": "masculine", "partidão": "masculine", "partidões": "masculine",
+        "sabidão": "masculine", "sabidões": "masculine", "doidão": "masculine", "doidões": "masculine",
+        "gostosão": "masculine", "gostosões": "masculine", "peidão": "masculine", "peidões": "masculine",
+        "pidão": "masculine", "pidões": "masculine", "vaidosão": "masculine", "vaidosões": "masculine",
+        "proibidão": "masculine", "proibidões": "masculine", "mirmidão": "masculine", "mirmidões": "masculine",
+        "vidão": "masculine", "vidões": "masculine", "défice": "masculine", "défices": "masculine",
+        "coice": "masculine", "coices": "masculine", "vice": "masculine", "vices": "masculine", "óbice": "masculine",
+        "óbices": "masculine", "múrice": "masculine", "múrices": "masculine", "arúspice": "masculine",
+        "arúspices": "masculine", "córtice": "masculine", "córtices": "masculine", "sílice": "masculine",
+        "sílices": "masculine", "device": "masculine", "devices": "masculine", "service": "masculine",
+        "services": "masculine", "office": "masculine", "offices": "masculine", "backoffice": "masculine",
+        "backoffices": "masculine", "webservice": "masculine", "webservices": "masculine",
+        "microservice": "masculine", "microservices": "masculine", "price": "masculine", "prices": "masculine",
+        "invoice": "masculine", "invoices": "masculine", "voice": "masculine", "voices": "masculine",
+        "notice": "masculine", "notices": "masculine", "choice": "masculine", "choices": "masculine",
+        "spice": "masculine", "spices": "masculine", "juice": "masculine", "juices": "masculine",
+        "maridão": "masculine", "maridões": "masculine", "vestidão": "masculine", "vestidões": "masculine",
+        "sorrisão": "masculine", "sorrisões": "masculine", "ursão": "masculine", "ursões": "masculine",
+        "passão": "masculine", "passões": "masculine", "raposão": "masculine", "raposões": "masculine",
+        "bandidão": "masculine", "bandidões": "masculine",
+        "áries": "masculine", "slice": "feminine", "slices": "feminine",
+        "lingerie": "feminine", "lingeries": "feminine",
     },
     "compound_noun_gender": {"capital social": "masculine", "capitais sociais": "masculine",
                              "capital de risco": "masculine", "capitais de risco": "masculine",
                              "capital de giro": "masculine", "capitais de giro": "masculine"},
     "currency_noun_gender": {"taka": "masculine", "takas": "masculine", "córdoba": "masculine",
                              "córdobas": "masculine"},
-    "gender_suffixes": [["dade", "feminine"], ["dades", "feminine"], ["agem", "feminine"], ["agens", "feminine"],
-                        ["ção", "feminine"], ["ções", "feminine"], ["a", "feminine"], ["as", "feminine"]],
+    "gender_suffixes": [["grama", "masculine"], ["gramas", "masculine"], ["dade", "feminine"],
+                        ["dades", "feminine"], ["agem", "feminine"], ["agens", "feminine"], ["ção", "feminine"],
+                        ["ções", "feminine"], ["ssão", "feminine"], ["ssões", "feminine"], ["nsão", "feminine"],
+                        ["nsões", "feminine"], ["isão", "feminine"], ["isões", "feminine"], ["usão", "feminine"],
+                        ["usões", "feminine"], ["rsão", "feminine"], ["rsões", "feminine"], ["osão", "feminine"],
+                        ["osões", "feminine"], ["idão", "feminine"], ["idões", "feminine"], ["tude", "feminine"],
+                        ["tudes", "feminine"], ["ice", "feminine"], ["ices", "feminine"], ["ície", "feminine"],
+                        ["ícies", "feminine"], ["écie", "feminine"], ["écies", "feminine"], ["érie", "feminine"],
+                        ["éries", "feminine"], ["árie", "feminine"], ["áries", "feminine"], ["ose", "feminine"],
+                        ["oses", "feminine"], ["idez", "feminine"], ["idezes", "feminine"], ["a", "feminine"],
+                        ["as", "feminine"], ["ã", "feminine"], ["ãs", "feminine"]],
     "symbols": {"%": "percent", "€": "money", "$": "money", "°": "measure", "×": "measure"},
     "letter_names": {**_pt_electronic.ELECTRONIC["letter_names"], "ç": "cê cedilhado"},
     "letter_words": ["A", "E", "O", "À", "É", "DA", "DO", "AO", "NO", "NA", "OS", "AS", "ÀS", "UM", "EM", "DE", "SE",
@@ -1068,7 +1241,7 @@ def speak_date(span: Span, context: SpanContext) -> str:
         return parsers.spoken_date(context.request.variety.tag, day=fields["day"], month=fields["month"],
                                    year=fields["year"])
     except ValueError as error:
-        raise DeclinedReading(f"ovos-date-parser reads no date {fields['day']}/{fields['month']}: {error}") from error
+        raise DeclinedReading(f"chronologia reads no date {fields['day']}/{fields['month']}: {error}") from error
 
 
 def _day_point(fields: FrozenMap) -> int | None:
@@ -1111,7 +1284,7 @@ def speak_time(span: Span, context: SpanContext) -> str:
         else:
             reading = parsers.spoken_time(tag, hour, minute)
     except ValueError as error:
-        raise DeclinedReading(f"ovos-date-parser reads no time {hour}:{minute:02}: {error}") from error
+        raise DeclinedReading(f"chronologia reads no time {hour}:{minute:02}: {error}") from error
     prefix = fields["prefix"] or ""
     verb = prefix.rstrip()
     if verb.lower() in request.data["article_time_verbs"]:
@@ -1188,6 +1361,32 @@ def speak_measure(span: Span, context: SpanContext) -> str:
     return pattern.replace("{0}", f" {link} ".join(amount_words(a, request, features) for a in amounts))
 
 
+@cache
+def _honorific_names() -> dict[str, frozenset[str]]:
+    """The lists of `text2spoken/data/pt/honorific_names.json`, read on first use, because importing a language file
+    reads no file (contract clause 12). `feminine` holds the names of the IRN list of admitted given names that
+    only Femininos lists and that do not end in -a; `masculine_a` holds those that only Masculinos lists and that
+    end in -a."""
+    path = files("text2spoken") / "data" / "pt" / "honorific_names.json"
+    names = json.loads(path.read_text(encoding="utf-8"))
+    return {key: frozenset(names[key]) for key in ("feminine", "masculine_a")}
+
+
+def _honorific_gender(name: str, request: Request) -> GrammaticalGender:
+    """The gender of the name after `D.`: the `noun_gender` parameter, then the IRN lists, then the ending -a for
+    feminine; any other name reads masculine. Noun endings do not apply to names."""
+    caller = _caller_gender(name, request)
+    if caller is not None:
+        return caller
+    lists = _honorific_names()
+    word = name.lower()
+    if word in lists["masculine_a"]:
+        return MASCULINE
+    if word in lists["feminine"] or word.endswith("a"):
+        return FEMININE
+    return MASCULINE
+
+
 def speak_abbreviation(span: Span, context: SpanContext) -> str:
     """A title keeps the case of the written form: `Dr.` reads `Doutor`, and `dr.` reads `doutor`. `D.` reads `Dom`
     or `Dona` by the gender of the name after it (Priberam, "D.": "Abreviatura de dom e de dona")."""
@@ -1196,7 +1395,8 @@ def speak_abbreviation(span: Span, context: SpanContext) -> str:
     honorific = data["honorific_before_name"].get(key)
     if honorific is not None:
         name = context.after[0] if context.after else ""
-        return honorific[str(_gender_of(name, context.request) or MASCULINE)]
+        return honorific[context.request.memo.get("pt_honorific_agrees", {}).get(span.start)
+                         or str(_honorific_gender(name, context.request))]
     titles = {**data["titles"], **{k.lower(): v.lower() for k, v in data["titles"].items()
                                    if k.lower() in data["abbreviations_any_case"]}}
     for table in (titles, data["abbreviations"], data["number_abbreviations"]):
@@ -2153,10 +2353,16 @@ class Abbreviation(CoreAbbreviation):
     frase"). A line break is no end of the text, because the name can follow on the next line."""
 
     def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
-        titles = {*request.data["titles"], *request.data["abbreviations_any_case"]}
+        data = request.data
+        titles = {*data["titles"], *data["abbreviations_any_case"]}
         for span in super().find(text, tokens, request):
             if span.fields["key"] in titles and not text[span.end:].strip():
                 span = replace(span, trail=".")
+            if span.fields["key"] in data["honorific_before_name"]:
+                words = text[:span.start].split()
+                agreeing = data["honorific_agreeing_titles"].get(words[-1].lower()) if words else None
+                if agreeing:
+                    request.memo.setdefault("pt_honorific_agrees", {})[span.start] = agreeing
             yield span
 
     def refuses(self, text: str, position: int, table: str, data) -> bool:

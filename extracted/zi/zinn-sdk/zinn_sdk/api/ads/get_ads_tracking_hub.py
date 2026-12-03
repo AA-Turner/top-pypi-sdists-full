@@ -84,13 +84,12 @@ def sync_detailed(
 ) -> Response[AdsTrackingHub | Error]:
     """The tracking hub — every network tag, conversion id and server-side key status.
 
-     Gated on `ads.view` (docs/1006 §104, za-126). One hub per organisation: the browser tag id of each
-    network (Google Ads, GA4, Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest,
-    Amazon), the conversion id per network and outcome kind, and WHICH server-side keys are set (never
-    the key: it is kept only in Vault). `server_routes` says per network how server-side conversions
-    travel: through a connected ad account, through a key in the hub, or not at all. Every site tag
-    (za-128) serves the hub's ids where it leaves its own blank. An organisation with no hub yet answers
-    `version: 0`.
+     Gated on `ads.view`. One hub per organisation: the browser tag id of each network (Google Ads, GA4,
+    Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
+    network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
+    Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
+    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
+    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):
@@ -121,13 +120,12 @@ def sync(
 ) -> AdsTrackingHub | Error | None:
     """The tracking hub — every network tag, conversion id and server-side key status.
 
-     Gated on `ads.view` (docs/1006 §104, za-126). One hub per organisation: the browser tag id of each
-    network (Google Ads, GA4, Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest,
-    Amazon), the conversion id per network and outcome kind, and WHICH server-side keys are set (never
-    the key: it is kept only in Vault). `server_routes` says per network how server-side conversions
-    travel: through a connected ad account, through a key in the hub, or not at all. Every site tag
-    (za-128) serves the hub's ids where it leaves its own blank. An organisation with no hub yet answers
-    `version: 0`.
+     Gated on `ads.view`. One hub per organisation: the browser tag id of each network (Google Ads, GA4,
+    Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
+    network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
+    Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
+    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
+    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):
@@ -153,13 +151,12 @@ async def asyncio_detailed(
 ) -> Response[AdsTrackingHub | Error]:
     """The tracking hub — every network tag, conversion id and server-side key status.
 
-     Gated on `ads.view` (docs/1006 §104, za-126). One hub per organisation: the browser tag id of each
-    network (Google Ads, GA4, Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest,
-    Amazon), the conversion id per network and outcome kind, and WHICH server-side keys are set (never
-    the key: it is kept only in Vault). `server_routes` says per network how server-side conversions
-    travel: through a connected ad account, through a key in the hub, or not at all. Every site tag
-    (za-128) serves the hub's ids where it leaves its own blank. An organisation with no hub yet answers
-    `version: 0`.
+     Gated on `ads.view`. One hub per organisation: the browser tag id of each network (Google Ads, GA4,
+    Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
+    network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
+    Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
+    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
+    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):
@@ -188,13 +185,12 @@ async def asyncio(
 ) -> AdsTrackingHub | Error | None:
     """The tracking hub — every network tag, conversion id and server-side key status.
 
-     Gated on `ads.view` (docs/1006 §104, za-126). One hub per organisation: the browser tag id of each
-    network (Google Ads, GA4, Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest,
-    Amazon), the conversion id per network and outcome kind, and WHICH server-side keys are set (never
-    the key: it is kept only in Vault). `server_routes` says per network how server-side conversions
-    travel: through a connected ad account, through a key in the hub, or not at all. Every site tag
-    (za-128) serves the hub's ids where it leaves its own blank. An organisation with no hub yet answers
-    `version: 0`.
+     Gated on `ads.view`. One hub per organisation: the browser tag id of each network (Google Ads, GA4,
+    Microsoft UET, Meta pixel, TikTok, LinkedIn Insight, X, Pinterest, Amazon), the conversion id per
+    network and outcome kind, and WHICH server-side keys are set (never the key: it is kept only in
+    Vault). `server_routes` says per network how server-side conversions travel: through a connected ad
+    account, through a key in the hub, or not at all. Every site tag (za-128) serves the hub's ids where
+    it leaves its own blank. An organisation with no hub yet answers `version: 0`.
 
     Args:
         org_id (UUID | Unset):

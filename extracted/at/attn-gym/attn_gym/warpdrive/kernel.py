@@ -16,17 +16,20 @@ from types import SimpleNamespace
 
 import cutlass
 from cutlass import Int32, Uint32, cute, pipeline
-from cutlass._mlir.dialects import llvm
+from cutlass._mlir.dialects import llvm, nvvm
 
 from attn_gym.warpdrive import alias, fences, liveness, named, ownership, tracing
 from attn_gym.warpdrive.alias import RoleEvents
+from attn_gym.warpdrive.bounds import indexing, set_checking
 from attn_gym.warpdrive.cache._key import canonical_key, module_source_digest
+from attn_gym.warpdrive.cache.jit import fast_key
 from attn_gym.warpdrive.channels import (
     SIDES,
     Barriers,
     Channel,
     ConsumerEnd,
     ProducerEnd,
+    RoundRobin,
     Sharing,
     StageBuffer,
     Threads,
@@ -58,12 +61,15 @@ from attn_gym.warpdrive.named import (
     MAX_NAMED_BARRIER_ID,
     TMEM_PTR_BARRIER_ID,
     TMEM_TEARDOWN_BARRIER_ID,
+    ByInstance,
     NamedBarrier,
+    NamedBarriers,
 )
 from attn_gym.warpdrive.protocol import (
     ProtocolError,
     ProtocolLog,
     RoleTrace,
+    compiling,
     current_trace,
     take_opt_outs,
     tracing_role,
@@ -80,10 +86,11 @@ from attn_gym.warpdrive.storage import (
     allocate,
     stage_extent,
 )
+from attn_gym.warpdrive.thread_sync import tcgen05_after_thread_sync, tcgen05_before_thread_sync
 from attn_gym.warpdrive.tma import TmaReport, clear_multicast_masks
 from attn_gym.warpdrive.tma import check_role as check_tma
 from attn_gym.warpdrive.tmem import TmemPlan, TmemView
-from attn_gym.warpdrive.tracing import IketRanges, IketTrace, pop_if
+from attn_gym.warpdrive.tracing import IketRanges, IketTrace
 
 WARP_SIZE = 32
 WARPGROUP = 4
@@ -124,7 +131,8 @@ class Tmem:
 
 
 class Instance:
-    """Annotation: the role receives its instance index as a Python int (constexpr)."""
+    """Annotation: the role receives its instance index, a Python int (constexpr), or a
+    warp-uniform ``Int32`` in a ``shared_body`` role."""
 
 
 class Local:
@@ -138,11 +146,17 @@ class Local:
     is the TMEM row this thread may access.
     """
 
-    def __init__(self, role_name: str, first_warp: int, warps: int):
+    def __init__(self, role_name: str, first_warp: int | Int32, warps: int):
         self._role_name = role_name
-        self._first_warp = first_warp
+        self._first_warp = first_warp  # a runtime value in a shared body
         self.warps = warps
         self.threads = warps * WARP_SIZE
+
+    def _from_first(self, index, per_warp: int):
+        """``index`` (a thread or warp index) relative to the instance's first one."""
+        if isinstance(self._first_warp, int) and self._first_warp == 0:
+            return index
+        return index - self._first_warp * per_warp
 
     # Holds no DSL values: a loop or branch that captures it carries nothing.
     def __extract_mlir_values__(self):
@@ -154,16 +168,13 @@ class Local:
     @property
     def tid(self) -> Int32:
         """Thread index within the instance, ``0 .. threads - 1``."""
-        tid = cute.arch.thread_idx()[0]
-        return _assume_below(
-            tid - self._first_warp * WARP_SIZE if self._first_warp else tid, self.threads
-        )
+        return _assume_below(self._from_first(cute.arch.thread_idx()[0], WARP_SIZE), self.threads)
 
     @property
     def warp(self) -> Int32:
         """Warp index within the instance, ``0 .. warps - 1`` (warp-uniform)."""
         warp = cute.arch.make_warp_uniform(cute.arch.warp_idx())
-        return _assume_below(warp - self._first_warp if self._first_warp else warp, self.warps)
+        return _assume_below(self._from_first(warp, 1), self.warps)
 
     @property
     def lane(self) -> Int32:
@@ -315,6 +326,7 @@ class RoleInstance:
     cta: str = ALL
     raw: bool = False  # dispatched without ends, protocol log, or trace checks
     keyword_only: frozenset[str] = frozenset()
+    shared: bool = False  # traced once for all instances of its role (RoleConfig.shared_body)
 
     @property
     def warps(self) -> range:
@@ -336,12 +348,15 @@ class RoleConfig:
     ``warps``: an int names one warp, a range a contiguous group, and a sequence of ranges one
     role instance per range; it is stored as a tuple of ranges. ``regs=None`` leaves the
     register budget alone; it does not tune it. All roles in a warpgroup must agree on ``regs``.
+    ``shared_body=True`` compiles one body for all instances, which receive their index at run
+    time (``docs/warpdrive/roles.md``, "Shared bodies"); with one instance it changes nothing.
     """
 
     warps: int | range | list[range] | tuple[range, ...]
     regs: int | None = None
     cta: str = ALL
     raw: bool = False
+    shared_body: bool = False
 
     def __post_init__(self):
         if self.cta not in ROLE_PLACEMENTS:
@@ -354,6 +369,8 @@ class RoleConfig:
             )
         if type(self.raw) is not bool:
             raise ValueError(f"role raw must be a bool, got {self.raw!r}")
+        if type(self.shared_body) is not bool:
+            raise ValueError(f"role shared_body must be a bool, got {self.shared_body!r}")
         if type(self.warps) is int:
             ranges = (range(self.warps, self.warps + 1),)
         elif isinstance(self.warps, range):
@@ -382,6 +399,7 @@ def role(
     regs: int | None = None,
     cta: str = ALL,
     raw: bool = False,
+    shared_body: bool = False,
 ):
     """Mark a method as a warp role with its default placement.
 
@@ -392,8 +410,10 @@ def role(
     build a new instance to change it.
 
     A list of warp ranges instantiates the method once per range; an ``Instance`` parameter
-    receives the index. ``cta="leader"`` runs the role only in each MMA pair's leader (every CTA
-    without pairs); ``"all"`` is the default.
+    receives the index. Each instance compiles its own body, with the index as a Python int;
+    ``shared_body=True`` compiles one body for all of them, with the index as a runtime
+    ``Int32`` (``docs/warpdrive/roles.md``, "Shared bodies"). ``cta="leader"`` runs the role
+    only in each MMA pair's leader (every CTA without pairs); ``"all"`` is the default.
     ``raw=True`` roles take ``Instance``, ``Local``, ``Tmem``, ``Barriers`` and a context, but no
     managed channel ends or work cursors; they still take part in register allocation and TMEM
     teardown.
@@ -401,7 +421,7 @@ def role(
     Put this decorator directly above ``@cute.jit``: CuTeDSL re-applies it when it preprocesses
     the source.
     """
-    declaration = RoleConfig(warps, regs, cta, raw)
+    declaration = RoleConfig(warps, regs, cta, raw, shared_body)
 
     def deco(fn):
         fn._warpdrive = declaration
@@ -415,18 +435,19 @@ def role(
 # --------------------------------------------------------------------------- #
 
 
-# Keyed settings that may change after construction. Collection freezes the cluster (it fixes
-# the channel scopes), the work streams (the scheduler roles) and trace_protocol (the protocol
-# log); the rest are read at trace time.
-_HOST_SETTINGS = (
+# Settings every kernel's constructor accepts as keywords, unless its __init__ declares the
+# name itself (FA4 and the GEMMs take cluster=). Like every other attribute they are fixed once
+# construction returns; with_settings() builds a kernel with different ones.
+SETTINGS = (
+    "cluster",
     "alias_check",
     "liveness_check",
+    "checked",
     "trace_protocol",
     "trace_backend",
     "trace_waits",
     "trace_events_per_role",
 )
-_COLLECTED_SETTINGS = ("cluster", "trace_protocol")
 # Trace results for describe(), pipeline plans and trace-time warnings.
 # __cute_trace_record__ and __cute_restore_trace__ save and restore exactly these attributes;
 # _reset_trace gives each its empty value.
@@ -444,27 +465,45 @@ _TRACE_RESULTS = (
 )
 
 
+# Kernel.get_or_build(): one instance per class and constructor call.
+_BUILT: dict = {}
+
+
 @functools.cache
 def _init_signature(cls) -> inspect.Signature:
     return inspect.signature(cls.__init__)
 
 
 def _rebuild(cls, args, kwargs, settings):
-    kernel = cls(*args, **kwargs)
-    for name, value in settings.items():
-        setattr(kernel, name, value)
-    return kernel
+    return cls(*args, **kwargs, **settings)
+
+
+def _check_settings(settings: dict) -> None:
+    backend = settings.get("trace_backend")
+    if backend is not None and backend not in tracing.BACKENDS:
+        raise ValueError(
+            f"trace_backend must be one of {tracing.BACKENDS} or None, got {backend!r}"
+        )
+    if type(settings.get("checked", False)) is not bool:
+        raise ValueError(f"checked must be a bool, got {settings['checked']!r}")
+    events = settings.get("trace_events_per_role", 1024)
+    if type(events) is not int or events < 1:
+        raise ValueError(f"trace_events_per_role must be a positive int, got {events!r}")
 
 
 class _KernelType(type):
-    """Metaclass that records the constructor call.
+    """Metaclass that records the constructor call and then freezes the kernel.
 
-    Everything any ``__init__`` of the call assigns belongs to the constructor. The arguments
-    are deep-copied before the call runs; that copy becomes the kernel's cache key and is
-    replayed on unpickling, so a later in-place change to an argument affects neither.
+    Everything any ``__init__`` of the call assigns belongs to the constructor, and so do the
+    ``SETTINGS`` keywords, which the base applies after ``__init__``. The arguments are
+    deep-copied before the call runs; that copy becomes the kernel's cache key and is replayed
+    on unpickling, so a later in-place change to an argument affects neither.
     """
 
     def __call__(cls, *args, **kwargs):
+        params = _init_signature(cls).parameters
+        settings = {k: kwargs.pop(k) for k in SETTINGS if k in kwargs and k not in params}
+        _check_settings(settings)
         try:
             init = copy.deepcopy((args, kwargs))
         except Exception as error:  # noqa: BLE001 (raised by __cute_cache_key__ and pickling)
@@ -473,6 +512,8 @@ class _KernelType(type):
                 f"no cache key and cannot be pickled ({error})"
             )
         kernel = super().__call__(*args, **kwargs)
+        for name, value in settings.items():
+            setattr(kernel, name, value)
         if isinstance(init, TypeError):
             frozen = init
         else:
@@ -483,7 +524,9 @@ class _KernelType(type):
             except TypeError as error:
                 frozen = error
         object.__setattr__(kernel, "_ws_init_key", frozen)
-        object.__setattr__(kernel, "_ws_init", init)
+        # The builds jit_cache served this instance, valid for its life: nothing keyed changes.
+        object.__setattr__(kernel, "__cute_memo__", {})
+        object.__setattr__(kernel, "_ws_init", init)  # constructed: public attributes are fixed
         return kernel
 
 
@@ -513,8 +556,16 @@ class WarpSpecialized(metaclass=_KernelType):
     # Host-only: it never changes generated code.
     alias_check: str = "warn"
     liveness_check: str = "strict"
+    # Build the kernel with its runtime checks (bounds.py): every tensor index is compared
+    # with its extent, on the device where it is not known at trace time, and a failure aborts
+    # the launch. A separate, slower build, for tests and debugging.
+    checked: bool = False
     trace_protocol: bool = False
-    # Ranges named after roles and channels (tracing.py), set with enable_trace().
+    # Ranges named after roles and channels (tracing.py): "iket" records IKET ranges for
+    # run-iket; "globaltimer" writes profiler records into the buffer passed to
+    # run_roles(..., trace_buffer=...), decoded by trace_session.trace_session. trace_waits=False
+    # keeps only the role, work-item and trace_region ranges (wait ranges are costly, role ranges
+    # nearly free); globaltimer ranges past trace_events_per_role are dropped.
     trace_backend: str | None = None  # "iket", "globaltimer", or None: no ranges
     trace_waits: bool = True  # also a range around every blocking channel wait
     trace_events_per_role: int = 1024  # globaltimer: records per role instance and CTA
@@ -523,34 +574,76 @@ class WarpSpecialized(metaclass=_KernelType):
     _ws_traced: bool = False  # trace results are present, from tracing or a cached build
 
     def __reduce__(self):
-        """Pickle as the constructor call plus what the cache key lets change after it: the
-        host settings, the cluster and the work streams. A fresh compiler process rebuilds the
-        kernel from that. Any other attribute assigned after construction makes the key raise,
-        so none are kept."""
+        """Pickle as the constructor call, settings included; a fresh compiler process rebuilds
+        the kernel from that. Nothing else can differ: the kernel is fixed once constructed."""
         if isinstance(self._ws_init, TypeError):
             raise self._ws_init
-        state = vars(self)
-        settings = {k: state[k] for k in (*_HOST_SETTINGS, "cluster") if k in state}
-        # A stream refers back to its owner; ship its declaration and let setattr re-own it.
-        settings |= {k: replace(v) for k, v in state.items() if isinstance(v, WorkStream)}
-        return _rebuild, (type(self), *self._ws_init, settings)
+        return _rebuild, (type(self), *self._ws_init, self._settings())
 
     def __setattr__(self, name, value):
-        state = vars(self)
-        collected_setting = isinstance(value, WorkStream) or name in _COLLECTED_SETTINGS
-        if collected_setting and self._ws_roles is not None:
-            raise ProtocolError(
-                f"{type(self).__name__}.{name} cannot change after collection (describe, "
-                "compile-cache lookup, or tracing derived the channels from it); construct a "
-                "new kernel"
-            )
+        if not name.startswith("_") or isinstance(value, WorkStream):
+            self._check_constructing(name)
         if isinstance(value, WorkStream):
             value.owner = self  # the stream's work unit follows this kernel's cluster
         super().__setattr__(name, value)  # a read-only property raises before anything is kept
-        if "_ws_init" in state and not (  # assigned after construction
-            collected_setting or name.startswith("_") or name in _HOST_SETTINGS
-        ):
-            state.setdefault("_ws_late", set()).add(name)  # not keyed: see __cute_cache_key__
+
+    def _check_constructing(self, name: str) -> None:
+        """Raise once construction has returned: the constructor call is the compile key."""
+        if "_ws_init" in vars(self):
+            raise ProtocolError(
+                f"{type(self).__name__}.{name} cannot change after construction: the "
+                "constructor call is the kernel's compile key. Pass it to the constructor (the "
+                f"settings {', '.join(SETTINGS)} are keywords of every kernel) or use "
+                "with_settings()"
+            )
+
+    def _settings(self) -> dict:
+        """The settings given as keywords, not through the subclass's own parameters."""
+        params = _init_signature(type(self)).parameters
+        state = vars(self)
+        return {k: state[k] for k in SETTINGS if k in state and k not in params}
+
+    def with_settings(self, **changes):
+        """A new kernel from this one's constructor call with ``changes`` applied, each a
+        setting (``SETTINGS``) or a constructor parameter by name::
+
+            traced = op.with_settings(trace_backend="globaltimer", trace_waits=False)
+        """
+        if isinstance(self._ws_init, TypeError):
+            raise self._ws_init
+        cls = type(self)
+        signature = _init_signature(cls)
+        call = signature.bind(None, *self._ws_init[0], **self._ws_init[1])
+        settings = self._settings()
+        for name, value in changes.items():
+            if name in signature.parameters and name != "self":
+                call.arguments[name] = value
+            elif name in SETTINGS:
+                settings[name] = value
+            else:
+                raise TypeError(f"{cls.__name__} has no setting or parameter {name!r}")
+        return cls(*call.args[1:], **call.kwargs, **settings)
+
+    @classmethod
+    def get_or_build(cls, *args, **kwargs):
+        """The kernel for this constructor call, built on the first request and then reused.
+
+        The launch pattern: ``compile_fn(Kernel.get_or_build(...))`` costs two dictionary
+        lookups per call, keyed by the call itself rather than a hand-written key. Kernels are
+        immutable, so reusing one is safe. Its work stream's scheduler workspace is shared too:
+        concurrent launches of a broadcast schedule on different streams need instances of
+        their own (``Kernel(...)``).
+        """
+        key = (
+            cls,
+            fast_key((args, tuple(sorted(kwargs.items())))) if kwargs else fast_key(args),
+        )
+        if key[1] is None:
+            key = (cls, canonical_key((args, kwargs)))
+        kernel = _BUILT.get(key)
+        if kernel is None:
+            kernel = _BUILT.setdefault(key, cls(*args, **kwargs))
+        return kernel
 
     # ---- host-side analysis ------------------------------------------------ #
 
@@ -561,6 +654,7 @@ class WarpSpecialized(metaclass=_KernelType):
         turns = {k: v for k, v in vars(self).items() if isinstance(v, Turnstile)}
         raw_bars = {k: v for k, v in vars(self).items() if isinstance(v, Barriers)}
         named_bars = {k: v for k, v in vars(self).items() if isinstance(v, NamedBarrier)}
+        groups = {k: v for k, v in vars(self).items() if isinstance(v, NamedBarriers)}
         streams = {k: v for k, v in vars(self).items() if isinstance(v, WorkStream)}
         if len(streams) > 1:
             raise ProtocolError(
@@ -568,7 +662,13 @@ class WarpSpecialized(metaclass=_KernelType):
                 f"{list(streams)}"
             )
         seen = {}
-        declarations = (*chans.items(), *turns.items(), *raw_bars.items(), *named_bars.items())
+        declarations = (
+            *chans.items(),
+            *turns.items(),
+            *raw_bars.items(),
+            *named_bars.items(),
+            *groups.items(),
+        )
         for name, obj in (*declarations, *streams.items()):
             if id(obj) in seen:
                 raise ProtocolError(
@@ -578,21 +678,39 @@ class WarpSpecialized(metaclass=_KernelType):
                 )
             seen[id(obj)] = name
         cluster = self.cluster
+        fetch_keys = {}
         for name, st in streams.items():
             st.name = name
+            if st.owner is not None and st.owner is not self:
+                # The stream sizes its work unit from its owner's cluster and looks its problem
+                # up there, so a second kernel would read this one's.
+                raise ProtocolError(
+                    f"{type(self).__name__}.{name}: this WorkStream now belongs to a "
+                    f"{type(st.owner).__name__}; a stream belongs to one kernel (create it in "
+                    "__init__)"
+                )
             st.owner = self
             if st.schedule.broadcast:
-                generated = {f"{name}_ring": st.channel()}
-                generated.update(
-                    {f"{name}_{k}": ch for k, ch in st.schedule.fetch_channels().items()}
-                )
+                generated = {st._channel_name(name, "ring"): st.channel()}
+                fetch = st.schedule.fetch_channels()
+                fetch_keys[name] = tuple(fetch)
+                generated.update({st._channel_name(name, k): ch for k, ch in fetch.items()})
                 for k, ch in generated.items():
                     if k in vars(self):
                         raise ProtocolError(
                             f"WorkStream {name}: attribute {k!r} is reserved for its scheduler"
                         )
                     chans[k] = ch
-        for name, obj in (*chans.items(), *turns.items(), *raw_bars.items(), *named_bars.items()):
+        for name, group in groups.items():  # consecutive IDs: declared as consecutive barriers
+            for i, nb in enumerate(group.barriers):
+                named_bars[f"{name}[{i}]"] = nb
+        for name, obj in (
+            *chans.items(),
+            *turns.items(),
+            *raw_bars.items(),
+            *named_bars.items(),
+            *groups.items(),
+        ):
             obj.name = name
         for ch in chans.values():
             ch.producers.clear()
@@ -616,6 +734,7 @@ class WarpSpecialized(metaclass=_KernelType):
         }
         for name, config in _role_configs(self.roles, declared).items():
             fn = getattr(type(self), name)
+            shared = config.shared_body and len(config.warps) > 1
             if not hasattr(fn, "__wrapped__"):
                 raise TypeError(f"role {name}: put @role(...) directly above @cute.jit")
             signature = inspect.signature(fn)
@@ -652,6 +771,8 @@ class WarpSpecialized(metaclass=_KernelType):
                     f"role {name}: parameters {ctx_params} would all receive the context; "
                     f"{_CTX_RULE}"
                 )
+            if shared:
+                _check_shared_body(name, config.warps, params)
             for idx, wr in enumerate(config.warps):
                 inst = f"{name}[{idx}]" if len(config.warps) > 1 else name
                 ri = RoleInstance(
@@ -666,12 +787,13 @@ class WarpSpecialized(metaclass=_KernelType):
                     cta=config.cta,
                     raw=config.raw,
                     keyword_only=keyword_only,
+                    shared=shared,
                 )
                 roles.append(ri)
                 self._bind(ri, chans, turns)
         self._ws_ctx_type, self._ws_ctx_site = _context_type(ctx_types)
         for name, st in streams.items():
-            self._bind_stream(name, st, roles, chans, cluster)
+            self._bind_stream(name, st, roles, chans, cluster, fetch_keys.get(name, ()))
         roles.sort(key=lambda r: r.first_warp)
         self._validate(chans, turns, roles)
         self._plan_registers(roles)
@@ -687,7 +809,14 @@ class WarpSpecialized(metaclass=_KernelType):
         self._ws_raw_bars = raw_bars
         self._ws_named_bars = named_bars
         self._ws_streams = streams
+        self._ws_fetch_keys = fetch_keys
+        # A cached build may have restored its trace record before anything collected: keep it.
+        restored = {n: getattr(self, n) for n in _TRACE_RESULTS} if self._ws_traced else None
         self._reset_trace()
+        if restored is not None:
+            for name, value in restored.items():
+                setattr(self, name, value)
+            self._ws_traced = True
 
     def _reset_trace(self):
         """Clear trace state so a failed retrace cannot expose an earlier trace's reports.
@@ -716,7 +845,9 @@ class WarpSpecialized(metaclass=_KernelType):
         self._ws_raw_barrier_access = ""
 
     @staticmethod
-    def _bind_stream(name: str, st: WorkStream, roles: list, chans: dict, cluster):
+    def _bind_stream(
+        name: str, st: WorkStream, roles: list, chans: dict, cluster, fetch_keys: tuple[str, ...]
+    ):
         """Check the stream's users. A broadcast schedule also gets the scheduler role, the work
         ring's producer; the scheduler and every stream user consume the ring."""
         users = [r for r in roles if any(a is WorkCursor for _, a in r.params)]
@@ -747,8 +878,8 @@ class WarpSpecialized(metaclass=_KernelType):
             regs = budgets.pop() if len(budgets) == 1 else min(b for b in budgets if b is not None)
         else:
             regs = min(any_regs) if any_regs else None
-        ring = f"{name}_ring"
-        fetch = [f"{name}_{k}" for k in st.schedule.fetch_channels()]
+        ring = st._channel_name(name, "ring")
+        fetch = [st._channel_name(name, k) for k in fetch_keys]
         params = [(ring, Producer), (name, _SchedulerCursor), (name, _SchedulerFetch)]
         # In a cluster only rank 0 claims, and it publishes each item into every CTA. When rank
         # 0 is the only leader (a CTA pair), the role keeps the leader placement.
@@ -817,8 +948,8 @@ class WarpSpecialized(metaclass=_KernelType):
         leaders = set(cluster.ctas(LEADER))
         if cluster.size > 1:
             for name, ch in chans.items():
-                for side, bound in (("producer", ch.producers), ("consumer", ch.consumers)):
-                    for ri, _ in bound:
+                for side in SIDES:
+                    for ri, _ in ch.bound(side):
                         commits = ch.mechanism(side, ri.role) is Umma
                         if commits and cluster.pair and not set(cluster.ctas(ri.cta)) <= leaders:
                             raise ProtocolError(
@@ -881,7 +1012,7 @@ class WarpSpecialized(metaclass=_KernelType):
                         "every key of the consumer dict must bind one"
                     )
             for side in SIDES:
-                bound = chan.producers if side == "producer" else chan.consumers
+                bound = chan.bound(side)
                 if side == chan.external:
                     if bound:
                         raise ProtocolError(
@@ -889,12 +1020,15 @@ class WarpSpecialized(metaclass=_KernelType):
                             f"but roles {[r.name for r, _ in bound]} take a {side.title()} end"
                         )
                     continue
+                sharing = chan.sharing(side)
+                if isinstance(sharing, RoundRobin):
+                    _check_role_rotation(chan, side, sharing)
                 counts = chan.slot_counts(side)
                 if 0 in counts:
                     raise ProtocolError(
                         f"channel {name}: slot {counts.index(0)} has no {side} role"
                     )
-                if chan.sharing(side) is Sharing.ROUND_ROBIN:
+                if sharing is Sharing.ROUND_ROBIN:
                     if len(bound) < 2:
                         raise ProtocolError(
                             f"channel {name}: {side}_sharing=Sharing.ROUND_ROBIN needs at least "
@@ -976,22 +1110,41 @@ class WarpSpecialized(metaclass=_KernelType):
                     f"register budgets need {total} registers, but {self._ws_num_warps} warps start "
                     f"with {self._ws_default_regs} each ({pool} in all; setmaxnreg can only move them)"
                 )
-        # (regs, warpgroups, role indices): one dispatch branch per run of adjacent warpgroups
-        # with one budget. Non-adjacent warpgroups never share a branch even when their
-        # budgets agree: ptxas allocates a merged branch jointly and can spill one role under
-        # the other's pressure (docs/warpdrive/configuration.md, "Placement and registers").
+        # One dispatch branch per run of adjacent warpgroups with one budget. Non-adjacent
+        # warpgroups never share a branch even when their budgets agree: ptxas allocates a merged
+        # branch jointly and can spill one role under the other's pressure
+        # (docs/warpdrive/configuration.md, "Placement and registers").
+        # (regs, warpgroups, dispatch units): a unit is the indices of the role instances one
+        # traced body runs, one instance or every instance of a shared-body role in declared
+        # (Instance) order.
         self._ws_budget_groups = []
         for regs, run in itertools.groupby(range(len(wg_regs)), key=lambda g: wg_regs[g]):
             wgs = tuple(run)
-            role_ids = tuple(i for i, r in enumerate(roles) if r.first_warp // WARPGROUP in wgs)
-            self._ws_budget_groups.append((regs, wgs, role_ids))
+            units = {}
+            for i, r in enumerate(roles):
+                if r.first_warp // WARPGROUP in wgs:
+                    units.setdefault(r.role if r.shared else i, []).append(i)
+            units = tuple(tuple(sorted(u, key=lambda i: roles[i].index)) for u in units.values())
+            self._ws_budget_groups.append((regs, wgs, units))
+        for role_name in {r.role for r in roles if r.shared}:
+            split = [
+                wgs
+                for _, wgs, units in self._ws_budget_groups
+                if any(roles[u[0]].role == role_name for u in units)
+            ]
+            if len(split) > 1:
+                raise ValueError(
+                    f"role {role_name}: shared_body instances fall in different register-budget "
+                    f"dispatch branches (warpgroups {split}), which cannot share one body; place "
+                    "them in adjacent warpgroups with one budget"
+                )
 
     def role_config_key(self) -> tuple:
         """Resolved role placement and budgets, part of ``__cute_cache_key__``. The first call
         collects and freezes the role configuration."""
         self._collect()
         return tuple(
-            (r.role, r.index, r.first_warp, r.num_warps, r.regs, r.cta, r.raw)
+            (r.role, r.index, r.first_warp, r.num_warps, r.regs, r.cta, r.raw, r.shared)
             for r in self._ws_roles
         )
 
@@ -1002,41 +1155,66 @@ class WarpSpecialized(metaclass=_KernelType):
 
         * the constructor call: bound arguments with defaults filled in, copied before
           ``__init__`` runs, so a later in-place change to a list argument does not change it;
-        * what may change after construction: the cluster, each work stream, and the host
-          settings (trace backend and options, ``trace_protocol``, ``alias_check``; a "warn"
-          build must not satisfy a "strict" one);
+        * the settings: the cluster, each work stream, and the host settings (trace backend
+          and options, ``trace_protocol``, ``alias_check``; a "warn" build must not satisfy a
+          "strict" one);
         * the resolved role placement and budgets;
         * the source of every module defining the kernel's, cluster's and streams' classes, so
           editing a kernel the compile function does not import (a test's subclass)
           recompiles it.
 
-        Raises ``TypeError`` for any other public attribute assigned after construction: set it
-        in ``__init__``. In-place changes to objects the constructor built (``op.ab.n = 4``) are
-        not keyed; don't make them.
+        The kernel is fixed once constructed, so this is too. In-place changes to objects the
+        constructor built (``op.ab.n = 4``) are not keyed; don't make them.
         """
-        late = vars(self).get("_ws_late")
-        if late:
-            raise TypeError(
-                f"{type(self).__name__}: {sorted(late)} assigned after construction, but a "
-                "cached compile keys the constructor call. Pass the value to the constructor or "
-                "set it in __init__ (a subclass works); only cluster, work streams, alias_check, "
-                "liveness_check, trace_protocol and the trace settings may change after "
-                "construction"
-            )
-        if isinstance(self._ws_init_key, TypeError):
-            raise self._ws_init_key
-        streams = [v for v in vars(self).values() if isinstance(v, WorkStream)]
+        streams = self._streams()
         parts = [self, self.cluster]
         parts += [part for s in streams for part in (s.schedule, s.mapping, s.ready)]
         modules = sorted({c.__module__ for part in parts for c in type(part).__mro__})
+        return (
+            *self._call_key(streams),
+            self.role_config_key(),
+            tuple((m, module_source_digest(m)) for m in modules),
+        )
+
+    def __cute_runtime_key__(self) -> tuple:
+        """This kernel's in-process lookup key: ``__cute_cache_key__`` without the parts a class
+        fixes for the whole process. The collected role placement is a pure function of the
+        constructor call and the class, and the module sources cannot change under a running
+        process, so ``jit_cache`` finds a build it already holds without collecting the roles
+        (about 0.3-0.8 ms per launch for a fresh instance). The disk key keeps both. The kernel
+        is immutable, so the key is computed once."""
+        key = vars(self).get("_ws_runtime_key")
+        if key is None:
+            init, *settings = self._call_key(self._streams())
+            key = (init, canonical_key(tuple(settings)))  # the constructor key is canonical
+            self._ws_runtime_key = key
+        return key
+
+    def _streams(self) -> list:
+        """The work streams, once the constructor call is known to have a key."""
+        if isinstance(self._ws_init_key, TypeError):
+            raise self._ws_init_key
+        return [v for v in vars(self).values() if isinstance(v, WorkStream)]
+
+    def _call_key(self, streams: list) -> tuple:
+        """The constructor call and the settings it fixed."""
         return (
             self._ws_init_key,
             self.cluster,
             tuple((s.schedule, s.mapping, s.ready, s.scheduler_warp) for s in streams),
             (self.alias_check, self.liveness_check, self.trace_protocol, self._trace_settings()),
-            self.role_config_key(),
-            tuple((m, module_source_digest(m)) for m in modules),
+            self.checked,
         )
+
+    @contextmanager
+    def __cute_trace_scope__(self):
+        """Entered by ``compile_tvm_ffi`` around this kernel's compile. Its launch function runs
+        before its ``begin_roles()``: the trace starts here, so a failure there leaves no reports,
+        and that function is traced with the kernel's ``checked`` setting."""
+        self._reset_trace()
+        with indexing(self.checked):
+            yield
+        self._ws_opt_outs += take_opt_outs()  # its launch function's, entered after the launch
 
     def __cute_trace_record__(self) -> dict:
         """What a trace left for ``describe()``, pipeline plans and the trace-time warnings, as
@@ -1054,8 +1232,9 @@ class WarpSpecialized(metaclass=_KernelType):
     def __cute_restore_trace__(self, record: dict) -> None:
         """Load a cached build's trace record, so ``describe()`` and the warnings match a cold
         compile. An instance that traced, or already took a record, keeps its own. Restored
-        SMEM entries have no tensors: ``buffer()`` works only while tracing."""
-        self._collect()
+        SMEM entries have no tensors: ``buffer()`` works only while tracing. The record holds
+        everything ``describe()`` and the reports read, so restoring collects no roles: the
+        cached-launch path stays cheap for a fresh instance (``describe()`` collects on demand)."""
         if record is None or self._ws_traced:
             return
         record = pickle.loads(pickle.dumps(record))  # this instance's own copies
@@ -1068,32 +1247,6 @@ class WarpSpecialized(metaclass=_KernelType):
         self._ws_traced = True
         self._report_trace()
 
-    def enable_trace(
-        self, backend: str | None, *, waits: bool = True, events_per_role: int = 1024
-    ):
-        """Emit ranges named after roles and channels in the next compile.
-
-        ``backend``: ``"iket"`` records IKET ranges for ``run-iket``; ``"globaltimer"`` writes
-        profiler records into the buffer passed to ``run_roles(..., trace_buffer=...)``,
-        decoded by ``trace_session.trace_session``; ``None`` emits no ranges and no IR.
-        ``waits=False`` keeps only the role, work-item and ``trace_region`` ranges: wait ranges
-        are costly, role ranges nearly free.
-        ``events_per_role``: globaltimer records per role instance and CTA; later ranges are
-        dropped.
-
-        ``__cute_cache_key__`` keys the settings that change code; ``trace_key()`` names the
-        backend for kernel names.
-        """
-        if backend is not None and backend not in tracing.BACKENDS:
-            raise ValueError(
-                f"trace backend must be one of {tracing.BACKENDS} or None, got {backend!r}"
-            )
-        if type(events_per_role) is not int or events_per_role < 1:
-            raise ValueError(f"events_per_role must be a positive int, got {events_per_role!r}")
-        self.trace_backend, self.trace_waits = backend, waits
-        self.trace_events_per_role = events_per_role
-        return self
-
     def _trace_settings(self) -> tuple:
         """The trace settings that change the generated code (the compile key's part)."""
         if self.trace_backend is None:
@@ -1101,10 +1254,6 @@ class WarpSpecialized(metaclass=_KernelType):
         if self.trace_backend == "iket":
             return ("iket", self.trace_waits)
         return (self.trace_backend, self.trace_waits, self.trace_events_per_role)
-
-    def enable_iket(self, enabled: bool = True, *, waits: bool = True):
-        """``enable_trace("iket", waits=waits)``, or ``enable_trace(None)`` when not enabled."""
-        return self.enable_trace("iket" if enabled else None, waits=waits)
 
     def trace_key(self) -> str:
         """Kernel-name suffix: ``_iket``, ``_iketroles``, ``_gtimer`` or ``_gtimerroles`` (empty
@@ -1160,7 +1309,7 @@ class WarpSpecialized(metaclass=_KernelType):
         ``format="mermaid"`` or ``"dot"`` draws the declarations as a graph
         (``describe_graph.py``): roles as nodes, channels as producer -> consumer edges,
         barriers and storage aliases. ``format="html"`` renders that graph as a self-contained
-        page with details on hover (``describe_html.py``)."""
+        page with an inspector for the selected role or channel (``describe_html.py``)."""
         self._collect()
         if format == "text":
             return describe_kernel(self)
@@ -1277,7 +1426,17 @@ class WarpSpecialized(metaclass=_KernelType):
         self._reset_trace()
         # Trace state outside this kernel: process-wide recorders and flags on its declarations.
         # Collection may run inside another kernel's trace, so _reset_trace leaves these alone.
-        take_opt_outs()  # drop opt-outs left over from an earlier, failed trace
+        # The kernel's role code has its own checked setting inside any compile_tvm_ffi, whose
+        # exit restores the setting if this trace fails.
+        if compiling():
+            self._ws_checking_outside = set_checking(self.checked)
+        else:
+            take_opt_outs()  # a direct compile may follow an earlier failed trace
+            if self.checked:
+                raise ProtocolError(
+                    f"{type(self).__name__}: a checked=True kernel compiles through "
+                    "compile_tvm_ffi (a @jit_cache compile function), which scopes its checks"
+                )
         for nb in self._ws_named_bars.values():  # count only this trace's native ID reads
             nb._native_outside_roles = False
         clear_multicast_masks()
@@ -1287,7 +1446,8 @@ class WarpSpecialized(metaclass=_KernelType):
                 f"got {sorted(problems)}"
             )
         self._ws_problems = problems
-        for problem in problems.values():
+        for name, problem in problems.items():
+            self._ws_streams[name]._bound = problem
             problem.start()  # per-CTA start values, computed once ahead of role dispatch
         smem = SmemAllocator()
         plan, total = self._barrier_plan()
@@ -1324,6 +1484,8 @@ class WarpSpecialized(metaclass=_KernelType):
             )
             self._ws_tmem = tmem
             self._ws_tmem_alloc_role = alloc_role
+            self._ws_tmem_alloc_warp = alloc_warp
+            self._ws_tmem_dealloc_bar = dealloc_bar
             if not clustered:  # a cluster allocates after the cluster sync in run_roles
                 # Only the allocator warp executes tcgen05.alloc (checked inside).
                 tmem.allocate(self.tmem_plan.alloc_cols)
@@ -1469,7 +1631,7 @@ class WarpSpecialized(metaclass=_KernelType):
             return IketTrace()
         if buffer is None:
             raise ProtocolError(
-                "enable_trace('globaltimer') records into a profile buffer: pass "
+                "trace_backend='globaltimer' records into a profile buffer: pass "
                 "run_roles(params, trace_buffer=...) (see trace_session.py)"
             )
         trace = tracing.GlobaltimerTrace(
@@ -1508,6 +1670,8 @@ class WarpSpecialized(metaclass=_KernelType):
 
     def _finish_trace(self):
         """Collect opt-outs and check reports, then report findings."""
+        if compiling():
+            set_checking(self._ws_checking_outside)
         self._ws_opt_outs = take_opt_outs()
         self._ws_named_users = named.check(self, self._ws_role_events)
         self._ws_ownership = ownership.check(self, self._ws_epoch_seqs)
@@ -1550,36 +1714,55 @@ class WarpSpecialized(metaclass=_KernelType):
 
     @cute.jit
     def _dispatch_group(self, group, ctx, warp_idx, rank):
-        regs, _, role_ids = group
+        regs, _, units = group
         self._set_regs(regs)
         size = self.cluster.size
-        for i in cutlass.range_constexpr(len(role_ids)):
-            r = self._ws_roles[role_ids[i]]
+        for i in cutlass.range_constexpr(len(units)):
+            unit = tuple(self._ws_roles[j] for j in units[i])
+            r = unit[0]
             ctas = self.cluster.ctas(r.cta)
-            here = _in_warps(warp_idx, r.first_warp, r.num_warps)
+            here = _in_runs(warp_idx, _runs(sorted(w for ri in unit for w in ri.warps)))
             if cutlass.const_expr(len(ctas) < size):
                 here = here & rank_in(rank, ctas, size)
             # Only a call on `self` inside the dynamic `if`: an assignment through `self`
             # would make the preprocessor carry `self` as an if-result.
             if here:
-                self._dispatch(r, ctx)
+                self._dispatch(unit, ctx)
 
-    def _dispatch(self, r: RoleInstance, ctx):
+    def _dispatch(self, unit: tuple[RoleInstance, ...], ctx):
+        """Trace one role body: one instance, or every instance of a shared-body role, which
+        then sees its index (``instance``) at run time."""
         # Plain Python (no dynamic control flow): runs at trace time inside the role's `if`.
+        r = unit[0]
+        instance = _instance_index(unit) if len(unit) > 1 else None
+        name = f"{r.role}[*]" if instance is not None else r.name
         ranges = None
         if self._ws_trace is not None:
-            ranges = self._ws_trace.role(self._ws_roles.index(r), r.first_warp)
-        trace = RoleTrace(r.name, None if r.raw else self._ws_log, ranges, self.trace_waits)
-        args = self._role_args(r, ctx, trace)
+            ranges = self._ws_trace.role(
+                _by_instance(instance, [self._ws_roles.index(ri) for ri in unit]),
+                _by_instance(instance, [ri.first_warp for ri in unit]),
+            )
+            if instance is not None:
+                ranges.share(instance, {name: [ri.name for ri in unit]})
+        log = None if r.raw else self._ws_log
+        trace = RoleTrace(
+            name, log, ranges, self.trace_waits, instance=instance, instances=len(unit)
+        )
+        trace.tcgen05 = self._issues_tcgen05(r)
+        if trace.tcgen05:
+            # Orders the role's first tcgen05 operation after the CTA sync that published the
+            # TMEM base address and barrier initialization (PTX ISA 9.7.18.6.3).
+            tcgen05_after_thread_sync()
+        args = self._role_args(unit, instance, ctx, trace)
         # A role looping over a WorkStream gets one range per work item (WorkCursor); any
         # other role gets one over its whole body.
         whole_range = ranges is not None and not any(isinstance(arg, WorkCursor) for arg in args)
         if whole_range:
-            ranges.push(r.name)
+            ranges.push(name)
         positional, keywords = [], {}
-        for (name, _), arg in zip(r.params, args):
-            if name in r.keyword_only:
-                keywords[name] = arg
+        for (pname, _), arg in zip(r.params, args):
+            if pname in r.keyword_only:
+                keywords[pname] = arg
             else:
                 positional.append(arg)
         with tracing_role(trace):
@@ -1591,40 +1774,75 @@ class WarpSpecialized(metaclass=_KernelType):
                 if isinstance(arg, _ROLE_STATE_TYPES)
             ]
             final = _returned_state(r, result, state_args)
-            if ranges is not None:
-                for cur in final:
-                    if isinstance(cur, WorkCursor):
-                        pop_if(ranges, cur.index < cur._problem.total, r.name, cur.index)
+            for cur in final:
+                if isinstance(cur, WorkCursor):
+                    cur._exit_item()
             for end in final:
                 if isinstance(end, ProducerEnd) and end.scope.tail:
                     end.tail()
         if whole_range:
-            ranges.pop(r.name)
+            ranges.pop(name)
         if ranges is not None and ranges.names:
-            raise ProtocolError(f"{r.name}: trace ranges {ranges.names} left open at role exit")
-        self._record_role(r, trace)
+            raise ProtocolError(f"{name}: trace ranges {ranges.names} left open at role exit")
+        self._record_role(unit, instance, trace)
         if r.uses_tmem:
-            self._tmem_teardown(r)
+            self._tmem_teardown(unit, trace)
 
-    def _record_role(self, r: RoleInstance, trace: RoleTrace):
-        """Check a traced role and keep its results for ``_finish_trace``'s kernel-wide checks.
-        Host only: it emits no device code."""
+    def _record_role(self, unit: tuple[RoleInstance, ...], instance, trace: RoleTrace):
+        """Check a traced role body and keep its results, under each instance it ran as, for
+        ``_finish_trace``'s kernel-wide checks. Host only: it emits no device code."""
+        r = unit[0]
         if not r.raw:
             check_tma(trace, self.cluster, self._ws_tma)
             trace.finish()
             if self._ws_log is not None:
                 self._ws_log.add(trace)
-        for chan, n in trace.uses_per_item().items():
-            self._ws_uses[(r.name, chan)] = n
-        for name, ch in self._ws_chans.items():
-            if ch.owned_epochs and any(ri is r for ri, _ in ch.producers + ch.consumers):
-                self._ws_epoch_seqs[(name, r.name)] = (
-                    "raw role: its waits are not visible" if r.raw else trace.epoch_sequence(name)
-                )
-        self._ws_role_events.append(RoleEvents.from_trace(trace, r))
+        if instance is not None and trace.log is not None:  # each instance ran these ops
+            for book in (trace.log.ops, trace.log.tmem):
+                if trace.role_name in book:
+                    shared = book.pop(trace.role_name)
+                    book.update({ri.name: copy.copy(shared) for ri in unit})
+        # One trace stands for every instance: they differ only in the instance index, which
+        # the layer applies itself (round-robin offsets, warp indices); a body that branches on
+        # it has dynamic regions, which the checks treat as they do any other.
+        uses = trace.uses_per_item()
+        for j, ri in enumerate(unit):
+            for chan, n in uses.items():
+                self._ws_uses[(ri.name, chan)] = n
+            for chan_name, ch in self._ws_chans.items():
+                if ch.owned_epochs and any(b is ri for b, _ in ch.producers + ch.consumers):
+                    self._ws_epoch_seqs[(chan_name, ri.name)] = (
+                        "raw role: its waits are not visible"
+                        if r.raw
+                        else trace.epoch_sequence(chan_name)
+                    )
+            # The role's regions are live now; the diagnostic keeps plain data only.
+            events = RoleEvents.from_trace(trace, ri)
+            if instance is not None:
+                events.events = [_for_instance(ev, j) for ev in events.events]
+            self._ws_role_events.append(events)
 
-    def _tmem_teardown(self, r: RoleInstance):
-        """At role exit, wait for the CTA's other TMEM users, then free from the allocator warp."""
+    def _issues_tcgen05(self, r: RoleInstance) -> bool:
+        """Whether ``r`` issues tcgen05 operations: it takes ``tmem: Tmem`` (tcgen05.ld/st, or
+        MMAs into TMEM) or signals a channel side as ``Umma``. Its managed synchronization then
+        takes the tcgen05 thread-sync fences (``thread_sync.py``)."""
+        if r.uses_tmem:
+            return True
+        for ch in self._ws_chans.values():
+            for side, bound in (("producer", ch.producers), ("consumer", ch.consumers)):
+                if any(ri is r for ri, _ in bound) and ch.mechanism(side, r.role) is Umma:
+                    return True
+        return False
+
+    def _tmem_teardown(self, unit: tuple[RoleInstance, ...], trace: RoleTrace):
+        """At role exit, wait for the CTA's other TMEM users, then free from the allocator warp.
+
+        Each user thread completes its TMEM loads and stores (``tcgen05.wait::ld``/``::st``,
+        unless the role skipped them with ``TmemView.skip_teardown_drain``) and orders them
+        before the rendezvous (``tcgen05.fence::before_thread_sync``); the allocator warp orders
+        the dealloc after it (``::after_thread_sync``), as PTX requires across threads (ISA
+        9.7.18.6.3)."""
+        r = unit[0]
         # Every TMEM user of this CTA finishes before the allocator warp frees it (a pair's
         # peer has no leader-only TMEM roles, so its count is smaller).
         users = [u for u in self._ws_roles if u.uses_tmem]
@@ -1633,13 +1851,39 @@ class WarpSpecialized(metaclass=_KernelType):
             for c in self.cluster.ctas(r.cta)
         }
         count = rank_value(threads, self.cluster.rank)
+        # Complete this thread's TMEM loads and stores: tcgen05.ld/st are asynchronous, and
+        # neither a register dependency on loaded values nor the rendezvous below completes them
+        # (PTX ISA 9.7.18.6.4.5). MMAs and copies complete through their commits, which their
+        # consumers waited for. Then order them before the rendezvous and so the dealloc.
+        # NOTE: tcgen05.wait blocks until the executing thread's own earlier loads (stores)
+        # complete, so every TMEM user waits here: the allocator warp cannot complete them after
+        # the rendezvous. A role whose every path already completed its accesses of a kind (or
+        # issues none) may skip that wait: the before fence below still orders those completed
+        # accesses before the rendezvous, and the allocator's after fence orders the dealloc
+        # after it (ISA 9.7.18.6.3). Keeping it is not free: ptxas takes a .sync.aligned wait as
+        # a convergence point and may regenerate the roles dispatched after this one.
+        _teardown_drain(trace)
+        tcgen05_before_thread_sync()
         # Roles reach this from different code sites after per-lane mbarrier spins, so use
         # the unaligned form (compute-sanitizer synccheck flags the aligned bar.sync).
         _named_sync(TMEM_TEARDOWN_BARRIER_ID, count)
-        if r is self._ws_tmem_alloc_role:
-            ptr = self._ws_tmem.retrieve_ptr(cutlass.Float32)
-            # Pair: the allocator warps of both CTAs meet on the dealloc mbarrier first.
-            self._ws_tmem.free(ptr, self.tmem_plan.alloc_cols)
+        if self._ws_tmem_alloc_role in unit:
+            self._free_tmem(self._ws_tmem.retrieve_ptr(cutlass.Float32))
+
+    @cute.jit
+    def _free_tmem(self, ptr):
+        """``tcgen05.dealloc`` from the allocator warp (a shared body may reach this from other
+        warps), fenced after the last synchronization: the teardown rendezvous, or in a pair the
+        allocator warps' dealloc mbarrier, which the peer reaches after its own rendezvous."""
+        warp = cute.arch.make_warp_uniform(cute.arch.warp_idx())
+        if warp == self._ws_tmem_alloc_warp:
+            if cutlass.const_expr(self.cluster.pair):
+                bar = self._ws_tmem_dealloc_bar
+                peer = cute.arch.make_warp_uniform(cute.arch.block_idx_in_cluster()) ^ 1
+                cute.arch.mbarrier_arrive(bar, peer)
+                cute.arch.mbarrier_wait(bar, 0)
+            tcgen05_after_thread_sync()
+            cute.arch.dealloc_tmem(ptr, self.tmem_plan.alloc_cols, is_two_cta=self.cluster.pair)
 
     def _set_regs(self, regs):
         if regs is None:
@@ -1649,23 +1893,26 @@ class WarpSpecialized(metaclass=_KernelType):
         elif regs < self._ws_default_regs:
             cute.arch.setmaxregister_decrease(regs)
 
-    def _role_args(self, r: RoleInstance, ctx, trace: RoleTrace):
+    def _role_args(self, unit: tuple[RoleInstance, ...], instance, ctx, trace: RoleTrace):
+        r = unit[0]
         args = []
         for pname, ann in r.params:
             side = ann.side if isinstance(ann, _Bound) else ann
             if side is Producer or side is Consumer:
                 bound = r.index if isinstance(ann, _Bound) else None
-                args.append(self._make_end(pname, side is Producer, bound, trace, r))
+                args.append(self._make_end(pname, side is Producer, bound, trace, unit, instance))
             elif ann is Tmem:
                 base = self._ws_tmem.retrieve_ptr(cutlass.Float32)
-                args.append(TmemView(base, self.tmem_plan, r.name, trace.log, trace))
+                args.append(TmemView(base, self.tmem_plan, trace.role_name, trace.log, trace))
             elif ann is Barriers:
                 args.append(self._ws_bars[pname])
             elif ann is WorkCursor or ann is _SchedulerCursor:
                 st = self._ws_streams[pname]
                 end = None
                 if st.schedule.broadcast:
-                    end = self._make_end(f"{pname}_ring", False, None, trace, r)
+                    end = self._make_end(
+                        st._channel_name(pname, "ring"), False, None, trace, unit, instance
+                    )
                 args.append(
                     WorkCursor.create(
                         st,
@@ -1679,16 +1926,21 @@ class WarpSpecialized(metaclass=_KernelType):
                 st = self._ws_streams[pname]
                 ends = {
                     k: (
-                        self._make_end(f"{pname}_{k}", True, None, trace, r),
-                        self._make_end(f"{pname}_{k}", False, None, trace, r),
+                        self._make_end(
+                            st._channel_name(pname, k), True, None, trace, unit, instance
+                        ),
+                        self._make_end(
+                            st._channel_name(pname, k), False, None, trace, unit, instance
+                        ),
                     )
-                    for k in st.schedule.fetch_channels()
+                    for k in self._ws_fetch_keys[pname]
                 }
                 args.append(_Fetch(st.schedule, ends, self._ws_problems[pname]))
             elif ann is Instance:
-                args.append(r.index)
+                args.append(r.index if instance is None else instance)
             elif ann is Local:
-                args.append(Local(r.name, r.first_warp, r.num_warps))
+                first = _by_instance(instance, [ri.first_warp for ri in unit])
+                args.append(Local(trace.role_name, first, r.num_warps))
             elif ann is Turn:
                 ts = self._ws_turns[pname]
                 seat = ts.parties.index(r)
@@ -1699,14 +1951,16 @@ class WarpSpecialized(metaclass=_KernelType):
                 args.append(ctx)
         return args
 
-    def _make_end(self, pname: str, is_prod: bool, bound, trace, ri: RoleInstance):
+    def _make_end(self, pname: str, is_prod: bool, bound, trace, unit, instance):
+        """The end of channel ``pname`` for the instances ``unit`` (several in a shared body,
+        where ``instance`` is the runtime index)."""
+        ri = unit[0]
         chan = self._ws_chans[pname]
         side = "producer" if is_prod else "consumer"
-        # Round-robin: instance j of k starts at epoch j and steps k epochs per operation.
-        turns = chan.turns(side)
-        turn = 0
-        if turns > 1:
-            turn = [r for r, _ in (chan.producers if is_prod else chan.consumers)].index(ri)
+        # A shared body runs instances of one role: same stride, possibly different starts.
+        turn, turns = chan.epoch_walk(side, ri)
+        if instance is not None and turns > 1:
+            turn = _by_instance(instance, [chan.epoch_walk(side, u)[0] for u in unit])
         if chan.fixed:
             # Producers start each slot at phase 1 (a fresh empty barrier passes).
             state = Int32((1 << chan.n) - 1 if is_prod else 0)
@@ -1717,7 +1971,7 @@ class WarpSpecialized(metaclass=_KernelType):
                 else pipeline.PipelineUserType.Consumer,
                 chan.n,
             )
-            if turn:
+            if not isinstance(turn, int) or turn:
                 advance_state(state, turn)
         cls = ProducerEnd if is_prod else ConsumerEnd
         end = cls(
@@ -1735,7 +1989,7 @@ class WarpSpecialized(metaclass=_KernelType):
             if bound is not None:
                 end.seed([bound])
             else:  # seed only the stages this instance takes first (its first turns)
-                end.seed([j for j in range(chan.n) if j % turns == turn])
+                end.seed(range(chan.n), when=lambda j: turn == j % turns)
         return end
 
 
@@ -1810,7 +2064,10 @@ def _check_signal_once(name: str, side: str, chan, bound):
     if mech is Threads or mech is Warps:
         return
     how = getattr(mech, "__name__", repr(mech))  # Umma, or Tma(tx_bytes=...)
-    if len(bound) > 1 and chan.sharing(side) is Sharing.JOIN:
+    if (
+        chan.sharing(side) is not Sharing.EXCLUSIVE
+        and sum(chan.epoch_walk(side, ri)[0] == 0 for ri, _ in bound) > 1
+    ):
         raise ProtocolError(
             f"channel {name}: {side} side signals once ({how}) but has several "
             f"roles {[r.name for r, _ in bound]}"
@@ -1833,6 +2090,32 @@ def _check_turns(name: str, side: str, bound):
         raise ProtocolError(
             f"channel {name}: round-robin {side}s {[r.name for r, _ in bound]} must be "
             "instances of one role with the same width (each epoch counts one instance)"
+        )
+
+
+def _check_role_rotation(chan: Channel, side: str, sharing: RoundRobin) -> None:
+    """Every named turn has one instance and the same warp width and barrier contribution."""
+    members = []
+    for role_name in sharing.roles:
+        matches = [ri for ri, _ in chan.bound(side) if ri.role == role_name]
+        if len(matches) != 1:
+            raise ProtocolError(
+                f"channel {chan.name}: round-robin {side} role {role_name!r} must bind exactly "
+                f"one instance, got {len(matches)}"
+            )
+        members.append(matches[0])
+    if len({ri.num_threads for ri in members}) > 1:
+        raise ProtocolError(
+            f"channel {chan.name}: round-robin {side} roles {sharing.roles} "
+            "must have the same width"
+        )
+    contributions = {
+        ri.role: arrivals(chan.mechanism(side, ri.role), ri.num_threads) for ri in members
+    }
+    if len(set(contributions.values())) > 1:
+        raise ProtocolError(
+            f"channel {chan.name}: round-robin {side} roles must contribute equal arrivals, "
+            f"got {contributions}"
         )
 
 
@@ -1874,7 +2157,7 @@ def _check_named_turns(name: str, chan, turns: dict):
         k = chan.turns(side)
         if k == 1 or chan.n % k == 0:
             continue
-        bound = {r.name for r, _ in (chan.producers if side == "producer" else chan.consumers)}
+        bound = {r.name for r, _ in chan.bound(side)}
         ts = turns.get(chan.turnstile)
         if ts is None or not ts.enabled or {r.name for r in ts.parties} != bound:
             raise ProtocolError(
@@ -1959,6 +2242,20 @@ def _runs(warps: list[int]) -> list[range]:
     return runs
 
 
+def _teardown_drain(trace: RoleTrace):
+    """The role's ``tcgen05.wait::ld`` and ``::st`` at the TMEM teardown, except those it
+    skipped (``TmemView.skip_teardown_drain``)."""
+    skip = trace.teardown_skip
+    for kind, wait in (
+        ("wait::ld", nvvm.Tcgen05WaitKind.LOAD),
+        ("wait::st", nvvm.Tcgen05WaitKind.STORE),
+    ):
+        if skip is not None and skip.covers(kind):
+            skip.suppress(kind, trace.role_name)
+        else:
+            nvvm.tcgen05_wait(kind=wait)
+
+
 def _in_warpgroups(warp_idx, groups: tuple[int, ...]):
     """Warpgroup-uniform predicate: does ``warp_idx`` fall in the adjacent ``groups``?"""
     return _in_warps(warp_idx, groups[0] * WARPGROUP, len(groups) * WARPGROUP)
@@ -1968,3 +2265,75 @@ def _in_warps(warp_idx, first: int, count: int):
     if count == 1:
         return warp_idx == first
     return (warp_idx >= first) & (warp_idx < first + count)
+
+
+def _in_runs(warp_idx, runs: list[range]):
+    here = _in_warps(warp_idx, runs[0].start, len(runs[0]))
+    for run in runs[1:]:
+        here = here | _in_warps(warp_idx, run.start, len(run))
+    return here
+
+
+def _check_shared_body(name: str, ranges: tuple[range, ...], params: list):
+    """Reject a ``shared_body`` role whose instances need their index at trace time."""
+    if len({len(r) for r in ranges}) != 1:
+        raise ValueError(
+            f"role {name}: shared_body instances must have equal warp counts, got "
+            f"{[len(r) for r in ranges]}"
+        )
+    for pname, ann in params:
+        if isinstance(ann, _Bound):
+            raise ProtocolError(
+                f"role {name}: shared_body cannot take slot-bound {pname}: "
+                f"{ann.side.__name__}[...] (each instance binds its own slot, a Python int); "
+                "drop shared_body or take the unbound end"
+            )
+        if ann is Turn:
+            raise ProtocolError(
+                f"role {name}: shared_body cannot take the turnstile seat {pname} (each "
+                "instance holds its own seat); drop shared_body"
+            )
+
+
+def _instance_index(unit: tuple[RoleInstance, ...]) -> Int32:
+    """The warp-uniform ``Instance`` index of the executing instance among ``unit`` (in
+    declared order): a division when the instances sit at ascending, evenly spaced warps, a
+    select per instance otherwise."""
+    warp = cute.arch.make_warp_uniform(cute.arch.warp_idx())
+    firsts = [r.first_warp for r in unit]
+    spacing = firsts[1] - firsts[0]
+    if spacing > 0 and firsts == [firsts[0] + j * spacing for j in range(len(firsts))]:
+        rel = _assume_below(warp - firsts[0] if firsts[0] else warp, spacing * len(unit))
+        index = Int32(Uint32(rel) // spacing)
+    else:
+        index = Int32(0)
+        for j, r in enumerate(unit[1:], 1):
+            index = Int32(
+                cutlass.select_(_in_warps(warp, r.first_warp, r.num_warps), Int32(j), index)
+            )
+    return _assume_below(index, len(unit))
+
+
+def _by_instance(instance, values: list[int]):
+    """``values[instance]``: the value itself when there is no runtime instance or all values
+    agree, an affine expression when they are evenly spaced, a select chain otherwise."""
+    if instance is None or len(set(values)) == 1:
+        return values[0]
+    step = values[1] - values[0]
+    if values == [values[0] + j * step for j in range(len(values))]:
+        out = Int32(instance * step)
+        return Int32(out + values[0]) if values[0] else out
+    out = Int32(values[0])
+    for j in range(1, len(values)):
+        out = Int32(cutlass.select_(instance == j, Int32(values[j]), out))
+    return out
+
+
+def _for_instance(ev, j: int):
+    """A shared body's event as instance ``j`` ran it: an instance-indexed ``NamedBarriers``
+    operation becomes the operation on barrier ``j``."""
+    barriers = ev.data.get("barrier")
+    if not isinstance(barriers, ByInstance):
+        return ev
+    member = barriers.barriers[j]
+    return replace(ev, data={**ev.data, "barrier": member, "id": member._allocated_id()})

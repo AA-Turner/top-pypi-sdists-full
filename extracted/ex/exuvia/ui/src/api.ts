@@ -1,7 +1,7 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
-import type { PackageModules } from "./views/protocol";
+import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
@@ -311,6 +311,8 @@ export interface ProjectView {
   reads: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
+  /** What it may ask the page to do (`copyLink`, `share`, `run`): `actions` in its view.json. */
+  actions?: ActionKind[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
   files: string[];
@@ -322,7 +324,7 @@ export interface ProjectView {
   /** The live nodes it depends on (`live=True`): opening the view re-runs them (`api.refreshView`). */
   live: string[];
   /** What a browser saw rendering this version (`api.reportView`); null: no page has rendered it yet. */
-  browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; at: number } | null;
+  browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; line?: number | null; at: number } | null;
 }
 
 /** A replay of the graph over one parameter's values (`GET /api/backfill`, `backfill` events). */
@@ -345,6 +347,48 @@ export interface ViewReport {
   phase: "rendered" | "compile" | "runtime";
   error?: string;
   file?: string;
+  line?: number;
+}
+
+/** One line of a view's console, or an error it threw (`phase`), `ms` after its frame loaded. */
+export interface ViewLogEntry {
+  level: "debug" | "log" | "info" | "warn" | "error";
+  text: string;
+  file?: string;
+  line?: number;
+  ms: number;
+  phase?: "compile" | "runtime";
+}
+
+/** `POST /api/views/{name}/log`: what one frame (`render`, an id the page makes up) of this version wrote to its console. */
+export interface ViewLog {
+  hash: string;
+  render: string;
+  entries: ViewLogEntry[];
+}
+
+/**
+ * A script the server wants replayed in a view (the agent's `interact_view`),
+ * as the page that takes it gets it (`POST /api/views/{name}/tasks/{id}/claim`):
+ * the steps, the size of the frame to load the view in, and its theme (null:
+ * the page's own).
+ */
+export interface ViewTask {
+  id: string;
+  view: string;
+  steps: ViewStep[];
+  width: number;
+  height: number;
+  dark: boolean | null;
+}
+
+/** `POST /api/views/{name}/tasks/{id}/result`: what the script did, or why it was not run (`error`), with the console of the frame it ran in. */
+export interface ViewTaskResult {
+  error?: string;
+  steps?: StepResult[];
+  requests?: RequestSeen[];
+  console: ViewLogEntry[];
+  dark: boolean;
 }
 
 /** `POST /api/views/{name}/refresh`: the view's live nodes, those re-run now, and why the others were not. */
@@ -437,6 +481,7 @@ export interface PostView {
   entry: string;
   reads: string[];
   docs?: string[];
+  actions?: ActionKind[];
   hash: string;
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;
@@ -686,6 +731,10 @@ export const api = {
   viewPackages: (name: string) => req<PackageModules>("GET", `/api/views/${name}/packages`),
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
+  logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),
+  /** Take a script to replay: one page gets it, the others a 409. */
+  claimViewTask: (name: string, id: string) => req<ViewTask>("POST", `/api/views/${name}/tasks/${id}/claim`),
+  finishViewTask: (name: string, id: string, result: ViewTaskResult) => req<{ ok: boolean }>("POST", `/api/views/${name}/tasks/${id}/result`, result),
   /** Re-run the live nodes a view depends on, for one parameter set; returns once they are queued. */
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),
@@ -1325,7 +1374,24 @@ export const hubApi = {
   remove: async (id: string) => {
     await sendTo("DELETE", `/api/projects/${encodeURIComponent(id)}`);
   },
+  /** A copy of `source`'s code as a new project the caller owns (exuvia/hub.py Hub.fork). */
+  fork: async (source: string, b: { id: string; name?: string; access?: GeneralAccess; group?: string }) =>
+    (await sendTo("POST", `/api/projects/${encodeURIComponent(source)}/fork`, b)).json() as Promise<ForkResult>,
 };
+
+/** `POST /api/projects/<id>/fork`: the copy, and what it still needs. */
+export interface ForkResult {
+  id: string;
+  name: string;
+  forked_from: { project: string; name: string; revision: string | null };
+  /** Variables to set again: the original's secrets and what its group gave it (asked for in the copy's Environment). */
+  needs: string[];
+  /** Scheduled nodes, paused in the copy. */
+  paused: string[];
+  /** Push and runs_on nodes: their data comes from someone's machine. */
+  no_data: string[];
+  group?: GroupRef | null;
+}
 
 /** A saved conversation, as the list of past chats shows it. */
 export interface AgentChat {

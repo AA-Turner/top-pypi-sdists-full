@@ -34,8 +34,8 @@ class SettingKey(_StrEnum):
 
 
 class SetBy(_StrEnum):
-    """Who chose a setting's value: a person at a terminal, a coding agent, the Probe app, or an older Probe
-    copy that wrote the live value directly (adopted by the service).
+    """Who chose a setting's value: a person at a terminal, a coding agent, an old desktop app (`app`, still
+    readable on stored rows), or an older Probe copy that wrote the live value directly (adopted by the service).
     """
 
     PERSON = "person"

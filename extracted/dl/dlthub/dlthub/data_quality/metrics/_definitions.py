@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Sequence
-from typing import Any, Callable, overload, Literal, TypeVar
+from typing import Any, Callable, Dict, List, Tuple, overload, TypeVar
 
 import dlt
-from dlt.common.libs.ibis import ir
-from dlt.common.data_types import TDataType, py_type_to_sc_type
 from dlt.common.schema import utils as schema_utils
 from dlt.common.typing import ParamSpec
 from dlt.extract import DltResource, DltSource
@@ -27,11 +25,17 @@ from dlthub.data_quality.typing import (
     TSourceMetricsDefinitions,
     METRICS_HINT_KEY,
 )
+from dlthub.data_quality.metrics import (
+    column as column_module,
+    dataset as dataset_module,
+    table as table_module,
+)
 from dlthub.data_quality.metrics._base import (
     _BaseMetricDefinition,
     DatasetMetricDefinition,
     TableMetricDefinition,
     ColumnMetricDefinition,
+    TTableMetricDefinition,
 )
 
 P = ParamSpec("P")
@@ -65,11 +69,16 @@ def get_schema_metric_hints(schema: dlt.Schema) -> TSourceMetricsHints:
 
         # TODO add `METRICS_HINT_KEY` to `dlt.Schema.settings` typing in `dlt-hub/dlt`
         metrics_hints["tables"][table_name] = table_schema[METRICS_HINT_KEY]["table"]  # type: ignore[literal-required]
+        # hints are keyed by column names as passed by the user
+        columns_hints = {
+            schema.naming.normalize_path(column_name): column_metrics
+            for column_name, column_metrics in table_schema[METRICS_HINT_KEY]["columns"].items()  # type: ignore[literal-required]
+        }
         for column_name in schema.get_table_columns(table_name):
             if schema_utils.is_dlt_table_or_column(column_name, schema._dlt_tables_prefix):
                 continue
 
-            column_metrics = table_schema[METRICS_HINT_KEY]["columns"].get(column_name)  # type: ignore[literal-required]
+            column_metrics = columns_hints.get(column_name)
             if column_metrics is None:
                 continue
 
@@ -85,20 +94,38 @@ def get_metric_definitions_from_schema(schema: dlt.Schema) -> TSourceMetricsDefi
     return _source_metric_hints_to_defs(get_schema_metric_hints(schema))
 
 
+def flatten_metric_definitions(
+    metrics_definitions: TSourceMetricsDefinitions,
+) -> Tuple[Dict[str, List[TTableMetricDefinition]], List[DatasetMetricDefinition]]:
+    """Table and column metrics of `metrics_definitions` per table, and its dataset metrics"""
+    metrics: Dict[str, List[TTableMetricDefinition]] = {}
+    for table_name, table_metrics in metrics_definitions["tables"].items():
+        metrics.setdefault(table_name, []).extend(table_metrics)
+    for table_name, columns_metrics in metrics_definitions["columns"].items():
+        for column_metrics in columns_metrics.values():
+            metrics.setdefault(table_name, []).extend(column_metrics)
+    return metrics, list(metrics_definitions["dataset"])
+
+
 # TODO implement a `get_metric_definitions_from_destination()`
 # this would read the `_dlt_version` table to retrieve the schema and parse the schema
 
 
 def _metric_def_to_hints(metric: _BaseMetricDefinition) -> TMetricHint:
-    return_type = _determine_return_type(metric.return_type)
+    level_module = {"dataset": dataset_module, "table": table_module, "column": column_module}[
+        metric.level
+    ]
+    if getattr(level_module, metric.name, None) is not type(metric):
+        raise ValueError(
+            f"Metric `{metric.name}` is not a built-in metric and can't be stored with the"
+            " schema. Pass it to `dq.run(metrics=...)` instead."
+        )
     return TMetricHint(
         name=metric.name,
         level=metric.level,
-        return_type=return_type if return_type != "variant" else None,
-        is_variant=return_type == "variant",
-        # TODO ensure `.arguments` are safe to serialize with `dlt.Schema`
-        # enforce this at the _BaseMetricDefinition level
-        args=metric.arguments,  # type: ignore[typeddict-item]
+        return_type=metric.return_type,
+        is_variant=metric.return_type is None,
+        args=dict(metric.arguments),
     )
 
 
@@ -110,12 +137,6 @@ def _metric_hint_to_def(
     # TODO need to implement way to lookup custom metrics
     # option 1: serialize metric SQLGlot to schema
     # option 2: register Python path / module dependencies required at runtime
-    from dlthub.data_quality.metrics import (
-        dataset as dataset_module,
-        table as table_module,
-        column as column_module,
-    )
-
     if metric_hint["level"] == "dataset":
         dataset_metric_def: DatasetMetricDefinition = getattr(dataset_module, metric_hint["name"])(
             **metric_hint["args"]
@@ -142,7 +163,7 @@ def _source_metric_hints_to_defs(metric_hints: TSourceMetricsHints) -> TSourceMe
         "dataset": [_metric_hint_to_def(metric_hint) for metric_hint in metric_hints["dataset"]],  # type: ignore[misc]
         "tables": {
             table_name: [
-                _metric_hint_to_def(metric_hint)  # type: ignore[misc]
+                _metric_hint_to_def(metric_hint, table_name)  # type: ignore[misc]
                 for metric_hint in metric_hints["tables"][table_name]
             ]
             for table_name in metric_hints["tables"]
@@ -150,7 +171,7 @@ def _source_metric_hints_to_defs(metric_hints: TSourceMetricsHints) -> TSourceMe
         "columns": {
             table_name: {
                 column_name: [
-                    _metric_hint_to_def(metric_hint)  # type: ignore[misc]
+                    _metric_hint_to_def(metric_hint, table_name, column_name)  # type: ignore[misc]
                     for metric_hint in metric_hints["columns"][table_name][column_name]
                 ]
                 for column_name in metric_hints["columns"][table_name]
@@ -297,24 +318,3 @@ def _with_metrics(
         )
 
     return source_or_resource
-
-
-def _determine_return_type(return_type: type) -> TDataType | Literal["variant"]:
-    if issubclass(return_type, ir.IntegerScalar):
-        return "bigint"
-    elif issubclass(return_type, ir.NumericScalar):
-        return "double"
-    elif issubclass(return_type, ir.StringScalar):
-        return "text"
-    elif issubclass(return_type, ir.BooleanScalar):
-        return "bool"
-    elif issubclass(return_type, ir.TimestampScalar):
-        return "timestamp"
-    elif issubclass(return_type, ir.DateScalar):
-        return "date"
-    elif issubclass(return_type, ir.TimeScalar):
-        return "time"
-    elif issubclass(return_type, ir.Scalar):
-        return "variant"
-    else:
-        return py_type_to_sc_type(return_type)

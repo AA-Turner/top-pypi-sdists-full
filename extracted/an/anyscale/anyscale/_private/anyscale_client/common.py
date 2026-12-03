@@ -40,6 +40,8 @@ from anyscale.client.openapi_client.models import (
     OrganizationcollaboratorListResponse,
     OrganizationInvitation,
     PolicyResponse,
+    PrincipalLookupResult,
+    PrincipalRoleBindings,
     Project,
     ProjectBase,
     ProjectListResponse,
@@ -1574,6 +1576,37 @@ class AnyscaleClientInterface(ABC):
         dry_run: bool,
     ) -> "ApplyPolicyResult":
         """Make a resource hold the role bindings a policy states, and only those."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_assignable_roles(
+        self,
+        resource_type: str,
+        resource_id: str,
+        *,
+        ids: List[str],
+        include_archived: bool = False,
+    ) -> List["RoleMetadata"]:
+        """The roles with these ids, readable by anyone who manages IAM on the resource."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_resource_principals(
+        self,
+        resource_type: str,
+        resource_id: str,
+    ) -> List["PrincipalRoleBindings"]:
+        """Every principal holding a role directly on the resource, with its name."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def lookup_resource_principal(
+        self,
+        resource_type: str,
+        resource_id: str,
+        principal_id: str,
+    ) -> Optional["PrincipalLookupResult"]:
+        """The principal with this id in the caller's organization, or None."""
         raise NotImplementedError
 
     @abstractmethod

@@ -29,11 +29,10 @@ T = TypeVar("T", bound="MailService")
 @_attrs_define
 class MailService:
     """A domain's email service. Backend account references are deliberately absent from this schema: our mailboxes run on
-    a swappable provider whose name never reaches a customer surface (CLAUDE.md §2.6).
+    a swappable provider whose name never reaches a customer surface.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             fqdn (str): The domain the mailboxes are on.
             mailbox_provisioning (MailboxProvisioning): Whether **we** pre-create a starter mailbox on this domain.
                 `managed` — we make one when the domain is provisioned (the Footprint-Free/PBN line and our own fleet);
@@ -85,7 +84,7 @@ class MailService:
             awaiting_delegation (bool | Unset): `true` when the service's mail records are STAGED in our zone and the domain
                 is still delegated elsewhere (a domain moving to us before its nameserver change): mailboxes, forwarders and the
                 catch-all work, but no mail arrives until the domain points at our nameservers. Goes `false` when the records
-                are confirmed live (`dns_applied_at` set). `docs/1104` §7.
+                are confirmed live (`dns_applied_at` set).
             inbound_state (MailServiceInboundState | Unset): Whether mail for this domain ARRIVES here, by the domain's own
                 public DNS, checked hourly and on every read of `GET /v1/mail/services/{mailServiceId}/dns-records` (P4-066).
                 `status` is the provisioning state; show an `active` service as working only when this is `verified` (MX, SPF

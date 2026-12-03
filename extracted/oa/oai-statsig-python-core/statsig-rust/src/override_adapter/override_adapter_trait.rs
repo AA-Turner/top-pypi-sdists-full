@@ -5,6 +5,12 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub trait OverrideAdapter: Send + Sync {
+    /// Allows the evaluator to inspect built-in overrides without invoking custom value callbacks.
+    #[doc(hidden)]
+    fn as_local_override_adapter(&self) -> Option<&crate::StatsigLocalOverrideAdapter> {
+        None
+    }
+
     fn has_any_overrides_for_gate(&self, _gate_name: &str) -> bool {
         true
     }

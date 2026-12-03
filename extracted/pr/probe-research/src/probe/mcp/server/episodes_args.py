@@ -14,6 +14,10 @@ _SampleItem = Annotated[str, Field(min_length=1, max_length=256)]
 _SampleList = Annotated[list[_SampleItem] | None, Field(max_length=32)]
 #: An episode key: a producer chooses it, up to the find route's 512.
 _EpisodeKey = Annotated[str, BeforeValidator(_none_as_empty), Field(max_length=512)]
+#: A task key: list sends it as `task_key`, which the episodes route takes up to 1,024 (a 256 cap refused real keys).
+_TaskKey = Annotated[str, BeforeValidator(_none_as_empty), Field(max_length=1024)]
+#: An evidence snapshot: a packed PostgreSQL snapshot whose in-flight ids can run long; the server's own bound.
+_SnapshotText = Annotated[str, BeforeValidator(_none_as_empty), Field(max_length=32_768)]
 
 
 def _to_one_item_list(value: Any) -> Any:

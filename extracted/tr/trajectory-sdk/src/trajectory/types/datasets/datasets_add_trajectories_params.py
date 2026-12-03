@@ -39,6 +39,6 @@ class DatasetsAddTrajectoriesParams(TypedDict, total=False):
   """
   eval_run_ids: SequenceNotStr[str]
   """
-  Completed eval runs whose scored attempts join the heldout split.
+  Completed eval runs whose scored attempts join the test split.
   """
   filter: Required[RewardThresholdFilterParam | NoErrorsFilterParam | BestPerTaskFilterParam]

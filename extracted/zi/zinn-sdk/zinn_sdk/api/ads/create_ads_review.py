@@ -93,8 +93,7 @@ def sync_detailed(
 
     Args:
         connection_id (UUID):
-        body (AdsReviewSpec): A scheduled review to create (AUTOREVIEW1, docs/1006 §54). `due_on`
-            or `days`.
+        body (AdsReviewSpec): A scheduled review to create. `due_on` or `days`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,8 +133,7 @@ def sync(
 
     Args:
         connection_id (UUID):
-        body (AdsReviewSpec): A scheduled review to create (AUTOREVIEW1, docs/1006 §54). `due_on`
-            or `days`.
+        body (AdsReviewSpec): A scheduled review to create. `due_on` or `days`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,8 +168,7 @@ async def asyncio_detailed(
 
     Args:
         connection_id (UUID):
-        body (AdsReviewSpec): A scheduled review to create (AUTOREVIEW1, docs/1006 §54). `due_on`
-            or `days`.
+        body (AdsReviewSpec): A scheduled review to create. `due_on` or `days`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -209,8 +206,7 @@ async def asyncio(
 
     Args:
         connection_id (UUID):
-        body (AdsReviewSpec): A scheduled review to create (AUTOREVIEW1, docs/1006 §54). `due_on`
-            or `days`.
+        body (AdsReviewSpec): A scheduled review to create. `due_on` or `days`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

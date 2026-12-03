@@ -271,3 +271,24 @@ def test_callback_starts_before_propagating_id(monkeypatch):
     cb.on_optimization_start({})
 
     assert seen["ctx"] == "op_ORDER0000001"
+
+
+def test_duration_is_absent_until_the_tracker_has_timing():
+    from datetime import datetime, timedelta, timezone
+
+    tracker = OptimizationTracker("GEPA", "P")
+    start = datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc)
+    tracker.start_time = start
+    assert "duration_ms" not in tracker.to_api_dict()
+    captured = {}
+    exporter = _server_minting_exporter(captured=captured)
+    exporter.export_optimization_start(tracker)
+    assert "duration_ms" not in captured["requests"][-1][2]
+
+    tracker.end_time = start
+    assert tracker.to_api_dict()["duration_ms"] == 0
+    exporter.export_optimization_start(tracker)
+    assert captured["requests"][-1][2]["duration_ms"] == 0
+
+    tracker.end_time = start + timedelta(seconds=24)
+    assert tracker.to_api_dict()["duration_ms"] == 24000

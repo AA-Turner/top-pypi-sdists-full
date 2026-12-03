@@ -20,8 +20,7 @@ class McpConnection:
     """An MCP connection's metadata (never the token or its hash).
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         name (str):  Example: My Claude Code.
         client (McpClient): The AI client a connection is for (informational).
         prefix (str): The token's public lookup prefix (not a secret). Example: EXAMPLEPREFIX00.
@@ -30,12 +29,11 @@ class McpConnection:
         sandbox (bool):
         spend_window_seconds (int): The rolling window the spend cap applies over. Example: 86400.
         created_at (datetime.datetime):
-        kind (McpConnectionKind | Unset): `token` = a pasted token; `oauth` = an AI app that signed in (docs/27 §3a).
+        kind (McpConnectionKind | Unset): `token` = a pasted token; `oauth` = an AI app that signed in.
         oauth_client_name (None | str | Unset): For `kind: oauth`, the app's own name as it registered.
-        spend_cap_minor (int | None | Unset): Optional per-window budget (integer minor units, CLAUDE.md §2.8) for AI-
-            triggered paid actions. Null = no cap.
-        spend_currency (str | Unset): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8).
-            Example: USD.
+        spend_cap_minor (int | None | Unset): Optional per-window budget (integer minor units) for AI-triggered paid
+            actions. Null = no cap.
+        spend_currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Example: USD.
         last_used_at (datetime.datetime | None | Unset):
         revoked_at (datetime.datetime | None | Unset):
     """

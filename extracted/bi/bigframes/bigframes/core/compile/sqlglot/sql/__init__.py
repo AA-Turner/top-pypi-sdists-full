@@ -18,6 +18,8 @@ from bigframes.core.compile.sqlglot.sql.base import (
     identifier,
     is_null_literal,
     literal,
+    qualified_identifier,
+    qualified_identifier_from_string,
     table,
     to_sql,
 )
@@ -30,6 +32,8 @@ __all__ = [
     "identifier",
     "is_null_literal",
     "literal",
+    "qualified_identifier",
+    "qualified_identifier_from_string",
     "table",
     "to_sql",
     # From ddl.py

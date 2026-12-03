@@ -32,8 +32,7 @@ class SiteOriginLoad:
         top_kind (OriginLoadStateTopKind):
         ep_faults (int): PHP entry-process denials (508)
         peak_slow (int):
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         checked_at (datetime.datetime | None):
         blind (bool):
         slow_share (float | None | Unset):
@@ -44,8 +43,8 @@ class SiteOriginLoad:
         cleared_at (datetime.datetime | None | Unset):
         last_pass_at (datetime.datetime | None | Unset):
         cache_bypass (None | OriginLoadCacheBypass | Unset): Set while the site is flagged (watching or slow) AND its
-            guest pages miss the page cache AND a guest request to its home page was answered with cookies (ORIGINSLOW,
-            docs/1110 §4a). null = no such evidence (not measured, or the pages are cached).
+            guest pages miss the page cache AND a guest request to its home page was answered with cookies. null = no such
+            evidence (not measured, or the pages are cached).
     """
 
     state: OriginLoadStateState

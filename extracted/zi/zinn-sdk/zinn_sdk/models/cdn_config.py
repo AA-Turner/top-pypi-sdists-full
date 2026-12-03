@@ -28,8 +28,7 @@ T = TypeVar("T", bound="CdnConfig")
 class CdnConfig:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         product_line (str): The site product line, which decides whether the CDN is managed.
         managed (bool): True on the footprint-free line, where the CDN is platform-owned footprint machinery the
             customer neither configures nor sees.
@@ -43,8 +42,7 @@ class CdnConfig:
             credential — because there is no credential. Collapsing the two would put a purge button on a screen that can
             never purge.
 
-            ⭐ It is the *"any CDN, no driver"* escape hatch `docs/19` §5.5 spec'd: a customer on a ninth vendor is never
-            turned away.
+            ⭐ It is the *"any CDN, no driver"* escape hatch spec'd: a customer on a ninth vendor is never turned away.
 
             `premium` is the **platform-managed** tier: it is what a Footprint-Free site is provisioned onto and it is
             included in that line's price. `enterprise` — "Enterprise edge" — is the **metered** upsell, charged per

@@ -91,13 +91,13 @@ def sync_detailed(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash (CLAUDE.md §2.4). Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,13 +130,13 @@ def sync(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash (CLAUDE.md §2.4). Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,13 +164,13 @@ async def asyncio_detailed(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash (CLAUDE.md §2.4). Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -201,13 +201,13 @@ async def asyncio(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash (CLAUDE.md §2.4). Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

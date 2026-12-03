@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import csv
 import difflib
+import math
 import re
 import subprocess
 from contextlib import contextmanager
@@ -246,6 +247,44 @@ def harness_blocks(
     if name:
         blocks[name] = rows
     return blocks
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """The Wilson score interval for `k` successes in `n` trials.
+
+    The interval every rate a report prints carries, the same one the C
+    harnesses print (`dp_wilson()`, `native/tests/dp_stats_test.h`), so a
+    rate a validator aggregates from a harness's per-draw rows reads the
+    same as the harness's own summary line.
+
+    Parameters
+    ----------
+    k : int
+        Successes.
+    n : int
+        Trials; 0 gives the whole of [0, 1].
+    z : float, optional
+        The normal quantile, 1.96 for 95%.
+
+    Returns
+    -------
+    tuple of float
+        The lower and upper limits.
+
+    Examples
+    --------
+    >>> [round(v, 2) for v in wilson(0, 1)]
+    [0.0, 0.79]
+    >>> wilson(0, 0)
+    (0.0, 1.0)
+    """
+    if n == 0:
+        return 0.0, 1.0
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, c - h), min(1.0, c + h)
 
 
 def p2db_pin_db() -> float:
@@ -636,7 +675,12 @@ class Report:
 
     # ── front matter ─────────────────────────────────────────────────
     def executive(
-        self, title: str, takeaways: list[str], *, source: str | None = None
+        self,
+        title: str,
+        takeaways: list[str],
+        *,
+        source: str | None = None,
+        scope: str = "",
     ) -> None:
         """Render the executive summary: status, then what a reader needs.
 
@@ -656,6 +700,13 @@ class Report:
             would change a decision over — a number to design to, a
             failure mode to defend against, a limit of the evidence. Three
             to six; a list of twelve is the body of the report again.
+        source : str, optional
+            The sentence that says where the numbers come from.
+        scope : str, optional
+            What the status does NOT cover, as a whole sentence. It is
+            printed on the status line itself, straight after the derived
+            verdict, so "CERTIFIED" is never read without it. Empty, the
+            default, prints the verdict alone.
 
         Notes
         -----
@@ -713,7 +764,9 @@ class Report:
         self.head.append("")
         self.head.append("## Executive summary")
         self.head.append("")
-        self.head.append(f"- **Status.** {status}.")
+        self.head.append(
+            f"- **Status.** {status}." + (f" {scope}" if scope else "")
+        )
         self.head.append(
             f"- **Findings.** {len(self.findings)} recorded, {tail}."
         )

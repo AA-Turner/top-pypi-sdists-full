@@ -18,8 +18,7 @@ class SiteRegionMove:
     """A move of this site, as the customer sees it (no server is named).
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (MigrationJobStatus): `holding` is the state the design turns on: the site is already served from the
             target and management operations are released, but the source copy still exists for its hold period. It is a
             synonym for neither `running` nor `succeeded`.

@@ -13,8 +13,7 @@ T = TypeVar("T", bound="KbArticleLocales")
 class KbArticleLocales:
     """This article's URL segment in every locale that has one, English included (`en`). On the detail response only; the
     list omits it. It is what an article page builds its hreflang alternates from, so a page render does not have to
-    download the whole `/v1/public/kb/slugs` grid (D40432). A locale that is absent has no published segment: use the
-    `en` value.
+    download the whole `/v1/public/kb/slugs` grid. A locale that is absent has no published segment: use the `en` value.
 
     """
 

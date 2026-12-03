@@ -32,8 +32,8 @@ class CampaignSegmentPreviewRequest:
             suppression list; `transactional` applies neither — a service notice is not silenced by "stop sending me
             offers". Default: CampaignSegmentPreviewRequestPurpose.MARKETING.
         include_not_in_good_standing (bool | Unset): ⚖️ Owner ruling 2026-08-26. Suspended and unpaid accounts are
-            excluded by DEFAULT, because a send costs money (CLAUDE.md §2.46). Set this to reach them anyway — which is what
-            a win-back campaign is for. Default: False.
+            excluded by DEFAULT, because a send costs money. Set this to reach them anyway — which is what a win-back
+            campaign is for. Default: False.
         limit (int | Unset):  Default: 20.
         record_approval (bool | Unset): Persist this resolution as an immutable **approval record** — what the operator
             saw and agreed to, stamped at the moment they agreed. Returns its id as `snapshot_id`.

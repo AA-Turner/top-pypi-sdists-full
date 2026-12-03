@@ -66,6 +66,107 @@ def test_connect_model_keeps_deprecated_network_and_new_option():
     assert preferred.to_dict()["allowPublicTraffic"] is True
 
 
+def test_create_defaults_secure_to_true_when_not_set(monkeypatch):
+    captured = {}
+
+    def fake_create_sandbox(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            sandbox_id="sandbox-id",
+            sandbox_domain=None,
+            envd_version="0.5.7",
+            envd_access_token=None,
+            traffic_access_token=None,
+        )
+
+    monkeypatch.setattr(
+        sync_sandbox_api.SandboxApi,
+        "_create_sandbox",
+        staticmethod(fake_create_sandbox),
+    )
+    Sandbox._create(
+        template="base",
+        timeout=300,
+        auto_pause=False,
+        metadata=None,
+        envs=None,
+        secure=None,
+        allow_internet_access=True,
+        domain="us-phx-1.sandbox.novita.ai",
+        api_key="test-key",
+    )
+
+    assert captured["secure"] is True
+
+
+def test_create_forwards_explicit_secure(monkeypatch):
+    captured = {}
+
+    def fake_create_sandbox(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            sandbox_id="sandbox-id",
+            sandbox_domain=None,
+            envd_version="0.5.7",
+            envd_access_token=None,
+            traffic_access_token=None,
+        )
+
+    monkeypatch.setattr(
+        sync_sandbox_api.SandboxApi,
+        "_create_sandbox",
+        staticmethod(fake_create_sandbox),
+    )
+    Sandbox._create(
+        template="base",
+        timeout=300,
+        auto_pause=False,
+        metadata=None,
+        envs=None,
+        secure=False,
+        allow_internet_access=True,
+        domain="us-phx-1.sandbox.novita.ai",
+        api_key="test-key",
+    )
+
+    assert captured["secure"] is False
+
+
+def test_legacy_create_body_defaults_secure_to_true_when_none(monkeypatch):
+    captured = {}
+
+    class FakeHttp:
+        def post(self, path, json=None, timeout=None):
+            captured["body"] = json
+            return SimpleNamespace(
+                status_code=HTTPStatus.OK,
+                json=lambda: {
+                    "sandboxID": "sandbox-id",
+                    "envdVersion": "0.5.7",
+                },
+            )
+
+    monkeypatch.setattr(
+        sync_sandbox_api,
+        "get_api_client",
+        lambda config: SimpleNamespace(get_httpx_client=lambda: FakeHttp()),
+    )
+
+    sync_sandbox_api.SandboxApi._create_sandbox(
+        template="base",
+        timeout=300,
+        auto_pause=False,
+        allow_internet_access=True,
+        metadata=None,
+        env_vars=None,
+        secure=None,
+        domain="sandbox.novita.ai",
+        api_key="test-key",
+    )
+
+    assert captured["body"]["secure"] is True
+
+
 def test_sandbox_clone_and_reset_compatibility_methods_exist():
     assert hasattr(Sandbox, "clone")
     assert hasattr(AsyncSandbox, "clone")

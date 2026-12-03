@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.124.0
+Version: 0.132.1
 Summary: DSPy observability and deployment SDK for cmpnd
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
@@ -920,7 +920,11 @@ as a plain object.
   and returns the best `DeployedProgram`, whose `.score` is the best score
   found. It raises `cmpnd.OptimizeError` or `cmpnd.OptimizeFailed` on failure.
 - `list_candidates(run_id)` returns a run's candidates as dicts, each with its
-  `ca_` id, score, parent and instructions.
+  `ca_` id, score, parent, instructions and the `deployment_id` of its version.
+- `deploy_candidate(run_id, candidate_id)` creates the deployment of the run's
+  program that runs one candidate, from the program the run started from, and
+  returns the platform's answer. The call does not move any tags, and a
+  candidate that already has a deployment answers it with `created` false.
 - `continue_optimization(run, candidate=None, model=None, provider=None,
   reflection_model=None, reflection_provider=None, ...)` runs a new
   optimization from one candidate of a completed run, with that run's data and

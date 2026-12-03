@@ -22,7 +22,7 @@ class ExtraSeoTerms:
 
         Attributes:
             tool (str): The SEO tool this row belongs to; a pack shares its tool's key. Example: rank.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             yearly_offered (bool):
             monthly (ExtraSeoPrice):
             yearly (ExtraSeoPrice | None):

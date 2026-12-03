@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Literal, TYPE_CHECKING
+from typing import Any, Literal, Optional, TYPE_CHECKING
 from typing_extensions import NotRequired
 
 from dlt.common.typing import TypedDict
@@ -25,12 +25,7 @@ TTableMetricsConfig = Sequence[str]
 
 TMetricLevel = Literal["column", "table", "dataset"]
 
-TCheckLevel = Literal["row", "table", "dataset"]
-"""Used to specify how to aggregate check results:
-- row-level: returns `(i rows, j checks)` all associated with a single table
-- table-level: returns `(1, j checks)` all associated with a single table
-- dataset-level: `(j checks, 4)` associated with one or more tables
-"""
+TCheckOutcome = Literal["pass", "fail"]
 
 
 # TODO create TMetricHintInline to set on `dlt.Schema.tables[table_name]`
@@ -68,6 +63,11 @@ class TMetricsResult(TypedDict):
     column_name: str | None
     metric_name: str
     metric_value: Any
+    checked_load_id: NotRequired[Optional[str]]
+    schema_name: NotRequired[Optional[str]]
+    metric_id: NotRequired[Optional[str]]
+    metric_description: NotRequired[Optional[str]]
+    metric_data_type: NotRequired[Optional[TDataType]]
 
 
 class TCheckHint(TypedDict):

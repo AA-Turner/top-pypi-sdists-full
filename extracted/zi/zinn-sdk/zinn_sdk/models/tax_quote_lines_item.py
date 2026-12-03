@@ -21,8 +21,7 @@ class TaxQuoteLinesItem:
         gross_minor (int):
         currency (str):
         rate_bps (int):
-        treatment (str): The `docs/34` §2.2 treatment this line was rated under, or `""` where it could not be rated for
-            display.
+        treatment (str): The treatment this line was rated under, or `""` where it could not be rated for display.
         place_of_supply (str | Unset): The country whose rate was applied. **Per line**, because one basket can
             legitimately produce two countries and two returns.
     """

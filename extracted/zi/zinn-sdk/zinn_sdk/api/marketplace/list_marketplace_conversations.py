@@ -84,8 +84,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceConversationList]:
     """Every thread this org is in, on either side.
 
-     docs/133 D26. Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says
-    which side of each thread the caller is on, and `unread` is that side's count.
+     Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says which side of
+    each thread the caller is on, and `unread` is that side's count.
 
     Args:
         org_id (UUID | Unset):
@@ -122,8 +122,8 @@ def sync(
 ) -> Error | MarketplaceConversationList | None:
     """Every thread this org is in, on either side.
 
-     docs/133 D26. Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says
-    which side of each thread the caller is on, and `unread` is that side's count.
+     Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says which side of
+    each thread the caller is on, and `unread` is that side's count.
 
     Args:
         org_id (UUID | Unset):
@@ -155,8 +155,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceConversationList]:
     """Every thread this org is in, on either side.
 
-     docs/133 D26. Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says
-    which side of each thread the caller is on, and `unread` is that side's count.
+     Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says which side of
+    each thread the caller is on, and `unread` is that side's count.
 
     Args:
         org_id (UUID | Unset):
@@ -191,8 +191,8 @@ async def asyncio(
 ) -> Error | MarketplaceConversationList | None:
     """Every thread this org is in, on either side.
 
-     docs/133 D26. Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says
-    which side of each thread the caller is on, and `unread` is that side's count.
+     Pre-sales, direct and order chat are one system, so they are one list. `is_buyer` says which side of
+    each thread the caller is on, and `unread` is that side's count.
 
     Args:
         org_id (UUID | Unset):

@@ -82,8 +82,8 @@ def sync_detailed(
 ) -> Response[Error | SignupCompleted]:
     """Choose the password and finish the sign-up.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
     address already verified, and a single-use sign-in URL (about two minutes) is returned that lands
     the person in the dashboard.
 
@@ -120,8 +120,8 @@ def sync(
 ) -> Error | SignupCompleted | None:
     """Choose the password and finish the sign-up.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
     address already verified, and a single-use sign-in URL (about two minutes) is returned that lands
     the person in the dashboard.
 
@@ -153,8 +153,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SignupCompleted]:
     """Choose the password and finish the sign-up.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
     address already verified, and a single-use sign-in URL (about two minutes) is returned that lands
     the person in the dashboard.
 
@@ -189,8 +189,8 @@ async def asyncio(
 ) -> Error | SignupCompleted | None:
     """Choose the password and finish the sign-up.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`). A valid, unused link is claimed atomically, the account is created with its
     address already verified, and a single-use sign-in URL (about two minutes) is returned that lands
     the person in the dashboard.
 

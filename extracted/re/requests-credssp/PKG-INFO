@@ -1,25 +1,27 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: requests-credssp
-Version: 2.0.0
+Version: 2.1.0
 Summary: HTTPS CredSSP authentication with the requests library.
-Home-page: https://github.com/jborean93/requests-credssp
-Author: Jordan Borean
-Author-email: jborean93@gmail.com
-License: MIT
-Keywords: authentication auth microsoft credssp winrm
-Platform: UNKNOWN
+Author-email: Jordan Borean <jborean93@gmail.com>
+License-Expression: MIT
+Project-URL: homepage, https://github.com/jborean93/requests-credssp
+Keywords: authentication,auth,microsoft,credssp,winrm
 Classifier: Development Status :: 4 - Beta
-Classifier: License :: OSI Approved :: BSD License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.6
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Requires-Python: >=3.6
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
-Provides-Extra: kerberos
 License-File: LICENSE
+Requires-Dist: cryptography
+Requires-Dist: pyspnego>=0.5.0
+Requires-Dist: requests>=2.0.0
+Provides-Extra: kerberos
+Requires-Dist: pyspnego[kerberos]; sys_platform != "win32" and extra == "kerberos"
+Dynamic: license-file
 
 # requests-credssp
 
@@ -49,7 +51,7 @@ This library supports the following CredSSP features
 
 The following Python libraries are required;
 
-* Python 3.6+
+* Python 3.11+
 * [cryptography](https://github.com/pyca/cryptography)
 * [pyspnego](https://github.com/jborean93/pyspnego)
 * [requests>=2.0.0](https://pypi.python.org/pypi/requests)
@@ -142,6 +144,7 @@ you can configure the following settings when initialising the CredSSP class;
 * `auth_mechanism`: The authentication mechanism to use initially, default is `auto`
 * `disable_tlsv1_2`: Whether to disable `TLSv1.2` support and work with older protocols like `TLSv1.0`, default is `False`
 * `minimum_version`: The minimum CredSSP server version that is required by the client, default is `2`
+* `hostname_override`: The hostname to use for the service principal name (`HTTP/<hostname>`) instead of the hostname in the URL, default is `None`
 
 ### Authentication Mechanisms
 
@@ -199,7 +202,7 @@ older protocols like so;
 import requests
 from requests_credssp import HttpCredSSPAuth
 
-credssp_auth = HttpCredSSPAuth('domain\\user', 'password', disable_tlsv1_2=True)
+credssp_auth = HttpCredSSPAuth("domain\\user", "password", disable_tlsv1_2=True)
 r = requests.get("https://server:5986/wsman", auth=credssp_auth)
 ```
 
@@ -241,19 +244,19 @@ from requests_credssp import HttpCredSSPAuth
 # build the auth request and sent an empty message to authenticate
 hostname = "server"
 session = requests.Session()
-session.auth = HttpCredSSPAuth('domain\\user', 'password')
+session.auth = HttpCredSSPAuth("domain\\user", "password")
 
-request = requests.Request('POST', "https://%s:5986/wsman" % server, data=None)
+request = requests.Request("POST", "https://%s:5986/wsman" % server, data=None)
 prepared_request = self.session.prepare_request(request)
 response = session.send(prepared_request)
 
 context = session.auth.contexts[hostname]
 # encrypt the message using the wrap command
-message = b'hi server'
+message = b"hi server"
 encrypted_message = context.wrap(message)
 
 # send the encrypted message and get the encrypted response
-request = requests.Request('POST', 'https://server:5986/wsman', data=encrypted_message)
+request = requests.Request("POST", "https://server:5986/wsman", data=encrypted_message)
 prepared_request = self.session.prepare_request(request)
 response = session.send(prepared_request)
 
@@ -274,8 +277,24 @@ protocol and cipher negotiated and each CredSSP token used in the
 authentication process.
 
 
+## Development
+
+Dependencies are managed with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync
+uv run pytest
+```
+
+Run `uv lock` after changing the dependencies in `pyproject.toml`.
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and push a matching `v*` tag.
+2. CI builds and tests the release and attaches it to a draft GitHub release.
+3. Publishing the draft release uploads it to PyPI.
+
+
 ## Backlog
 
 * Add support for different credential types like smart card and redirected credentials
-
-

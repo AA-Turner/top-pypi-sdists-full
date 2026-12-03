@@ -80,8 +80,10 @@ class OrganizationMeResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.organization_response import OrganizationResponse
-        from ..models.workspace_membership_response import WorkspaceMembershipResponse
+        from ..models.organization_response import OrganizationResponse  # noqa: PLC0415
+        from ..models.workspace_membership_response import (
+            WorkspaceMembershipResponse,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         email = d.pop("email")

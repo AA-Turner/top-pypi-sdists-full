@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import IO, TYPE_CHECKING, Literal, Protocol
+from typing import IO, TYPE_CHECKING, Any, Literal, Protocol
 
 from apify_client._models import CreateWebhookRequest, WebhookRepresentation
 from apify_client._typeddicts import (
@@ -24,7 +24,7 @@ The Apify API reads `Authorization`. Actor servers also accept `X-Apify-Authoriz
 before the request reaches the Actor, so the `Authorization` header stays free for the Actor's own authentication.
 """
 
-HttpCompressionAlgorithm = Literal['brotli', 'gzip']
+HttpCompressionAlgorithm = Literal['brotli', 'gzip', 'zstd']
 """Accepted string literals for the `compression` parameter on `ApifyClient` and `ApifyClientAsync`."""
 
 QueryParamValue = str | int | float | bool | Decimal | datetime | list[str] | None
@@ -102,6 +102,14 @@ resource client exposes on its own.
 Streaming is experimental, and its behavior and interface may change in future versions.
 """
 
+ActorInput = Mapping[str, Any] | Sequence[Mapping[str, Any]] | bytes | bytearray | str | StreamedBodySource
+"""Type for the `run_input` parameter on Actor `start`, `call`, and `validate_input`, and on run `metamorph`.
+
+A `dict`, or a list or tuple of `dict`s, is serialized to JSON when `content_type` is unset or JSON. Bytes and a string
+are sent as they are, typically with a `content_type`, and a `StreamedBodySource` is streamed to the API in chunks. An
+Actor with an input schema accepts only a JSON object.
+"""
+
 JsonSerializable = Mapping[str, 'JsonSerializable'] | Sequence['JsonSerializable'] | str | int | float | bool | None
 """Recursive type for JSON-serializable values - primitives plus objects and arrays with JSON-serializable contents.
 
@@ -109,6 +117,7 @@ Based on the definition discussed in https://github.com/python/typing/issues/182
 """
 
 __all__ = [
+    'ActorInput',
     'HttpCompressionAlgorithm',
     'JsonSerializable',
     'QueryParamValue',

@@ -1,21 +1,26 @@
 from __future__ import annotations
 
-import dlt
-from dlt.common.libs.ibis import ibis, ir
+import datetime
+from typing import ClassVar, Optional
 
+import dlt
+from dlt.common.data_types import TDataType
+from dlt.common.schema.typing import C_DLT_LOAD_ID
+from dlt.common.schema.utils import get_root_table
+
+from dlthub.data_quality import _engine
 from dlthub.data_quality.metrics import _base
 
 
 class total_row_count(_base.DatasetMetricDefinition):
     """Total row count in dataset"""
 
-    def expr(self, dataset: dlt.Dataset) -> int:
-        count = 0
-        for table_name in dataset.schema.data_table_names():
-            table = dataset.table(table_name).to_ibis()
-            count += table.count().to_pyarrow().as_py()
+    return_type: ClassVar[Optional[TDataType]] = "bigint"
 
-        return count
+    def expr(self, dataset: dlt.Dataset) -> int:
+        if not dataset.schema.data_table_names(seen_data_only=True):
+            return 0
+        return sum(row[1] for row in dataset.row_counts().fetchall())
 
 
 class load_row_count(_base.DatasetMetricDefinition):
@@ -25,24 +30,38 @@ class load_row_count(_base.DatasetMetricDefinition):
     of this value depends on the `write_disposition` used.
     """
 
-    def expr(self, dataset: dlt.Dataset) -> int:
-        count = 0
-        latest_load_id = dataset.latest_load_id()
-        for table_name in dataset.schema.data_table_names():
-            table = dataset.table(table_name, load_ids=[latest_load_id]).to_ibis()
-            count += table.count().to_pyarrow().as_py()
+    return_type: ClassVar[Optional[TDataType]] = "bigint"
 
-        return count
+    def expr(self, dataset: dlt.Dataset) -> int:
+        load_id = dataset.latest_load_id()
+        if load_id is None:
+            return 0
+        schema = dataset.schema
+        load_id_column = schema.naming.normalize_identifier(C_DLT_LOAD_ID)
+        # rows of nested tables belong to the load of their root rows
+        table_names = [
+            table_name
+            for table_name in schema.data_table_names(seen_data_only=True)
+            if load_id_column in get_root_table(schema.tables, table_name)["columns"]
+        ]
+        if not table_names:
+            return 0
+        counts = dataset.row_counts(table_names=table_names, load_id=load_id)
+        return sum(row[1] for row in counts.fetchall())
 
 
 class latest_loaded_at(_base.DatasetMetricDefinition):
     """Latest loaded at timestamp"""
 
-    def expr(self, dataset: dlt.Dataset) -> ir.TimestampScalar:
-        query = (
+    return_type: ClassVar[Optional[TDataType]] = "timestamp"
+
+    def expr(self, dataset: dlt.Dataset) -> Optional[datetime.datetime]:
+        naming = dataset.schema.naming
+        value = (
             dataset.loads_table()
-            .to_ibis()
-            .filter(ibis._.schema_name == dataset.schema.name)
-            .inserted_at.max()
+            .where(naming.normalize_identifier("schema_name"), "eq", dataset.schema.name)
+            .select(naming.normalize_identifier("inserted_at"))
+            .max()
+            .fetchscalar()
         )
-        return query
+        return _engine.coerce_measure_value(value, {"data_type": "timestamp"})  # type: ignore[no-any-return]

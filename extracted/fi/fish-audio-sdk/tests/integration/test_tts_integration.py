@@ -4,6 +4,7 @@ from typing import get_args
 
 import pytest
 
+from fishaudio.exceptions import APIError
 from fishaudio.types import Prosody, TTSConfig
 from fishaudio.types.shared import AudioFormat, Model
 
@@ -45,7 +46,7 @@ class TestTTSIntegration:
         # Write to output directory
         save_audio(audio, "test_prosody.mp3")
 
-    @pytest.mark.filterwarnings("ignore::DeprecationWarning")
+    @pytest.mark.filterwarnings("ignore::FutureWarning")
     def test_tts_with_different_models(self, client, save_audio):
         """Test TTS with different models."""
         models = get_args(Model)
@@ -75,11 +76,12 @@ class TestTTSIntegration:
         # This might succeed with silence or fail - test behavior
         try:
             audio = client.tts.convert(text="")
+        except APIError:
+            # If the API refuses it, that's also acceptable
+            pass
+        else:
             # If it succeeds, verify we get something
             assert isinstance(audio, bytes)
-        except Exception:
-            # If it fails, that's also acceptable
-            pass
 
 
 class TestAsyncTTSIntegration:

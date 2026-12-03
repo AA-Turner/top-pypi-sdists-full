@@ -64,9 +64,9 @@ class OrderComputeServerRequest:
                 / 730)` an hour, never above the month) from the machine's first care report; nothing is charged for care before
                 it connects. Refused `422` when care is not sold in the organisation's billing currency, and then no machine is
                 recorded. Default: False.
-            blueprint (OrderComputeServerRequestBlueprint | Unset): W43-49 (`docs/689`). The software stack installed at
-                first boot on a Zinn® Cloud machine: Docker Engine, single-machine k3s, or k3s with Argo CD. Refused on a range
-                whose first boot we do not write. Default: OrderComputeServerRequestBlueprint.VALUE_0.
+            blueprint (OrderComputeServerRequestBlueprint | Unset): The software stack installed at first boot on a Zinn®
+                Cloud machine: Docker Engine, single-machine k3s, or k3s with Argo CD. Refused on a range whose first boot we do
+                not write. Default: OrderComputeServerRequestBlueprint.VALUE_0.
             term_months (int | Unset): How many months to buy up front. Outside 1…36 is refused `422` before a single vendor
                 write, the same bound `renewComputeServer` applies. Default: 1.
             optimisation (str | Unset): A stack optimisation profile, as the configurator reported it.

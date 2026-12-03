@@ -75,14 +75,14 @@ def sync_detailed(
 ) -> Response[Error | StoreShopper]:
     """The store plugin reads one shopper's text preferences and the last 20 texts this store sent them.
 
-     Store token only. Feeds the shopper's My Account "Messages" panel (docs/1297 §8.3). The plugin asks
-    only for a number that is the billing phone on one of the signed-in shopper's OWN orders, and lists
-    only the texts whose `ref` is one of those orders (an account phone is typed, so it proves nothing).
-    Scoped to the token's ONE store: another store's consents or texts, even of the same organisation,
-    are never returned. `consents` is every channel + purpose this number has at this store (`active:
-    false` once withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST
-    so the phone number never appears in a URL or a log. A preference change is posted back to
-    `recordStoreConsents` (`withdrawn: true` to stop).
+     Store token only. Feeds the shopper's My Account "Messages" panel. The plugin asks only for a number
+    that is the billing phone on one of the signed-in shopper's OWN orders, and lists only the texts
+    whose `ref` is one of those orders (an account phone is typed, so it proves nothing). Scoped to the
+    token's ONE store: another store's consents or texts, even of the same organisation, are never
+    returned. `consents` is every channel + purpose this number has at this store (`active: false` once
+    withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST so the phone
+    number never appears in a URL or a log. A preference change is posted back to `recordStoreConsents`
+    (`withdrawn: true` to stop).
 
     Args:
         body (StoreShopperQuery):
@@ -113,14 +113,14 @@ def sync(
 ) -> Error | StoreShopper | None:
     """The store plugin reads one shopper's text preferences and the last 20 texts this store sent them.
 
-     Store token only. Feeds the shopper's My Account "Messages" panel (docs/1297 §8.3). The plugin asks
-    only for a number that is the billing phone on one of the signed-in shopper's OWN orders, and lists
-    only the texts whose `ref` is one of those orders (an account phone is typed, so it proves nothing).
-    Scoped to the token's ONE store: another store's consents or texts, even of the same organisation,
-    are never returned. `consents` is every channel + purpose this number has at this store (`active:
-    false` once withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST
-    so the phone number never appears in a URL or a log. A preference change is posted back to
-    `recordStoreConsents` (`withdrawn: true` to stop).
+     Store token only. Feeds the shopper's My Account "Messages" panel. The plugin asks only for a number
+    that is the billing phone on one of the signed-in shopper's OWN orders, and lists only the texts
+    whose `ref` is one of those orders (an account phone is typed, so it proves nothing). Scoped to the
+    token's ONE store: another store's consents or texts, even of the same organisation, are never
+    returned. `consents` is every channel + purpose this number has at this store (`active: false` once
+    withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST so the phone
+    number never appears in a URL or a log. A preference change is posted back to `recordStoreConsents`
+    (`withdrawn: true` to stop).
 
     Args:
         body (StoreShopperQuery):
@@ -146,14 +146,14 @@ async def asyncio_detailed(
 ) -> Response[Error | StoreShopper]:
     """The store plugin reads one shopper's text preferences and the last 20 texts this store sent them.
 
-     Store token only. Feeds the shopper's My Account "Messages" panel (docs/1297 §8.3). The plugin asks
-    only for a number that is the billing phone on one of the signed-in shopper's OWN orders, and lists
-    only the texts whose `ref` is one of those orders (an account phone is typed, so it proves nothing).
-    Scoped to the token's ONE store: another store's consents or texts, even of the same organisation,
-    are never returned. `consents` is every channel + purpose this number has at this store (`active:
-    false` once withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST
-    so the phone number never appears in a URL or a log. A preference change is posted back to
-    `recordStoreConsents` (`withdrawn: true` to stop).
+     Store token only. Feeds the shopper's My Account "Messages" panel. The plugin asks only for a number
+    that is the billing phone on one of the signed-in shopper's OWN orders, and lists only the texts
+    whose `ref` is one of those orders (an account phone is typed, so it proves nothing). Scoped to the
+    token's ONE store: another store's consents or texts, even of the same organisation, are never
+    returned. `consents` is every channel + purpose this number has at this store (`active: false` once
+    withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST so the phone
+    number never appears in a URL or a log. A preference change is posted back to `recordStoreConsents`
+    (`withdrawn: true` to stop).
 
     Args:
         body (StoreShopperQuery):
@@ -182,14 +182,14 @@ async def asyncio(
 ) -> Error | StoreShopper | None:
     """The store plugin reads one shopper's text preferences and the last 20 texts this store sent them.
 
-     Store token only. Feeds the shopper's My Account "Messages" panel (docs/1297 §8.3). The plugin asks
-    only for a number that is the billing phone on one of the signed-in shopper's OWN orders, and lists
-    only the texts whose `ref` is one of those orders (an account phone is typed, so it proves nothing).
-    Scoped to the token's ONE store: another store's consents or texts, even of the same organisation,
-    are never returned. `consents` is every channel + purpose this number has at this store (`active:
-    false` once withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST
-    so the phone number never appears in a URL or a log. A preference change is posted back to
-    `recordStoreConsents` (`withdrawn: true` to stop).
+     Store token only. Feeds the shopper's My Account "Messages" panel. The plugin asks only for a number
+    that is the billing phone on one of the signed-in shopper's OWN orders, and lists only the texts
+    whose `ref` is one of those orders (an account phone is typed, so it proves nothing). Scoped to the
+    token's ONE store: another store's consents or texts, even of the same organisation, are never
+    returned. `consents` is every channel + purpose this number has at this store (`active: false` once
+    withdrawn); `messages` holds only texts that were sent, newest first, at most 20. POST so the phone
+    number never appears in a URL or a log. A preference change is posted back to `recordStoreConsents`
+    (`withdrawn: true` to stop).
 
     Args:
         body (StoreShopperQuery):

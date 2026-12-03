@@ -55,6 +55,13 @@ from pydantic import (
 
 from .semver import SemVer
 from .base_types import (
+    _HOST_BIN_PATH_ADAPTER,
+    _BIN_DIR_PATH_ADAPTER,
+    _PATH_STR_ADAPTER,
+    _SHA256_ADAPTER,
+    _MTIME_NS_ADAPTER,
+    _EUID_ADAPTER,
+    _INSTALL_ARGS_ADAPTER,
     DEFAULT_ABXPKG_LIB_DIR,
     BinName,
     BinDirPath,
@@ -112,7 +119,7 @@ logger = get_logger(__name__)
 OPERATING_SYSTEM = platform.system().lower()
 PYTHON_BIN_DIR = str(Path(sys.executable).parent)
 DEFAULT_PATH = "/home/linuxbrew/.linuxbrew/bin:/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games"
-DEFAULT_ENV_PATH = TypeAdapter(PATHStr).validate_python(
+DEFAULT_ENV_PATH = _PATH_STR_ADAPTER.validate_python(
     ":".join(
         dict.fromkeys(
             [
@@ -370,7 +377,7 @@ class ShallowBinary(BaseModel):
         if not self.loaded_abspath:
             return None
         try:
-            return TypeAdapter(BinDirPath).validate_python(self.loaded_abspath.parent)
+            return _BIN_DIR_PATH_ADAPTER.validate_python(self.loaded_abspath.parent)
         except (ValidationError, AssertionError):
             return None
 
@@ -717,15 +724,20 @@ class BinProvider(BaseModel):
         return True
 
     @staticmethod
-    def _provider_cache_fields(provider: "BinProvider | None") -> dict[str, str]:
+    def _provider_cache_fields(provider: "BinProvider | None") -> dict[str, str | None]:
         if provider is None:
             return {}
-        fields: dict[str, str] = {"resolved_provider_name": provider.name}
-        if provider.install_root is not None:
-            fields["resolved_provider_install_root"] = str(provider.install_root)
-        if provider.bin_dir is not None:
-            fields["resolved_provider_bin_dir"] = str(provider.bin_dir)
-        return fields
+        # None means ambient/global discovery, not the provider's default
+        # managed root. Omitting it changes ownership and PATH on cache reads.
+        return {
+            "resolved_provider_name": provider.name,
+            "resolved_provider_install_root": str(provider.install_root)
+            if provider.install_root is not None
+            else None,
+            "resolved_provider_bin_dir": str(provider.bin_dir)
+            if provider.bin_dir is not None
+            else None,
+        }
 
     def _resolved_provider_from_cache_record(
         self,
@@ -750,9 +762,16 @@ class BinProvider(BaseModel):
         resolved_install_root = cached_record.get("resolved_provider_install_root")
         if isinstance(resolved_install_root, str) and resolved_install_root:
             provider_config["install_root"] = Path(resolved_install_root)
+        elif (
+            "resolved_provider_install_root" in cached_record
+            and resolved_install_root is None
+        ):
+            provider_config["install_root"] = None
         resolved_bin_dir = cached_record.get("resolved_provider_bin_dir")
         if isinstance(resolved_bin_dir, str) and resolved_bin_dir:
             provider_config["bin_dir"] = Path(resolved_bin_dir)
+        elif "resolved_provider_bin_dir" in cached_record and resolved_bin_dir is None:
+            provider_config["bin_dir"] = None
         if not provider_config:
             return base_provider
         return provider_class.model_validate(
@@ -895,8 +914,15 @@ class BinProvider(BaseModel):
         paths: Iterable[Path],
     ) -> list["BinProvider.CacheFingerprint"] | None:
         fingerprints: list["BinProvider.CacheFingerprint"] = []
+        seen: set[Path] = set()
         for path in paths:
             resolved_path = path.expanduser().resolve(strict=False)
+            # Host aliases can add the same executable again after projection.
+            # Its identity is unchanged; duplicate counts must not invalidate a
+            # valid cache and force every subsequent version probe to run again.
+            if resolved_path in seen:
+                continue
+            seen.add(resolved_path)
             try:
                 stat_result = resolved_path.stat()
             except OSError:
@@ -951,6 +977,12 @@ class BinProvider(BaseModel):
         if derived_env_path is None:
             return None
 
+        cache = cache if cache is not None else load_derived_cache(derived_env_path)
+        # No cached record can succeed here. Avoid package ownership/metadata
+        # discovery until a record actually needs those checks.
+        if not cache:
+            return None
+
         if self._is_managed_by_other_provider(abspath, cache=cache):
             # Declining ownership of this path must not invalidate a valid
             # env/bin projection of the same binary into another provider.
@@ -964,7 +996,6 @@ class BinProvider(BaseModel):
         if fingerprints is None:
             return None
 
-        cache = cache if cache is not None else load_derived_cache(derived_env_path)
         cache_context = (
             cache_context
             if cache_context is not None
@@ -1029,9 +1060,9 @@ class BinProvider(BaseModel):
         try:
             version = SemVer.parse(loaded_version)
             assert version is not None
-            sha256 = TypeAdapter(Sha256).validate_python(loaded_sha256)
-            mtime = TypeAdapter(MTimeNs).validate_python(fingerprints[0]["mtime_ns"])
-            euid = TypeAdapter(EUID).validate_python(loaded_euid)
+            sha256 = _SHA256_ADAPTER.validate_python(loaded_sha256)
+            mtime = _MTIME_NS_ADAPTER.validate_python(fingerprints[0]["mtime_ns"])
+            euid = _EUID_ADAPTER.validate_python(loaded_euid)
         except Exception:
             cache.pop(cached_record_key or cache_key, None)
             save_derived_cache(derived_env_path, cache)
@@ -1052,6 +1083,13 @@ class BinProvider(BaseModel):
             cache.pop(cached_record_key or cache_key, None)
             save_derived_cache(derived_env_path, cache)
             return None
+        if cache_kind == "dependency" and not {
+            "resolved_provider_install_root",
+            "resolved_provider_bin_dir",
+        }.issubset(cached_record):
+            # Older records omitted explicit None roots. Their owner could be
+            # either ambient or managed, so rediscover instead of guessing.
+            return None
         if self.cached_binary_options_mismatch(
             bin_name,
             cached_record,
@@ -1059,7 +1097,16 @@ class BinProvider(BaseModel):
             cache_context_hash=cache_context_hash,
         ):
             return None
-        if self.cached_binary_state_mismatch(bin_name, cached_record):
+        # A dependency is installed by its resolved provider. For example,
+        # pnpm's host installer is not a package inside pnpm's node_modules;
+        # checking that directory rejects valid dependency caches on every
+        # invocation. Keep state validation, but ask the actual owner.
+        state_provider = (
+            self._resolved_provider_from_cache_record(cached_record)
+            if cache_kind == "dependency" and resolved_provider_name != self.name
+            else self
+        )
+        if state_provider.cached_binary_state_mismatch(bin_name, cached_record):
             cache.pop(cached_record_key or cache_key, None)
             save_derived_cache(derived_env_path, cache)
             return None
@@ -1136,6 +1183,9 @@ class BinProvider(BaseModel):
         setup_path: bool = True,
     ) -> ShallowBinary | None:
         if setup_path:
+            # Setup can discover the cache's location (e.g. Homebrew's actual
+            # prefix). A miss at the uninitialized root is not evidence that
+            # the initialized provider has no cached binary.
             self.setup_PATH()
         return self._load_cached_binary_by_name(bin_name)
 
@@ -1149,8 +1199,8 @@ class BinProvider(BaseModel):
             return None
 
         cache = load_derived_cache(derived_env_path)
-        cache_context = self._cache_context(bin_name)
-        cache_context_hash = self._cache_context_hash(bin_name, cache_context)
+        cache_context = None
+        cache_context_hash = None
         for cached_record in list(cache.values()):
             if not isinstance(cached_record, dict):
                 continue
@@ -1158,6 +1208,12 @@ class BinProvider(BaseModel):
                 "bin_name",
             ) != str(bin_name):
                 continue
+            # A missing name has no context to validate. Resolving its package
+            # arguments here unnecessarily invokes handlers in every fallback
+            # provider before the first installer can run.
+            if cache_context is None:
+                cache_context = self._cache_context(bin_name)
+                cache_context_hash = self._cache_context_hash(bin_name, cache_context)
             if not self._cached_record_matches_context(
                 bin_name,
                 cached_record,
@@ -1281,8 +1337,8 @@ class BinProvider(BaseModel):
                 except (PermissionError, OSError, KeyError):
                     pass
             return (
-                TypeAdapter(MTimeNs).validate_python(fingerprints[0]["mtime_ns"]),
-                TypeAdapter(EUID).validate_python(fingerprints[0]["euid"]),
+                _MTIME_NS_ADAPTER.validate_python(fingerprints[0]["mtime_ns"]),
+                _EUID_ADAPTER.validate_python(fingerprints[0]["euid"]),
             )
         cache[cache_key] = record
         try:
@@ -1302,8 +1358,8 @@ class BinProvider(BaseModel):
             )
             return None
         return (
-            TypeAdapter(MTimeNs).validate_python(fingerprints[0]["mtime_ns"]),
-            TypeAdapter(EUID).validate_python(fingerprints[0]["euid"]),
+            _MTIME_NS_ADAPTER.validate_python(fingerprints[0]["mtime_ns"]),
+            _EUID_ADAPTER.validate_python(fingerprints[0]["euid"]),
         )
 
     @mutation_locked
@@ -1455,10 +1511,10 @@ class BinProvider(BaseModel):
 
     def _build_cached_exec_plan(
         self,
-        bin_name: BinName,
-        abspath: HostBinPath,
+        bin_name: BinName | None,
+        abspath: HostBinPath | None,
         *,
-        exec_provider: "BinProvider",
+        exec_provider: "BinProvider | None",
         run_context: str,
         plan_key: str | None = None,
         runtime_providers: Iterable["BinProvider"] | None = None,
@@ -1468,7 +1524,8 @@ class BinProvider(BaseModel):
         resolution_binaries: Iterable[tuple[str, HostBinPath, "BinProvider"]] = (),
     ) -> dict[str, object] | None:
         resolved_runtime_providers = list(
-            runtime_providers or exec_provider.exec_env_providers(),
+            runtime_providers
+            or (exec_provider.exec_env_providers() if exec_provider else ()),
         )
         resolved_base_env = dict(base_env or os.environ)
         final_env = (
@@ -1479,15 +1536,20 @@ class BinProvider(BaseModel):
                 base_env=resolved_base_env,
             )
         )
-        target_pw_record = exec_provider.get_pw_record(exec_provider.EUID)
-        final_env.update(
-            {
-                "HOME": target_pw_record.pw_dir,
-                "LOGNAME": target_pw_record.pw_name,
-                "USER": target_pw_record.pw_name,
-            },
-        )
-        managed_env_keys = {"HOME", "LOGNAME", "PATH", "USER"}
+        # Provider-only `env` uses this same plan without an executable target.
+        # It exports configuration in the caller's environment, without a UID
+        # transition or changing HOME to an executable owner's account.
+        managed_env_keys = {"PATH"}
+        if exec_provider is not None:
+            target_pw_record = exec_provider.get_pw_record(exec_provider.EUID)
+            final_env.update(
+                {
+                    "HOME": target_pw_record.pw_dir,
+                    "LOGNAME": target_pw_record.pw_name,
+                    "USER": target_pw_record.pw_name,
+                },
+            )
+            managed_env_keys.update({"HOME", "LOGNAME", "USER"})
         for provider in resolved_runtime_providers:
             managed_env_keys.update(provider.ENV)
         env = {
@@ -1495,25 +1557,34 @@ class BinProvider(BaseModel):
             for key, value in final_env.items()
             if key in managed_env_keys or resolved_base_env.get(key) != value
         }
-        env_input_keys = set(env)
-        env_input_keys.add(f"{str(bin_name).upper().replace('-', '_')}_BINARY")
-        env_input_keys.update(self.CACHE_ENV_ALIASES.get(str(bin_name), ()))
+        env_input_keys = {*env, "HOME", "USER", "LOGNAME"}
+        for provider in resolved_runtime_providers:
+            installer_name = str(provider.INSTALLER_BIN)
+            env_input_keys.add(f"{installer_name.upper()}_BINARY")
+            env_input_keys.update(provider.CACHE_ENV_ALIASES.get(installer_name, ()))
+        if bin_name is not None:
+            env_input_keys.add(f"{str(bin_name).upper().replace('-', '_')}_BINARY")
+            env_input_keys.update(self.CACHE_ENV_ALIASES.get(str(bin_name), ()))
         env_input_keys.update(managed_env_keys)
         env_base = {key: resolved_base_env.get(key) for key in sorted(env_input_keys)}
         cache_context_env_keys = {
             *self.CACHE_CONTEXT_ENV_KEYS,
-            *exec_provider.CACHE_CONTEXT_ENV_KEYS,
+            *(exec_provider.CACHE_CONTEXT_ENV_KEYS if exec_provider else ()),
         }
         for provider in resolved_runtime_providers:
             cache_context_env_keys.update(provider.CACHE_CONTEXT_ENV_KEYS)
-        exec_abspath = exec_provider._exec_bin_abspath(Path(abspath))
+        exec_abspath = (
+            exec_provider._exec_bin_abspath(Path(abspath))
+            if exec_provider is not None and abspath is not None
+            else None
+        )
 
-        resolved_binaries = list(resolution_binaries) or [
-            (str(bin_name), abspath, exec_provider),
-        ]
+        resolved_binaries = list(resolution_binaries)
+        if not resolved_binaries and abspath is not None and exec_provider is not None:
+            resolved_binaries = [(str(bin_name), abspath, exec_provider)]
         fingerprint_paths = [
-            Path(abspath),
-            exec_abspath,
+            *([Path(abspath)] if abspath is not None else []),
+            *([exec_abspath] if exec_abspath is not None else []),
             *extra_fingerprint_paths,
         ]
         for _resolved_name, resolved_abspath, resolved_provider in resolved_binaries:
@@ -1535,6 +1606,9 @@ class BinProvider(BaseModel):
                 f"{resolved_name.upper()}_BINARY",
                 *resolved_provider.CACHE_ENV_ALIASES.get(resolved_name, ()),
             }
+            env_base.update(
+                {key: resolved_base_env.get(key) for key in manual_binary_keys},
+            )
             env_resolution_is_explicit = resolved_name in {
                 "python",
                 "python3",
@@ -1557,18 +1631,20 @@ class BinProvider(BaseModel):
                 resolved_name,
                 path=resolved_base_env.get("PATH", ""),
             )
-            resolutions.append(
-                {
-                    "name": resolved_name,
-                    "abspath": str(selected_abspath or resolved_exec_abspath),
-                    "selected_path": selected_path,
-                    "ambient_abspath": (
-                        str(Path(ambient_abspath).resolve(strict=False))
-                        if ambient_abspath is not None
-                        else None
-                    ),
-                },
-            )
+            resolution = {
+                "name": resolved_name,
+                "abspath": str(selected_abspath or resolved_exec_abspath),
+                "selected_path": selected_path,
+                "ambient_abspath": (
+                    str(Path(ambient_abspath).resolve(strict=False))
+                    if ambient_abspath is not None
+                    else None
+                ),
+            }
+            # Installers and installed binaries can name the same runtime.
+            # Validate each distinct resolution once, for every kind of plan.
+            if resolution not in resolutions:
+                resolutions.append(resolution)
 
         unique_paths = list(
             dict.fromkeys(
@@ -1580,16 +1656,17 @@ class BinProvider(BaseModel):
             return None
         # Plans carry validation only, so rebuilding one after OCI export must
         # not rewrite its cache solely because subsecond precision disappeared.
-        for fingerprint in fingerprints:
-            fingerprint["mtime_ns"] = (
-                fingerprint["mtime_ns"] // 1_000_000_000 * 1_000_000_000
-            )
+        if exec_abspath is not None:
+            for fingerprint in fingerprints:
+                fingerprint["mtime_ns"] = (
+                    fingerprint["mtime_ns"] // 1_000_000_000 * 1_000_000_000
+                )
         return {
             "version": 7,
             "script": plan_key is not None,
             "run_context": run_context,
-            "abspath": str(exec_abspath),
-            "euid": exec_provider.EUID,
+            "abspath": str(exec_abspath) if exec_abspath is not None else None,
+            "euid": exec_provider.EUID if exec_provider is not None else os.geteuid(),
             "env": env,
             "env_base": env_base,
             "cache_context_env": {
@@ -1602,10 +1679,10 @@ class BinProvider(BaseModel):
     @mutation_locked
     def write_cached_exec_plan(
         self,
-        bin_name: BinName,
-        abspath: HostBinPath,
+        bin_name: BinName | None,
+        abspath: HostBinPath | None,
         *,
-        exec_provider: "BinProvider",
+        exec_provider: "BinProvider | None",
         run_context: str,
         loaded_version: SemVer | None = None,
         plan_key: str | None = None,
@@ -1621,62 +1698,77 @@ class BinProvider(BaseModel):
         if (
             derived_env_path is None
             or install_root is None
-            or not derived_env_path.is_file()
-            or not exec_provider.supports_cached_exec()
+            or (
+                exec_provider is not None
+                and (
+                    not derived_env_path.is_file()
+                    or not exec_provider.supports_cached_exec()
+                )
+            )
         ):
             return
 
         cache = load_derived_cache(derived_env_path)
-        resolved_abspath = Path(abspath).expanduser().resolve(strict=False)
-
-        def record_matches(record: object) -> bool:
+        if exec_provider is None:
+            if bin_name is not None or abspath is not None or plan_key is not None:
+                return
+            cache_key = "env"
+            record = cache.get(cache_key, {})
             if not isinstance(record, dict):
-                return False
-            typed_record = cast(dict[str, object], record)
-            cached_abspath = typed_record.get("abspath")
-            raw_fingerprints = typed_record.get("fingerprint")
-            if not isinstance(cached_abspath, str) or not isinstance(
-                raw_fingerprints,
-                list,
-            ):
-                return False
-            fingerprint_paths: list[Path] = []
-            for raw_fingerprint in raw_fingerprints:
-                if not isinstance(raw_fingerprint, dict):
-                    return False
-                fingerprint = cast(dict[str, object], raw_fingerprint)
-                fingerprint_path = fingerprint.get("path")
-                if not isinstance(fingerprint_path, str):
-                    return False
-                fingerprint_paths.append(Path(fingerprint_path))
-            return (
-                typed_record.get("provider_name") == self.name
-                and typed_record.get("bin_name") == str(bin_name)
-                and Path(cached_abspath).expanduser().resolve(strict=False)
-                == resolved_abspath
-                and (
-                    loaded_version is None
-                    or typed_record.get("loaded_version") == str(loaded_version)
-                )
-                and typed_record.get("resolved_provider_name") == exec_provider.name
-                and len(fingerprint_paths) == len(raw_fingerprints)
-                and _fingerprints_match(
-                    raw_fingerprints,
-                    self._fingerprint_paths(fingerprint_paths),
-                )
-            )
+                record = {}
+        else:
+            if abspath is None:
+                return
+            resolved_abspath = Path(abspath).expanduser().resolve(strict=False)
 
-        cache_entry = next(
-            (
-                (cache_key, record)
-                for cache_key, record in cache.items()
-                if record_matches(record)
-            ),
-            None,
-        )
-        if cache_entry is None:
-            return
-        cache_key, record = cache_entry
+            def record_matches(record: object) -> bool:
+                if not isinstance(record, dict):
+                    return False
+                typed_record = cast(dict[str, object], record)
+                cached_abspath = typed_record.get("abspath")
+                raw_fingerprints = typed_record.get("fingerprint")
+                if not isinstance(cached_abspath, str) or not isinstance(
+                    raw_fingerprints,
+                    list,
+                ):
+                    return False
+                fingerprint_paths: list[Path] = []
+                for raw_fingerprint in raw_fingerprints:
+                    if not isinstance(raw_fingerprint, dict):
+                        return False
+                    fingerprint = cast(dict[str, object], raw_fingerprint)
+                    fingerprint_path = fingerprint.get("path")
+                    if not isinstance(fingerprint_path, str):
+                        return False
+                    fingerprint_paths.append(Path(fingerprint_path))
+                return (
+                    typed_record.get("provider_name") == self.name
+                    and typed_record.get("bin_name") == str(bin_name)
+                    and Path(cached_abspath).expanduser().resolve(strict=False)
+                    == resolved_abspath
+                    and (
+                        loaded_version is None
+                        or typed_record.get("loaded_version") == str(loaded_version)
+                    )
+                    and typed_record.get("resolved_provider_name") == exec_provider.name
+                    and len(fingerprint_paths) == len(raw_fingerprints)
+                    and _fingerprints_match(
+                        raw_fingerprints,
+                        self._fingerprint_paths(fingerprint_paths),
+                    )
+                )
+
+            cache_entry = next(
+                (
+                    (cache_key, record)
+                    for cache_key, record in cache.items()
+                    if record_matches(record)
+                ),
+                None,
+            )
+            if cache_entry is None:
+                return
+            cache_key, record = cache_entry
 
         exec_plan = self._build_cached_exec_plan(
             bin_name,
@@ -2170,7 +2262,7 @@ class BinProvider(BaseModel):
             return handler_method
 
         # if handler_func is any other value, treat is as a literal and return a func that provides the literal
-        literal_value = TypeAdapter(HandlerReturnValue).validate_python(handler)
+        literal_value = _HANDLER_RETURN_VALUE_ADAPTER.validate_python(handler)
 
         def literal_handler() -> HandlerReturnValue:
             return literal_value
@@ -2182,11 +2274,14 @@ class BinProvider(BaseModel):
         self,
         handler_func: Callable[..., "HandlerReturnValue"],
         kwargs: dict[str, Any],
+        *,
+        signature: inspect.Signature | None = None,
     ) -> dict[str, Any]:
         if not kwargs:
             return kwargs
 
-        signature = inspect.signature(handler_func)
+        if signature is None:
+            signature = inspect.signature(handler_func)
         if any(
             param.kind == inspect.Parameter.VAR_KEYWORD
             for param in signature.parameters.values()
@@ -2209,7 +2304,10 @@ class BinProvider(BaseModel):
         )
 
         try:
-            if not func_takes_args_or_kwargs(handler_func):
+            # Argument detection and filtering inspect the same callable. Share
+            # this call's signature without caching mutable user handlers.
+            signature = inspect.signature(handler_func)
+            if not func_takes_args_or_kwargs(handler_func, signature=signature):
                 # if it's a pure argless lambda/func, dont pass bin_path and other **kwargs
                 handler_func_without_args = cast(
                     Callable[[], HandlerReturnValue],
@@ -2217,7 +2315,11 @@ class BinProvider(BaseModel):
                 )
                 return handler_func_without_args()
 
-            compatible_kwargs = self._get_compatible_kwargs(handler_func, kwargs)
+            compatible_kwargs = self._get_compatible_kwargs(
+                handler_func,
+                kwargs,
+                signature=signature,
+            )
             if hasattr(handler_func, "__self__"):
                 # func is already a method bound to self, just call it directly
                 return handler_func(bin_name, **compatible_kwargs)
@@ -2676,7 +2778,7 @@ class BinProvider(BaseModel):
             if prepend
             else [*existing_entries, *new_entries]
         )
-        return TypeAdapter(PATHStr).validate_python(
+        return _PATH_STR_ADAPTER.validate_python(
             ":".join(dict.fromkeys(merged_entries)),
         )
 
@@ -3239,7 +3341,7 @@ class BinProvider(BaseModel):
 
         with open(abspath, "rb") as f:
             hash_sha256 = hashlib.file_digest(f, "sha256")
-        return TypeAdapter(Sha256).validate_python(hash_sha256.hexdigest())
+        return _SHA256_ADAPTER.validate_python(hash_sha256.hexdigest())
 
     @final
     @binprovider_cache
@@ -3266,7 +3368,7 @@ class BinProvider(BaseModel):
                 raise
         if not abspath:
             return None
-        result = TypeAdapter(HostBinPath).validate_python(abspath)
+        result = _HOST_BIN_PATH_ADAPTER.validate_python(abspath)
         return result
 
     @final
@@ -3373,7 +3475,7 @@ class BinProvider(BaseModel):
 
         if not install_args:
             install_args = [bin_name]
-        result = TypeAdapter(InstallArgs).validate_python(install_args)
+        result = _INSTALL_ARGS_ADAPTER.validate_python(install_args)
         return result
 
     @log_method_call(include_result=True)
@@ -3451,10 +3553,12 @@ class BinProvider(BaseModel):
                 f"🚫 {self.__class__.__name__}.{action} resolved {bin_name} with version {loaded_version} which does not satisfy max_version {max_version}",
             )
 
+    # Config readers import provider types without installing anything. Keep
+    # validation intact, but compile each operation's validator on its first call.
     @final
     @mutation_locked(installation=True)
     @log_method_call(include_result=True)
-    @validate_call
+    @validate_call(config=ConfigDict(defer_build=True))
     def install(
         self,
         bin_name: BinName,
@@ -3478,6 +3582,10 @@ class BinProvider(BaseModel):
                 min_version=min_version,
                 max_version=max_version,
             )
+        # Resolve/validate the target before capability probes or setup can
+        # bootstrap an installer for a package this provider cannot handle.
+        # quiet controls subprocess output, not whether invalid targets install.
+        install_args = self.get_install_args(bin_name, quiet=False, no_cache=no_cache)
         postinstall_scripts = (
             self.postinstall_scripts
             if postinstall_scripts is None
@@ -3632,7 +3740,6 @@ class BinProvider(BaseModel):
             )
             postinstall_scripts = True
 
-        install_args = self.get_install_args(bin_name, quiet=quiet, no_cache=no_cache)
         self.setup(
             postinstall_scripts=postinstall_scripts,
             min_release_age=min_release_age,
@@ -3738,7 +3845,7 @@ class BinProvider(BaseModel):
     @final
     @mutation_locked(installation=True)
     @log_method_call(include_result=True)
-    @validate_call
+    @validate_call(config=ConfigDict(defer_build=True))
     def update(
         self,
         bin_name: BinName,
@@ -3882,7 +3989,7 @@ class BinProvider(BaseModel):
     @final
     @mutation_locked(installation=True)
     @log_method_call(include_result=True)
-    @validate_call
+    @validate_call(config=ConfigDict(defer_build=True))
     def uninstall(
         self,
         bin_name: BinName,
@@ -4051,7 +4158,7 @@ class BinProvider(BaseModel):
 
     @final
     @log_method_call(include_result=True)
-    @validate_call
+    @validate_call(config=ConfigDict(defer_build=True))
     def load(
         self,
         bin_name: BinName,
@@ -4160,10 +4267,10 @@ class BinProvider(BaseModel):
                     Path(installed_abspath).expanduser().resolve(strict=False)
                 )
                 stat_result = resolved_path.stat()
-                loaded_mtime = TypeAdapter(MTimeNs).validate_python(
+                loaded_mtime = _MTIME_NS_ADAPTER.validate_python(
                     stat_result.st_mtime_ns,
                 )
-                loaded_euid = TypeAdapter(EUID).validate_python(stat_result.st_uid)
+                loaded_euid = _EUID_ADAPTER.validate_python(stat_result.st_uid)
             else:
                 loaded_mtime, loaded_euid = cache_write_result
             result = ShallowBinary.model_validate(
@@ -4224,7 +4331,7 @@ class EnvProvider(BinProvider):
     # Capture the caller's ambient PATH when constructing this provider, not
     # when importing abxpkg: installer bootstrap can follow a runtime switch.
     PATH: PATHStr = Field(
-        default_factory=lambda: TypeAdapter(PATHStr).validate_python(
+        default_factory=lambda: _PATH_STR_ADAPTER.validate_python(
             list(
                 dict.fromkeys(
                     [
@@ -4405,7 +4512,7 @@ class EnvProvider(BinProvider):
     def execution_PATH(self) -> PATHStr:
         """Expose accepted host projections without elevating all discovery paths."""
         return (
-            TypeAdapter(PATHStr).validate_python(str(self.bin_dir))
+            _PATH_STR_ADAPTER.validate_python(str(self.bin_dir))
             if self.bin_dir is not None
             else self.PATH
         )
@@ -4524,9 +4631,9 @@ class EnvProvider(BinProvider):
             and source_path.parent == self.bin_dir
             and source_path.is_symlink()
         ):
-            return TypeAdapter(HostBinPath).validate_python(source_path)
+            return _HOST_BIN_PATH_ADAPTER.validate_python(source_path)
         if self.bin_dir is None:
-            return TypeAdapter(HostBinPath).validate_python(source_path)
+            return _HOST_BIN_PATH_ADAPTER.validate_python(source_path)
         self.bin_dir.mkdir(parents=True, exist_ok=True)
         # A caller may create a fresh lib root while an earlier abxpkg
         # ``env/bin`` projection is first on PATH (notably the isolated CLI
@@ -4544,7 +4651,7 @@ class EnvProvider(BinProvider):
 
         link_name = Path(str(bin_name)).name
         if not link_name or link_name in {".", ".."} or "/" in str(bin_name):
-            return TypeAdapter(HostBinPath).validate_python(target)
+            return _HOST_BIN_PATH_ADAPTER.validate_python(target)
 
         link_path = self.bin_dir / link_name
         if target.is_symlink():
@@ -4552,10 +4659,10 @@ class EnvProvider(BinProvider):
             if not target_dest.is_absolute():
                 target_dest = target.parent / target_dest
             if target_dest == link_path:
-                return TypeAdapter(HostBinPath).validate_python(target)
+                return _HOST_BIN_PATH_ADAPTER.validate_python(target)
         if link_path.exists() or link_path.is_symlink():
             if link_path.is_symlink() and link_path.readlink() == target:
-                return TypeAdapter(HostBinPath).validate_python(link_path)
+                return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
         # Hooks commonly launch in parallel and project the same host binary
         # into env/bin at the same time. Let one creator win, then reuse its
         # link. Unlinking the shared destination first lets another process
@@ -4563,10 +4670,10 @@ class EnvProvider(BinProvider):
         # through to a managed provider.
         try:
             link_path.symlink_to(target)
-            return TypeAdapter(HostBinPath).validate_python(link_path)
+            return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
         except FileExistsError:
             if link_path.is_symlink() and link_path.readlink() == target:
-                return TypeAdapter(HostBinPath).validate_python(link_path)
+                return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
 
         # An existing link or file points somewhere else. Replace it atomically
         # so readers never observe a missing env/bin entry.
@@ -4584,7 +4691,7 @@ class EnvProvider(BinProvider):
         finally:
             if temp_link.exists() or temp_link.is_symlink():
                 temp_link.unlink()
-        return TypeAdapter(HostBinPath).validate_python(link_path)
+        return _HOST_BIN_PATH_ADAPTER.validate_python(link_path)
 
     def _host_candidate_names(self, bin_name: BinName | str) -> tuple[str, ...]:
         bin_name_str = str(bin_name)
@@ -4903,8 +5010,8 @@ class EnvProvider(BinProvider):
                 # installed package deps. Respecting the normal *_BINARY
                 # override keeps ``abxpkg run --script ... python3`` from
                 # drifting to the interpreter that happens to run abxpkg.
-                return TypeAdapter(HostBinPath).validate_python(manual_path)
-        return TypeAdapter(HostBinPath).validate_python(Path(sys.executable).absolute())
+                return _HOST_BIN_PATH_ADAPTER.validate_python(manual_path)
+        return _HOST_BIN_PATH_ADAPTER.validate_python(Path(sys.executable).absolute())
 
     def default_abspath_handler(
         self,
@@ -4924,7 +5031,7 @@ class EnvProvider(BinProvider):
             # managed binary, not a host candidate. Preserve its original
             # location so package-manager launchers that resolve files relative
             # to argv[0] keep working.
-            return TypeAdapter(HostBinPath).validate_python(explicit_path)
+            return _HOST_BIN_PATH_ADAPTER.validate_python(explicit_path)
 
         if self.bin_dir is not None:
             projected_abspath = bin_abspath(bin_name_str, PATH=str(self.bin_dir))
@@ -5402,6 +5509,13 @@ HandlerReturnValue = (
     | ActionFuncReturnValue
     | DocsUrlFuncReturnValue
     | SearchFuncReturnValue
+)
+
+
+# Literal overrides share a schema; each supplied value is still validated.
+_HANDLER_RETURN_VALUE_ADAPTER = TypeAdapter(
+    HandlerReturnValue,
+    config=ConfigDict(defer_build=True),
 )
 
 

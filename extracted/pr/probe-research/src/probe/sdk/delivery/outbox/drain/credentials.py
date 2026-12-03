@@ -12,20 +12,21 @@ from probe.sdk.delivery.status_fields import StatusField
 
 def _settings_for(context: dict | None):
     from ....settings.settings import (
-        DEFAULT_BASE_URL, Settings, keep_stored_keys_home, load_context, normalize_endpoint, resolve,
+        DEFAULT_BASE_URL, Settings, keep_stored_keys_home, load_context, resolve,
     )
+    from ....settings.hosted import is_same_service
 
     name = (context or {}).get("name")
     pinned = (context or {}).get("base_url")
     settings = resolve(context=name)
     stored = load_context(name)
-    if pinned and pinned.rstrip("/") != settings.base_url.rstrip("/"):
+    if pinned and not is_same_service(pinned, settings.base_url):
         # Ambient resolution (env vars outrank the context file) produced a credential for a
         # DIFFERENT endpoint than this op was enqueued for. Never mix: a token issued for
         # endpoint A must not be sent to pinned host B (security review). Use only the named
         # context's stored record for the pinned endpoint; auth-block when none matches.
         stored_base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
-        if stored_base == pinned.rstrip("/") and (
+        if is_same_service(stored_base, pinned) and (
             stored.get("token") or stored.get("ingest_token")
         ):
             from ....settings.workspace_limit import resolve_limit
@@ -38,7 +39,7 @@ def _settings_for(context: dict | None):
                 # The pinned context's own limit: its writes are its requests.
                 workspace_limit=resolve_limit(stored),
             )
-        if stored and stored_base != pinned.rstrip("/"):
+        if stored and not is_same_service(stored_base, pinned):
             # A context record EXISTS and names a different endpoint: no login for this
             # context can produce a credential for the pinned one (refusing to mix them is the
             # point), so this op is undeliverable from this machine and must not park the queue.
@@ -58,7 +59,7 @@ def _settings_for(context: dict | None):
     if pinned:
         settings.base_url = pinned.rstrip("/")
     stored_base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
-    if normalize_endpoint(stored_base) != normalize_endpoint(settings.base_url):
+    if not is_same_service(stored_base, settings.base_url):
         # Plan D26: here the address came from the environment (PROBE_BASE_URL): only the
         # environment's own keys go there (`keep_stored_keys_home`).
         return keep_stored_keys_home(settings, stored, name)
@@ -171,6 +172,7 @@ def op_credential(op: dict) -> tuple[str | None, bool]:
 def _login_base_of(context: dict | None, base_url: str | None) -> str | None:
     """``base_url`` when it is the server ``context``'s stored login is for, else None: what
     `record_account`'s ``login_of`` may name."""
+    from ....settings.hosted import is_same_service
     from ....settings.settings import DEFAULT_BASE_URL, load_context
 
     try:
@@ -178,7 +180,7 @@ def _login_base_of(context: dict | None, base_url: str | None) -> str | None:
     except Exception:  # noqa: BLE001
         return None
     base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
-    return base if base == str(base_url or "").rstrip("/") else None
+    return base if is_same_service(base, base_url) else None
 
 
 def _stored_login_fingerprint(context: dict | None) -> str | None:
@@ -214,7 +216,8 @@ def _settings_for_op(
             "queued for the ingest route by a client that had no ingest token; nothing may "
             "send it with another one"
         )
-    from ....settings.settings import keep_stored_keys_home, load_context, normalize_endpoint, resolve
+    from ....settings.hosted import is_same_service
+    from ....settings.settings import keep_stored_keys_home, load_context, resolve
 
     name = (context or {}).get("name")
     pinned = ((context or {}).get("base_url") or "").rstrip("/")
@@ -227,9 +230,9 @@ def _settings_for_op(
         ambient = None
     if (
         ambient is not None
-        # The same address however spelled (host case, https's :443): what a recovery's
+        # The same service however spelled (host case, https's :443, a hosted alias): what a recovery's
         # PROBE_BASE_URL hint is judged by (`waiter.get_recovery_server`). Sent to `pinned` itself.
-        and (not pinned or normalize_endpoint(ambient.base_url) == normalize_endpoint(pinned))
+        and (not pinned or is_same_service(ambient.base_url, pinned))
         and _route_fingerprint(ambient, ingest) == wanted
     ):
         if pinned:
@@ -253,7 +256,7 @@ def _settings_for_op(
         from ....settings.settings import DEFAULT_BASE_URL
 
         stored_base = (record.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
-        if pinned and pinned != stored_base:
+        if pinned and not is_same_service(pinned, stored_base):
             # Adopted for the login stored here, which is another server's: it waits (held,
             # never dead-lettered), and that login's token is never sent to the pinned server.
             raise CredentialNotHere(
@@ -275,10 +278,8 @@ def _settings_for_op(
     stored.ingest_token = record.get("ingest_token")
     from ....settings.settings import DEFAULT_BASE_URL as _DEFAULT_BASE
 
-    from ....settings.settings import normalize_endpoint
-
     record_base = (record.get("base_url") or _DEFAULT_BASE).rstrip("/")
-    if normalize_endpoint(stored.base_url) != normalize_endpoint(record_base):
+    if not is_same_service(stored.base_url, record_base):
         # D26: the stored login goes only to the server its own record names, never to one the
         # environment names (`PROBE_BASE_URL`), and never after the config changed between reads.
         # The write waits (an environment key of its own for that server sends it instead).

@@ -932,6 +932,10 @@ class SovereignSpecialistBase:
                 text=record.search_text(),
                 metadata={**record.to_vector_metadata(), "ingested_at": activity.datetime.now().isoformat()}
             )
+            # and in the graph, linked to its run, mission line and the components it was about (never fails the AAR)
+            writer = getattr(getattr(ctx, "episodes", None), "record_episode", None)
+            if writer is not None:
+                await writer(record)
 
             # 🚀 THE CRITICAL RETURN: No more Booleans!
             return LearningAnchor(

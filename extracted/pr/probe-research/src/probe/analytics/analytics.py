@@ -17,9 +17,6 @@ from probe.analytics.generated import ProductSurface
 from probe.analytics.outcomes import IdentityMode, InvokedBy, Via
 from probe.analytics import sender  # call through the module: one binding for tests to patch
 from probe.generated.transcript_switch import SwitchedBy
-# Set only on a child's explicit desktop action, independently of its stdin TTY.
-DESKTOP_HUMAN_ENV = "PROBE_DESKTOP_HUMAN"
-DESKTOP_SURFACE = ProductSurface.DESKTOP.value
 #: Every wire value `surface` may carry (S5): anything else is left off the event.
 _SURFACES = frozenset(member.value for member in ProductSurface)
 #: Surfaces `emit` refused this process, so each is logged once.
@@ -73,19 +70,17 @@ class TelemetryContext:
             is_enabled = not core.telemetry_disabled() and core.hosted_base_url(base_url)
         except Exception:
             is_enabled = False
-        desktop = is_desktop_launched(via)
         # A terminal's action run by the Probe service keeps its asker, under `via: service`
         # (plan T26): the install funnel does not split between the two paths.
-        for_terminal = (not desktop and via in (Via.WIZARD, Via.COMMAND)
+        for_terminal = (via in (Via.WIZARD, Via.COMMAND)
                         and os.environ.get(ASKED_BY_ENV) in (SwitchedBy.PERSON.value, SwitchedBy.AGENT.value))
         person = is_person_asking()
         context = cls(
             session_id=uuid.uuid4().hex,
             via=Via.SERVICE if for_terminal else via,
-            invoked_by=InvokedBy.HUMAN if interactive or desktop or person else InvokedBy.AUTOMATION,
+            invoked_by=InvokedBy.HUMAN if interactive or person else InvokedBy.AUTOMATION,
             enabled=is_enabled,
-            # The app's own launch wins over the program it launched (S4).
-            surface=DESKTOP_SURFACE if desktop else str(surface),
+            surface=str(surface),
         )
         if is_enabled:
             try:
@@ -166,12 +161,6 @@ class TelemetryContext:
                 self.pinned_identity = identity
         except Exception:
             pass  # observability must never become observable
-
-
-def is_desktop_launched(via: str) -> bool:
-    """Is this a wizard or command run the desktop app launched (`PROBE_DESKTOP_HUMAN=1`)? Its events
-    say `desktop` (and a started context's `invoked_by` is human); background vias never infer it."""
-    return os.environ.get(DESKTOP_HUMAN_ENV) == "1" and via in (Via.WIZARD, Via.COMMAND)
 
 
 def _is_known_surface(surface: str | None) -> bool:

@@ -78,8 +78,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceOrderWorkspace]:
     """The order workspace — one order, from your side of it.
 
-     docs/147 §3. The screen where the work actually happens, for whichever party is asking. Before this
-    there was a buyer's list and a seller's money screen, and nowhere the work happened.
+     The screen where the work actually happens, for whichever party is asking. Before this there was a
+    buyer's list and a seller's money screen, and nowhere the work happened.
 
     The payload leads with `turn` and `waiting_on` because the screen does. The anti-jumble device is
     one question at the top — **whose turn is it, and what is it waiting for** — and it is computed in
@@ -124,8 +124,8 @@ def sync(
 ) -> Error | MarketplaceOrderWorkspace | None:
     """The order workspace — one order, from your side of it.
 
-     docs/147 §3. The screen where the work actually happens, for whichever party is asking. Before this
-    there was a buyer's list and a seller's money screen, and nowhere the work happened.
+     The screen where the work actually happens, for whichever party is asking. Before this there was a
+    buyer's list and a seller's money screen, and nowhere the work happened.
 
     The payload leads with `turn` and `waiting_on` because the screen does. The anti-jumble device is
     one question at the top — **whose turn is it, and what is it waiting for** — and it is computed in
@@ -165,8 +165,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceOrderWorkspace]:
     """The order workspace — one order, from your side of it.
 
-     docs/147 §3. The screen where the work actually happens, for whichever party is asking. Before this
-    there was a buyer's list and a seller's money screen, and nowhere the work happened.
+     The screen where the work actually happens, for whichever party is asking. Before this there was a
+    buyer's list and a seller's money screen, and nowhere the work happened.
 
     The payload leads with `turn` and `waiting_on` because the screen does. The anti-jumble device is
     one question at the top — **whose turn is it, and what is it waiting for** — and it is computed in
@@ -209,8 +209,8 @@ async def asyncio(
 ) -> Error | MarketplaceOrderWorkspace | None:
     """The order workspace — one order, from your side of it.
 
-     docs/147 §3. The screen where the work actually happens, for whichever party is asking. Before this
-    there was a buyer's list and a seller's money screen, and nowhere the work happened.
+     The screen where the work actually happens, for whichever party is asking. Before this there was a
+    buyer's list and a seller's money screen, and nowhere the work happened.
 
     The payload leads with `turn` and `waiting_on` because the screen does. The anti-jumble device is
     one question at the top — **whose turn is it, and what is it waiting for** — and it is computed in

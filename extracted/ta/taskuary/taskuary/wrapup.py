@@ -5,28 +5,17 @@ this closes the loop: the transcript becomes the report, the reply the sender ge
 import json, re, threading
 from loguru import logger
 from . import aiusage, card as cards
+from . import shipped
 
 FIELDS = ('determination', 'actions', 'summary')
 
 
-TRANSCRIPT_SYSTEM = (
-    'You are reading the terminal transcript of a coding agent that has just worked a task for '
-    "the owner, who has now closed the session. Write the owner's record of what happened, from "
-    'the transcript ALONE - never a step it did not take, never a claim it did not make.\n'
-    'Output ONLY this JSON: {"determination": "...", "actions": "...", "summary": "..."} - '
-    'determination is what was decided and why, in plain language and at most 80 words. '
-    'actions is only what was actually changed or produced (files, commands, records, ids), '
-    'at most 80 words; do not repeat the determination. summary is the concrete outcome for '
-    'someone who read none of the transcript: one or two natural sentences, at most 55 words, '
-    'with no headings, process narration, or repetition of the other fields.')
+TRANSCRIPT_SYSTEM = shipped.prompt('wrapup-transcript')
 # HOW THE RUN ENDED IS THE AGENT'S TO SAY (the owner's rule: "no second voice drafts, judges or edits for it"): an agent that ran
 # `taskuary --done` said it finished the work here - `--no-reply` when nobody should hear back - and the report's model is never asked
 # to second-guess that. This clause is put only for a run that ended WITHOUT the agent saying: the owner's Stop, a killed or crashed CLI,
 # an old one with no --done - the one place the transcript is all there is.
-OUTCOME_ASK = ('\nAlso give "outcome": "did_work|elsewhere" and "elsewhere": "..." in the same JSON. outcome is elsewhere when the session '
-               'concluded that the work it was asked for is real but is not in the code it was opened in - it lives in another repository '
-               'or codebase and has to be done there; anything else is did_work. The elsewhere field then names the repository the '
-               'session said the work is likely in, as it wrote it, or "" when it could not tell; for did_work it is "".')
+OUTCOME_ASK = shipped.prompt('wrapup-outcome')
 
 
 @aiusage.named('summary.report')
@@ -66,14 +55,7 @@ def is_report(body) -> bool: return str(body or '').startswith(REPORT)
 def report_body(body) -> str: return str(body or '').removeprefix(REPORT).strip()
 
 PAUSE_MARKER = 'HANDOVER NOTE'
-PAUSE_SYSTEM = (
-    'You are reading the terminal transcript of a coding agent that has been PAUSED mid-task - the '
-    'owner is stopping for now and the same work will be picked up later, by an agent with no memory '
-    'of this session. Write the handover note it will be given. From the transcript ALONE.\n'
-    'Output ONLY this JSON: {"found": "...", "did": "...", "next": "..."} - found is what it worked '
-    'out about the problem (causes, file and record names, ids, dead ends worth not repeating), did '
-    'is what it already changed, next is the concrete next step it was about to take; a field '
-    'the transcript does not show reads "nothing yet".')
+PAUSE_SYSTEM = shipped.prompt('wrapup-pause')
 
 
 @aiusage.named('summary.pause')
@@ -273,8 +255,7 @@ def by_email(store, rid: int, actor: str = 'owner') -> dict:
     try: d = json.loads(rv.get('Deliver') or '{}') or {}
     except (TypeError, ValueError): d = {}
     keep = {k: v for k, v in (d if isinstance(d, dict) else {}).items() if k in ('attachments', 'mailbox')}
-    store._exec("UPDATE review SET MessageId=?, AnswersMid=? WHERE ReviewId=? AND Status IN ('pending','held') AND DeliveryClaim IS NULL",
-                (mail['MessageId'], mail['MessageId'], int(rid)))
+    store.review_answers(int(rid), mail['MessageId'])
     store.set_review_deliver(int(rid), json.dumps({**(reply_envelope(store, mail) or {}), **keep}))
     store.audit('review', int(rid), 'by_email', actor, detail={'from': m.get('MessageId'), 'to': mail['MessageId']})
     return {'ok': True, 'review_id': int(rid), 'message_id': mail['MessageId']}
@@ -357,7 +338,8 @@ def _turn_after(store, task_id: int, rv) -> bool:
     ...and his Send on it that did not go is his answer to it too: rewritten in place, the words he pressed Send on were gone under a card
     still reading the failure (the stress round, 2026-11-18) - it stays his record, greyed, and the agent's letter is a new card"""
     from .general import USER_TYPE, WAITING_TYPE
-    if rv.get('DeliveryState') == 'failed': return True
+    from .card import delivery
+    if delivery(rv) == 'failed': return True
     return bool(str(rv.get('DraftText') or '').strip()) and bool(store._one(
         'SELECT 1 AS x FROM comment WHERE TaskId=? AND ActorType IN (?,?) AND CreatedAt>? LIMIT 1', (task_id, USER_TYPE, WAITING_TYPE, str(rv.get('CreatedAt') or ''))))
 def an_earlier_turns(store, rv) -> bool:

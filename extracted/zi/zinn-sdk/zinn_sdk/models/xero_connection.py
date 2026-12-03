@@ -28,8 +28,7 @@ class XeroConnection:
                 refresh token after 60 days of inactivity, and access can be revoked in Xero) — invoices raised meanwhile are
                 QUEUED and sent on reconnect, not lost.
             counts (XeroSyncCounts): How this organization's invoices stand with Xero.
-            id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             tenant_name (str | Unset): The Xero organization's own name. ⭐ The single most useful field on the screen:
                 connecting the wrong company is the mistake that hurts, and the name is what lets a customer see it at a glance.
             include_subclient_invoices (bool | Unset): Reseller option — also push the invoices this organization raised to

@@ -20,7 +20,7 @@ class ExtraPurchaseCreate:
     """Optional body for purchasing an extra — the price + fulfilment path are server-decided.
 
     Attributes:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         term (ExtraPurchaseCreateTerm | Unset): `annual` pays an **SEO tool** twelve months at a time at V1's yearly
             saving (16.67%, D19) and renews yearly. Blank or `monthly` buys the row's own interval. A `422` on any row with
@@ -66,8 +66,7 @@ class ExtraPurchaseCreate:
 
             Only the AI products (`ai_webmaster`, `ai_update_guard` and any other row in those categories) accept `credit`;
             anything else is a `422`. That restriction is not a feature flag — the AI credit purse is a **single-purpose
-            voucher taxed at issue** (docs/34 §2.6), and its tax character is bought by exactly this limit on what it may
-            buy.
+            voucher taxed at issue**, and its tax character is bought by exactly this limit on what it may buy.
 
             A credit-funded purchase mints **no order, no invoice and no tax line**: the VAT was accounted for when the pack
             was bought, so redeeming it is not a second supply. The default is `card`, so a client that has never heard of

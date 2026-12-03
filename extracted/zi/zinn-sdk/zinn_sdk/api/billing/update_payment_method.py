@@ -94,14 +94,14 @@ def sync_detailed(
     is never left holding two of one slot and none of the other.
 
     Promoting a method that currently has **no role** demotes the outgoing primary to `backup` when —
-    and only when — the backup slot is empty (owner ruling 2026-08-24, #3798). A backup the customer
-    nominated deliberately is never overwritten; the outgoing primary simply loses its role, as before.
-    Without this the account could end up with a primary and no fallback without being told, and the
-    automatic backup-on-decline charge could not fire.
+    and only when — the backup slot is empty. A backup the customer nominated deliberately is never
+    overwritten; the outgoing primary simply loses its role, as before. Without this the account could
+    end up with a primary and no fallback without being told, and the automatic backup-on-decline charge
+    could not fire.
 
     ⛔ This operation described a field named `is_default` until 2026-08-25. No such field has existed
     since roles replaced it — the request schema has required `role` throughout — so the published
-    description named a parameter no client could send (D13613).
+    description named a parameter no client could send.
 
     Args:
         payment_method_id (UUID):
@@ -143,14 +143,14 @@ def sync(
     is never left holding two of one slot and none of the other.
 
     Promoting a method that currently has **no role** demotes the outgoing primary to `backup` when —
-    and only when — the backup slot is empty (owner ruling 2026-08-24, #3798). A backup the customer
-    nominated deliberately is never overwritten; the outgoing primary simply loses its role, as before.
-    Without this the account could end up with a primary and no fallback without being told, and the
-    automatic backup-on-decline charge could not fire.
+    and only when — the backup slot is empty. A backup the customer nominated deliberately is never
+    overwritten; the outgoing primary simply loses its role, as before. Without this the account could
+    end up with a primary and no fallback without being told, and the automatic backup-on-decline charge
+    could not fire.
 
     ⛔ This operation described a field named `is_default` until 2026-08-25. No such field has existed
     since roles replaced it — the request schema has required `role` throughout — so the published
-    description named a parameter no client could send (D13613).
+    description named a parameter no client could send.
 
     Args:
         payment_method_id (UUID):
@@ -187,14 +187,14 @@ async def asyncio_detailed(
     is never left holding two of one slot and none of the other.
 
     Promoting a method that currently has **no role** demotes the outgoing primary to `backup` when —
-    and only when — the backup slot is empty (owner ruling 2026-08-24, #3798). A backup the customer
-    nominated deliberately is never overwritten; the outgoing primary simply loses its role, as before.
-    Without this the account could end up with a primary and no fallback without being told, and the
-    automatic backup-on-decline charge could not fire.
+    and only when — the backup slot is empty. A backup the customer nominated deliberately is never
+    overwritten; the outgoing primary simply loses its role, as before. Without this the account could
+    end up with a primary and no fallback without being told, and the automatic backup-on-decline charge
+    could not fire.
 
     ⛔ This operation described a field named `is_default` until 2026-08-25. No such field has existed
     since roles replaced it — the request schema has required `role` throughout — so the published
-    description named a parameter no client could send (D13613).
+    description named a parameter no client could send.
 
     Args:
         payment_method_id (UUID):
@@ -234,14 +234,14 @@ async def asyncio(
     is never left holding two of one slot and none of the other.
 
     Promoting a method that currently has **no role** demotes the outgoing primary to `backup` when —
-    and only when — the backup slot is empty (owner ruling 2026-08-24, #3798). A backup the customer
-    nominated deliberately is never overwritten; the outgoing primary simply loses its role, as before.
-    Without this the account could end up with a primary and no fallback without being told, and the
-    automatic backup-on-decline charge could not fire.
+    and only when — the backup slot is empty. A backup the customer nominated deliberately is never
+    overwritten; the outgoing primary simply loses its role, as before. Without this the account could
+    end up with a primary and no fallback without being told, and the automatic backup-on-decline charge
+    could not fire.
 
     ⛔ This operation described a field named `is_default` until 2026-08-25. No such field has existed
     since roles replaced it — the request schema has required `role` throughout — so the published
-    description named a parameter no client could send (D13613).
+    description named a parameter no client could send.
 
     Args:
         payment_method_id (UUID):

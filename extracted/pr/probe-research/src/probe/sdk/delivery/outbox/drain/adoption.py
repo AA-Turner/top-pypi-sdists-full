@@ -144,6 +144,7 @@ def adoption_account(
     stamp, else `recorded_account`), and nothing says the credential lacked the scopes its
     writes need; else (None, why, the context). The one check behind `probe outbox adopt` and
     `rescue_stranded`."""
+    from ....settings.hosted import is_same_service
     from ....settings.settings import DEFAULT_BASE_URL, Settings, load_context
 
     account = None
@@ -170,7 +171,7 @@ def adoption_account(
         if not stored.get("token"):
             return None, NotAdoptable.NO_LOGIN, name
         base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
-        if contexts[name] - {"", base}:
+        if any(pinned and not is_same_service(pinned, base) for pinned in contexts[name]):
             return None, NotAdoptable.OTHER_SERVER, name
         try:
             now_as = _identity_of(Settings(base_url=base, token=stored["token"]))

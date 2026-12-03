@@ -94,7 +94,7 @@ def sync_detailed(
     accepted and overridden is a field somebody later stops overriding.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SharedAgencyBoardRequestCreate):
 
@@ -132,7 +132,7 @@ def sync(
     accepted and overridden is a field somebody later stops overriding.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SharedAgencyBoardRequestCreate):
 
@@ -165,7 +165,7 @@ async def asyncio_detailed(
     accepted and overridden is a field somebody later stops overriding.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SharedAgencyBoardRequestCreate):
 
@@ -201,7 +201,7 @@ async def asyncio(
     accepted and overridden is a field somebody later stops overriding.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SharedAgencyBoardRequestCreate):
 

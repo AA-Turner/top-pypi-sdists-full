@@ -26,6 +26,7 @@ import time
 import uuid
 import warnings
 import weakref
+from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.error import HTTPError, URLError
 from urllib.request import Request as _UrlRequest
@@ -51,9 +52,15 @@ from river_client.images import (
     image_handles,
     map_images,
 )
-from river_client import _run_metrics
-from river_client.sampling import PendingSamplingBatch, submit_batch
+from river_client import _native_request, _run_metrics
+from river_client.sampling import (
+    PendingSamplingBatch,
+    TransportOptions,
+    _submission_request,
+    submit_batch,
+)
 from river_client.tokenizers import load_tokenizer
+from river_client import _resumable_upload
 from river_client.types import (
     AuthenticationError,
     ChatCompleteResult,
@@ -62,6 +69,7 @@ from river_client.types import (
     DeploymentReplicas,
     ExpertRouting,
     ForwardResult,
+    ImportReport,
     LoraConfig,
     ModelNotFoundError,
     OptimStepResult,
@@ -75,6 +83,11 @@ from river_client.types import (
     Sample,
     SessionHeartbeatError,
     ServerCapabilities,
+    _ROUTING_CHUNKS_FEATURE,
+    _MAX_ROUTING_HANDLE_BYTES,
+    _RoutingChunksUnsupported,
+    _restore_chunk_start,
+    _routing_chunk_list_bytes,
     TrainingDataArtifact,
     TrainingDataAttestation,
     AttestedTrainingDataArtifact,
@@ -188,6 +201,32 @@ def _routing_capture_unavailable(error: RiverConnectionError) -> bool:
     )
 
 
+# An API server that predates routing chunk lists reads one as a single
+# handle and rejects it before admission: with the first text as a handle it
+# cannot parse, and for a custom loss with the second when the list is longer
+# than a single handle may be.
+_CHUNK_LIST_UNREADABLE = "routing handle is not a valid routing token"
+_CHUNK_LIST_TOO_LONG = (
+    "routing reference must be a nonempty UTF-8 byte vector, at most "
+    f"{_MAX_ROUTING_HANDLE_BYTES} bytes"
+)
+
+
+def _routing_chunks_unreadable(
+    error: RiverConnectionError, piece: _ForwardBackwardPiece
+) -> bool:
+    """Whether the server refused ``piece`` because it cannot read the
+    routing chunk lists it carries. A request without one keeps the error."""
+    details = error.details or ""
+    if error.status_code == "FAILED_PRECONDITION":
+        return _CHUNK_LIST_UNREADABLE in details and piece.carries_routing_chunks()
+    if error.status_code == "INVALID_ARGUMENT":
+        return _CHUNK_LIST_TOO_LONG in details and piece.carries_routing_chunks(
+            longer_than=_MAX_ROUTING_HANDLE_BYTES
+        )
+    return False
+
+
 def _resolved_request_size(
     field_sizes: Iterable[int], datum_handles: Iterable[dict[str, int]]
 ) -> int:
@@ -196,6 +235,38 @@ def _resolved_request_size(
     for datum in datum_handles:
         handles.update(datum)
     return sum(field_sizes) + sum(handles.values())
+
+
+def _measured_field(
+    field_size: int, index: int, handles: Iterable[tuple[str, int]]
+) -> tuple[int, dict[str, int]]:
+    """A datum's field size and distinct image handles, refused when no
+    request can carry it. ``handles`` lists each image handle occurrence."""
+    distinct: dict[str, int] = {}
+    handle_bytes = 0
+    for handle, byte_count in handles:
+        distinct[handle] = byte_count
+        handle_bytes += byte_count
+    # Each occurrence counts; this also bounds the datum's distinct handles.
+    resolved_size = field_size + handle_bytes
+    if resolved_size > _MAX_RESOLVED_REQUEST_BYTES:
+        raise RiverError(
+            f"forward_backward data[{index}] is {resolved_size} bytes once its "
+            "image handles resolve (each occurrence of a repeated handle "
+            f"counts); the server accepts at most {_MAX_RESOLVED_REQUEST_BYTES} "
+            "per datum. A datum is never split across requests, so reduce its "
+            "images."
+        )
+    return field_size, distinct
+
+
+def _image_handles(sample: dict) -> list[tuple[str, int]]:
+    """Each image handle occurrence in a datum's chunks: (id, bytes)."""
+    return [
+        (chunk["data"].id, chunk["data"].byte_count)
+        for chunk in sample.get("model_input") or ()
+        if chunk["type"] == "image" and isinstance(chunk["data"], ImageHandle)
+    ]
 
 
 def _measure_datum(sample: dict, index: int) -> tuple[int, dict[str, int]]:
@@ -209,24 +280,8 @@ def _measure_datum(sample: dict, index: int) -> tuple[int, dict[str, int]]:
     field_size = _length_delimited_field_size(
         _length_delimited_field_size(payload_size)
     )
-    handles: dict[str, int] = {}
-    handle_bytes = 0
     # _wire_datum has validated every image chunk's data.
-    for chunk in sample.get("model_input") or ():
-        if chunk["type"] == "image" and isinstance(chunk["data"], ImageHandle):
-            handles[chunk["data"].id] = chunk["data"].byte_count
-            handle_bytes += chunk["data"].byte_count
-    # Each occurrence counts; this also bounds the datum's distinct handles.
-    resolved_size = field_size + handle_bytes
-    if resolved_size > _MAX_RESOLVED_REQUEST_BYTES:
-        raise RiverError(
-            f"forward_backward data[{index}] is {resolved_size} bytes once its "
-            "image handles resolve (each occurrence of a repeated handle "
-            f"counts); the server accepts at most {_MAX_RESOLVED_REQUEST_BYTES} "
-            "per datum. A datum is never split across requests, so reduce its "
-            "images."
-        )
-    return field_size, handles
+    return _measured_field(field_size, index, _image_handles(sample))
 
 
 @dataclass(frozen=True)
@@ -341,7 +396,12 @@ def _forward_backward_input_without_data(
                 field.message_type is not None
                 and field.message_type.GetOptions().map_entry
             ):
-                copied_value.update(value)
+                if field.message_type.fields_by_name["value"].message_type is None:
+                    copied_value.update(value)
+                else:
+                    # Message-valued map entries are copied in place.
+                    for key, entry in value.items():
+                        copied_value[key].CopyFrom(entry)
             else:
                 copied_value.extend(value)
         elif field.message_type is not None:
@@ -569,6 +629,35 @@ def _put_varint(view: memoryview, offset: int, value: int) -> int:
     return offset + 1
 
 
+class _CallerStepFailed(Exception):
+    """A caller's step inside a submission failed; ``__cause__`` is its
+    error."""
+
+
+def _caller_step(step: Callable[[], None]) -> Callable[[], None]:
+    """``step``, its failure told apart from the submission's own."""
+
+    def run() -> None:
+        try:
+            step()
+        except BaseException as error:
+            raise _CallerStepFailed() from error
+
+    return run
+
+
+class _NativeBodyUnavailable(Exception):
+    """Rust could not build a request body; its Python datums can."""
+
+
+def _native_body_failed(error: Exception) -> None:
+    _native_request.stats["python_bodies"] += 1
+    _logger.warning(
+        "Building a backward request in Rust failed (%s); building it in Python",
+        error,
+    )
+
+
 def _data_changed() -> RiverError:
     return RiverError(
         "forward_backward data changed while the request was being prepared"
@@ -605,19 +694,83 @@ class _ForwardBackwardPiece:
             datum_field_size=sum(self.datum_field_sizes),
         )
 
+    @property
+    def native(self) -> bool:
+        """Whether Rust builds this request (``_native_request``)."""
+        return isinstance(self.data, _native_request.NativeData)
+
     def without_routing(self) -> _ForwardBackwardPiece:
         """The same request with trainer-computed routing and no flip metric."""
         request = pb2.ForwardBackwardRequest()
         request.CopyFrom(self.request)
         request.forward_backward_input.force_routing_replay = ""
         request.forward_backward_input.compute_expert_flip_metric = False
+        if self.native:
+            data = self.data.without_routing()
+            return _ForwardBackwardPiece(request, data, data.field_sizes())
         piece = _ForwardBackwardPiece(request, self.data, (), strip_routing=True)
         piece.datum_field_sizes = tuple(
             _datum_field_size(piece._wire(sample)) for sample in self.data
         )
         return piece
 
+    def carries_routing_chunks(self, longer_than: int = 0) -> bool:
+        """Whether a datum of this request sends a routing chunk list of
+        more than ``longer_than`` bytes.
+
+        Builds datums until it finds one, so call it only to explain a
+        rejected request.
+        """
+        if self.strip_routing or (self.native and not self.data.routing):
+            return False
+        data = self.data.python if self.native else self.data
+        return any(
+            isinstance(sample, dict)
+            and _routing_chunk_list_bytes(sample.get("expert_routing_handle"))
+            > longer_than
+            for sample in data
+        )
+
+    def envelope(self) -> tuple[bytes, bytes, bytes]:
+        """The request's serialized fields before its input, the input's
+        fields other than its datums, and the request's fields after it."""
+        head = pb2.ForwardBackwardRequest()
+        tail = pb2.ForwardBackwardRequest()
+        for field, value in self.request.ListFields():
+            if field.number != 3:
+                setattr(head if field.number < 3 else tail, field.name, value)
+        return (
+            head.SerializeToString(),
+            self.request.forward_backward_input.SerializeToString(),
+            tail.SerializeToString(),
+        )
+
+    def _native_body(self) -> bytes:
+        if len(self.data) != len(self.datum_field_sizes) or (
+            tuple(self.datum_field_sizes) != self.data.field_sizes()
+        ):
+            raise _data_changed()
+        try:
+            return self.data.batch.encode(*self.envelope())
+        except _native_request.module().BuildError as error:
+            # The Python datums make the same bytes.
+            _native_body_failed(error)
+            return bytes(self.python().serialize())
+
+    def python(self) -> _ForwardBackwardPiece:
+        """This request with its datums built in Python."""
+        if not self.native:
+            return self
+        return _ForwardBackwardPiece(
+            self.request,
+            list(self.data.python),
+            self.datum_field_sizes,
+            strip_routing=not self.data.routing,
+        )
+
     def message(self) -> pb2.ForwardBackwardRequest:
+        if self.native:
+            return pb2.ForwardBackwardRequest.FromString(self._native_body())
         message = pb2.ForwardBackwardRequest()
         message.CopyFrom(self.request)
         data = message.forward_backward_input.data
@@ -627,13 +780,9 @@ class _ForwardBackwardPiece:
 
     def serialize(self) -> bytearray:
         """Return the serialized request, writing each datum in place."""
-        head = pb2.ForwardBackwardRequest()
-        tail = pb2.ForwardBackwardRequest()
-        for field, value in self.request.ListFields():
-            if field.number != 3:
-                setattr(head if field.number < 3 else tail, field.name, value)
-        head_bytes, tail_bytes = head.SerializeToString(), tail.SerializeToString()
-        static = self.request.forward_backward_input.SerializeToString()
+        if self.native:
+            return bytearray(self._native_body())
+        head_bytes, static, tail_bytes = self.envelope()
         input_size = sum(self.datum_field_sizes) + len(static)
         buffer = bytearray(
             len(head_bytes) + _length_delimited_field_size(input_size) + len(tail_bytes)
@@ -905,6 +1054,10 @@ _UPLOAD_THRESHOLD_BYTES = int(
 _REQUIRE_CHUNKED_UPLOAD = os.environ.get("RIVER_REQUIRE_CHUNKED_UPLOAD") == "1"
 _UPLOAD_CHUNK_BYTES = int(os.environ.get("RIVER_UPLOAD_CHUNK_BYTES", 32 * 1024 * 1024))
 _UPLOAD_PARALLELISM = int(os.environ.get("RIVER_UPLOAD_PARALLELISM", "6"))
+# Requests may be submitted from several threads at once (an RL trainer's
+# concurrent backward uploads): sequence ids and the upload pool are shared.
+_SEQ_ID_LOCK = threading.Lock()
+_UPLOAD_STUBS_LOCK = threading.Lock()
 # Server-side cap on chunks per upload session; chunk size grows past
 # _UPLOAD_CHUNK_BYTES rather than exceeding this.
 _UPLOAD_MAX_CHUNKS = 16
@@ -916,6 +1069,7 @@ _logger = logging.getLogger(__name__)
 # Default timeout for client operations. Set to 1 day so jobs keep running
 # while the backend recovers from transient issues rather than failing fast.
 _DEFAULT_TIMEOUT_SECS = 86_400.0
+_ABORT_TIMEOUT_SECS = 30.0
 _SAMPLE_POLL_INTERVAL_SECS = 1.0
 _STREAM_READ_TIMEOUT_SECS = 60.0
 
@@ -1027,7 +1181,7 @@ def _expert_routing_proto_to_dict(er) -> dict | None:
     handle = getattr(er, "routing_handle", "") or ""
     if not ids and not handle:
         return None
-    return {
+    result = {
         "num_tokens": int(getattr(er, "num_tokens", 0)),
         "num_decoder_layers": int(getattr(er, "num_decoder_layers", 0)),
         "top_k": int(getattr(er, "top_k", 0)),
@@ -1035,6 +1189,18 @@ def _expert_routing_proto_to_dict(er) -> dict | None:
         "topk_ids": bytes(ids),
         "handle": handle,
     }
+    # Chunk fields appear only on a chunk; an API replica that predates them
+    # drops them, and the reply then reads as a capture without a start.
+    try:
+        chunked = er.HasField("chunk_start")
+    except (AttributeError, ValueError):
+        chunked = False
+    if chunked:
+        result["chunk_start"] = int(er.chunk_start)
+    cached_rows = int(getattr(er, "cached_rows", 0) or 0)
+    if cached_rows:
+        result["cached_rows"] = cached_rows
+    return result
 
 
 def _tokens_and_logprobs_from_raw(
@@ -1112,7 +1278,7 @@ def _optional_prompt_token_ids(
 
 def _routing_prompt_token_ids(
     prompt_dicts: list[dict], return_expert_routing: bool
-) -> list[list[int] | None] | None:
+) -> list[list[int] | np.ndarray | None] | None:
     """Submitted prompt IDs that routing samples report without a server echo.
 
     The server echoes prompt IDs only when asked (``return_prompt_token_ids``
@@ -1125,6 +1291,62 @@ def _routing_prompt_token_ids(
     if not return_expert_routing:
         return None
     return [None if d.get("images") else d.get("input_ids") for d in prompt_dicts]
+
+
+# Where a sampling request starts storing routing rows: None stores the whole
+# sequence, "generated" the rows of the generated tokens, an integer the rows
+# from that position on.
+RoutingStart = int | Literal["generated"] | None
+
+
+def _normalize_routing_starts(
+    routing_start: RoutingStart | Sequence[RoutingStart],
+    num_prompts: int,
+    return_expert_routing: bool,
+) -> list[RoutingStart] | None:
+    """One ``routing_start`` per prompt, or None when no prompt sets one."""
+    if routing_start is None:
+        return None
+    if isinstance(routing_start, (list, tuple)):
+        starts = list(routing_start)
+        if len(starts) != num_prompts:
+            raise ValueError(
+                "`routing_start` must be one value or one value per prompt "
+                f"({num_prompts} expected, got {len(starts)})"
+            )
+    else:
+        starts = [routing_start] * num_prompts
+    for index, start in enumerate(starts):
+        if start is None or (isinstance(start, str) and start == "generated"):
+            continue
+        if isinstance(start, bool) or not isinstance(start, (int, np.integer)):
+            raise TypeError(
+                '`routing_start` must be None, "generated" or a nonnegative integer'
+            )
+        if start < 0:
+            raise ValueError("`routing_start` must not be negative")
+        starts[index] = int(start)
+    if all(start is None for start in starts):
+        return None
+    if not return_expert_routing:
+        raise ValueError("`routing_start` requires return_expert_routing=True")
+    return starts
+
+
+def _routing_starts(prompt_dicts: list[dict]) -> list[RoutingStart] | None:
+    """Each prompt's ``routing_start``, or None when no prompt sets one."""
+    if not any("routing_start" in prompt for prompt in prompt_dicts):
+        return None
+    return [prompt.get("routing_start") for prompt in prompt_dicts]
+
+
+def _model_features(capabilities: ServerCapabilities, model: str) -> frozenset[str]:
+    """The features ``capabilities`` lists for ``model``."""
+    features = capabilities.model_features.get(model)
+    if features is None and len(capabilities.model_features) == 1:
+        # The server may answer with the canonical name of an alias.
+        (features,) = capabilities.model_features.values()
+    return features or frozenset()
 
 
 def _normalize_per_prompt_images(
@@ -1168,31 +1390,56 @@ def _normalize_per_prompt_images(
     return [list(flat) for _ in prompts]
 
 
+def _check_token_array(ids: np.ndarray, name: str) -> None:
+    """Reject a token id array that is not one-dimensional non-negative ints."""
+    if ids.ndim != 1 or ids.dtype.kind not in "iu":
+        raise ValueError(f"{name} must contain only ints, got {ids.dtype} array")
+    if ids.size and ids.min() < 0:
+        raise ValueError(f"{name} contains negative token id {ids.min()}")
+
+
 def _normalize_prompt_token_ids(
-    prompt_token_ids: list[int] | list[list[int]],
+    prompt_token_ids: list[int] | list[list[int]] | np.ndarray | list[np.ndarray],
     *,
     validated: bool = False,
-) -> list[list[int]]:
-    """Normalize ``prompt_token_ids`` to per-prompt form (``list[list[int]]``).
+) -> list[list[int] | np.ndarray]:
+    """Normalize ``prompt_token_ids`` to per-prompt form.
 
-    A flat ``list[int]`` means a single token prompt. Rejects empty
-    prompts and non-int ids early — an empty or malformed id list on the
-    wire is at best a confusing server error and at worst (on older
-    servers) a crashed sampler. ``validated`` ids, as lowered from
-    ``model_input`` chunks, are known to be non-negative ints and are only
-    checked for emptiness; the per-id checks walk every token of every
-    multi-turn prompt otherwise.
+    A flat ``list[int]`` (or one-dimensional integer array) means a single
+    token prompt. A prompt given as an integer array stays an array: RL
+    contexts are tens of thousands of ids, which as a Python list cost eight
+    times their int32 bytes. Rejects empty prompts and non-int ids early — an
+    empty or malformed id list on the wire is at best a confusing server error
+    and at worst (on older servers) a crashed sampler. ``validated`` ids, as
+    lowered from ``model_input`` chunks, are known to be non-negative ints and
+    are only checked for emptiness; the per-id checks walk every token of
+    every multi-turn prompt otherwise.
     """
-    if not prompt_token_ids:
+    if prompt_token_ids is None or len(prompt_token_ids) == 0:
         raise ValueError("prompt_token_ids must not be empty")
-    per_prompt: list[list[int]]
-    if isinstance(prompt_token_ids[0], (list, tuple)):
-        per_prompt = [list(ids) for ids in prompt_token_ids]  # type: ignore[arg-type]
+
+    # Like lists, a caller's arrays are copied: results report the ids
+    # submitted even if the caller reuses its buffer before they arrive.
+    # Validated ids were lowered into new arrays already.
+    def own(ids):
+        if isinstance(ids, np.ndarray):
+            return ids if validated else np.array(ids)
+        return list(ids)
+
+    per_prompt: list[list[int] | np.ndarray]
+    if isinstance(prompt_token_ids, np.ndarray) and prompt_token_ids.ndim == 1:
+        per_prompt = [own(prompt_token_ids)]
+    elif isinstance(prompt_token_ids[0], (list, tuple, np.ndarray)):
+        per_prompt = [own(ids) for ids in prompt_token_ids]
     else:
         per_prompt = [list(prompt_token_ids)]  # type: ignore[arg-type]
     for idx, ids in enumerate(per_prompt):
-        if not ids:
+        if len(ids) == 0:
             raise ValueError(f"prompt_token_ids[{idx}] must not be empty")
+        if isinstance(ids, np.ndarray):
+            if not validated:
+                _check_token_array(ids, f"prompt_token_ids[{idx}]")
+            continue
         if validated:
             continue
         # A list of non-negative ints, the usual case and tens of thousands
@@ -1254,7 +1501,7 @@ def _lower_model_input_chunks(
     model_input: list[dict] | list[list[dict]],
     *,
     image_placeholder_token_id: int,
-) -> tuple[list[list[int]], list[list[Image]]]:
+) -> tuple[list[list[int] | np.ndarray], list[list[Image]]]:
     """Lower training-style ``model_input`` chunk lists to the token-form
     sampling representation.
 
@@ -1281,6 +1528,11 @@ def _lower_model_input_chunks(
     image expansion is ``len(prompt_token_ids) - sum(text chunk
     lengths)``. (Expanded image positions echo as internal pad ids —
     typically 0 — not as the placeholder token id.)
+
+    Text chunk tokens may be integer arrays, as trajectories store them. A
+    prompt whose text chunks are all integer arrays lowers to one int array
+    instead of a list, so long contexts never become Python ints; the ids
+    are the same. Any other prompt lowers to a list of plain ints.
     """
     if not isinstance(model_input, list) or not model_input:
         raise ValueError("model_input must be a non-empty list")
@@ -1290,11 +1542,12 @@ def _lower_model_input_chunks(
     else:
         per_prompt_chunks = [list(chunks) for chunks in model_input]  # type: ignore[arg-type]
 
-    prompt_token_ids: list[list[int]] = []
+    prompt_token_ids: list[list[int] | np.ndarray] = []
     per_prompt_images: list[list[Image]] = []
     for pidx, chunks in enumerate(per_prompt_chunks):
-        ids: list[int] = []
+        parts: list[list[int] | np.ndarray] = []
         images: list[Image] = []
+        text_lists = False
         for cidx, chunk in enumerate(chunks):
             if not isinstance(chunk, dict) or "type" not in chunk:
                 raise ValueError(
@@ -1308,8 +1561,22 @@ def _lower_model_input_chunks(
                     raise ValueError(
                         f"model_input[{pidx}][{cidx}]: text chunk missing 'tokens'"
                     )
-                # Trajectory chunks are lists of ints, tens of thousands per
-                # prompt on long contexts, so they are checked in C sweeps
+                if isinstance(tokens, np.ndarray) and tokens.dtype.kind in "iu":
+                    _check_token_array(
+                        tokens, f"model_input[{pidx}][{cidx}]: text chunk 'tokens'"
+                    )
+                    if tokens.dtype.kind == "u":
+                        # Unsigned and signed ids would concatenate to floats.
+                        if tokens.size and tokens.max() > np.iinfo(np.int64).max:
+                            raise ValueError(
+                                f"model_input[{pidx}][{cidx}]: text chunk 'tokens' "
+                                "contains a token id out of range"
+                            )
+                        tokens = tokens.astype(np.int64)
+                    parts.append(tokens)
+                    continue
+                # List chunks can be tens of thousands of ids on long
+                # contexts too, so they are checked in C sweeps
                 # rather than element by element: a list of plain ints is
                 # taken as it is, anything else is coerced the way int()
                 # always has been, and the smallest value rules out negatives.
@@ -1326,7 +1593,8 @@ def _lower_model_input_chunks(
                         f"model_input[{pidx}][{cidx}]: text chunk 'tokens' "
                         f"contains negative token id {min(tokens)}"
                     )
-                ids.extend(tokens)
+                parts.append(tokens)
+                text_lists = True
             elif ctype == "image":
                 data = chunk.get("data")
                 if isinstance(data, ImageHandle):
@@ -1340,20 +1608,43 @@ def _lower_model_input_chunks(
                         f"model_input[{pidx}][{cidx}]: image chunk 'data' must "
                         f"be bytes or uint8 ndarray; got {type(data)!r}"
                     )
-                ids.append(image_placeholder_token_id)
+                parts.append([image_placeholder_token_id])
                 images.append(data_bytes)
             else:
                 raise ValueError(
                     f"model_input[{pidx}][{cidx}] has unsupported type {ctype!r} "
                     "(expected 'text' or 'image')"
                 )
+        ids: list[int] | np.ndarray
+        if not text_lists and any(isinstance(part, np.ndarray) for part in parts):
+            # The only list parts left are image placeholders.
+            ids = np.concatenate(
+                [
+                    part
+                    if isinstance(part, np.ndarray)
+                    else np.asarray(
+                        part,
+                        dtype=np.int32
+                        if 0 <= image_placeholder_token_id <= np.iinfo(np.int32).max
+                        else np.int64,
+                    )
+                    for part in parts
+                ]
+            )
+            n_placeholders = int(np.count_nonzero(ids == image_placeholder_token_id))
+        else:
+            ids = [
+                token
+                for part in parts
+                for token in (part.tolist() if isinstance(part, np.ndarray) else part)
+            ]
+            n_placeholders = ids.count(image_placeholder_token_id)
         # The lowering emits exactly one placeholder per image chunk, so any
         # surplus means a placeholder id was hand-written into a text chunk.
         # The backend cannot recover from that (placeholders > images fails
         # deep in the engine and gets retried as if transient; images >
         # placeholders silently drops images), so reject it here where the
         # placeholder id is known.
-        n_placeholders = ids.count(image_placeholder_token_id)
         if n_placeholders != len(images):
             raise ValueError(
                 f"model_input[{pidx}]: found {n_placeholders} image placeholder "
@@ -1375,7 +1666,7 @@ def _resolve_model_input(
     tokenizer: Any,
 ) -> tuple[
     str | list[str] | None,
-    list[int] | list[list[int]] | None,
+    list[int] | list[list[int] | np.ndarray] | None,
     list[Image] | list[list[Image]] | None,
 ]:
     """Fold an optional ``model_input`` into ``(prompts, prompt_token_ids,
@@ -1429,11 +1720,12 @@ def _build_sample_prompt_dicts(
     prompt_token_ids: list[int] | list[list[int]] | None = None,
     prompt_token_ids_validated: bool = False,
     return_prompt_token_ids: bool = False,
+    routing_start: RoutingStart | Sequence[RoutingStart] = None,
 ) -> tuple[list[str] | list[list[int]], list[dict]]:
     if (prompts is None) == (prompt_token_ids is None):
         raise ValueError("exactly one of `prompts` and `prompt_token_ids` is required")
 
-    token_prompts: list[list[int]] | None = None
+    token_prompts: list[list[int] | np.ndarray] | None = None
     if prompt_token_ids is not None:
         token_prompts = _normalize_prompt_token_ids(
             prompt_token_ids, validated=prompt_token_ids_validated
@@ -1444,6 +1736,9 @@ def _build_sample_prompt_dicts(
     assert prompts is not None
 
     per_prompt_images = _normalize_per_prompt_images(prompts, images)
+    routing_starts = _normalize_routing_starts(
+        routing_start, len(prompts), return_expert_routing
+    )
     sample_count = len(prompts) * num_samples
     if seed is not None and seeds is not None:
         raise ValueError("`seed` and `seeds` are mutually exclusive")
@@ -1485,6 +1780,8 @@ def _build_sample_prompt_dicts(
                 d["logprobs"] = logprobs
             if return_expert_routing:
                 d["return_expert_routing"] = True
+            if routing_starts is not None and routing_starts[prompt_idx] is not None:
+                d["routing_start"] = routing_starts[prompt_idx]
             if return_sampling_log_mass:
                 d["return_sampling_log_mass"] = True
             # All ``num_samples`` repeats of a prompt see the same
@@ -1509,7 +1806,8 @@ def _group_sample_dicts(
     return_prompt_logprobs: bool,
     return_prompt_token_ids: bool,
     return_sampling_log_mass: bool = False,
-    submitted_prompt_token_ids: list[list[int] | None] | None = None,
+    submitted_prompt_token_ids: list[list[int] | np.ndarray | None] | None = None,
+    routing_starts: list[RoutingStart] | None = None,
 ) -> list[list[Sample]]:
     expected = num_prompts * num_samples
     if len(raw_results) != expected:
@@ -1525,10 +1823,16 @@ def _group_sample_dicts(
         samples: list[Sample] = []
         for _sample_idx in range(num_samples):
             r = raw_results[idx]
+            routing_start = None if routing_starts is None else routing_starts[idx]
             prompt_ids = _optional_prompt_token_ids(r, return_prompt_token_ids)
             if prompt_ids is None and submitted_prompt_token_ids is not None:
                 submitted = submitted_prompt_token_ids[idx]
-                prompt_ids = list(submitted) if submitted else None
+                if submitted is not None and len(submitted):
+                    prompt_ids = (
+                        submitted.tolist()
+                        if isinstance(submitted, np.ndarray)
+                        else list(submitted)
+                    )
             idx += 1
 
             tokens, token_lps, stop_reason = _tokens_and_logprobs_from_raw(
@@ -1559,7 +1863,12 @@ def _group_sample_dicts(
                     sampling_log_masses=_optional_sampling_log_masses(
                         r, return_sampling_log_mass
                     ),
-                    expert_routing=_dict_to_expert_routing(r.get("expert_routing")),
+                    expert_routing=_restore_chunk_start(
+                        _dict_to_expert_routing(r.get("expert_routing")),
+                        routing_start,
+                        r.get("prompt_tokens", 0),
+                        len(tokens),
+                    ),
                     metrics=dict(r.get("metrics") or {}),
                 )
             )
@@ -1580,6 +1889,8 @@ def _dict_to_expert_routing(d: dict | None) -> ExpertRouting | None:
         top_k=int(d.get("top_k", 0)),
         layer_indices=list(d.get("layer_indices", []) or []),
         handle=str(d.get("handle", "") or ""),
+        chunk_start=(None if d.get("chunk_start") is None else int(d["chunk_start"])),
+        cached_rows=int(d.get("cached_rows", 0) or 0),
     )
 
 
@@ -1739,6 +2050,7 @@ class Model:
         self._created_monotonic = time.monotonic()
         self._metrics: _run_metrics._RunMetrics | None = None
         self._metrics_lock = threading.Lock()
+        self._import_report: ImportReport | None = None
 
     def __repr__(self) -> str:
         return (
@@ -1767,6 +2079,15 @@ class Model:
     def tokenizer(self) -> Any:
         """The tokenizer this model was created with; pass it to a renderer."""
         return self._tokenizer
+
+    @property
+    def import_report(self) -> ImportReport | None:
+        """How the last loaded checkpoint mapped onto this model's LoRA modules.
+
+        Set by :meth:`load_weights` when it loads an imported adapter
+        checkpoint; None after any other load or before the first.
+        """
+        return self._import_report
 
     @property
     def step(self) -> int:
@@ -1836,9 +2157,20 @@ class Model:
 
     def get_server_capabilities(self) -> ServerCapabilities:
         """Read the endpoint's public protocol support (used by RL preflight)."""
-        capabilities = self._session._client.get_server_capabilities(
-            model_name=self._requested_base_model, full_weight=self._full_weight
-        )
+        return self._server_capabilities(timeout=None)
+
+    def _server_capabilities(self, *, timeout: float | None) -> ServerCapabilities:
+        client = self._session._client
+        if timeout is None:
+            capabilities = client.get_server_capabilities(
+                model_name=self._requested_base_model, full_weight=self._full_weight
+            )
+        else:
+            capabilities = client._get_server_capabilities(
+                model_name=self._requested_base_model,
+                full_weight=self._full_weight,
+                timeout=timeout,
+            )
         if self._requested_base_model == self.base_model:
             return capabilities
         # Legacy scripts can explicitly select an RL deployment while the
@@ -1903,8 +2235,9 @@ class Model:
         )
 
     def _next_seq_id(self) -> int:
-        self._seq_id += 1
-        return self._seq_id
+        with _SEQ_ID_LOCK:
+            self._seq_id += 1
+            return self._seq_id
 
     def prepare_loss(self, loss: CustomLoss) -> CustomLoss:
         """Validate a loss and this session before rollouts.
@@ -1949,7 +2282,10 @@ class Model:
                     f"loss options supplied twice: {', '.join(sorted(duplicates))}"
                 )
             loss_config = {**configured, **loss_config}
+        native = isinstance(data, _native_request.NativeData)
         if isinstance(loss_fn, str):
+            if native and data.graph is not None:
+                raise ValueError("these datums were encoded for a custom loss")
             return data, loss_fn, loss_config
         if custom is None:
             raise TypeError(
@@ -1963,6 +2299,11 @@ class Model:
             raise ValueError(
                 "custom loss constants belong in the callable, not loss_fn_config"
             )
+        if native:
+            # Already encoded for this loss (``rl._native``).
+            if data.graph != custom._graph:
+                raise ValueError("these datums were encoded for another loss graph")
+            return data, CUSTOM_LOSS_NAME, loss_config
         from ._loss_capture import encode_custom_loss_batch
 
         prepared = encode_custom_loss_batch(
@@ -2052,9 +2393,14 @@ class Model:
                 with the trainer's live gate. Every datum in ``data`` must
                 include the keys returned by
                 ``Sample.routing_datum_keys(required=True)``.
-            allow_routing_fallback: If capture expiry is rejected before admission,
-                retry the affected request without replay or the flip metric.
-                Intended for restored RL data. Other errors still propagate.
+            allow_routing_fallback: Let the server train a datum whose saved
+                routing capture is lost (expired or never persisted) with
+                trainer-computed routing for its microbatch, while the rest of
+                the request keeps replay. Without it, a lost capture rejects
+                the request. Against a server that predates this option, the
+                client instead resends the rejected request without replay or
+                the flip metric. Intended for restored RL data. Other errors
+                still propagate.
             **loss_config: Loss function configuration. The policy-gradient
                 losses (``importance_sampling``, ``ppo``, ``cispo``,
                 ``echo_cispo``, ``dro``) must repeat the settings the rollouts
@@ -2107,6 +2453,7 @@ class Model:
             init_gradients=zero_out,
             compute_expert_flip_metric=compute_expert_flip_metric,
             force_routing_replay=force_routing_replay,
+            allow_routing_fallback=allow_routing_fallback,
         )
         if not plan.needs_sub_batches:
             request.seq_id = self._next_seq_id()
@@ -2299,6 +2646,7 @@ class Model:
         force_routing_replay: bool = False,
         expected_policy_id: str | None = None,
         allow_routing_fallback: bool = False,
+        before_submit: Callable[[], None] | None = None,
         **loss_config: float,
     ) -> PendingOp:
         """Submit forward+backward without blocking. Returns a PendingOp.
@@ -2316,6 +2664,12 @@ class Model:
         Requests larger than the 1 GiB upload limit must use the synchronous
         :meth:`forward_backward` method so the client can keep later
         sub-batches and any optimizer step behind successful earlier ones.
+
+        ``before_submit``, if given, is called once the request's body is
+        uploaded and before the request is sent, which waits for it to
+        return: the body uploads while another operation of the model must
+        reach the server first (it runs the model's operations in the order
+        it receives them).
         """
         data, loss_fn, loss_config = self._encode_loss_request(
             data, loss_fn, loss_config
@@ -2331,6 +2685,7 @@ class Model:
             init_gradients=zero_out,
             compute_expert_flip_metric=compute_expert_flip_metric,
             force_routing_replay=force_routing_replay,
+            allow_routing_fallback=allow_routing_fallback,
         )
         if plan.needs_sub_batches:
             # Custom-loss encoding keeps one datum per example, so these
@@ -2348,6 +2703,7 @@ class Model:
             chunk,
             timeout=timeout,
             allow_routing_fallback=allow_routing_fallback,
+            before_submit=before_submit,
         )
 
     def _new_forward_backward_request(
@@ -2361,6 +2717,7 @@ class Model:
         init_gradients: bool,
         compute_expert_flip_metric: bool,
         force_routing_replay: bool,
+        allow_routing_fallback: bool = False,
     ) -> tuple[pb2.ForwardBackwardRequest, _ForwardBackwardRequestPlan]:
         request = self._session._build_forward_backward_request(
             model_id=self._model_id,
@@ -2376,6 +2733,8 @@ class Model:
         )
         if expected_policy_id is not None:
             request.expected_policy_id = expected_policy_id
+        if allow_routing_fallback:
+            request.forward_backward_input.allow_routing_fallback = True
         plan = self._session._plan_forward_backward_request(request, data)
         return request, plan
 
@@ -2385,24 +2744,38 @@ class Model:
         *,
         timeout: float,
         allow_routing_fallback: bool = False,
+        before_submit: Callable[[], None] | None = None,
     ) -> PendingOp:
+        if before_submit is not None:
+            # Its failure is the caller's, never a rejection of this request:
+            # it must not resend the request without what it waited for.
+            before_submit = _caller_step(before_submit)
         try:
             request_id = self._session._submit_forward_backward_request(
-                _sendable(piece), request_size=piece.size, timeout=timeout
+                _sendable(piece),
+                request_size=piece.size,
+                timeout=timeout,
+                **({} if before_submit is None else {"before_submit": before_submit}),
             )
+        except _CallerStepFailed as failed:
+            raise failed.__cause__ from None
         except RiverConnectionError as error:
-            if not (
+            replaying = (
                 allow_routing_fallback
                 and piece.request.forward_backward_input.force_routing_replay
-                and _routing_capture_unavailable(error)
-            ):
+            )
+            if replaying and _routing_capture_unavailable(error):
+                reason = "Saved routing captures are unavailable"
+            elif replaying and _routing_chunks_unreadable(error, piece):
+                reason = "This API server cannot read routing chunk lists"
+            else:
                 raise
             # No request was admitted, so reuse its sequence ID and gradient
             # reset flag. Never retry after PendingOp.result(): GPU work may
             # already have run. This also keeps earlier upload chunks intact.
             fallback = piece.without_routing()
             warnings.warn(
-                "Saved routing captures are unavailable; retrying this backward "
+                f"{reason}; retrying this backward "
                 "request with trainer-computed routing and no expert-flip metric.",
                 RuntimeWarning,
                 stacklevel=2,
@@ -2410,13 +2783,22 @@ class Model:
             request_id = self._session._submit_forward_backward_request(
                 _sendable(fallback), request_size=fallback.size, timeout=timeout
             )
-        return PendingOp(
+            resent = True
+        else:
+            resent = False
+        pending = PendingOp(
             request_id=request_id,
             _session=self._session,
             _model_id=self._model_id,
             _parse_result=self._session._forward_backward_result,
             _timeout=timeout,
         )
+        # Whether this client resent the request without routing replay
+        # because the server refused its saved captures (a server that
+        # supports allow_routing_fallback falls back in place, per datum,
+        # and reports nothing here). Callers count these resends.
+        pending.resent_without_routing = resent
+        return pending
 
     def _run_forward_backward_sub_batches(
         self,
@@ -2623,6 +3005,7 @@ class Model:
         return_sampling_log_mass: bool = False,
         images: list[Image] | list[list[Image]] | None = None,
         return_expert_routing: bool = False,
+        routing_start: RoutingStart | Sequence[RoutingStart] = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
         metrics_type: str = "",
@@ -2681,6 +3064,20 @@ class Model:
                 ``sample.routing_datum_keys(required=True)`` before calling
                 ``forward_backward(force_routing_replay=...)`` or
                 ``forward_backward(compute_expert_flip_metric=True)``.
+            routing_start: Store a routing chunk instead of the whole
+                sequence. ``None`` (the default) captures the whole
+                sequence. An integer stores the rows from that position of
+                the prompt-plus-output sequence on; ``"generated"`` stores
+                only the rows that produced the generated tokens. Pass one
+                value, or a list with one value per prompt. Requires
+                ``return_expert_routing=True`` and a model that lists the
+                ``routing_chunks_v1`` feature; without it the call raises
+                before sending. ``Sample.expert_routing.chunk_start`` and
+                ``.end`` report the stored range. In a multi-turn
+                conversation, sample the first turn with ``0`` and each
+                later turn with the previous sample's
+                ``expert_routing.end``, then build the datum keys with
+                :func:`river_client.routing_chunk_datum_keys`.
             prompt_token_ids: Pre-tokenized prompt(s) — a flat
                 ``list[int]`` (one prompt) or ``list[list[int]]`` (one
                 entry per prompt). Mutually exclusive with ``prompts``.
@@ -2740,6 +3137,7 @@ class Model:
             return_sampling_log_mass=return_sampling_log_mass,
             images=images,
             return_expert_routing=return_expert_routing,
+            routing_start=routing_start,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
             metrics_type=metrics_type,
@@ -2765,6 +3163,7 @@ class Model:
         return_sampling_log_mass: bool = False,
         images: list[Image] | list[list[Image]] | None = None,
         return_expert_routing: bool = False,
+        routing_start: RoutingStart | Sequence[RoutingStart] = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
         idempotency_key: str | None = None,
@@ -2818,6 +3217,7 @@ class Model:
             return_sampling_log_mass=return_sampling_log_mass,
             images=images,
             return_expert_routing=return_expert_routing,
+            routing_start=routing_start,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
             idempotency_key=idempotency_key,
@@ -2849,6 +3249,7 @@ class Model:
         return_sampling_log_mass: bool = False,
         images: list[Image] | list[list[Image]] | None = None,
         return_expert_routing: bool = False,
+        routing_start: RoutingStart | Sequence[RoutingStart] = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
         metrics_type: str = "",
@@ -2883,12 +3284,18 @@ class Model:
             return_sampling_log_mass=return_sampling_log_mass,
             images=images,
             return_expert_routing=return_expert_routing,
+            routing_start=routing_start,
             prompt_token_ids=prompt_token_ids,
         )
         submit_timeout = timeout - (time.monotonic() - operation_started_at)
         if submit_timeout <= 0:
             raise RiverTimeoutError(
                 f"Sampling timed out after {timeout}s before submission"
+            )
+        if _routing_starts(prompt_dicts) is not None:
+            self._session._require_routing_chunks(
+                self.base_model,
+                partial(self._server_capabilities, timeout=submit_timeout),
             )
         request_id = self._session._submit_sample_batched_from_training(
             model_id=self._model_id,
@@ -2921,6 +3328,7 @@ class Model:
                 submitted_prompt_token_ids=_routing_prompt_token_ids(
                     prompt_dicts, return_expert_routing
                 ),
+                routing_starts=_routing_starts(prompt_dicts),
             )
 
         return PendingSample(
@@ -3104,29 +3512,233 @@ class Model:
         checkpoint: str | Checkpoint,
         load_optimizer: bool = True,
         timeout: float = _DEFAULT_TIMEOUT_SECS,
+        *,
+        drop_untrainable_modules: bool = False,
     ) -> None:
         """Load weights from a checkpoint.
 
         Args:
             checkpoint: A ``river://`` path string or a :class:`Checkpoint` object.
                 The server's restored step is applied after the load succeeds.
-            load_optimizer: Whether to load optimizer state.
+            load_optimizer: Whether to load optimizer state. An imported
+                adapter has none; load it with ``load_optimizer=False``.
             timeout: Timeout in seconds.
+            drop_untrainable_modules: For an imported adapter, drop modules
+                this model's trainer cannot train instead of failing the load.
+                :attr:`import_report` lists what was dropped.
         """
-        if isinstance(checkpoint, Checkpoint):
-            path = checkpoint.path
-        else:
-            path = checkpoint
+        self._load(
+            checkpoint,
+            load_optimizer=load_optimizer,
+            timeout=timeout,
+            drop_untrainable_modules=drop_untrainable_modules,
+            deadline=None,
+        )
 
-        policy = self._session._load_weights(
+    def _load(
+        self,
+        checkpoint: str | Checkpoint,
+        *,
+        load_optimizer: bool,
+        timeout: float,
+        drop_untrainable_modules: bool,
+        deadline: float | None,
+    ) -> None:
+        path = checkpoint.path if isinstance(checkpoint, Checkpoint) else checkpoint
+        response = self._session._load_weights(
             model_id=self._model_id,
             seq_id=self._next_seq_id(),
             path=path,
             load_optimizer=load_optimizer,
             timeout=timeout,
+            drop_untrainable_modules=drop_untrainable_modules,
+            deadline=deadline,
         )
+        policy = PolicyVersion.from_proto(response.policy_version)
         if policy is not None:
             self._step = policy.step
+        self._import_report = None
+        if response.HasField("import_report"):
+            report = response.import_report
+            self._import_report = ImportReport(
+                covered_modules=report.covered_modules,
+                newly_trained_modules=report.newly_trained_modules,
+                dropped_modules=tuple(report.dropped_modules),
+            )
+
+    def import_adapter(
+        self,
+        adapter_dir: str | os.PathLike[str],
+        name: str,
+        *,
+        ttl: datetime.timedelta | None = None,
+        base_model: str | None = None,
+        allow_rank_expansion: bool = True,
+        timeout: float = _DEFAULT_TIMEOUT_SECS,
+    ) -> Checkpoint:
+        """Import a Hugging Face PEFT LoRA adapter as a checkpoint of this run.
+
+        ``adapter_dir`` holds exactly ``adapter_config.json`` and one
+        ``adapter_model.safetensors``. The adapter is converted to River's
+        layout locally (see :func:`river_client.hf_import.to_river_adapter`;
+        ``base_model`` overrides the adapter's ``base_model_name_or_path``)
+        and uploaded directly to storage. The checkpoint holds weights only:
+        load it with ``load_weights(checkpoint, load_optimizer=False)``. It
+        cannot be sampled or deployed itself; sample from the loaded model or
+        save it with ``save_weights(mode="inference")``.
+
+        The directory is validated locally first, then the model must
+        advertise the ``lora_import_v1`` feature, and only then is the adapter
+        converted (needs the ``hf-export`` extra) and uploaded. An adapter
+        already in River's layout for this base model uploads unchanged.
+
+        Args:
+            adapter_dir: The PEFT adapter directory.
+            name: Checkpoint name; the path is ``river://<run>/imports/<name>``.
+            ttl: Checkpoint lifetime; the server default is 1 year.
+            base_model: Base model whose safetensors headers name the adapter's
+                modules. Defaults to the adapter's ``base_model_name_or_path``,
+                then this model's base model.
+            allow_rank_expansion: See :func:`~river_client.hf_import.to_river_adapter`.
+            timeout: Overall budget in seconds, checked between the steps
+                (validation, conversion, hashing, upload, RPCs) and raising
+                :class:`RiverTimeoutError` once spent. Each network request
+                gets the remaining budget as its connect/read timeout, so a
+                slowly trickling response can overrun it.
+        """
+        from river_client import hf_import
+
+        deadline = time.monotonic() + timeout
+        ttl_seconds = _import_ttl_seconds(ttl)
+        hf_import.check_adapter(adapter_dir)
+        if self._full_weight:
+            raise RiverError("Adapter import needs a LoRA model, not a full-weight one")
+        capabilities = self._server_capabilities(
+            timeout=_remaining(deadline, "checking model capabilities")
+        )
+        _require_lora_import(capabilities, self.base_model)
+        with hf_import.prepared_adapter(
+            adapter_dir,
+            base_model=base_model,
+            default_base_model=self.base_model,
+            allow_rank_expansion=allow_rank_expansion,
+            deadline=deadline,
+        ) as prepared:
+            return self._upload_adapter(
+                prepared.directory, name, ttl_seconds=ttl_seconds, deadline=deadline
+            )
+
+    def _upload_adapter(
+        self,
+        directory: Path,
+        name: str,
+        *,
+        ttl_seconds: int | None,
+        deadline: float,
+    ) -> Checkpoint:
+        from river_client import hf_import
+
+        files = [directory / hf_import.CONFIG_FILE, directory / hf_import.WEIGHTS_FILE]
+        manifests = []
+        for path in files:
+            size, crc, sha256 = _resumable_upload.file_manifest(path, deadline=deadline)
+            manifests.append(
+                pb2.ImportFileManifest(size_bytes=size, crc32c=crc, sha256=sha256)
+            )
+        return self._session._import_checkpoint(
+            model_id=self._model_id,
+            name=name,
+            files=files,
+            manifests=manifests,
+            ttl_seconds=ttl_seconds,
+            deadline=deadline,
+        )
+
+
+def _fetch_server_capabilities(
+    client: Client,
+    *,
+    model_name: str | None,
+    full_weight: bool | None,
+    timeout: float | None,
+) -> ServerCapabilities:
+    def metadata():
+        headers = client._get_metadata()
+        if full_weight is not None:
+            headers = [
+                *headers,
+                ("x-river-training-mode", "full_weight" if full_weight else "lora"),
+            ]
+        return headers
+
+    response = client._rpc(
+        lambda: client._get_stub().GetServerCapabilities(
+            pb2.GetServerCapabilitiesRequest(model_name=model_name or ""),
+            metadata=metadata(),
+            timeout=timeout,
+        ),
+        context="Get capabilities",
+    )
+    return ServerCapabilities(
+        tuple(model.model_name for model in response.supported_models),
+        frozenset(response.features),
+        {
+            model.model_name: frozenset(model.features)
+            for model in response.supported_models
+        },
+    )
+
+
+def _import_ttl_seconds(ttl: datetime.timedelta | None) -> int | None:
+    ttl_seconds = int(ttl.total_seconds()) if ttl is not None else None
+    if ttl_seconds is not None and ttl_seconds <= 0:
+        raise ValueError("ttl must be positive")
+    return ttl_seconds
+
+
+def _require_lora_import(capabilities: ServerCapabilities, model: str) -> None:
+    """Refuse a model that does not advertise lora_import_v1."""
+    if "lora_import_v1" not in _model_features(capabilities, model):
+        raise RiverError(
+            f"Model {model!r} does not support LoRA adapter import "
+            "(feature lora_import_v1) on this endpoint."
+        )
+
+
+def _import_refused(error: RiverConnectionError, name: str) -> RiverError | None:
+    """A clear error for an import session the server will not continue,
+    chained to ``error``; None for other failures."""
+    if error.status_code in ("FAILED_PRECONDITION", "NOT_FOUND"):
+        refused = RiverError(
+            f"The server will not continue checkpoint import {name!r} "
+            f"({error.status_code}: {error.details or error.message}). An import "
+            "session that expired, was aborted, or whose committed checkpoint "
+            "was deleted cannot be resumed; import again under a new name."
+        )
+        refused.__cause__ = error
+        return refused
+    return None
+
+
+def _remaining(deadline: float, what: str) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RiverTimeoutError(f"Adapter import timed out before {what}")
+    return remaining
+
+
+def _rpc_timeout(deadline: float | None, what: str) -> dict[str, float]:
+    """gRPC ``timeout`` for one attempt within ``deadline`` (none without one)."""
+    return {} if deadline is None else {"timeout": _remaining(deadline, what)}
+
+
+def _retry_budget(deadline: float | None, what: str) -> dict[str, float]:
+    """``_rpc_with_retry`` budget within ``deadline`` (its default without one)."""
+    return {} if deadline is None else {"max_wait_secs": _remaining(deadline, what)}
+
+
+def _bounded_timeout(timeout: float, deadline: float | None, what: str) -> float:
+    return timeout if deadline is None else min(timeout, _remaining(deadline, what))
 
 
 def _advance_future_poll(polls):
@@ -3166,6 +3778,8 @@ class Session:
         self._model_seq_id = 0
         self._sampling_capability_lock = threading.Lock()
         self._sampling_capability_stub = None
+        self._routing_chunk_stub = None
+        self._routing_chunk_models: set[str] = set()
         self._image_scope_lock = threading.Lock()
         self._image_scope_used = False
         self._image_scope_closed = False
@@ -3282,6 +3896,9 @@ class Session:
             ):
                 raise ValueError("restored image metadata changed")
             restored[digest] = uploaded
+        if not restored:
+            # Nothing to remap: a resume's whole saved state is not copied.
+            return value
         return map_images(value, lambda image: restored.get(image.sha256, image))
 
     def _require_latest_snapshot_sampling(self):
@@ -3292,6 +3909,27 @@ class Session:
             if self._sampling_capability_stub is not stub:
                 self.get_server_capabilities().require("sampling_latest_snapshot_v1")
                 self._sampling_capability_stub = stub
+
+    def _require_routing_chunks(
+        self, model: str, read: Callable[[], ServerCapabilities]
+    ) -> None:
+        """Refuse ``routing_start`` for a model that does not list
+        ``routing_chunks_v1``: a server without it drops the field and stores
+        the whole sequence, which the caller would mistake for a chunk."""
+        # One negotiation per channel and model, as for snapshot sampling.
+        with self._sampling_capability_lock:
+            stub = self._live_stub
+            if self._routing_chunk_stub is not stub:
+                self._routing_chunk_stub, self._routing_chunk_models = stub, set()
+            if model in self._routing_chunk_models:
+                return
+            if _ROUTING_CHUNKS_FEATURE not in _model_features(read(), model):
+                raise _RoutingChunksUnsupported(
+                    f"Model {model!r} does not store routing chunks (feature "
+                    f"{_ROUTING_CHUNKS_FEATURE}) on this endpoint; sample "
+                    "without routing_start to capture the whole sequence."
+                )
+            self._routing_chunk_models.add(model)
 
     def get_server_capabilities(
         self, *, model_name: str | None = None, full_weight: bool | None = None
@@ -3575,6 +4213,31 @@ class Session:
         Returns:
             Model object for training
         """
+        return self._create_model(
+            base_model,
+            lora,
+            tokenizer,
+            checkpoint,
+            timeout,
+            training_data_attestation,
+            full_weight=full_weight,
+            train_router=train_router,
+            deadline=None,
+        )
+
+    def _create_model(
+        self,
+        base_model: str,
+        lora: LoraConfig | None = None,
+        tokenizer: str | Any | None = None,
+        checkpoint: str | Checkpoint | None = None,
+        timeout: float = _DEFAULT_TIMEOUT_SECS,
+        training_data_attestation: TrainingDataAttestation | str | None = None,
+        *,
+        full_weight: bool = False,
+        train_router: bool = False,
+        deadline: float | None = None,
+    ) -> Model:
         if (lora is not None) == full_weight:
             raise ValueError("select exactly one of lora or full_weight=True")
 
@@ -3616,6 +4279,8 @@ class Session:
             )
             if lora.seed is not None:
                 req.lora_config.seed = lora.seed
+            if lora.alpha is not None:
+                req.lora_config.alpha = lora.alpha
 
         # Send request and wait for result
         response = self._client._rpc_with_retry(
@@ -3625,11 +4290,16 @@ class Session:
                     *self._live_metadata,
                     ("x-river-training-mode", "full_weight" if full_weight else "lora"),
                 ],
+                **_rpc_timeout(deadline, "creating the model"),
             ),
             context="Creating model",
             heartbeat_check=self._check_heartbeat_health,
+            **_retry_budget(deadline, "creating the model"),
         )
-        result = self._wait_for_future(response.request_id, timeout=timeout)
+        result = self._wait_for_future(
+            response.request_id,
+            timeout=_bounded_timeout(timeout, deadline, "creating the model"),
+        )
 
         if result.WhichOneof("response") != "create_model":
             raise RiverError(
@@ -3647,7 +4317,12 @@ class Session:
             base_model = info.model_data.model_name or info.model_name or base_model
             if tokenizer is None:
                 tokenizer = info.model_data.tokenizer_id
+        if deadline is not None:
+            # The loader takes no timeout: refuse once the budget is spent.
+            _remaining(deadline, "loading the tokenizer")
         tok = load_tokenizer(tokenizer, base_model=base_model)
+        if deadline is not None:
+            _remaining(deadline, "using the loaded tokenizer")
 
         model = Model(
             session=self,
@@ -3673,6 +4348,94 @@ class Session:
 
         return model
 
+    def create_model_from_adapter(
+        self,
+        base_model: str,
+        adapter_dir: str | os.PathLike[str],
+        *,
+        drop_untrainable_modules: bool = False,
+        allow_rank_expansion: bool = True,
+        name: str | None = None,
+        tokenizer: str | Any | None = None,
+        timeout: float = _DEFAULT_TIMEOUT_SECS,
+        **create_kwargs: Any,
+    ) -> Model:
+        """Create a LoRA model that continues training a Hugging Face PEFT adapter.
+
+        Validates the adapter directory locally, checks that ``base_model``
+        supports adapter import (feature ``lora_import_v1``), converts the
+        adapter locally, creates a model
+        with the adapter's rank and alpha (and the attention, MLP and
+        unembedding categories it covers), imports it with
+        :meth:`Model.import_adapter`, and loads it without optimizer state:
+        training starts at step 0 with a fresh optimizer.
+
+        Modules the trainer cannot train fail the load unless
+        ``drop_untrainable_modules=True``; dropped modules are then listed in
+        :attr:`Model.import_report` and a warning. Other arguments are those of
+        :meth:`create_model` and :meth:`Model.import_adapter`; ``name``
+        defaults to ``"adapter"``.
+
+        ``timeout`` is an overall budget in seconds for the whole call,
+        checked between steps; :class:`RiverTimeoutError` is raised once it is
+        spent. Each network request gets the remaining budget as its
+        connect/read timeout, so a slowly trickling response can overrun it.
+        Loading the tokenizer is synchronous and may exceed the budget; expiry
+        is checked right after it. Pass an already-loaded ``tokenizer`` to
+        avoid that delay.
+        """
+        from river_client import hf_import
+
+        deadline = time.monotonic() + timeout
+        for option in ("lora", "full_weight", "checkpoint", "train_router"):
+            if option in create_kwargs:
+                raise TypeError(f"create_model_from_adapter does not accept {option}")
+        hf_import.check_adapter(adapter_dir)
+        capabilities = self._client._get_server_capabilities(
+            model_name=base_model,
+            full_weight=False,
+            timeout=_remaining(deadline, "checking model capabilities"),
+        )
+        _require_lora_import(capabilities, base_model)
+        with hf_import.prepared_adapter(
+            adapter_dir,
+            default_base_model=base_model,
+            allow_rank_expansion=allow_rank_expansion,
+            deadline=deadline,
+        ) as prepared:
+            model = self._create_model(
+                base_model,
+                prepared.summary.lora_config,
+                tokenizer,
+                timeout=timeout,
+                deadline=deadline,
+                **create_kwargs,
+            )
+            checkpoint = model._upload_adapter(
+                prepared.directory,
+                name or "adapter",
+                ttl_seconds=None,
+                deadline=deadline,
+            )
+        model._load(
+            checkpoint,
+            load_optimizer=False,
+            timeout=timeout,
+            drop_untrainable_modules=drop_untrainable_modules,
+            deadline=deadline,
+        )
+        report = model.import_report
+        if report is not None and report.dropped_modules:
+            shown = ", ".join(report.dropped_modules[:10])
+            more = len(report.dropped_modules) - 10
+            warnings.warn(
+                f"Dropped {len(report.dropped_modules)} adapter modules this "
+                f"trainer cannot train: {shown}"
+                + (f" and {more} more (see model.import_report)" if more > 0 else ""),
+                stacklevel=2,
+            )
+        return model
+
     def sample(
         self,
         prompts: str | list[str] | None = None,
@@ -3692,6 +4455,7 @@ class Session:
         logprobs: int | None = None,
         return_sampling_log_mass: bool = False,
         return_expert_routing: bool = False,
+        routing_start: RoutingStart | Sequence[RoutingStart] = None,
         images: list[Image] | list[list[Image]] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
@@ -3767,6 +4531,7 @@ class Session:
             logprobs=logprobs,
             return_sampling_log_mass=return_sampling_log_mass,
             return_expert_routing=return_expert_routing,
+            routing_start=routing_start,
             images=images,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
@@ -3794,6 +4559,7 @@ class Session:
         logprobs: int | None = None,
         return_sampling_log_mass: bool = False,
         return_expert_routing: bool = False,
+        routing_start: RoutingStart | Sequence[RoutingStart] = None,
         images: list[Image] | list[list[Image]] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
@@ -3827,6 +4593,7 @@ class Session:
             logprobs=logprobs,
             return_sampling_log_mass=return_sampling_log_mass,
             return_expert_routing=return_expert_routing,
+            routing_start=routing_start,
             images=images,
             prompt_token_ids=prompt_token_ids,
             model_input=model_input,
@@ -3855,6 +4622,7 @@ class Session:
         logprobs: int | None = None,
         return_sampling_log_mass: bool = False,
         return_expert_routing: bool = False,
+        routing_start: RoutingStart | Sequence[RoutingStart] = None,
         images: list[Image] | list[list[Image]] | None = None,
         prompt_token_ids: list[int] | list[list[int]] | None = None,
         model_input: list[dict] | list[list[dict]] | None = None,
@@ -3899,6 +4667,7 @@ class Session:
             logprobs=logprobs,
             return_sampling_log_mass=return_sampling_log_mass,
             return_expert_routing=return_expert_routing,
+            routing_start=routing_start,
             images=images,
             prompt_token_ids=prompt_token_ids,
         )
@@ -3907,6 +4676,16 @@ class Session:
         if submit_timeout <= 0:
             raise RiverTimeoutError(
                 f"Sampling timed out after {timeout}s before submission"
+            )
+        if _routing_starts(prompt_dicts) is not None:
+            self._require_routing_chunks(
+                base_model,
+                partial(
+                    self._client._get_server_capabilities,
+                    model_name=base_model,
+                    full_weight=None,
+                    timeout=submit_timeout,
+                ),
             )
         if checkpoint_path is not None:
             request_id = self._submit_sample_from_checkpoint(
@@ -3941,6 +4720,7 @@ class Session:
                 submitted_prompt_token_ids=_routing_prompt_token_ids(
                     prompt_dicts, return_expert_routing
                 ),
+                routing_starts=_routing_starts(prompt_dicts),
             )
 
         remaining_timeout = timeout - (time.monotonic() - operation_started_at)
@@ -4299,10 +5079,18 @@ class Session:
         Each datum is encoded once, when its sub-batch is sent, so memory stays
         bounded by the raw batch plus one sub-batch.
         """
-        return _forward_backward_request_plan(
-            request,
-            (_measure_datum(datum, index) for index, datum in enumerate(data)),
-        )
+        if isinstance(data, _native_request.NativeData):
+            measured = (
+                _measured_field(size, index, handles)
+                for index, (size, handles) in enumerate(
+                    zip(data.field_sizes(), data.handles, strict=True)
+                )
+            )
+        else:
+            measured = (
+                _measure_datum(datum, index) for index, datum in enumerate(data)
+            )
+        return _forward_backward_request_plan(request, measured)
 
     def _single_forward_backward_chunk(
         self,
@@ -4325,9 +5113,13 @@ class Session:
         *,
         request_size: int | None = None,
         timeout: float | None,
+        before_submit: Callable[[], None] | None = None,
     ) -> str:
-        """Send a forward/backward request, uploading large bodies in chunks."""
+        """Send a forward/backward request, uploading large bodies in chunks;
+        ``before_submit`` runs between the upload and the request."""
         req = self._maybe_upload_request(request, request_size=request_size)
+        if before_submit is not None:
+            before_submit()
         response = self._client._rpc_with_retry(
             lambda: self._live_stub.ForwardBackward(
                 req, metadata=self._live_metadata, timeout=timeout
@@ -4444,11 +5236,6 @@ class Session:
                 "Chunked upload unavailable (%s); sending request inline", error
             )
             return inline()
-        body = memoryview(
-            req.SerializeToString() if piece is None else piece.serialize()
-        )
-        if len(body) != size:
-            raise _data_changed()
         parallelism = max(
             1,
             min(
@@ -4457,42 +5244,73 @@ class Session:
                 created.max_parallelism or _UPLOAD_PARALLELISM,
             ),
         )
-        stubs = self._client._get_upload_stubs(parallelism)
+        if piece is not None and piece.native:
+            if size != piece.size:
+                raise _data_changed()
 
-        def send(index: int) -> None:
-            chunk = pb2.UploadChunkRequest(
-                upload_id=created.upload_id,
-                chunk_index=index,
-                data=bytes(body[index * chunk_bytes : (index + 1) * chunk_bytes]),
+            def upload() -> None:
+                self._upload_native(
+                    piece,
+                    created.upload_id,
+                    size=size,
+                    chunk_bytes=chunk_bytes,
+                    chunk_count=chunk_count,
+                    parallelism=parallelism,
+                )
+
+        else:
+            body = memoryview(
+                req.SerializeToString() if piece is None else piece.serialize()
             )
-            for attempt in range(_UPLOAD_CHUNK_RETRIES):
-                try:
-                    stubs[index % parallelism].UploadChunk(
-                        chunk,
-                        metadata=self._live_metadata,
-                        timeout=_UPLOAD_CHUNK_TIMEOUT_SECS,
-                    )
-                    return
-                except grpc.RpcError as error:
-                    if (
-                        error.code() == grpc.StatusCode.UNIMPLEMENTED
-                        or attempt + 1 == _UPLOAD_CHUNK_RETRIES
-                    ):
-                        raise RiverConnectionError.from_grpc_error(
-                            error, f"Uploading chunk {index}"
-                        ) from None
-                    time.sleep(min(2.0 * (attempt + 1), 8.0))
+            if len(body) != size:
+                raise _data_changed()
+            stubs = self._client._get_upload_stubs(parallelism)
 
-        # Two workers per connection: chunks assigned to the same connection
-        # run as concurrent HTTP/2 streams, so one chunk's wire transfer
-        # overlaps the previous chunk's server-side storage write. With one
-        # stream per connection the pipe would sit idle for the duration of
-        # every storage write. Each worker holds one chunk's copy of the body.
+            def send(index: int) -> None:
+                chunk = pb2.UploadChunkRequest(
+                    upload_id=created.upload_id,
+                    chunk_index=index,
+                    data=bytes(body[index * chunk_bytes : (index + 1) * chunk_bytes]),
+                )
+                for attempt in range(_UPLOAD_CHUNK_RETRIES):
+                    try:
+                        stubs[index % parallelism].UploadChunk(
+                            chunk,
+                            metadata=self._live_metadata,
+                            timeout=_UPLOAD_CHUNK_TIMEOUT_SECS,
+                        )
+                        return
+                    except grpc.RpcError as error:
+                        if (
+                            error.code() == grpc.StatusCode.UNIMPLEMENTED
+                            or attempt + 1 == _UPLOAD_CHUNK_RETRIES
+                        ):
+                            raise RiverConnectionError.from_grpc_error(
+                                error, f"Uploading chunk {index}"
+                            ) from None
+                        time.sleep(min(2.0 * (attempt + 1), 8.0))
+
+            def upload() -> None:
+                # Two workers per connection: chunks assigned to the same
+                # connection run as concurrent HTTP/2 streams, so one chunk's
+                # wire transfer overlaps the previous chunk's server-side
+                # storage write. With one stream per connection the pipe
+                # would sit idle for the duration of every storage write.
+                # Each worker holds one chunk's copy of the body.
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(chunk_count, 2 * parallelism)
+                ) as pool:
+                    list(pool.map(send, range(chunk_count)))
+
         try:
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=min(chunk_count, 2 * parallelism)
-            ) as pool:
-                list(pool.map(send, range(chunk_count)))
+            upload()
+        except _NativeBodyUnavailable:
+            # Rust could not read or encode a datum (a record file a commit
+            # removed, say): upload the request built from its Python datums,
+            # which read through their trajectories and raise what that build
+            # raises, through this same chunked path. The abandoned session
+            # expires on TTL.
+            return self._maybe_upload_request(piece.python(), request_size=size)
         except RiverConnectionError as error:
             if _REQUIRE_CHUNKED_UPLOAD or (
                 self._client._compression is not None
@@ -4510,6 +5328,44 @@ class Session:
         if envelope.HasField("seq_id"):
             thin.seq_id = envelope.seq_id
         return thin
+
+    def _upload_native(
+        self,
+        piece: _ForwardBackwardPiece,
+        upload_id: str,
+        *,
+        size: int,
+        chunk_bytes: int,
+        chunk_count: int,
+        parallelism: int,
+    ) -> None:
+        """Upload a natively built body's chunks: Rust reads the datums'
+        arrays, encodes them and sends the chunks, as ``send`` does in
+        ``_maybe_upload_request``, without holding the GIL. A body Rust
+        cannot read or encode is uploaded from its Python datums instead."""
+        extension = _native_request.module()
+        upload = _native_request.uploader(self._client).upload(
+            piece.data.batch,
+            *piece.envelope(),
+            total_size=size,
+            upload_id=upload_id,
+            chunk_bytes=chunk_bytes,
+            chunk_count=chunk_count,
+            parallelism=parallelism,
+            retries=_UPLOAD_CHUNK_RETRIES,
+            timeout=_UPLOAD_CHUNK_TIMEOUT_SECS,
+            metadata=self._live_metadata,
+        )
+        try:
+            upload.wait()
+        except extension.UploadError as error:
+            raise _native_request.connection_error(error) from None
+        except extension.BuildError as error:
+            _native_body_failed(error)
+            raise _NativeBodyUnavailable from error
+        finally:
+            # Stops the upload when this thread is interrupted.
+            upload.cancel()
 
     def _submit_optim_step(
         self,
@@ -4641,33 +5497,164 @@ class Session:
         path: str,
         load_optimizer: bool,
         timeout: float,
-    ) -> PolicyVersion | None:
-        """Load weights from checkpoint."""
+        drop_untrainable_modules: bool = False,
+        deadline: float | None = None,
+    ) -> pb2.LoadWeightsResponse:
+        """Load weights from checkpoint; ``deadline`` also bounds the RPCs."""
         req = pb2.LoadWeightsRequest(
             model_id=model_id,
             seq_id=seq_id,
             path=path,
             optimizer=load_optimizer,
         )
+        # Sent only when set, so older servers never see the field.
+        if drop_untrainable_modules:
+            req.drop_untrainable_modules = True
 
         response = self._client._rpc_with_retry(
-            lambda: self._live_stub.LoadWeights(req, metadata=self._live_metadata),
+            lambda: self._live_stub.LoadWeights(
+                req,
+                metadata=self._live_metadata,
+                **_rpc_timeout(deadline, "loading weights"),
+            ),
             context="Loading weights",
             heartbeat_check=self._check_heartbeat_health,
+            **_retry_budget(deadline, "loading weights"),
         )
         result = self._wait_for_future(
             response.request_id,
-            timeout=timeout,
+            timeout=_bounded_timeout(timeout, deadline, "loading weights"),
             model_id=model_id,
         )
-        return PolicyVersion.from_proto(result.load_weights.policy_version)
+        return result.load_weights
+
+    def _import_checkpoint(
+        self,
+        model_id: str,
+        name: str,
+        files: list[Path],
+        manifests: list[pb2.ImportFileManifest],
+        ttl_seconds: int | None,
+        deadline: float,
+    ) -> Checkpoint:
+        """Create an adapter import, upload its two files, and commit it.
+
+        ``deadline`` (a ``time.monotonic()`` value) bounds every RPC, retry
+        and upload.
+        """
+        request = pb2.CreateCheckpointImportRequest(
+            model_id=model_id,
+            name=name,
+            config=manifests[0],
+            weights=manifests[1],
+            # One key for every retry of this call, so a retry that follows a
+            # lost response returns the same import.
+            idempotency_key=str(uuid.uuid4()),
+        )
+        if ttl_seconds is not None:
+            request.ttl_seconds = ttl_seconds
+
+        def create() -> pb2.CreateCheckpointImportResponse:
+            # The same key returns the same import, with freshly signed URLs.
+            try:
+                return self._client._rpc_with_retry(
+                    lambda: self._live_stub.CreateCheckpointImport(
+                        request,
+                        metadata=self._live_metadata,
+                        timeout=_remaining(deadline, "creating the import"),
+                    ),
+                    context="Creating checkpoint import",
+                    max_wait_secs=_remaining(deadline, "creating the import"),
+                    heartbeat_check=self._check_heartbeat_health,
+                )
+            except RiverConnectionError as error:
+                if error.status_code == "UNIMPLEMENTED":
+                    raise RiverError(
+                        "This API endpoint does not support adapter import yet"
+                    ) from error
+                raise _import_refused(error, name) or error
+
+        def commit() -> pb2.CommitCheckpointImportResponse:
+            # Commit is idempotent. UNAVAILABLE means another commit holds
+            # the session or validation is busy: retry within the budget.
+            delay = _SUBMIT_RETRY_INITIAL_SLEEP_SECS
+            while True:
+                try:
+                    return self._client._rpc(
+                        lambda: self._live_stub.CommitCheckpointImport(
+                            pb2.CommitCheckpointImportRequest(
+                                import_id=created.import_id
+                            ),
+                            metadata=self._live_metadata,
+                            timeout=_remaining(deadline, "committing the import"),
+                        ),
+                        context="Committing checkpoint import",
+                    )
+                except RiverConnectionError as error:
+                    if (
+                        error.status_code != "UNAVAILABLE"
+                        or not self._client._enable_retries
+                    ):
+                        raise _import_refused(error, name) or error
+                    wait = min(delay, _remaining(deadline, "committing the import"))
+                    self._check_heartbeat_health()
+                    time.sleep(wait)
+                    delay = min(delay * 2, _SUBMIT_RETRY_MAX_SLEEP_SECS)
+
+        created = create()
+        try:
+            for index, path in enumerate(files):
+                for attempt in range(2):
+                    if not (
+                        created.HasField("config_upload")
+                        and created.HasField("weights_upload")
+                    ):
+                        # The import is already committed: nothing to upload.
+                        break
+                    upload = (created.config_upload, created.weights_upload)[index]
+                    try:
+                        _resumable_upload.upload_file(
+                            path,
+                            upload.url,
+                            dict(upload.headers),
+                            timeout=_remaining(deadline, "uploading"),
+                        )
+                        break
+                    except _resumable_upload.SignedUrlRejected:
+                        # Signed URLs expire long before the import does.
+                        if attempt:
+                            raise
+                        created = create()
+            committed = commit()
+        except BaseException:
+            # Best effort: an abandoned import also expires on its own.
+            try:
+                self._client._rpc(
+                    lambda: self._live_stub.AbortCheckpointImport(
+                        pb2.AbortCheckpointImportRequest(import_id=created.import_id),
+                        metadata=self._live_metadata,
+                        timeout=_ABORT_TIMEOUT_SECS,
+                    ),
+                    context="Aborting checkpoint import",
+                )
+            except Exception as abort_error:
+                _logger.warning("Could not abort checkpoint import: %s", abort_error)
+            raise
+        return Checkpoint(
+            path=committed.checkpoint.river_path, step=0, checkpoint_type="inference"
+        )
 
     @staticmethod
-    def _prompts_to_proto(prompts: list[dict]) -> list[pb2.InferencePrompt]:
-        """Convert prompt dicts to InferencePrompt protos."""
+    def _prompts_to_proto(prompts: list[dict], into=None) -> list[pb2.InferencePrompt]:
+        """Convert prompt dicts to InferencePrompt protos.
+
+        With ``into`` (a repeated InferencePrompt field), build them in place
+        there instead of copying long token lists into the parent afterwards.
+        """
+        new = pb2.InferencePrompt if into is None else into.add
         result = []
         for p in prompts:
-            proto = pb2.InferencePrompt(
+            proto = new(
                 prompt=p["prompt"],
                 max_tokens=p.get("max_tokens", 256),
                 temperature=p.get("temperature", 1.0),
@@ -4692,10 +5679,22 @@ class Session:
                 proto.return_expert_routing = True
             if p.get("return_sampling_log_mass"):
                 proto.return_sampling_log_mass = True
+            routing_start = p.get("routing_start")
+            if routing_start is not None:
+                # Present without a start: the rows of the generated tokens.
+                proto.routing_chunk.SetInParent()
+                if routing_start != "generated":
+                    proto.routing_chunk.start = routing_start
             # Pre-tokenized prompt: `prompt` stays empty and the ids are sent
             # as-is, bypassing server-side tokenization.
-            if p.get("input_ids"):
-                proto.input_ids.extend(p["input_ids"])
+            input_ids = p.get("input_ids")
+            if input_ids is not None and len(input_ids):
+                # One prompt's ids as Python ints only while they are copied.
+                proto.input_ids.extend(
+                    input_ids.tolist()
+                    if isinstance(input_ids, np.ndarray)
+                    else input_ids
+                )
             # Vision images ride through as raw bytes; preprocessing happens
             # server-side.
             if "images" in p and p["images"]:
@@ -5120,6 +6119,7 @@ class Client:
         enable_retries: bool = True,
         image_upload_concurrency: int = 4,
         compression: Literal["gzip"] | None = None,
+        transport: TransportOptions | None = None,
     ):
         """Create a River client.
 
@@ -5137,9 +6137,17 @@ class Client:
                 must enable compression; otherwise calls fail with UNIMPLEMENTED
                 instead of falling back. Compressed responses are decoded
                 automatically. None preserves uncompressed requests.
+            transport: Limits on receiving sampling results, used by every
+                session, model and RL engine of this client. None keeps the
+                defaults; see ``TransportOptions``.
         """
         if compression not in (None, "gzip"):
             raise ValueError('compression must be None or "gzip"')
+        if transport is None:
+            transport = TransportOptions()
+        if not isinstance(transport, TransportOptions):
+            raise TypeError("transport must be a TransportOptions or None")
+        self.transport = transport
         self._api_key = api_key
         self._endpoint = endpoint
         self._port = port
@@ -5240,11 +6248,17 @@ class Client:
         """Drain started image uploads and close connections off the event loop."""
         await asyncio.to_thread(self.close)
 
-    def _new_async_channel(self, extra_options=()):
+    def _new_async_channel(self, extra_options=(), *, compression=True):
         # The sampling collector owns this channel on its event loop and closes
         # it before that loop exits; Client can be reused across asyncio.run calls.
         target = f"{self._endpoint}:{self._port}"
         options = [*self._channel_options, *extra_options]
+        if not compression:
+            options = [
+                option
+                for option in options
+                if option[0] != "grpc.default_compression_algorithm"
+            ]
         if self._use_ssl:
             return grpc.aio.secure_channel(
                 target, grpc.ssl_channel_credentials(), options=options
@@ -5300,20 +6314,21 @@ class Client:
         establishment and TCP slow-start.
         """
         target = f"{self._endpoint}:{self._port}"
-        while len(self._upload_stubs) < n:
-            options = [
-                *self._channel_options,
-                ("grpc.use_local_subchannel_pool", 1),
-            ]
-            if self._use_ssl:
-                channel = grpc.secure_channel(
-                    target, grpc.ssl_channel_credentials(), options=options
-                )
-            else:
-                channel = grpc.insecure_channel(target, options=options)
-            self._upload_channels.append(channel)
-            self._upload_stubs.append(pb2_grpc.RiverServiceStub(channel))
-        return self._upload_stubs[:n]
+        with _UPLOAD_STUBS_LOCK:
+            while len(self._upload_stubs) < n:
+                options = [
+                    *self._channel_options,
+                    ("grpc.use_local_subchannel_pool", 1),
+                ]
+                if self._use_ssl:
+                    channel = grpc.secure_channel(
+                        target, grpc.ssl_channel_credentials(), options=options
+                    )
+                else:
+                    channel = grpc.insecure_channel(target, options=options)
+                self._upload_channels.append(channel)
+                self._upload_stubs.append(pb2_grpc.RiverServiceStub(channel))
+            return self._upload_stubs[:n]
 
     def _heartbeat_rpc(
         self, session_id: str, *, timeout: float
@@ -5801,31 +6816,20 @@ class Client:
         existing conservative capabilities. Mode-aware servers advertise
         training_mode_capabilities_v1. Model handles select their mode for you.
         """
-
-        def metadata():
-            headers = self._get_metadata()
-            if full_weight is not None:
-                headers = [
-                    *headers,
-                    ("x-river-training-mode", "full_weight" if full_weight else "lora"),
-                ]
-            return headers
-
-        response = self._rpc(
-            lambda: self._get_stub().GetServerCapabilities(
-                pb2.GetServerCapabilitiesRequest(model_name=model_name or ""),
-                metadata=metadata(),
-                timeout=self._timeout,
-            ),
-            context="Get capabilities",
+        return _fetch_server_capabilities(
+            self, model_name=model_name, full_weight=full_weight, timeout=self._timeout
         )
-        return ServerCapabilities(
-            tuple(model.model_name for model in response.supported_models),
-            frozenset(response.features),
-            {
-                model.model_name: frozenset(model.features)
-                for model in response.supported_models
-            },
+
+    def _get_server_capabilities(
+        self,
+        *,
+        model_name: str | None,
+        full_weight: bool | None,
+        timeout: float | None,
+    ) -> ServerCapabilities:
+        """:meth:`get_server_capabilities` with an explicit RPC timeout."""
+        return _fetch_server_capabilities(
+            self, model_name=model_name, full_weight=full_weight, timeout=timeout
         )
 
     # ------------------------------------------------------------------
@@ -6326,6 +7330,8 @@ class Client:
             self._channel.close()
             self._channel = None
             self._stub = None
+        # Rust's upload connections close once no upload holds them.
+        self._native_uploader = None
         for channel in self._upload_channels:
             channel.close()
         self._upload_channels = []
@@ -6347,28 +7353,95 @@ def _submit_independent_samples(session, *args, **kwargs):
     return finish(submit_batch(session, source, **options))
 
 
-async def _submit_sampling_batch_async(submit, collector, **kwargs):
-    call = partial(submit, **kwargs)
-    # Dispatch the actual callable, not an attribute forwarded by a proxy or
-    # inherited by a subclass: overrides may enforce budgets or other policy.
+def _native_sampling_session(call: partial) -> Session | None:
+    """The session behind a native ``submit_sampling_batch``, else None.
+
+    Checks the actual callable, not an attribute forwarded by a proxy or
+    inherited by a subclass: overrides may enforce budgets or other policy.
+    """
     method = call.func
-    native = getattr(method, "__func__", None) in (
+    if call.args or getattr(method, "__func__", None) not in (
         Model.submit_sampling_batch,
         Session.submit_sampling_batch,
-    )
-    loop = asyncio.get_running_loop()
-    if not native or call.args:
-        return await loop.run_in_executor(collector.executor, call)
+    ):
+        return None
     owner = method.__self__
-    session = owner._session if isinstance(owner, Model) else owner
+    return owner._session if isinstance(owner, Model) else owner
+
+
+def _sampling_transport(submit) -> TransportOptions:
+    """The transport options of the client behind a sampler's submission."""
+    session = None if submit is None else _native_sampling_session(partial(submit))
+    return TransportOptions() if session is None else session._client.transport
+
+
+def _model_input_lists(model_input):
+    """``model_input`` with text tokens as lists of ints.
+
+    The RL engine keeps prompt tokens as arrays. A sampler other than River's
+    own receives them as lists, the form ``model_input`` chunks document.
+    """
+
+    def lists(chunks):
+        return [
+            {**chunk, "tokens": chunk["tokens"].tolist()}
+            if isinstance(chunk.get("tokens"), np.ndarray)
+            else chunk
+            for chunk in chunks
+        ]
+
+    if not model_input:
+        return model_input
+    if isinstance(model_input[0], dict):
+        return lists(model_input)
+    return [lists(chunks) for chunks in model_input]
+
+
+async def _submit_sampling_batch_async(
+    submit,
+    collector,
+    *,
+    report_submitted_ids=True,
+    routing_chunks_negotiated=False,
+    **kwargs,
+):
+    """Submit through ``collector``; River's own sampler builds off the loop.
+
+    ``report_submitted_ids=False`` leaves ``Sample.prompt_token_ids`` unset on
+    routing samples that the server did not echo, for a caller that already
+    holds each prompt: those ids would be a copy of what it submitted.
+    ``routing_chunks_negotiated`` says the caller checked the model's
+    ``routing_chunks_v1`` feature itself, so River's sampler does not.
+    """
+    call = partial(submit, **kwargs)
+    session = _native_sampling_session(call)
+    loop = asyncio.get_running_loop()
+    if session is None:
+
+        def submit_lists():
+            if kwargs.get("model_input") is None:
+                return submit(**kwargs)
+            lists = _model_input_lists(kwargs["model_input"])
+            return submit(**{**kwargs, "model_input": lists})
+
+        return await loop.run_in_executor(collector.executor, submit_lists)
+    owner = call.func.__self__
     prepare = partial(
         _prepare_independent_samples,
         session,
         **({"model": owner} if isinstance(owner, Model) else {}),
         **call.keywords,
+        report_submitted_ids=report_submitted_ids,
+        routing_chunks_negotiated=routing_chunks_negotiated,
     )
-    source, options, finish = await loop.run_in_executor(collector.executor, prepare)
-    return finish(await collector.submit(session, source, **options))
+
+    def build():
+        # Off the event loop: the envelope holds every prompt's token ids.
+        source, options, finish = prepare()
+        return _submission_request(source, **options), options["timeout"], finish
+
+    request, timeout, finish = await loop.run_in_executor(collector.executor, build)
+    return finish(await collector._submit(session, request, timeout=timeout))
 
 
 def _prepare_independent_samples(
@@ -6391,6 +7464,7 @@ def _prepare_independent_samples(
     logprobs=None,
     return_sampling_log_mass=False,
     return_expert_routing=False,
+    routing_start=None,
     images=None,
     prompt_token_ids=None,
     model_input=None,
@@ -6403,6 +7477,8 @@ def _prepare_independent_samples(
     metrics_type="",
     timeout=_DEFAULT_TIMEOUT_SECS,
     poll_interval=0.1,
+    report_submitted_ids=True,
+    routing_chunks_negotiated=False,
 ):
     deadline = time.monotonic() + timeout
     if not 0 < poll_interval < float("inf"):
@@ -6434,6 +7510,7 @@ def _prepare_independent_samples(
         return_sampling_log_mass=return_sampling_log_mass,
         images=images,
         return_expert_routing=return_expert_routing,
+        routing_start=routing_start,
         prompt_token_ids=prompt_token_ids,
         # Lowering model_input checked every id already.
         prompt_token_ids_validated=model_input is not None,
@@ -6441,22 +7518,56 @@ def _prepare_independent_samples(
     )
     if len(prompt_dicts) != len(prompt_list) * num_samples:
         raise ValueError("Invalid sample grid")
+    routing_starts = _routing_starts(prompt_dicts)
+    # A rollout engine negotiated chunks when it started and reads every
+    # reply for what was stored, so it is not asked again here.
+    if routing_starts is not None and not routing_chunks_negotiated:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RiverTimeoutError("Sampling timed out before submission")
+        if model is not None:
+            session._require_routing_chunks(
+                model.base_model, partial(model._server_capabilities, timeout=remaining)
+            )
+        else:
+            session._require_routing_chunks(
+                base_model,
+                partial(
+                    session._client._get_server_capabilities,
+                    model_name=base_model,
+                    full_weight=None,
+                    timeout=remaining,
+                ),
+            )
     submitted_prompt_token_ids = _routing_prompt_token_ids(
-        prompt_dicts, return_expert_routing
+        prompt_dicts, return_expert_routing and report_submitted_ids
     )
-    common = {
-        "prompts": session._prompts_to_proto(prompt_dicts),
-        "metrics_type": metrics_type,
-    }
+    # Build the source inside the submission envelope: prompts carry long
+    # token lists, and nesting a finished message copies all of them.
+    envelope = pb2.SubmitSamplingBatchRequest()
     if model is not None:
-        source = pb2.SampleFromTrainingRequest(model_id=model._model_id, **common)
+        source = envelope.training
+        source.MergeFrom(
+            pb2.SampleFromTrainingRequest(
+                model_id=model._model_id, metrics_type=metrics_type
+            )
+        )
     elif checkpoint is not None:
         path = checkpoint.path if isinstance(checkpoint, Checkpoint) else checkpoint
-        source = pb2.SampleFromCheckpointRequest(
-            checkpoint_path=path, base_model=base_model, **common
+        source = envelope.checkpoint
+        source.MergeFrom(
+            pb2.SampleFromCheckpointRequest(
+                checkpoint_path=path, base_model=base_model, metrics_type=metrics_type
+            )
         )
     else:
-        source = pb2.InferenceGenerateRequest(base_model=base_model, **common)
+        source = envelope.base
+        source.MergeFrom(
+            pb2.InferenceGenerateRequest(
+                base_model=base_model, metrics_type=metrics_type
+            )
+        )
+    session._prompts_to_proto(prompt_dicts, into=source.prompts)
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise RiverTimeoutError("Sampling timed out before submission")
@@ -6467,6 +7578,7 @@ def _prepare_independent_samples(
         policy_selection=policy_selection,
         retained_kv_groups=retained_kv_groups,
         kv_cache_policy=kv_cache_policy,
+        envelope=envelope,
     )
 
     def finish(request_ids):
@@ -6497,6 +7609,9 @@ def _prepare_independent_samples(
                     None
                     if submitted_prompt_token_ids is None
                     else [submitted_prompt_token_ids[index]]
+                ),
+                routing_starts=(
+                    None if routing_starts is None else [routing_starts[index]]
                 ),
             )[0][0]
 

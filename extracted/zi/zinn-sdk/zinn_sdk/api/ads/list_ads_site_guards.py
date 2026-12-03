@@ -79,7 +79,7 @@ def sync_detailed(
     """The account's site guards — pause the ads while the site is down (za-N1).
 
      Gated on `ads.view`. Every site guard of the connection (newest first) and the org's own uptime
-    monitors to choose from. Read from our own rows — never a network call (docs/1006 §91).
+    monitors to choose from. Read from our own rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -111,7 +111,7 @@ def sync(
     """The account's site guards — pause the ads while the site is down (za-N1).
 
      Gated on `ads.view`. Every site guard of the connection (newest first) and the org's own uptime
-    monitors to choose from. Read from our own rows — never a network call (docs/1006 §91).
+    monitors to choose from. Read from our own rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -138,7 +138,7 @@ async def asyncio_detailed(
     """The account's site guards — pause the ads while the site is down (za-N1).
 
      Gated on `ads.view`. Every site guard of the connection (newest first) and the org's own uptime
-    monitors to choose from. Read from our own rows — never a network call (docs/1006 §91).
+    monitors to choose from. Read from our own rows — never a network call.
 
     Args:
         connection_id (UUID):
@@ -168,7 +168,7 @@ async def asyncio(
     """The account's site guards — pause the ads while the site is down (za-N1).
 
      Gated on `ads.view`. Every site guard of the connection (newest first) and the org's own uptime
-    monitors to choose from. Read from our own rows — never a network call (docs/1006 §91).
+    monitors to choose from. Read from our own rows — never a network call.
 
     Args:
         connection_id (UUID):

@@ -126,11 +126,10 @@ def sync_detailed(
     with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
     then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
     MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
-    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was
-    until #1682.
+    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone
@@ -189,11 +188,10 @@ def sync(
     with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
     then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
     MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
-    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was
-    until #1682.
+    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone
@@ -247,11 +245,10 @@ async def asyncio_detailed(
     with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
     then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
     MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
-    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was
-    until #1682.
+    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone
@@ -308,11 +305,10 @@ async def asyncio(
     with `error.payment` (the change's order) BEFORE the machine stops: pay that order in the pay step,
     then repeat the same request, which replays the paid order and charges nothing further (P1-089). The
     MCP `compute_server_resize` tool runs this same path and returns the order's pay link. Requires
-    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was
-    until #1682.
+    `sites.view` **and** `billing.payment.manage` — ⛔ **not** `sites.create`, which is what this was.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeResizeRequest): The machine size to move to. Send `plan_code` on an own-
             account range (W43-48): several plans are built on one machine type there, so a type alone

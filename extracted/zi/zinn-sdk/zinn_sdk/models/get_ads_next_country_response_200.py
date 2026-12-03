@@ -17,7 +17,7 @@ T = TypeVar("T", bound="GetAdsNextCountryResponse200")
 class GetAdsNextCountryResponse200:
     """
     Attributes:
-        data (AdsNextCountry): za-N10 (docs/1006 §NEXTCOUNTRY) — the next-country advisor.
+        data (AdsNextCountry): za-N10 — the next-country advisor.
     """
 
     data: AdsNextCountry

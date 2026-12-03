@@ -1,34 +1,24 @@
-"""Span arrays of completed trajectories kept on disk instead of in memory."""
+"""Span arrays kept on disk instead of in memory."""
 
 from __future__ import annotations
 
-import atexit
 import os
 import shutil
-import threading
-import uuid
-import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 
-from .checkpoint import (
-    Checkpointing,
-    _Holder,
-    _segment_file,
-    _spill_state,
-    _SpillFiles,
-)
-from .trajectory import _SPAN_ARRAYS, _Spilled
+from .checkpoint import Checkpointing
 
 
 @dataclass(frozen=True)
 class Spill:
-    """Keep span arrays of completed trajectories on disk, not in memory.
+    """Keep span arrays on disk, not in memory.
 
-    Logprobs, top-K candidates, sampling log masses and token ids leave
-    memory and are read back when training or other code accesses them.
+    Logprobs, top-K candidates and sampling log masses leave memory as each
+    sampled span arrives, and token ids once the rollout completes; all are
+    read back when training or other code accesses them. Rollout worker
+    processes write their own spans and send the trainer references.
 
     Attributes:
         directory: Where to write them when the trainer has no
@@ -80,100 +70,6 @@ def resolve_spill(spill, checkpoint: Checkpointing | None):
     return False, Path(directory)
 
 
-class ScratchSpill:
-    """Span arrays of completed trajectories in unsynced scratch files.
-
-    One file per ``spill`` call. A file is deleted once every span reading
-    from it is gone; deletion runs on the next ``spill`` call or at exit,
-    never from a garbage-collection callback.
-    """
-
-    def __init__(self, root):
-        import fcntl
-
-        root = Path(root)
-        root.mkdir(parents=True, exist_ok=True)
-        # Cleanup and creation hold the root's lock, so no process removes a
-        # directory between its creation and its owner locking it. Locks are
-        # opened writable: flock on NFS takes an exclusive byte-range lock.
-        with (root / ".river-spill.lock").open("a+") as root_lock:
-            fcntl.flock(root_lock, fcntl.LOCK_EX)
-            _remove_orphans(root)
-            self.directory = root / f"river-spill-{os.getpid()}-{uuid.uuid4().hex[:12]}"
-            self.directory.mkdir()
-            self._lock = (self.directory / ".lock").open("a+")
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.files = _SpillFiles(self.directory)
-        # A forked child inherits this object and its exit handler; only the
-        # creating process may write to or remove the directory.
-        self._owner = os.getpid()
-        self._dead = []
-        self._closed = False
-        self._write_lock = threading.Lock()
-        atexit.register(self.close)
-
-    def spill(self, trajectories):
-        """Write the trajectories' span arrays and drop them from memory.
-
-        Call only for completed trajectories, which gain no further spans.
-        """
-        with self._write_lock:
-            if self._closed or os.getpid() != self._owner:
-                return
-            self._delete_dead()
-            written, offset = [], 0
-            name = uuid.uuid4().hex
-            path = self.directory / _segment_file(name)
-            with path.open("xb") as stream:
-                for trajectory in trajectories:
-                    for span in trajectory._spans:
-                        state = _spill_state(span, True)
-                        values = [(name_, state[name_]) for name_ in _SPAN_ARRAYS] + [
-                            (index, chunk["tokens"])
-                            for index, chunk in enumerate(state["chunks"])
-                        ]
-                        for key, value in values:
-                            if value is None:
-                                continue
-                            array = np.ascontiguousarray(value)
-                            stream.write(memoryview(array).cast("B"))
-                            written.append((span, key, value, offset))
-                            offset += array.nbytes
-            if not written:
-                path.unlink()
-                return
-            holder = _Holder(self.files, (name, 0))
-            weakref.finalize(holder, self._dead.append, name)
-            with self.files.lock:
-                for span, key, value, start in written:
-                    spilled = _Spilled(holder, start, value.shape, value.dtype)
-                    if isinstance(key, str):
-                        if span.__dict__[key] is value:
-                            span.__dict__[key] = spilled
-                    elif span._chunks[key]["tokens"] is value:
-                        span._chunks[key]["tokens"] = spilled
-
-    def _delete_dead(self):
-        while self._dead:
-            name = self._dead.pop()
-            with self.files.lock:
-                stream = self.files.files.pop(name, None)
-                if stream is not None:
-                    stream.close()
-            (self.directory / _segment_file(name)).unlink(missing_ok=True)
-
-    def close(self):
-        if os.getpid() != self._owner:
-            return
-        with self._write_lock:
-            if self._closed:
-                return
-            self._closed = True
-            self.files.close()
-            shutil.rmtree(self.directory, ignore_errors=True)
-            self._lock.close()
-
-
 def _remove_orphans(root):
     """Remove scratch directories whose process no longer holds their lock.
 
@@ -195,28 +91,3 @@ def _remove_orphans(root):
                 # Held by a live process, or not lockable here: keep it.
                 continue
             shutil.rmtree(directory, ignore_errors=True)
-
-
-_SCRATCH = {}
-_SCRATCH_LOCK = threading.Lock()
-
-
-def _after_fork_in_child():
-    # A child's trainers get their own directory; the parent's stays its own.
-    global _SCRATCH_LOCK
-    _SCRATCH.clear()
-    _SCRATCH_LOCK = threading.Lock()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_after_fork_in_child)
-
-
-def scratch_spill(root):
-    """The process's scratch spill under ``root``, shared by its trainers."""
-    with _SCRATCH_LOCK:
-        key = os.path.realpath(root)
-        spill = _SCRATCH.get(key)
-        if spill is None or spill._closed or spill._owner != os.getpid():
-            spill = _SCRATCH[key] = ScratchSpill(key)
-        return spill

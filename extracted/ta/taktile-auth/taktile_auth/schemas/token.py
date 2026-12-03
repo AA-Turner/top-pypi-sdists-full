@@ -3,7 +3,7 @@ import time
 import typing as t
 from enum import Enum
 
-from pydantic import UUID4, BaseModel, parse_obj_as
+from pydantic import UUID4, BaseModel, parse_obj_as, root_validator
 
 from taktile_auth._logging import get_logger
 from taktile_auth._metrics import emit_metric
@@ -11,6 +11,7 @@ from taktile_auth.constants import normalize_resource_arg
 from taktile_auth.entities import Permission, Role
 from taktile_auth.entities.role import RoleDefinition
 from taktile_auth.exceptions import InsufficientRightsException
+from taktile_auth.local_roles import expand_local_roles
 from taktile_auth.parser import RESOURCES, ROLES
 from taktile_auth.parser.utils import parse_permission
 
@@ -60,6 +61,20 @@ class TaktileIdToken(BaseModel):
     # RFC 8693 delegation claim. Nests on each exchange hop, so the value is
     # left unconstrained here.
     act: t.Dict[str, t.Any] | None = None
+
+    @root_validator(pre=True)
+    @classmethod
+    def _expand_local_roles(cls, data: t.Any) -> t.Any:
+        if not isinstance(data, dict) or "local_roles" not in data:
+            return data
+        if "roles" in data:
+            raise ValueError("a token has roles or local_roles, not both")
+        org_id, ws_id = data.get("org_id"), data.get("workspace_id")
+        if not (org_id and ws_id):
+            raise ValueError("local_roles needs org_id and workspace_id")
+        data = dict(data)
+        data["roles"] = expand_local_roles(data.pop("local_roles"), org_id=org_id, ws_id=ws_id)
+        return data
 
     @classmethod
     def build_role(cls, role_signature: str) -> Role:

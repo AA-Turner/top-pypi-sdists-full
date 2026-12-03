@@ -22,8 +22,8 @@ class SiteVitalsOpportunity:
 
     ⚠️ **The name is narrower than the thing.** This carries diagnostics and passed audits as well as quantified
     opportunities — see `group`. It was not renamed because the name is the join key an optimisation tier is scoped
-    against (docs/61 §4.5) and is already in the SDK, the CLI and the admin console; `group` carries the distinction
-    instead, and every consumer reads it.
+    against and is already in the SDK, the CLI and the admin console; `group` carries the distinction instead, and every
+    consumer reads it.
 
     A saving that Lighthouse did not quantify is `null`, never `0`: a zero asserts "fixing this would gain you nothing",
     which is a much stronger claim than "this was not measured".
@@ -43,7 +43,7 @@ class SiteVitalsOpportunity:
                 run do not disagree about what the problem is called. Example: Render-blocking requests.
             savings_ms (int | None): Estimated load time saved by fixing it. Null when not quantified.
             savings_bytes (int | None): Estimated bytes saved by fixing it. Null when not quantified.
-            owner (SiteVitalsOpportunityOwner): Who has to fix it (docs/85 §3).
+            owner (SiteVitalsOpportunityOwner): Who has to fix it.
 
                 `site` — the customer's content, theme or plugins. `platform` — **our** server configuration: `server-response-
                 time` is TTFB on a box we run, and telling a customer to "improve server response times" on hosting they pay us
@@ -70,8 +70,8 @@ class SiteVitalsOpportunity:
             display_value (str): Lighthouse's own summary line (*"Total size was 3,398 KiB"*).
 
                 ⚠️ **Vendor English.** It is on the wire for staff surfaces and for a customer comparing against PageSpeed
-                themselves; a localized surface must render `numeric_value`/`numeric_unit` instead (CLAUDE.md §2.19). Example:
-                Est savings of 780 ms.
+                themselves; a localized surface must render `numeric_value`/`numeric_unit` instead. Example: Est savings of 780
+                ms.
             numeric_value (int | None): The audit's headline figure — the translatable equivalent of `display_value`.
 
                 ⛔ Not derivable from `items`: `total-byte-weight` lists the ten heaviest resources and only eight are returned,

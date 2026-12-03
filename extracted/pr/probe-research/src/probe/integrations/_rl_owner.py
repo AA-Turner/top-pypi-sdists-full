@@ -358,8 +358,11 @@ def build_worker_env(run: Any, environ: Mapping[str, str], *, worker_token_env: 
 
 def _get_run_scoped_token(environ: Mapping[str, str]) -> str | None:
     """The launcher's own credential when it is already this run's (`probe exec` hands a job a `probe_run_`
-    token, which cannot mint another): it records this one run and nothing else."""
-    token = environ.get("PROBE_TOKEN", "")
+    token, which cannot mint another; over ssh it arrives as PROBE_RUN_TOKEN): it records this one run and nothing
+    else."""
+    from probe.sdk.settings.settings import read_env_token
+
+    token = read_env_token(environ) or ""
     return token if token.startswith(RUN_TOKEN_PREFIX) else None
 
 

@@ -96,10 +96,10 @@ def sync_detailed(
 ) -> Response[Error | SetAdsAudienceCrmFeedResponse200]:
     """Fill a Customer Match list automatically from one of your CRM sources.
 
-     za-95 (docs/1006 §72a). Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and
-    the attestation, never a person). Any change to the attestation re-stamps who and when; withdrawing
-    either consent removes everyone at the next sync; changing the stages or the source re-reads the CRM
-    from the start. Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and the attestation, never a
+    person). Any change to the attestation re-stamps who and when; withdrawing either consent removes
+    everyone at the next sync; changing the stages or the source re-reads the CRM from the start.
+    Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
     `crmFeedBadStages`, `audienceDeleted`, `disconnected`.
 
     Args:
@@ -137,10 +137,10 @@ def sync(
 ) -> Error | SetAdsAudienceCrmFeedResponse200 | None:
     """Fill a Customer Match list automatically from one of your CRM sources.
 
-     za-95 (docs/1006 §72a). Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and
-    the attestation, never a person). Any change to the attestation re-stamps who and when; withdrawing
-    either consent removes everyone at the next sync; changing the stages or the source re-reads the CRM
-    from the start. Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and the attestation, never a
+    person). Any change to the attestation re-stamps who and when; withdrawing either consent removes
+    everyone at the next sync; changing the stages or the source re-reads the CRM from the start.
+    Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
     `crmFeedBadStages`, `audienceDeleted`, `disconnected`.
 
     Args:
@@ -173,10 +173,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SetAdsAudienceCrmFeedResponse200]:
     """Fill a Customer Match list automatically from one of your CRM sources.
 
-     za-95 (docs/1006 §72a). Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and
-    the attestation, never a person). Any change to the attestation re-stamps who and when; withdrawing
-    either consent removes everyone at the next sync; changing the stages or the source re-reads the CRM
-    from the start. Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and the attestation, never a
+    person). Any change to the attestation re-stamps who and when; withdrawing either consent removes
+    everyone at the next sync; changing the stages or the source re-reads the CRM from the start.
+    Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
     `crmFeedBadStages`, `audienceDeleted`, `disconnected`.
 
     Args:
@@ -212,10 +212,10 @@ async def asyncio(
 ) -> Error | SetAdsAudienceCrmFeedResponse200 | None:
     """Fill a Customer Match list automatically from one of your CRM sources.
 
-     za-95 (docs/1006 §72a). Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and
-    the attestation, never a person). Any change to the attestation re-stamps who and when; withdrawing
-    either consent removes everyone at the next sync; changing the stages or the source re-reads the CRM
-    from the start. Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
+     Gated on `ads.manage`; audit action `ads.audience_crm_feed_set` (counts and the attestation, never a
+    person). Any change to the attestation re-stamps who and when; withdrawing either consent removes
+    everyone at the next sync; changing the stages or the source re-reads the CRM from the start.
+    Refusals: `audienceHasUploads` (the list holds uploaded people), `crmFeedBadSource`,
     `crmFeedBadStages`, `audienceDeleted`, `disconnected`.
 
     Args:

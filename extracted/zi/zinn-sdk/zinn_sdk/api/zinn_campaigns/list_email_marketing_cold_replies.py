@@ -123,8 +123,8 @@ def sync_detailed(
     replies. A bad filter is refused with `400` naming the field. Rows are kept 13 months.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
         mailbox_id (UUID | Unset):
@@ -173,8 +173,8 @@ def sync(
     replies. A bad filter is refused with `400` naming the field. Rows are kept 13 months.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
         mailbox_id (UUID | Unset):
@@ -218,8 +218,8 @@ async def asyncio_detailed(
     replies. A bad filter is refused with `400` naming the field. Rows are kept 13 months.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
         mailbox_id (UUID | Unset):
@@ -266,8 +266,8 @@ async def asyncio(
     replies. A bad filter is refused with `400` naming the field. Rows are kept 13 months.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListEmailMarketingColdRepliesKind | Unset):
         unread (ListEmailMarketingColdRepliesUnread | Unset):
         mailbox_id (UUID | Unset):

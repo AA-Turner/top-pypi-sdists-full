@@ -179,7 +179,25 @@ def _same_place(a: str, b: str) -> bool:
     cut = lambda u: str(u or '').split('#')[0].split('?')[0].rstrip('/')
     return cut(a) == cut(b)
 
+def listens(port: int) -> bool | None:
+    """Whether anything on this computer listens on TCP `port`, read off Windows' own TCP table - None elsewhere, or where it cannot be read.
+    A connect to a port nobody listens on is refused at once elsewhere; on Windows it is retried for ~2 s, and the task's every read asked
+    the browser of each held step it had - five held steps of browsers an earlier run had opened, 10 s a read (the owner's live app, 2026-12-01)."""
+    if os.name != 'nt': return None
+    try:
+        import ctypes
+        size = ctypes.c_ulong(0); get = ctypes.windll.iphlpapi.GetTcpTable
+        get(None, ctypes.byref(size), False)
+        buf = ctypes.create_string_buffer(size.value + 8192); size = ctypes.c_ulong(len(buf))
+        if get(buf, ctypes.byref(size), False): return None
+        n = ctypes.c_uint32.from_buffer(buf).value
+        rows, want = (ctypes.c_uint32 * (5 * n)).from_buffer(buf, 4), socket.htons(int(port))
+        return any(rows[5 * i] == 2 and rows[5 * i + 2] & 0xffff == want for i in range(n))     # MIB_TCP_STATE_LISTEN, the port in network order
+    except Exception: return None
+
+
 def _listening(port: int, timeout: float = .25) -> bool:
+    if listens(port) is False: return False
     try:
         with socket.create_connection(('127.0.0.1', port), timeout=timeout): return True
     except OSError: return False
@@ -569,6 +587,55 @@ def switch_tab(sid: str, tab: str) -> bool:
     return ok
 
 
+# THE VIEW IS A REGULAR BROWSER ON THE SAME CHROME (the owner, 2026-12-01: "in browser view you can't hit the back button" ... "it can be
+# regular browser inside it no?"): Back, Forward and Reload walk the real history of the tab shown, and a tab is closed or opened in the real
+# Chrome - all over its own DevTools port, so the agent's next command works the same tabs he sees. Never while Taskuary types a sign-in
+NAV = ('back', 'forward', 'reload', 'close', 'new')
+def shown_tab(sid: str) -> str: return his_tab(sid) or active_tab(sid)
+def _target(sid: str, tab: str = '', url: str = '') -> str:
+    "The DevTools target of a view's tab: its id, the page at `url` (the view names tabs t<N>), else the tab shown."
+    ts = pages(sid)
+    if tab and any(t.get('id') == tab for t in ts): return tab
+    return next((t['id'] for t in ts if url and t.get('url') == url), '') or shown_tab(sid)
+def _new_tab(sid: str) -> str:
+    "A blank tab opened in session `sid`'s Chrome - its target id, '' when it did not answer. PUT: Chrome refuses a GET of /json/new."
+    import urllib.request
+    try:
+        q = urllib.request.Request(f'http://127.0.0.1:{cdp_port(sid)}/json/new?about:blank', method='PUT')
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(q, timeout=3) as r: return str(json.loads(r.read()).get('id') or '')
+    except (OSError, ValueError): return ''
+def nav(sid: str, act: str, tab: str = '', url: str = '') -> dict:
+    "His press on the view's bar: `act` (NAV) on the tab shown, or on `tab`/`url` for a close. -> {done, url?} - ValueError says why not."
+    from . import signin
+    if act not in NAV: raise ValueError(f'{act!r} is not a browser button')
+    if sid in FILLING: raise ValueError('Taskuary is typing a sign-in into this page - press it again in a moment')
+    if not state(sid, fresh=True)['open']: raise ValueError('this session has no browser open')
+    _CACHE.pop(sid, None)
+    if act == 'new':
+        if not (t := _new_tab(sid)): raise ValueError('the browser did not open a tab')
+        switch_tab(sid, t)
+        return {'done': True, 'tab': t}
+    if not (t := _target(sid, tab, url)): raise ValueError('the browser has no tab open')
+    if act == 'close':
+        ts = [x['id'] for x in pages(sid)]
+        if len(ts) < 2: raise ValueError("it is the browser's last tab - it closes with the task's agent")
+        _devtools(sid, f'/json/close/{t}')
+        if t == active_tab(sid): switch_tab(sid, next(x for x in ts if x != t))      # ...the agent's own tab: it works the one left shown
+        return {'done': True}
+    try:
+        c = signin.Cdp(devtools_url(sid), t, exact=True)
+        try:
+            if act == 'reload': c.call('Page.reload'); return {'done': True}
+            h = c.call('Page.getNavigationHistory')
+            es, i = h.get('entries') or [], int(h.get('currentIndex', 0)) + (-1 if act == 'back' else 1)
+            if not 0 <= i < len(es): return {'done': False, 'why': f"nothing {'back' if act == 'back' else 'forward'} there"}
+            c.call('Page.navigateToHistoryEntry', {'entryId': es[i]['id']})
+            return {'done': True, 'url': str(es[i].get('url') or '')}
+        finally: c.close()
+    except signin.SignInError as e: raise ValueError(str(e))
+    except Exception as e: logger.debug(f'browser {sid}: {act} did not reach the tab - {e}'); raise ValueError('the browser did not answer')
+
+
 # THE TABS A TURN LEFT ARE CLOSED AS THE NEXT BEGINS (walk 12: three sign-up providers' tabs stood open after the agent had moved on from each):
 # every tab of its browser but the one it works and the ones a step waits on the owner in (browsergate.owner_tabs) is closed. Never at the turn's
 # end, under the words it ended on (walk 13: "open the Trello sign-up tab", closed a beat later) - and the turn that begins is told (tabs_now).
@@ -586,19 +653,24 @@ def tidy(store, tid: int, sid: str) -> list:
     return gone
 
 
+def put_away(store, tid: int, sid: str) -> list:
+    """tidy AS A TURN BEGINS, on every road (general's turn start, a coding CLI's UserPromptSubmit): the addresses of the tabs it closed - a step
+    settled or set aside since holds its tab no longer (owner_tabs), so it goes too. Never raises: a browser that does not answer closes nothing."""
+    try:
+        if sid in FILLING or not state(sid, fresh=True).get('open'): return []
+        was = {t['id']: t.get('url') or 'a blank tab' for t in pages(sid) if t.get('id')}
+        return [was[i] for i in tidy(store, tid, sid) if i in was]
+    except Exception as e: logger.debug(f"task {tid}: the tabs its last turn left were not closed - {e}"); return []
+
+
 def tidy_soon(store, tid: int, sid: str) -> None:
-    "tidy, off the caller's thread - a CLI's turn beginning (hooks: UserPromptSubmit)."
-    def go():
-        try: tidy(store, tid, sid)
-        except Exception as e: logger.debug(f'task {tid}: the tabs its last turn left were not closed - {e}')
-    threading.Thread(target=go, daemon=True, name=f'tidy-tabs-{tid}').start()
+    "put_away, off the caller's thread - a coding CLI's turn beginning (hooks: UserPromptSubmit), whose hook must answer at once."
+    threading.Thread(target=put_away, args=(store, tid, sid), daemon=True, name=f'tidy-tabs-{tid}').start()
 
 
-def tabs_now(store, tid: int, sid: str) -> str:
-    """The tabs of session `sid`'s browser as a turn begins, after the last turn's are put away (tidy) - a fact of the turn, so what it says of
-    a tab is what stands: one a tidy closed is named as closed. '' when the browser lists none."""
-    gone = {t['id']: t.get('url') for t in pages(sid) if t.get('id')}
-    shut = [gone[i] for i in tidy(store, tid, sid) if i in gone]
+def tabs_now(sid: str, shut=()) -> str:
+    """The tabs of session `sid`'s browser as a turn begins, after the last turn's were put away (`shut`, put_away's word) - a fact of the turn,
+    so what it says of a tab is what stands: one closed is named as closed. '' when the browser lists none."""
     ts, on = pages(sid), active_tab(sid)
     if not ts: return ''
     now = '; '.join(f"{t.get('url') or 'a blank tab'}{' (the one you work)' if t.get('id') == on else ''}" for t in ts)
@@ -725,8 +797,9 @@ _BEGAN = {}                     # sid -> when the session's last browser command
 def _devtools(sid: str, path: str):
     "One answer of session `sid`'s own Chrome on its DevTools port (/json/version, /json/list) - None when it does not answer."
     import urllib.request
+    if listens(port := cdp_port(sid)) is False: return None
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{cdp_port(sid)}{path}', timeout=3) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{port}{path}', timeout=3) as r:
             return json.loads(r.read())
     except (OSError, ValueError): return None
 
@@ -923,7 +996,7 @@ def your_turn(store, tid: int, sid: str, what: str = '', watch=..., ended: bool 
 HAND_LINE = ("hand_over (`what`: the step in a few words, as the page shows it; `site`: the domain, for a sign-in) is for a step on a page only "
              "the owner can do - a sign-in or a code you cannot type, an \"I'm not a robot\" check, paying, a fact only he knows: Taskuary "
              "signs in by itself where it can, else hands him one card on that tab, and tells you when it is done. ")
-HANDED = 'Handed to the owner as one card: "{what}". {place} That tab is his until he presses I\'m done; you are told then.'
+HANDED = 'Handed to the owner as one card: "{what}", on his screen with the page open beside it. That tab is his until he presses I\'m done; you are told then.'
 SIGNING = 'Taskuary is signing in to {site} with what it keeps, in that tab; you are told when it is in.'
 def handing(store, tid: int) -> dict | None:
     "The step task `tid` has handed its owner on a page that he has not answered yet - a sign-in or a your-turn - or None."
@@ -958,8 +1031,8 @@ def left_on_signin(store, tid: int, sid: str) -> bool:
 
 def hand_over(store, tid: int, what: str = '', site: str = '', sid: str = None, watch=..., sign_in: bool = False, ended: bool = False) -> dict:
     """Hand task `tid`'s owner the step `what` on its browser's page - done by Taskuary itself where it can (a saved sign-in), else one card.
-    `site`: the domain the agent names for a sign-in ('new:<site>' a sign-up, as the old marker claimed it). `sign_in`: a sign-in that names no
-    site - a bare marker, or a turn that ended on a login form - read off the page (signin.needs). `ended`: the agent's turn ended on it (a marker),
+    `site`: the domain the agent names for a sign-in. `sign_in`: a sign-in that names no
+    site - a turn that ended on a login form - read off the page (signin.needs). `ended`: the agent's turn ended on it,
     so its answer only handed the step over; called mid-turn (the tool), the turn goes on and its answer is its own. -> {ok, says} or {ok: False, why}."""
     from . import signin, workerstate as ws
     what, site = ' '.join(str(what or '').split())[:300], ' '.join(str(site or '').split())[:200]
@@ -976,11 +1049,13 @@ def hand_over(store, tid: int, what: str = '', site: str = '', sid: str = None, 
     if (bad := page_error(sid)): return {'ok': False, 'why': f'nothing was handed to him - {bad.removeprefix("TASKUARY: ")}'}
     # ...NOR, WHERE A SERVICE WITH A CARD IS NOT CONNECTED, BEFORE HIS PRESS ON ITS CARD HANDED THE ACT OVER (browsergate.card_first). A connected
     # one's sign-in, where reading his own page needs it, is his step like any other (the owner, 2026-11-25: "if it can read my posts, then it
-    # should read it") - only its act is its card's (browsergate.card_site)
+    # should read it") - only its act is its card's (browsergate.card_site) - unless Taskuary reads that service itself (browsergate.read_card:
+    # the owner, 2026-12-02), where a sign-in page's own address, query and all (page_url), says which service it signs in to
     # ...NOR THE PRESS ITS GATE JUST ANSWERED WITH A FACT, WHILE THAT FACT STANDS (browsergate.refused_press): the same answer at this door
-    from .browsergate import asked, card_act, card_first, refused_press
+    from .browsergate import _site, asked, card_act, card_first, refused_press, shared_signin
     url = state(sid, fresh=True).get('url')
-    if (fact := card_first(store, tid, url) or card_act(store, url, what, said=asked(store, tid)) or refused_press(store, tid, sid, what)):
+    whole = (w if _site(w := page_url(sid)) == _site(url) else url) if shared_signin(url) else url
+    if (fact := card_first(store, tid, whole) or card_act(store, url, what, said=asked(store, tid)) or refused_press(store, tid, sid, what)):
         return {'ok': False, 'why': f'nothing was handed to him - {fact}'}
     # ...A SITE NAMED IS A SIGN-IN ONLY ON A PAGE THAT ASKS ONE (walk 10: "Enter your date of birth" on signup.live.com, named with its site,
     # took the saved sign-in's road and answered "Taskuary is signing in" while the step went to him): a page read with no box a sign-in
@@ -988,15 +1063,14 @@ def hand_over(store, tid: int, what: str = '', site: str = '', sid: str = None, 
     # ...AND ONLY A PAGE THAT SHOWS A PASSWORD OR A CODE BOX (walk 11, 2026-11-23: a post's submit page, its title box read as a user name and an
     # unreadable page taken on the agent's word, took the saved sign-in's road - the user name went into the title and the post was sent). A
     # page that cannot be read is never a sign-in: it is his turn, and nothing is typed
-    if sign_in or signin.signing_up(site) or (site and signin.shows_signin(sid)): signin.needs(store, tid, sid, site, what=what, watch=watch, ended=ended)
+    if sign_in or (site and signin.shows_signin(sid)): signin.needs(store, tid, sid, site, what=what, watch=watch, ended=ended)
     else: your_turn(store, tid, sid, what, watch=watch, ended=ended)
     # ...nothing raised for him: the saved sign-in is going in (signin._auto), and its end tells the agent
     if not (h := handing(store, tid)): return {'ok': True, 'auto': True, 'says': SIGNING.format(site=signin.clean_claim(site) or 'the site')}
-    # ...and where its card stands, as the line has it (pagestep: on his screen with its page, or in line behind what waits) - never a card
-    # claimed that is not drawn
-    from . import pagestep
+    from . import pagestep, presswait
     pagestep.sync(store, tid)
-    return {'ok': True, 'says': HANDED.format(what=h.get('Text') or what or 'the step on the page', place=pagestep.place(store, tid, h['RequestId']))}
+    presswait.raised(pagestep.card_id(store, tid, h['RequestId']))     # ...this call's card, whichever road filed it: it holds the call (agenttools.held)
+    return {'ok': True, 'says': HANDED.format(what=h.get('Text') or what or 'the step on the page')}
 
 
 def page_url(sid: str) -> str:
@@ -1190,7 +1264,6 @@ def launch(sid: str, url: str) -> bool:
 # sandbox and died - "Auto-launch failed: CDP response channel closed" on every open, so no page ever opened on that AI. `taskuary
 # --browser <url>` reaches the server, which is outside the sandbox, and it opens the page by the same launch; the agent goes on with
 # agent-browser against the browser that is then up.
-ASK_LINE = ''
 OPEN_HOOK = 'the `browser` tool opens one at its first open'
 def ask_open(sid: str, url: str) -> dict:
     "The agent asked for a page: launch the session's browser on it, or point the one already up at it. {url, launched} - ValueError says why not."
@@ -1208,6 +1281,23 @@ def ask_open(sid: str, url: str) -> dict:
         close(sid)
         if start(sid, u): return {'url': u, 'launched': True}
         raise ValueError(failed_why(sid))
+
+
+# ...AND HIS PRESS OF A WEB LINK IN THE TASK'S CHAT OPENS IT THERE TOO (the owner, 2026-12-01: a framed preview and "Open in browser" were
+# "useless. if they do that it won't be sent back to taskuary"): the task's own browser - its agent's run brought back where it had idled out,
+# as the card's Open the page brings it (pagestep.open_page) - so the page he opens is the one the agent sees and can go on from
+def open_link(store, tid: int, url: str) -> dict:
+    "His chat link on task `tid`, in its browser. -> {ok, url, sid} or {ok: False, why}."
+    from . import general, workerstate as ws
+    tid, task = int(tid), store.get_task(int(tid)) or {}
+    if (s := ws._live(tid)) is None:
+        if not general.handles(task): return {'ok': False, 'why': "this task has no agent running to open it beside - start it, and its browser opens it"}
+        try: s = general.start_session(store, tid, actor='owner')
+        except ValueError as e: return {'ok': False, 'why': f'its agent could not be started - {e}'}
+    # ...in a tab of its own where the browser is up, as a link opens in a browser: the page the agent works stays where it was
+    try: u = navigate(s.sid, url) if state(s.sid, fresh=True).get('open') and nav(s.sid, 'new') else ask_open(s.sid, url)['url']
+    except ValueError as e: return {'ok': False, 'why': str(e)}
+    return {'ok': True, 'url': u, 'sid': s.sid}
 
 
 # A REAL CHROME, ON A DESKTOP OF ITS OWN (the owner, 2026-11-16: a site's "Verify you are human" looped however often he clicked it in the
@@ -1597,7 +1687,7 @@ def how() -> str:
     "How to drive the browser: the guide's text, read when the work needs a page (guides.py)."
     return ('The `browser` tool drives this task\'s tab - already bound and restored. Searching and reading PUBLIC pages needs no '
             'browser (your own web search and fetch read them); a page behind a sign-in (a portal, an account) opens here. '
-            + ASK_LINE + OWN_ONLY + TABS_LINE + DOWNLOADS_LINE.format(folder=downloads()) +
+            + OWN_ONLY + TABS_LINE + DOWNLOADS_LINE.format(folder=downloads()) +
             'Taskuary itself is already running, with its own server. '
             'A password, a 2FA code or a card number is not an agent\'s to type or to ask for. '
             # THE SIGN-IN IS TASKUARY'S (signin.py): the agent only says WHERE. The server types it - from the owner's vault or
@@ -1626,7 +1716,7 @@ SIGNUP_LINE = ("A SIGN-UP: with every box but the password filled, call `browser
                "signed in. A code the site emails is typed by Taskuary. ")
 SIGNIN_LINE = ("A SIGN-IN needs no password of yours: hand_over with its `site`, on its sign-in page in this browser, has Taskuary sign in with "
                "what it keeps, else the owner. A password, or where one is kept, is not asked of him here; a sign-in worked from a shell has none. "
-               # ...AND A SIGN-UP (signin.new_account, 2026-11-16): nine forms were handed back for him to type a password into
+               # ...AND A SIGN-UP (signin.signup, 2026-11-16): nine forms were handed back for him to type a password into
                + SIGNUP_LINE)
 # ...AND AN ANSWER THAT ASKED FOR ONE ALL THE SAME IS TAKEN BACK BY ITS AGENT (hooks.judge_ended; five recorded walks, 2026-11-11: with the
 # line above in its prompt an agent still fetched the form from its shell and asked the owner to paste the password, four times of five)

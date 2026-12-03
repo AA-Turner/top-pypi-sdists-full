@@ -13,8 +13,8 @@ T = TypeVar("T", bound="CampaignDeliveryCounts")
 class CampaignDeliveryCounts:
     """⛔ `sent` is NOT `delivered`. `sent` means a provider accepted the hand-off; `delivered` means the receiving server
     accepted it, which arrives later by webhook. A screen showing "delivered" the second a send finishes is reporting
-    the first number under the second name. `clicked` (docs/1000 §3) counts recipients who clicked a link at least once
-    (it is not a status: a clicker also counts as opened).
+    the first number under the second name. `clicked` counts recipients who clicked a link at least once (it is not a
+    status: a clicker also counts as opened).
 
     """
 

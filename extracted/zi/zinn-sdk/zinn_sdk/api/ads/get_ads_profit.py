@@ -79,15 +79,15 @@ def sync_detailed(
 ) -> Response[AdsProfit | Error]:
     """Profit bidding (POAS) — value basis, product costs, fee estimates and the margin sent.
 
-     Gated on `ads.view` (docs/1006 §68, za-189). With `value_basis` `profit`, every checkout sale
-    (Stripe, Paddle, Freemius) uploads to the network as its MARGIN: price minus the tax inside it, the
-    provider's fee (reported by Paddle and Freemius, else the source's estimate), the product's cost
-    (`products`, in the sale's currency, else `default_cost_bp` of the price) and any refund — so tROAS
-    optimises profit, not revenue. `summary` is the last `summary.days` of checkout sales: revenue
-    against the margin, per currency, and the products sold that have no cost yet. An account on a
-    network other than Google or Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write
-    naming a duplicate or blank product, or another account's checkout source, is a `422`
-    `refusal.adsconnect.profitBadSettings` (FIX-189).
+     Gated on `ads.view`. With `value_basis` `profit`, every checkout sale (Stripe, Paddle, Freemius)
+    uploads to the network as its MARGIN: price minus the tax inside it, the provider's fee (reported by
+    Paddle and Freemius, else the source's estimate), the product's cost (`products`, in the sale's
+    currency, else `default_cost_bp` of the price) and any refund — so tROAS optimises profit, not
+    revenue. `summary` is the last `summary.days` of checkout sales: revenue against the margin, per
+    currency, and the products sold that have no cost yet. An account on a network other than Google or
+    Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write naming a duplicate or blank
+    product, or another account's checkout source, is a `422` `refusal.adsconnect.profitBadSettings`
+    (FIX-189).
 
     Args:
         connection_id (UUID):
@@ -118,15 +118,15 @@ def sync(
 ) -> AdsProfit | Error | None:
     """Profit bidding (POAS) — value basis, product costs, fee estimates and the margin sent.
 
-     Gated on `ads.view` (docs/1006 §68, za-189). With `value_basis` `profit`, every checkout sale
-    (Stripe, Paddle, Freemius) uploads to the network as its MARGIN: price minus the tax inside it, the
-    provider's fee (reported by Paddle and Freemius, else the source's estimate), the product's cost
-    (`products`, in the sale's currency, else `default_cost_bp` of the price) and any refund — so tROAS
-    optimises profit, not revenue. `summary` is the last `summary.days` of checkout sales: revenue
-    against the margin, per currency, and the products sold that have no cost yet. An account on a
-    network other than Google or Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write
-    naming a duplicate or blank product, or another account's checkout source, is a `422`
-    `refusal.adsconnect.profitBadSettings` (FIX-189).
+     Gated on `ads.view`. With `value_basis` `profit`, every checkout sale (Stripe, Paddle, Freemius)
+    uploads to the network as its MARGIN: price minus the tax inside it, the provider's fee (reported by
+    Paddle and Freemius, else the source's estimate), the product's cost (`products`, in the sale's
+    currency, else `default_cost_bp` of the price) and any refund — so tROAS optimises profit, not
+    revenue. `summary` is the last `summary.days` of checkout sales: revenue against the margin, per
+    currency, and the products sold that have no cost yet. An account on a network other than Google or
+    Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write naming a duplicate or blank
+    product, or another account's checkout source, is a `422` `refusal.adsconnect.profitBadSettings`
+    (FIX-189).
 
     Args:
         connection_id (UUID):
@@ -152,15 +152,15 @@ async def asyncio_detailed(
 ) -> Response[AdsProfit | Error]:
     """Profit bidding (POAS) — value basis, product costs, fee estimates and the margin sent.
 
-     Gated on `ads.view` (docs/1006 §68, za-189). With `value_basis` `profit`, every checkout sale
-    (Stripe, Paddle, Freemius) uploads to the network as its MARGIN: price minus the tax inside it, the
-    provider's fee (reported by Paddle and Freemius, else the source's estimate), the product's cost
-    (`products`, in the sale's currency, else `default_cost_bp` of the price) and any refund — so tROAS
-    optimises profit, not revenue. `summary` is the last `summary.days` of checkout sales: revenue
-    against the margin, per currency, and the products sold that have no cost yet. An account on a
-    network other than Google or Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write
-    naming a duplicate or blank product, or another account's checkout source, is a `422`
-    `refusal.adsconnect.profitBadSettings` (FIX-189).
+     Gated on `ads.view`. With `value_basis` `profit`, every checkout sale (Stripe, Paddle, Freemius)
+    uploads to the network as its MARGIN: price minus the tax inside it, the provider's fee (reported by
+    Paddle and Freemius, else the source's estimate), the product's cost (`products`, in the sale's
+    currency, else `default_cost_bp` of the price) and any refund — so tROAS optimises profit, not
+    revenue. `summary` is the last `summary.days` of checkout sales: revenue against the margin, per
+    currency, and the products sold that have no cost yet. An account on a network other than Google or
+    Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write naming a duplicate or blank
+    product, or another account's checkout source, is a `422` `refusal.adsconnect.profitBadSettings`
+    (FIX-189).
 
     Args:
         connection_id (UUID):
@@ -189,15 +189,15 @@ async def asyncio(
 ) -> AdsProfit | Error | None:
     """Profit bidding (POAS) — value basis, product costs, fee estimates and the margin sent.
 
-     Gated on `ads.view` (docs/1006 §68, za-189). With `value_basis` `profit`, every checkout sale
-    (Stripe, Paddle, Freemius) uploads to the network as its MARGIN: price minus the tax inside it, the
-    provider's fee (reported by Paddle and Freemius, else the source's estimate), the product's cost
-    (`products`, in the sale's currency, else `default_cost_bp` of the price) and any refund — so tROAS
-    optimises profit, not revenue. `summary` is the last `summary.days` of checkout sales: revenue
-    against the margin, per currency, and the products sold that have no cost yet. An account on a
-    network other than Google or Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write
-    naming a duplicate or blank product, or another account's checkout source, is a `422`
-    `refusal.adsconnect.profitBadSettings` (FIX-189).
+     Gated on `ads.view`. With `value_basis` `profit`, every checkout sale (Stripe, Paddle, Freemius)
+    uploads to the network as its MARGIN: price minus the tax inside it, the provider's fee (reported by
+    Paddle and Freemius, else the source's estimate), the product's cost (`products`, in the sale's
+    currency, else `default_cost_bp` of the price) and any refund — so tROAS optimises profit, not
+    revenue. `summary` is the last `summary.days` of checkout sales: revenue against the margin, per
+    currency, and the products sold that have no cost yet. An account on a network other than Google or
+    Microsoft is a `422` `refusal.adsconnect.platformNotSupported`; a write naming a duplicate or blank
+    product, or another account's checkout source, is a `422` `refusal.adsconnect.profitBadSettings`
+    (FIX-189).
 
     Args:
         connection_id (UUID):

@@ -16,8 +16,8 @@ T = TypeVar("T", bound="AdsSiteGuardSettings")
 
 @_attrs_define
 class AdsSiteGuardSettings:
-    """za-207 (docs/1006 §64a): hosting-aware ads for one account. Every number is the customer's own; `recommended` holds
-    our defaults (for "Reset to recommended") and `bounds` the accepted range. The guard reads the stored values.
+    """hosting-aware ads for one account. Every number is the customer's own; `recommended` holds our defaults (for "Reset
+    to recommended") and `bounds` the accepted range. The guard reads the stored values.
 
         Attributes:
             auto (bool): Pause the ads of a site we host while it is down or slow (default on).

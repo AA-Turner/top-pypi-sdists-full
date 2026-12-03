@@ -1,5 +1,5 @@
 """VendorScanner: only the shared rules with a maker's fixed shape (`sk-…`, `hf_…`, `probe_…`, a PEM block), keyword-gated,
-no decoding. What source files and output files get: ~8x cheaper than the full rules, and it never reads code as a key (T51)."""
+no decoding. What output files get: ~8x cheaper than the full rules (T51)."""
 
 from __future__ import annotations
 

@@ -1,8 +1,7 @@
 """Subagents plugin: background sub-agents that run while the parent keeps working.
 
-The third piece of the multi-agent toolkit — **handoff** transfers the
-conversation, **agent-as-tool** delegates and *waits*, ``Subagents`` delegates
-*without* waiting: ``spawn_subagent`` returns immediately and the child runs
+The second piece of the multi-agent toolkit — **agent-as-tool** delegates and
+*waits*, ``Subagents`` delegates *without* waiting: ``spawn_subagent`` returns immediately and the child runs
 concurrently on the event loop while the parent continues its own turns.
 
 Results re-enter the conversation through existing seams only — never as a
@@ -53,6 +52,7 @@ from typing import (
     Awaitable,
     Callable,
     Literal,
+    Mapping,
     Sequence,
 )
 
@@ -60,7 +60,6 @@ from .. import events
 from ..approvals import Verdict
 from ..exceptions import RunCancelled, UserError
 from ..guardrails import Continue
-from ..handoff import Handoff, build_handoff_tool
 from ..hooks import AgentHooks
 from ..messages import ToolCall, user
 from ..reliability import DEFAULT_MAX_TURNS, CancelToken, RunBudget
@@ -180,7 +179,7 @@ class ChildSpec:
 
     context: Literal["fresh", "fork"] = "fresh"
     """What the task was spawned as, on every leg of it: ``"fresh"``, a child
-    that sees only its prompt, or ``"fork"`` (:attr:`Subagents.fork`), the
+    that sees only its prompt, or ``"fork"`` (:attr:`Subagents.allow_fork`), the
     spawning agent itself going on from the parent's conversation."""
 
     seed: ForkSeed | None = None
@@ -323,8 +322,7 @@ _OWN_TOOLS = frozenset(
 _FORK_HEAD = (
     "The conversation above is context you share with the agent that started "
     "you. It carries on separately: it sees none of your work, only your "
-    "final message. You cannot start or manage subagents, or transfer the "
-    "conversation.\n\nYour task:\n"
+    "final message. You cannot start or manage subagents.\n\nYour task:\n"
 )
 
 
@@ -337,20 +335,14 @@ def _message(rec: _Record) -> str:
 
 def _forked(agent: "Agent[Any]") -> "Agent[Any]":
     """``agent`` as its fork runs: the same agent, tools and all, with a tool
-    guardrail refusing this plugin's tools and every handoff. Refused, not
-    removed: a fork's tool list must stay the parent's (prompt cache)."""
-    handoffs = {
-        build_handoff_tool(h if isinstance(h, Handoff) else Handoff(target=h)).name
-        for h in agent.handoffs
-    }
+    guardrail refusing this plugin's tools. Refused, not removed: a fork's
+    tool list must stay the parent's (prompt cache)."""
 
     def fork_limits(
         call: ToolCall, args: dict[str, Any], ctx: RunContext[Any]
     ) -> Verdict | None:
         if call.name in _OWN_TOOLS:
             return Verdict("deny", "a fork cannot start or manage subagents")
-        if call.name in handoffs:
-            return Verdict("deny", "a fork cannot transfer the conversation")
         return None
 
     return agent.clone(tool_guardrails=[*agent.tool_guardrails, fork_limits])
@@ -362,8 +354,7 @@ class _Registry:
     ``records`` holds what this run has seen: its outcomes stay here for
     ``wait_subagents``. ``running`` holds the children still executing. In
     detached mode it is the plugin's dict for the session, shared by every
-    run of that conversation (and by an agent handed back to), so a later
-    run sees, steers, cancels and counts children an earlier one spawned.
+    run of that conversation, so a later run sees, steers, cancels and counts children an earlier one spawned.
     """
 
     def __init__(
@@ -406,8 +397,8 @@ class _Registry:
     def next_id(self, entries: Sequence[TranscriptEntry]) -> str:
         """The next task id. Numbering goes on from the transcript's last
         one, so an id names one task for as long as the conversation lasts:
-        a session's later runs, a resumed run's fresh registry and an agent
-        handed back to never give out a ``t1`` the transcript already has.
+        a session's later runs and a resumed run's fresh registry never give
+        out a ``t1`` the transcript already has.
         The count kept here covers spawns whose results are not in it yet
         (several in one turn), and so do the ones this run knows of that
         another run of the conversation spawned (running, or since ended)."""
@@ -508,13 +499,19 @@ def _running_summary(records: Sequence[_Record]) -> str:
 # instructions
 # --------------------------------------------------------------------------- #
 
+# When to delegate, and the run's facts. How to write a brief lives in the
+# spawn tool's ``prompt`` description; what a fork costs, in ``context``'s.
 _INSTRUCTIONS_COMMON = (
     "## Background subagents\n"
-    "You can delegate self-contained tasks to background subagents with "
-    "`spawn_subagent`: spawn early, then keep doing your own work while they "
-    "run; each report arrives as a `[subagent …]` message. A subagent may not "
-    "get approval for tools that need it, so delegate only work its tools "
-    "can do unattended."
+    "`spawn_subagent` starts a subagent in the background; its report "
+    "arrives as a `[subagent …]` message. Delegate work that is independent "
+    "and substantial, strands that can run side by side, a check that needs "
+    "an independent view, or work for another agent or model on offer. Do "
+    "it yourself for what a few tool calls finish, a lookup whose place you "
+    "know, a check you can run, work bound up with your edits, or anything "
+    "that needs back-and-forth with the user. When in doubt, do it yourself. "
+    "A subagent's tool calls that need approval may be refused or left "
+    "waiting, so prefer work it can do without approval."
 )
 
 _INSTRUCTIONS_BOUNDED = (
@@ -526,8 +523,10 @@ _INSTRUCTIONS_BOUNDED = (
 
 _INSTRUCTIONS_DETACHED = (
     _INSTRUCTIONS_COMMON
-    + "\nYou may finish your reply while subagents are still running; their "
-    "reports will arrive as later messages."
+    + "\nYou may end your reply while subagents run. With nothing else to "
+    "do, end it, say what you started, and take each report up when it "
+    "arrives. Call `wait_subagents` only when a later step of this reply "
+    "needs a result."
 )
 
 
@@ -542,8 +541,8 @@ class Subagents:
 
     ``Subagents([researcher, coder])`` offers a catalog the model picks from
     by ``Agent.name``; bare ``Subagents()`` spawns a clone of the *current*
-    agent with ``plugins`` and ``handoffs`` stripped (no recursive spawning,
-    no shared plugin state) — everything else (model, instructions, tools,
+    agent with ``plugins`` stripped (no recursive spawning, no shared plugin
+    state) — everything else (model, instructions, tools,
     workspace, hooks, guardrails) carries over.
 
     See the module docstring for the bounded/detached lifecycle split.
@@ -590,18 +589,31 @@ class Subagents:
 
     name: str = "subagents"
 
-    fork: bool = False
-    """Offer ``spawn_subagent(context="fork")`` as well: a child that is the
-    current agent itself, going on from the conversation as it stood before
-    the spawning turn, then its task. It has the parent's tools, but may not
-    use this plugin's or hand off. With a ``run_child`` override, setting it
-    promises the override runs a fork from :attr:`ChildSpec.seed`."""
+    allow_fork: bool = False
+    """Let the model choose ``spawn_subagent(context="fork")`` as well as a
+    fresh child: the current agent itself, going on from the conversation as
+    it stood before the spawning turn, then its task. It has the parent's
+    tools, but may not use this plugin's. With a ``run_child``
+    override, setting it promises the override runs a fork from
+    :attr:`ChildSpec.seed`."""
 
-    models: Sequence[str] = ()
+    models: Sequence[str] | Mapping[str, str] = ()
     """The models a spawn may run its child on: ``spawn_subagent`` then takes
     ``model``, one of these, with either ``context``. Each is what
     ``Agent.model`` accepts (``"vendor:model"``): the child, and each
-    follow-up of it, is a clone on that model. Empty: no ``model`` parameter."""
+    follow-up of it, is a clone on that model. Empty: no ``model`` parameter.
+    A mapping gives each a short note on what it is or is good for, listed
+    in the parameter's description (an empty note lists nothing; whitespace,
+    line breaks included, folds to single spaces)."""
+
+    current_model: Callable[[RunContext[Any]], str | None] | None = None
+    """Which of :attr:`models` the run is on: called with its context when
+    the run sets the plugin up, and that model is marked "(yours)" in the
+    ``model`` parameter's description. ``None``, a name not on offer, or a
+    call that raises marks none. The only source: nothing is read from
+    ``Agent.model`` (pass ``lambda ctx: ctx.agent.model`` where that is one
+    of the names). ``lovia.web``'s ``default_app`` sets it to the chat's
+    model."""
 
     # Strong refs to detached children so they survive run teardown: the event
     # loop holds tasks only weakly. Object-level on purpose:
@@ -624,6 +636,8 @@ class Subagents:
 
         if isinstance(self.models, str):  # one name, not its characters
             self.models = (self.models,)
+        elif isinstance(self.models, Mapping):  # one line per model
+            self.models = {k: " ".join(v.split()) for k, v in self.models.items()}
         agents = (self.agents,) if isinstance(self.agents, Agent) else self.agents
         catalog: dict[str, Agent[Any]] = {}
         for agent in agents:
@@ -711,7 +725,7 @@ class Subagents:
 
         return PluginInstance(
             tools=[
-                self._spawn_tool(registry),
+                self._spawn_tool(registry, self._yours(ctx)),
                 self._wait_tool(registry),
                 self._send_tool(registry),
                 self._cancel_tool(registry),
@@ -737,9 +751,8 @@ class Subagents:
                 )
             return child
         # Self-clone mode: the current agent minus plugins (no recursive
-        # spawning, no shared plugin state) and handoffs (a child must answer,
-        # not transfer a conversation nobody is having with it).
-        return ctx.agent.clone(name=f"{ctx.agent.name}-sub", plugins=[], handoffs=[])
+        # spawning, no shared plugin state).
+        return ctx.agent.clone(name=f"{ctx.agent.name}-sub", plugins=[])
 
     async def _drive(
         self,
@@ -864,19 +877,35 @@ class Subagents:
         else:
             rec.mailbox_token = ctx.mailbox.push(rec.text, origin="subagent")
 
-    def _spawn_tool(self, registry: _Registry) -> Tool:
-        if self.fork:
+    def _yours(self, ctx: RunContext[Any]) -> str | None:
+        """The model on offer this run is on, by :attr:`current_model`."""
+        if self.current_model is None or not self.models:
+            return None
+        try:
+            name = self.current_model(ctx)
+        except Exception:
+            log.debug("subagents: current_model failed", exc_info=True)
+            return None
+        if name is None or (isinstance(name, str) and name in self.models):
+            return name
+        log.debug("subagents: current_model %r is not on offer", name)
+        return None
+
+    def _spawn_tool(self, registry: _Registry, yours: str | None) -> Tool:
+        brief = (
+            "the goal, what done looks like, what to leave alone, and what "
+            "its final report must contain."
+        )
+        if self.allow_fork:
             prompt_help = (
-                "The task for the subagent. A fresh one sees nothing else — "
-                "include every fact and constraint it needs; a fork already "
-                "has this conversation. Say what its final report should "
-                "contain."
+                f"The task for the subagent: {brief} A fresh one sees nothing "
+                "else — include every fact and constraint it needs; a fork "
+                "already has this conversation."
             )
         else:
             prompt_help = (
-                "The full, self-contained task for the subagent. It sees "
-                "nothing else — include every fact and constraint it needs, "
-                "and say what its final report should contain."
+                f"The full, self-contained task for the subagent: {brief} It "
+                "sees nothing else — include every fact and constraint it needs."
             )
         properties: JsonObject = {
             "prompt": {"type": "string", "description": prompt_help}
@@ -887,13 +916,13 @@ class Subagents:
                 "type": "string",
                 "enum": sorted(self._catalog),
                 "description": "Which subagent to spawn."
-                + (" Fresh only." if self.fork else ""),
+                + (" Fresh only." if self.allow_fork else ""),
             }
             # A fork is always this agent: agent is required of fresh ones
             # only, which the schema cannot say.
-            if len(self._catalog) > 1 and not self.fork:
+            if len(self._catalog) > 1 and not self.allow_fork:
                 required = ["agent", "prompt"]
-        if self.fork:
+        if self.allow_fork:
             properties["context"] = {
                 "type": "string",
                 "enum": ["fresh", "fork"],
@@ -905,21 +934,28 @@ class Subagents:
                     "it stood before your current turn, then your prompt — "
                     "for work that builds on what is established here, or "
                     "several branches from the same point. Not for a second "
-                    "opinion: a fork shares your assumptions."
+                    "opinion: a fork shares your assumptions. A fork reads "
+                    "this whole conversation, so its cost grows with the "
+                    "conversation: when a few paragraphs of background are "
+                    'enough, use "fresh" and put them in your prompt.'
                 ),
             }
         if self.models:
             model_help = "Which model the subagent runs on; omit it to keep its own"
-            if self.fork:
+            if self.allow_fork:
                 model_help += (
                     " (a fork's is yours). Either context takes any model, but "
-                    "a fork on a model other than yours reads this whole "
-                    "conversation again at full price: for a little "
-                    "background, use a fresh subagent and put the background "
-                    "in your prompt."
+                    "a fork on a model other than yours cannot reuse your "
+                    "prompt cache."
                 )
             else:
                 model_help += "."
+            notes = self.models if isinstance(self.models, Mapping) else {}
+            for name in self.models:
+                note = notes.get(name, "")
+                if note or name == yours:
+                    mark = " (yours)" if name == yours else ""
+                    model_help += f"\n- {name}{mark}" + (f": {note}" if note else "")
             properties["model"] = {
                 "type": "string",
                 "enum": list(self.models),
@@ -930,7 +966,7 @@ class Subagents:
             prompt = str(args.get("prompt") or "").strip()
             if not prompt:
                 return "Nothing spawned: the prompt was empty."
-            kind = (args.get("context") or "fresh") if self.fork else "fresh"
+            kind = (args.get("context") or "fresh") if self.allow_fork else "fresh"
             if kind not in ("fresh", "fork"):
                 return 'Nothing spawned: context must be "fresh" or "fork".'
             if kind == "fork" and args.get("agent") is not None:
@@ -940,7 +976,9 @@ class Subagents:
                 )
             # Not checked against the schema before this call: checked here.
             model = args.get("model") if self.models else None
-            if model is not None and model not in self.models:
+            if model is not None and not (
+                isinstance(model, str) and model in self.models
+            ):
                 return (
                     f"Nothing spawned: unknown model {model!r} (available: "
                     f"{', '.join(self.models)})."
@@ -987,16 +1025,15 @@ class Subagents:
             return (
                 f"Subagent {rec.id} ({rec.agent_name}) started in the "
                 f"background [spawn {rec.spawn_id}]; its report will arrive "
-                "as a message when it finishes. Keep working in the meantime."
+                "as a message when it finishes."
             )
 
         return Tool(
             name=_SPAWN,
             description=(
-                "Start a background subagent on a self-contained task and "
-                "return immediately with its id. The subagent runs while you "
-                "continue working; its report arrives as a later message (or "
-                "via wait_subagents)."
+                "Start a background subagent on a task and return immediately "
+                "with its id. It runs on its own; its report arrives as a "
+                "later message (or via wait_subagents)."
             ),
             parameters={
                 "type": "object",
@@ -1113,10 +1150,10 @@ class Subagents:
             started=time.monotonic(),
             ended=True,
             collected=True,  # its report was delivered back then
-            # With fork off the argument was ignored: a fresh child ran. Its
-            # model, likewise, only while it is still on offer.
-            fork=self.fork and args.get("context") == "fork",
-            model=model if model in self.models else None,
+            # With allow_fork off the argument was ignored: a fresh child ran.
+            # Its model, likewise, only while it is still on offer.
+            fork=self.allow_fork and args.get("context") == "fork",
+            model=model if isinstance(model, str) and model in self.models else None,
         )
 
     # -- wait / cancel ---------------------------------------------------- #

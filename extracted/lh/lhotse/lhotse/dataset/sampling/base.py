@@ -6,7 +6,18 @@ from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from math import isclose
-from typing import Any, Callable, Dict, Iterable, Literal, Optional, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Literal,
+    NoReturn,
+    Optional,
+    Tuple,
+    Union,
+)
 
 import torch
 from torch import distributed as dist
@@ -14,9 +25,84 @@ from torch.utils.data import Sampler
 
 from lhotse.cut import Cut, CutSet
 from lhotse.cut.text import TextExample
-from lhotse.lazy import Dillable
+from lhotse.lazy import Dillable, IteratorNode
 from lhotse.manipulation import combine
 from lhotse.utils import Seconds, exactly_one_not_null, ifnone, is_none_or_gt
+
+
+def _capture_source_state(src) -> Optional[dict]:
+    from lhotse.checkpoint import collect_state_dict
+
+    if isinstance(src, CutSet):
+        return src.state_dict()
+    if isinstance(src, IteratorNode):
+        return collect_state_dict(src)
+    return None
+
+
+def capture_sources_state(sources) -> Optional[list]:
+    if not isinstance(sources, (list, tuple)):
+        return None
+
+    states = []
+    has_any_state = False
+    for src in sources:
+        try:
+            state = _capture_source_state(src)
+        except Exception:
+            state = None
+        states.append(state)
+        has_any_state = has_any_state or state is not None
+    return states if has_any_state else None
+
+
+def restore_sources_state(sources, cuts_state: Optional[list]) -> None:
+    from lhotse.checkpoint import restore_state_dict
+
+    if cuts_state is None:
+        return
+    for src, state in zip(sources, cuts_state):
+        if state is None:
+            continue
+        if isinstance(src, CutSet):
+            src.load_state_dict(state)
+        elif isinstance(src, IteratorNode):
+            restore_state_dict(src, state)
+
+
+def has_graph_restorable_sources(sources) -> bool:
+    """
+    Return ``True`` when every source can be checkpointed in constant time.
+
+    Sampler checkpoints rebuild buffered examples from graph tokens, which requires
+    indexed lazy sources such as ``CutSet.from_file(..., indexed=True)`` or
+    ``CutSet.from_shar(..., indexed=True)``.
+    """
+    return len(sources) > 0 and all(
+        getattr(src, "has_constant_time_access", False) for src in sources
+    )
+
+
+def require_graph_restorable_sources(sampler: "CutSampler", sources) -> None:
+    """Raise unless every input of ``sampler`` can be checkpointed in constant time."""
+    if has_graph_restorable_sources(sources):
+        return
+    raise RuntimeError(
+        f"{type(sampler).__name__} checkpointing requires indexed lazy inputs, "
+        "e.g. CutSet.from_file(..., indexed=True) or CutSet.from_shar(..., indexed=True). "
+        "Eager CutSets and streaming manifests cannot be checkpointed: "
+        "the replay-based restore was removed in Lhotse 2.0. "
+        "See https://lhotse.readthedocs.io/en/latest/indexed-manifests.html"
+    )
+
+
+def raise_checkpointing_unsupported(sampler: "CutSampler") -> NoReturn:
+    raise NotImplementedError(
+        f"{type(sampler).__name__} does not support checkpointing since Lhotse 2.0. "
+        "Use DynamicCutSampler or DynamicBucketingSampler with indexed lazy inputs, "
+        "e.g. CutSet.from_file(..., indexed=True). "
+        "See https://lhotse.readthedocs.io/en/latest/indexed-manifests.html"
+    )
 
 
 class CutSampler(Sampler, Dillable):
@@ -85,6 +171,11 @@ class CutSampler(Sampler, Dillable):
         # When it is set, we will ignore the next call to iter(), which would have reset the
         # iteration state. This way we can resume training exactly from where it was left off.
         self._just_restored_state = False
+        # State read by load_state_dict() and applied by the first iter()/next() call,
+        # which keeps a freshly restored sampler picklable for DataLoader workers.
+        self._pending_restore: Optional[Dict[str, Any]] = None
+        # Sources whose iteration state was restored by this sampler.
+        self._restored_sources: tuple = ()
 
         self._maybe_init_distributed(world_size=world_size, rank=rank)
         # By default, self._filter_fn passes every Cut through.
@@ -131,6 +222,13 @@ class CutSampler(Sampler, Dillable):
 
         :param epoch: Epoch number.
         """
+        # When state was just restored from a checkpoint we must not let an external
+        # caller clobber the saved iteration state.
+        # Honor the saved epoch and keep the pending / restored buffers intact.
+        # Callers that explicitly want to discard restored
+        # progress can call ``allow_iter_to_reset_state()`` themselves first.
+        if self._just_restored_state or self._pending_restore is not None:
+            return
         if self.epoch != epoch:
             # Changing the epoch automatically tells the sampler to discard the progress
             # from a previously read state dict.
@@ -170,8 +268,11 @@ class CutSampler(Sampler, Dillable):
         Return the current state of the sampler in a state_dict.
         Together with ``load_state_dict()``, this can be used to restore the
         training loop's state to the one stored in the state_dict.
+
+        This also captures the state of the underlying CutSet iterator graph
+        (via :func:`lhotse.checkpoint.collect_state_dict`) for O(1) restoration.
         """
-        return {
+        sd = {
             "epoch": self.epoch,
             "drop_last": self.drop_last,
             "world_size": self.world_size,
@@ -180,6 +281,29 @@ class CutSampler(Sampler, Dillable):
             "shuffle": self.shuffle,
             "diagnostics": self.diagnostics.state_dict(),
         }
+        if self._pending_restore is not None:
+            # Not applied yet: the loaded state is still authoritative.
+            for key in ("cuts_state", "transforms_state"):
+                if self._pending_restore[key] is not None:
+                    sd[key] = deepcopy(self._pending_restore[key])
+            return sd
+        cuts_state = self._capture_cuts_state()
+        if cuts_state is not None:
+            sd["cuts_state"] = cuts_state
+        # Capture stateful transform RNG states (e.g. PerturbSpeed, PerturbVolume, ...),
+        # so that restored augmentation decisions match the uninterrupted run.
+        if self._transforms:
+            sd["transforms_state"] = [
+                tfn.state_dict() if hasattr(tfn, "state_dict") else None
+                for tfn in self._transforms
+            ]
+        return sd
+
+    def _capture_cuts_state(self) -> Optional[list]:
+        """
+        Best-effort capture of source iterator graph state.
+        """
+        return capture_sources_state(getattr(self, "cuts", None))
 
     def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
         """
@@ -196,8 +320,9 @@ class CutSampler(Sampler, Dillable):
             inside of this function (e.g., using ``import deepcopy``).
 
         .. note::
-            For implementers of sub-classes of CutSampler: the flag ``self._just_restored_state`` has to be
-            handled in ``__iter__`` to make it avoid resetting the just-restored state (only once).
+            For implementers of sub-classes of CutSampler: the loaded state is applied lazily by
+            ``_consume_pending_restore()``, which ``__iter__`` has to call before resetting the epoch.
+            Sub-classes with source iterators override ``_restore_iteration_state()``.
         """
         self.drop_last = state_dict.pop("drop_last")
         world_size = state_dict.pop("world_size")
@@ -206,10 +331,16 @@ class CutSampler(Sampler, Dillable):
             f"attempted restoring to {world_size}). Changing the world_size would result in different batches "
             f"being returned from the sampler."
         )
-        # We are explicitly discarding the "rank" argument to support restoring multi-GPU training
-        # without too much hassle.
-        # We assume that if the world_size is OK, the samplers local ranks are fine.
-        del state_dict["rank"]
+        # Each rank must receive its own saved state — cross-rank loads desynchronise
+        # per-rank data partitions. In iterable-dataset mode the sampler is constructed
+        # with world_size=1, rank=0 so this check passes trivially; the
+        # PartitionedIndexedIterator topology check covers that path.
+        saved_rank = state_dict.pop("rank")
+        if saved_rank != self.rank:
+            raise RuntimeError(
+                f"CutSampler.load_state_dict: state was saved on rank={saved_rank} but is "
+                f"being loaded on rank={self.rank} (world_size={self.world_size})."
+            )
         assert self.seed == state_dict.pop("seed")
         shuffle = state_dict.pop("shuffle")
         if self.shuffle != shuffle:
@@ -220,6 +351,10 @@ class CutSampler(Sampler, Dillable):
         self.shuffle = shuffle
         self.epoch = state_dict.pop("epoch")
         self.diagnostics.load_state_dict(state_dict.pop("diagnostics"))
+        self._pending_restore = {
+            "cuts_state": state_dict.pop("cuts_state", None),
+            "transforms_state": state_dict.pop("transforms_state", None),
+        }
         assert (
             len(state_dict) == 0
         ), "Error in CutSampler.load_state_dict(): Unexpected keys:\n- " + "\n- ".join(
@@ -267,6 +402,48 @@ class CutSampler(Sampler, Dillable):
             "Sub-classes of CutSampler have to implement self.num_cuts"
         )
 
+    def _restore_iteration_state(self, pending: Dict[str, Any]) -> None:
+        """
+        Apply the iteration state read by ``load_state_dict()``.
+
+        The base implementation restores stateful transform RNGs. Samplers that own
+        source iterators extend it to rebuild those iterators from ``pending``.
+        """
+        transforms_state = pending["transforms_state"]
+        if transforms_state is None:
+            return
+        for tfn, ts in zip(self._transforms, transforms_state):
+            if ts is not None and hasattr(tfn, "load_state_dict"):
+                tfn.load_state_dict(ts)
+
+    def _restore_sources(self, sources, cuts_state: Optional[list]) -> None:
+        restore_sources_state(sources, cuts_state)
+        self._restored_sources = tuple(sources)
+
+    def _start_sources_afresh(self) -> None:
+        """
+        Make sources restored for the previous pass start a new pass from the beginning.
+
+        A source exhausted before the checkpoint is never read again in the restored
+        pass, so its one-shot "continue from the saved position" flags are never consumed.
+        Without clearing them, the next epoch would resume at its end and yield nothing.
+        """
+        from lhotse.lazy import _discard_pending_restore
+
+        for src in self._restored_sources:
+            _discard_pending_restore(src)
+        self._restored_sources = ()
+
+    def _consume_pending_restore(self) -> bool:
+        """
+        Apply the state read by ``load_state_dict()``, if any.
+        Returns ``True`` when ``__iter__`` must keep the restored iteration state.
+        """
+        if self._pending_restore is not None:
+            pending, self._pending_restore = self._pending_restore, None
+            self._restore_iteration_state(pending)
+        return self._just_restored_state
+
     def allow_iter_to_reset_state(self):
         """
         Enables re-setting to the start of an epoch when iter() is called.
@@ -275,9 +452,19 @@ class CutSampler(Sampler, Dillable):
         the progress in the current epoch and start from the beginning.
         """
         self._just_restored_state = False
+        self._pending_restore = None
 
     def __next__(self):
-        self.allow_iter_to_reset_state()
+        # load_state_dict() may be called on a sampler that is already being iterated,
+        # so __iter__() will not run to apply the pending restore. torchdata's
+        # StatefulDataLoader does this: it restores the index sampler, calls iter() on it,
+        # and then restores the sampler iterator, which is the same object because
+        # CutSampler.__iter__ returns self. Apply the restore now. Otherwise the pending
+        # state outlives the restored epoch: set_epoch() keeps ignoring new epochs and the
+        # next iter() rewinds to the checkpoint, replaying already-seen batches.
+        self._consume_pending_restore()
+        # Advancing one step permits later iter(self) calls to reset the epoch.
+        self._just_restored_state = False
         # We use the following trick to ensure equal number of batches for each distributed
         # worker:
         # Every time a next batch is required, we will sample self.world_size batches first,
@@ -315,14 +502,15 @@ class CutSampler(Sampler, Dillable):
             # The only problematic scenario is when the number of examples is smaller
             # than world size. In these cases, we will duplicate the first ``n_diff``
             # examples so that each rank has exactly 1 example in its mini-batch.
-            combined = combine([b for b in batches if b is not None])
-            chunk = 0
-            while (diff := self.world_size - len(combined)) > 0:
-                combined = combined + combined.subset(first=diff).modify_ids(
-                    mark_as_duplicate(chunk)
-                )
-                chunk += 1
-            batches = combined.split(self.world_size)
+            batches = [b for b in batches if b is not None]
+            if isinstance(batches[0], tuple):
+                splits = [
+                    _redistribute_batches(cuts, self.world_size)
+                    for cuts in zip(*batches)
+                ]
+                batches = list(zip(*splits))
+            else:
+                batches = _redistribute_batches(batches, self.world_size)
 
         selected = batches[self.rank]
         self._log_diagnostics(selected)
@@ -342,6 +530,17 @@ class CutSampler(Sampler, Dillable):
     def get_report(self) -> str:
         """Returns a string describing the statistics of the sampling process so far."""
         return self.diagnostics.get_report()
+
+
+def _redistribute_batches(batches: Iterable[CutSet], world_size: int) -> List[CutSet]:
+    combined = combine(batches)
+    chunk = 0
+    while (diff := world_size - len(combined)) > 0:
+        combined = combined + combined.subset(first=diff).modify_ids(
+            mark_as_duplicate(chunk)
+        )
+        chunk += 1
+    return combined.split(world_size)
 
 
 def mark_as_duplicate(iteration: int) -> Callable[[str], str]:

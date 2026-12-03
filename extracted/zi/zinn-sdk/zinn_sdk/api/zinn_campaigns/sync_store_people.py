@@ -77,20 +77,19 @@ def sync_detailed(
 ) -> Response[Error | StorePeopleSynced]:
     """The store plugin syncs its WordPress users and store customers into Zinn® Campaigns contacts.
 
-     Store token only (docs/1297 §9.5, docs/1052 F30). A batch of 1-100 people from the plugin's
-    resumable backfill, its live hooks or its daily reconcile, applied as one batched upsert keyed by
-    organisation + e-mail hash. `op: upsert` creates or fills in the contact and records this store's
-    source (`attributes.sources[]`); it never sets a contact's status, so an unsubscribed, bounced or
-    complained person stays suppressed, and a new person whose address is on the organisation's
-    suppression list arrives suppressed. A synced person gets NO consent and joins NO list, so no
-    campaign can select them; the one exception is the e-mail soft opt-in, written only when
-    `soft_opt_in` states the opt-out the store gave and only for a store customer with at least one paid
-    order (never SMS or WhatsApp). `op: delete` removes this store's source and the contact with its
-    last source unless it holds a consent of its own; `op: erase` (the WordPress privacy eraser) deletes
-    the contact on its last source whatever it holds and keeps only the suppression hash and the
-    number's opt-out. A person the engine cannot take is listed in `rejected` by index (an invalid or
-    role address, or `contactLimit` when the plan's contact allowance is full, with `limit_reached:
-    true`); the rest of the batch still applies.
+     Store token only. A batch of 1-100 people from the plugin's resumable backfill, its live hooks or
+    its daily reconcile, applied as one batched upsert keyed by organisation + e-mail hash. `op: upsert`
+    creates or fills in the contact and records this store's source (`attributes.sources[]`); it never
+    sets a contact's status, so an unsubscribed, bounced or complained person stays suppressed, and a
+    new person whose address is on the organisation's suppression list arrives suppressed. A synced
+    person gets NO consent and joins NO list, so no campaign can select them; the one exception is the
+    e-mail soft opt-in, written only when `soft_opt_in` states the opt-out the store gave and only for a
+    store customer with at least one paid order (never SMS or WhatsApp). `op: delete` removes this
+    store's source and the contact with its last source unless it holds a consent of its own; `op:
+    erase` (the WordPress privacy eraser) deletes the contact on its last source whatever it holds and
+    keeps only the suppression hash and the number's opt-out. A person the engine cannot take is listed
+    in `rejected` by index (an invalid or role address, or `contactLimit` when the plan's contact
+    allowance is full, with `limit_reached: true`); the rest of the batch still applies.
 
     Args:
         body (StorePeopleBatch):
@@ -121,20 +120,19 @@ def sync(
 ) -> Error | StorePeopleSynced | None:
     """The store plugin syncs its WordPress users and store customers into Zinn® Campaigns contacts.
 
-     Store token only (docs/1297 §9.5, docs/1052 F30). A batch of 1-100 people from the plugin's
-    resumable backfill, its live hooks or its daily reconcile, applied as one batched upsert keyed by
-    organisation + e-mail hash. `op: upsert` creates or fills in the contact and records this store's
-    source (`attributes.sources[]`); it never sets a contact's status, so an unsubscribed, bounced or
-    complained person stays suppressed, and a new person whose address is on the organisation's
-    suppression list arrives suppressed. A synced person gets NO consent and joins NO list, so no
-    campaign can select them; the one exception is the e-mail soft opt-in, written only when
-    `soft_opt_in` states the opt-out the store gave and only for a store customer with at least one paid
-    order (never SMS or WhatsApp). `op: delete` removes this store's source and the contact with its
-    last source unless it holds a consent of its own; `op: erase` (the WordPress privacy eraser) deletes
-    the contact on its last source whatever it holds and keeps only the suppression hash and the
-    number's opt-out. A person the engine cannot take is listed in `rejected` by index (an invalid or
-    role address, or `contactLimit` when the plan's contact allowance is full, with `limit_reached:
-    true`); the rest of the batch still applies.
+     Store token only. A batch of 1-100 people from the plugin's resumable backfill, its live hooks or
+    its daily reconcile, applied as one batched upsert keyed by organisation + e-mail hash. `op: upsert`
+    creates or fills in the contact and records this store's source (`attributes.sources[]`); it never
+    sets a contact's status, so an unsubscribed, bounced or complained person stays suppressed, and a
+    new person whose address is on the organisation's suppression list arrives suppressed. A synced
+    person gets NO consent and joins NO list, so no campaign can select them; the one exception is the
+    e-mail soft opt-in, written only when `soft_opt_in` states the opt-out the store gave and only for a
+    store customer with at least one paid order (never SMS or WhatsApp). `op: delete` removes this
+    store's source and the contact with its last source unless it holds a consent of its own; `op:
+    erase` (the WordPress privacy eraser) deletes the contact on its last source whatever it holds and
+    keeps only the suppression hash and the number's opt-out. A person the engine cannot take is listed
+    in `rejected` by index (an invalid or role address, or `contactLimit` when the plan's contact
+    allowance is full, with `limit_reached: true`); the rest of the batch still applies.
 
     Args:
         body (StorePeopleBatch):
@@ -160,20 +158,19 @@ async def asyncio_detailed(
 ) -> Response[Error | StorePeopleSynced]:
     """The store plugin syncs its WordPress users and store customers into Zinn® Campaigns contacts.
 
-     Store token only (docs/1297 §9.5, docs/1052 F30). A batch of 1-100 people from the plugin's
-    resumable backfill, its live hooks or its daily reconcile, applied as one batched upsert keyed by
-    organisation + e-mail hash. `op: upsert` creates or fills in the contact and records this store's
-    source (`attributes.sources[]`); it never sets a contact's status, so an unsubscribed, bounced or
-    complained person stays suppressed, and a new person whose address is on the organisation's
-    suppression list arrives suppressed. A synced person gets NO consent and joins NO list, so no
-    campaign can select them; the one exception is the e-mail soft opt-in, written only when
-    `soft_opt_in` states the opt-out the store gave and only for a store customer with at least one paid
-    order (never SMS or WhatsApp). `op: delete` removes this store's source and the contact with its
-    last source unless it holds a consent of its own; `op: erase` (the WordPress privacy eraser) deletes
-    the contact on its last source whatever it holds and keeps only the suppression hash and the
-    number's opt-out. A person the engine cannot take is listed in `rejected` by index (an invalid or
-    role address, or `contactLimit` when the plan's contact allowance is full, with `limit_reached:
-    true`); the rest of the batch still applies.
+     Store token only. A batch of 1-100 people from the plugin's resumable backfill, its live hooks or
+    its daily reconcile, applied as one batched upsert keyed by organisation + e-mail hash. `op: upsert`
+    creates or fills in the contact and records this store's source (`attributes.sources[]`); it never
+    sets a contact's status, so an unsubscribed, bounced or complained person stays suppressed, and a
+    new person whose address is on the organisation's suppression list arrives suppressed. A synced
+    person gets NO consent and joins NO list, so no campaign can select them; the one exception is the
+    e-mail soft opt-in, written only when `soft_opt_in` states the opt-out the store gave and only for a
+    store customer with at least one paid order (never SMS or WhatsApp). `op: delete` removes this
+    store's source and the contact with its last source unless it holds a consent of its own; `op:
+    erase` (the WordPress privacy eraser) deletes the contact on its last source whatever it holds and
+    keeps only the suppression hash and the number's opt-out. A person the engine cannot take is listed
+    in `rejected` by index (an invalid or role address, or `contactLimit` when the plan's contact
+    allowance is full, with `limit_reached: true`); the rest of the batch still applies.
 
     Args:
         body (StorePeopleBatch):
@@ -202,20 +199,19 @@ async def asyncio(
 ) -> Error | StorePeopleSynced | None:
     """The store plugin syncs its WordPress users and store customers into Zinn® Campaigns contacts.
 
-     Store token only (docs/1297 §9.5, docs/1052 F30). A batch of 1-100 people from the plugin's
-    resumable backfill, its live hooks or its daily reconcile, applied as one batched upsert keyed by
-    organisation + e-mail hash. `op: upsert` creates or fills in the contact and records this store's
-    source (`attributes.sources[]`); it never sets a contact's status, so an unsubscribed, bounced or
-    complained person stays suppressed, and a new person whose address is on the organisation's
-    suppression list arrives suppressed. A synced person gets NO consent and joins NO list, so no
-    campaign can select them; the one exception is the e-mail soft opt-in, written only when
-    `soft_opt_in` states the opt-out the store gave and only for a store customer with at least one paid
-    order (never SMS or WhatsApp). `op: delete` removes this store's source and the contact with its
-    last source unless it holds a consent of its own; `op: erase` (the WordPress privacy eraser) deletes
-    the contact on its last source whatever it holds and keeps only the suppression hash and the
-    number's opt-out. A person the engine cannot take is listed in `rejected` by index (an invalid or
-    role address, or `contactLimit` when the plan's contact allowance is full, with `limit_reached:
-    true`); the rest of the batch still applies.
+     Store token only. A batch of 1-100 people from the plugin's resumable backfill, its live hooks or
+    its daily reconcile, applied as one batched upsert keyed by organisation + e-mail hash. `op: upsert`
+    creates or fills in the contact and records this store's source (`attributes.sources[]`); it never
+    sets a contact's status, so an unsubscribed, bounced or complained person stays suppressed, and a
+    new person whose address is on the organisation's suppression list arrives suppressed. A synced
+    person gets NO consent and joins NO list, so no campaign can select them; the one exception is the
+    e-mail soft opt-in, written only when `soft_opt_in` states the opt-out the store gave and only for a
+    store customer with at least one paid order (never SMS or WhatsApp). `op: delete` removes this
+    store's source and the contact with its last source unless it holds a consent of its own; `op:
+    erase` (the WordPress privacy eraser) deletes the contact on its last source whatever it holds and
+    keeps only the suppression hash and the number's opt-out. A person the engine cannot take is listed
+    in `rejected` by index (an invalid or role address, or `contactLimit` when the plan's contact
+    allowance is full, with `limit_reached: true`); the rest of the batch still applies.
 
     Args:
         body (StorePeopleBatch):

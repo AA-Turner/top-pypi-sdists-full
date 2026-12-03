@@ -209,17 +209,15 @@ def _build_batch(
         ):
             if traj.dropped:
                 continue
-            for span in traj.spans:
-                if span.kind == "generated":
-                    age = current_step - span.policy_step
-                    if age < 0:
-                        raise ValueError(
-                            "sample policy step is ahead of trainer weights"
-                        )
-                    ages.append(age)
-                    total += len(span)
-                    if max_staleness is not None and age > max_staleness:
-                        stale += len(span)
+            # From the saved layout while the trajectory is not loaded.
+            for length, policy_step in traj._generated_steps():
+                age = current_step - policy_step
+                if age < 0:
+                    raise ValueError("sample policy step is ahead of trainer weights")
+                ages.append(age)
+                total += length
+                if max_staleness is not None and age > max_staleness:
+                    stale += length
             if reward is None or truncation.policy(traj.truncated) == "drop":
                 continue
             if not math.isfinite(advantage):

@@ -19,8 +19,7 @@ class XeroInvoiceLink:
     """One Zinn® invoice's standing in the customer's Xero.
 
     Attributes:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         invoice_number (str):
         state (XeroInvoiceLinkState): `skipped` is a deliberate non-send with a reason (outside the 90-day backfill
             window, or the connection was disconnected), never a failure.

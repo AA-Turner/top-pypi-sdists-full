@@ -83,7 +83,7 @@ def sync_detailed(
     with 200 and credits nothing.
 
     Args:
-        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ReceiveNowPaymentsRenewalWebhookBody):
 
@@ -124,7 +124,7 @@ def sync(
     with 200 and credits nothing.
 
     Args:
-        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ReceiveNowPaymentsRenewalWebhookBody):
 
@@ -160,7 +160,7 @@ async def asyncio_detailed(
     with 200 and credits nothing.
 
     Args:
-        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ReceiveNowPaymentsRenewalWebhookBody):
 
@@ -199,7 +199,7 @@ async def asyncio(
     with 200 and credits nothing.
 
     Args:
-        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        auto_renew_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ReceiveNowPaymentsRenewalWebhookBody):
 

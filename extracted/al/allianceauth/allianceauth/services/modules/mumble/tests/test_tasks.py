@@ -13,7 +13,7 @@ class TestTidyUpTempLinks(TestCase):
     def test_expired_temp_links_are_deleted(
         self, mock_tz, mock_templink, mock_tempuser
     ):
-        now = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        now = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
         mock_tz.now.return_value = now
 
         tidy_up_temp_links()
@@ -28,7 +28,7 @@ class TestTidyUpTempLinks(TestCase):
         self, mock_tz, mock_templink, mock_tempuser
     ):
         mock_tz.now.return_value = datetime.datetime(
-            2026, 1, 1, tzinfo=datetime.timezone.utc
+            2026, 1, 1, tzinfo=datetime.UTC
         )
 
         tidy_up_temp_links()
@@ -44,7 +44,7 @@ class TestTidyUpTempLinks(TestCase):
     ):
         call_order = []
         mock_tz.now.return_value = datetime.datetime(
-            2026, 1, 1, tzinfo=datetime.timezone.utc
+            2026, 1, 1, tzinfo=datetime.UTC
         )
         mock_templink.objects.filter.return_value.delete.side_effect = (
             lambda: call_order.append("links")
@@ -64,7 +64,7 @@ class TestTidyUpTempLinks(TestCase):
         self, mock_tz, mock_templink, mock_tempuser
     ):
         mock_tz.now.return_value = datetime.datetime(
-            2026, 1, 1, tzinfo=datetime.timezone.utc
+            2026, 1, 1, tzinfo=datetime.UTC
         )
         mock_templink.objects.filter.return_value.delete.return_value = (0, {})
         mock_tempuser.objects.filter.return_value.delete.return_value = (0, {})

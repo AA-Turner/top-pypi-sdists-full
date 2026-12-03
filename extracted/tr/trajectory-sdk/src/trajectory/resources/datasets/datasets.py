@@ -242,7 +242,7 @@ class Datasets(APIResource):
       training_run_ids: Succeeded or cancelled training runs whose completed train attempts join the train
         split.
 
-      eval_run_ids: Completed eval runs whose scored attempts join the heldout split.
+      eval_run_ids: Completed eval runs whose scored attempts join the test split.
 
       extra_headers: Send extra headers
 
@@ -387,7 +387,8 @@ class Datasets(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> httpx2.Response:
-    """Delete a dataset; refused while a training or evaluation run reads it
+    """Delete a dataset; refused while a training or evaluation run reads it. It disappears at
+    once and is deleted permanently 30 days later.
 
     Args:
       extra_headers: Send extra headers

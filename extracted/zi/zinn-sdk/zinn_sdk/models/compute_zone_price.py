@@ -23,7 +23,7 @@ class ComputeZonePrice:
                 so the choice a customer made is the choice that is priced.
             interval (BillingInterval): The recurrence a price is quoted for.
             amount_minor (int): **Our** sell price in this data centre at this cadence, in minor units.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
     """
 
     zone: str

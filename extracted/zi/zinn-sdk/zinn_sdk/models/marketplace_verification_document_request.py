@@ -16,8 +16,8 @@ T = TypeVar("T", bound="MarketplaceVerificationDocumentRequest")
 
 @_attrs_define
 class MarketplaceVerificationDocumentRequest:
-    """Staff asking for a fresh document at any time (docs/82 §7a). Separate from expiry-driven refresh — this exists for
-    when something looks wrong, and may hold payouts until it is satisfied.
+    """Staff asking for a fresh document at any time. Separate from expiry-driven refresh — this exists for when something
+    looks wrong, and may hold payouts until it is satisfied.
 
         Attributes:
             id (UUID):

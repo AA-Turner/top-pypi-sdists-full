@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TWorkspaceAccessContextItemType0(str, Enum):
+class TWorkspaceAccessContextItemType0(StrEnum):
     ALL = "all"
     DEPLOY = "deploy"
     EXECUTE = "execute"

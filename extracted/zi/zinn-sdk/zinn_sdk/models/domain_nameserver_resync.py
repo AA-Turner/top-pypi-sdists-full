@@ -28,9 +28,9 @@ class DomainNameserverResync:
             holding the domain (`godaddy`, `namecheap`, `porkbun`, `namecom`, `gandi`, `spaceship`, `namesilo`, `hostinger`,
             `ovh`).
         has_site (bool):
-        has_zone (bool): Whether we hold a DNS zone for this domain (docs/844). For a domain with no site the `POST`
-            PREPARES that zone when this is `false` (a copy of what the domain publishes today, changing nothing at the
-            registrar) and switches the domain to it when `true`.
+        has_zone (bool): Whether we hold a DNS zone for this domain. For a domain with no site the `POST` PREPARES that
+            zone when this is `false` (a copy of what the domain publishes today, changing nothing at the registrar) and
+            switches the domain to it when `true`.
         dns_copy (DomainNameserverResyncDnsCopyType0 | None): What we copied of the domain's live DNS into our zone (a
             transfer-in, or the first "use our nameservers" press). `null` means never copied. `unsupported` lists records
             we SAW at the old DNS but could not copy (`CAA`, `SRV`, a record the provider refused), as `"<TYPE> <name>
@@ -42,10 +42,10 @@ class DomainNameserverResync:
             could not be read, so nothing was written; `zone_prepared` a domain with no site had its zone on our DNS
             prepared and nothing moved at the registrar yet; `zone_not_answering` our zone was not yet seen answering on its
             own nameservers, so the delegation was NOT switched (a live site must not go dark); `kept_dns` (Q464) a partner
-            moved the site here, so its DNS stays where it is and nothing was moved; `deferred` (D75228) the new nameservers
-            could not be asked whether they publish the apex, so nothing moved (the site keeps serving) and the move is
-            retried with backoff; `update_fee_required` (W22) the registry charges a fee for this nameserver change, so it
-            is held: nothing moved, no fee was accepted, and staff were alerted.
+            moved the site here, so its DNS stays where it is and nothing was moved; `deferred` the new nameservers could
+            not be asked whether they publish the apex, so nothing moved (the site keeps serving) and the move is retried
+            with backoff; `update_fee_required` (W22) the registry charges a fee for this nameserver change, so it is held:
+            nothing moved, no fee was accepted, and staff were alerted.
         last_trigger (DomainNameserverResyncLastTrigger):
         started (bool | Unset): Present on the `POST` response only.
     """

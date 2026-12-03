@@ -35,9 +35,9 @@ class AdsBudgetFlag:
             lost_budget (float): Share of impressions lost to budget (7 days).
             cpa_micros (int):
             account_cpa_micros (int):
-            quality_signal (AdsBudgetFlagQualitySignal): za-157 (docs/1006 §74) — what the quality gate on automatic raises
-                judged on: `activation` (stage-2 signals per sign-up), `paid` once the account has paid data, or empty while no
-                stage-2 data exists yet (the gate is open and never holds).
+            quality_signal (AdsBudgetFlagQualitySignal): what the quality gate on automatic raises judged on: `activation`
+                (stage-2 signals per sign-up), `paid` once the account has paid data, or empty while no stage-2 data exists yet
+                (the gate is open and never holds).
             quality_rate (float): The campaign's `quality_signal` signals per sign-up (7 days, 0-1+).
             quality_account_rate (float): The account average of the same rate; a raise needs `quality_rate` ≥ it.
             zinn_built (bool): za-111 — Zinn® Ads built this campaign, so it is raised by itself while the autopilot and

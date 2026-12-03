@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListDatasetStatsOrderType0Item(str, Enum):
+class ListDatasetStatsOrderType0Item(StrEnum):
     ASC = "asc"
     DESC = "desc"
 

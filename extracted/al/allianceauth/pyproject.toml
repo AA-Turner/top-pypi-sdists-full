@@ -15,7 +15,7 @@ license = { file = "LICENSE" }
 authors = [
     { name = "Alliance Auth", email = "adarnof@gmail.com" },
 ]
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.12,<3.15"
 classifiers = [
     "Environment :: Web Environment",
     "Framework :: Celery",
@@ -26,8 +26,6 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -55,11 +53,11 @@ dependencies = [
     "django-sri<1",
     "dnspython",
     "httpx2",
+    "markdown>=3.10.3,<4",
     "mysqlclient>=2.1",
-    "openfire-restapi==0.2",
+    "openfire-restapi>=1",
     "packaging>=21",
     "passlib",
-    "pycares<=5.1; python_version<='3.10'",
     "pydiscourse",
     "python-slugify>=1.2",
     "pyyaml",
@@ -67,8 +65,7 @@ dependencies = [
     "requests>=2.9.1",
     "requests-oauthlib",
     "semantic-version",
-    "slixmpp<1.9",
-    "soupsieve<3; python_version=='3.10'",  # See: https://gitlab.com/allianceauth/allianceauth/-/work_items/1476
+    "slixmpp>=1.17,<2",
     "ua-parser",
     "user-agents",
 ]
@@ -87,8 +84,7 @@ optional-dependencies.docs = [
     "sphinxcontrib-django",
 ]
 optional-dependencies.mumble = [
-    "zeroc-ice<3.8; python_version<'3.12'",
-    "zeroc-ice>=3.8; python_version>='3.12'",
+    "zeroc-ice>=3.8",
 ]
 optional-dependencies.test = [
     "coverage>=4.3.1",

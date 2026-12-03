@@ -23,16 +23,16 @@ class TransferCandidate:
             the name is not registrable (a sub-domain). `NOT_REGISTERED` — the name is available, so it is a registration,
             not a transfer. `CHECK_FAILED` — the registrar could not be asked, so the answer is "try again", **not** "you
             can buy it instead"; those are different facts and the customer's next action differs. `ALREADY_ON_PLATFORM` —
-            this organisation already holds it, or has connected it with a site, mail, a DNS zone here or externally managed
-            DNS; a connected name with none of those can be transferred in. `MAIL_LIVE_ON_NAME` — refused exactly like
-            `ALREADY_ON_PLATFORM`, for a name this organisation has connected (registered elsewhere) and runs mail or mail
-            routing on, at or under it; it names the true reason so the customer does not read "you already own it here".
-            `NOT_PRICED` — we sell the TLD but hold no transfer price in this currency. Read from the registry's own record
-            (RDAP), before payment (P6d-017): `LOCKED` — a client or server transfer lock is on; unlock it at the current
-            registrar and check again. `TOO_NEW` — registered under 60 days ago, and `RECENTLY_TRANSFERRED` — transferred
-            under 60 days ago; both carry `eligible_from`. `REDEMPTION` — in redemption or pending delete; the current
-            registrar must restore it first. `PREMIUM_NAME` — the registrar prices this name at a registry premium
-            (P6d-003); the cart refuses it on add with the same code, so it is refused here before anybody pays.
+            this organisation already holds it (registered here, a transfer already in hand) or has connected it with
+            externally managed DNS; a connected name can be transferred in whatever runs on it (a site, mail or a DNS zone
+            here keeps its delegation through the transfer). `MAIL_LIVE_ON_NAME` — no longer produced (mail does not refuse
+            a connected name since XFERCONN, 2026-12-01); kept so older clients still render it. `NOT_PRICED` — we sell the
+            TLD but hold no transfer price in this currency. Read from the registry's own record (RDAP), before payment
+            (P6d-017): `LOCKED` — a client or server transfer lock is on; unlock it at the current registrar and check
+            again. `TOO_NEW` — registered under 60 days ago, and `RECENTLY_TRANSFERRED` — transferred under 60 days ago;
+            both carry `eligible_from`. `REDEMPTION` — in redemption or pending delete; the current registrar must restore
+            it first. `PREMIUM_NAME` — the registrar prices this name at a registry premium (P6d-003); the cart refuses it
+            on add with the same code, so it is refused here before anybody pays.
         amount_minor (int | None): What this name costs as the next line of a basket holding the eligible rows above it,
             priced the way the cart prices it: with the automatic free-transfer offer (its allowance for a never-paid
             account and its cost ceiling), so a row the confirm prices 0 says 0 here. A plan-included free transfer is

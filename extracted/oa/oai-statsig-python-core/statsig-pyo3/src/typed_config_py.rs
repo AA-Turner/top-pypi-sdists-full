@@ -14,28 +14,13 @@ use statsig_rust::{
 
 use crate::raw_evaluation_compat_py::raw_dynamic_config_to_py_dict;
 
-fn is_usable(raw: &DynamicConfigRaw<'_>, source: &str) -> bool {
-    raw.value.is_some_and(|value| {
-        value.get_json_archived_ref().is_some() || value.get_json_pointer_ref().is_some()
-    }) && raw.details.reason.ends_with(":Recognized")
-        && !matches!(
-            source,
-            "Error"
-                | "Loading"
-                | "Uninitialized"
-                | "NoValues"
-                | "CountryLookupNotLoaded"
-                | "UAParserNotLoaded"
-        )
-}
-
 pub(crate) fn typed_config_to_py_dict(
     py: Python<'_>,
     raw: &DynamicConfigRaw<'_>,
     source: &str,
     revisions: &[(String, Option<u32>, Option<String>)],
 ) -> PyResult<Py<PyDict>> {
-    let usable = is_usable(raw, source);
+    let usable = raw.is_usable_for_typed_config(source);
     let result = raw_dynamic_config_to_py_dict(py, raw, None, None, None)?;
     let dict = result.bind(py);
     dict.set_item("__typed_usable", usable)?;
@@ -94,6 +79,3 @@ impl NativeConfigUpdates {
         self.inner.close();
     }
 }
-
-#[cfg(test)]
-mod tests;

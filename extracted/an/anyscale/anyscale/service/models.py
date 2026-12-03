@@ -753,7 +753,7 @@ primary_version:
     config: Union[ServiceConfig, Dict] = field(
         repr=False,
         metadata={
-            "docstring": "Configuration of this service version. For a version of a cluster-submitted KubeRay service this is the RayService's Serve config, kept as a dict when it does not fit `ServiceConfig`."
+            "docstring": "Configuration of this service version. For a version of a KubeRay service this is the RayService's Serve config, kept as a dict when it does not fit `ServiceConfig`."
         },
     )
 
@@ -762,9 +762,9 @@ primary_version:
             try:
                 config = ServiceConfig.from_dict(config)
             except (TypeError, ValueError, AttributeError, KeyError):
-                # A cluster-submitted KubeRay version's Serve config was written by the
-                # customer and never went through deploy-time validation (a dotted import
-                # path, say); the status shows it as given rather than failing.
+                # A KubeRay version's Serve config (applied or cluster-submitted) is the
+                # RayService's as written and never went through deploy-time validation (a
+                # dotted import path, say); the status shows it as given rather than failing.
                 return config
 
         if not isinstance(config, ServiceConfig):

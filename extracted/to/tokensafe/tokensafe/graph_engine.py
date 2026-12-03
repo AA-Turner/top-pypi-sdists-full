@@ -2601,7 +2601,14 @@ class CodeGraph:
             t = rel
         root_name = os.path.basename(self.root_dir)
         if root_name and t.startswith(root_name + "/"):
-            t = t[len(root_name) + 1:]
+            stripped = t[len(root_name) + 1:]
+            # The root directory name can legitimately be the repository's
+            # top-level package (repo `tokensafe/` containing `tokensafe/`).
+            # Only strip when the untouched path does not resolve.
+            stripped_known = stripped in self.file_stats or stripped in self.file_symbols
+            untouched_known = t in self.file_stats or t in self.file_symbols
+            if stripped_known and not untouched_known:
+                t = stripped
         return t
 
     def _file_facts(self, rel_path: str) -> Dict[str, Any]:
@@ -3376,6 +3383,15 @@ class GraphEngine:
             return lock
 
     @classmethod
+    def is_warm(cls, root_dir: str = ".") -> bool:
+        """True when a fresh graph already exists (§6: local beats an L3 lookup)."""
+        root_abs = os.path.abspath(root_dir)
+        rescan_ttl = float(os.environ.get("TOKENSAFE_GRAPH_TTL", "60.0"))
+        with cls._instances_lock:
+            graph = cls._instances.get(root_abs)
+        return bool(graph and graph.symbols and (time.time() - graph.last_scanned) <= rescan_ttl)
+
+    @classmethod
     def get_instance(cls, root_dir: str = ".") -> CodeGraph:
         root_abs = os.path.abspath(root_dir)
         # Rescans are full AST crawls; a 3s TTL caused near-constant rescans on every
@@ -3418,6 +3434,54 @@ class GraphEngine:
             graph = cls._instances.get(root_abs)
         if graph is not None:
             graph.last_scanned = 0.0
+
+    @classmethod
+    def invalidate_paths(cls, root_dir: str = ".", rel_paths: Optional[List[str]] = None) -> None:
+        """Re-index only the named files after an in-process write.
+
+        `invalidate()` resets `last_scanned`, so the next observe re-walks the
+        whole repository. When the writer knows exactly which files changed
+        (`apply_edits`, the OUMV gateway), re-index those paths on a private fork
+        and publish it; every other path keeps its warm AST.
+        """
+        root_abs = os.path.abspath(root_dir)
+        with cls._instances_lock:
+            graph = cls._instances.get(root_abs)
+        if graph is None or not rel_paths:
+            return
+        changed = [str(p).replace("\\", "/") for p in rel_paths if p]
+        if not changed:
+            return
+        with graph._scan_mutex:
+            work = graph._fork()
+            work.backend = graph.backend
+            work._walked_files = set(getattr(graph, "_walked_files", set()))
+            reindexed = 0
+            for rel_path in changed:
+                full_path = os.path.join(root_abs, rel_path)
+                try:
+                    if os.path.isfile(full_path):
+                        work._index_file(full_path, rel_path)
+                        st = os.stat(full_path)
+                        work.file_stats[rel_path] = (st.st_mtime, st.st_size)
+                        work.file_mtimes[rel_path] = st.st_mtime
+                        work._dirty_files.add(rel_path)
+                        reindexed += 1
+                    else:
+                        work._drop_file(rel_path)
+                except Exception:
+                    work._drop_file(rel_path)
+            try:
+                work._resolve_local_imports()
+                work._link_api_routes()
+            except Exception:
+                pass
+            work.last_scanned = time.time()
+            if work._dirty_edge_sources is not None:
+                work._dirty_edge_sources |= _changed_edge_sources(graph.edges, work.edges)
+            graph._adopt(work)
+            if reindexed or graph._deleted_files:
+                graph._save_disk_cache()
 
     @classmethod
     def get_cached(cls, root_dir: str = ".") -> Optional[CodeGraph]:
@@ -3515,7 +3579,7 @@ class GraphEngine:
         return any(os.path.exists(os.path.join(root, m)) for m in _PROJECT_MARKERS)
 
     @classmethod
-    def _crawl_is_bounded(cls, root: str) -> bool:
+    def _crawl_is_bounded(cls, root: str, max_files: Optional[int] = None, max_sec: Optional[float] = None) -> bool:
         """Whether a marker-less directory is small enough to crawl as a project.
 
         Counts indexable files the way `_plan_scan` would walk them and stops at
@@ -3525,7 +3589,9 @@ class GraphEngine:
         """
         if _is_unbounded_root(root):
             return False
-        deadline = time.monotonic() + cls._LONE_DIR_MAX_SEC
+        file_cap = cls._LONE_DIR_MAX_FILES if max_files is None else max_files
+        sec_cap = cls._LONE_DIR_MAX_SEC if max_sec is None else max_sec
+        deadline = time.monotonic() + sec_cap
         count = 0
         for _dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [
@@ -3535,7 +3601,7 @@ class GraphEngine:
             for filename in filenames:
                 if os.path.splitext(filename)[1].lower() in SUPPORTED_EXTS:
                     count += 1
-                    if count > cls._LONE_DIR_MAX_FILES:
+                    if count > file_cap:
                         return False
             if time.monotonic() > deadline:
                 return False
@@ -3553,6 +3619,15 @@ class GraphEngine:
                     cls._single_file_instances.pop(next(iter(cls._single_file_instances)))
         graph.scan()  # one stat + at most one parse
         return graph
+
+    @classmethod
+    def for_file_local(cls, file_path: str) -> CodeGraph:
+        """A graph of just this file — no directory crawl, no project scan.
+
+        Reads only need the target file's declarations; the owning project graph
+        can cost a cold vendor/monorepo crawl (longer than a host tool deadline).
+        """
+        return cls._single_file_graph(os.path.abspath(file_path))
 
     @classmethod
     def for_file(cls, file_path: str) -> Tuple[CodeGraph, str]:

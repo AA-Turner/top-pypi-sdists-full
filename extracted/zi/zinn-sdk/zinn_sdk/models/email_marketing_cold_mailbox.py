@@ -41,9 +41,11 @@ class EmailMarketingColdMailbox:
         imap_port (int | Unset):
         username (str | Unset):
         auth_mode (EmailMarketingColdMailboxAuthMode | Unset): How the mailbox logs in: an app password, a Google sign-
-            in (send-only, `gmail.send` over the Gmail API; never read) or a Microsoft sign-in (SASL XOAUTH2). A signed-in
-            mailbox whose sign-in stopped working shows `failing` with `refusal.campaigns.mailboxOAuth.needsReconnect`;
-            signing in again reconnects it.
+            in (send-only, `gmail.send` over the Gmail API; never read), a Microsoft sign-in (SASL XOAUTH2) or Google
+            Workspace domain-wide delegation (`google_delegated`,: no sign-in, a token minted for the address by the
+            delegated service account, SMTP and IMAP over SASL XOAUTH2, so it sends and reads). A signed-in mailbox whose
+            sign-in stopped working shows `failing` with `refusal.campaigns.mailboxOAuth.needsReconnect`; signing in again
+            reconnects it.
         status_code (str | Unset): Why the last check failed, as a refusal key (`refusal.campaigns.cold*` or a
             connection refusal) the dashboard translates, or empty.
         verified_at (datetime.datetime | None | Unset):

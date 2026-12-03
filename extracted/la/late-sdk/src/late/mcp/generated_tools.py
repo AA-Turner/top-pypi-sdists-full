@@ -1292,6 +1292,10 @@ def register_generated_tools(mcp, _get_client):
 
         An account the platform has restricted or banned (for example a WhatsApp number Meta reports as BANNED) is `error`, with the platform's reason in `issues`. `needsReconnect` stays false, since reconnecting does not lift it.
 
+        A WhatsApp number whose incoming messages stopped reaching Zernio (seen by the hourly check of the number at Meta) adds an entry to `issues` and is at least `warning`.
+
+        When Meta routes the number through a WhatsApp Business Account Zernio cannot access (another provider took it), it is `error` and the issue says to reconnect the number in Zernio.
+
         Args:
             profile_id: Filter by profile ID
             platform: Filter by platform
@@ -2568,16 +2572,16 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Get HighLevel account settings",
+            title="Get LeadConnector account settings",
             readOnlyHint=True,
             destructiveHint=False,
             openWorldHint=False,
         )
     )
     def accounts_get_gohighlevel_settings(account_id: str) -> str:
-        """Get HighLevel account settings
+        """Get LeadConnector account settings
 
-        Read a connected HighLevel sub-account and what Zernio relays from it and writes back to it.
+        Read a connected LeadConnector sub-account and what Zernio relays from it and writes back to it.
 
         Platforms: gohighlevel
 
@@ -2592,7 +2596,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Update HighLevel account settings",
+            title="Update LeadConnector account settings",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
@@ -2609,22 +2613,22 @@ def register_generated_tools(mcp, _get_client):
         sync_ad_leads: bool | None = None,
         mirror_conversations: bool | None = None,
     ) -> str:
-        """Update HighLevel account settings
+        """Update LeadConnector account settings
 
-        Turn the conversion relay, the write-back to HighLevel contacts, forwarding to the profile's ad platforms, contact sync, conversation logging, delivery marks or the ad lead sync on or off for a connected HighLevel sub-account. Send at least one field; omitted fields keep their value. Settings survive reconnecting the same sub-account.
+        Turn the conversion relay, the write-back to LeadConnector contacts, forwarding to the profile's ad platforms, contact sync, conversation logging, delivery marks or the ad lead sync on or off for a connected LeadConnector sub-account. Send at least one field; omitted fields keep their value. Settings survive reconnecting the same sub-account.
 
         Platforms: gohighlevel
 
         Args:
             account_id: (required)
-            relay_conversions: Relay HighLevel CRM events (new contacts, won opportunities, appointments, paid invoices and orders) as conversions with `source` `gohighlevel`.
-            write_back_attribution: Write each relayed conversion onto the `Zernio Conversions` custom field of the HighLevel contact.
+            relay_conversions: Relay LeadConnector CRM events (new contacts, won opportunities, appointments, paid invoices and orders) as conversions with `source` `gohighlevel`.
+            write_back_attribution: Write each relayed conversion onto the `Zernio Conversions` custom field of the LeadConnector contact.
             report_to_ads: Also forward relayed conversions to the profile's ad platform destinations. Off stores them only.
-            sync_contacts: Match inbox contacts to HighLevel contacts (phone, then email) and create the ones that do not exist.
-            log_messages: Log inbox messages from every channel on the matched HighLevel contact, one note per channel and UTC day.
+            sync_contacts: Match inbox contacts to LeadConnector contacts (phone, then email) and create the ones that do not exist.
+            log_messages: Log inbox messages from every channel on the matched LeadConnector contact, one note per channel and UTC day.
             log_delivery_status: Mark sent, delivered, read and failed on logged outgoing messages.
-            sync_ad_leads: Create or update a HighLevel contact for every lead from the profile's ad network lead forms (Meta, TikTok, LinkedIn, Google), tagged with the network, campaign and form.
-            mirror_conversations: Put Telegram, LINE, WeChat, iMessage and RCS messages into the contact's Conversations thread under the Zernio channel, so a HighLevel user reads and answers them there. Off logs them as notes."""
+            sync_ad_leads: Create or update a LeadConnector contact for every lead from the profile's ad network lead forms (Meta, TikTok, LinkedIn, Google), tagged with the network, campaign and form.
+            mirror_conversations: Put Telegram, LINE, WeChat, iMessage and RCS messages into the contact's Conversations thread under the Zernio channel, so a LeadConnector user reads and answers them there. Off logs them as notes."""
         client = _get_client()
         try:
             response = client.accounts.update_gohighlevel_settings(
@@ -2644,21 +2648,21 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="List HighLevel tag audience syncs",
+            title="List LeadConnector tag audience syncs",
             readOnlyHint=True,
             destructiveHint=False,
             openWorldHint=False,
         )
     )
     def accounts_list_gohighlevel_audience_syncs(account_id: str) -> str:
-        """List HighLevel tag audience syncs
+        """List LeadConnector tag audience syncs
 
-        List the tags of a connected HighLevel sub-account that Zernio keeps as customer list audiences on Meta and Reddit ad accounts, the ad accounts a tag can sync to (`targetChoices`), and the sub-account's tags. Pass a `targetChoices` entry to `startGohighlevelAudienceSync` to start a sync.
+        List the tags of a connected LeadConnector sub-account that Zernio keeps as customer list audiences on Meta and Reddit ad accounts, the ad accounts a tag can sync to (`targetChoices`), and the sub-account's tags. Pass a `targetChoices` entry to `startGohighlevelAudienceSync` to start a sync.
 
         Platforms: gohighlevel
 
         Args:
-            account_id: The HighLevel account id from `listAccounts`. (required)"""
+            account_id: The LeadConnector account id from `listAccounts`. (required)"""
         client = _get_client()
         try:
             response = client.accounts.list_gohighlevel_audience_syncs(
@@ -2670,7 +2674,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Sync a HighLevel tag to ad audiences",
+            title="Sync a LeadConnector tag to ad audiences",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
@@ -2682,9 +2686,9 @@ def register_generated_tools(mcp, _get_client):
         targets: list[dict[str, Any]] | None,
         audience_name: str | None = None,
     ) -> str:
-        """Sync a HighLevel tag to ad audiences
+        """Sync a LeadConnector tag to ad audiences
 
-        Keep every HighLevel contact with a tag as a customer list audience on one or more Meta or Reddit ad accounts of the profile. Take `targets` from `targetChoices` of `listGohighlevelAudienceSyncs`.
+        Keep every LeadConnector contact with a tag as a customer list audience on one or more Meta or Reddit ad accounts of the profile. Take `targets` from `targetChoices` of `listGohighlevelAudienceSyncs`.
 
         Zernio creates one audience per ad account and fills it within a few minutes. A contact joins or leaves as soon as the tag is added to or removed from it, and every 6 hours Zernio re-reads the tag. Emails and phones are hashed before upload.
 
@@ -2693,8 +2697,8 @@ def register_generated_tools(mcp, _get_client):
         Platforms: gohighlevel
 
         Args:
-            account_id: The HighLevel account id from `listAccounts`. (required)
-            tag: The HighLevel tag, matched case-insensitively. (required)
+            account_id: The LeadConnector account id from `listAccounts`. (required)
+            tag: The LeadConnector tag, matched case-insensitively. (required)
             targets: The ad accounts to keep the audience on, each one of `targetChoices`. Each item is an object with keys: accountId (string, required) - The Zernio ads connection id (`targetChoices[].accountId`).; adAccountId (string, required) - The ad account on that connection, such as `act_123456789` for Meta. (required)
             audience_name: The audience name on the ad accounts. Default `CRM tag: <tag>`."""
         client = _get_client()
@@ -2711,21 +2715,21 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Stop a HighLevel tag audience sync",
+            title="Stop a LeadConnector tag audience sync",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
         )
     )
     def accounts_stop_gohighlevel_audience_sync(account_id: str, sync_id: str) -> str:
-        """Stop a HighLevel tag audience sync
+        """Stop a LeadConnector tag audience sync
 
         Stop keeping a tag in sync. Its audiences stay on the ad accounts with their current members, so running ads keep their targeting; delete an audience with `deleteAdAudience`. Needs a read-write key.
 
         Platforms: gohighlevel
 
         Args:
-            account_id: The HighLevel account id from `listAccounts`. (required)
+            account_id: The LeadConnector account id from `listAccounts`. (required)
             sync_id: The sync id from `listGohighlevelAudienceSyncs`. (required)"""
         client = _get_client()
         try:
@@ -2738,23 +2742,23 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Get HighLevel funnel tracking",
+            title="Get LeadConnector funnel tracking",
             readOnlyHint=True,
             destructiveHint=False,
             openWorldHint=False,
         )
     )
     def accounts_get_gohighlevel_funnel_tracking(account_id: str) -> str:
-        """Get HighLevel funnel tracking
+        """Get LeadConnector funnel tracking
 
-        Get the Zernio tag for a connected HighLevel sub-account's funnels and websites, created on the first call, and the line to paste into each funnel's tracking code (the funnel's Settings, then Head tracking code).
+        Get the Zernio tag for a connected LeadConnector sub-account's funnels and websites, created on the first call, and the line to paste into each funnel's tracking code (the funnel's Settings, then Head tracking code).
 
-        Each funnel and website says whether it already carries the tag, and `live` whether the tag has sent its first visit. Visits on tagged pages tie ad clicks to the leads and sales HighLevel records.
+        Each funnel and website says whether it already carries the tag, and `live` whether the tag has sent its first visit. Visits on tagged pages tie ad clicks to the leads and sales LeadConnector records.
 
         Platforms: gohighlevel
 
         Args:
-            account_id: The HighLevel account id from `listAccounts`. (required)"""
+            account_id: The LeadConnector account id from `listAccounts`. (required)"""
         client = _get_client()
         try:
             response = client.accounts.get_gohighlevel_funnel_tracking(
@@ -2766,14 +2770,14 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Check the Zernio tag on a HighLevel funnel page",
+            title="Check the Zernio tag on a LeadConnector funnel page",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
         )
     )
     def accounts_verify_gohighlevel_funnel_tracking(account_id: str, url: str) -> str:
-        """Check the Zernio tag on a HighLevel funnel page
+        """Check the Zernio tag on a LeadConnector funnel page
 
         Load a live funnel or website page and report whether it carries the sub-account's Zernio tag. A page that does adds its domain to the tag's domains, so visits there are tied to the contacts who fill its forms.
 
@@ -2782,7 +2786,7 @@ def register_generated_tools(mcp, _get_client):
         Platforms: gohighlevel
 
         Args:
-            account_id: The HighLevel account id from `listAccounts`. (required)
+            account_id: The LeadConnector account id from `listAccounts`. (required)
             url: The full address of a live funnel or website page (http or https). (required)"""
         client = _get_client()
         try:
@@ -2795,16 +2799,16 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Send past HighLevel won deals as conversions",
+            title="Send past LeadConnector won deals as conversions",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
         )
     )
     def accounts_send_gohighlevel_past_won_deals(account_id: str) -> str:
-        """Send past HighLevel won deals as conversions
+        """Send past LeadConnector won deals as conversions
 
-        Send the opportunities a connected HighLevel sub-account won in the last 90 days through the conversion relay. Each is stored as a Purchase conversion and forwarded to the profile's ad platforms when `reportToAds` is on.
+        Send the opportunities a connected LeadConnector sub-account won in the last 90 days through the conversion relay. Each is stored as a Purchase conversion and forwarded to the profile's ad platforms when `reportToAds` is on.
 
         Each call sends up to 50 and skips deals Zernio already holds, so calling again goes on with the rest. `remaining` says how many are left. A deal that fails is picked again on the next call, so stop when a call sends none.
 
@@ -2813,7 +2817,7 @@ def register_generated_tools(mcp, _get_client):
         Platforms: gohighlevel
 
         Args:
-            account_id: The HighLevel account id from `listAccounts`. (required)"""
+            account_id: The LeadConnector account id from `listAccounts`. (required)"""
         client = _get_client()
         try:
             response = client.accounts.send_gohighlevel_past_won_deals(
@@ -5515,6 +5519,168 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="List account call assets",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def ad_accounts_list_account_call_assets(
+        account_id: str,
+        ad_account_id: str | None = None,
+        customer_id: str | None = None,
+    ) -> str:
+        """List account call assets
+
+        Lists the call assets (phone numbers) attached at account level in Google Ads, which can show on ads across all campaigns.
+
+        Fresh reads are cached for 10 minutes; exhausted quota may return the last successful read with stale=true. Inherited assets are not included.
+
+        Platforms: google
+
+        Args:
+            account_id: (required)
+            ad_account_id
+            customer_id"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.list_account_call_assets(
+                account_id=account_id,
+                ad_account_id=ad_account_id,
+                customer_id=customer_id,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Add account call assets",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_add_account_call_assets(
+        account_id: str,
+        call_assets: list[dict[str, Any]] | None,
+        stage: bool | None = None,
+        ad_account_id: str | None = None,
+        customer_id: str | None = None,
+    ) -> str:
+        """Add account call assets
+
+        Creates call assets (phone numbers) and attaches them at account level in Google Ads so they can show on ads across all campaigns.
+
+        Creates assets and customer_asset links for this Google customer. Links apply at account level.
+
+        Platforms: google
+
+        Args:
+            stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later. Cannot be combined with `validateOnly`.
+            account_id: Zernio Google Ads connection id. (required)
+            ad_account_id: Platform ad account ID (Google customer ID, digits only). Required when the connection has multiple customers.
+            customer_id: Alias of adAccountId, kept for existing callers
+            call_assets: Each item is an object with keys: countryCode (string, required) - Two-letter ISO 3166-1 alpha-2 country code of the phone number, such as US. Sent to Google in upper case.; phoneNumber (string, required) - The phone number people call, as you would dial it. Digits, spaces, +, -, . and parentheses.; conversionReportingState (one of: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION, USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, DISABLED) - How calls from this asset count as conversions: the account's call conversion setting, the conversion action in conversionAction, or not at all. Google uses ...; conversionAction (string) - Conversion action resource name that counts calls from this asset. Required when conversionReportingState is USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, and ...; adSchedule (list of objects with keys dayOfWeek, startHour, startMinute, endHour, endMinute) - When the call asset can show. It shows at all times when omitted. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.add_account_call_assets(
+                stage=stage,
+                account_id=account_id,
+                ad_account_id=ad_account_id,
+                customer_id=customer_id,
+                call_assets=call_assets,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Update account call assets",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_update_account_call_assets(
+        account_id: str,
+        updates: list[dict[str, Any]] | None,
+        stage: bool | None = None,
+        ad_account_id: str | None = None,
+        customer_id: str | None = None,
+    ) -> str:
+        """Update account call assets
+
+        Edits existing Google Ads call assets in place; the change applies everywhere that call asset is used.
+
+        Send updates with assetResourceName and the fields to change. An asset is shared: changes affect every attachment using it. Send countryCode and phoneNumber on every update. Omitted optional fields stay unchanged. The operation consumes the Google operations budget and invalidates affected cached lists.
+
+        Platforms: google
+
+        Args:
+            stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later. Cannot be combined with `validateOnly`.
+            account_id: Zernio Google Ads connection id. (required)
+            ad_account_id: Platform ad account ID (Google customer ID, digits only). Required when the connection has multiple customers.
+            customer_id: Alias of adAccountId, kept for existing callers
+            updates: Each item is an object with keys: assetResourceName (string, required) - Asset resource name returned by a list operation. Must belong to the selected customer.; callAsset (object with keys countryCode, phoneNumber, conversionReportingState, conversionAction, adSchedule) (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.update_account_call_assets(
+                stage=stage,
+                account_id=account_id,
+                ad_account_id=ad_account_id,
+                customer_id=customer_id,
+                updates=updates,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Remove account call asset",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def ad_accounts_remove_account_call_asset(
+        account_id: str,
+        asset_id: str,
+        stage: bool | None = None,
+        ad_account_id: str | None = None,
+        customer_id: str | None = None,
+    ) -> str:
+        """Remove account call asset
+
+        Detaches a call asset from the Google Ads account level, leaving it on any campaigns or ad groups that still use it.
+
+        Removes the customer_asset attachment only. The underlying shared asset and its campaign or ad-group attachments remain. Fields go in the query string. A JSON body with the same fields is also accepted and, when sent, the query string is ignored.
+
+        Platforms: google
+
+        Args:
+            stage: Send true to store this write as a staged change instead of applying it. The response is `202` with the change, and POST /v1/ads/changes/{changeId}/confirm applies it later.
+            account_id: Zernio Google Ads connection id. (required)
+            ad_account_id: Platform ad account ID (Google customer ID, digits only). Required when the connection has multiple customers.
+            customer_id: Alias of adAccountId, kept for existing callers
+            asset_id: Numeric Google Ads asset id. (required)"""
+        client = _get_client()
+        try:
+            response = client.ad_accounts.remove_account_call_asset(
+                stage=stage,
+                account_id=account_id,
+                ad_account_id=ad_account_id,
+                customer_id=customer_id,
+                asset_id=asset_id,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="Get manager account hierarchy",
             readOnlyHint=True,
             destructiveHint=False,
@@ -6972,9 +7138,9 @@ def register_generated_tools(mcp, _get_client):
 
         - customer_list audiences only. Every other audience type returns 422, and a network without audiences returns 422 with code `feature_not_available`.
         - Max 10,000 users per request. The platform applies the removal asynchronously, so the audience size does not drop immediately.
-        - TikTok, LinkedIn, Pinterest, X and Reddit match on email only: a row without an email counts in `invalid`, and a request with no email at all returns 400. Google matches on email, phone and name with address, and Snapchat on email and phone, like the upload.
+        - TikTok, LinkedIn, Pinterest and Reddit match on email only: a row without an email counts in `invalid`, and a request with no email at all returns 400. X matches on email and `xHandle`, Google on email, phone and name with address, and Snapchat on email and phone, like the upload.
         - TikTok refuses a removal that would leave the audience under 1,000 people.
-        - LinkedIn removes them right away. On a list created before ...
+        - LinkedIn removes them right away. On ...
 
         Platforms: meta, google, tiktok, linkedin, pinterest, x, reddit, snapchat
 
@@ -7380,7 +7546,7 @@ def register_generated_tools(mcp, _get_client):
     def ad_campaign_results_list_campaign_result_metrics() -> str:
         """List your result metrics
 
-        The metric keys your team has sent, with their label and kind, then the formulas: your own and the built-in ones (`cac_percent`, `cost_per_sale`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate`).
+        The metric keys your team has sent, with their label and kind, then the formulas: your own and the built-in ones (`cac_percent`, `cost_per_sale`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate`, `zernio_roas`).
 
         Once you set a margin with `PUT /v1/ads/campaign-results/profit`, the built-ins add `profit`, `poas` and `profit_after_ads`. A new key appears as a `count` labelled from the key; name it, or define a formula, with `PUT /v1/ads/campaign-results/metrics/{key}`.
 
@@ -7403,9 +7569,9 @@ def register_generated_tools(mcp, _get_client):
     def ad_campaign_results_list_campaign_result_conversion_actions() -> str:
         """List Google conversion actions for formulas
 
-        The Google Ads conversion actions that counted conversions on the ad accounts your key can see, by name. Each `id` is the one in the `google_*_<id>` keys a formula reads (see `PUT /v1/ads/campaign-results/metrics/{key}`).
+        The Google Ads conversion actions on the ad accounts your key can see, sorted by name: each account's enabled actions, plus any action whose conversions Zernio already synced. Each `id` is the one in the `google_*_<id>` keys a formula reads (see `PUT /v1/ads/campaign-results/metrics/{key}`).
 
-        An action appears after the account's next sync records a conversion for it.
+        Current actions are read from Google for at most 50 ad accounts and kept for up to 10 minutes. An account Google refuses is skipped. A formula shows an action's values after the account's next sync.
 
         Platforms: google"""
         client = _get_client()
@@ -8899,7 +9065,7 @@ def register_generated_tools(mcp, _get_client):
                 final_url_suffix: **Google only.** campaign.final_url_suffix; an empty string clears it.
                 shared_budget_id: **Google only.** Move the campaign onto this shared budget (id from GET /v1/ads/shared-budgets), or null to move it back onto a budget of its own sized by `budget`.
                 budget: Meta CBO, Google daily, or OpenAI Ads or Reddit Ads daily or lifetime campaign budget, in whole currency units. Object with keys: amount (number, required) - Budget amount in the ad account's currency; type (one of: daily, lifetime; required)
-                name: **Meta, Reddit and AppLovin.** Rename the campaign.
+                name: Rename the campaign. Every network except Microsoft and OpenAI (501 there).
                 platform_specific_data: **Meta only.** Platform implied by the `platform` body param, same convention as POST /v1/ads/create. Object with keys: spendCap (number) - Campaign lifetime spend cap, in the ad account's currency (Meta `spend_cap`). Pass null to remove the cap; 0 is rejected by Meta.
                 idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
@@ -9371,7 +9537,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Edit a Google campaign's device, location, excluded location, or language target",
+            title="Edit a Google campaign's device, location, excluded location, language, or user ",
             readOnlyHint=False,
             destructiveHint=True,
             openWorldHint=True,
@@ -9383,21 +9549,20 @@ def register_generated_tools(mcp, _get_client):
         targeting: dict[str, Any] | None,
         stage: bool | None = None,
     ) -> str:
-        """Edit a Google campaign's device, location, excluded location, or language targeting
+        """Edit a Google campaign's device, location, excluded location, language, or user list targeting
 
-        Changes a Google campaign's device, location, excluded location or language targeting after it was created. Google only; every other platform returns 501.
+        Changes a Google campaign's device, location, excluded location, language or user list targeting after it was created. Google only; every other platform returns 501.
 
         Google Ads compliance row M.10: geo and language targeting set at creation must stay editable afterwards.
 
-        Send at least one of `devices`, `locations`, `excludedLocations`, `languages`, `locationTargetingType`. Each provided field REPLACES that field's existing criteria on the campaign (a full set, not a delta). Fields left out of the body are untouched.
+        Send at least one of `devices`, `locations`, `excludedLocations`, `languages`, `locationTargetingType`, `audienceInclude`, `audienceExclude`. Each provided field REPLACES that field's existing criteria on the campaign (a full set, not a delta). Fields left out of the body are untouched.
 
         ### Fields
 
         - `devices`: the full set of device bid modifiers. A supported device you leave out is switched off with a bid modifier of 0, since Google cannot remove a device criterion. A device the campaign's channel does not carry, and a set that switches every device off, both return 422.
         - `locations`: see below.
         - `excludedLocations`: see below.
-        - `languages`: an array of Google's language codes (ISO 639-1, plus variants such as `zh_CN`). An unknown code returns 400.
-        - ...
+        - `languages`: an array of Google's language codes (ISO 639-1, plus variants such ...
 
         Platforms: google
 
@@ -9405,7 +9570,7 @@ def register_generated_tools(mcp, _get_client):
             campaign_id: Google platform campaign ID (required)
             stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Cannot be combined with `validateOnly` or `dryRun`.
             platform: (required)
-            targeting: Object with keys: devices (list of any) - Devices to include. Devices not listed become excluded (negative) criteria, same contract as the existing devices-only edit.; locations (any) - Bare country-code array, or the nested creation-time shape (countries/regions/cities/zips/metros).; languages (list of string) - Google's language codes (ISO 639-1, plus variants such as `zh_CN`), e.g. [\"en\", \"de\"].; excludedLocations (any) - Locations the campaign never serves in, as a bare country-code array or the nested countries/regions/cities/zips/metros shape. Replaces the excluded set; [] ...; locationTargetingType (one of: presence, presence_or_interest) (required)"""
+            targeting: Object with keys: devices (list of any) - Devices to include. Devices not listed become excluded (negative) criteria, same contract as the existing devices-only edit.; locations (any) - Bare country-code array, or the nested creation-time shape (countries/regions/cities/zips/metros).; languages (list of string) - Google's language codes (ISO 639-1, plus variants such as `zh_CN`), e.g. [\"en\", \"de\"].; excludedLocations (any) - Locations the campaign never serves in, as a bare country-code array or the nested countries/regions/cities/zips/metros shape. Replaces the excluded set; [] ...; locationTargetingType (one of: presence, presence_or_interest); audienceInclude (list of string) - Google Ads user list ids the campaign includes. Replaces the included set; [] or null clears it.; audienceExclude (list of string) - Google Ads user list ids the campaign excludes. Replaces the excluded set; [] or null clears it. (required)"""
         client = _get_client()
         try:
             response = client.ad_campaigns.update_campaign_targeting(
@@ -10635,8 +10800,8 @@ def register_generated_tools(mcp, _get_client):
 
         - A `creative` other than `existingCreativeId` is a 400: a dry run returns no creative id to link to the ad. Check a new creative with POST /v1/ads/creatives and `validateOnly`, create it, then send its id as `creative.existingCreativeId`.
                 stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
-                headlines: Google Search and Display only. Replaces the complete headline list. Search takes 3-15, Display 1-5 and rejects pinnedField; the count is checked once the ad's channel is known. No padding or truncation on update. Each item is an object with keys: text (string, required); pinnedField (one of: HEADLINE_1, HEADLINE_2, HEADLINE_3) - Optional fixed headline position. Omit to leave the asset unpinned.
-                descriptions: Google Search and Display only. Replaces the complete description list. Search takes 2-4, Display 1-5 and rejects pinnedField. No padding or truncation on update. Each item is an object with keys: text (string, required); pinnedField (one of: DESCRIPTION_1, DESCRIPTION_2) - Optional fixed description position. Omit to leave the asset unpinned.
+                headlines: Google Search and Display only. Replaces the complete headline list. Search takes 3-15, Display 1-5 and rejects pinnedField; the count is checked once the ad's channel is known. No padding or truncation on update. Each item is an object with keys: text (string, required) - 30 characters at most as Google counts them: a {KeyWord:default}, {LOCATION(City):default} or {CUSTOMIZER.name:default} tag counts its default text, an ...; pinnedField (one of: HEADLINE_1, HEADLINE_2, HEADLINE_3) - Optional fixed headline position. Omit to leave the asset unpinned.
+                descriptions: Google Search and Display only. Replaces the complete description list. Search takes 2-4, Display 1-5 and rejects pinnedField. No padding or truncation on update. Each item is an object with keys: text (string, required) - 90 characters at most as Google counts them: a {KeyWord:default}, {LOCATION(City):default} or {CUSTOMIZER.name:default} tag counts its default text, an ...; pinnedField (one of: DESCRIPTION_1, DESCRIPTION_2) - Optional fixed description position. Omit to leave the asset unpinned.
                 final_urls: Google Search and Display only. Replaces final URLs. Omitted lists stay unchanged. For Performance Max use assetGroup.finalUrl.
                 path1: Google Search only. First display path shown after the domain in the ad URL. Send an empty string to clear it.
                 path2: Google Search only. Second display path, shown after path1. Google requires path1 when path2 is set. Send an empty string to clear it.
@@ -10835,13 +11000,14 @@ def register_generated_tools(mcp, _get_client):
         sitelinks: list[dict[str, Any]] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[dict[str, Any]] | None = None,
+        call_assets: list[dict[str, Any]] | None = None,
         images: list[str] | None = None,
     ) -> str:
         """Attach campaign assets
 
-        Adds sitelinks, callouts, structured snippets and images to a Google campaign in one step.
+        Adds sitelinks, callouts, structured snippets, call assets (phone numbers) and images to a Google campaign in one step.
 
-        Creates and attaches sitelinks, callouts, structured snippets and image assets in one Google mutation. Google shows images only on accounts it deems eligible (account age, policy history, vertical).
+        Creates and attaches sitelinks, callouts, structured snippets, call assets and image assets in one Google mutation. Google shows images only on accounts it deems eligible (account age, policy history, vertical).
 
         Platforms: google
 
@@ -10854,6 +11020,7 @@ def register_generated_tools(mcp, _get_client):
             sitelinks: Each item is an object with keys: text (string, required); linkUrl (string, required); description1 (string); description2 (string)
             callouts
             structured_snippets: Each item is an object with keys: header (one of: Amenities, Brands, Courses, Degree programs, Destinations, Featured hotels, Insurance coverage, Models, Neighborhoods, Service catalog, Shows, Styles, Types; required); values (list of string, required)
+            call_assets: Each item is an object with keys: countryCode (string, required) - Two-letter ISO 3166-1 alpha-2 country code of the phone number, such as US. Sent to Google in upper case.; phoneNumber (string, required) - The phone number people call, as you would dial it. Digits, spaces, +, -, . and parentheses.; conversionReportingState (one of: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION, USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, DISABLED) - How calls from this asset count as conversions: the account's call conversion setting, the conversion action in conversionAction, or not at all. Google uses ...; conversionAction (string) - Conversion action resource name that counts calls from this asset. Required when conversionReportingState is USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, and ...; adSchedule (list of objects with keys dayOfWeek, startHour, startMinute, endHour, endMinute) - When the call asset can show. It shows at all times when omitted.
             images: Public image URLs, uploaded to Google as image assets. Landscape 1.91:1 (min 600x314) or square 1:1 (min 300x300), up to 5 MB each."""
         client = _get_client()
         try:
@@ -10866,6 +11033,7 @@ def register_generated_tools(mcp, _get_client):
                 sitelinks=sitelinks,
                 callouts=callouts,
                 structured_snippets=structured_snippets,
+                call_assets=call_assets,
                 images=images,
             )
             return _format_response(response)
@@ -10902,7 +11070,7 @@ def register_generated_tools(mcp, _get_client):
             account_id: Zernio Google Ads connection id. (required)
             ad_account_id: Platform ad account ID (Google customer ID, digits only). Required when the connection has multiple customers.
             customer_id: Alias of adAccountId, kept for existing callers
-            updates: Each item is an object with keys: assetResourceName (string, required) - Asset resource name returned by a list operation. Must belong to the selected customer.; sitelinkAsset (object with keys linkText, description1, description2, linkUrl); finalUrls (list of string); calloutAsset (object with keys calloutText); structuredSnippetAsset (object with keys header, values) (required)"""
+            updates: Each item is an object with keys: assetResourceName (string, required) - Asset resource name returned by a list operation. Must belong to the selected customer.; sitelinkAsset (object with keys linkText, description1, description2, linkUrl); finalUrls (list of string); calloutAsset (object with keys calloutText); structuredSnippetAsset (object with keys header, values); callAsset (object with keys countryCode, phoneNumber, conversionReportingState, conversionAction, adSchedule) (required)"""
         client = _get_client()
         try:
             response = client.ad_campaigns.update_campaign_assets(
@@ -11021,13 +11189,14 @@ def register_generated_tools(mcp, _get_client):
         sitelinks: list[dict[str, Any]] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[dict[str, Any]] | None = None,
+        call_assets: list[dict[str, Any]] | None = None,
         images: list[str] | None = None,
     ) -> str:
         """Attach ad-group assets
 
-        Creates sitelinks, callouts, structured snippets or image assets and attaches them to a Google ad group in one step.
+        Creates sitelinks, callouts, structured snippets, call assets (phone numbers) or image assets and attaches them to a Google ad group in one step.
 
-        Creates and attaches sitelinks, callouts, structured snippets and image assets in one Google mutation. Google shows images only on accounts it deems eligible (account age, policy history, vertical).
+        Creates and attaches sitelinks, callouts, structured snippets, call assets and image assets in one Google mutation. Google shows images only on accounts it deems eligible (account age, policy history, vertical).
 
         Platforms: google
 
@@ -11040,6 +11209,7 @@ def register_generated_tools(mcp, _get_client):
             sitelinks: Each item is an object with keys: text (string, required); linkUrl (string, required); description1 (string); description2 (string)
             callouts
             structured_snippets: Each item is an object with keys: header (one of: Amenities, Brands, Courses, Degree programs, Destinations, Featured hotels, Insurance coverage, Models, Neighborhoods, Service catalog, Shows, Styles, Types; required); values (list of string, required)
+            call_assets: Each item is an object with keys: countryCode (string, required) - Two-letter ISO 3166-1 alpha-2 country code of the phone number, such as US. Sent to Google in upper case.; phoneNumber (string, required) - The phone number people call, as you would dial it. Digits, spaces, +, -, . and parentheses.; conversionReportingState (one of: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION, USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, DISABLED) - How calls from this asset count as conversions: the account's call conversion setting, the conversion action in conversionAction, or not at all. Google uses ...; conversionAction (string) - Conversion action resource name that counts calls from this asset. Required when conversionReportingState is USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, and ...; adSchedule (list of objects with keys dayOfWeek, startHour, startMinute, endHour, endMinute) - When the call asset can show. It shows at all times when omitted.
             images: Public image URLs, uploaded to Google as image assets. Landscape 1.91:1 (min 600x314) or square 1:1 (min 300x300), up to 5 MB each."""
         client = _get_client()
         try:
@@ -11052,6 +11222,7 @@ def register_generated_tools(mcp, _get_client):
                 sitelinks=sitelinks,
                 callouts=callouts,
                 structured_snippets=structured_snippets,
+                call_assets=call_assets,
                 images=images,
             )
             return _format_response(response)
@@ -11088,7 +11259,7 @@ def register_generated_tools(mcp, _get_client):
             account_id: Zernio Google Ads connection id. (required)
             ad_account_id: Platform ad account ID (Google customer ID, digits only). Required when the connection has multiple customers.
             customer_id: Alias of adAccountId, kept for existing callers
-            updates: Each item is an object with keys: assetResourceName (string, required) - Asset resource name returned by a list operation. Must belong to the selected customer.; sitelinkAsset (object with keys linkText, description1, description2, linkUrl); finalUrls (list of string); calloutAsset (object with keys calloutText); structuredSnippetAsset (object with keys header, values) (required)"""
+            updates: Each item is an object with keys: assetResourceName (string, required) - Asset resource name returned by a list operation. Must belong to the selected customer.; sitelinkAsset (object with keys linkText, description1, description2, linkUrl); finalUrls (list of string); calloutAsset (object with keys calloutText); structuredSnippetAsset (object with keys header, values); callAsset (object with keys countryCode, phoneNumber, conversionReportingState, conversionAction, adSchedule) (required)"""
         client = _get_client()
         try:
             response = client.ad_campaigns.update_ad_group_assets(
@@ -12583,6 +12754,7 @@ def register_generated_tools(mcp, _get_client):
         sitelinks: list[dict[str, Any]] | None = None,
         callouts: list[str] | None = None,
         structured_snippets: list[dict[str, Any]] | None = None,
+        call_assets: list[dict[str, Any]] | None = None,
         advantage_audience: bool | Literal[0, 1] | None = None,
         attribution_spec: list[dict[str, Any]] | None = None,
         gender: Literal["all", "male", "female"] = "all",
@@ -12659,6 +12831,7 @@ def register_generated_tools(mcp, _get_client):
 
         - `conversions`: OUTCOME_SALES. Requires `promotedObject.pixelId` and `promotedObject.customEventType` with a commerce event (e.g. PURCHASE, START_TRIAL). Alternatives: `promotedObject.customConversionId` for a Custom Conversion, or `customEventType: OTHER` + `customEventStr` for a pixel custom event.
         - `lead_conversion`: OUTCOME_LEADS optimizing website pixel leads. Same pixel and event fields, with a leads-class event (LEAD, SUBMIT_APPLICATION, SCHEDULE, CONTACT) or `promotedObject.customConversionId`. Meta gates conversion events by objective, so leads-class events are rejected under `conversions`.
+        - `lead_conversion` with `leadGenFormId` + `linkUrl`: Ads Manager's "Website and instant forms" conversion location. The ad set gets destination_type WEBSITE_AND_LEAD_FORM, each ad opens the instant form and its thank-you screen sends people to `linkUrl`, where the pixel event counts the result.
         - `lead_generation`: OUTCOME_LEADS with instant forms. Requires `leadGenFormId`. `promotedObject.pageId` is optional and auto-filled from the connected Page.
         - `app_promotion`: requires `promotedObject.applicationId` and `promotedObject.objectStoreUrl`.
         - `catalog_sales`: Advantage+ catalog ads (e.g. vehicle inventory). Requires `promotedObject.productSetId`, `promotedObject.pixelId` and `promotedObject.customEventType`. Builds a catalog TEMPLATE creative from the copy fields, which may carry template tags like {{product.name}} or {{vehicle.make}}.
@@ -12883,6 +13056,7 @@ def register_generated_tools(mcp, _get_client):
 
         - Meta (facebook/instagram): the leadgen_forms ID. The ad set's promoted_object.page_id, LEAD_GENERATION optimization and destination_type ON_AD are derived automatically from the goal.
         - Meta: also required on every ATTACH (`adSetId`) call targeting an Instant Form lead ad set (the form attaches per-ad; Meta rejects a formless ad in a lead ad set, so Zernio returns a 400 naming `leadGenFormId` before uploading anything). This includes a carousel attached with `carouselCards`.
+        - Meta: with `goal: lead_conversion` (pixel + leads-class event) the ad set is created as "Website and instant forms" (destination_type WEBSITE_AND_LEAD_FORM) instead of ON_AD, and `linkUrl` (the website the form's thank-you screen opens) is required and kept as the ad's link. Attaching to an existing WEBSITE_AND_LEAD_FORM ad set needs both `leadGenFormId` and `linkUrl`.
         - Meta: `placementAssets`, `dynamicCreative` and `carouselCards` (multi-card Instant-Form lead ad) ARE supported on instant-form lead ads. `linkUrl` and per-card `linkUrl` are optional, forwarded as real destinations when sent, else falling back to Meta's lead-form link.
         - LinkedIn: the adForm ID. The creative's `leadgenCallToAction.destination` is set to `urn:li:adForm:{id}` and the campaign objective to MAX_LEAD. Forms must be owned by the sponsoredAccount (not the organization) for the URN to resolve.
         - Reddit: rejected with 400 on every goal (Reddit retired its native lead forms).
@@ -13090,7 +13264,7 @@ def register_generated_tools(mcp, _get_client):
                 carousel_cards: Carousel cards. Behavior per platform: **Reddit:** builds a carousel ad. Each card has its image, destination (card `linkUrl`, falling back to top-level `linkUrl`; 400 when neither is set), call to action (card `callToAction`, falling back to the top-level one) and caption (card `headline`, else `description`). `headline` is still required. **Meta only:** a hand-built carousel of 2-10 authored cards, sent in order as the creative's `link_data.child_attachments`. Unlike `dynamicCreative`, you author every card's copy and link. - Meta may still reorder cards for performance (`multi_share_optimized` defaults to true); send `optimizeCardOrder: false` to keep your order. - Requires top-level `body` and `callToAction`; `linkUrl` too UNLESS `leadGenFormId` is set. These become the ad's Destination and button (`link_data.link` / `link_data.call_to_action`) and the per-card fallback. - Each card is an image card (`imageUrl`) or a video card (`video`), never both. Image and video cards can be mixed. - With `leadGenFormId` it builds a carousel Instant-Form lead ad: `linkUrl` and per-card `linkUrl` become OPTIONAL, forwarded as real destinations when sent; when omitted, the destination falls back to Meta's lead-form link. - With `adSetId` it adds one carousel ad to that existing ad set, which keeps its budget, schedule, targeting and optimization. An Instant Form ad set (destination ON_AD, LEAD_GENERATION or QUALITY_LEAD optimization) needs `leadGenFormId` on every ad: without it the request is a 400 naming `leadGenFormId`. - Also works with `existingCampaignId` and `optimizeCardOrder`. - Mutually exclusive with `imageUrl`/`video`, `creatives[]`, `dynamicCreative`, `placementAssets`, `existingCreativeId`, `bodies`/`headlines`, `translations` and catalog template creatives (goal `catalog_sales`, or `promotedObject.productSetId`). The 400 names the conflicting field. - `validateOnly` dry-runs image cards and `video.id` cards without uploading; a card with `video.url` is a 400 there. Each item is an object with keys: imageUrl (string) - Image card: the card image, uploaded to the ad account and referenced by hash.; video (object with keys url, id, thumbnailUrl) - Meta only (a 400 on Reddit, whose carousels are images only). Video card, sent as the card's `video_id`. Needs `url` or `id`.; linkUrl (string) - Card destination URL. Defaults to the top-level linkUrl, or Meta's lead-form link when leadGenFormId is set and neither is provided.; headline (string) - Card headline, shown below the card image.; description (string) - Card description, shown under the headline.; callToAction (string) - Card CTA override. Defaults to the top-level callToAction; same enum.
                 optimize_card_order: Meta only (a 400 on any other platform), and only with `carouselCards` (a 400 without them). Sets the creative's `link_data.multi_share_optimized`.
 
-        - `false`: keeps the cards in the order given. Meta then takes at most 5 cards, so `false` with more than 5 `carouselCards` is a 400.
+        - `false`: keeps the cards in the order given (up to 10, as with `true`).
         - `true`: Meta picks and reorders the cards for performance (up to 10).
         - Omitted: nothing is sent and Meta's default (`true`) applies.
                 default_locale: Meta only. Language the top-level copy is written in (e.g. `en`, `pt_BR`), used by the `translations` default rule. Defaults to `en`. Meta rejects a language asset feed whose default rule carries no locales of its own. Must NOT also appear as an entry in `translations`.
@@ -13122,6 +13296,7 @@ def register_generated_tools(mcp, _get_client):
         field_type CALLOUT. Response's creative.callouts[] echoes each input plus
         its Google resourceName.
                 structured_snippets: Google Search only. Structured snippets: one header from Google's predefined list plus 3-10 values (max 25 chars each). Each becomes one Asset (`structured_snippet_asset`) plus a CampaignAsset link with field_type STRUCTURED_SNIPPET. Each item is an object with keys: header (one of: Amenities, Brands, Courses, Degree programs, Destinations, Featured hotels, Insurance coverage, Models, Neighborhoods, Service catalog, Shows, Styles, Types; required) - One of Google's 13 predefined snippet headers.; values (list of string, required)
+                call_assets: Google Search only (other campaign types return 422). Phone numbers shown with the ad. Each becomes one Asset (`call_asset`) plus a CampaignAsset link with field_type CALL, in the same mutate as the other extensions. Response's creative.callAssets[] echoes each input plus its Google resourceName. Each item is an object with keys: countryCode (string, required) - Two-letter ISO 3166-1 alpha-2 country code of the phone number, such as US. Sent to Google in upper case.; phoneNumber (string, required) - The phone number people call, as you would dial it. Digits, spaces, +, -, . and parentheses.; conversionReportingState (one of: USE_ACCOUNT_LEVEL_CALL_CONVERSION_ACTION, USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, DISABLED) - How calls from this asset count as conversions: the account's call conversion setting, the conversion action in conversionAction, or not at all. Google uses ...; conversionAction (string) - Conversion action resource name that counts calls from this asset. Required when conversionReportingState is USE_RESOURCE_LEVEL_CALL_CONVERSION_ACTION, and ...; adSchedule (list of objects with keys dayOfWeek, startHour, startMinute, endHour, endMinute) - When the call asset can show. It shows at all times when omitted.
                 advantage_audience: Meta only. Controls the Advantage audience feature (targeting_automation). 0 or false = disabled (default), 1 or true = enabled (booleans are sent to Meta as 1/0). Meta Marketing API requires this field on all ad set creation requests.
                 attribution_spec: Meta only. Conversion attribution window for the ad set, mapping 1:1 to Meta's ad-set `attribution_spec`. Only honored for conversion goals (`conversions`, `lead_generation`, `app_promotion`); ignored for awareness/traffic/engagement. Omit to use Meta's default (`7-day click` + `1-day view`). Meta enforces the valid combinations (invalid combos surface as a Meta 400): - `VIEW_THROUGH`: only `windowDays: 1` (7d/28d view windows were removed Jan 2026). - `ENGAGED_VIDEO_VIEW`: only `1`, and only alongside `VIEW_THROUGH: 1`. - `CLICK_THROUGH: 28`: only on certain objectives. Example: `[{ "eventType": "CLICK_THROUGH", "windowDays": 7 }, { "eventType": "VIEW_THROUGH", "windowDays": 1 }]` Each item is an object with keys: eventType (one of: CLICK_THROUGH, VIEW_THROUGH, ENGAGED_VIDEO_VIEW; required); windowDays (one of: 1, 7, 28; required)
                 gender: Restrict the audience by gender. 'male' targets men only, 'female' targets women only, 'all' (default) targets everyone. Applied on Meta, TikTok, Pinterest and Reddit. Ignored on Google, LinkedIn and X.
@@ -13330,6 +13505,7 @@ def register_generated_tools(mcp, _get_client):
             "sitelinks": sitelinks,
             "callouts": callouts,
             "structured_snippets": structured_snippets,
+            "call_assets": call_assets,
             "advantage_audience": advantage_audience,
             "attribution_spec": attribution_spec,
             "gender": gender,
@@ -13460,6 +13636,7 @@ def register_generated_tools(mcp, _get_client):
                 sitelinks=sitelinks,
                 callouts=callouts,
                 structured_snippets=structured_snippets,
+                call_assets=call_assets,
                 advantage_audience=advantage_audience,
                 attribution_spec=attribution_spec,
                 gender=gender,
@@ -14144,7 +14321,7 @@ def register_generated_tools(mcp, _get_client):
         - Omitted, it uses the account linked to the Page. When the ad account has no access to that one, it retries once with an authorized Instagram account, or returns 422 on `instagramAccountId` when there is none.
                 optimize_card_order: Only with `carouselCards` (a 400 without them). Sets `link_data.multi_share_optimized`:
 
-        - `false`: keeps the cards in the order given. Meta then takes at most 5 cards, so `false` with more than 5 cards is a 400.
+        - `false`: keeps the cards in the order given (up to 10).
         - `true`: lets Meta reorder them for performance.
         - Omitted: nothing is sent and Meta's default (`true`) applies.
                 url_tags: Appended to every outbound URL (e.g. utm_source=fb).
@@ -15746,7 +15923,7 @@ def register_generated_tools(mcp, _get_client):
         - `media` and `destination_urls` are `null` when Meta would not render the snapshot for that ad. `media` is `[]` for a text-only ad, `destination_urls` is `[]` for an ad with no outbound link (lead forms, messages).
         - Every ad is rendered in a browser, so responses take several seconds longer, and `limit` is capped at 25 (`limit` > 25 is a 400).
         - With a `fields` override, include `ad_snapshot_url` or no row gets `media` or `destination_urls`.
-                limit: Rows per page. LinkedIn accepts at most 25.
+                limit: Rows per page, up to 100 on Meta. LinkedIn and `includeMedia=true` accept at most 25 (400 above that).
                 after: paging.after of the previous page."""
         client = _get_client()
         try:
@@ -18612,6 +18789,38 @@ def register_generated_tools(mcp, _get_client):
                 start_month=start_month,
                 end_month=end_month,
                 page_token=page_token,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List an account's synced posts",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def analytics_list_external_posts(
+        account_id: str, limit: int = 50, page: int = 1
+    ) -> str:
+        """List an account's synced posts
+
+        Lists the posts Zernio synced from one connected account, newest first, with each post's platform ids. Deleted posts are left out. About the last 12 months are kept per account.
+
+        Use `platformPostId` wherever an endpoint asks for the platform's post id, such as `platformPostId` on POST /v1/comment-automations. On Instagram it is the media id, not the code in an instagram.com link.
+
+        A post published a moment ago may not be listed yet: call POST /v1/posts/sync-external to fetch it on demand.
+
+        Args:
+            account_id: The connected account to list. (required)
+            limit: Page size. Values above 200 are treated as 200.
+            page: 1-based page number."""
+        client = _get_client()
+        try:
+            response = client.analytics.list_external_posts(
+                account_id=account_id, limit=limit, page=page
             )
             return _format_response(response)
         except Exception as e:
@@ -29230,8 +29439,6 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Get Campaign Manager 360 OAuth connect URL
 
-        **Coming soon.** Campaign Manager 360 opens to every account after its first live connection is tested. Until then only the Zernio team can connect it.
-
         Starts Google OAuth for Campaign Manager 360 (Floodlight). Each connected CM360 user profile becomes an account with platform `campaignmanager360`; it receives the conversions you forward to its Floodlight activities and does not post.
 
         Requested scopes: `https://www.googleapis.com/auth/datamanager` (conversions go through Google's Data Manager API) and `https://www.googleapis.com/auth/dfatrafficking` (only to list advertisers and Floodlight activities; Campaign Manager has no read-only trafficking scope).
@@ -29243,7 +29450,11 @@ def register_generated_tools(mcp, _get_client):
         - **One CM360 user profile:** Zernio connects it and redirects to `redirect_url` (or the dashboard) with `connected=campaignmanager360`, `profileId`, `accountId` and `username`.
         - **Several:** the user first picks one on a Zernio-hosted page, which then redirects the same way.
 
-        Then list ...
+        Then list the Floodlight activities with `GET /v1/ads/conversions/destinations?accountId=...`.
+
+        ### Your own picker
+
+        Add `headless=true` to `redirect_url`. Zernio ...
 
         Platforms: campaignmanager360
 
@@ -29416,7 +29627,7 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            title="Get HighLevel OAuth connect URL",
+            title="Get LeadConnector OAuth connect URL",
             readOnlyHint=True,
             destructiveHint=False,
             openWorldHint=False,
@@ -29427,14 +29638,14 @@ def register_generated_tools(mcp, _get_client):
         redirect_url: str | None = None,
         reconnect_account_id: str | None = None,
     ) -> str:
-        """Get HighLevel OAuth connect URL
+        """Get LeadConnector OAuth connect URL
 
-        Initiates OAuth (authorization code, no PKCE) for the Zernio HighLevel Marketplace app. Each HighLevel sub-account (location) becomes one connected account with `platform: gohighlevel`. An agency that installs the app across its sub-accounts gets one connected account per installed sub-account.
+        Initiates OAuth (authorization code, no PKCE) for the Zernio LeadConnector Marketplace app. Each LeadConnector sub-account (location) becomes one connected account with `platform: gohighlevel`. An agency that installs the app across its sub-accounts gets one connected account per installed sub-account.
 
         ### Flow
 
-        1. Redirect the user to `authUrl` (HighLevel's install screen).
-        2. After the install, HighLevel returns the browser to Zernio's callback.
+        1. Redirect the user to `authUrl` (LeadConnector's install screen).
+        2. After the install, LeadConnector returns the browser to Zernio's callback.
         3. Zernio redirects to `redirect_url` (or the dashboard when omitted).
 
         On success the redirect carries `connected=gohighlevel`, `profileId` and `accountId`. On failure it carries `error` (`gohighlevel_access_denied`, `gohighlevel_invalid_state` or `gohighlevel_connection_failed`), `platform=gohighlevel` and `error_message`.
@@ -29446,7 +29657,7 @@ def register_generated_tools(mcp, _get_client):
         Args:
             profile_id: Your Zernio profile ID (get from /v1/profiles). (required)
             redirect_url: Custom redirect after connection. Must be an absolute http(s) URL or custom app scheme such as `myapp://callback`; relative and unsafe URLs return 400.
-            reconnect_account_id: The GoHighLevel location connection being reconnected. In a workspace with no billing set up, the connect is allowed only when it returns to that same location."""
+            reconnect_account_id: The LeadConnector location connection being reconnected. In a workspace with no billing set up, the connect is allowed only when it returns to that same location."""
         client = _get_client()
         try:
             response = client.connect.get_gohighlevel_connect_url(
@@ -31701,6 +31912,7 @@ def register_generated_tools(mcp, _get_client):
         connect_flow: str | None = None,
         user_profile: dict[str, Any] | None = None,
         redirect_url: str | None = None,
+        acknowledge_live_on_another_app: bool | None = None,
     ) -> str:
         """Complete number selection
 
@@ -31713,7 +31925,8 @@ def register_generated_tools(mcp, _get_client):
             temp_token: The temporary access token from the headless redirect. Required unless sent in the X-Temp-Token header.
             connect_flow: Set by the Zernio-hosted picker, whose user token stays in an httpOnly cookie. Integrators send tempToken instead.
             user_profile: Optional user profile data (passthrough)
-            redirect_url: Optional URL to receive the post-connection redirect target"""
+            redirect_url: Optional URL to receive the post-connection redirect target
+            acknowledge_live_on_another_app: Omit to connect and get a `warning` when the number is live on another app. Send false to get a 409 WHATSAPP_NUMBER_LIVE_ON_ANOTHER_APP instead, so you can ask the user first, then true once they confirm."""
         client = _get_client()
         try:
             response = client.connect.complete_whats_app_phone_selection(
@@ -31724,6 +31937,7 @@ def register_generated_tools(mcp, _get_client):
                 connect_flow=connect_flow,
                 user_profile=user_profile,
                 redirect_url=redirect_url,
+                acknowledge_live_on_another_app=acknowledge_live_on_another_app,
             )
             return _format_response(response)
         except Exception as e:
@@ -33969,6 +34183,36 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="Get the Page dataset for Messenger events",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def conversions_create_facebook_dataset(account_id: str) -> str:
+        """Get the Page dataset for Messenger events
+
+        Returns the dataset of a connected Facebook Page (Meta creates it the first time, a Page has one). Messenger
+        conversion events count only on this dataset: send them with `POST /v1/ads/conversions` using the Facebook Page
+        `accountId`, this `datasetId` as `destinationId`, `actionSource` `business_messaging` and `messaging.channel`
+        `messenger`. Requires the Ads add-on.
+
+        The Page must be connected, or reconnected, so it grants the `page_events` permission. Without it the endpoint
+        returns 422 asking the user to reconnect the Page.
+
+        Platforms: meta
+
+        Args:
+            account_id: Facebook Page account ID (required)"""
+        client = _get_client()
+        try:
+            response = client.conversions.create_facebook_dataset(account_id=account_id)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="Get Event Match Quality",
             readOnlyHint=True,
             destructiveHint=False,
@@ -34041,7 +34285,7 @@ def register_generated_tools(mcp, _get_client):
             Platforms: meta, google, tiktok, linkedin, pinterest, reddit
 
             Args:
-                account_id: SocialAccount ID (metaads, googleads, linkedinads, tiktokads, openaiads, pinterestads, or redditads). (required)
+                account_id: SocialAccount ID (metaads, googleads, linkedinads, tiktokads, openaiads, pinterestads, or redditads). For Messenger events (`actionSource` `business_messaging` with `messaging.channel` `messenger`), the connected Facebook Page account instead, with the Page dataset from `POST /v1/facebook/dataset` as `destinationId`. (required)
                 destination_id: Platform destination identifier. For Meta, the pixel/dataset
         ID. For Google, the conversion action resource name. For
         LinkedIn, the conversion rule ID or full
@@ -35522,6 +35766,30 @@ def register_generated_tools(mcp, _get_client):
         client = _get_client()
         try:
             response = client.conversions.check_tracking_site_proxy(site_id=site_id)
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Check the tag on a tracking site's homepage",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def conversions_check_tracking_site_tag(site_id: str) -> str:
+        """Check the tag on a tracking site's homepage
+
+        Loads `https://<first domain>/` from Zernio's servers and says whether the site's tag is on it, before any visit arrives.
+
+        The load stops after 8 seconds and reads the first 2 MB. Redirects are followed only within the site's domains. A site is loaded at most once every 10 seconds: a call within that window gets the last answer.
+
+        Args:
+            site_id: (required)"""
+        client = _get_client()
+        try:
+            response = client.conversions.check_tracking_site_tag(site_id=site_id)
             return _format_response(response)
         except Exception as e:
             raise ToolError(f"Error: {e}") from e
@@ -38792,21 +39060,21 @@ def register_generated_tools(mcp, _get_client):
 
         Find people in the connected CRM by free text, email or phone. Send exactly one of `q`, `email` or `phone`.
 
-        HubSpot searches contacts. Salesforce searches Contacts and Leads that are not converted (`objectType` tells which), newest change first. HighLevel searches the location's contacts.
+        HubSpot searches contacts. Salesforce searches Contacts and Leads that are not converted (`objectType` tells which), newest change first. LeadConnector searches the location's contacts.
 
         - `email` is an exact match.
         - `phone` takes an international number and matches it however the CRM stored it (\"+44 7911 123456\", \"07911 123456\").
         - `q` searches names, emails, phones and company. On Salesforce, `q` and `phone` use the search index, so a record saved in the last few minutes may not show yet; `email` never lags.
-        - On HighLevel, `email` and `phone` use the location's duplicate check: at most one contact, with no next page.
+        - On LeadConnector, `email` and `phone` use the location's duplicate check: at most one contact, with no next page.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
             q: Free text, at least 2 characters.
             email
             phone: International number with its country code, for example `+14155550100`.
-            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On HighLevel, a field of the record (`source`, `status`), or a custom field by id or key.
+            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On LeadConnector, a field of the record (`source`, `status`), or a custom field by id or key.
             include_raw: Also return the CRM's own record as `raw`.
             limit
             cursor: The `nextCursor` of the previous page, unchanged."""
@@ -38851,14 +39119,14 @@ def register_generated_tools(mcp, _get_client):
 
         Salesforce requires `lastName` on both, and `company` on a Lead (`[not provided]` when you send none). A Contact takes its company from its Account: set `properties.AccountId` instead.
 
-        HighLevel creates a contact in the connected location. A location that does not allow duplicates answers 409 with the existing contact.
+        LeadConnector creates a contact in the connected location. A location that does not allow duplicates answers 409 with the existing contact.
 
         Anything the CRM refuses (a required field, a validation rule, a duplicate rule) comes back as 422 or 409 with the CRM's own errors in `details.errors`.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
             first_name
             last_name
             email
@@ -38866,7 +39134,7 @@ def register_generated_tools(mcp, _get_client):
             company
             owner_id: An id from `GET /v1/crm/{accountId}/owners`.
             properties
-            create_as: Salesforce only. Defaults to the connection's `createAs` setting. Ignored on HubSpot and HighLevel."""
+            create_as: Salesforce only. Defaults to the connection's `createAs` setting. Ignored on HubSpot and LeadConnector."""
         client = _get_client()
         try:
             response = client.crm.create_crm_contact(
@@ -38905,9 +39173,9 @@ def register_generated_tools(mcp, _get_client):
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
-            contact_id: The CRM's own id. HubSpot contact id, Salesforce Contact (`003...`) or Lead (`00Q...`) id, or HighLevel contact id. (required)
-            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On HighLevel, a field of the record (`source`, `status`), or a custom field by id or key.
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            contact_id: The CRM's own id. HubSpot contact id, Salesforce Contact (`003...`) or Lead (`00Q...`) id, or LeadConnector contact id. (required)
+            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On LeadConnector, a field of the record (`source`, `status`), or a custom field by id or key.
             include_raw: Also return the CRM's own record as `raw`."""
         client = _get_client()
         try:
@@ -38949,8 +39217,8 @@ def register_generated_tools(mcp, _get_client):
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
-            contact_id: The CRM's own id. HubSpot contact id, Salesforce Contact (`003...`) or Lead (`00Q...`) id, or HighLevel contact id. (required)
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            contact_id: The CRM's own id. HubSpot contact id, Salesforce Contact (`003...`) or Lead (`00Q...`) id, or LeadConnector contact id. (required)
             first_name
             last_name
             email
@@ -39008,17 +39276,17 @@ def register_generated_tools(mcp, _get_client):
 
         - HubSpot: a Communication on the contact's timeline for `channel` `whatsapp` or `sms`, otherwise a Note. The subject and direction lead the text.
         - Salesforce: a completed Task on the Contact or Lead (`WhoId`), dated `occurredAt`, with `body` as its comments. `channel: call` logs a call.
-        - HighLevel: a plain-text note on the contact. HighLevel dates a note when it is logged, so the subject (or channel), direction and `occurredAt` lead its text.
+        - LeadConnector: a plain-text note on the contact. LeadConnector dates a note when it is logged, so the subject (or channel), direction and `occurredAt` lead its text.
 
         To log inbox conversations automatically instead, turn on `logMessages` in the CRM settings.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
-            contact_id: The CRM's own id. HubSpot contact id, Salesforce Contact (`003...`) or Lead (`00Q...`) id, or HighLevel contact id. (required)
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            contact_id: The CRM's own id. HubSpot contact id, Salesforce Contact (`003...`) or Lead (`00Q...`) id, or LeadConnector contact id. (required)
             body: The text to log. (required)
-            subject: Salesforce Task subject (default `<Channel> activity (<direction>)`); on HubSpot, the bold first line; on HighLevel, the note's first line.
+            subject: Salesforce Task subject (default `<Channel> activity (<direction>)`); on HubSpot, the bold first line; on LeadConnector, the note's first line.
             channel
             direction
             occurred_at: When it happened. Defaults to now."""
@@ -39056,17 +39324,17 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """List CRM deals
 
-        List deals (HubSpot) or Opportunities (Salesforce), most recently changed first, or a HighLevel location's opportunities in HighLevel's own order.
+        List deals (HubSpot) or Opportunities (Salesforce), most recently changed first, or a LeadConnector location's opportunities in LeadConnector's own order.
 
-        HubSpot needs the portal to have granted `crm.objects.deals.read`; otherwise 403 `crm_scope_missing`. HighLevel cannot filter by update time: `updatedSince` answers 400 there.
+        HubSpot needs the portal to have granted `crm.objects.deals.read`; otherwise 403 `crm_scope_missing`. LeadConnector cannot filter by update time: `updatedSince` answers 400 there.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
-            stage: Only deals in this stage. HubSpot takes the stage's internal id (`closedwon`, `appointmentscheduled`); Salesforce the `StageName` (`Closed Won`); HighLevel the pipeline stage id.
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            stage: Only deals in this stage. HubSpot takes the stage's internal id (`closedwon`, `appointmentscheduled`); Salesforce the `StageName` (`Closed Won`); LeadConnector the pipeline stage id.
             updated_since: Only deals changed at or after this time. HubSpot and Salesforce only.
-            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On HighLevel, a field of the record (`source`, `status`), or a custom field by id or key.
+            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On LeadConnector, a field of the record (`source`, `status`), or a custom field by id or key.
             include_raw: Also return the CRM's own record as `raw`.
             limit
             cursor: The `nextCursor` of the previous page, unchanged."""
@@ -39101,14 +39369,14 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Get a CRM deal
 
-        Read one deal (HubSpot), Opportunity (Salesforce) or opportunity (HighLevel) with its contacts.
+        Read one deal (HubSpot), Opportunity (Salesforce) or opportunity (LeadConnector) with its contacts.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
-            deal_id: HubSpot deal id, Salesforce Opportunity id (`006...`) or HighLevel opportunity id. (required)
-            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On HighLevel, a field of the record (`source`, `status`), or a custom field by id or key.
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            deal_id: HubSpot deal id, Salesforce Opportunity id (`006...`) or LeadConnector opportunity id. (required)
+            properties: Comma-separated native field names to return in `properties` (at most 50), for example `lifecyclestage,hs_lead_status` or `LeadSource,Industry__c`. On LeadConnector, a field of the record (`source`, `status`), or a custom field by id or key.
             include_raw: Also return the CRM's own record as `raw`."""
         client = _get_client()
         try:
@@ -39147,17 +39415,17 @@ def register_generated_tools(mcp, _get_client):
 
         HubSpot needs `crm.objects.deals.write`, an optional scope portals approve when they connect; without it, 403 `crm_scope_missing` asks to reconnect HubSpot. `currency` only works on multi-currency HubSpot portals and Salesforce orgs.
 
-        HighLevel: `stage` is the pipeline stage id, `amount` the opportunity value, and `properties.status` (`open`, `won`, `lost`, `abandoned`) marks it won or lost. Its opportunities have no close date or currency of their own: `closeDate` and `currency` answer 400.
+        LeadConnector: `stage` is the pipeline stage id, `amount` the opportunity value, and `properties.status` (`open`, `won`, `lost`, `abandoned`) marks it won or lost. Its opportunities have no close date or currency of their own: `closeDate` and `currency` answer 400.
 
-        Updating needs `opportunities.write`, which the Zernio HighLevel app does not request yet, so this call answers 403 `crm_scope_missing` on HighLevel for now.
+        Updating needs `opportunities.write`, which the Zernio LeadConnector app does not request yet, so this call answers 403 `crm_scope_missing` on LeadConnector for now.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
-            deal_id: HubSpot deal id, Salesforce Opportunity id (`006...`) or HighLevel opportunity id. (required)
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            deal_id: HubSpot deal id, Salesforce Opportunity id (`006...`) or LeadConnector opportunity id. (required)
             name
-            stage: HubSpot stage id, Salesforce `StageName` or HighLevel pipeline stage id.
+            stage: HubSpot stage id, Salesforce `StageName` or LeadConnector pipeline stage id.
             amount
             currency: ISO 4217 code. Multi-currency HubSpot portals and Salesforce orgs only.
             close_date
@@ -39196,14 +39464,14 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """List CRM owners
 
-        List the users records can be assigned to: HubSpot owners, active standard Salesforce users, or the HighLevel location's users. Use an `id` as `ownerId` on contacts and deals.
+        List the users records can be assigned to: HubSpot owners, active standard Salesforce users, or the LeadConnector location's users. Use an `id` as `ownerId` on contacts and deals.
 
-        HubSpot needs `crm.objects.owners.read`, an optional scope portals approve when they connect; without it, 403 `crm_scope_missing` asks to reconnect HubSpot. HighLevel needs `users.readonly`: a location installed before Zernio asked for it answers 403 `crm_scope_missing` until it reconnects.
+        HubSpot needs `crm.objects.owners.read`, an optional scope portals approve when they connect; without it, 403 `crm_scope_missing` asks to reconnect HubSpot. LeadConnector needs `users.readonly`: a location installed before Zernio asked for it answers 403 `crm_scope_missing` until it reconnects.
 
         Platforms: hubspot, salesforce, gohighlevel
 
         Args:
-            account_id: The connected HubSpot, Salesforce or HighLevel account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
+            account_id: The connected HubSpot, Salesforce or LeadConnector account (`GET /v1/accounts?platform=hubspot`, `salesforce` or `gohighlevel`). (required)
             include_raw: Also return the CRM's own record as `raw`.
             limit
             cursor: The `nextCursor` of the previous page, unchanged."""
@@ -43662,6 +43930,70 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="List the collaboration invites an Instagram account received",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def instagram_list_instagram_collaboration_invites(
+        account_id: str, limit: int = 25, cursor: str | None = None
+    ) -> str:
+        """List the collaboration invites an Instagram account received
+
+        Returns the pending invites to co-author other accounts' feed posts, Reels and carousels. Stories are not supported.
+
+        Cursor-paginated: pass `nextCursor` as `cursor` to read the next page.
+
+        Requires Facebook Login. Instagram Login accounts get a 400 (`instagram_collaboration_invites_require_facebook_login`).
+
+        Args:
+            account_id: The ID of a connected Instagram account (Facebook Login). (required)
+            limit: Page size.
+            cursor: The `nextCursor` of the previous page."""
+        client = _get_client()
+        try:
+            response = client.instagram.list_instagram_collaboration_invites(
+                account_id=account_id, limit=limit, cursor=cursor
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Accept or decline an Instagram collaboration invite",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def instagram_respond_to_instagram_collaboration_invite(
+        account_id: str, media_id: str, action: Literal["accept", "decline"]
+    ) -> str:
+        """Accept or decline an Instagram collaboration invite
+
+        Accepts or declines a pending collaboration invite. Accepting shows the post on the account's profile as a co-author.
+
+        Meta allows 50 responses per account every 24 hours.
+
+        Requires Facebook Login. Instagram Login accounts get a 400 (`instagram_collaboration_invites_require_facebook_login`).
+
+        Args:
+            account_id: The ID of a connected Instagram account (Facebook Login). (required)
+            media_id: The `mediaId` of a pending invite (digits only). (required)
+            action: accept to co-author the post, decline to refuse the invite. (required)"""
+        client = _get_client()
+        try:
+            response = client.instagram.respond_to_instagram_collaboration_invite(
+                account_id=account_id, media_id=media_id, action=action
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="Get a post that mentions an Instagram account in its caption",
             readOnlyHint=True,
             destructiveHint=False,
@@ -45467,7 +45799,7 @@ def register_generated_tools(mcp, _get_client):
             template: Instagram / Facebook: a carousel, {type: generic, elements: [{title, subtitle, imageUrl, buttons}]}, up to 10 elements. WhatsApp: an approved template, the only message accepted outside the 24-hour window, {elements: [{name, language, components}]}.
             interactive: WhatsApp only, inside the 24-hour window. Meta's Cloud API interactive object for list, cta_url, flow, location_request_message, request_contact_info, voice_call, product, product_list, catalog_message, carousel and address_message. Use buttons for plain reply buttons.
             reply_markup: Telegram only. {type: inline_keyboard | reply_keyboard, keyboard: rows of buttons, oneTime}.
-            messaging_type: Facebook messaging type. Required when using messageTag.
+            messaging_type: Facebook messaging type. Send MESSAGE_TAG with messageTag on Facebook. Instagram ignores it and needs only messageTag.
             message_tag: Instagram / Facebook. HUMAN_AGENT, with messaging_type MESSAGE_TAG, replies up to 7 days after the person's last message, for human-typed replies only. Other tags are retired and fail.
             reply_to: Platform message id to quote-reply to (WhatsApp wamid, Telegram message id; threads on Slack). Ignored on Instagram and Facebook.
             location: WhatsApp and iMessage. A pin, {latitude, longitude, name, address}.
@@ -46345,7 +46677,7 @@ def register_generated_tools(mcp, _get_client):
                 carousel_cards: Messaging and CTWA only (a 400 on POST /v1/ads/call). A hand-built carousel of 2-10 image or video cards, sent to Meta in the given order as `link_data.child_attachments`. - Meta may reorder cards for performance, since `multi_share_optimized` defaults to true; `optimizeCardOrder: false` keeps your order. - Every card (and the carousel) carries the destination's messaging call to action (WHATSAPP_MESSAGE, MESSAGE_PAGE or INSTAGRAM_MESSAGE), so a tap on any card opens the conversation. - Replaces `imageUrl` / `video` (sending either is a 400). - `body` is required as the primary text. `headline` is optional and only names the creative (each card has its own `headline`). A top-level `description` is a 400 (set it per card). - `welcomeMessage`, `whatsappPhoneNumber` and `destinations` apply as on a single-image ad. - Also a 400 with `placementAssets`, `platformPostId`, `existingPostId` or `objectStoryId`. - Single-creative shape; for `creatives[]` set it per entry. Each item is an object with keys: imageUrl (string) - Image card. Uploaded to the ad account and sent as the card image_hash (by URL on validateOnly).; video (object with keys url, id, thumbnailUrl) - Video card, sent as the card's `video_id`. Needs `url` or `id`. On validateOnly only `id` works, since `url` needs an upload first.; headline (string) - Card title (Meta name).; description (string) - Card description, under the title.; callToAction (string) - Optional. Must equal the destination's messaging call to action (WHATSAPP_MESSAGE for whatsapp, MESSAGE_PAGE for messenger, INSTAGRAM_MESSAGE for ...; linkUrl (string) - Not accepted: a 400. The card tap opens the conversation, not a website.
                 optimize_card_order: Only with `carouselCards` (a 400 without them). Single-creative shape; for `creatives[]` set it per entry. Sets the creative's `link_data.multi_share_optimized`.
 
-        - `false`: keeps the cards in the order given. Meta then takes at most 5 cards, so `false` with more than 5 `carouselCards` is a 400.
+        - `false`: keeps the cards in the order given (up to 10, as with `true`).
         - `true`: lets Meta pick and reorder the cards for performance (up to 10).
         - Omitted: nothing is sent and Meta's default (`true`) applies.
                 creatives: Multi-creative shape: N CTWA ads under one campaign + one ad set, sharing budget and targeting. Fresh and existing creatives can be mixed. Each entry supplies headline, body, and image/video, or a platformPostId or objectStoryId reference. Mutually exclusive with the top-level single-creative fields (`headline` / `body` / `imageUrl` / `video`): setting both is a 400. This differs from `POST /v1/ads/create`, where the top-level fields are silently ignored in multi-creative mode. Each item is an object with keys: platformPostId (string) - Messaging and CTWA only. Platform post or reel ID, the same input boostPost takes as platformPostId. Mutually exclusive with objectStoryId and fresh creative ...; existingPostId (string) - Alias of platformPostId, kept for existing callers. Sending both with different values is a 400.; objectStoryId (string) - Messaging and CTWA only. Raw Facebook pageId_postId reference, used as object_story_id even with an Instagram account. Mutually exclusive with platformPostId ...; creativeFeatures (object) - Replaces the top-level creativeFeatures map for this item. Omit to inherit; an empty object clears inherited enrollment choices.; headline (string); body (string) - Primary text shown above the image / video.; imageUrl (string) - Image asset. Mutually exclusive with this entry's `video`. Required if neither `video` nor an existing post reference is supplied.; video (object with keys url, id, thumbnailUrl) - Video creative. Mutually exclusive with this entry's `imageUrl`. Required if neither `imageUrl` nor an existing post reference is supplied.; welcomeMessage (object with keys text, prefillText, quickReplies) - Custom chat welcome message for this entry: `text` plus exactly one of `prefillText` or `quickReplies` (400 otherwise). Same shape as the top-level ...; carouselCards (list of objects with keys imageUrl, video, headline, description, callToAction, linkUrl) - A 2-10 card carousel for this entry instead of `imageUrl` / `video`; `body` is required. Same rules as the top-level `carouselCards`. Carousel and ...
@@ -46899,7 +47231,7 @@ def register_generated_tools(mcp, _get_client):
                 carousel_cards: Messaging and CTWA only (a 400 on POST /v1/ads/call). A hand-built carousel of 2-10 image or video cards, sent to Meta in the given order as `link_data.child_attachments`. - Meta may reorder cards for performance, since `multi_share_optimized` defaults to true; `optimizeCardOrder: false` keeps your order. - Every card (and the carousel) carries the destination's messaging call to action (WHATSAPP_MESSAGE, MESSAGE_PAGE or INSTAGRAM_MESSAGE), so a tap on any card opens the conversation. - Replaces `imageUrl` / `video` (sending either is a 400). - `body` is required as the primary text. `headline` is optional and only names the creative (each card has its own `headline`). A top-level `description` is a 400 (set it per card). - `welcomeMessage`, `whatsappPhoneNumber` and `destinations` apply as on a single-image ad. - Also a 400 with `placementAssets`, `platformPostId`, `existingPostId` or `objectStoryId`. - Single-creative shape; for `creatives[]` set it per entry. Each item is an object with keys: imageUrl (string) - Image card. Uploaded to the ad account and sent as the card image_hash (by URL on validateOnly).; video (object with keys url, id, thumbnailUrl) - Video card, sent as the card's `video_id`. Needs `url` or `id`. On validateOnly only `id` works, since `url` needs an upload first.; headline (string) - Card title (Meta name).; description (string) - Card description, under the title.; callToAction (string) - Optional. Must equal the destination's messaging call to action (WHATSAPP_MESSAGE for whatsapp, MESSAGE_PAGE for messenger, INSTAGRAM_MESSAGE for ...; linkUrl (string) - Not accepted: a 400. The card tap opens the conversation, not a website.
                 optimize_card_order: Only with `carouselCards` (a 400 without them). Single-creative shape; for `creatives[]` set it per entry. Sets the creative's `link_data.multi_share_optimized`.
 
-        - `false`: keeps the cards in the order given. Meta then takes at most 5 cards, so `false` with more than 5 `carouselCards` is a 400.
+        - `false`: keeps the cards in the order given (up to 10, as with `true`).
         - `true`: lets Meta pick and reorder the cards for performance (up to 10).
         - Omitted: nothing is sent and Meta's default (`true`) applies.
                 creatives: Multi-creative shape: N CTWA ads under one campaign + one ad set, sharing budget and targeting. Fresh and existing creatives can be mixed. Each entry supplies headline, body, and image/video, or a platformPostId or objectStoryId reference. Mutually exclusive with the top-level single-creative fields (`headline` / `body` / `imageUrl` / `video`): setting both is a 400. This differs from `POST /v1/ads/create`, where the top-level fields are silently ignored in multi-creative mode. Each item is an object with keys: platformPostId (string) - Messaging and CTWA only. Platform post or reel ID, the same input boostPost takes as platformPostId. Mutually exclusive with objectStoryId and fresh creative ...; existingPostId (string) - Alias of platformPostId, kept for existing callers. Sending both with different values is a 400.; objectStoryId (string) - Messaging and CTWA only. Raw Facebook pageId_postId reference, used as object_story_id even with an Instagram account. Mutually exclusive with platformPostId ...; creativeFeatures (object) - Replaces the top-level creativeFeatures map for this item. Omit to inherit; an empty object clears inherited enrollment choices.; headline (string); body (string) - Primary text shown above the image / video.; imageUrl (string) - Image asset. Mutually exclusive with this entry's `video`. Required if neither `video` nor an existing post reference is supplied.; video (object with keys url, id, thumbnailUrl) - Video creative. Mutually exclusive with this entry's `imageUrl`. Required if neither `imageUrl` nor an existing post reference is supplied.; welcomeMessage (object with keys text, prefillText, quickReplies) - Custom chat welcome message for this entry: `text` plus exactly one of `prefillText` or `quickReplies` (400 otherwise). Same shape as the top-level ...; carouselCards (list of objects with keys imageUrl, video, headline, description, callToAction, linkUrl) - A 2-10 card carousel for this entry instead of `imageUrl` / `video`; `body` is required. Same rules as the top-level `carouselCards`. Carousel and ...
@@ -47414,7 +47746,7 @@ def register_generated_tools(mcp, _get_client):
                 carousel_cards: Messaging and CTWA only (a 400 on POST /v1/ads/call). A hand-built carousel of 2-10 image or video cards, sent to Meta in the given order as `link_data.child_attachments`. - Meta may reorder cards for performance, since `multi_share_optimized` defaults to true; `optimizeCardOrder: false` keeps your order. - Every card (and the carousel) carries the destination's messaging call to action (WHATSAPP_MESSAGE, MESSAGE_PAGE or INSTAGRAM_MESSAGE), so a tap on any card opens the conversation. - Replaces `imageUrl` / `video` (sending either is a 400). - `body` is required as the primary text. `headline` is optional and only names the creative (each card has its own `headline`). A top-level `description` is a 400 (set it per card). - `welcomeMessage`, `whatsappPhoneNumber` and `destinations` apply as on a single-image ad. - Also a 400 with `placementAssets`, `platformPostId`, `existingPostId` or `objectStoryId`. - Single-creative shape; for `creatives[]` set it per entry. Each item is an object with keys: imageUrl (string) - Image card. Uploaded to the ad account and sent as the card image_hash (by URL on validateOnly).; video (object with keys url, id, thumbnailUrl) - Video card, sent as the card's `video_id`. Needs `url` or `id`. On validateOnly only `id` works, since `url` needs an upload first.; headline (string) - Card title (Meta name).; description (string) - Card description, under the title.; callToAction (string) - Optional. Must equal the destination's messaging call to action (WHATSAPP_MESSAGE for whatsapp, MESSAGE_PAGE for messenger, INSTAGRAM_MESSAGE for ...; linkUrl (string) - Not accepted: a 400. The card tap opens the conversation, not a website.
                 optimize_card_order: Only with `carouselCards` (a 400 without them). Single-creative shape; for `creatives[]` set it per entry. Sets the creative's `link_data.multi_share_optimized`.
 
-        - `false`: keeps the cards in the order given. Meta then takes at most 5 cards, so `false` with more than 5 `carouselCards` is a 400.
+        - `false`: keeps the cards in the order given (up to 10, as with `true`).
         - `true`: lets Meta pick and reorder the cards for performance (up to 10).
         - Omitted: nothing is sent and Meta's default (`true`) applies.
                 creatives: Multi-creative shape: N CTWA ads under one campaign + one ad set, sharing budget and targeting. Fresh and existing creatives can be mixed. Each entry supplies headline, body, and image/video, or a platformPostId or objectStoryId reference. Mutually exclusive with the top-level single-creative fields (`headline` / `body` / `imageUrl` / `video`): setting both is a 400. This differs from `POST /v1/ads/create`, where the top-level fields are silently ignored in multi-creative mode. Each item is an object with keys: platformPostId (string) - Messaging and CTWA only. Platform post or reel ID, the same input boostPost takes as platformPostId. Mutually exclusive with objectStoryId and fresh creative ...; existingPostId (string) - Alias of platformPostId, kept for existing callers. Sending both with different values is a 400.; objectStoryId (string) - Messaging and CTWA only. Raw Facebook pageId_postId reference, used as object_story_id even with an Instagram account. Mutually exclusive with platformPostId ...; creativeFeatures (object) - Replaces the top-level creativeFeatures map for this item. Omit to inherit; an empty object clears inherited enrollment choices.; headline (string); body (string) - Primary text shown above the image / video.; imageUrl (string) - Image asset. Mutually exclusive with this entry's `video`. Required if neither `video` nor an existing post reference is supplied.; video (object with keys url, id, thumbnailUrl) - Video creative. Mutually exclusive with this entry's `imageUrl`. Required if neither `imageUrl` nor an existing post reference is supplied.; welcomeMessage (object with keys text, prefillText, quickReplies) - Custom chat welcome message for this entry: `text` plus exactly one of `prefillText` or `quickReplies` (400 otherwise). Same shape as the top-level ...; carouselCards (list of objects with keys imageUrl, video, headline, description, callToAction, linkUrl) - A 2-10 card carousel for this entry instead of `imageUrl` / `video`; `body` is required. Same rules as the top-level `carouselCards`. Carousel and ...
@@ -48171,7 +48503,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Read the delivery metrics or the uploaded results of each campaign over a window
 
-        Without `metrics`, sums per campaign each result metric you uploaded (one key per metric, as `GET /v1/ads/campaign-results/metrics` lists them), with `cac_percent`, `cost_per_sale`, `cost_per_qualified_lead`, `lead_to_sale` and `qualified_rate` next to them, over `fromDate` to `toDate` (both required, at most 400 days). Filter with `campaignId` (platform campaign ids); pages with `cursor`.
+        Without `metrics`, sums per campaign each result metric you uploaded (one key per metric, as `GET /v1/ads/campaign-results/metrics` lists them), with `cac_percent`, `cost_per_sale`, `cost_per_qualified_lead`, `lead_to_sale`, `qualified_rate` and `zernio_roas` next to them, over `fromDate` to `toDate` (both required, at most 400 days). Filter with `campaignId` (platform campaign ids); pages with `cursor`.
 
         With `metrics` (for example `metrics=spend,impressions,clicks,ctr`), sums the delivery metrics of every ad of each campaign in `campaignId` (required, up to 100) from the stored daily rows. Every campaign comes on one page with its `currency`, and `granularity=day` adds one point per day.
 
@@ -51574,6 +51906,8 @@ def register_generated_tools(mcp, _get_client):
         ### Idempotency
 
         Send an Idempotency-Key header to make retries safe. A retried create with the same key and body replays the original 201 (same _id) instead of conflicting.
+
+        While the first request is still running, a retry gets 409 with code idempotency_conflict and a Retry-After header, with no existingProfileId. Wait and retry.
 
         Args:
             name: (required)
@@ -55486,9 +55820,9 @@ def register_generated_tools(mcp, _get_client):
 
         A bank asking for 3D Secure counts as a decline that is not retried: the charge happens while you are away, so the email asks you to update the card in Billing.
 
-        A pay-per-use request that finds the balance at $0 runs the auto top-up first (with the rule on, a saved card and no retry pending) and goes through when the charge lands, so a new balance at $0 is charged on first use.
+        A pay-per-use request that finds the balance at $0 runs the auto top-up first (with the rule on, a saved card, no retry pending and `awaitsFirstPayment` false) and goes through when the charge lands, so a new balance at $0 is charged on first use.
 
-        When this month's auto top-ups plus the next one would pass `monthlyLimitCents`, ...
+        When this month's auto top-ups plus the next one ...
 
         Args:
             enabled: Turns auto top-up on or off. A rule switched off by failed charges stays off until the card is updated.
@@ -62266,7 +62600,7 @@ def register_generated_tools(mcp, _get_client):
             platform
             name: (required)
             description
-            nodes: Each item is an object with keys: id (string, required) - Stable node id referenced by edges; type (one of: trigger, send_message, wait_for_reply, condition, set_variable, delay, webhook, hubspot_upsert_contact, salesforce_upsert_contact, gohighlevel_upsert_contact, crm_upsert_deal, crm_add_note, crm_create_task, ai, agent, handoff, start_call, a_b_split, set_field, enroll_sequence, add_tag, remove_tag, end; required) - Node kind. The 23 supported types break into four groups: messaging (send_message), control flow (trigger, condition, delay, wait_for_reply, a_b_split, end), ...; config (object) - Type-specific settings. Every string field supports `{{variable}}` interpolation against the run's variable bag, resolved at execution time. **trigger**: `{ ...; position (object with keys x, y) - Canvas coordinates (ignored by the executor; used by the visual builder).; label (string) - Optional display name shown on the builder canvas and inspector, falling back to the node type when absent. The nodes array is replaced wholesale on update, ...
+            nodes: Each item is an object with keys: id (string, required) - Stable node id referenced by edges; type (one of: trigger, send_message, reply_to_comment, wait_for_reply, condition, set_variable, delay, webhook, hubspot_upsert_contact, salesforce_upsert_contact, gohighlevel_upsert_contact, crm_upsert_deal, crm_add_note, crm_create_task, ai, agent, handoff, start_call, a_b_split, set_field, enroll_sequence, add_tag, remove_tag, end; required) - Node kind. The 24 supported types break into four groups: messaging (send_message, reply_to_comment), control flow (trigger, condition, delay, wait_for_reply, ...; config (object) - Type-specific settings. Every string field supports `{{variable}}` interpolation against the run's variable bag, resolved at execution time. **trigger**: `{ ...; position (object with keys x, y) - Canvas coordinates (ignored by the executor; used by the visual builder).; label (string) - Optional display name shown on the builder canvas and inspector, falling back to the node type when absent. The nodes array is replaced wholesale on update, ...
             edges: Each item is an object with keys: id (string, required); source (string, required) - Source node id; target (string, required) - Target node id; sourceHandle (string) - Selects a branch output of a multi-output node. Null (or omitted) = the node's single/default output. Known handles per node type: - **condition**: a rule's ...
             entry_node_id: The trigger node id; derived from the single trigger node if omitted"""
         client = _get_client()
@@ -62349,7 +62683,7 @@ def register_generated_tools(mcp, _get_client):
                 workflow_id: (required)
                 name
                 description
-                nodes: Each item is an object with keys: id (string, required) - Stable node id referenced by edges; type (one of: trigger, send_message, wait_for_reply, condition, set_variable, delay, webhook, hubspot_upsert_contact, salesforce_upsert_contact, gohighlevel_upsert_contact, crm_upsert_deal, crm_add_note, crm_create_task, ai, agent, handoff, start_call, a_b_split, set_field, enroll_sequence, add_tag, remove_tag, end; required) - Node kind. The 23 supported types break into four groups: messaging (send_message), control flow (trigger, condition, delay, wait_for_reply, a_b_split, end), ...; config (object) - Type-specific settings. Every string field supports `{{variable}}` interpolation against the run's variable bag, resolved at execution time. **trigger**: `{ ...; position (object with keys x, y) - Canvas coordinates (ignored by the executor; used by the visual builder).; label (string) - Optional display name shown on the builder canvas and inspector, falling back to the node type when absent. The nodes array is replaced wholesale on update, ...
+                nodes: Each item is an object with keys: id (string, required) - Stable node id referenced by edges; type (one of: trigger, send_message, reply_to_comment, wait_for_reply, condition, set_variable, delay, webhook, hubspot_upsert_contact, salesforce_upsert_contact, gohighlevel_upsert_contact, crm_upsert_deal, crm_add_note, crm_create_task, ai, agent, handoff, start_call, a_b_split, set_field, enroll_sequence, add_tag, remove_tag, end; required) - Node kind. The 24 supported types break into four groups: messaging (send_message, reply_to_comment), control flow (trigger, condition, delay, wait_for_reply, ...; config (object) - Type-specific settings. Every string field supports `{{variable}}` interpolation against the run's variable bag, resolved at execution time. **trigger**: `{ ...; position (object with keys x, y) - Canvas coordinates (ignored by the executor; used by the visual builder).; label (string) - Optional display name shown on the builder canvas and inspector, falling back to the node type when absent. The nodes array is replaced wholesale on update, ...
                 edges: Each item is an object with keys: id (string, required); source (string, required) - Source node id; target (string, required) - Target node id; sourceHandle (string) - Selects a branch output of a multi-output node. Null (or omitted) = the node's single/default output. Known handles per node type: - **condition**: a rule's ...
                 entry_node_id
                 account_id: Reassign the workflow to a different `SocialAccount`. Changing this triggers a graph revalidation against the new platform.
@@ -63129,6 +63463,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "accounts_update_stripe_settings": ("accounts:write",),
     "accounts_update_whop_settings": ("accounts:write",),
     "accounts_verify_gohighlevel_funnel_tracking": ("ads:write",),
+    "ad_accounts_add_account_call_assets": ("ads:write",),
     "ad_accounts_add_account_callouts": ("ads:write",),
     "ad_accounts_add_account_sitelinks": ("ads:write",),
     "ad_accounts_add_account_structured_snippets": ("ads:write",),
@@ -63197,6 +63532,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_hide_ad_comment": ("messaging:write",),
     "ad_accounts_invite_ad_account_to_manager": ("ads:write",),
     "ad_accounts_invite_ad_account_user": ("ads:write",),
+    "ad_accounts_list_account_call_assets": (
+        "ads:read",
+        "ads:write",
+    ),
     "ad_accounts_list_account_callouts": (
         "ads:read",
         "ads:write",
@@ -63281,6 +63620,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "ads:read",
         "ads:write",
     ),
+    "ad_accounts_remove_account_call_asset": ("ads:write",),
     "ad_accounts_remove_account_callout": ("ads:write",),
     "ad_accounts_remove_account_sitelink": ("ads:write",),
     "ad_accounts_remove_account_structured_snippet": ("ads:write",),
@@ -63291,6 +63631,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "ad_accounts_reply_to_ad_comment": ("messaging:write",),
     "ad_accounts_revoke_ad_account_user_invitation": ("ads:write",),
     "ad_accounts_set_up_ad_account_billing": ("ads:write",),
+    "ad_accounts_update_account_call_assets": ("ads:write",),
     "ad_accounts_update_account_callouts": ("ads:write",),
     "ad_accounts_update_account_sitelinks": ("ads:write",),
     "ad_accounts_update_account_structured_snippets": ("ads:write",),
@@ -63723,6 +64064,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "analytics_get_you_tube_demographics": ("analytics:read",),
     "analytics_get_you_tube_video_retention": ("analytics:read",),
     "analytics_inspect_google_search_console_url": ("analytics:read",),
+    "analytics_list_external_posts": (
+        "posts:read",
+        "posts:write",
+    ),
     "analytics_list_facebook_tagged_posts": ("analytics:read",),
     "analytics_list_facebook_visitor_posts": ("analytics:read",),
     "analytics_list_google_search_console_sitemaps": ("analytics:read",),
@@ -64584,12 +64929,14 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     "conversions_add_conversion_associations": ("ads:write",),
     "conversions_adjust_conversions": ("ads:write",),
     "conversions_check_tracking_site_proxy": ("ads:write",),
+    "conversions_check_tracking_site_tag": ("ads:write",),
     "conversions_create_ad_conversion_destination": ("ads:write",),
     "conversions_create_ad_custom_conversion": ("ads:write",),
     "conversions_create_conversion_action": ("ads:write",),
     "conversions_create_conversion_destination": ("ads:write",),
     "conversions_create_custom_conversion_goal": ("ads:write",),
     "conversions_create_event_destination": ("ads:write",),
+    "conversions_create_facebook_dataset": ("ads:write",),
     "conversions_create_forwarding_rule": ("ads:write",),
     "conversions_create_tracking_site": ("ads:write",),
     "conversions_delete_ad_conversion_destination": ("ads:write",),
@@ -65072,6 +65419,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "accounts:write",
     ),
     "instagram_get_instagram_story_insights": ("analytics:read",),
+    "instagram_list_instagram_collaboration_invites": (
+        "posts:read",
+        "posts:write",
+    ),
     "instagram_list_instagram_live_media": ("analytics:read",),
     "instagram_list_instagram_media_collaborators": (
         "posts:read",
@@ -65079,6 +65430,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
     ),
     "instagram_list_instagram_stories": ("analytics:read",),
     "instagram_list_instagram_tagged_media": ("analytics:read",),
+    "instagram_respond_to_instagram_collaboration_invite": ("posts:write",),
     "instagram_search_instagram_audio": (
         "accounts:read",
         "accounts:write",

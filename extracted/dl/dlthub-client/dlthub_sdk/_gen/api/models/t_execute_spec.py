@@ -30,7 +30,7 @@ class TExecuteSpec:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.t_timeout_spec import TTimeoutSpec
+        from ..models.t_timeout_spec import TTimeoutSpec  # noqa: PLC0415
 
         concurrency: int | None | Unset
         if isinstance(self.concurrency, Unset):
@@ -62,7 +62,7 @@ class TExecuteSpec:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.t_timeout_spec import TTimeoutSpec
+        from ..models.t_timeout_spec import TTimeoutSpec  # noqa: PLC0415
 
         d = dict(src_dict)
 

@@ -19,7 +19,7 @@ T = TypeVar("T", bound="Refusal")
 @_attrs_define
 class Refusal:
     """A refusal's message KEY and the values its sentence interpolates, so the surface that has the reader's locale
-    renders it — `CLAUDE.md` §2.7/§2.19 ("no hardcoded user-facing strings", "no English-only anything ever ships").
+    renders it.19 ("no hardcoded user-facing strings", "no English-only anything ever ships").
 
     ⭐ The seam is §57's, reused rather than reinvented: the engine decides a key plus parameters and the client renders
     `t(key, params)` from its own catalogue, exactly as it already does for `VendorFailure.message_key`. The engine does
@@ -38,7 +38,10 @@ class Refusal:
             action (RefusalAction | Unset): P1-122: the way forward a limit, quota, allowance or not-on-plan refusal offers,
                 present only on such a refusal and never for a reseller's client (whose panel must not show our pages).
                 `label_key` is a catalogue key the client renders like `key`; `target` is an in-app dashboard path (always
-                starts with `/`) where the limit is lifted. MCP and the CLI may show it as a link into the dashboard.
+                starts with `/`) where the limit is lifted. MCP and the CLI may show it as a link into the dashboard. A target
+                may name the subject of the refusal (r62: `/sites/<site id>/plan` for a plan on another product line or
+                infrastructure, where the site move is offered), always filled in; with no subject known it falls back to a
+                general page (`/sites`).
     """
 
     key: str

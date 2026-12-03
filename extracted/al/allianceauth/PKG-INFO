@@ -1,10 +1,10 @@
 Metadata-Version: 2.4
 Name: allianceauth
-Version: 5.6.0
+Version: 5.7.0
 Summary: An auth system for EVE Online to help in-game organizations
 Keywords: allianceauth,eveonline
 Author-email: Alliance Auth <adarnof@gmail.com>
-Requires-Python: >=3.10,<3.15
+Requires-Python: >=3.12,<3.15
 Description-Content-Type: text/markdown
 Classifier: Environment :: Web Environment
 Classifier: Framework :: Celery
@@ -15,8 +15,6 @@ Classifier: License :: OSI Approved :: GNU General Public License v2 (GPLv2)
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
@@ -39,11 +37,11 @@ Requires-Dist: django-sortedm2m
 Requires-Dist: django-sri<1
 Requires-Dist: dnspython
 Requires-Dist: httpx2
+Requires-Dist: markdown>=3.10.3,<4
 Requires-Dist: mysqlclient>=2.1
-Requires-Dist: openfire-restapi==0.2
+Requires-Dist: openfire-restapi>=1
 Requires-Dist: packaging>=21
 Requires-Dist: passlib
-Requires-Dist: pycares<=5.1; python_version<='3.10'
 Requires-Dist: pydiscourse
 Requires-Dist: python-slugify>=1.2
 Requires-Dist: pyyaml
@@ -51,8 +49,7 @@ Requires-Dist: redis>=5
 Requires-Dist: requests>=2.9.1
 Requires-Dist: requests-oauthlib
 Requires-Dist: semantic-version
-Requires-Dist: slixmpp<1.9
-Requires-Dist: soupsieve<3; python_version=='3.10'
+Requires-Dist: slixmpp>=1.17,<2
 Requires-Dist: ua-parser
 Requires-Dist: user-agents
 Requires-Dist: celery-types ; extra == "dev"
@@ -65,8 +62,7 @@ Requires-Dist: sphinx-copybutton ; extra == "docs"
 Requires-Dist: sphinx-rtd-theme>=3,<4 ; extra == "docs"
 Requires-Dist: sphinx-tabs ; extra == "docs"
 Requires-Dist: sphinxcontrib-django ; extra == "docs"
-Requires-Dist: zeroc-ice<3.8 ; extra == "mumble" and ( python_version<'3.12')
-Requires-Dist: zeroc-ice>=3.8 ; extra == "mumble" and ( python_version>='3.12')
+Requires-Dist: zeroc-ice>=3.8 ; extra == "mumble"
 Requires-Dist: coverage>=4.3.1 ; extra == "test"
 Requires-Dist: django-webtest ; extra == "test"
 Requires-Dist: requests-mock>=1.2 ; extra == "test"
@@ -142,6 +138,7 @@ Here is an example of the Alliance Auth web site with a mixture of Services, App
 ### Active Developers
 
 - [Aaron Kable](https://gitlab.com/aaronkable/)
+- [Adarnof](https://gitlab.com/adarnof/)
 - [Ariel Rin](https://gitlab.com/soratidus999/)
 - [Col Crunch](https://gitlab.com/colcrunch/)
 - [Rounon Dax](https://gitlab.com/ppfeufer)
@@ -149,7 +146,6 @@ Here is an example of the Alliance Auth web site with a mixture of Services, App
 
 ### Former Developers
 
-- [Adarnof](https://gitlab.com/adarnof/)
 - [Basraah](https://gitlab.com/basraah/)
 - [Erik Kalkoken](https://gitlab.com/ErikKalkoken/)
 

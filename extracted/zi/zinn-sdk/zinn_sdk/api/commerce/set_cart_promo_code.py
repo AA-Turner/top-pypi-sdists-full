@@ -89,16 +89,16 @@ def sync_detailed(
 ) -> Response[Cart | Error]:
     """Type a discount code into a cart.
 
-     Applies a hosting/SEO-tool coupon (docs/1311) to the basket. The saving is taken off the FIRST
-    billing period of each eligible line only; renewals are never discounted, and VAT is computed on the
-    discounted net at checkout. A code that cannot apply to this customer at all is a `422` whose
-    `details[0].code` is one of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`,
-    `already_used`. A code that applies to nothing in the basket YET is accepted and reported on
-    `Cart.coupon.reason` (`not_eligible`, `currency_mismatch`), because a customer may type it before
-    choosing the plan. A domain promotion code is accepted here too and priced by the domain path.
+     Applies a hosting/SEO-tool coupon to the basket. The saving is taken off the FIRST billing period of
+    each eligible line only; renewals are never discounted, and VAT is computed on the discounted net at
+    checkout. A code that cannot apply to this customer at all is a `422` whose `details[0].code` is one
+    of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`, `already_used`. A code that
+    applies to nothing in the basket YET is accepted and reported on `Cart.coupon.reason`
+    (`not_eligible`, `currency_mismatch`), because a customer may type it before choosing the plan. A
+    domain promotion code is accepted here too and priced by the domain path.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PromoCodeSet):
 
@@ -130,16 +130,16 @@ def sync(
 ) -> Cart | Error | None:
     """Type a discount code into a cart.
 
-     Applies a hosting/SEO-tool coupon (docs/1311) to the basket. The saving is taken off the FIRST
-    billing period of each eligible line only; renewals are never discounted, and VAT is computed on the
-    discounted net at checkout. A code that cannot apply to this customer at all is a `422` whose
-    `details[0].code` is one of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`,
-    `already_used`. A code that applies to nothing in the basket YET is accepted and reported on
-    `Cart.coupon.reason` (`not_eligible`, `currency_mismatch`), because a customer may type it before
-    choosing the plan. A domain promotion code is accepted here too and priced by the domain path.
+     Applies a hosting/SEO-tool coupon to the basket. The saving is taken off the FIRST billing period of
+    each eligible line only; renewals are never discounted, and VAT is computed on the discounted net at
+    checkout. A code that cannot apply to this customer at all is a `422` whose `details[0].code` is one
+    of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`, `already_used`. A code that
+    applies to nothing in the basket YET is accepted and reported on `Cart.coupon.reason`
+    (`not_eligible`, `currency_mismatch`), because a customer may type it before choosing the plan. A
+    domain promotion code is accepted here too and priced by the domain path.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PromoCodeSet):
 
@@ -166,16 +166,16 @@ async def asyncio_detailed(
 ) -> Response[Cart | Error]:
     """Type a discount code into a cart.
 
-     Applies a hosting/SEO-tool coupon (docs/1311) to the basket. The saving is taken off the FIRST
-    billing period of each eligible line only; renewals are never discounted, and VAT is computed on the
-    discounted net at checkout. A code that cannot apply to this customer at all is a `422` whose
-    `details[0].code` is one of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`,
-    `already_used`. A code that applies to nothing in the basket YET is accepted and reported on
-    `Cart.coupon.reason` (`not_eligible`, `currency_mismatch`), because a customer may type it before
-    choosing the plan. A domain promotion code is accepted here too and priced by the domain path.
+     Applies a hosting/SEO-tool coupon to the basket. The saving is taken off the FIRST billing period of
+    each eligible line only; renewals are never discounted, and VAT is computed on the discounted net at
+    checkout. A code that cannot apply to this customer at all is a `422` whose `details[0].code` is one
+    of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`, `already_used`. A code that
+    applies to nothing in the basket YET is accepted and reported on `Cart.coupon.reason`
+    (`not_eligible`, `currency_mismatch`), because a customer may type it before choosing the plan. A
+    domain promotion code is accepted here too and priced by the domain path.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PromoCodeSet):
 
@@ -205,16 +205,16 @@ async def asyncio(
 ) -> Cart | Error | None:
     """Type a discount code into a cart.
 
-     Applies a hosting/SEO-tool coupon (docs/1311) to the basket. The saving is taken off the FIRST
-    billing period of each eligible line only; renewals are never discounted, and VAT is computed on the
-    discounted net at checkout. A code that cannot apply to this customer at all is a `422` whose
-    `details[0].code` is one of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`,
-    `already_used`. A code that applies to nothing in the basket YET is accepted and reported on
-    `Cart.coupon.reason` (`not_eligible`, `currency_mismatch`), because a customer may type it before
-    choosing the plan. A domain promotion code is accepted here too and priced by the domain path.
+     Applies a hosting/SEO-tool coupon to the basket. The saving is taken off the FIRST billing period of
+    each eligible line only; renewals are never discounted, and VAT is computed on the discounted net at
+    checkout. A code that cannot apply to this customer at all is a `422` whose `details[0].code` is one
+    of `not_found`, `inactive`, `not_started`, `expired`, `exhausted`, `already_used`. A code that
+    applies to nothing in the basket YET is accepted and reported on `Cart.coupon.reason`
+    (`not_eligible`, `currency_mismatch`), because a customer may type it before choosing the plan. A
+    domain promotion code is accepted here too and priced by the domain path.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PromoCodeSet):
 

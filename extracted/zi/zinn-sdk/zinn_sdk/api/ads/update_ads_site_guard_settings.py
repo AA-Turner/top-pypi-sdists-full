@@ -96,7 +96,7 @@ def sync_detailed(
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
     account is re-judged on Temporal against the site's state now. Refusal `siteGuardInvalid` (422)
-    names the field outside its bounds (docs/1006 §64a).
+    names the field outside its bounds.
 
     Args:
         connection_id (UUID):
@@ -133,7 +133,7 @@ def sync(
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
     account is re-judged on Temporal against the site's state now. Refusal `siteGuardInvalid` (422)
-    names the field outside its bounds (docs/1006 §64a).
+    names the field outside its bounds.
 
     Args:
         connection_id (UUID):
@@ -165,7 +165,7 @@ async def asyncio_detailed(
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
     account is re-judged on Temporal against the site's state now. Refusal `siteGuardInvalid` (422)
-    names the field outside its bounds (docs/1006 §64a).
+    names the field outside its bounds.
 
     Args:
         connection_id (UUID):
@@ -200,7 +200,7 @@ async def asyncio(
      Gated on `ads.manage`; audit action `ads.site_guard_settings` (before/after). A partial update of
     the customer's own values; `reset: true` restores every recommended value. Every guard of the
     account is re-judged on Temporal against the site's state now. Refusal `siteGuardInvalid` (422)
-    names the field outside its bounds (docs/1006 §64a).
+    names the field outside its bounds.
 
     Args:
         connection_id (UUID):

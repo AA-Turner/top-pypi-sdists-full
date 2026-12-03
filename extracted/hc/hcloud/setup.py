@@ -7,7 +7,7 @@ with open("README.md", encoding="utf-8") as readme_file:
 
 setup(
     name="hcloud",
-    version="2.27.0",  # x-releaser-pleaser-version
+    version="2.28.0",  # x-releaser-pleaser-version
     keywords="hcloud hetzner cloud",
     description="Official Hetzner Cloud python library",
     long_description=readme,
@@ -27,13 +27,13 @@ setup(
         "Intended Audience :: Developers",
         "Natural Language :: English",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
     ],
-    python_requires=">=3.10",
+    python_requires=">=3.11",
     install_requires=[
         "python-dateutil>=2.7.5",
         "requests>=2.20",
@@ -47,10 +47,10 @@ setup(
         ],
         "test": [
             "coverage>=7.16,<7.17",
-            "pylint>=4,<4.1",
+            "pylint>=4,<4.2",
             "pytest>=9,<9.2",
             "pytest-cov>=7,<7.2",
-            "mypy>=2.3,<2.4",
+            "mypy>=2.4,<2.5",
             "types-python-dateutil",
             "types-requests",
         ],

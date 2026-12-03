@@ -11,15 +11,15 @@ T = TypeVar("T", bound="TldPrice")
 
 @_attrs_define
 class TldPrice:
-    """Flat registrar pricing for one TLD in the caller's display currency. Integer minor units + ISO-4217 code (CLAUDE.md
-    §2.8 — money is never a float). All four money fields share one currency by construction.
+    """Flat registrar pricing for one TLD in the caller's display currency. Integer minor units + ISO-4217 code (— money is
+    never a float). All four money fields share one currency by construction.
 
         Attributes:
             tld (str): The TLD without a leading dot (`com`, `co.uk`) — as `TldOffer` stores it.
             register_minor (int):
             renew_minor (int):
             transfer_minor (int):
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
     """
 
     tld: str

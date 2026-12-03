@@ -15,40 +15,40 @@ from dlthub_sdk.domain.workspaces import Workspaces
 
 
 class Runtime(Namespace[M]):
-    """Entry point to the platform.
+    """Entry point to the runtime.
 
-    Build one with :func:`~dlthub_sdk.connect` or
-    :func:`~dlthub_sdk.connect_async`; `M` records which, so every object
-    reached from it stays in the same mode.
+    :func:`~dlthub_sdk.connect` and :func:`~dlthub_sdk.connect_async` build one.
+    `M` records which one, so every object reached from it stays in the same mode.
 
-    Usable as a context manager (`with dlthub_sdk.connect(...) as runtime:`), which
-    closes it on the way out.
+    It is also a context manager (`with dlthub_sdk.connect(...) as runtime:`),
+    which closes it at the end of the block.
 
-    A runtime from `connect_async` needs `async with`; plain `with` raises
+    A `Runtime` from `connect_async` needs `async with`. A plain `with` raises
     `TypeError`.
     """
 
     @property
     def organizations(self) -> Organizations[M]:
-        """Organization lookup.
+        """The organizations of the caller.
 
         Returns:
-            Every organization the caller belongs to.
+            Every organization that the caller belongs to.
         """
         return Organizations(self._ctx)
 
     @property
     def dataplanes(self) -> Dataplanes[M]:
-        """The data planes a workspace can be placed on.
+        """The data planes that can hold a workspace.
 
         Returns:
-            Every one this caller may choose from, needing no scope.
+            Every data plane that this caller can choose from. It needs no
+            organization or workspace.
         """
         return Dataplanes(self._ctx)
 
     @property
     def workspaces(self) -> Workspaces[M]:
-        """Workspace lookup.
+        """The workspaces of the organization in scope.
 
         Returns:
             A collection scoped to the organization given at connect time.
@@ -62,23 +62,23 @@ class Runtime(Namespace[M]):
     def me(self: Runtime[Async]) -> Awaitable[Caller[Async]]: ...
 
     def me(self) -> Caller[Any] | Awaitable[Caller[Any]]:
-        """Return the person this token belongs to.
+        """Return the person that this token belongs to.
 
-        Works with a user token or a user API key. A service-account API key or
-        a platform run's identity is refused; :meth:`Organization.me` and
-        :meth:`Workspace.me` answer for those too.
+        It works with a user token or a personal API key. The runtime refuses a
+        workspace API key and the identity of a job run. :meth:`Organization.me`
+        and :meth:`Workspace.me` answer for those too.
 
-        Not side-effect free: it accepts the person's pending invitations, and
-        on their first call creates a personal organization and playground
-        workspace.
+        The call has side effects. It accepts the pending invitations of the
+        person. On the first call, it also creates a personal organization and a
+        playground workspace.
 
         Returns:
-            The caller, with every organization they belong to; awaitable in
-            async mode.
+            The caller, with every organization that the person belongs to. Async
+            mode returns an awaitable.
 
         Raises:
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            NotAuthorized: The caller lacks the access that this call needs, for
+                example with a workspace API key. `message` says why.
             NotAuthenticated: The token is missing, malformed, or rejected.
         """
         return self._ctx.run(lambda t: t.get_me(), Caller._from_payload)
@@ -90,14 +90,13 @@ class Runtime(Namespace[M]):
     def close(self: Runtime[Async]) -> Awaitable[None]: ...
 
     def close(self) -> Any:
-        """Release the connections held for this client.
+        """Release the connections that this client holds.
 
-        Anything reached from it — a workspace, a job, a collection — shares
-        those connections, so close only when done with all of them. Calls
-        after close raise `RuntimeError`.
+        Every object reached from the client shares those connections. After
+        close, a call from any of them raises `RuntimeError`.
 
         Returns:
-            `None`; awaitable in async mode.
+            `None`. Async mode returns an awaitable.
         """
         return self._ctx.close()
 
@@ -105,12 +104,12 @@ class Runtime(Namespace[M]):
         return self
 
     def __exit__(self, *exc: object) -> None:
-        # An async runtime would hand back an un-awaited coroutine; only the
-        # __enter__ annotation stops one getting here, and that is typing only.
+        # Only the typing-only __enter__ annotation keeps an async Runtime, whose
+        # close() returns an un-awaited coroutine, from getting here.
         if self._ctx.is_async:
             raise TypeError(
-                "an async runtime closes with 'async with', not 'with'; "
-                "await close() instead"
+                "an async Runtime does not support 'with'. "
+                "Use 'async with', or await close()."
             )
         self._ctx.close()
 

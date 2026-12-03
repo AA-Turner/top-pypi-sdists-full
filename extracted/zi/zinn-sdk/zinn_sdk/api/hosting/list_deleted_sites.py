@@ -97,11 +97,10 @@ def sync_detailed(
     date for when its backup is purged and the site becomes permanently unrecoverable**
     (`purge_due_at`).
 
-    ⚖️ **Only rows that still have an action (owner ruling 2026-09-15, D26270).** A record deleted more
-    than 90 days ago, a record already **purged** (the data is gone) and a record already **restored**
-    (the site is back in `GET /v1/sites`) are never returned. The bound is enforced here rather than by
-    a client, because a client filter over a cursor-paginated list is a claim about one page. The staff
-    list, `GET /v1/admin/deleted-sites`, is not bounded.
+    ⚖️ **Only rows that still have an action.** A record deleted more than 90 days ago, a record already
+    **purged** (the data is gone) and a record already **restored** (the site is back in `GET
+    /v1/sites`) are never returned. The bound is enforced here rather than by a client, because a client
+    filter over a cursor-paginated list is a claim about one page. The staff list is not bounded.
 
     ⛔ **`purge_due_at` is computed by the engine from the live retention policy and must never be
     recomputed by a client.** It comes from the same function the purge sweep selects on, so the date
@@ -119,8 +118,8 @@ def sync_detailed(
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         within_days (int | Unset):
 
     Raises:
@@ -159,11 +158,10 @@ def sync(
     date for when its backup is purged and the site becomes permanently unrecoverable**
     (`purge_due_at`).
 
-    ⚖️ **Only rows that still have an action (owner ruling 2026-09-15, D26270).** A record deleted more
-    than 90 days ago, a record already **purged** (the data is gone) and a record already **restored**
-    (the site is back in `GET /v1/sites`) are never returned. The bound is enforced here rather than by
-    a client, because a client filter over a cursor-paginated list is a claim about one page. The staff
-    list, `GET /v1/admin/deleted-sites`, is not bounded.
+    ⚖️ **Only rows that still have an action.** A record deleted more than 90 days ago, a record already
+    **purged** (the data is gone) and a record already **restored** (the site is back in `GET
+    /v1/sites`) are never returned. The bound is enforced here rather than by a client, because a client
+    filter over a cursor-paginated list is a claim about one page. The staff list is not bounded.
 
     ⛔ **`purge_due_at` is computed by the engine from the live retention policy and must never be
     recomputed by a client.** It comes from the same function the purge sweep selects on, so the date
@@ -181,8 +179,8 @@ def sync(
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         within_days (int | Unset):
 
     Raises:
@@ -216,11 +214,10 @@ async def asyncio_detailed(
     date for when its backup is purged and the site becomes permanently unrecoverable**
     (`purge_due_at`).
 
-    ⚖️ **Only rows that still have an action (owner ruling 2026-09-15, D26270).** A record deleted more
-    than 90 days ago, a record already **purged** (the data is gone) and a record already **restored**
-    (the site is back in `GET /v1/sites`) are never returned. The bound is enforced here rather than by
-    a client, because a client filter over a cursor-paginated list is a claim about one page. The staff
-    list, `GET /v1/admin/deleted-sites`, is not bounded.
+    ⚖️ **Only rows that still have an action.** A record deleted more than 90 days ago, a record already
+    **purged** (the data is gone) and a record already **restored** (the site is back in `GET
+    /v1/sites`) are never returned. The bound is enforced here rather than by a client, because a client
+    filter over a cursor-paginated list is a claim about one page. The staff list is not bounded.
 
     ⛔ **`purge_due_at` is computed by the engine from the live retention policy and must never be
     recomputed by a client.** It comes from the same function the purge sweep selects on, so the date
@@ -238,8 +235,8 @@ async def asyncio_detailed(
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         within_days (int | Unset):
 
     Raises:
@@ -276,11 +273,10 @@ async def asyncio(
     date for when its backup is purged and the site becomes permanently unrecoverable**
     (`purge_due_at`).
 
-    ⚖️ **Only rows that still have an action (owner ruling 2026-09-15, D26270).** A record deleted more
-    than 90 days ago, a record already **purged** (the data is gone) and a record already **restored**
-    (the site is back in `GET /v1/sites`) are never returned. The bound is enforced here rather than by
-    a client, because a client filter over a cursor-paginated list is a claim about one page. The staff
-    list, `GET /v1/admin/deleted-sites`, is not bounded.
+    ⚖️ **Only rows that still have an action.** A record deleted more than 90 days ago, a record already
+    **purged** (the data is gone) and a record already **restored** (the site is back in `GET
+    /v1/sites`) are never returned. The bound is enforced here rather than by a client, because a client
+    filter over a cursor-paginated list is a claim about one page. The staff list is not bounded.
 
     ⛔ **`purge_due_at` is computed by the engine from the live retention policy and must never be
     recomputed by a client.** It comes from the same function the purge sweep selects on, so the date
@@ -298,8 +294,8 @@ async def asyncio(
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         within_days (int | Unset):
 
     Raises:

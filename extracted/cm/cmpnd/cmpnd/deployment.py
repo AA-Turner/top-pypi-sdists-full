@@ -128,9 +128,40 @@ def _raise_http_error(response: httpx.Response, action: str) -> None:
         )
     else:
         msg = f"Failed to {action}: HTTP {response.status_code}"
-        if body:
+        refusal = _refusal_message(response)
+        if refusal:
+            msg += f"\n  {refusal}"
+        elif body:
             msg += f"\n  Body: {body}"
     raise RuntimeError(msg)
+
+
+def _refusal_message(response: httpx.Response) -> str | None:
+    """The message of serve's error envelope, whole, or None for a body that is not one."""
+    try:
+        answer = response.json()
+    except ValueError:
+        return None
+    message = answer.get("error") if isinstance(answer, dict) else None
+    return message if isinstance(message, str) and message else None
+
+
+def from_candidate_body(value: str) -> dict[str, str]:
+    """The create body's ``from_candidate`` for ``op_RUN/ca_CANDIDATE``.
+
+    The value names one candidate. A bare run id is refused, because the deploy runs the
+    candidate the user copied, which may not be the run's best.
+
+    Raises:
+        ValueError: ``value`` is not ``op_RUN/ca_CANDIDATE``.
+    """
+    run_id, slash, candidate_id = value.strip().partition("/")
+    if not slash or not run_id.startswith("op_") or not candidate_id.startswith("ca_") or "/" in candidate_id:
+        raise ValueError(
+            f"from_candidate {value!r} names no candidate: write op_RUN/ca_CANDIDATE, as "
+            "`cmpnd optimizations candidates op_RUN` lists them"
+        )
+    return {"run_id": run_id, "candidate_id": candidate_id}
 
 
 def _repeatable_answer(response: httpx.Response) -> bool:
@@ -466,6 +497,7 @@ def deploy_program(
     credential_name: str | None = None,
     kernel_line: kernel_lines.KernelLine | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
+    from_candidate: str | None = None,
 ) -> execution.DeployedProgram:
     """Deploy a ``cmpnd.Program`` on the account and endpoint in ``config``.
 
@@ -477,6 +509,7 @@ def deploy_program(
     program_module(program)
     check_kernel_line(kernel_line)
     check_lm_overrides(lm_overrides)
+    candidate = from_candidate_body(from_candidate) if from_candidate is not None else None
     return deploy_program_under(
         program,
         program_for(None, program.name, config),
@@ -487,6 +520,7 @@ def deploy_program(
         credential_name=credential_name,
         kernel_line=kernel_line,
         lm_overrides=lm_overrides,
+        from_candidate=candidate,
     )
 
 
@@ -513,6 +547,7 @@ def deploy_program_under(
     credential_name: str | None = None,
     kernel_line: kernel_lines.KernelLine | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
+    from_candidate: dict[str, str] | None = None,
 ) -> execution.DeployedProgram:
     """Deploy a ``cmpnd.Program``'s module on its LM, under a program id the caller already chose."""
     inner = program_module(program)
@@ -527,6 +562,7 @@ def deploy_program_under(
             credential_name=credential_name,
             kernel_line=kernel_line,
             lm_overrides=lm_overrides,
+            from_candidate=from_candidate,
         )
 
 
@@ -541,6 +577,7 @@ def deploy_module_under(
     credential_name: str | None = None,
     kernel_line: kernel_lines.KernelLine | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
+    from_candidate: dict[str, str] | None = None,
 ) -> execution.DeployedProgram:
     """Package and deploy a live module under ``program``, which the caller already chose.
 
@@ -548,6 +585,8 @@ def deploy_module_under(
     unless the organization's default should. ``kernel_line`` is the DSPy line the new
     version runs on. Without one the platform chooses, as ``deploy_bundle`` says.
     ``lm_overrides`` travel as ``lm_overrides``, beside the ``lm`` read from the module.
+    ``from_candidate`` is the optimization candidate the module runs, as
+    :func:`from_candidate_body` reads it.
     """
     check_lm_overrides(lm_overrides)
     # Resolve the program's MCP tool references against the org's registry, before
@@ -620,6 +659,8 @@ def deploy_module_under(
         _say_key_not_sent(lm)
     if credential_name is not None:
         deploy_body["credential"] = credential_name
+    if from_candidate is not None:
+        deploy_body["from_candidate"] = from_candidate
     _name_kernel_line(deploy_body, kernel_line)
     _name_lm_overrides(deploy_body, lm_overrides)
     # The DSPy the package was written against, as its manifest states it. The platform
@@ -680,6 +721,7 @@ def deploy_bundle(
     kernel_line: kernel_lines.KernelLine | None = None,
     dependency_versions: dict[str, str] | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
+    from_candidate: str | None = None,
 ) -> execution.DeployedProgram:
     """Upload a checked authored-source bundle on ``config``'s account, without packaging a live module.
 
@@ -700,7 +742,13 @@ def deploy_bundle(
 
     ``lm_overrides`` are the LM settings the deployment runs with over the program's own,
     as ``cmpnd deploy --lm-override`` names them.
+
+    ``from_candidate`` is the optimization candidate the bundle runs, ``op_RUN/ca_CANDIDATE``,
+    as ``cmpnd deploy --from-candidate`` names it. The platform records the run and the
+    candidate on the deployment, and refuses the upload when an instruction the candidate
+    names differs.
     """
+    candidate = from_candidate_body(from_candidate) if from_candidate is not None else None
     if provider is not None:
         if credential_name is not None:
             raise TypeError("deploy_bundle takes provider= or credential_name=, not both. Pass only provider=.")
@@ -718,6 +766,7 @@ def deploy_bundle(
         kernel_line=kernel_line,
         dependency_versions=dependency_versions,
         lm_overrides=lm_overrides,
+        from_candidate=candidate,
     )
 
 
@@ -734,6 +783,7 @@ def deploy_bundle_under(
     dependency_versions: dict[str, str] | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
     starts_run: bool = False,
+    from_candidate: dict[str, str] | None = None,
 ) -> execution.DeployedProgram:
     """Upload a checked bundle under ``program``, which the caller already chose.
 
@@ -757,6 +807,8 @@ def deploy_bundle_under(
         deploy_body["program_id"] = program
     if credential_name is not None:
         deploy_body["credential"] = credential_name
+    if from_candidate is not None:
+        deploy_body["from_candidate"] = from_candidate
     deploy_body["source_format"] = "authored"
     deploy_body["declared_content_length"] = len(zip_bytes)
     if starts_run:
@@ -814,6 +866,21 @@ def _deploy_prepared(
                 f"Deployment {deployment_id} was created, but the configured platform did not confirm "
                 "authored source, so its source was not uploaded. The deployment remains pending. "
                 "Retry after serve and its worker have released authored-source support."
+            )
+        from_candidate = deploy_body.get("from_candidate")
+        if from_candidate and answer.get("from_candidate") != from_candidate:
+            # Without the echo the platform ignored the statement, and the deployment would
+            # record no run or candidate. Refuse before the upload, as for source_format.
+            raise RuntimeError(
+                f"Deployment {deployment_id} was created, but the configured platform did not record "
+                f"candidate {from_candidate['candidate_id']} of {from_candidate['run_id']}, so its source "
+                "was not uploaded. The deployment remains pending. Retry after the platform supports "
+                "deploys from a candidate."
+            )
+        if from_candidate:
+            print(
+                f"deploy: runs candidate {from_candidate['candidate_id']} of optimization {from_candidate['run_id']}",
+                file=sys.stderr,
             )
         for warning in answer.get("warnings") or []:
             logger.warning("deploy: %s", warning)

@@ -17,8 +17,7 @@ T = TypeVar("T", bound="SiteRepo")
 class SiteRepo:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         provider (str): The git provider — `github` or `gitlab`. A machine identifier.
         owner (str): The account or namespace the repository lives under.
         repo (str):

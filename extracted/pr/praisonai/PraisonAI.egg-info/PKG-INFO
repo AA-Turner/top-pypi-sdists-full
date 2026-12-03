@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: PraisonAI
-Version: 4.8.6
+Version: 4.8.7
 Summary: Open-source Python AI agent framework that runs on your own computers, even fully offline.
 Author: Mervin Praison
 License: MIT
@@ -11,14 +11,14 @@ Description-Content-Type: text/markdown
 Requires-Dist: rich>=13.7
 Requires-Dist: markdown>=3.5
 Requires-Dist: pyparsing>=3.0.0
-Requires-Dist: praisonaiagents>=1.8.7
-Requires-Dist: praisonai-code>=0.2.5
-Requires-Dist: praisonai-bot>=0.2.5
-Requires-Dist: praisonai-train>=0.2.5
-Requires-Dist: praisonai-browser>=0.2.5
-Requires-Dist: praisonai-mcp>=0.2.5
-Requires-Dist: praisonai-sandbox>=0.2.5
-Requires-Dist: praisonai-deploy>=0.2.5
+Requires-Dist: praisonaiagents>=1.8.8
+Requires-Dist: praisonai-code>=0.2.6
+Requires-Dist: praisonai-bot>=0.2.6
+Requires-Dist: praisonai-train>=0.2.6
+Requires-Dist: praisonai-browser>=0.2.6
+Requires-Dist: praisonai-mcp>=0.2.6
+Requires-Dist: praisonai-sandbox>=0.2.6
+Requires-Dist: praisonai-deploy>=0.2.6
 Requires-Dist: python-dotenv>=0.19.0
 Requires-Dist: litellm<1.106,>=1.83.14
 Requires-Dist: PyYAML>=6.0

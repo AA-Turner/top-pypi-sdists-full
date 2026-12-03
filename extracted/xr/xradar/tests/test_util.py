@@ -4,12 +4,14 @@
 
 """Tests for `xradar` util package."""
 
+import os
+import subprocess
+import sys
 import warnings
 
 import numpy as np
 import pytest
 import xarray as xr
-from open_radar_data import DATASETS
 
 import xradar as xd
 from xradar import io, model, util
@@ -39,30 +41,86 @@ def test_get_first_angle(sweep):
     assert util.get_first_angle(ds) == sweep[1]
 
 
+def test_get_first_angle_ignores_other_dimensions(sweep):
+    # a dimension with a coordinate which is no angle, e.g. frequency, must not
+    # be returned (#581)
+    ds = model.create_sweep_dataset(sweep=sweep[0]).swap_dims({"time": sweep[1]})
+    ds = ds.assign_coords(frequency=("frequency", [5.6e9]))
+    assert "frequency" in ds.dims
+    assert util.get_first_angle(ds) == sweep[1]
+
+
+@pytest.mark.parametrize("seed", ["0", "1", "2", "3", "4"])
+def test_get_first_angle_does_not_depend_on_the_hash_seed(seed):
+    # the first of a set was returned: the order of strings follows the seed
+    code = (
+        "import numpy as np, xarray as xr\n"
+        "from xradar import util\n"
+        "ds = xr.Dataset(coords={'azimuth': ('azimuth', np.arange(0.5, 360.0)),"
+        " 'range': ('range', np.arange(3.0)),"
+        " 'frequency': ('frequency', [5.6e9])})\n"
+        "print(util.get_first_angle(ds))\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONHASHSEED"] = seed
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "azimuth"
+
+
+def test_get_first_angle_errors():
+    rng = ("range", np.arange(3.0))
+    # no angle dimension
+    with pytest.raises(ValueError, match="dimension"):
+        util.get_first_angle(xr.Dataset(coords={"range": rng}))
+    # both angles
+    both = xr.Dataset(
+        coords={
+            "range": rng,
+            "azimuth": ("azimuth", np.arange(3.0)),
+            "elevation": ("elevation", np.arange(2.0)),
+        }
+    )
+    with pytest.raises(ValueError, match="both"):
+        util.get_first_angle(both)
+    # no range dimension, not a sweep
+    with pytest.raises(ValueError, match="range"):
+        util.get_first_angle(xr.Dataset(coords={"azimuth": ("azimuth", [1.0, 2.0])}))
+    # an angle dimension without a coordinate
+    no_coord = xr.Dataset({"DBZH": (("azimuth", "range"), np.zeros((3, 3)))})
+    no_coord = no_coord.assign_coords(range=rng)
+    with pytest.raises(ValueError, match="without a coordinate") as err:
+        util.get_first_angle(no_coord)
+    # the message names the dimensions of the dataset
+    assert "'azimuth': 3" in str(err.value)
+    assert "'range': 3" in str(err.value)
+
+
 def test_get_second_angle(sweep):
     ds = model.create_sweep_dataset(sweep=sweep[0])
     ds = ds.swap_dims({"time": sweep[1]})
     assert util.get_second_angle(ds) == sweep[2]
 
 
-def test_remove_duplicate_rays(closing):
-    filename = DATASETS.fetch("DWD-Vol-2_99999_20180601054047_00.h5")
+def test_remove_duplicate_rays(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(filename, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
     )
     ds_out = util.remove_duplicate_rays(ds)
     assert ds.sizes["azimuth"] == 361
     assert ds_out.sizes["azimuth"] == 360
 
 
-def test_reindex_angle(closing):
-    filename = DATASETS.fetch("DWD-Vol-2_99999_20180601054047_00.h5")
+def test_reindex_angle(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(filename, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
     )
-    ds_out = util.remove_duplicate_rays(ds)
     ds_out = util.reindex_angle(
-        ds_out, start_angle=0, stop_angle=360, angle_res=1.0, direction=1
+        ds, start_angle=0, stop_angle=360, angle_res=1.0, direction=1
     )
     assert ds_out.sizes["azimuth"] == 360
     np.testing.assert_array_equal(ds_out.azimuth.values, np.arange(0.5, 360, 1.0))
@@ -110,6 +168,165 @@ def test_reindex_range(dtype):
     assert not np.isnan(combined.DBZH).any()
 
 
+def _full_sweep():
+    """Full 360 degree PPI sweep: 600 azimuth samples 0.6 degrees apart,
+    11 gates of 200 m starting at 100 m."""
+    azimuth = np.arange(600) * 0.6 + 0.3
+    rng = 100.0 + np.arange(11) * 200.0
+    dbzh = np.arange(11, dtype="float32") * 10.0  # 0, 10, ..., 100 dBZ
+    ds = xr.Dataset(
+        {
+            "DBZH": (
+                ("azimuth", "range"),
+                np.tile(dbzh, (600, 1)),
+                {"units": "dBZ", "long_name": "Reflectivity"},
+            )
+        },
+        coords={
+            "azimuth": azimuth,
+            "range": ("range", rng, {"units": "meters"}),
+        },
+    )
+    ds["sweep_number"] = xr.DataArray(0)
+    ds["sweep_mode"] = xr.DataArray("azimuth_surveillance")
+    ds["sweep_fixed_angle"] = xr.DataArray(0.6)
+    return ds
+
+
+def _expected_dbzh(range_out, rng, lin, block_gates):
+    """Average *lin* over blocks and interpolate like resample_coord does."""
+    used = (lin.size // block_gates) * block_gates
+    blocks = np.array(
+        [lin[i : i + block_gates].mean() for i in range(0, used, block_gates)]
+    )
+    centers = rng[:used].reshape(-1, block_gates).mean(axis=1)
+    values = np.interp(range_out, centers, blocks)  # clamped at both ends
+    # np.interp clamps, resample_coord extrapolates along the end blocks
+    slope_lo = (blocks[1] - blocks[0]) / (centers[1] - centers[0])
+    slope_hi = (blocks[-1] - blocks[-2]) / (centers[-1] - centers[-2])
+    values = np.where(
+        range_out < centers[0],
+        blocks[0] + (range_out - centers[0]) * slope_lo,
+        values,
+    )
+    values = np.where(
+        range_out > centers[-1],
+        blocks[-1] + (range_out - centers[-1]) * slope_hi,
+        values,
+    )
+    # clip to the measured block values
+    values = np.clip(values, blocks.min(), blocks.max())
+    return 10 * np.log10(values)
+
+
+def test_resample_coord(tmp_path):
+    # float32 coordinates as in the readers
+    ds = _full_sweep()
+    ds = ds.assign_coords(
+        azimuth=ds.azimuth.astype("float32"), range=ds.range.astype("float32")
+    )
+    before = ds.DBZH.values.copy()
+    # exact multiples: 1.2/0.6 = 2 rays, 1000/200 = 5 gates
+    out = util.resample_coord(ds, 1.2, 1000.0)
+
+    # 600 rays in blocks of 2, 11 gates in blocks of 5 (last gate trimmed)
+    assert dict(out.sizes) == {"azimuth": 300, "range": 2}
+    np.testing.assert_array_equal(out.range.values, [500.0, 1500.0])
+    np.testing.assert_allclose(
+        out.azimuth.values, ds.azimuth.values.reshape(-1, 2).mean(axis=1)
+    )
+
+    # DBZH averaged in linear space, block centres at the target gates
+    lin = 10 ** (before[0].astype("float64") / 10)
+    expected = _expected_dbzh(out.range.values, ds.range.values, lin, 5)
+    np.testing.assert_allclose(out.DBZH.values, np.tile(expected, (300, 1)), rtol=1e-5)
+    assert np.isfinite(out.DBZH.values).all()
+
+    # attributes, dtype and metadata variables are kept
+    assert out.DBZH.attrs == ds.DBZH.attrs
+    assert out.DBZH.dtype == ds.DBZH.dtype
+    for var in util.get_sweep_metadata_vars(ds):
+        xr.testing.assert_identical(out[var], ds[var])
+
+    # no exact multiples: 2 rays and 4 gates, grid from the first block
+    # centre, the last target past the last block centre
+    out = util.resample_coord(ds, 1.0, 700.0)
+    assert dict(out.sizes) == {"azimuth": 360, "range": 3}
+    np.testing.assert_array_equal(out.range.values, [400.0, 1100.0, 1800.0])
+    np.testing.assert_allclose(out.azimuth.values, np.arange(0.6, 360, 1.0))
+
+    # block centres 400, 1200 m interpolated and extrapolated onto 400,
+    # 1100, 1800 m, clipped to the measured values
+    lin = 10 ** (ds.DBZH.values[0].astype("float64") / 10)
+    expected = _expected_dbzh(out.range.values, ds.range.values, lin, 4)
+    np.testing.assert_allclose(out.DBZH.values, np.tile(expected, (360, 1)), rtol=1e-5)
+    assert np.isfinite(out.DBZH.values).all()
+    assert out.DBZH.values.min() >= ds.DBZH.values.min()
+    assert out.DBZH.values.max() <= ds.DBZH.values.max()
+
+    # no arguments and the current resolutions leave the sweep unchanged
+    assert util.resample_coord(ds) is ds
+    assert util.resample_coord(ds, 0.6, 200.0) is ds
+
+    # one coordinate can be kept
+    out = util.resample_coord(ds, range_res=1000.0)
+    assert dict(out.sizes) == {"azimuth": 600, "range": 2}
+    np.testing.assert_array_equal(out.azimuth.values, ds.azimuth.values)
+
+    # non-positive resolutions are refused
+    with pytest.raises(ValueError, match="must be positive"):
+        util.resample_coord(ds, 0.0, 1000.0)
+
+    # moments other than reflectivity are refused
+    with pytest.raises(ValueError, match="DBZH_CLEAN"):
+        util.resample_coord(ds.rename({"DBZH": "DBZH_CLEAN"}), 1.2, 1000.0)
+
+    # a sweep with time as ray dimension is refused
+    timed = ds.assign_coords(time=("azimuth", np.arange(600))).swap_dims(azimuth="time")
+    with pytest.raises(ValueError, match="dimension is ``time``"):
+        util.resample_coord(timed, 1.2, 1000.0)
+
+    # the input sweep is unchanged
+    np.testing.assert_array_equal(ds.DBZH.values, before)
+
+    # keep_start=False on a nominal 1 degree scan starting at -0.5 puts
+    # the grid on the origin pattern 1, 3, ... with interpolation
+    start = _full_sweep().isel(azimuth=slice(0, 361))
+    start = start.assign_coords(azimuth=np.arange(361) * 1.0 - 0.5)
+    start.DBZH.values[:2] += 10.0  # rays -0.5 and 0.5 fill one 2 degree gate
+
+    out = util.resample_coord(start, angle_res=2.0, keep_start=False)
+    np.testing.assert_array_equal(out.azimuth.values, np.arange(180) * 2.0 + 1.0)
+    expected = 10 * np.log10(
+        (10 ** (start.DBZH.values[0, 0] / 10) + 10 ** (start.DBZH.values[2, 0] / 10))
+        / 2
+    )
+    np.testing.assert_allclose(out.DBZH.values[0, 0], expected, rtol=1e-5)
+
+    # the packing of the input is kept
+    pack = _full_sweep()
+    pack.DBZH.values[:, 6:8] = np.nan  # one block without echo
+    pack.DBZH.encoding.update(
+        {"dtype": "uint8", "scale_factor": 1.0, "add_offset": 0.0, "_FillValue": 255}
+    )
+    out = util.resample_coord(pack, 1.2, 400.0)
+    assert out.DBZH.dtype == np.float32
+    # the round trip has to cover echoed and missing gates
+    assert np.isfinite(out.DBZH.values).any()
+    assert np.isnan(out.DBZH.values).any()
+
+    path = tmp_path / "resampled.nc"
+    out.to_netcdf(path)
+    raw = xr.open_dataset(path, decode_cf=False)
+    assert raw.DBZH.dtype == np.uint8  # the packing of the input is used
+    values = raw.DBZH.values
+    assert values[values != 255].max() <= 254  # nothing left the packable range
+    back = xr.open_dataset(path)
+    assert np.array_equal(np.isnan(back.DBZH.values), np.isnan(out.DBZH.values))
+    err = np.abs(back.DBZH.values - out.DBZH.values)
+    assert np.nanmax(err) <= 0.5  # scale / 2
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
 def test_reindex_range_defaults_and_fill(dtype):
     ds = _range_sweep(dtype(250), dtype(500), 6)
@@ -124,11 +341,11 @@ def test_reindex_range_defaults_and_fill(dtype):
     assert np.isnan(out.DBZH.values[:, 6:]).all()
 
 
-def test_extract_angle_parameters(closing):
-    filename = DATASETS.fetch("DWD-Vol-2_99999_20180601054047_00.h5")
+def test_extract_angle_parameters(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(filename, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
     )
+    # the ray at 243.52 degrees is stored twice, it is not an excess ray
     angle_dict = util.extract_angle_parameters(ds)
     expected_dict = {
         "a1gate_idx": np.array(243),
@@ -137,7 +354,7 @@ def test_extract_angle_parameters(closing):
         "angles_are_unique": False,
         "ascending": np.array(True),
         "direction": 1,
-        "excess_rays": np.array(True),
+        "excess_rays": np.array(False),
         "expected_angle_span": 360,
         "expected_number_rays": 360,
         "first_angle": "azimuth",
@@ -153,6 +370,367 @@ def test_extract_angle_parameters(closing):
         "uniform_angle_spacing": False,
     }
     assert angle_dict == expected_dict
+
+    # the time range and first ray don't depend on which duplicate comes first
+    flipped = util.extract_angle_parameters(ds.sortby("azimuth", ascending=False))
+    for key in ["min_time", "max_time", "a1gate_val", "excess_rays"]:
+        assert flipped[key] == angle_dict[key], key
+
+
+def _ppi(direction=1, **kwargs):
+    ds = model.create_sweep_dataset(a1gate=0, direction=direction, **kwargs)
+    ds = ds.swap_dims({"time": "azimuth"})
+    return ds.assign_coords(sweep_mode="azimuth_surveillance")
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_extract_angle_parameters_direction(direction):
+    # rays in time order, counter-clockwise azimuth falls from 359.5 to 0.5
+    ds = _ppi(direction=direction)
+    angle_dict = util.extract_angle_parameters(ds)
+    assert angle_dict["direction"] == direction
+    assert angle_dict["angle_res"] == 1.0
+    assert angle_dict["expected_number_rays"] == 360
+    assert not angle_dict["missing_rays"]
+    assert not angle_dict["excess_rays"]
+
+    out = util.reindex_angle(
+        ds,
+        angle_dict["start_angle"],
+        angle_dict["stop_angle"],
+        angle_dict["angle_res"],
+        angle_dict["direction"],
+    )
+    np.testing.assert_array_equal(out.azimuth.values, ds.azimuth.values)
+
+
+def test_extract_angle_parameters_descending_rhi():
+    elevation = np.arange(0.5, 90, 1.0)
+    rhi = model.create_sweep_dataset(sweep="RHI", elevation=elevation[::-1])
+    rhi = rhi.swap_dims({"time": "elevation"}).assign_coords(sweep_mode="rhi")
+    angle_dict = util.extract_angle_parameters(rhi)
+    assert angle_dict["direction"] == -1
+    assert angle_dict["angle_res"] == 1.0
+    assert angle_dict["expected_number_rays"] == 90
+    assert not angle_dict["missing_rays"]
+    assert not angle_dict["excess_rays"]
+
+    out = util.reindex_angle(
+        rhi,
+        angle_dict["start_angle"],
+        angle_dict["stop_angle"],
+        angle_dict["angle_res"],
+        angle_dict["direction"],
+    )
+    np.testing.assert_array_equal(out.elevation.values, rhi.elevation.values)
+
+
+def test_extract_angle_parameters_reversed_real_sweep(gamic_file, closing):
+    # the GAMIC sweep turns clockwise, reversed it is a counter-clockwise sweep
+    ds = closing(
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+    )
+    cw = util.remove_duplicate_rays(ds)
+    ccw = cw.isel(azimuth=slice(None, None, -1))
+    cw_dict = util.extract_angle_parameters(cw)
+    ccw_dict = util.extract_angle_parameters(ccw)
+    assert ccw_dict["direction"] == -1
+    for key in [
+        "angle_res",
+        "expected_angle_span",
+        "expected_number_rays",
+        "missing_rays",
+        "excess_rays",
+    ]:
+        assert ccw_dict[key] == cw_dict[key], key
+
+    def reindex(sweep, p):
+        return util.reindex_angle(
+            sweep, p["start_angle"], p["stop_angle"], p["angle_res"], p["direction"]
+        )
+
+    cw_out = reindex(cw, cw_dict)
+    ccw_out = reindex(ccw, ccw_dict)
+    assert ccw_out.sizes["azimuth"] == 360
+    xr.testing.assert_identical(ccw_out.isel(azimuth=slice(None, None, -1)), cw_out)
+
+
+def test_reindex_angle_ignores_sign_of_angle_res():
+    ds = _ppi(direction=-1)
+    kwargs = dict(start_angle=360, stop_angle=0, direction=-1)
+    neg = util.reindex_angle(ds, angle_res=-1.0, **kwargs)
+    pos = util.reindex_angle(ds, angle_res=1.0, **kwargs)
+    xr.testing.assert_identical(neg, pos)
+    assert neg.sizes["azimuth"] == 360
+
+
+def test_extract_angle_parameters_compares_ray_counts():
+    # 514 rays of 0.7 degrees span 359.8 degrees: a full sweep, nothing missing
+    ds = _ppi(azimuth=np.arange(0.35, 360, 0.7))
+    angle_dict = util.extract_angle_parameters(ds)
+    assert angle_dict["expected_number_rays"] == ds.sizes["azimuth"] == 514
+    assert not angle_dict["missing_rays"]
+    assert not angle_dict["excess_rays"]
+
+    one_less = util.extract_angle_parameters(ds.isel(azimuth=slice(1, None)))
+    assert one_less["missing_rays"]
+    assert not one_less["excess_rays"]
+
+
+def _with_duplicate_ray(ds, idx=100):
+    dim = util.get_first_angle(ds)
+    return xr.concat(
+        [ds.isel({dim: slice(None, idx + 1)}), ds.isel({dim: slice(idx, None)})], dim
+    )
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_remove_duplicate_rays_keeps_ray_order(direction):
+    # start 90 rays in, so the rays are not stored in angle order
+    ds = _ppi(direction=direction).roll(azimuth=90, roll_coords=True)
+    out = util.remove_duplicate_rays(_with_duplicate_ray(ds))
+    xr.testing.assert_identical(out, ds)
+    assert util.extract_angle_parameters(out)["direction"] == direction
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_extract_angle_parameters_removes_duplicate_rays(direction):
+    ds = _ppi(direction=direction)
+    angle_dict = util.extract_angle_parameters(_with_duplicate_ray(ds))
+    expected = util.extract_angle_parameters(ds)
+    # the copy has the same angle and time
+    for key in ["angles_are_unique", "times_are_unique"]:
+        assert expected.pop(key)
+        assert not angle_dict.pop(key)
+    assert angle_dict == expected
+
+
+def test_extract_angle_parameters_counts_unique_rays():
+    # one ray dropped and another stored twice: 360 rays, one missing
+    ds = _with_duplicate_ray(_ppi().drop_isel(azimuth=50))
+    assert ds.sizes["azimuth"] == 360
+    angle_dict = util.extract_angle_parameters(ds)
+    assert angle_dict["missing_rays"]
+    assert not angle_dict["excess_rays"]
+
+
+@pytest.mark.parametrize(
+    "nan_rays",
+    [
+        pytest.param([10], id="one-nan-baseline"),
+        pytest.param([10, 20], id="two-nan"),
+        pytest.param([10, 20, 30], id="three-nan"),
+    ],
+)
+def test_nan_angles_are_not_duplicate_rays(nan_rays):
+    ds = _ppi()
+    azimuth = ds.azimuth.values.copy()
+    azimuth[nan_rays] = np.nan
+    ds = ds.assign_coords(azimuth=azimuth)
+    assert util.remove_duplicate_rays(ds).sizes["azimuth"] == 360
+    angle_dict = util.extract_angle_parameters(ds)
+    assert angle_dict["angles_are_unique"]
+    assert not angle_dict["missing_rays"]
+    assert not angle_dict["excess_rays"]
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_reindex_angle_removes_duplicate_rays(gamic_file, closing, direction):
+    # sweep_7 holds 361 rays, the ray at 243.52 degrees is stored twice
+    ds = closing(
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
+    )
+    ds = ds.isel(azimuth=slice(None, None, direction))
+    assert ds.sizes["azimuth"] == 361
+    angle_dict = util.extract_angle_parameters(ds)
+    kwargs = {
+        k: angle_dict[k]
+        for k in ["start_angle", "stop_angle", "angle_res", "direction"]
+    }
+    out = util.reindex_angle(ds, **kwargs)
+    assert out.sizes["azimuth"] == 360
+    # the first of the two rays is kept
+    first = np.flatnonzero(np.isclose(ds.azimuth.values, 243.52))[0]
+    xr.testing.assert_equal(
+        out.DBZH.sel(azimuth=243.5).drop_vars(["azimuth", "time"]),
+        ds.DBZH.isel(azimuth=first).drop_vars(["azimuth", "time"]),
+    )
+
+
+def _sector(azimuth, mode="sector"):
+    # rays in time order as given
+    ds = _ppi(azimuth=np.asarray(azimuth, dtype="float64"))
+    return ds.assign_coords(sweep_mode=mode)
+
+
+def _limits(angle_dict):
+    keys = ["start_angle", "stop_angle", "angle_res", "direction"]
+    return [angle_dict[k] for k in keys]
+
+
+@pytest.mark.parametrize("mode", ["sector", "manual_ppi"])
+@pytest.mark.parametrize("direction", [1, -1])
+def test_extract_angle_parameters_sector(mode, direction):
+    # 90 rays from 30 to 120 degrees
+    ds = _sector(np.arange(30.5, 120, 1.0)[::direction], mode)
+    angle_dict = util.extract_angle_parameters(ds)
+    assert angle_dict["direction"] == direction
+    assert angle_dict["angle_res"] == 1.0
+    assert [angle_dict["start_angle"], angle_dict["stop_angle"]] == [30, 120][
+        ::direction
+    ]
+    assert angle_dict["expected_number_rays"] == 90
+    assert not angle_dict["missing_rays"]
+    assert not angle_dict["excess_rays"]
+
+    out = util.reindex_angle(ds, *_limits(angle_dict))
+    np.testing.assert_array_equal(out.azimuth.values, ds.azimuth.values)
+    np.testing.assert_array_equal(out.time.values, ds.time.values)
+
+
+@pytest.mark.parametrize("stored", ["reversed", "rolled", "sorted"])
+def test_extract_angle_parameters_sector_follows_time(stored):
+    # counter-clockwise in time, whatever the order of the rays in the dataset
+    ds = _sector(np.arange(119.5, 30, -1.0))
+    other = {
+        "reversed": ds.isel(azimuth=slice(None, None, -1)),
+        "rolled": ds.roll(azimuth=40, roll_coords=True),
+        "sorted": ds.sortby("azimuth"),
+    }[stored]
+    expected = util.extract_angle_parameters(ds)
+    assert _limits(expected) == [120, 30, 1.0, -1]
+    assert _limits(util.extract_angle_parameters(other)) == _limits(expected)
+
+
+def test_extract_angle_parameters_sector_antenna_turns_around():
+    # the antenna moves back from 60 to 30 degrees, then scans the sector to 120
+    azimuth = np.r_[np.arange(59.5, 30, -1.0), np.arange(30.5, 120, 1.0)]
+    angle_dict = util.extract_angle_parameters(_sector(azimuth))
+    assert _limits(angle_dict) == [30, 120, 1.0, 1]
+    assert angle_dict["ascending"]
+    assert angle_dict["expected_number_rays"] == 90
+
+
+def test_extract_angle_parameters_sector_leaves_out_antenna_transition():
+    # the antenna moves from 200 down to 30 degrees, then scans the sector to 60,
+    # stored first, the transition rays are kept as duplicates of the scan rays
+    azimuth = np.r_[np.arange(199.5, 30, -1.0), np.arange(30.5, 60, 1.0)]
+    ds = _sector(azimuth)
+    transition = (np.arange(azimuth.size) < 170).astype("int8")
+    ds = ds.assign(antenna_transition=("azimuth", transition))
+    angle_dict = util.extract_angle_parameters(ds)
+    assert _limits(angle_dict) == [30, 60, 1.0, 1]
+    assert angle_dict["expected_number_rays"] == 30
+
+
+@pytest.mark.parametrize("dropped", [None, 100, 0])
+def test_extract_angle_parameters_full_circle_sector(dropped):
+    # the antenna starts at 180 degrees, ray 0 is the first measured one
+    ds = _ppi(azimuth=np.r_[np.arange(180.5, 360), np.arange(0.5, 180)])
+    if dropped is not None:
+        ds = ds.drop_isel(azimuth=dropped)
+    sector = util.extract_angle_parameters(ds.assign_coords(sweep_mode="sector"))
+    assert sector == util.extract_angle_parameters(ds)
+    assert _limits(sector) == [0, 360, 1.0, 1]
+    assert sector["missing_rays"] == (dropped is not None)
+
+
+def test_extract_angle_parameters_sector_edges():
+    # rays on multiples of angle_res
+    angle_dict = util.extract_angle_parameters(_sector(np.arange(7, 107) / 10))
+    assert _limits(angle_dict) == [0.7, 10.7, 0.1, 1]
+    assert angle_dict["expected_number_rays"] == 100
+
+
+@pytest.mark.parametrize(
+    "timed",
+    [np.arange(300) > 0, np.arange(300) < 2, np.arange(300) < 100],
+    ids=["first-untimed", "two-timed", "first-100-timed"],
+)
+def test_extract_angle_parameters_sector_leaves_out_rays_without_time(timed):
+    ds = _sector(np.arange(0.5, 300, 1.0))
+    ds = ds.assign_coords(time=ds.time.where(timed))
+    angle_dict = util.extract_angle_parameters(ds)
+    edges = np.flatnonzero(timed)[[0, -1]]
+    assert _limits(angle_dict) == [float(edges[0]), float(edges[1] + 1), 1.0, 1]
+
+
+@pytest.mark.parametrize("stop", [330, 360])
+def test_extract_angle_parameters_sector_after_reindex_angle(stop):
+    # the cells reindex_angle adds have no time and don't move the limits, also
+    # when they fill the circle
+    ds = _sector(np.arange(30.5, 300, 1.0))
+    out = util.reindex_angle(ds, 0, stop, 1.0, 1)
+    assert out.time.isnull().sum() == stop - 270
+    assert _limits(util.extract_angle_parameters(out)) == [30, 300, 1.0, 1]
+
+
+def test_extract_angle_parameters_sector_needs_two_measured_rays():
+    ds = _sector(np.arange(30.5, 120, 1.0))
+    ds = ds.assign_coords(time=ds.time.where(np.arange(90) == 0))
+    with pytest.raises(ValueError, match="two measured rays"):
+        util.extract_angle_parameters(ds)
+
+
+def test_extract_angle_parameters_manual_rhi():
+    elevation = np.arange(2.25, 20, 0.5)
+    rhi = model.create_sweep_dataset(sweep="RHI", elevation=elevation)
+    rhi = rhi.swap_dims({"time": "elevation"}).assign_coords(sweep_mode="manual_rhi")
+    angle_dict = util.extract_angle_parameters(rhi)
+    assert _limits(angle_dict) == [2.0, 20.0, 0.5, 1]
+    assert angle_dict["expected_number_rays"] == 36
+
+    with pytest.raises(ValueError, match="swap_dims"):
+        util.extract_angle_parameters(_sector(elevation, mode="manual_rhi"))
+
+
+@pytest.mark.parametrize(
+    "azimuth, match",
+    [
+        (np.r_[np.arange(330.5, 360), np.arange(0.5, 30)], "across north"),
+        (np.arange(-169.5, -100), "outside 0 to 360"),
+        (np.full(10, 45.0), "two measured rays"),
+    ],
+    ids=["across-north", "negative", "one-angle"],
+)
+def test_extract_angle_parameters_sector_raises(azimuth, match):
+    with pytest.raises(ValueError, match=match):
+        util.extract_angle_parameters(_sector(azimuth))
+
+
+@pytest.mark.parametrize("mode", ["vertical_pointing", b"azimuth_surveillance"])
+def test_extract_angle_parameters_unknown_sweep_mode(mode):
+    # bytes are not decoded (#554)
+    ds = _ppi().assign_coords(sweep_mode=mode)
+    with pytest.raises(ValueError, match="sweep_mode"):
+        util.extract_angle_parameters(ds)
+
+
+@pytest.mark.parametrize(
+    "name, start, stop",
+    [
+        ("cfrad.20211011_201557.188_to_20211011_201617.720_DOW8_PPI.nc", 34.0, 326.5),
+        ("cfrad.20211011_201711.345_to_20211011_201732.860_DOW8_PPI.nc", 33.5, 326.5),
+        ("cfrad.20211011_202304.515_to_20211011_202326.412_DOW8_PPI.nc", 33.5, 326.5),
+    ],
+    ids=["across-north-transition", "turning-transition", "elevation-transition"],
+)
+def test_extract_angle_parameters_real_sector(file_store, closing, name, start, stop):
+    # DOW8 sector scans from 34 to 326 degrees, clockwise; the antenna_transition
+    # rays before them move across north, back from 146 degrees, or down from 62
+    # degrees elevation
+    ds = closing(
+        xr.open_dataset(file_store.fetch(name), engine="cfradial1", group="sweep_0")
+    )
+    assert ds.sweep_mode == "sector"
+    angle_dict = util.extract_angle_parameters(ds)
+    assert _limits(angle_dict) == [start, stop, 0.5, 1]
+    expected = round((stop - start) / 0.5)
+    assert angle_dict["expected_number_rays"] == expected
+
+    out = util.reindex_angle(ds, *_limits(angle_dict))
+    assert out.sizes["azimuth"] == expected
+    assert out.time.notnull().all()
 
 
 @pytest.mark.parametrize("low", [-0.25, -0.1, 0])
@@ -253,10 +831,9 @@ def test_extract_angle_parameters2(low, high):
         assert angle_dict[k] == expected_dict[k]
 
 
-def test_ipol_time(closing):
-    filename = DATASETS.fetch("DWD-Vol-2_99999_20180601054047_00.h5")
+def test_ipol_time(gamic_file, closing):
     ds = closing(
-        xr.open_dataset(filename, group="sweep_7", engine="gamic", first_dim="auto")
+        xr.open_dataset(gamic_file, group="sweep_7", engine="gamic", first_dim="auto")
     )
 
     # remove block of rays (100-150)
@@ -523,9 +1100,9 @@ def test_map_over_sweeps_decorator_dummy_function(cfradial1_sgp_file, closing):
     assert np.all(np.isclose(non_nan_values, 0))
 
 
-def test_get_required_root_dataset():
+def test_get_required_root_dataset(file_store):
 
-    filename = DATASETS.fetch("cor-main131125105503.RAW2049")
+    filename = file_store.fetch("cor-main131125105503.RAW2049")
     sweeps = [f"sweep_{i}" for i in range(10)]
     ls_ds = [xr.open_dataset(filename, engine="iris", group=sweep) for sweep in sweeps]
     root = _get_required_root_dataset(ls_ds, optional=True)
@@ -549,12 +1126,12 @@ def test_get_required_root_dataset():
     )
     assert len(list(root.attrs.keys())) == 10
     assert root.attrs["instrument_name"] == "Corozal, Radar"
-    assert root.attrs["scan_name"] == "SURV_HV_300 "
+    assert root.attrs["scan_name"] == "SURV_HV_300"
     assert root.attrs["comment"] == "AEROCIVIL OPERATIONAL DUAL POLE SCAN"
 
 
-def test_get_radar_calibration(closing):
-    filename = DATASETS.fetch("DWD-Vol-2_99999_20180601054047_00.h5")
+def test_get_radar_calibration(file_store, closing):
+    filename = file_store.fetch("DWD-Vol-2_99999_20180601054047_00.h5")
     sweeps = [f"sweep_{i}" for i in range(10)]
     ls_ds = [
         closing(xr.open_dataset(filename, engine="gamic", group=sweep))

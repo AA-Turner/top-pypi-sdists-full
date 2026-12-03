@@ -4,7 +4,7 @@ except ImportError:
     from distutils.core import Extension, setup
 
 
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 
 
 def read_file(path):
@@ -24,6 +24,7 @@ if __name__ == '__main__':
         author='Ryosuke Ito',
         author_email='rito.0305@gmail.com',
         url='https://github.com/manicmaniac/arc4',
+        python_requires='>=3.11',
         ext_modules=[
             Extension('arc4',
                       sources=['arc4.c'],
@@ -43,11 +44,10 @@ if __name__ == '__main__':
             'Development Status :: 4 - Beta',
             'License :: OSI Approved :: MIT License',
             'Operating System :: OS Independent',
-            'Programming Language :: Python :: 3.9',
-            'Programming Language :: Python :: 3.10',
             'Programming Language :: Python :: 3.11',
             'Programming Language :: Python :: 3.12',
             'Programming Language :: Python :: 3.13',
+            'Programming Language :: Python :: 3.14',
             'Programming Language :: Python :: Implementation :: CPython',
             'Programming Language :: Python :: Implementation :: PyPy',
             'Topic :: Security :: Cryptography',

@@ -20,8 +20,8 @@ class OrganizationCreate:
         type_ (OrgType): Organization type in the tenancy tree.
         name (str):  Example: Acme Agency.
         parent_org_id (None | Unset | UUID): Defaults to the caller's org when omitted.
-        default_currency (str | Unset): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8).
-            Default: 'USD'. Example: USD.
+        default_currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Default: 'USD'.
+            Example: USD.
     """
 
     type_: OrgType

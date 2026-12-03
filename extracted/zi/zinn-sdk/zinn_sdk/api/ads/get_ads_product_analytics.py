@@ -78,11 +78,11 @@ def sync_detailed(
 ) -> Response[AdsProductAnalytics | Error]:
     """The customer's product analytics source and the lead quality it measures (za-190).
 
-     Gated on `ads.view` (za-190, docs/1006 §71). The connected product analytics project (PostHog, `us`
-    or `eu` cloud) whose events tell the ads truth which clicks became sign-ups, activations, day-7 and
-    day-30 retained people and upgrades. `source` is `null` until one is connected; the key is never
-    returned (`has_key`). `quality` is per keyword and country, read from stored rows — never a network
-    call in the request.
+     Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
+    events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
+    people and upgrades. `source` is `null` until one is connected; the key is never returned
+    (`has_key`). `quality` is per keyword and country, read from stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):
@@ -113,11 +113,11 @@ def sync(
 ) -> AdsProductAnalytics | Error | None:
     """The customer's product analytics source and the lead quality it measures (za-190).
 
-     Gated on `ads.view` (za-190, docs/1006 §71). The connected product analytics project (PostHog, `us`
-    or `eu` cloud) whose events tell the ads truth which clicks became sign-ups, activations, day-7 and
-    day-30 retained people and upgrades. `source` is `null` until one is connected; the key is never
-    returned (`has_key`). `quality` is per keyword and country, read from stored rows — never a network
-    call in the request.
+     Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
+    events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
+    people and upgrades. `source` is `null` until one is connected; the key is never returned
+    (`has_key`). `quality` is per keyword and country, read from stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):
@@ -143,11 +143,11 @@ async def asyncio_detailed(
 ) -> Response[AdsProductAnalytics | Error]:
     """The customer's product analytics source and the lead quality it measures (za-190).
 
-     Gated on `ads.view` (za-190, docs/1006 §71). The connected product analytics project (PostHog, `us`
-    or `eu` cloud) whose events tell the ads truth which clicks became sign-ups, activations, day-7 and
-    day-30 retained people and upgrades. `source` is `null` until one is connected; the key is never
-    returned (`has_key`). `quality` is per keyword and country, read from stored rows — never a network
-    call in the request.
+     Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
+    events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
+    people and upgrades. `source` is `null` until one is connected; the key is never returned
+    (`has_key`). `quality` is per keyword and country, read from stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):
@@ -176,11 +176,11 @@ async def asyncio(
 ) -> AdsProductAnalytics | Error | None:
     """The customer's product analytics source and the lead quality it measures (za-190).
 
-     Gated on `ads.view` (za-190, docs/1006 §71). The connected product analytics project (PostHog, `us`
-    or `eu` cloud) whose events tell the ads truth which clicks became sign-ups, activations, day-7 and
-    day-30 retained people and upgrades. `source` is `null` until one is connected; the key is never
-    returned (`has_key`). `quality` is per keyword and country, read from stored rows — never a network
-    call in the request.
+     Gated on `ads.view`. The connected product analytics project (PostHog, `us` or `eu` cloud) whose
+    events tell the ads truth which clicks became sign-ups, activations, day-7 and day-30 retained
+    people and upgrades. `source` is `null` until one is connected; the key is never returned
+    (`has_key`). `quality` is per keyword and country, read from stored rows — never a network call in
+    the request.
 
     Args:
         connection_id (UUID):

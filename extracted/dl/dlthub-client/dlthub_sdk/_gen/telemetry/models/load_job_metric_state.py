@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class LoadJobMetricState(str, Enum):
+class LoadJobMetricState(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
 

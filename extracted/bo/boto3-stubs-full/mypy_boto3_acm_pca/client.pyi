@@ -28,15 +28,23 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     ListCertificateAuthoritiesPaginator,
+    ListCertificateAuthorityAssociationsPaginator,
+    ListCertificateAuthorityReplicasPaginator,
     ListPermissionsPaginator,
     ListTagsPaginator,
 )
 from .type_defs import (
+    BatchCreateCertificateAuthorityReplicaRequestTypeDef,
+    BatchCreateCertificateAuthorityReplicaResponseTypeDef,
+    CreateCertificateAuthorityAssociationRequestTypeDef,
     CreateCertificateAuthorityAuditReportRequestTypeDef,
     CreateCertificateAuthorityAuditReportResponseTypeDef,
+    CreateCertificateAuthorityReplicaRequestTypeDef,
+    CreateCertificateAuthorityReplicaResponseTypeDef,
     CreateCertificateAuthorityRequestTypeDef,
     CreateCertificateAuthorityResponseTypeDef,
     CreatePermissionRequestTypeDef,
+    DeleteCertificateAuthorityAssociationRequestTypeDef,
     DeleteCertificateAuthorityRequestTypeDef,
     DeletePermissionRequestTypeDef,
     DeletePolicyRequestTypeDef,
@@ -58,6 +66,10 @@ from .type_defs import (
     IssueCertificateResponseTypeDef,
     ListCertificateAuthoritiesRequestTypeDef,
     ListCertificateAuthoritiesResponseTypeDef,
+    ListCertificateAuthorityAssociationsRequestTypeDef,
+    ListCertificateAuthorityAssociationsResponseTypeDef,
+    ListCertificateAuthorityReplicasRequestTypeDef,
+    ListCertificateAuthorityReplicasResponseTypeDef,
     ListPermissionsRequestTypeDef,
     ListPermissionsResponseTypeDef,
     ListTagsRequestTypeDef,
@@ -86,6 +98,7 @@ class Exceptions(BaseClientExceptions):
     CertificateMismatchException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
     ConcurrentModificationException: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     InvalidArgsException: type[BotocoreClientError]
     InvalidArnException: type[BotocoreClientError]
     InvalidNextTokenException: type[BotocoreClientError]
@@ -101,6 +114,7 @@ class Exceptions(BaseClientExceptions):
     RequestAlreadyProcessedException: type[BotocoreClientError]
     RequestFailedException: type[BotocoreClientError]
     RequestInProgressException: type[BotocoreClientError]
+    ResourceInUseException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     TooManyTagsException: type[BotocoreClientError]
 
@@ -139,6 +153,17 @@ class ACMPCAClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#generate_presigned_url)
         """
 
+    def batch_create_certificate_authority_replica(
+        self, **kwargs: Unpack[BatchCreateCertificateAuthorityReplicaRequestTypeDef]
+    ) -> BatchCreateCertificateAuthorityReplicaResponseTypeDef:
+        """
+        Creates replicas of an <code>ACTIVE</code> multi-Region private certificate
+        authority (CA) in up to 20 Amazon Web Services Regions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/batch_create_certificate_authority_replica.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#batch_create_certificate_authority_replica)
+        """
+
     def create_certificate_authority(
         self, **kwargs: Unpack[CreateCertificateAuthorityRequestTypeDef]
     ) -> CreateCertificateAuthorityResponseTypeDef:
@@ -147,6 +172,18 @@ class ACMPCAClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/create_certificate_authority.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#create_certificate_authority)
+        """
+
+    def create_certificate_authority_association(
+        self, **kwargs: Unpack[CreateCertificateAuthorityAssociationRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Associates an Amazon Web Services resource with a service-affiliated private
+        certificate authority (CA), authorizing the affiliated Amazon Web Services
+        service to use the CA to issue certificates for that resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/create_certificate_authority_association.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#create_certificate_authority_association)
         """
 
     def create_certificate_authority_audit_report(
@@ -158,6 +195,17 @@ class ACMPCAClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/create_certificate_authority_audit_report.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#create_certificate_authority_audit_report)
+        """
+
+    def create_certificate_authority_replica(
+        self, **kwargs: Unpack[CreateCertificateAuthorityReplicaRequestTypeDef]
+    ) -> CreateCertificateAuthorityReplicaResponseTypeDef:
+        """
+        Creates a replica of an <code>ACTIVE</code> multi-Region private certificate
+        authority (CA) in the Amazon Web Services Region that you specify.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/create_certificate_authority_replica.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#create_certificate_authority_replica)
         """
 
     def create_permission(
@@ -179,6 +227,17 @@ class ACMPCAClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/delete_certificate_authority.html)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#delete_certificate_authority)
+        """
+
+    def delete_certificate_authority_association(
+        self, **kwargs: Unpack[DeleteCertificateAuthorityAssociationRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Removes the association between an Amazon Web Services resource and a
+        service-affiliated private certificate authority (CA).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/delete_certificate_authority_association.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#delete_certificate_authority_association)
         """
 
     def delete_permission(
@@ -299,6 +358,27 @@ class ACMPCAClient(BaseClient):
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#list_certificate_authorities)
         """
 
+    def list_certificate_authority_associations(
+        self, **kwargs: Unpack[ListCertificateAuthorityAssociationsRequestTypeDef]
+    ) -> ListCertificateAuthorityAssociationsResponseTypeDef:
+        """
+        Lists the resource associations for a service-affiliated private certificate
+        authority (CA).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/list_certificate_authority_associations.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#list_certificate_authority_associations)
+        """
+
+    def list_certificate_authority_replicas(
+        self, **kwargs: Unpack[ListCertificateAuthorityReplicasRequestTypeDef]
+    ) -> ListCertificateAuthorityReplicasResponseTypeDef:
+        """
+        Lists the replicas of a multi-Region private certificate authority (CA).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/list_certificate_authority_replicas.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#list_certificate_authority_replicas)
+        """
+
     def list_permissions(
         self, **kwargs: Unpack[ListPermissionsRequestTypeDef]
     ) -> ListPermissionsResponseTypeDef:
@@ -381,6 +461,28 @@ class ACMPCAClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_certificate_authorities"]
     ) -> ListCertificateAuthoritiesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_certificate_authority_associations"]
+    ) -> ListCertificateAuthorityAssociationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm-pca/client/get_paginator.html)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm_pca/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_certificate_authority_replicas"]
+    ) -> ListCertificateAuthorityReplicasPaginator:
         """
         Create a paginator for an operation.
 

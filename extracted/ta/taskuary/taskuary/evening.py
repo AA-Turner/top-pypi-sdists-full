@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from .categories import category_of, team_domains_of
 from .processing_order import level
 from .counsel import is_invite
+from . import shipped
 
 
 HOURS = 8
@@ -48,29 +49,7 @@ _OLD_PROMPT_2026_11_27 = (
     'End with one short, plain closing sentence that the data bears out: speak of progress only when something '
     'was completed; on a quiet day, say what is left instead. No preamble, table, or extra sections.'
 )
-PROMPT = (
-    'Give me an executive and concise end-of-day brief over the last 8 hours: what came in and what I did '
-    'across every source in the data, and my own Taskuary tasks and agent work.\n\n'
-    'Start with exactly two one-sentence roll-ups:\n'
-    'Done today: the main themes completed today, and the number of meeting invites handled when there were any.\n'
-    'Tomorrow: the most urgent and important open items, at most three.\n\n'
-    'Then use these groups in this order, omitting a group entirely when its data has no items:\n'
-    'What I accomplished today\n'
-    'Focus for tomorrow\n\n'
-    'One bullet per item the data supports - at most five for today and three for tomorrow, never padded. '
-    'Never state a number of items the data does not show. Use exactly this bullet shape: '
-    '<src mark> Who — what it is about — one-line gist, where the src mark is the one given on the row (never a '
-    '[bracketed] source name), and a row without a subject is named by its chat or group or its gist, never '
-    '"(no subject)". Begin completed items with ✅, priorities with 🔍, and meeting '
-    'invites with 📅 (an invite may use 📅 with ✅ or 🔍). Rank tomorrow by urgency and importance.\n\n'
-    'Exclude bulk and marketing mail, system notifications, receipts, and anything suppressed by a blocked '
-    'sender or keyword rule. Include meeting invites and flagged messages when the supplied data identifies them. '
-    'Do not infer that an item was completed, flagged, deleted, archived, or still open unless the data says so. '
-    'Excluded items and missing groups are left out. A source the data says could not be read is named first, in one '
-    'short line, as unread - not as quiet. '
-    'End with one short, plain closing sentence that the data bears out: speak of progress only when something '
-    'was completed; on a quiet day, say what is left instead. No preamble, table, or extra sections.'
-)
+PROMPT = shipped.prompt('evening')
 
 # shipped instructions an unedited report still runs - store.py moves it to PROMPT; an owner-edited one is never touched
 OLD_PROMPTS = (
@@ -134,13 +113,7 @@ OLD_PROMPTS = (
 )
 
 
-CONTRACT = (
-    '\n\nYOU ARE WRITING THE END OF DAY BRIEF. Plain text '
-    'only: the two named roll-ups, then the named groups and bullets, then one short closing sentence. '
-    'The supplied rows are the complete eligible Taskuary slice for the stated window - every connected source, '
-    'and the owner\'s own tasks and agent runs - unless a block explicitly says it was capped. A source the data '
-    'says could not be read is unknown, not quiet. An automatic filing is the app\'s act, not the owner\'s.'
-)
+CONTRACT = shipped.prompt('evening-contract')
 
 
 # A receipt is a system's mail, and the verdict already says so (sender_class "automated" -> the category dropped
@@ -363,10 +336,9 @@ def owed(store, t: dict, since: str) -> str:
     if (made := ledger.rows(store, 'account', task=tid, since=since)): bits.append(f"made: {'; '.join(ledger.said(r) for r in made[:3])}")
     # ...and what he turned down today, as the cards stand NOW (walk 13: "the post goes out only when you press the card" told after he had
     # declined it) - what still waits for his press is where it stands, above
-    from . import cardqueue
-    from .conversation import _card
-    his = lambda r: (st := _card(r)['status']) == 'rejected' or st == 'closed_unsent' and r.get('DecidedBy') not in ('agent', 'assistant', 'taskuary')
-    no = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND DecidedAt>=? ORDER BY DecidedAt", (tid, since)) if his(r)]
+    from . import card, cardqueue
+    no = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND DecidedAt>=? ORDER BY DecidedAt", (tid, since))
+          if card.state_of(r) == 'done' and card.VERBS.get(r['Status']) == 'no']        # ...his no, as its card marks it (card.view: dismissed)
     if no: bits.append(f"he turned down: {'; '.join(cardqueue.what(store, {'rids': [r['ReviewId']], 'rows': [r]}) for r in no[:3])}")
     return ' · '.join(b for b in bits if b)
 

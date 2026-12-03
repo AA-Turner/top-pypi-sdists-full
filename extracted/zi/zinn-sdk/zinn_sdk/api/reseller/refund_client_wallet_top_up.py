@@ -113,10 +113,10 @@ def sync_detailed(
     `reseller.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ClientWalletRefund): ⛔ No `to_wallet` flag, deliberately — see the endpoint
             description.
 
@@ -158,10 +158,10 @@ def sync(
     `reseller.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ClientWalletRefund): ⛔ No `to_wallet` flag, deliberately — see the endpoint
             description.
 
@@ -198,10 +198,10 @@ async def asyncio_detailed(
     `reseller.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ClientWalletRefund): ⛔ No `to_wallet` flag, deliberately — see the endpoint
             description.
 
@@ -241,10 +241,10 @@ async def asyncio(
     `reseller.manage`.
 
     Args:
-        top_up_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        top_up_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ClientWalletRefund): ⛔ No `to_wallet` flag, deliberately — see the endpoint
             description.
 

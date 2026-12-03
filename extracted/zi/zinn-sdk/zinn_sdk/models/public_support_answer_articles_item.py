@@ -18,8 +18,7 @@ class PublicSupportAnswerArticlesItem:
     Attributes:
         slug (str):
         title (str):
-        id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         url (str | Unset):
     """
 

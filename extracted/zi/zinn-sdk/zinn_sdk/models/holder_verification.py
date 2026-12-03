@@ -24,10 +24,8 @@ T = TypeVar("T", bound="HolderVerification")
 class HolderVerification:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str):
         holder_kind (HolderVerificationHolderKind):
         status (HolderVerificationStatus): `pending_confirmation` is staff-only (a detected request not yet confirmed)

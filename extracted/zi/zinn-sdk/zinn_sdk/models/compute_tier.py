@@ -46,7 +46,7 @@ class ComputeTier:
             ⛔ This is not the vendor's cost figure, which never reaches a customer: a `ComputeSpec` deliberately carries no
             price for exactly that reason. This is the price we publish, editable in admin, and a configurator that cannot
             show it sends the customer to a checkout to discover what they will pay.
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         prices (list[ComputeTierPrice]): Every billing cadence this size can be **bought** at, with the figure for each,
             in the order a term picker should render them.
 
@@ -73,10 +73,10 @@ class ComputeTier:
             is published: a client that computes its own answer will eventually compute a different one, and this one
             decides whether the word "from" appears next to a price.
         bandwidth_tb_by_zone (list[ComputeTierBandwidthTbByZoneItem]): ⚖️ Q342 (2026-10-08): the traffic this size
-            includes each month in each data centre, in TB of 2^40 bytes — the network provider's own included traffic for
-            this machine type there, which is where the bandwidth overage starts. Empty when the provider's rate card cannot
-            be read (never a guess) and on a range not priced per data centre. `bandwidth_tb` is the plan's single legacy
-            figure, not this.
+            includes each month in each data centre, in decimal TB (10^12 bytes). gap 13: this is the CUSTOMER's allowance
+            (90 % of the network provider's included traffic for this machine type there), the line the machine is powered
+            off at unless a traffic pack is added. Empty when the provider's rate card cannot be read (never a guess) and on
+            a range not priced per data centre. `bandwidth_tb` is the plan's single legacy figure, not this.
         zone_specs (list[ComputeTierZoneSpecsItem]): Region price (2026-10-29): one plan can be built on a different
             machine in different data centres (Zinn® Cloud Grow is Arm in the EU and x86 elsewhere). The machine each in-
             stock data centre builds this plan on now, and the traffic that machine includes there per month (TB of 2^40

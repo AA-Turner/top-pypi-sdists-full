@@ -79,12 +79,12 @@ def sync_detailed(
 ) -> Response[Error | PbnBoostState]:
     """The account's PBN Performance Boost — level, price, and which sites have it.
 
-     One boost level for a whole Footprint-Free (PBN) account (`docs/897`): 1.5x, 2x or 3x every PBN
-    site's CPU and memory, including sites added later. Priced per site per month on the account's total
-    PBN site count with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
-    `X-Zinn-Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many
-    active PBN sites have it now and how many wait for room on their server (waiting sites are counted
-    in the price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+     One boost level for a whole Footprint-Free (PBN) account: 1.5x, 2x or 3x every PBN site's CPU and
+    memory, including sites added later. Priced per site per month on the account's total PBN site count
+    with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13; `X-Zinn-
+    Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many active
+    PBN sites have it now and how many wait for room on their server (waiting sites are counted in the
+    price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -115,12 +115,12 @@ def sync(
 ) -> Error | PbnBoostState | None:
     """The account's PBN Performance Boost — level, price, and which sites have it.
 
-     One boost level for a whole Footprint-Free (PBN) account (`docs/897`): 1.5x, 2x or 3x every PBN
-    site's CPU and memory, including sites added later. Priced per site per month on the account's total
-    PBN site count with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
-    `X-Zinn-Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many
-    active PBN sites have it now and how many wait for room on their server (waiting sites are counted
-    in the price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+     One boost level for a whole Footprint-Free (PBN) account: 1.5x, 2x or 3x every PBN site's CPU and
+    memory, including sites added later. Priced per site per month on the account's total PBN site count
+    with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13; `X-Zinn-
+    Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many active
+    PBN sites have it now and how many wait for room on their server (waiting sites are counted in the
+    price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -146,12 +146,12 @@ async def asyncio_detailed(
 ) -> Response[Error | PbnBoostState]:
     """The account's PBN Performance Boost — level, price, and which sites have it.
 
-     One boost level for a whole Footprint-Free (PBN) account (`docs/897`): 1.5x, 2x or 3x every PBN
-    site's CPU and memory, including sites added later. Priced per site per month on the account's total
-    PBN site count with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
-    `X-Zinn-Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many
-    active PBN sites have it now and how many wait for room on their server (waiting sites are counted
-    in the price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+     One boost level for a whole Footprint-Free (PBN) account: 1.5x, 2x or 3x every PBN site's CPU and
+    memory, including sites added later. Priced per site per month on the account's total PBN site count
+    with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13; `X-Zinn-
+    Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many active
+    PBN sites have it now and how many wait for room on their server (waiting sites are counted in the
+    price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -180,12 +180,12 @@ async def asyncio(
 ) -> Error | PbnBoostState | None:
     """The account's PBN Performance Boost — level, price, and which sites have it.
 
-     One boost level for a whole Footprint-Free (PBN) account (`docs/897`): 1.5x, 2x or 3x every PBN
-    site's CPU and memory, including sites added later. Priced per site per month on the account's total
-    PBN site count with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13;
-    `X-Zinn-Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many
-    active PBN sites have it now and how many wait for room on their server (waiting sites are counted
-    in the price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
+     One boost level for a whole Footprint-Free (PBN) account: 1.5x, 2x or 3x every PBN site's CPU and
+    memory, including sites added later. Priced per site per month on the account's total PBN site count
+    with a monthly minimum, in the org's billing currency (`default_currency`, CHK-D r13; `X-Zinn-
+    Currency` only when no org resolves), and re-priced only at renewal. `sites` says how many active
+    PBN sites have it now and how many wait for room on their server (waiting sites are counted in the
+    price). The organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset):

@@ -25,7 +25,7 @@ class AiCreditState:
 
             ⛔ NOT "the balance is zero". The banner this drives says *"AI features have stopped until you top up"*, and
             until 2026-08-25 it said exactly that with the day's included allowance unspent and the engine still funding
-            calls from it. A balance of `0` with allowance remaining is `is_empty: false` (D13617).
+            calls from it. A balance of `0` with allowance remaining is `is_empty: false`.
         included_remaining_micros (int): What is LEFT of today's included allowance, in USD micros. Sent down rather
             than re-derived by a client, for the same reason `is_low` is: a second implementation of "what is left" is a
             second answer, and the screen's is the one the customer believes.

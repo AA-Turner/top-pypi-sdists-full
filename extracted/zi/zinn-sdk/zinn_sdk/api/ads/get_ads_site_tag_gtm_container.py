@@ -73,11 +73,11 @@ def sync_detailed(
 ) -> Response[Error | GetAdsSiteTagGtmContainerResponse200]:
     """The Google Tag Manager container to import, built from the same site tag.
 
-     Gated on `ads.view` (docs/1006 §84). A GTM export (format 2) the customer imports in Admin → Import
-    container (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and
-    Google tag, one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`),
-    Microsoft UET and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes
-    `{event: "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
+     Gated on `ads.view`. A GTM export (format 2) the customer imports in Admin → Import container
+    (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and Google tag,
+    one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`), Microsoft UET
+    and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes `{event:
+    "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
 
     Args:
         tag_id (UUID):
@@ -108,11 +108,11 @@ def sync(
 ) -> Error | GetAdsSiteTagGtmContainerResponse200 | None:
     """The Google Tag Manager container to import, built from the same site tag.
 
-     Gated on `ads.view` (docs/1006 §84). A GTM export (format 2) the customer imports in Admin → Import
-    container (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and
-    Google tag, one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`),
-    Microsoft UET and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes
-    `{event: "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
+     Gated on `ads.view`. A GTM export (format 2) the customer imports in Admin → Import container
+    (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and Google tag,
+    one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`), Microsoft UET
+    and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes `{event:
+    "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
 
     Args:
         tag_id (UUID):
@@ -138,11 +138,11 @@ async def asyncio_detailed(
 ) -> Response[Error | GetAdsSiteTagGtmContainerResponse200]:
     """The Google Tag Manager container to import, built from the same site tag.
 
-     Gated on `ads.view` (docs/1006 §84). A GTM export (format 2) the customer imports in Admin → Import
-    container (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and
-    Google tag, one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`),
-    Microsoft UET and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes
-    `{event: "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
+     Gated on `ads.view`. A GTM export (format 2) the customer imports in Admin → Import container
+    (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and Google tag,
+    one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`), Microsoft UET
+    and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes `{event:
+    "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
 
     Args:
         tag_id (UUID):
@@ -171,11 +171,11 @@ async def asyncio(
 ) -> Error | GetAdsSiteTagGtmContainerResponse200 | None:
     """The Google Tag Manager container to import, built from the same site tag.
 
-     Gated on `ads.view` (docs/1006 §84). A GTM export (format 2) the customer imports in Admin → Import
-    container (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and
-    Google tag, one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`),
-    Microsoft UET and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes
-    `{event: "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
+     Gated on `ads.view`. A GTM export (format 2) the customer imports in Admin → Import container
+    (choose Merge): consent defaults on Consent Initialization, the Conversion Linker and Google tag,
+    one Google Ads conversion tag per label (fired by the data-layer event `zinn_<kind>`), Microsoft UET
+    and the Meta pixel (the Meta tags require `ad_storage` consent). The site pushes `{event:
+    "zinn_purchase", zinn: {value_minor, currency, transaction_id}}`.
 
     Args:
         tag_id (UUID):

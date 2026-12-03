@@ -73,10 +73,10 @@ def sync_detailed(
 ) -> Response[AdsSiteTagFirstParty | Error]:
     """First-party tracking for this site on the customer's own Cloudflare (za-123).
 
-     Gated on `ads.view` (docs/1006 §105). `status` is `off` until a token is connected, then `ok`,
-    `needs_token` (the customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the
-    first-party install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never
-    returns the token: `token_hint` is its last four characters.
+     Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
+    customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
+    install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never returns the
+    token: `token_hint` is its last four characters.
 
     Args:
         tag_id (UUID):
@@ -107,10 +107,10 @@ def sync(
 ) -> AdsSiteTagFirstParty | Error | None:
     """First-party tracking for this site on the customer's own Cloudflare (za-123).
 
-     Gated on `ads.view` (docs/1006 §105). `status` is `off` until a token is connected, then `ok`,
-    `needs_token` (the customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the
-    first-party install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never
-    returns the token: `token_hint` is its last four characters.
+     Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
+    customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
+    install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never returns the
+    token: `token_hint` is its last four characters.
 
     Args:
         tag_id (UUID):
@@ -136,10 +136,10 @@ async def asyncio_detailed(
 ) -> Response[AdsSiteTagFirstParty | Error]:
     """First-party tracking for this site on the customer's own Cloudflare (za-123).
 
-     Gated on `ads.view` (docs/1006 §105). `status` is `off` until a token is connected, then `ok`,
-    `needs_token` (the customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the
-    first-party install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never
-    returns the token: `token_hint` is its last four characters.
+     Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
+    customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
+    install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never returns the
+    token: `token_hint` is its last four characters.
 
     Args:
         tag_id (UUID):
@@ -168,10 +168,10 @@ async def asyncio(
 ) -> AdsSiteTagFirstParty | Error | None:
     """First-party tracking for this site on the customer's own Cloudflare (za-123).
 
-     Gated on `ads.view` (docs/1006 §105). `status` is `off` until a token is connected, then `ok`,
-    `needs_token` (the customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the
-    first-party install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never
-    returns the token: `token_hint` is its last four characters.
+     Gated on `ads.view`. `status` is `off` until a token is connected, then `ok`, `needs_token` (the
+    customer must fix the token or zone) or `failed` (`last_error`). `snippet` is the first-party
+    install: the universal script from `/ztag/{public_key}.js` on the site's own host. Never returns the
+    token: `token_hint` is its last four characters.
 
     Args:
         tag_id (UUID):

@@ -15,7 +15,7 @@ class SiteCdnUsageTier:
     Attributes:
         code (str):  Example: small.
         enough (bool): Whether this top-up lifts the site back under its allowance this month (spend < allowance +
-            extra). A top-up that is not `enough` would leave the CDN paused, so it is refused (V1 parity, docs/1302 §1).
+            extra). A top-up that is not `enough` would leave the CDN paused, so it is refused (V1 parity).
         name (str):
         extra_micros (int): Extra allowance this top-up adds for the rest of the month, in micro-USD.
         price_minor (int): Price in integer minor units of `currency`.

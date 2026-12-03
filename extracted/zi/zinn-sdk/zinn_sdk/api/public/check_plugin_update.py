@@ -91,15 +91,15 @@ def sync_detailed(
     keyed with that site's `ZINN_UPDATE_SECRET`, and the response is signed the same way in `X-Zinn-
     Signature` so a site can prove the answer came from us before installing anything.
 
-    ⛔ A version staff HALTED (`POST /v1/admin/plugin-updates/halts`) is never offered here: the answer
-    is the newest offered release that is not halted, or `204` when none is (PF-445).
+    ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
+    halted, or `204` when none is (PF-445).
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
     exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PluginUpdateCheck): What the plugin sends. Its shape is fixed by the code already
             installed on customer sites; it is not ours to change without shipping a new plugin first.
@@ -141,15 +141,15 @@ def sync(
     keyed with that site's `ZINN_UPDATE_SECRET`, and the response is signed the same way in `X-Zinn-
     Signature` so a site can prove the answer came from us before installing anything.
 
-    ⛔ A version staff HALTED (`POST /v1/admin/plugin-updates/halts`) is never offered here: the answer
-    is the newest offered release that is not halted, or `204` when none is (PF-445).
+    ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
+    halted, or `204` when none is (PF-445).
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
     exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PluginUpdateCheck): What the plugin sends. Its shape is fixed by the code already
             installed on customer sites; it is not ours to change without shipping a new plugin first.
@@ -186,15 +186,15 @@ async def asyncio_detailed(
     keyed with that site's `ZINN_UPDATE_SECRET`, and the response is signed the same way in `X-Zinn-
     Signature` so a site can prove the answer came from us before installing anything.
 
-    ⛔ A version staff HALTED (`POST /v1/admin/plugin-updates/halts`) is never offered here: the answer
-    is the newest offered release that is not halted, or `204` when none is (PF-445).
+    ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
+    halted, or `204` when none is (PF-445).
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
     exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PluginUpdateCheck): What the plugin sends. Its shape is fixed by the code already
             installed on customer sites; it is not ours to change without shipping a new plugin first.
@@ -234,15 +234,15 @@ async def asyncio(
     keyed with that site's `ZINN_UPDATE_SECRET`, and the response is signed the same way in `X-Zinn-
     Signature` so a site can prove the answer came from us before installing anything.
 
-    ⛔ A version staff HALTED (`POST /v1/admin/plugin-updates/halts`) is never offered here: the answer
-    is the newest offered release that is not halted, or `204` when none is (PF-445).
+    ⛔ A version staff HALTED is never offered here: the answer is the newest offered release that is not
+    halted, or `204` when none is (PF-445).
     ⛔ A site already on the current version gets `204`, not a `200` describing the version it has: the
     updater re-fetches and re-verifies a package whenever it is offered one. Anything unauthenticated,
     stale or unknown is a `404` — never a `401`, so this cannot become an oracle for which site ids
     exist.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (PluginUpdateCheck): What the plugin sends. Its shape is fixed by the code already
             installed on customer sites; it is not ours to change without shipping a new plugin first.

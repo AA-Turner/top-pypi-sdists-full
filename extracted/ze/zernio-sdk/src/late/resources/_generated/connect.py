@@ -467,7 +467,7 @@ class ConnectResource:
         redirect_url: str | None = None,
         reconnect_account_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get HighLevel OAuth connect URL"""
+        """Get LeadConnector OAuth connect URL"""
         params = self._build_query(
             {
                 "profileId": profile_id,
@@ -1502,6 +1502,7 @@ class ConnectResource:
         connect_flow: str | None = None,
         user_profile: dict[str, Any] | None = None,
         redirect_url: str | None = None,
+        acknowledge_live_on_another_app: bool | None = None,
     ) -> dict[str, Any]:
         """Complete number selection"""
         payload = self._build_body(
@@ -1513,6 +1514,7 @@ class ConnectResource:
                 "connectFlow": connect_flow,
                 "userProfile": user_profile,
                 "redirect_url": redirect_url,
+                "acknowledgeLiveOnAnotherApp": acknowledge_live_on_another_app,
             }
         )
         headers: dict[str, str] = {}
@@ -2562,7 +2564,7 @@ class ConnectResource:
         redirect_url: str | None = None,
         reconnect_account_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get HighLevel OAuth connect URL (async)"""
+        """Get LeadConnector OAuth connect URL (async)"""
         params = self._build_query(
             {
                 "profileId": profile_id,
@@ -3637,6 +3639,7 @@ class ConnectResource:
         connect_flow: str | None = None,
         user_profile: dict[str, Any] | None = None,
         redirect_url: str | None = None,
+        acknowledge_live_on_another_app: bool | None = None,
     ) -> dict[str, Any]:
         """Complete number selection (async)"""
         payload = self._build_body(
@@ -3648,6 +3651,7 @@ class ConnectResource:
                 "connectFlow": connect_flow,
                 "userProfile": user_profile,
                 "redirect_url": redirect_url,
+                "acknowledgeLiveOnAnotherApp": acknowledge_live_on_another_app,
             }
         )
         headers: dict[str, str] = {}

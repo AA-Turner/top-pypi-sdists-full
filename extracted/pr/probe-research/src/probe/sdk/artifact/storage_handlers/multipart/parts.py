@@ -94,6 +94,8 @@ def _send_parts(
                 path,
                 offset=(number - 1) * part_size,
                 length=int(part["size"]),
+                # A keyed upload's key (research-os T13 step 4): sent verbatim, never logged.
+                headers=part.get("upload_headers") or None,
             )
             return True
 

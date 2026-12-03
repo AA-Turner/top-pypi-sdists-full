@@ -122,23 +122,20 @@ paths:
   /logs/v1/workspaces/{workspace_id}/job-runs/{job_run_id}/log-stream:
     get:
       deprecated: false
-      description: '
-
-        Follows a job run''s log as server-sent events (`text/event-stream`), starting
-        from the
-
-        beginning of the run. Each `log` event''s `data` is one log line object as
-        JSON. The stream ends
-
-        when the run finishes. An `error` event with `{"error": "..."}` also ends
-        it, for example
-
-        `Run unavailable` when no run is found within about 60 seconds. Unknown run
-        ids therefore
-
-        return 200 followed by an `error` event, not 404.
-
-        '
+      description: "\nFollows a job run's log as server-sent events (`text/event-stream`),\
+        \ starting from the\nbeginning of the run. Each event's `data` is JSON:\n\n\
+        - `log`: one log line object.\n- `gap`: lines the stream waited about 2 seconds\
+        \ for and moved past, as\n  `{\"stage\": \"run\", \"seq\": 12, \"last_seq\"\
+        : 15}`: the first and last missing positions in the\n  stage. Positions count\
+        \ every line the stage wrote from 0, including lines the log does not\n  show,\
+        \ so they differ from `line_num`. `last_seq` is `null` when the stage's missing\
+        \ tail has\n  no known end. The lines may still arrive: once the run finished,\
+        \ `logs`\n  returns them.\n- `end`: the last event, `{\"complete\": true}`\
+        \ when the whole log was sent, or\n  `{\"complete\": false}` when the run\
+        \ finished without it.\n- `error`: `{\"error\": \"...\"}`, which also ends\
+        \ the stream, for example `Run unavailable` when no\n  run is found within\
+        \ about 60 seconds. Unknown run ids therefore return 200 followed by an\n\
+        \  `error` event, not 404.\n"
       operationId: get_job_run_log_stream
       parameters:
       - deprecated: false
@@ -197,12 +194,23 @@ paths:
       deprecated: false
       description: '
 
-        Returns a finished job run''s stored log as newline-delimited JSON (`application/x-ndjson`),
+        Returns a job run''s stored log as newline-delimited JSON (`application/x-ndjson`),
+        one log line
 
-        one log line object per line. Answers 404 while the run is still going, for
-        a run that produced
+        object per line. The log is served once it is complete, or once the run finished
+        at least 30
 
-        no output, and for an unknown run. To follow a running job, use `log-stream`.
+        seconds ago, whichever comes first. The `X-Log-Complete` response header says
+        which: `false` means
+
+        lines may be missing or still arriving, so read the log again later for the
+        rest.
+
+
+        Answers 404 before then, for a run that produced no output, and for an unknown
+        run, and 503 while
+
+        the log store is unavailable. To follow a running job, use `log-stream`.
 
         '
       operationId: get_job_run_logs
@@ -228,6 +236,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/LogLine'
           description: Newline-delimited LogLine objects.
+          headers:
+            X-Log-Complete:
+              deprecated: false
+              description: '`true` when every line of the log is stored, `false` when
+                lines may be missing or still arriving.'
+              required: false
+              schema:
+                type: string
         '400':
           content:
             application/json:

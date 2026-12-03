@@ -72,14 +72,13 @@ def sync_detailed(
 ) -> Response[Error | StoreOrderMessages]:
     """The store plugin reads one order's update history (sent, not sent and why, failed).
 
-     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). Every update the engine handled for this ONE order of the token's
-    ONE store, newest first, at most 50: another store's events, even of the same organisation and with
-    the same order ref, are never returned. `reason` is the refusal code of an update not sent
-    (`noConsent`, `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when
-    the messaging vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number
-    is masked to its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate`
-    takes.
+     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (`edit_shop_orders` in
+    WordPress). Every update the engine handled for this ONE order of the token's ONE store, newest
+    first, at most 50: another store's events, even of the same organisation and with the same order
+    ref, are never returned. `reason` is the refusal code of an update not sent (`noConsent`,
+    `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when the messaging
+    vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number is masked to
+    its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate` takes.
 
     Args:
         ref (str):
@@ -110,14 +109,13 @@ def sync(
 ) -> Error | StoreOrderMessages | None:
     """The store plugin reads one order's update history (sent, not sent and why, failed).
 
-     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). Every update the engine handled for this ONE order of the token's
-    ONE store, newest first, at most 50: another store's events, even of the same organisation and with
-    the same order ref, are never returned. `reason` is the refusal code of an update not sent
-    (`noConsent`, `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when
-    the messaging vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number
-    is masked to its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate`
-    takes.
+     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (`edit_shop_orders` in
+    WordPress). Every update the engine handled for this ONE order of the token's ONE store, newest
+    first, at most 50: another store's events, even of the same organisation and with the same order
+    ref, are never returned. `reason` is the refusal code of an update not sent (`noConsent`,
+    `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when the messaging
+    vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number is masked to
+    its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate` takes.
 
     Args:
         ref (str):
@@ -143,14 +141,13 @@ async def asyncio_detailed(
 ) -> Response[Error | StoreOrderMessages]:
     """The store plugin reads one order's update history (sent, not sent and why, failed).
 
-     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). Every update the engine handled for this ONE order of the token's
-    ONE store, newest first, at most 50: another store's events, even of the same organisation and with
-    the same order ref, are never returned. `reason` is the refusal code of an update not sent
-    (`noConsent`, `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when
-    the messaging vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number
-    is masked to its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate`
-    takes.
+     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (`edit_shop_orders` in
+    WordPress). Every update the engine handled for this ONE order of the token's ONE store, newest
+    first, at most 50: another store's events, even of the same organisation and with the same order
+    ref, are never returned. `reason` is the refusal code of an update not sent (`noConsent`,
+    `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when the messaging
+    vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number is masked to
+    its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate` takes.
 
     Args:
         ref (str):
@@ -179,14 +176,13 @@ async def asyncio(
 ) -> Error | StoreOrderMessages | None:
     """The store plugin reads one order's update history (sent, not sent and why, failed).
 
-     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). Every update the engine handled for this ONE order of the token's
-    ONE store, newest first, at most 50: another store's events, even of the same organisation and with
-    the same order ref, are never returned. `reason` is the refusal code of an update not sent
-    (`noConsent`, `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when
-    the messaging vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number
-    is masked to its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate`
-    takes.
+     Store token only. Feeds the plugin's `zinn-ou/get-order-messages` ability (`edit_shop_orders` in
+    WordPress). Every update the engine handled for this ONE order of the token's ONE store, newest
+    first, at most 50: another store's events, even of the same organisation and with the same order
+    ref, are never returned. `reason` is the refusal code of an update not sent (`noConsent`,
+    `accountOnHold`, …) or the failure class of one that failed (`provider_outage` when the messaging
+    vendor was at fault, `our_fault` when we were, `permanent`, …). The shopper's number is masked to
+    its last three digits. `templates` lists the approved kinds `sendStoreOrderUpdate` takes.
 
     Args:
         ref (str):

@@ -14,8 +14,7 @@ class CertificatePaymentOrder:
     """The commerce order a certificate is paid through.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         human_ref (str): The order reference the customer sees on the payment dialog and invoice.
         status (str): The order status. `pending_payment` and `payment_failed` are still payable; `paid`, `fulfilling`,
             `completed` and `partially_fulfilled` mean the certificate is paid for and its signing request may be sent; any

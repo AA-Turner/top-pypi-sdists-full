@@ -113,7 +113,7 @@ def sync_detailed(
     acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteGeoRestrictionUpdate): The whole intent. `mode` and `countries` are sent
             together because the same list inverts meaning between the two modes.
@@ -166,7 +166,7 @@ def sync(
     acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteGeoRestrictionUpdate): The whole intent. `mode` and `countries` are sent
             together because the same list inverts meaning between the two modes.
@@ -214,7 +214,7 @@ async def asyncio_detailed(
     acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteGeoRestrictionUpdate): The whole intent. `mode` and `countries` are sent
             together because the same list inverts meaning between the two modes.
@@ -265,7 +265,7 @@ async def asyncio(
     acting principal. Requires **both** `hosting.cdn.manage` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteGeoRestrictionUpdate): The whole intent. `mode` and `countries` are sent
             together because the same list inverts meaning between the two modes.

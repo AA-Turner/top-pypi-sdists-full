@@ -92,17 +92,25 @@ class AlignmentItem(NamedTuple):
 
     def trim(self, end: Seconds, start: Seconds = 0) -> "AlignmentItem":
         """
-        See :meth:`SupervisionSegment.trim`.
+        See :meth:`SupervisionSegment.trim`. Retain the stored alignment score.
         """
         assert start >= 0
         start_exceeds_by = abs(min(0, self.start - start))
         end_exceeds_by = max(0, self.end - end)
+        new_start = max(start, self.start)
+        new_duration = add_durations(
+            self.duration, -end_exceeds_by, -start_exceeds_by, sampling_rate=48000
+        )
+        # A span that misses the window used to come back with a negative duration.
+        if new_duration < 0:
+            new_duration = 0
+        if new_start > end:
+            new_start = end
         return AlignmentItem(
             symbol=self.symbol,
-            start=max(start, self.start),
-            duration=add_durations(
-                self.duration, -end_exceeds_by, -start_exceeds_by, sampling_rate=48000
-            ),
+            start=new_start,
+            duration=new_duration,
+            score=self.score,
         )
 
     def transform(self, transform_fn: Callable[[str], str]) -> "AlignmentItem":
@@ -270,20 +278,22 @@ class SupervisionSegment(CustomFieldMixin):
         return fastcopy(
             self,
             id=f"{self.id}_sp{factor}" if affix_id else self.id,
-            recording_id=f"{self.recording_id}_sp{factor}"
-            if affix_id
-            else self.recording_id,
+            recording_id=(
+                f"{self.recording_id}_sp{factor}" if affix_id else self.recording_id
+            ),
             start=new_start,
             duration=new_duration,
-            alignment={
-                type: [
-                    item.perturb_speed(factor=factor, sampling_rate=sampling_rate)
-                    for item in ali
-                ]
-                for type, ali in self.alignment.items()
-            }
-            if self.alignment
-            else None,
+            alignment=(
+                {
+                    type: [
+                        item.perturb_speed(factor=factor, sampling_rate=sampling_rate)
+                        for item in ali
+                    ]
+                    for type, ali in self.alignment.items()
+                }
+                if self.alignment
+                else None
+            ),
         )
 
     def perturb_tempo(
@@ -306,9 +316,9 @@ class SupervisionSegment(CustomFieldMixin):
         return fastcopy(
             perturbed,
             id=f"{self.id}_tp{factor}" if affix_id else self.id,
-            recording_id=f"{self.recording_id}_tp{factor}"
-            if affix_id
-            else self.recording_id,
+            recording_id=(
+                f"{self.recording_id}_tp{factor}" if affix_id else self.recording_id
+            ),
         )
 
     def perturb_volume(
@@ -326,9 +336,9 @@ class SupervisionSegment(CustomFieldMixin):
         return fastcopy(
             self,
             id=f"{self.id}_vp{factor}" if affix_id else self.id,
-            recording_id=f"{self.recording_id}_vp{factor}"
-            if affix_id
-            else self.recording_id,
+            recording_id=(
+                f"{self.recording_id}_vp{factor}" if affix_id else self.recording_id
+            ),
         )
 
     def narrowband(self, codec: str, affix_id: bool = True) -> "SupervisionSegment":
@@ -344,9 +354,9 @@ class SupervisionSegment(CustomFieldMixin):
         return fastcopy(
             self,
             id=f"{self.id}_nb_{codec}" if affix_id else self.id,
-            recording_id=f"{self.recording_id}_nb_{codec}"
-            if affix_id
-            else self.recording_id,
+            recording_id=(
+                f"{self.recording_id}_nb_{codec}" if affix_id else self.recording_id
+            ),
         )
 
     def reverb_rir(
@@ -379,18 +389,27 @@ class SupervisionSegment(CustomFieldMixin):
         assert start >= 0
         start_exceeds_by = abs(min(0, self.start - start))
         end_exceeds_by = max(0, self.end - end)
+        new_start = max(start, self.start)
+        new_duration = add_durations(
+            self.duration, -end_exceeds_by, -start_exceeds_by, sampling_rate=48000
+        )
+        # A span that misses the window used to come back with a negative duration.
+        if new_duration < 0:
+            new_duration = 0
+        if new_start > end:
+            new_start = end
         return fastcopy(
             self,
-            start=max(start, self.start),
-            duration=add_durations(
-                self.duration, -end_exceeds_by, -start_exceeds_by, sampling_rate=48000
+            start=new_start,
+            duration=new_duration,
+            alignment=(
+                {
+                    type: [item.trim(end=end, start=start) for item in ali]
+                    for type, ali in self.alignment.items()
+                }
+                if self.alignment
+                else None
             ),
-            alignment={
-                type: [item.trim(end=end, start=start) for item in ali]
-                for type, ali in self.alignment.items()
-            }
-            if self.alignment
-            else None,
         )
 
     def map(
@@ -435,9 +454,11 @@ class SupervisionSegment(CustomFieldMixin):
             self,
             alignment={
                 ali_type: [
-                    item.transform(transform_fn=transform_fn)
-                    if ali_type == type
-                    else item
+                    (
+                        item.transform(transform_fn=transform_fn)
+                        if ali_type == type
+                        else item
+                    )
                     for item in ali
                 ]
                 for ali_type, ali in self.alignment.items()

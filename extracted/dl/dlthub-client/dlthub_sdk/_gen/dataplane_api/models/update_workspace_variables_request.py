@@ -32,7 +32,7 @@ class UpdateWorkspaceVariablesRequest:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.plain_variable_upsert import PlainVariableUpsert
+        from ..models.plain_variable_upsert import PlainVariableUpsert  # noqa: PLC0415
 
         profile: None | str
         profile = self.profile
@@ -69,8 +69,10 @@ class UpdateWorkspaceVariablesRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.plain_variable_upsert import PlainVariableUpsert
-        from ..models.secret_variable_upsert import SecretVariableUpsert
+        from ..models.plain_variable_upsert import PlainVariableUpsert  # noqa: PLC0415
+        from ..models.secret_variable_upsert import (
+            SecretVariableUpsert,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
 

@@ -75,7 +75,7 @@ def sync_detailed(
      Resets a `failed` copy so the next sweep retries it. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         copy_id (UUID):
 
@@ -110,7 +110,7 @@ def sync(
      Resets a `failed` copy so the next sweep retries it. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         copy_id (UUID):
 
@@ -140,7 +140,7 @@ async def asyncio_detailed(
      Resets a `failed` copy so the next sweep retries it. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         copy_id (UUID):
 
@@ -173,7 +173,7 @@ async def asyncio(
      Resets a `failed` copy so the next sweep retries it. Requires `hosting.backup.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         copy_id (UUID):
 

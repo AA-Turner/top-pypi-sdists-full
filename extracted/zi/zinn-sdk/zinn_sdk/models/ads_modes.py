@@ -16,7 +16,7 @@ class AdsModes:
     """The mode per action class. A class the account never set reads `approve`, except `negatives`, which reads `auto`:
     the audit blocks clear waste (searches that spent the money of a sale or the account's clicks with no conversion,
     off-intent consumer searches and wasteful clusters whose negatives pass the collision guard) by itself, each with
-    its 30-day Undo (owner 2026-10-30, WASTEFIX, docs/1006 §36.10a). A stored mode is kept.
+    its 30-day Undo (owner 2026-10-30, WASTEFIX). A stored mode is kept.
 
         Attributes:
             negatives (AdsMode): `off`, `approve` (a person approves first — the default) or `auto`.

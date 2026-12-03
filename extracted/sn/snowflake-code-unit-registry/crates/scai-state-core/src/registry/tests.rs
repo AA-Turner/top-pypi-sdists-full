@@ -4072,6 +4072,111 @@ fn test_upsert_advances_root_updated_at() {
 
 // ── WriteOptions / ChecksumHook tests ──────────────────────────────────
 
+fn batch_wave_updates(
+    waves: &[(&'static str, i64)],
+) -> Vec<(&'static str, Vec<(&'static str, Value)>)> {
+    waves
+        .iter()
+        .map(|(id, wave)| (*id, vec![("planning.wave", Value::from(*wave))]))
+        .collect()
+}
+
+#[test]
+fn skip_flush_defaults_to_false() {
+    assert!(!WriteOptions::default().skip_flush);
+}
+
+#[test]
+fn batch_writes_request_durable_renames_by_default() {
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    let mut cu1 = make_code_unit("sf-d1", "A", CodeUnitObjectType::Table);
+    let mut cu2 = make_code_unit("sf-d2", "B", CodeUnitObjectType::Table);
+    registry.create(&mut cu1, None).unwrap();
+    registry.create(&mut cu2, None).unwrap();
+    let (before_durable, before_relaxed) = registry.storage.files().put_durability();
+
+    let result = registry
+        .update_batch(&batch_wave_updates(&[("sf-d1", 1), ("sf-d2", 2)]), None)
+        .unwrap();
+    assert_eq!(result.succeeded.len(), 2);
+
+    let (durable, relaxed) = registry.storage.files().put_durability();
+    assert_eq!(
+        durable - before_durable,
+        2,
+        "default batch must stay durable"
+    );
+    assert_eq!(relaxed, before_relaxed);
+}
+
+#[test]
+fn skip_flush_makes_batch_writes_non_durable_and_still_writes_them() {
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    let mut cu1 = make_code_unit("sf-s1", "A", CodeUnitObjectType::Table);
+    let mut cu2 = make_code_unit("sf-s2", "B", CodeUnitObjectType::Table);
+    registry.create(&mut cu1, None).unwrap();
+    registry.create(&mut cu2, None).unwrap();
+    let (before_durable, before_relaxed) = registry.storage.files().put_durability();
+
+    let opts = WriteOptions {
+        skip_flush: true,
+        ..WriteOptions::default()
+    };
+    let result = registry
+        .update_batch(
+            &batch_wave_updates(&[("sf-s1", 3), ("sf-s2", 4)]),
+            Some(&opts),
+        )
+        .unwrap();
+    assert_eq!(result.succeeded.len(), 2);
+    assert_eq!(result.failed.len(), 0);
+
+    let (durable, relaxed) = registry.storage.files().put_durability();
+    assert_eq!(
+        durable, before_durable,
+        "skip_flush must not request durable renames"
+    );
+    assert_eq!(relaxed - before_relaxed, 2);
+
+    // The data is written, and a fresh registry (reading the files) agrees.
+    let reopened = CodeUnitRegistry::open(dir.path()).unwrap();
+    assert_eq!(
+        reopened
+            .get_by_id("sf-s1", None)
+            .unwrap()
+            .planning
+            .unwrap()
+            .wave,
+        Some(3)
+    );
+    assert_eq!(
+        reopened
+            .get_by_id("sf-s2", None)
+            .unwrap()
+            .planning
+            .unwrap()
+            .wave,
+        Some(4)
+    );
+}
+
+#[test]
+fn skip_flush_does_not_change_single_unit_writes() {
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    let opts = WriteOptions {
+        skip_flush: true,
+        ..WriteOptions::default()
+    };
+    let mut cu = make_code_unit("sf-one", "A", CodeUnitObjectType::Table);
+    registry.create(&mut cu, Some(&opts)).unwrap();
+
+    let (durable, relaxed) = registry.storage.files().put_durability();
+    assert_eq!((durable, relaxed), (1, 0));
+}
+
 #[test]
 fn create_with_checksum_source_populates_source_checksum() {
     let dir = temp_dir();
@@ -4081,6 +4186,7 @@ fn create_with_checksum_source_populates_source_checksum() {
     let mut cu = make_code_unit_with_files("woc1", Some("hw.sql".into()), None, None);
     let opts = WriteOptions {
         checksum_mode: ChecksumMode::SOURCE,
+        ..WriteOptions::default()
     };
     registry.create(&mut cu, Some(&opts)).unwrap();
 
@@ -4106,6 +4212,7 @@ fn upsert_with_checksum_all_populates_all_checksums() {
     );
     let opts = WriteOptions {
         checksum_mode: ChecksumMode::ALL,
+        ..WriteOptions::default()
     };
     registry.upsert(&mut cu, Some(&opts)).unwrap();
 
@@ -4151,6 +4258,7 @@ fn update_with_checksum_source_refreshes_checksum() {
     let mut cu = make_code_unit_with_files("woc4", Some("upd.sql".into()), None, None);
     let opts_src = WriteOptions {
         checksum_mode: ChecksumMode::SOURCE,
+        ..WriteOptions::default()
     };
     registry.create(&mut cu, Some(&opts_src)).unwrap();
 

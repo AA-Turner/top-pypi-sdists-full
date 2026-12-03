@@ -16,6 +16,7 @@ from harbor_client.validation import (
     async_client,
     sync_client,
 )
+from test_contract import EMPTY_JOBS
 
 
 @contextmanager
@@ -37,12 +38,7 @@ def test_public_and_compatibility_clients_reject_invalid_wire_fields(factory, in
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
                 200,
-                json={
-                    "items": [],
-                    "total": invalid,
-                    "next_cursor": None,
-                    "prev_cursor": None,
-                },
+                json={**EMPTY_JOBS, "total": invalid},
             )
         )
     ) as client:
@@ -58,11 +54,7 @@ async def test_borrowed_httpx_pool_remains_open_and_retains_headers(asynchronous
         seen.append(request)
         return httpx.Response(
             200,
-            content=gzip.compress(
-                json.dumps(
-                    {"items": [], "total": 0, "next_cursor": None, "prev_cursor": None}
-                ).encode()
-            ),
+            content=gzip.compress(json.dumps(EMPTY_JOBS).encode()),
             headers={"content-encoding": "gzip", "content-type": "application/json"},
         )
 
@@ -99,12 +91,7 @@ async def test_async_entry_points_enforce_the_same_contract(factory):
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
                 200,
-                json={
-                    "items": [],
-                    "total": True,
-                    "next_cursor": None,
-                    "prev_cursor": None,
-                },
+                json={**EMPTY_JOBS, "total": True},
             )
         )
     ) as client:
@@ -150,9 +137,7 @@ async def test_borrowed_requests_session_retains_caller_ownership(asynchronous):
             response = requests.Response()
             response.status_code = 200
             response.headers["Content-Type"] = "application/json"
-            response._content = (
-                b'{"items": [], "total": 0, "next_cursor": null, "prev_cursor": null}'
-            )
+            response._content = json.dumps(EMPTY_JOBS).encode()
             return response
 
         def close(self):
@@ -187,7 +172,7 @@ async def test_async_token_provider_works_through_the_public_constructor():
         seen.append(request)
         return httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
 
     async with AsyncHarborAPIClient(
@@ -229,9 +214,7 @@ def loopback(handler):
         server.server_close()
 
 
-EMPTY_PAGE = json.dumps(
-    {"items": [], "total": 0, "next_cursor": None, "prev_cursor": None}
-).encode()
+EMPTY_PAGE = json.dumps(EMPTY_JOBS).encode()
 FAST_RETRY = {"attempts": 2, "delay_ms": 1, "max_delay_ms": 1}
 
 
@@ -319,7 +302,7 @@ async def test_token_provider_returning_none_sends_no_authorization(asynchronous
         sent.append(request)
         return httpx.Response(
             200,
-            json={"items": [], "total": 0, "next_cursor": None, "prev_cursor": None},
+            json=EMPTY_JOBS,
         )
 
     tokens = iter(["first", None])
@@ -399,13 +382,7 @@ def test_request_and_response_strings_omit_credentials(monkeypatch):
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
                 200,
-                json={
-                    "items": [],
-                    "total": 0,
-                    "next_cursor": None,
-                    "prev_cursor": None,
-                    "secret": "BODY-SECRET",
-                },
+                json={**EMPTY_JOBS, "secret": "BODY-SECRET"},
                 headers={"Set-Cookie": "session=COOKIE-SECRET"},
             )
         ),

@@ -212,7 +212,7 @@ P = TypeVar("P")
 
 
 class _Reply(Protocol[P]):
-    """What :func:`_unwrap` reads off a generated response, on either plane.
+    """What :func:`_unwrap` reads from a generated response, on either plane.
 
     ``P`` is invariant on purpose: it is what makes a mismatched :class:`_Op`
     a type error rather than an ``InvalidResponse`` at runtime.
@@ -228,7 +228,7 @@ class _Reply(Protocol[P]):
 
 @dataclass
 class _Minted:
-    """A workspace's data-plane client and when its token stops being valid."""
+    """The data-plane client of a workspace, and when its token expires."""
 
     client: DataplaneApiClient
     expires_at: int
@@ -245,7 +245,7 @@ def _cached_dataplane(
 
     Args:
         held: What the cache holds for this workspace, if anything.
-        remint: Ignore a cached token, however fresh.
+        remint: Whether to ignore a cached token, however fresh.
 
     Returns:
         The held client while its token is good for another `_TOKEN_MARGIN`
@@ -267,10 +267,10 @@ def _hold_dataplane(
     """Wrap a freshly minted token in the client that carries it.
 
     Args:
-        minted: The token the platform just issued.
-        dataplane_url: Data plane the client will reach.
+        minted: The token that the runtime just issued.
+        dataplane_url: Data plane that the client reaches.
         verify_ssl: The caller's TLS choice, which applies on both planes.
-        headers: Sent with every request.
+        headers: Headers sent with every request.
 
     Returns:
         The client to cache for this workspace.
@@ -305,12 +305,12 @@ def _as_telemetry(client: DataplaneApiClient) -> TelemetryClient:
 
 
 def _logs_path(route: str, workspace_id: str, run_id: str) -> str:
-    """Fill one of the log routes in, escaping both ids.
+    """Complete one of the log routes, and escape both IDs.
 
     Args:
         route: The route template.
         workspace_id: Whose logs to read.
-        run_id: The run being read.
+        run_id: The job run whose log is read.
 
     Returns:
         The path to request.
@@ -330,11 +330,11 @@ def _bearer(request: httpx.Request, token: str) -> None:
 
 @dataclass(frozen=True)
 class _Op(Generic[T]):
-    """One operation's success model and entity kind, shared by both transports."""
+    """The success model and entity kind of one operation, for both transports."""
 
     model: type[T]
     kind: EntityKind
-    #: Answered by the data plane, whose token the platform issued, not the caller.
+    #: Answered by the data plane, whose token the runtime issued, not the caller.
     dataplane: bool = False
 
 
@@ -344,7 +344,7 @@ _ORGANIZATION: _Op[OrganizationResponse] = _Op(
 _ORGANIZATION_LIST: _Op[ListPageOrganizationResponse] = _Op(
     ListPageOrganizationResponse, EntityKind.ORGANIZATION
 )
-#: `/me` is gated to human principals, so an API key cannot reach it.
+#: `/me` answers 403 to a workspace API key.
 _CURRENT_USER: _Op[MeResponse] = _Op(MeResponse, EntityKind.ORGANIZATION)
 _ORGANIZATION_ME: _Op[OrganizationMeResponse] = _Op(
     OrganizationMeResponse, EntityKind.ORGANIZATION
@@ -360,9 +360,8 @@ _CONFIGURATION_FILES: _Op[ManifestFilesResponse] = _Op(
     ManifestFilesResponse, EntityKind.CONFIGURATION, dataplane=True
 )
 _DEPLOYMENT: _Op[DeploymentResponse] = _Op(DeploymentResponse, EntityKind.DEPLOYMENT)
-#: The upload answers with the data plane's own class. Structurally identical to
-#: the control plane's, and `isinstance` still tells them apart — so an upload
-#: needs its own op or `_unwrap` rejects a perfectly good response.
+#: The upload answers with the class of the data plane, which `isinstance` tells
+#: apart from the control-plane class, so an upload needs its own op.
 _DP_DEPLOYMENT: _Op[DataplaneDeploymentResponse] = _Op(
     DataplaneDeploymentResponse, EntityKind.DEPLOYMENT, dataplane=True
 )
@@ -378,7 +377,7 @@ _DEPLOYMENT_LIST: _Op[ListPageDeploymentResponse] = _Op(
 _BULK_CANCEL: _Op[CancelJobRunsResponse] = _Op(
     CancelJobRunsResponse, EntityKind.WORKSPACE
 )
-#: The platform answers with a bare array, so the check is against ``list``.
+#: The runtime answers with a bare array, so the check is against ``list``.
 _DATAPLANE_LIST: _Op[DataplaneCatalog] = _Op(DataplaneCatalog, EntityKind.DATAPLANE)
 _RUN: _Op[DetailedJobRunResponse] = _Op(DetailedJobRunResponse, EntityKind.JOB_RUN)
 _RUN_LIST: _Op[ListPageDetailedJobRunResponse] = _Op(
@@ -387,7 +386,7 @@ _RUN_LIST: _Op[ListPageDetailedJobRunResponse] = _Op(
 _DATAPLANE_TOKEN: _Op[IssueDataplaneTokenWorkspaceResponse] = _Op(
     IssueDataplaneTokenWorkspaceResponse, EntityKind.WORKSPACE
 )
-#: Addressed by job id, so a refusal to start reports as that job.
+#: Addressed by job ID, so a refusal to start reports as that job.
 _STARTED_RUN: _Op[DetailedJobRunResponse] = _Op(DetailedJobRunResponse, EntityKind.JOB)
 _VARIABLE_CHANGE: _Op[UpdatedVariablesResponse] = _Op(
     UpdatedVariablesResponse, EntityKind.VARIABLE, dataplane=True
@@ -398,11 +397,11 @@ _TELEMETRY_WATERMARK: _Op[TelemetryWatermarkResponse] = _Op(
 _PIPELINE_RUN: _Op[DetailedPipelineRunResponse] = _Op(
     DetailedPipelineRunResponse, EntityKind.PIPELINE_RUN, dataplane=True
 )
-#: Addressed by run id, so a missing result reports as that run.
+#: Addressed by job run ID, so a missing result reports as that job run.
 _JOB_RESULT: _Op[JobResultResponse] = _Op(
     JobResultResponse, EntityKind.JOB_RUN, dataplane=True
 )
-#: Addressed by run id too, so a missing envelope reports as that run.
+#: Addressed by job run ID too, so a missing envelope reports as that job run.
 _JOB_RESULT_TRACE: _Op[JobResultTraceResponse] = _Op(
     JobResultTraceResponse, EntityKind.JOB_RUN, dataplane=True
 )
@@ -437,27 +436,28 @@ _JOB_LIST: _Op[ListPageDetailedJobResponse] = _Op(
 )
 _JOB: _Op[JobResponse] = _Op(JobResponse, EntityKind.JOB)
 _LOG: _Op[LogLine] = _Op(LogLine, EntityKind.JOB_RUN, dataplane=True)
-# The statuses a bulk cancel looks for; a cancelling run is already on its way out.
+# The statuses that a bulk cancel looks for. A cancelling job run already stops.
 _ACTIVE_RUN_STATUSES = [
     GenRunStatus.PENDING,
     GenRunStatus.STARTING,
     GenRunStatus.RUNNING,
 ]
-# The widest page the platform serves, so a ref lookup is one call for most workspaces.
+# The widest page that the runtime serves, so a ref lookup is one call for most
+# workspaces.
 _LOOKUP_PAGE = 1000
 
-#: The logs service is reached on the workspace's own data plane, so its reads go
-#: through the client already minted for that plane rather than a second one.
+#: The logs service is on the data plane of the workspace, so its reads use the
+#: client already minted for that plane, not a second one.
 _LOGS_READ = "/logs/v1/workspaces/{workspace_id}/job-runs/{run_id}/logs"
 _LOGS_STREAM = "/logs/v1/workspaces/{workspace_id}/job-runs/{run_id}/log-stream"
 _NDJSON = "application/x-ndjson"
 _SSE = "text/event-stream"
 
-#: A live stream is idle between lines, so only the connect half may time out.
+#: A live stream is idle between lines, so only the connect half can time out.
 _STREAM_TIMEOUT = httpx.Timeout(30.0, read=None)
 
-#: Not following means "replay what is there and stop", and the platform never
-#: says where the replay ends — a gap this long is what stands in for it.
+#: Without follow, the stream replays the stored lines and stops. The runtime never
+#: marks where the replay ends, so a gap this long stands in for it.
 _REPLAY_TIMEOUT = httpx.Timeout(30.0, read=1.0)
 
 #: A workspace can be large and the server parses the tarball before answering.
@@ -483,7 +483,7 @@ C = TypeVar("C")
 def _one_credential(
     token: str | None, credentials: C | None, wrap: Callable[[str], C]
 ) -> C:
-    """Resolve the two ways of naming a credential down to one.
+    """Resolve the two ways to name a credential to one.
 
     Args:
         token: A static token, if that is how the caller named it.
@@ -498,8 +498,8 @@ def _one_credential(
     """
     if token is not None and credentials is not None:
         raise ValueError(
-            "pass token or credentials, not both — credentials already say "
-            "where the token comes from"
+            "pass token or credentials, not both. The credentials already supply "
+            "the token."
         )
     if credentials is not None:
         return credentials
@@ -509,10 +509,11 @@ def _one_credential(
 
 
 class _CredentialsAuth(httpx.Auth):
-    """Attaches the caller's credential, and renews it once if it is rejected.
+    """Attaches the credential of the caller, and renews it once after a rejection.
 
-    The control-plane twin of the data plane's re-mint-once-on-401: the SDK owns
-    the client either way, and only where the token comes from differs.
+    The control-plane twin of the data-plane re-mint: after a 401, it renews the
+    credential once. The SDK owns the client either way, and only the source of
+    the token differs.
     """
 
     def __init__(self, credentials: Credentials) -> None:
@@ -536,8 +537,8 @@ class _CredentialsAuth(httpx.Auth):
 class _AsyncCredentialsAuth(httpx.Auth):
     """The awaited twin of :class:`_CredentialsAuth`.
 
-    ``async_auth_flow`` is implemented rather than inherited: httpx would
-    otherwise run the sync flow in a worker thread and await nothing.
+    ``async_auth_flow`` is implemented, not inherited: httpx runs an inherited sync
+    flow in a worker thread and awaits nothing.
     """
 
     def __init__(self, credentials: AsyncCredentials) -> None:
@@ -558,7 +559,7 @@ class _AsyncCredentialsAuth(httpx.Auth):
 
 
 class Transport(Protocol):
-    """What ``domain`` may ask of the network. Fake this in tests."""
+    """What ``domain`` can ask of the network. Tests replace it with a fake."""
 
     def get_organization(self, *, organization_id: str) -> OrganizationResponse: ...
 
@@ -834,7 +835,7 @@ class HttpTransport:
         verify_ssl: bool = True,
         headers: Mapping[str, str] | None = None,
     ) -> None:
-        """Hold the clients this transport calls through.
+        """Hold the clients that this transport calls through.
 
         Exactly one of ``token`` and ``credentials`` says how to authenticate
         the control plane.
@@ -843,11 +844,12 @@ class HttpTransport:
             token: A credential that does not change. Wrapped so there is one
                 credential path.
             base_url: Control-plane base URL.
-            credentials: Where to read the credential before each request, for
-                one that rotates. Renewed once if the platform rejects it.
-            verify_ssl: Applied to every client this transport builds, the
-                per-workspace and per-upload data-plane ones included, so a
-                caller's TLS choice cannot be confined to one plane.
+            credentials: Where the transport reads a rotating credential before
+                each request. The transport renews it once if the runtime
+                rejects it.
+            verify_ssl: Applied to every client that this transport builds, the
+                per-workspace and per-upload data-plane clients included, so the
+                TLS choice of a caller applies on both planes.
             headers: Applied the same way.
 
         Raises:
@@ -870,7 +872,7 @@ class HttpTransport:
         return f"<HttpTransport base_url={self._base_url!r} token='***'>"
 
     def close(self) -> None:
-        """Close every connection this transport opened, on either plane."""
+        """Close every connection that this transport opened, on either plane."""
         _shut(self._api)
         for held in self._dataplane_clients.values():
             _shut(held.client)
@@ -879,15 +881,16 @@ class HttpTransport:
     def _dataplane_client(
         self, workspace_id: str, dataplane_url: str, *, remint: bool = False
     ) -> DataplaneApiClient:
-        """Return a data-plane client for one workspace, minting a token as needed.
+        """Return a data-plane client for one workspace, and mint a token when needed.
 
-        Keyed by workspace, since one token covers every capability the
-        caller's role allows. Concurrent callers may both mint; last write wins.
+        One token covers every capability that the role of the caller allows, so
+        the cache key is the workspace. Two concurrent callers can both mint a
+        token. The latest write wins.
 
         Args:
             workspace_id: Whose data plane to reach.
-            dataplane_url: That data plane's base URL.
-            remint: Ignore a cached token, however fresh.
+            dataplane_url: The base URL of that data plane.
+            remint: Whether to ignore a cached token, however fresh.
 
         Returns:
             A client carrying an unexpired token.
@@ -918,14 +921,14 @@ class HttpTransport:
         workspace_id: str,
         dataplane_url: str,
     ) -> T:
-        """Perform one data-plane call, re-minting once if the token is rejected.
+        """Perform one data-plane call, and mint again once after a rejected token.
 
         Args:
             fetch: Performs the generated call against the data-plane client.
             op: The operation's success model and entity kind.
-            ref: The id or name being addressed.
+            ref: The ID or name that the call addresses.
             workspace_id: Whose data plane to reach.
-            dataplane_url: That data plane's base URL.
+            dataplane_url: The base URL of that data plane.
 
         Returns:
             The parsed success model.
@@ -933,8 +936,8 @@ class HttpTransport:
         with _transport_errors(op.kind, ref):
             resp = fetch(self._dataplane_client(workspace_id, dataplane_url))
             if resp.status_code == HTTPStatus.UNAUTHORIZED:
-                # The SDK minted this token, so a rejection may just mean it
-                # aged out mid-flight; the caller's own credential is untouched.
+                # The SDK minted this token, so a rejection can mean that it
+                # expired in flight. The caller's own credential is unaffected.
                 resp = fetch(
                     self._dataplane_client(workspace_id, dataplane_url, remint=True)
                 )
@@ -950,22 +953,21 @@ class HttpTransport:
         sse: bool,
         follow: bool = True,
     ) -> Iterator[LogLine]:
-        """Read one log body off the data plane, re-minting once if rejected.
+        """Read one log body from the data plane, and mint again once if rejected.
 
-        Hand-built rather than generated: the spec declares the success body as
+        Hand-built, not generated: the spec declares the success body as
         ``application/x-ndjson``, which openapi-python-client does not parse, so
         both log operations generate with no usable model.
 
         Args:
             path: The logs route, already formatted.
             workspace_id: Whose data plane to reach.
-            dataplane_url: That data plane's base URL.
-            run_id: The run being read.
+            dataplane_url: The base URL of that data plane.
+            run_id: The job run whose log is read.
             sse: Whether the body is SSE rather than NDJSON.
-            follow: Keep the stream open. False replays what is already there
-                and stops, which the platform marks only by going quiet — so
-                a read timeout once the body has started is the end, not a
-                failure.
+            follow: Whether the stream stays open. False replays the stored lines
+                and stops. The runtime does not mark the end, so a read timeout
+                after the body starts is the end, not a failure.
 
         Yields:
             One generated model per log line.
@@ -1099,7 +1101,7 @@ class HttpTransport:
     def _job_ids_by_ref(
         self, workspace_id: str, refs: Sequence[str]
     ) -> dict[str, UUID]:
-        """The workspace's non-archived jobs among ``refs``, paged in bulk."""
+        """Return the non-archived jobs among ``refs``, paged in bulk."""
         wanted = set(refs)
         found: dict[str, UUID] = {}
         offset = 0
@@ -1119,7 +1121,7 @@ class HttpTransport:
                 return found
 
     def _active_run_ids(self, workspace_id: str, refs: Sequence[str]) -> list[UUID]:
-        """The workspace's active runs of the jobs named by ``refs``, paged in bulk."""
+        """Return the active job runs of the jobs that ``refs`` names, paged in bulk."""
         wanted = set(refs)
         run_ids: list[UUID] = []
         offset = 0
@@ -1391,7 +1393,7 @@ class HttpTransport:
         profile: str | Keep,
         workspace: bool,
     ) -> WorkspaceVariablesResponse:
-        # Mutually exclusive on the wire; `domain` is what keeps them so.
+        # Mutually exclusive on the wire. `domain` keeps them so.
         return self._dataplane_call(
             lambda dp: list_workspace_variables.sync_detailed(
                 UUID(workspace_id),
@@ -1619,15 +1621,16 @@ class HttpTransport:
         code: bytes | BinaryIO,
         requirements: bytes | BinaryIO,
     ) -> DataplaneDeploymentResponse:
-        """Two generated operations, because the second is addressed by the first.
+        """Upload a deployment with two generated operations.
 
-        The create call mints an id, a URL and a token scoped to this one
-        upload; nothing else can supply them, so the pair is one method.
+        The first operation addresses the second: the create call mints an ID, a
+        URL and a token scoped to this one upload. Nothing else can supply them,
+        so the pair is one method.
 
         Args:
             workspace_id: Workspace to deploy into.
             code: The package archive.
-            requirements: The requirements manifest.
+            requirements: The requirements that go with the code.
 
         Returns:
             The stored deployment, as the data plane wrote it back.
@@ -1666,7 +1669,7 @@ class HttpTransport:
     def upload_configuration(
         self, *, workspace_id: str, data: bytes | BinaryIO
     ) -> DataplaneConfigurationResponse:
-        """The configuration twin of ``upload_deployment``.
+        """Upload a configuration, like ``upload_deployment`` uploads a deployment.
 
         Args:
             workspace_id: Workspace to store the configuration in.
@@ -2150,7 +2153,7 @@ class AsyncHttpTransport:
         verify_ssl: bool = True,
         headers: Mapping[str, str] | None = None,
     ) -> None:
-        """Hold the clients this transport calls through.
+        """Hold the clients that this transport calls through.
 
         Exactly one of ``token`` and ``credentials`` says how to authenticate
         the control plane.
@@ -2159,11 +2162,12 @@ class AsyncHttpTransport:
             token: A credential that does not change. Wrapped so there is one
                 credential path.
             base_url: Control-plane base URL.
-            credentials: Where to read the credential before each request, for
-                one that rotates. Renewed once if the platform rejects it.
-            verify_ssl: Applied to every client this transport builds, the
-                per-workspace and per-upload data-plane ones included, so a
-                caller's TLS choice cannot be confined to one plane.
+            credentials: Where the transport reads a rotating credential before
+                each request. The transport renews it once if the runtime
+                rejects it.
+            verify_ssl: Applied to every client that this transport builds, the
+                per-workspace and per-upload data-plane clients included, so the
+                TLS choice of a caller applies on both planes.
             headers: Applied the same way.
 
         Raises:
@@ -2186,7 +2190,7 @@ class AsyncHttpTransport:
         return f"<AsyncHttpTransport base_url={self._base_url!r} token='***'>"
 
     async def aclose(self) -> None:
-        """Close every connection this transport opened, on either plane."""
+        """Close every connection that this transport opened, on either plane."""
         await _ashut(self._api)
         for held in self._dataplane_clients.values():
             await _ashut(held.client)
@@ -2195,12 +2199,12 @@ class AsyncHttpTransport:
     async def _dataplane_client(
         self, workspace_id: str, dataplane_url: str, *, remint: bool = False
     ) -> DataplaneApiClient:
-        """The awaiting twin of ``HttpTransport._dataplane_client``.
+        """Return a data-plane client, like ``HttpTransport._dataplane_client``.
 
         Args:
             workspace_id: Whose data plane to reach.
-            dataplane_url: That data plane's base URL.
-            remint: Ignore a cached token, however fresh.
+            dataplane_url: The base URL of that data plane.
+            remint: Whether to ignore a cached token, however fresh.
 
         Returns:
             A client carrying an unexpired token.
@@ -2231,14 +2235,14 @@ class AsyncHttpTransport:
         workspace_id: str,
         dataplane_url: str,
     ) -> T:
-        """The awaiting twin of ``HttpTransport._dataplane_call``.
+        """Perform one data-plane call, like ``HttpTransport._dataplane_call``.
 
         Args:
             fetch: Performs the generated call against the data-plane client.
             op: The operation's success model and entity kind.
-            ref: The id or name being addressed.
+            ref: The ID or name that the call addresses.
             workspace_id: Whose data plane to reach.
-            dataplane_url: That data plane's base URL.
+            dataplane_url: The base URL of that data plane.
 
         Returns:
             The parsed success model.
@@ -2265,16 +2269,16 @@ class AsyncHttpTransport:
         sse: bool,
         follow: bool = True,
     ) -> AsyncIterator[LogLine]:
-        """The awaiting twin of ``HttpTransport._dataplane_logs``.
+        """Read one log body, like ``HttpTransport._dataplane_logs``.
 
         Args:
             path: The logs route, already formatted.
             workspace_id: Whose data plane to reach.
-            dataplane_url: That data plane's base URL.
-            run_id: The run being read.
+            dataplane_url: The base URL of that data plane.
+            run_id: The job run whose log is read.
             sse: Whether the body is SSE rather than NDJSON.
-            follow: Keep the stream open. False replays what is already there
-                and stops, which the platform marks only by going quiet.
+            follow: Whether the stream stays open. False replays the stored lines
+                and stops. The runtime does not mark the end.
 
         Yields:
             One generated model per log line.
@@ -2417,7 +2421,7 @@ class AsyncHttpTransport:
     async def _job_ids_by_ref(
         self, workspace_id: str, refs: Sequence[str]
     ) -> dict[str, UUID]:
-        """The workspace's non-archived jobs among ``refs``, paged in bulk."""
+        """Return the non-archived jobs among ``refs``, paged in bulk."""
         wanted = set(refs)
         found: dict[str, UUID] = {}
         offset = 0
@@ -2439,7 +2443,7 @@ class AsyncHttpTransport:
     async def _active_run_ids(
         self, workspace_id: str, refs: Sequence[str]
     ) -> list[UUID]:
-        """The workspace's active runs of the jobs named by ``refs``, paged in bulk."""
+        """Return the active job runs of the jobs that ``refs`` names, paged in bulk."""
         wanted = set(refs)
         run_ids: list[UUID] = []
         offset = 0
@@ -2711,7 +2715,7 @@ class AsyncHttpTransport:
         profile: str | Keep,
         workspace: bool,
     ) -> WorkspaceVariablesResponse:
-        # Mutually exclusive on the wire; `domain` is what keeps them so.
+        # Mutually exclusive on the wire. `domain` keeps them so.
         return await self._dataplane_call(
             lambda dp: list_workspace_variables.asyncio_detailed(
                 UUID(workspace_id),
@@ -2942,12 +2946,12 @@ class AsyncHttpTransport:
         code: bytes | BinaryIO,
         requirements: bytes | BinaryIO,
     ) -> DataplaneDeploymentResponse:
-        """The awaiting twin of ``HttpTransport.upload_deployment``.
+        """Upload a deployment, like ``HttpTransport.upload_deployment``.
 
         Args:
             workspace_id: Workspace to deploy into.
             code: The package archive.
-            requirements: The requirements manifest.
+            requirements: The requirements that go with the code.
 
         Returns:
             The stored deployment, as the data plane wrote it back.
@@ -2986,7 +2990,7 @@ class AsyncHttpTransport:
     async def upload_configuration(
         self, *, workspace_id: str, data: bytes | BinaryIO
     ) -> DataplaneConfigurationResponse:
-        """The awaiting twin of ``HttpTransport.upload_configuration``.
+        """Upload a configuration, like ``HttpTransport.upload_configuration``.
 
         Args:
             workspace_id: Workspace to store the configuration in.
@@ -3187,7 +3191,7 @@ class AsyncHttpTransport:
         )
 
 
-#: Either transport flavour.
+#: Either transport flavor.
 AnyTransport = Transport | AsyncTransport
 
 
@@ -3206,7 +3210,7 @@ def _log_line(raw: str, run_id: str) -> LogLine:
 
     Args:
         raw: The JSON object, from an NDJSON line or an SSE ``data:`` field.
-        run_id: The run being read, for the error message.
+        run_id: The job run whose log is read, for the error message.
 
     Returns:
         The generated model.
@@ -3217,7 +3221,9 @@ def _log_line(raw: str, run_id: str) -> LogLine:
     try:
         return LogLine.from_dict(json.loads(raw))
     except (ValueError, KeyError, TypeError) as e:
-        raise InvalidResponse(f"unreadable log line for run {run_id!r}: {e}") from e
+        raise InvalidResponse(
+            f"the runtime sent an unreadable log line for job run {run_id!r}: {e}"
+        ) from e
 
 
 class _Sse:
@@ -3231,15 +3237,15 @@ class _Sse:
 
         Args:
             line: The raw line, without its newline.
-            run_id: The run being followed, for the error message.
+            run_id: The job run that the stream follows, for the error message.
 
         Returns:
-            The log line the event carried, or ``None`` for a comment, a
-            keep-alive, or an event kind this SDK version does not know.
+            The log line that the event carried, or ``None`` for a comment, a
+            keep-alive, or an event kind that this SDK version does not know.
 
         Raises:
-            ApiError: The platform sent an ``error`` event. It reports these in
-                band, on an otherwise successful response.
+            ApiError: The runtime sent an ``error`` event. The runtime reports
+                these in band, inside a successful response.
         """
         if line.startswith("event:"):
             self._event = line[len("event:") :].strip()
@@ -3247,8 +3253,8 @@ class _Sse:
         if not line.startswith("data:"):
             return None
         payload = line[len("data:") :].strip()
-        # Blank lines are dropped before they reach here, so the event name is
-        # cleared on its data line instead of at the dispatch boundary.
+        # The caller drops blank lines before this point, so the event name clears
+        # on its data line and not at the dispatch boundary.
         event, self._event = self._event, "message"
         if event == "error":
             raise ApiError(_sse_error(payload, run_id), status=200)
@@ -3256,14 +3262,14 @@ class _Sse:
 
 
 def _sse_error(payload: str, run_id: str) -> str:
-    """Read the message out of an SSE error event, however malformed.
+    """Read the message from an SSE error event, however malformed.
 
     Args:
-        payload: The event's ``data:`` field.
-        run_id: The run being followed, for the fallback message.
+        payload: The ``data:`` field of the event.
+        run_id: The job run that the stream follows, for the fallback message.
 
     Returns:
-        What the platform said, or a generic message when it said nothing usable.
+        What the runtime said, or a generic message when it said nothing usable.
     """
     try:
         body = json.loads(payload)
@@ -3272,7 +3278,7 @@ def _sse_error(payload: str, run_id: str) -> str:
     reported = body.get("error") if isinstance(body, dict) else None
     if isinstance(reported, str) and reported:
         return reported
-    return f"the log stream for run {run_id!r} failed"
+    return f"the log stream for job run {run_id!r} failed"
 
 
 def _stream_timeout(
@@ -3284,15 +3290,15 @@ def _stream_timeout(
 
 
 def _log_row(reader: _Sse, line: str, run_id: str, sse: bool) -> LogLine | None:
-    """One line of a log body, or ``None`` when it carries no log.
+    """Parse one line of a log body, or return ``None`` when it carries no log.
 
-    Both transports read the body the same way; only how they obtain the lines
-    differs, so this is where the parsing lives.
+    Both transports read the body the same way. Only the way that they get the
+    lines differs, so the parsing is here.
 
     Args:
         reader: Carries SSE state across lines. Unused for NDJSON.
         line: One line of the body, possibly blank.
-        run_id: The run being read.
+        run_id: The job run whose log is read.
         sse: Whether the body is SSE rather than NDJSON.
 
     Returns:
@@ -3307,8 +3313,8 @@ def _log_rows(lines: Iterable[str], run_id: str, sse: bool) -> Iterator[LogLine]
     """Turn a decoded response body into log lines.
 
     Args:
-        lines: The body's lines, blank ones included.
-        run_id: The run being read.
+        lines: The lines of the body, blank ones included.
+        run_id: The job run whose log is read.
         sse: Whether the body is SSE rather than NDJSON.
 
     Yields:
@@ -3321,7 +3327,7 @@ def _log_rows(lines: Iterable[str], run_id: str, sse: bool) -> Iterator[LogLine]
             yield row
 
 
-# Read off the attribute, not the getter, which would build a client to close it.
+# Read from the attribute, not the getter, which builds a client only to close it.
 def _shut(client: Client | AuthenticatedClient | DataplaneApiClient) -> None:
     held = client._client
     if held is not None:
@@ -3335,7 +3341,7 @@ async def _ashut(client: Client | AuthenticatedClient | DataplaneApiClient) -> N
 
 
 def _as_file(content: bytes | BinaryIO, name: str, mime: str) -> File:
-    """Wrap what the caller handed over as a multipart part.
+    """Wrap what the caller gave as a multipart part.
 
     Args:
         content: The bytes, or a binary file object to stream from.
@@ -3360,7 +3366,7 @@ def _with_user_agent(headers: Mapping[str, str] | None) -> dict[str, str]:
 
 
 def _required_job_ids(refs: Sequence[str], found: Mapping[str, UUID]) -> list[UUID]:
-    """A trigger names its jobs by ref; one the workspace does not hold is not found."""
+    """Return the job IDs of ``refs``, and raise for a ref that the workspace lacks."""
     for ref in refs:
         if ref not in found:
             raise NotFound(EntityKind.JOB, ref)
@@ -3376,7 +3382,7 @@ def _upload_target(
     verify_ssl: bool = True,
     headers: Mapping[str, str] | None = None,
 ) -> tuple[DataplaneApiClient, UUID]:
-    """Build the client for the upload the platform just authorised.
+    """Build the client for the upload that the runtime just authorized.
 
     The token is scoped to this one upload, so the client is built per call and
     never cached beside the workspace's own.
@@ -3384,32 +3390,32 @@ def _upload_target(
     Args:
         initiated: What the issue-upload call answered.
         workspace_id: The workspace the upload lands in.
-        entity_id: The id it minted, which the generated route takes.
+        entity_id: The ID that it minted, which the generated route takes.
         collection: The route's collection segment.
-        kind: What is being uploaded.
+        kind: What the call uploads.
         verify_ssl: The transport's TLS setting, which this client shares.
         headers: The transport's headers, which this client shares.
 
     Returns:
-        A client for that data plane, and the id to address.
+        A client for that data plane, and the ID to address.
 
     Raises:
-        InvalidResponse: The platform authorised no id, or pointed at a URL this
-            SDK version will not post to.
+        InvalidResponse: The runtime authorized no ID, or pointed at a URL that
+            this SDK version does not post to.
     """
     if not isinstance(entity_id, UUID):
-        raise InvalidResponse(f"the platform authorised an upload with no {kind} id")
+        raise InvalidResponse(f"the runtime authorized an upload with no {kind} id")
     parsed = urlparse(initiated.upload_url)
     expected = f"/api/v1/workspaces/{workspace_id}/{collection}/{entity_id}/-upload"
     if parsed.path != expected:
         raise InvalidResponse(
-            f"the platform wants the {kind} posted to {parsed.path!r}, not the "
-            f"{expected!r} this SDK version builds"
+            f"the runtime wants the {kind} posted to {parsed.path!r}, not to the "
+            f"{expected!r} that this SDK version builds"
         )
-    # A plane may legitimately be plain http: DATAPLANE_API_URL_SCHEME is config.
+    # A plane can be plain http, because DATAPLANE_API_URL_SCHEME is config.
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise InvalidResponse(
-            f"the platform pointed the {kind} upload at {initiated.upload_url!r}, "
+            f"the runtime pointed the {kind} upload at {initiated.upload_url!r}, "
             "which is not an http(s) URL"
         )
     client = DataplaneApiClient(
@@ -3433,27 +3439,27 @@ def _manifest_body(
     """Build a deploy request, leaving the job definitions opaque.
 
     Args:
-        jobs: Job definitions, as the manifest carries them.
-        manifest_hash: Content hash of the manifest they came from.
-        engine_version: Manifest engine version they were written for.
+        jobs: Job definitions, as the deployment manifest carries them.
+        manifest_hash: Content hash of the deployment manifest that they come
+            from.
+        engine_version: Engine version of the deployment manifest that the
+            definitions come from.
         deployment_module: Deployment module, or ``None`` for an ad-hoc deploy.
-        description: Workspace description, or KEEP to leave it as it is.
-        dry_run: Report the plan without persisting it.
+        description: Workspace description. :data:`KEEP` leaves it as it is.
+        dry_run: Whether to only report the plan, without saving it.
 
     Returns:
         The generated request body.
 
     Raises:
-        BadRequest: A job the manifest schema cannot carry at all. The platform
-            takes each definition free-form and validates it against the dlt
-            version it runs, so only a non-mapping fails here.
+        BadRequest: A job that the deployment manifest schema cannot carry at
+            all. The runtime takes each definition free-form and validates it
+            against the dlt version that it runs, so only a non-mapping fails here.
     """
     try:
         definitions = [DeployWorkspaceRequestJobsItem.from_dict(job) for job in jobs]
     except (KeyError, TypeError, ValueError) as e:
-        raise BadRequest(
-            f"a job definition is not one the platform accepts: {e}"
-        ) from e
+        raise BadRequest(f"the runtime does not accept a job definition: {e}") from e
     return DeployWorkspaceRequest(
         job_definition_engine_version=engine_version,
         job_definition_hash=manifest_hash,
@@ -3477,7 +3483,7 @@ def _variables_change(
     """Build a change body, omitting the halves the caller left empty.
 
     Args:
-        profile: The scope to write to; ``None`` is the workspace-level one.
+        profile: The scope to write to. ``None`` is the workspace-level one.
         plain: Names and values to store as plain text.
         secret: Names and values to store as secrets.
         deletes: Names to remove.
@@ -3501,7 +3507,7 @@ def _variables_change(
 
 
 def _wire(value: V | Keep, unset: U) -> V | U:
-    """Map an argument onto the three states a service reads from a body.
+    """Map an argument onto the three states that a service reads from a body.
 
     The sentinel is a parameter because each generated package has its own, and
     checks ``isinstance`` against that one.
@@ -3511,17 +3517,17 @@ def _wire(value: V | Keep, unset: U) -> V | U:
         unset: The receiving package's own ``UNSET``.
 
     Returns:
-        ``unset`` for :data:`KEEP`, and the value otherwise — so ``None`` stays
-        ``None`` and reaches the platform as a null.
+        ``unset`` for :data:`KEEP`, and the value otherwise. So ``None`` stays
+        ``None`` and reaches the runtime as a null.
     """
     return unset if value is KEEP else value
 
 
 def _latest(page: ListPageDetailedJobRunResponse) -> DetailedJobRunResponse:
-    """The newest run on a page listed newest first.
+    """Return the newest job run on a page listed newest first.
 
     Raises:
-        NotFound: The workspace, or the job, has no run yet.
+        NotFound: The workspace, or the job, has no job run yet.
     """
     if not page.items:
         raise NotFound(EntityKind.JOB_RUN, "latest")
@@ -3534,7 +3540,7 @@ def _call(fetch: Callable[[], _Reply[T | E]], op: _Op[T], ref: str | None) -> T:
     Args:
         fetch: Performs the generated call.
         op: The operation's success model and entity kind.
-        ref: The id or name being addressed.
+        ref: The ID or name that the call addresses.
 
     Returns:
         The parsed success model.
@@ -3552,7 +3558,7 @@ async def _acall(
     Args:
         fetch: Starts the generated call.
         op: The operation's success model and entity kind.
-        ref: The id or name being addressed.
+        ref: The ID or name that the call addresses.
 
     Returns:
         The parsed success model.
@@ -3568,18 +3574,18 @@ def _transport_errors(kind: EntityKind, ref: str | None) -> Iterator[None]:
 
     Args:
         kind: What the call addresses.
-        ref: The id or name being addressed.
+        ref: The ID or name that the call addresses.
 
     Yields:
-        Nothing; the generated call runs inside.
+        Nothing. The generated call runs inside.
 
     Raises:
         TransportTimeout: The request timed out.
-        ConnectionFailed: The platform could not be reached.
+        ConnectionFailed: The SDK did not reach the runtime.
         TransportError: Any other httpx failure, a malformed base URL included.
         InvalidResponse: The body was not JSON.
-        BadRequest: An argument the generated call could not build a request
-            from, such as an id that is not a uuid.
+        BadRequest: An argument that the generated call cannot build a request
+            from, such as an ID that is not a UUID.
     """
     try:
         yield
@@ -3589,40 +3595,40 @@ def _transport_errors(kind: EntityKind, ref: str | None) -> Iterator[None]:
         raise TransportTimeout(f"request for {_subject(kind, ref)} timed out") from e
     except httpx.TransportError as e:
         raise ConnectionFailed(
-            f"could not reach the platform for {_subject(kind, ref)}: {e}"
+            f"the SDK did not reach the runtime for {_subject(kind, ref)}: {e}"
         ) from e
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise TransportError(f"request for {_subject(kind, ref)} failed: {e}") from e
     except json.JSONDecodeError as e:
         raise InvalidResponse(
-            f"the platform's response for {_subject(kind, ref)} was not JSON"
+            f"the runtime's response for {_subject(kind, ref)} was not JSON"
         ) from e
     except ValueError as e:
-        # Must stay below JSONDecodeError, which is a ValueError too. Reaching a
-        # generated call with an unusable argument never touches the network.
+        # Must stay below JSONDecodeError, which is a ValueError too. An unusable
+        # argument fails before the generated call touches the network.
         raise BadRequest(f"invalid argument for {_subject(kind, ref)}: {e}") from e
 
 
 def _field_errors(resp: _Reply[Any]) -> tuple[FieldError, ...]:
-    """Read the per-field reasons the platform put in ``extra``.
+    """Read the per-field reasons that the runtime put in ``extra``.
 
-    A rejected request names only the request itself in ``detail``; ``extra``
-    holds which field was at fault and why. Read from the raw body: the spec
-    types ``extra`` as an object, so the generated model mangles the list a
-    validation failure actually sends.
+    A rejected request names only the request itself in ``detail``. ``extra``
+    holds which field was at fault and why. The SDK reads the raw body, because
+    the spec types ``extra`` as an object, and the generated model mangles the
+    list that a validation failure sends.
 
     Args:
         resp: The generated response, parsed or not.
 
     Returns:
-        One entry per reason the platform named, empty when it named none.
+        One entry per reason that the runtime named, empty when it named none.
     """
     try:
         body = json.loads(resp.content)
     except (ValueError, UnicodeDecodeError):
         return ()
     extra = body.get("extra") if isinstance(body, dict) else None
-    # A run the platform declined to start lists why under ``extra.reasons``.
+    # A job run that the runtime did not start lists why under ``extra.reasons``.
     if isinstance(extra, dict) and isinstance(extra.get("reasons"), list):
         extra = extra["reasons"]
     reasons: list[FieldError] = []
@@ -3646,19 +3652,19 @@ def _unwrap(resp: _Reply[T | E], op: _Op[T], ref: str | None) -> T:
         resp: The generated ``Response``, carrying both the status and the parsed
             union of success and error models.
         op: The operation's success model and entity kind.
-        ref: The id or name that was addressed.
+        ref: The ID or name that the call addressed.
 
     Returns:
         The parsed success model.
 
     Raises:
-        NotFound: The platform returned 404.
-        NotAuthenticated: The platform returned 401.
+        NotFound: The server returned 404.
+        NotAuthenticated: The server returned 401.
         DataplaneTokenRejected: The data plane returned 401, for a data-plane op.
-        NotAuthorized: The platform returned 403.
-        Conflict: The platform returned 409.
-        BadRequest: The platform returned 400.
-        ServerError: The platform returned 5xx.
+        NotAuthorized: The server returned 403.
+        Conflict: The server returned 409.
+        BadRequest: The server returned 400.
+        ServerError: The server returned 5xx.
         InvalidResponse: A success status whose body did not parse.
         ApiError: Any other status.
     """
@@ -3720,7 +3726,7 @@ def _unwrap(resp: _Reply[T | E], op: _Op[T], ref: str | None) -> T:
     if status >= 500:
         raise ServerError(
             detail
-            or f"the platform failed to handle the request for {_subject(kind, ref)}",
+            or f"the server failed to handle the request for {_subject(kind, ref)}",
             code=code,
             status=status,
             fields=fields,
@@ -3749,7 +3755,7 @@ def _text(parsed: Any, name: str) -> str | None:
 
 
 def _raw_detail(resp: _Reply[Any]) -> str | None:
-    """Read ``detail`` off the raw body, for a status the operation never declared."""
+    """Read ``detail`` from the raw body, for a status that the operation lacks."""
     try:
         body = json.loads(resp.content)
     except (ValueError, UnicodeDecodeError):

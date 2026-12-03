@@ -112,15 +112,14 @@ def sync_detailed(
 ) -> Response[Error | ListAdsShieldExclusionsResponse200]:
     """The IP, placement and audience exclusions the shield asked Google for.
 
-     Gated on `ads.view` (docs/1006 §15, SHIELD2, IPROTATE za-59). Per campaign, the suspected sources
-    ranked by measured cost are kept inside Google's 500-per-campaign IP cap (the customer's own
-    exclusions count against it); at the cap the cheapest of ours (most stale on a tie) rotates out for
-    a costlier newcomer, never one whose source cost money within the connection's `shield_stale_days`.
-    Placements (Display / Video per campaign, Performance Max account-wide) and audience segments
-    (Display / Video) with `shield_waste_min_clicks` clicks, cost and no conversion are excluded too. A
-    source that converted is never excluded. Every exclusion is an ad-account change: approve-first
-    unless `exclusions` is automatic, each with its own Undo (`undoAdsShieldExclusion`). Never on the
-    platform's own account.
+     Gated on `ads.view`. Per campaign, the suspected sources ranked by measured cost are kept inside
+    Google's 500-per-campaign IP cap (the customer's own exclusions count against it); at the cap the
+    cheapest of ours (most stale on a tie) rotates out for a costlier newcomer, never one whose source
+    cost money within the connection's `shield_stale_days`. Placements (Display / Video per campaign,
+    Performance Max account-wide) and audience segments (Display / Video) with `shield_waste_min_clicks`
+    clicks, cost and no conversion are excluded too. A source that converted is never excluded. Every
+    exclusion is an ad-account change: approve-first unless `exclusions` is automatic, each with its own
+    Undo (`undoAdsShieldExclusion`). Never on the platform's own account.
 
     Args:
         org_id (UUID | Unset):
@@ -160,15 +159,14 @@ def sync(
 ) -> Error | ListAdsShieldExclusionsResponse200 | None:
     """The IP, placement and audience exclusions the shield asked Google for.
 
-     Gated on `ads.view` (docs/1006 §15, SHIELD2, IPROTATE za-59). Per campaign, the suspected sources
-    ranked by measured cost are kept inside Google's 500-per-campaign IP cap (the customer's own
-    exclusions count against it); at the cap the cheapest of ours (most stale on a tie) rotates out for
-    a costlier newcomer, never one whose source cost money within the connection's `shield_stale_days`.
-    Placements (Display / Video per campaign, Performance Max account-wide) and audience segments
-    (Display / Video) with `shield_waste_min_clicks` clicks, cost and no conversion are excluded too. A
-    source that converted is never excluded. Every exclusion is an ad-account change: approve-first
-    unless `exclusions` is automatic, each with its own Undo (`undoAdsShieldExclusion`). Never on the
-    platform's own account.
+     Gated on `ads.view`. Per campaign, the suspected sources ranked by measured cost are kept inside
+    Google's 500-per-campaign IP cap (the customer's own exclusions count against it); at the cap the
+    cheapest of ours (most stale on a tie) rotates out for a costlier newcomer, never one whose source
+    cost money within the connection's `shield_stale_days`. Placements (Display / Video per campaign,
+    Performance Max account-wide) and audience segments (Display / Video) with `shield_waste_min_clicks`
+    clicks, cost and no conversion are excluded too. A source that converted is never excluded. Every
+    exclusion is an ad-account change: approve-first unless `exclusions` is automatic, each with its own
+    Undo (`undoAdsShieldExclusion`). Never on the platform's own account.
 
     Args:
         org_id (UUID | Unset):
@@ -203,15 +201,14 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsShieldExclusionsResponse200]:
     """The IP, placement and audience exclusions the shield asked Google for.
 
-     Gated on `ads.view` (docs/1006 §15, SHIELD2, IPROTATE za-59). Per campaign, the suspected sources
-    ranked by measured cost are kept inside Google's 500-per-campaign IP cap (the customer's own
-    exclusions count against it); at the cap the cheapest of ours (most stale on a tie) rotates out for
-    a costlier newcomer, never one whose source cost money within the connection's `shield_stale_days`.
-    Placements (Display / Video per campaign, Performance Max account-wide) and audience segments
-    (Display / Video) with `shield_waste_min_clicks` clicks, cost and no conversion are excluded too. A
-    source that converted is never excluded. Every exclusion is an ad-account change: approve-first
-    unless `exclusions` is automatic, each with its own Undo (`undoAdsShieldExclusion`). Never on the
-    platform's own account.
+     Gated on `ads.view`. Per campaign, the suspected sources ranked by measured cost are kept inside
+    Google's 500-per-campaign IP cap (the customer's own exclusions count against it); at the cap the
+    cheapest of ours (most stale on a tie) rotates out for a costlier newcomer, never one whose source
+    cost money within the connection's `shield_stale_days`. Placements (Display / Video per campaign,
+    Performance Max account-wide) and audience segments (Display / Video) with `shield_waste_min_clicks`
+    clicks, cost and no conversion are excluded too. A source that converted is never excluded. Every
+    exclusion is an ad-account change: approve-first unless `exclusions` is automatic, each with its own
+    Undo (`undoAdsShieldExclusion`). Never on the platform's own account.
 
     Args:
         org_id (UUID | Unset):
@@ -249,15 +246,14 @@ async def asyncio(
 ) -> Error | ListAdsShieldExclusionsResponse200 | None:
     """The IP, placement and audience exclusions the shield asked Google for.
 
-     Gated on `ads.view` (docs/1006 §15, SHIELD2, IPROTATE za-59). Per campaign, the suspected sources
-    ranked by measured cost are kept inside Google's 500-per-campaign IP cap (the customer's own
-    exclusions count against it); at the cap the cheapest of ours (most stale on a tie) rotates out for
-    a costlier newcomer, never one whose source cost money within the connection's `shield_stale_days`.
-    Placements (Display / Video per campaign, Performance Max account-wide) and audience segments
-    (Display / Video) with `shield_waste_min_clicks` clicks, cost and no conversion are excluded too. A
-    source that converted is never excluded. Every exclusion is an ad-account change: approve-first
-    unless `exclusions` is automatic, each with its own Undo (`undoAdsShieldExclusion`). Never on the
-    platform's own account.
+     Gated on `ads.view`. Per campaign, the suspected sources ranked by measured cost are kept inside
+    Google's 500-per-campaign IP cap (the customer's own exclusions count against it); at the cap the
+    cheapest of ours (most stale on a tie) rotates out for a costlier newcomer, never one whose source
+    cost money within the connection's `shield_stale_days`. Placements (Display / Video per campaign,
+    Performance Max account-wide) and audience segments (Display / Video) with `shield_waste_min_clicks`
+    clicks, cost and no conversion are excluded too. A source that converted is never excluded. Every
+    exclusion is an ad-account change: approve-first unless `exclusions` is automatic, each with its own
+    Undo (`undoAdsShieldExclusion`). Never on the platform's own account.
 
     Args:
         org_id (UUID | Unset):

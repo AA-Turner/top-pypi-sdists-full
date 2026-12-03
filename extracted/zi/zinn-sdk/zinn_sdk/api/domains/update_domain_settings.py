@@ -100,13 +100,13 @@ def sync_detailed(
     the **registrar first** and mirrored onto our record only once it succeeds — so this endpoint never
     reports a protection (a transfer lock, WHOIS privacy) that the registrar has not actually applied.
     `auto_renew` is decided here and a registrar that keeps its own auto-renew flag is made to agree
-    with it, registrar first and read back (#7175) — so switching it off can never leave the registrar
-    renewing and charging on its own. (On the Cloudflare route switching it **on** is applied by the
-    renewal sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`.
-    Requires `domains.dns.manage`.
+    with it, registrar first and read back — so switching it off can never leave the registrar renewing
+    and charging on its own. (On the Cloudflare route switching it **on** is applied by the renewal
+    sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`. Requires
+    `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainSettingsUpdate): A partial change. An omitted field is left as it is — it is
             never treated as `false`, so a client sending one toggle cannot silently clear another.
@@ -143,13 +143,13 @@ def sync(
     the **registrar first** and mirrored onto our record only once it succeeds — so this endpoint never
     reports a protection (a transfer lock, WHOIS privacy) that the registrar has not actually applied.
     `auto_renew` is decided here and a registrar that keeps its own auto-renew flag is made to agree
-    with it, registrar first and read back (#7175) — so switching it off can never leave the registrar
-    renewing and charging on its own. (On the Cloudflare route switching it **on** is applied by the
-    renewal sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`.
-    Requires `domains.dns.manage`.
+    with it, registrar first and read back — so switching it off can never leave the registrar renewing
+    and charging on its own. (On the Cloudflare route switching it **on** is applied by the renewal
+    sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`. Requires
+    `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainSettingsUpdate): A partial change. An omitted field is left as it is — it is
             never treated as `false`, so a client sending one toggle cannot silently clear another.
@@ -181,13 +181,13 @@ async def asyncio_detailed(
     the **registrar first** and mirrored onto our record only once it succeeds — so this endpoint never
     reports a protection (a transfer lock, WHOIS privacy) that the registrar has not actually applied.
     `auto_renew` is decided here and a registrar that keeps its own auto-renew flag is made to agree
-    with it, registrar first and read back (#7175) — so switching it off can never leave the registrar
-    renewing and charging on its own. (On the Cloudflare route switching it **on** is applied by the
-    renewal sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`.
-    Requires `domains.dns.manage`.
+    with it, registrar first and read back — so switching it off can never leave the registrar renewing
+    and charging on its own. (On the Cloudflare route switching it **on** is applied by the renewal
+    sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`. Requires
+    `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainSettingsUpdate): A partial change. An omitted field is left as it is — it is
             never treated as `false`, so a client sending one toggle cannot silently clear another.
@@ -222,13 +222,13 @@ async def asyncio(
     the **registrar first** and mirrored onto our record only once it succeeds — so this endpoint never
     reports a protection (a transfer lock, WHOIS privacy) that the registrar has not actually applied.
     `auto_renew` is decided here and a registrar that keeps its own auto-renew flag is made to agree
-    with it, registrar first and read back (#7175) — so switching it off can never leave the registrar
-    renewing and charging on its own. (On the Cloudflare route switching it **on** is applied by the
-    renewal sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`.
-    Requires `domains.dns.manage`.
+    with it, registrar first and read back — so switching it off can never leave the registrar renewing
+    and charging on its own. (On the Cloudflare route switching it **on** is applied by the renewal
+    sweep once the renewal is paid.) A registrar that refuses or ignores the change is a `503`. Requires
+    `domains.dns.manage`.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainSettingsUpdate): A partial change. An omitted field is left as it is — it is
             never treated as `false`, so a client sending one toggle cannot silently clear another.

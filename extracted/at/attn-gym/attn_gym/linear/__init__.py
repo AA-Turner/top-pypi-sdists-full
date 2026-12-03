@@ -16,6 +16,7 @@ from attn_gym.linear.kda import (
     ReplayState,
     active_token_mask,
     chunk_kda,
+    copy_replay_tails,
     mask_inactive_token_gradients,
     mask_inactive_tokens,
     paged_chunk_kda,
@@ -23,7 +24,13 @@ from attn_gym.linear.kda import (
     recurrent_kda_decode,
 )
 from attn_gym.linear.short_conv import ops as _short_conv_ops
-from attn_gym.linear.types import GateTransform, Impl, RecurrentKernelOptions, TuningOptions
+from attn_gym.linear.types import (
+    GateTransform,
+    Impl,
+    RecurrentKernelOptions,
+    StateCheckpoints,
+    TuningOptions,
+)
 
 # Note: Lazy Imports
 # Backend-backed names load on first use, keeping reference imports torch-only.
@@ -39,6 +46,7 @@ if TYPE_CHECKING:
 
 KDA_OPS = [
     "chunk_kda",
+    "copy_replay_tails",
     "paged_chunk_kda",
     "recurrent_kda",
     "recurrent_kda_decode",
@@ -58,6 +66,7 @@ GENERIC_OPS = [
     "KernelOptions",
     "RecurrentKernelOptions",
     "ReplayState",
+    "StateCheckpoints",
     "TuningOptions",
     "active_token_mask",
     "causal_conv1d",

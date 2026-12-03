@@ -15,7 +15,7 @@ lazy_static::lazy_static! {
 }
 
 const TAG: &str = "UserAgentParser";
-const UNINITIALIZED_REASON: &str = "UAParserNotLoaded";
+pub(in crate::evaluation) const UNINITIALIZED_REASON: &str = "UAParserNotLoaded";
 
 pub struct UserAgentParser;
 

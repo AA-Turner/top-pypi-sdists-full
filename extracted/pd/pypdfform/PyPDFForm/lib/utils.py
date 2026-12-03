@@ -10,16 +10,13 @@ It includes functions for:
 - Cloning page annotations with `ClonePlan`, so page references point at the destination pages.
 - Finding and traversing patterns within PDF widgets.
 - Extracting widget properties based on defined patterns.
-- Generating unique suffixes for internal use.
 - Reading and choosing PDF header versions.
 """
 
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 from io import BytesIO
-from secrets import choice
-from string import ascii_letters, digits, punctuation
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, TypeGuard, cast
 
 from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
@@ -31,6 +28,7 @@ from pypdf.generic import (
     NameObject,
     NullObject,
     NumberObject,
+    StreamObject,
 )
 
 from .clone import ClonePlan
@@ -48,7 +46,6 @@ from .constants import (
     NEWEST_FEATURE_VERSION,
     PDF_VERSIONS,
     TITLE_VERSION,
-    UNIQUE_SUFFIX_LENGTH,
     VERSION_IDENTIFIER_PREFIX,
     VERSION_IDENTIFIERS,
     Annots,
@@ -118,6 +115,24 @@ def get_entry(obj: DictionaryObject, key: str) -> object:
     value = obj.get(key)
     value = value.get_object() if value is not None else None
     return None if isinstance(value, NullObject) else value
+
+
+def is_appearance_dictionary(obj: object) -> TypeGuard[DictionaryObject]:
+    """
+    Checks whether an object is a dictionary and not a stream.
+
+    An appearance dictionary (`/AP`) and its entries of states, such as the
+    normal appearance (`/N`) of a checkbox, must be dictionaries, which
+    pypdf's streams are too.
+
+    Args:
+        obj (object): The resolved object.
+
+    Returns:
+        TypeGuard[DictionaryObject]: True for a dictionary, and False for a
+            stream or any other object.
+    """
+    return isinstance(obj, DictionaryObject) and not isinstance(obj, StreamObject)
 
 
 def has_name(obj: DictionaryObject) -> bool:
@@ -226,7 +241,22 @@ def clone_page_annotations(
     return ClonePlan(reader, writer, page_references, select).clone_annotations()
 
 
-def get_page_streams(pdf: bytes) -> List[bytes]:
+def get_page_count(pdf: bytes) -> int:
+    """
+    Counts the pages of a PDF.
+
+    Args:
+        pdf (bytes): The PDF as a bytes stream, or empty bytes for no PDF.
+
+    Returns:
+        int: The number of pages, 0 for empty bytes.
+    """
+    return len(PdfReader(BytesIO(pdf)).pages) if pdf else 0
+
+
+def get_page_streams(
+    pdf: bytes, get_full_name: Optional[Callable[[DictionaryObject], str]] = None
+) -> List[bytes]:
     """
     Splits a PDF into single-page PDF streams that keep their annotations.
 
@@ -239,6 +269,9 @@ def get_page_streams(pdf: bytes) -> List[bytes]:
 
     Args:
         pdf (bytes): The PDF as a bytes stream.
+        get_full_name (Optional[Callable[[DictionaryObject], str]]): Gives the
+            full name of a field with a name, for a `ParentCycleError`'s
+            `full_name_message`, as `ClonePlan` describes. Defaults to None.
 
     Returns:
         List[bytes]: A list of single-page PDF byte streams, one for each page.
@@ -247,7 +280,7 @@ def get_page_streams(pdf: bytes) -> List[bytes]:
         ValueError: If a page or one of its annotations refers to content of
             another page in a way that cannot be removed, or a field shared
             with another page has a `/Parent` cycle before an entry it
-            inherits.
+            inherits, which raises a `ParentCycleError`.
     """
     result = []
     page_count = len(PdfReader(BytesIO(pdf)).pages)
@@ -256,7 +289,9 @@ def get_page_streams(pdf: bytes) -> List[bytes]:
         writer = PdfWriter()
         page = reader.pages[index]
         reference = cast(IndirectObject, page.indirect_reference)
-        plan = ClonePlan(reader, writer, {reference.idnum: reference})
+        plan = ClonePlan(
+            reader, writer, {reference.idnum: reference}, get_full_name=get_full_name
+        )
         plan.guard(page, "", index + 1, (Parent, Annots, B))
         for key in (Annots, B):
             if key in page:
@@ -423,25 +458,6 @@ def find_pattern_match(pattern: dict, widget: dict | DictionaryObject) -> bool:
             return True
 
     return False
-
-
-def generate_unique_suffix() -> str:
-    """
-    Generates a unique suffix string for internal use, such as to avoid naming conflicts.
-
-    This function creates a random string of characters with a predefined length
-    (UNIQUE_SUFFIX_LENGTH) using a combination of ASCII letters, digits, and
-    punctuation characters (excluding hyphens).
-
-    Returns:
-        str: A unique suffix string.
-    """
-    return "".join(
-        [
-            choice(ascii_letters + digits + punctuation.replace("-", ""))
-            for _ in range(UNIQUE_SUFFIX_LENGTH)
-        ]
-    )
 
 
 def get_version(pdf: bytes) -> str | None:

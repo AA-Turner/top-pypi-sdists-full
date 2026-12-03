@@ -1,4 +1,4 @@
-"""Who the token belongs to, across every organization they are in."""
+"""Who the token belongs to, in every organization of that person."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class OrganizationMembership(Generic[M]):
-    """An organization the caller belongs to, and their role in it."""
+    """An organization that the caller belongs to, with the role of the caller."""
 
     # doc: sdk
     organization: Organization[M]
@@ -31,9 +31,9 @@ class OrganizationMembership(Generic[M]):
 
 @dataclass(frozen=True)
 class Caller(Generic[M]):
-    """The person the token belongs to.
+    """The person that the token belongs to.
 
-    Returned for a user token or a user API key; a service-account API key gets
+    A user token or a personal API key gets it. A workspace API key gets
     :class:`~dlthub_sdk.NotAuthorized` instead (see :meth:`~dlthub_sdk.Runtime.me`).
     :meth:`Organization.me` and :meth:`Workspace.me` answer for any caller.
     """
@@ -53,7 +53,7 @@ class Caller(Generic[M]):
     latest_organization: Organization[M]
     """The organization you used most recently."""
     organization_memberships: tuple[OrganizationMembership[M], ...]
-    """Every organization they belong to."""
+    """Every organization that the user belongs to, with the role of the user."""
 
     @staticmethod
     def _from_payload(ctx: _Ctx[Any], payload: MeResponse) -> Caller[Any]:

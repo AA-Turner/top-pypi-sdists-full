@@ -29,12 +29,7 @@ from .pins import render_pins_agent, render_pins_server, render_pins_typescript
 from .python import render_python
 from .samples import DESTINATION as SAMPLES_DESTINATION
 from .samples import list_sample_files, make_sample_copy_render, render_record_copy
-from .settings import (
-    GOLDEN_NAMES,
-    make_copy_render,
-    render_settings_stdlib,
-    render_settings_typescript,
-)
+from .settings import render_settings_stdlib
 from .trainer_metrics import render_trainer_metrics_python, render_trainer_metrics_typescript
 from .transcript_switch import render_transcript_switch_stdlib
 from .typescript import render_typescript
@@ -68,10 +63,6 @@ TARGETS = (
     Target("packages/core/src/generated/client-messages.ts", render_client_messages_typescript),
     Target("agent/src/probe/generated/transcript_switch.py", render_transcript_switch_stdlib),
     Target("agent/src/probe/generated/settings_vocabulary.py", render_settings_stdlib),
-    Target("packages/core/src/generated/settings.ts", render_settings_typescript),
-    # The Mac app's Rust writer reads these through the vendored @probe/core (plan app-never-waits S11).
-    Target("packages/core/src/settings/settings.schema.json", make_copy_render("settings.schema.json")),
-    *(Target(f"packages/core/src/settings/golden/{name}", make_copy_render(f"golden/{name}")) for name in GOLDEN_NAMES),
     # What a pane's code may call (pane_api/): the server's lint and data caps, the dashboard's frame.
     Target("app/projects/panes/generated/pane_api.py", render_pane_api_python),
     Target("dashboard/src/shared/generated/pane-api.generated.ts", render_pane_api_typescript),

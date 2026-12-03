@@ -47,7 +47,7 @@ def _cleanup_subprocess() -> None:
 
 def _cleanup_subprocess_with_spinner(app: bool = False) -> None:
     """Stop the local runtime, saying where and what it is while it stops
-    and once it has: a local agent runtime, or a local app runtime.
+    and once it has: a local agent, or a local app.
     """
     from agent_runtimes.agent.launch import stopped_said, stopping_said
 
@@ -422,14 +422,6 @@ def _start_agent_runtime_server(
 
         os.environ["AG_CHAT_DEBUG"] = "1"
 
-    # A runtime on this machine keeps its sessions on this machine, in the
-    # files of ~/.datalayer/sessions, unless the environment names the store.
-    import os as _os
-
-    from agent_runtimes.agents.session_store import STORE_VARIABLE
-
-    _os.environ.setdefault(STORE_VARIABLE, "file")
-
     # The runtime's token, drawn before its process starts, which inherits
     # it: its loopback is no proof of anybody, and the CLI signs its calls
     # with it (`runtime_auth`).
@@ -533,16 +525,16 @@ def _format_startup_info(
 
     if where:
         # On Datalayer: the runtime, and the relay on this machine reaching it.
-        add_row("Agent Runtime", f"{where}  {GRAY}(via http://{host}:{port}){RESET}")
+        add_row("Agent", f"{where}  {GRAY}(via http://{host}:{port}){RESET}")
     else:
-        add_row("Agent Runtime", f"http://{host}:{port}")
+        add_row("Agent", f"http://{host}:{port}")
 
     if info:
         agent_info = info.get("agent", {})
         sandbox_info = info.get("sandbox", {})
 
-        if agent_info.get("protocol"):
-            add_row("Protocol", str(agent_info["protocol"]))
+        if agent_info.get("transport"):
+            add_row("Transport", str(agent_info["transport"]))
         if agent_info.get("model"):
             add_row("Model", str(agent_info["model"]))
         if agent_info.get("codemode"):
@@ -650,7 +642,7 @@ def offered_agentspec_ids() -> list[str]:
     """The ids of the agents the catalogue offers, sorted: the ones `agent` offers.
 
     Enabled and listed: an enabled agent kept out of the pickers (``listed:
-    false``, agentspecs 0.0.187), as ``chat-agent``, runs by id only.
+    false``), as ``chat-agent``, runs by id only.
     """
     from agent_runtimes.specs.agents import list_agentspecs
 
@@ -964,9 +956,9 @@ def _session_named(
             )
             raise typer.Exit(1)
         chosen = candidates[0]
-    refused = why_not("resume", chosen, signed_in=bool(token))
-    if refused:
-        print(f"{GREEN_DARK}[ERROR]{RESET} {refused}", file=sys.stderr)
+    why = why_not("resume", chosen, signed_in=bool(token))
+    if why:
+        print(f"{GREEN_DARK}[ERROR]{RESET} {why}", file=sys.stderr)
         raise typer.Exit(1)
     return chosen
 
@@ -1009,9 +1001,6 @@ def _prompt_session(
             f"Session {plan.uid} lives on this machine: drop --runtime, which attaches on Datalayer."
         )
         raise typer.Exit(2)
-    if plan.session_store:
-        # Kept in files on this machine: its server reads them there.
-        os.environ["AGENT_RUNTIMES_SESSION_STORE"] = plan.session_store
     return plan
 
 
@@ -1039,7 +1028,7 @@ def _launch_on_datalayer(
     """A cloud runtime for the agent, or None to run it on this machine instead.
 
     What Datalayer offers is read through the SDK and shown first — the
-    credits left and the agent runtimes already running — then a running
+    credits left and the agents already running — then a running
     one is attached to (``runtime``, or chosen) or a new one is launched in
     an environment picked from the SDK's list, only those that can launch an
     agent selectable. No agentspec list: the runtime's agent is ``agent_id``
@@ -1077,7 +1066,7 @@ def _launch_on_datalayer(
         )
     except NotSignedIn:
         console.print(
-            "[yellow]Not signed in to Datalayer: run `datalayer login`, or set DATALAYER_API_KEY.[/yellow]"
+            "[yellow]Not signed in to Datalayer: run `datalayer signin`, or set DATALAYER_API_KEY.[/yellow]"
         )
         if interactive():
             import questionary
@@ -1205,7 +1194,7 @@ def run_prompts(
     minutes : int or None
         How long to reserve a new cloud runtime for (``--minutes``).
     keep : bool
-        Leave the cloud runtime running at the end (``--keep``).
+        Leave the cloud agent running at the end (``--keep``).
     port : int
         The local server's port, 0 for any free one.
     codemode : bool
@@ -1270,7 +1259,7 @@ def run_prompts(
                 )
             except NotSignedIn:
                 _say(
-                    "Not signed in to Datalayer: run `datalayer login`, or set DATALAYER_API_KEY."
+                    "Not signed in to Datalayer: run `datalayer signin`, or set DATALAYER_API_KEY."
                 )
                 return 1
             except (CloudRefused, RuntimeError, ValueError) as refused:
@@ -1299,7 +1288,7 @@ def run_prompts(
             )
             _subprocess_ref = process
             if not _wait_for_server("127.0.0.1", actual_port, timeout=60.0):
-                _say(f"The agent runtime for {agent_id} did not start on this machine.")
+                _say(f"The agent {agent_id} did not start on this machine.")
                 return 1
             server_url = f"http://127.0.0.1:{actual_port}"
             agent_name = DEFAULT_RUNTIME_AGENT_NAME
@@ -1309,17 +1298,14 @@ def run_prompts(
         from .tux import CliTux
 
         # Each thread of the prompt is a session of its agent — recorded,
-        # listed, paused and resumed — on a runtime that keeps them; an
-        # older one is talked to as before, and said.
+        # listed, paused and resumed.
         try:
-            agent_url, older = conversation_url(
+            agent_url = conversation_url(
                 server_url, agent_name, headers=runtime_headers()
             )
         except AgentRefused as refused:
             _say(str(refused))
             return 1
-        if older:
-            _say(older)
         tux = CliTux(
             agent_url=agent_url,
             server_url=server_url,
@@ -1441,13 +1427,13 @@ def main_callback(
     keep: bool = typer.Option(
         False,
         "--keep",
-        help="Leave the cloud runtime running when the session ends (with --cloud).",
+        help="Leave the cloud agent running when the session ends (with --cloud).",
     ),
     without_mcp_servers: bool = typer.Option(
         False,
         "--without-mcp-servers",
         help=(
-            "Configure the cloud runtime's agent with none of its MCP servers: "
+            "Configure the cloud agent with none of its MCP servers: "
             "their secrets are not asked for (with --cloud and --prompt)."
         ),
     ),
@@ -1464,7 +1450,7 @@ def main_callback(
         "--runtime",
         "-r",
         help=(
-            "Attach to an agent runtime already running on Datalayer, by its name "
+            "Attach to an agent already running on Datalayer, by its name "
             "(implies --cloud; nothing is launched). With --agentspec-id, its agent "
             "is made that agentspec's."
         ),
@@ -1537,7 +1523,7 @@ def main_callback(
 
         agent -a crawler             # On Datalayer: a cloud runtime, billed by the second
 
-        agent --runtime <name>       # Back to an agent runtime running on Datalayer
+        agent --runtime <name>       # Back to an agent running on Datalayer
 
         agent -a chat-agent --prompt "/models" --prompt "Hello"
 
@@ -1687,9 +1673,6 @@ def main_callback(
             except TeamResumeUnavailable as unavailable:
                 print(f"{GREEN_DARK}[ERROR]{RESET} {unavailable}", file=sys.stderr)
                 raise typer.Exit(1)
-        if plan.session_store:
-            # Kept in files on this machine: its server reads them there.
-            os.environ["AGENT_RUNTIMES_SESSION_STORE"] = plan.session_store
         if plan.agentspec_uid:
             # An agent's session: its agent is started, as
             # `agent specs run` starts it, and the session resumed on it.
@@ -1824,7 +1807,7 @@ def main_callback(
                     with Live(
                         Spinner(
                             "dots",
-                            text="[bold cyan]Starting agent runtime...[/bold cyan]",
+                            text="[bold cyan]Starting agent...[/bold cyan]",
                             style="cyan",
                         ),
                         console=console,
@@ -1844,7 +1827,7 @@ def main_callback(
                         live.update(
                             Spinner(
                                 "dots",
-                                text=f"[bold cyan]Waiting for agent runtime '{agent_id}' on port {actual_port}...[/bold cyan]",
+                                text=f"[bold cyan]Waiting for agent '{agent_id}' on port {actual_port}...[/bold cyan]",
                                 style="cyan",
                             )
                         )
@@ -1873,7 +1856,7 @@ def main_callback(
                         live.update(
                             Spinner(
                                 "dots",
-                                text="[bold green]Agent runtime ready![/bold green]",
+                                text="[bold green]Agent ready![/bold green]",
                                 style="green",
                             )
                         )
@@ -1990,13 +1973,10 @@ def main_callback(
 
                 server_url = f"http://127.0.0.1:{actual_port}"
                 # Each thread of the prompt is a session of its agent —
-                # recorded, listed, paused and resumed — on a runtime that
-                # keeps them; an older one is talked to as before, and said.
-                url, older = conversation_url(
+                # recorded, listed, paused and resumed.
+                url = conversation_url(
                     server_url, runtime_agent_name, headers=runtime_headers()
                 )
-                if older:
-                    startup_message = f"{startup_message}\n{GRAY}{older}{RESET}"
 
                 try:
                     # Use Rich-based TUX

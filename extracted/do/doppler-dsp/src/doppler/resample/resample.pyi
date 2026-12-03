@@ -7,39 +7,38 @@ from numpy.typing import NDArray
 
 @final
 class Resampler:
-    """Create a Resampler with the built-in 4096×19 Kaiser bank. The bank
-    provides ~60 dB alias rejection with 0.4/0.6 pass/stop normalised cutoffs.
-    Pass rate >= 1.0 to interpolate (upsample); pass rate < 1.0 to decimate
-    (downsample). For a custom bank use dp_Resampler_create_custom() instead
-    (from Python, pass bank=).
+    """Create a Resampler over an optional bank and an optional second bank:
+    the constructor Python's `Resampler(rate, bank, dbank)` calls, each absent
+    array arriving as NULL.
 
     Parameters
     ----------
     rate : float, default 1.0
-        Output-to-input sample rate ratio: finite and > 0
-        (dp_resamp_rate_ok()). Values >= 1.0 interpolate; values < 1.0
-        decimate. From Python it defaults to 1.0.
-    bank : NDArray[np.float32] or None
+        As dp_Resampler_create().
+    bank : NDArray[np.float32], default None
         Optional polyphase bank: a 2-D float32 array of shape (num_phases,
         num_taps), num_phases a power of two. Omit for the built-in 4096x19
         Kaiser bank.
+    dbank : NDArray[np.float32], default None
+        Optional second bank, of the bank's shape (the built-in bank's 4096x19
+        when bank is omitted): read beside it at the same arm by
+        execute_ctrl_pair(). The derivative-bank timing detector's derivative
+        arm (docs/design/ratesync-timing.md section 9.1).
 
     Raises
     ------
     ValueError
         If construction fails. The exception message is ``Resampler: invalid
         parameter (need rate finite and > 0; a bank of num_phases a power of
-        two <= 2^32, num_taps >= 1)``.
+        two <= 2^32, num_taps >= 1; a dbank of the bank's shape)``.
 
     Examples
     --------
     >>> from doppler.resample import Resampler
     >>> import numpy as np
-    >>> r = Resampler(rate=2.0)
-    >>> r.num_phases, r.num_taps
-    (4096, 19)
-    >>> r.rate
-    2.0
+    >>> b = np.ones((4, 3), np.float32)
+    >>> Resampler(rate=1.0, bank=b, dbank=2 * b).num_phases
+    4
 
     """
 
@@ -47,6 +46,7 @@ class Resampler:
         self,
         rate: float = 1.0,
         bank: npt.NDArray[np.float32] | None = None,
+        dbank: npt.NDArray[np.float32] | None = None,
     ) -> None: ...
     def execute(
         self,
@@ -155,6 +155,56 @@ class Resampler:
         -------
         int
             Always RESAMPLER_MAX_OUT.
+        """
+
+    def execute_ctrl_pair(
+        self,
+        x: npt.NDArray[np.complex64],
+        ctrl: npt.NDArray[np.float64],
+    ) -> tuple[NDArray[np.complex64], NDArray[np.complex64], NDArray[np.uint32]]:
+        """dp_Resampler_execute_ctrl(), also returning each output's
+        second-bank value and the arm both were read at
+        (dp_resamp_execute_ctrl_pair()).
+
+        The output is dp_Resampler_execute_ctrl()'s from the same state and
+        input, to a T-tap dot product's rounding (T * FLT_EPSILON * the arm's
+        sum of |taps| * max |x|): both run one body, but -O3 with fast math
+        reassociates each inlined copy's reduction in its own order (measured
+        at 1 float32 ULP). Beside it, the second bank's value at the same arm
+        over the same delay line (0 with no second bank), and the arm's index.
+        What the derivative-bank timing detector reads
+        (docs/design/ratesync-timing.md §9.1).
+
+        Parameters
+        ----------
+        x : npt.NDArray[np.complex64]
+            Input CF32 samples.
+        ctrl : npt.NDArray[np.float64]
+            Rate deviations, parallel to x.
+
+        Returns
+        -------
+        tuple[NDArray[np.complex64], NDArray[np.complex64], NDArray[np.uint32]]
+            The count written, or DP_ERR_INVALID (negative) when ctrl_len is
+            shorter than x_len, as dp_Resampler_execute_ctrl().
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a negative value. The exception message is
+            ``ctrl must be at least as long as x``, with the return code
+            appended (gh-869).
+
+        Examples
+        --------
+        >>> from doppler.resample import Resampler
+        >>> import numpy as np
+        >>> r = Resampler(rate=1.0)
+        >>> y, dy, arm = r.execute_ctrl_pair(np.ones(64, np.complex64),
+        ...                                  np.zeros(64))
+        >>> y.shape == dy.shape == arm.shape, float(abs(dy).max())
+        (True, 0.0)
+
         """
 
     def reset(self) -> None:
@@ -800,21 +850,22 @@ class HalfbandDecimatorR2C:
 
 @final
 class CIC:
-    """Create a 4-stage, M=1 CIC decimation filter. Allocates the state struct
-    on the heap and pre-computes the normalisation right-shift (CIC_N * log2(R)
-    bits). All integrator and comb accumulators are zeroed; the first output
-    arrives after R input samples. Returns NULL for invalid R or OOM. Input
-    amplitude is bounded: |Re| and |Im| <= 2.0. A component beyond +-2.0 is
-    clipped at the boundary before any filtering; the sample stream gives no
-    sign of it, so check the sticky clipped flag. Unlike doppler's
-    floating-point blocks this one is not scale-free -- scale the input into
-    range first.
+    """Create a CIC decimation filter of CIC_N stages. Allocates the state
+    struct on the heap and pre-computes the normalisation right-shift (CIC_N *
+    log2(R) bits). All integrator and comb accumulators are zeroed; the first
+    output arrives after R input samples. Returns NULL for invalid R or OOM.
+    The filter is built at CIC_PRECISION_DEFAULT with that precision's
+    headroom, so its input is bounded at CIC_PAPR_WIDE (dp_cic_set_precision(),
+    dp_cic_set_headroom_bits()). A component at or beyond it is clipped at the
+    boundary before any filtering; the sample stream gives no sign of it, so
+    check the sticky clipped flag. Unlike doppler's floating-point blocks this
+    one is not scale-free -- scale the input into range first.
 
     Parameters
     ----------
     R : int, default 16
-        Decimation ratio. Must be a power of two in `[2, 2048]` (`CIC_R_MAX`).
-        Returns NULL for R=0, non-power-of-two, or a ratio above that cap.
+        Decimation ratio. Must be a power of two from 2 to CIC_R_MAX. Returns
+        NULL for R=0, non-power-of-two, or a ratio above that cap.
 
     Examples
     --------
@@ -872,17 +923,20 @@ class CIC:
         out: npt.NDArray[np.complex64] | None = None,
     ) -> NDArray[np.complex64]:
         """Decimate a block of CF32 samples through the CIC pipeline. Each
-        sample is converted to offset-binary UQ16, pushed through CIC_N
-        integrators (unsigned wrapping), and when the phase counter reaches R
-        the integrated value is passed through CIC_N M=1 comb stages and
-        converted back to CF32. State persists between calls. Feeding blocks
-        that are multiples of R gives predictable output counts (exactly n_in/R
-        samples per block).
+        sample is converted to the filter's integer word (dp_cic_get_bits()),
+        pushed through CIC_N integrators (unsigned wrapping), and when the
+        phase counter reaches R the integrated value is passed through CIC_N
+        one-sample combs and converted back to CF32. State persists between
+        calls. A fresh or reset filter starts from silence: its first CIC_N - 1
+        outputs are the filter filling with the input, and silence in gives
+        exact zeros out from the first one. Feeding blocks that are multiples
+        of R gives predictable output counts (exactly n_in/R samples per
+        block).
 
         Parameters
         ----------
         x : npt.NDArray[np.complex64]
-            CF32 input block, |Re| and |Im| <= 2.0 (clipped otherwise).
+            CF32 input block, inside the full scale (clipped otherwise).
         out : npt.NDArray[np.complex64] | None
             Output buffer; must hold at least max_out elements.
 
@@ -895,21 +949,23 @@ class CIC:
 
         Notes
         -----
-        **Input amplitude is bounded: |Re| and |Im| <= 2.0.** A component
-        beyond +-2.0 is clipped at the boundary before filtering; the sample
-        stream gives no sign of it, so check the sticky clipped flag. Scale the
-        input into range first; see the file header.
+        **Input amplitude is bounded** by dp_cic_get_full_scale(), 4.0 as
+        built: a component scaled past the word's top, or below its bottom, is
+        clipped at the boundary before filtering; the sample stream gives no
+        sign of it, so check the sticky clipped flag. Scale the input into
+        range first; see the file header.
 
         Examples
         --------
         >>> from doppler.resample import CIC
         >>> import numpy as np
         >>> cic = CIC(R=16)
-        >>> for _ in range(4):
-        ...     _ = cic.decimate(np.zeros(16, dtype=np.complex64))
-        >>> y = cic.decimate(np.zeros(16, dtype=np.complex64))
-        >>> y.tolist(), y.dtype
-        ([0j], dtype('complex64'))
+        >>> y = cic.decimate(np.zeros(64, dtype=np.complex64))
+        >>> y.tolist(), y.dtype                 # silence in, zeros from the first
+        ([0j, 0j, 0j, 0j], dtype('complex64'))
+        >>> ones = cic.decimate(np.ones(96, dtype=np.complex64))
+        >>> [round(float(v.real), 3) for v in ones]  # then the filter fills
+        [0.059, 0.562, 0.972, 1.0, 1.0, 1.0]
 
         """
 
@@ -997,13 +1053,68 @@ class CIC:
         """
 
     @property
+    def precision(self) -> int:
+        """The input word the filter is built for: 16 (a 16-bit word, full
+        scale 2.0: the filter as it was before it had a precision), 32 (a
+        32-bit word, or the widest the register has left past R = 256) or 64
+        (the widest the register has left, the default); 32 and 64 start with
+        full scale 4.0. Setting it sets that precision's headroom and resets
+        the filter. Raises ValueError, changing nothing, for any other value.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_cic_set_precision`` refuses the value by
+            returning non-zero. The exception message is ``CIC: precision is
+            16, 32 or 64``, with the return code appended.
+        """
+    @precision.setter
+    def precision(self, value: int) -> None: ...
+    @property
+    def headroom_bits(self) -> int:
+        """Bits of the input word above unit amplitude: full scale is
+        2**headroom_bits. The rest of the word is precision, so each bit of
+        headroom doubles `step`. Setting `precision` puts it back to that
+        precision's own (1 at 16, 2 at 32 and 64). Setting it resets the
+        filter. Raises ValueError, changing nothing, outside 0 to
+        CIC_HEADROOM_BITS_MAX.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_cic_set_headroom_bits`` refuses the value by
+            returning non-zero. The exception message is ``CIC: headroom_bits
+            is outside what dp_cic_headroom_bits_ok() accepts (0 to
+            CIC_HEADROOM_BITS_MAX)``, with the return code appended.
+        """
+    @headroom_bits.setter
+    def headroom_bits(self, value: int) -> None: ...
+    @property
+    def bits(self) -> int:
+        """The input word's width in bits, sign included: the precision, or 64
+        - 4*log2(R) when the register has less than that left.
+        """
+
+    @property
+    def full_scale(self) -> float:
+        """The input bound, 2**headroom_bits: a component at or beyond it is
+        clipped.
+        """
+
+    @property
+    def step(self) -> float:
+        """The input's step: a component smaller than this reads zero.
+        full_scale / 2**(bits - 1).
+        """
+
+    @property
     def clipped(self) -> bool:
-        """True if any input component has exceeded the +-2.0 bound since the
-        last reset(). Sticky, and free to read: the CIC's boundary comparisons
-        run on every sample anyway, so it records something the sample stream
-        cannot tell you -- a clipped stream still looks entirely plausible
-        (finite, no NaN, merely distorted), so this flag is the only reliable
-        check.
+        """True if any input component has reached the bound (`full_scale`)
+        since the last reset(). Sticky, and free to read: the CIC's boundary
+        comparisons run on every sample anyway, so it records something the
+        sample stream cannot tell you -- a clipped stream still looks entirely
+        plausible (finite, no NaN, merely distorted), so this flag is the only
+        reliable check.
         """
 
     def destroy(self) -> None:
@@ -1352,12 +1463,64 @@ class RateConverter:
     @property
     def clipped(self) -> bool:
         """True if any planned CIC stage has clipped its input since the last
-        `reset()`. The cascade inherits the CIC's input bound (`|Re|`, `|Im| <=
-        2.0`) whenever `stages` names a CIC -- any decimation by 8 or more. The
-        clip is invisible in the samples (finite, no NaN, merely distorted), so
-        this is the only reliable check, and it is free: the boundary
-        comparisons run on every sample regardless. Always False for a cascade
-        with no CIC stage -- those plans are scale-free.
+        `reset()`. The cascade inherits the CIC's input bound (`full_scale`)
+        whenever `stages` names a CIC -- any decimation by 8 or more. The clip
+        is invisible in the samples (finite, no NaN, merely distorted), so this
+        is the only reliable check, and it is free: the boundary comparisons
+        run on every sample regardless. Always False for a cascade with no CIC
+        stage -- those plans are scale-free.
+        """
+
+    @property
+    def cic_precision(self) -> int:
+        """The input word every CIC stage this converter plans is given: 16 (a
+        16-bit word, full scale 2.0), 32 (a 32-bit word, or the widest the
+        stage's registers have left) or 64 (the widest they have left, the
+        default); 32 and 64 start at full scale 4.0. It holds across a re-plan,
+        and a plan with no CIC keeps it for one that has. Setting it sets that
+        precision's headroom and resets the converter. Raises ValueError,
+        changing nothing, for any other value.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_RateConverter_set_cic_precision`` refuses
+            the value by returning non-zero. The exception message is
+            ``RateConverter: cic_precision is 16, 32 or 64``, with the return
+            code appended.
+        """
+    @cic_precision.setter
+    def cic_precision(self, value: int) -> None: ...
+    @property
+    def cic_headroom_bits(self) -> int:
+        """Bits of the CIC stages' input word above unit amplitude:
+        `full_scale` is 2**cic_headroom_bits when the plan has a CIC, and
+        `step` doubles with each bit. Setting `cic_precision` puts it back to
+        that precision's own. Setting it resets the converter. Raises
+        ValueError, changing nothing, outside 0 to CIC_HEADROOM_BITS_MAX.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_RateConverter_set_cic_headroom_bits``
+            refuses the value by returning non-zero. The exception message is
+            ``RateConverter: cic_headroom_bits is outside what
+            dp_cic_headroom_bits_ok() accepts (0 to CIC_HEADROOM_BITS_MAX)``,
+            with the return code appended.
+        """
+    @cic_headroom_bits.setter
+    def cic_headroom_bits(self, value: int) -> None: ...
+    @property
+    def full_scale(self) -> float:
+        """The input bound of this plan: a component at or beyond it is
+        clipped. The CIC stage's full scale, 4.0 as built; `inf` for a plan
+        with no CIC stage, which is scale-free.
+        """
+
+    @property
+    def step(self) -> float:
+        """The input step of this plan: a component smaller than it reads zero.
+        The CIC stage's step; 0.0 for a plan with no CIC stage.
         """
 
     @property
@@ -1437,7 +1600,8 @@ class RateConverter:
 
 @final
 class MatchedRateConverter:
-    """Create a rate converter whose terminal stage IS a matched filter.
+    """Create a rate converter whose terminal stage IS a matched filter,
+    choosing which arms the bank is built from.
 
     Parameters
     ----------
@@ -1467,6 +1631,15 @@ class MatchedRateConverter:
         Terminal-stage arms; a power of two from 2 to RESAMP_MAX_PHASES (2^32),
         the most the terminal resampler's 32-bit phase word can address. Sets
         the fractional timing resolution to `1/num_phases` of an output period.
+    arms : Literal["sampled", "symbol", "unit_noise"], default "sampled"
+        Which arms the bank is built from. "sampled" samples the pulse at each
+        arm's lag, which is what Gardner and the DTTL read. "symbol" and
+        "unit_noise" give the rectangle the optimum arm for each edge position,
+        solved from the converter's own response: "symbol" returns a lone
+        symbol as 1, and "unit_noise" passes white noise at unit power, so the
+        output's power peaks at the true timing. The root-raised cosine keeps
+        its sampled arms under all three.
+        One of ``"sampled"``, ``"symbol"``, ``"unit_noise"``.
 
     Raises
     ------
@@ -1486,10 +1659,16 @@ class MatchedRateConverter:
 
     Examples
     --------
-    Create with defaults:
-
+    >>> import numpy as np
     >>> from doppler.resample import MatchedRateConverter
-    >>> obj = MatchedRateConverter()
+    >>> rng = np.random.default_rng(1)
+    >>> b = 2 * rng.integers(0, 2, (2, 1 << 16)) - 1
+    >>> x = ((b[0] + 1j * b[1]) / np.sqrt(2)).astype(np.complex64)
+    >>> mf = MatchedRateConverter(0.99, compensate=0, pulse="iandd",
+    ...                           pulse_sps=4, arms="unit_noise")
+    >>> y = mf.execute(x)
+    >>> round(float(np.mean(np.abs(y[64:]) ** 2)), 2)
+    1.0
 
     """
 
@@ -1502,6 +1681,7 @@ class MatchedRateConverter:
         span: int = 8,
         pulse_sps: float = 2.0,
         num_phases: int = 1024,
+        arms: Literal["sampled", "symbol", "unit_noise"] = "sampled",
     ) -> None: ...
     def execute(
         self,
@@ -1768,12 +1948,64 @@ class MatchedRateConverter:
     @property
     def clipped(self) -> bool:
         """True if any planned CIC stage has clipped its input since the last
-        `reset()`. The cascade inherits the CIC's input bound (`|Re|`, `|Im| <=
-        2.0`) whenever `stages` names a CIC -- any decimation by 8 or more. The
-        clip is invisible in the samples (finite, no NaN, merely distorted), so
-        this is the only reliable check, and it is free: the boundary
-        comparisons run on every sample regardless. Always False for a cascade
-        with no CIC stage -- those plans are scale-free.
+        `reset()`. The cascade inherits the CIC's input bound (`full_scale`)
+        whenever `stages` names a CIC -- any decimation by 8 or more. The clip
+        is invisible in the samples (finite, no NaN, merely distorted), so this
+        is the only reliable check, and it is free: the boundary comparisons
+        run on every sample regardless. Always False for a cascade with no CIC
+        stage -- those plans are scale-free.
+        """
+
+    @property
+    def cic_precision(self) -> int:
+        """The input word every CIC stage this converter plans is given: 16 (a
+        16-bit word, full scale 2.0), 32 (a 32-bit word, or the widest the
+        stage's registers have left) or 64 (the widest they have left, the
+        default); 32 and 64 start at full scale 4.0. It holds across a re-plan,
+        and a plan with no CIC keeps it for one that has. Setting it sets that
+        precision's headroom and resets the converter. Raises ValueError,
+        changing nothing, for any other value.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_RateConverter_set_cic_precision`` refuses
+            the value by returning non-zero. The exception message is
+            ``RateConverter: cic_precision is 16, 32 or 64``, with the return
+            code appended.
+        """
+    @cic_precision.setter
+    def cic_precision(self, value: int) -> None: ...
+    @property
+    def cic_headroom_bits(self) -> int:
+        """Bits of the CIC stages' input word above unit amplitude:
+        `full_scale` is 2**cic_headroom_bits when the plan has a CIC, and
+        `step` doubles with each bit. Setting `cic_precision` puts it back to
+        that precision's own. Setting it resets the converter. Raises
+        ValueError, changing nothing, outside 0 to CIC_HEADROOM_BITS_MAX.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_RateConverter_set_cic_headroom_bits``
+            refuses the value by returning non-zero. The exception message is
+            ``RateConverter: cic_headroom_bits is outside what
+            dp_cic_headroom_bits_ok() accepts (0 to CIC_HEADROOM_BITS_MAX)``,
+            with the return code appended.
+        """
+    @cic_headroom_bits.setter
+    def cic_headroom_bits(self, value: int) -> None: ...
+    @property
+    def full_scale(self) -> float:
+        """The input bound of this plan: a component at or beyond it is
+        clipped. The CIC stage's full scale, 4.0 as built; `inf` for a plan
+        with no CIC stage, which is scale-free.
+        """
+
+    @property
+    def step(self) -> float:
+        """The input step of this plan: a component smaller than it reads zero.
+        The CIC stage's step; 0.0 for a plan with no CIC stage.
         """
 
     @property

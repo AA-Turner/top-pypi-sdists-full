@@ -933,6 +933,7 @@ DatasetsBatchResponseActiveJob = TypedDict(
     {
         "id": str,
         "operation": NotRequired[Literal["blur"]],
+        "model": NotRequired[str],
         "preview": NotRequired[bool],
         "confidence": float,
         "boxScale": float,
@@ -969,6 +970,7 @@ DatasetsBatchResponseLastRun = TypedDict(
     {
         "id": str,
         "operation": NotRequired[Literal["blur"]],
+        "model": NotRequired[str],
         "preview": NotRequired[bool],
         "confidence": float,
         "boxScale": float,
@@ -3637,6 +3639,7 @@ ModelsTrainingResponseJob = TypedDict(
         "trainArgs": ModelsTrainingResponseJobTrainArgs | None,
         "epochMetrics": dict[str, Any] | None,
         "error": ModelsTrainingResponseJobError | None,
+        "console": NotRequired[list[str]],
         "createdAt": str,
         "updatedAt": str,
     },

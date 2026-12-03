@@ -13,9 +13,9 @@ T = TypeVar("T", bound="ComputeServerBilling")
 
 @_attrs_define
 class ComputeServerBilling:
-    """How a machine is paid for (W43-47, `docs/687`). `term` machines are charged ahead by a per-machine subscription.
-    `metered` machines are charged per started hour from the account balance, at the rate pinned when they were ordered,
-    and a calendar month never costs more than `monthly_cap_minor`.
+    """How a machine is paid for. `term` machines are charged ahead by a per-machine subscription. `metered` machines are
+    charged per started hour from the account balance, at the rate pinned when they were ordered, and a calendar month
+    never costs more than `monthly_cap_minor`.
 
         Attributes:
             mode (ComputeServerBillingMode):

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Optional, Union
 
+from ...seed import HYBRID_ROUTES_STREAM, derived_seed
 from ...utils.clearance import _offset_of, actor_box_centre
 from ..base import (
     SimulationFidelity,
@@ -43,7 +44,7 @@ from ..config import TrafficManagerBackendConfig
 from ..fidelity import FidelityCandidate, MesoscopicConfig, plan_fidelity
 from ..mesoscopic import MesoscopicTraffic
 from ..parameters import VEHICLE_PARAMETER_BACKENDS, VehicleParameters
-from ..traffic_manager import TrafficManagerBackend, _frame_of
+from ..traffic_manager import TrafficManagerBackend, _Draws, _frame_of
 from .backend import world_opendrive
 from .config import check_text, resolve_cache_dir
 from .geometry import Pose2D, box_centre_to_origin, carla_to_sumo, sumo_to_carla
@@ -158,6 +159,10 @@ class _Parked:
     #: (m, CARLA's ``bounding_box.location``): where the model has its box
     #: centre, this says where its origin -- what CARLA spawns -- goes.
     box_offset: tuple[float, float] = (0.0, 0.0)
+    #: Its own draws of the vehicle parameters and its driver's quantile of
+    #: the sight speed, given again when it comes back rather than drawn
+    #: anew (#2823); ``None``: it had none yet.
+    draws: Optional[_Draws] = None
 
 
 class HybridTrafficBackend(TrafficManagerBackend):
@@ -233,7 +238,11 @@ class HybridTrafficBackend(TrafficManagerBackend):
         self._roads = MesoRoads(sumolib.net.readNet(str(net_file)))
         self._step_s = float(context.fixed_delta_seconds)
         # Routes from a stream of their own: the same seed, the same routes.
-        self._route_rng = random.Random(context.random_seed + 2)
+        # A stream of the run's seed (derived_seed), not seed + 2, which was
+        # run seed + 2's TrafficManager draws (#2798).
+        self._route_rng = random.Random(
+            derived_seed(context.random_seed, HYBRID_ROUTES_STREAM)
+        )
         out = run_output_dir(context)
         # SUMO itself only for its mesoscopic model: the queue model needs
         # sumolib and the network, not a SUMO installation.
@@ -353,6 +362,14 @@ class HybridTrafficBackend(TrafficManagerBackend):
                     z = pose.z if elevated else None
                     out[handle] = (pose.x, pose.y, z)
         return out
+
+    def _parked_draws(self) -> list[_Draws]:
+        """The draws of the vehicles out of CARLA: a run-wide override draws
+        for them too, in their turn, so they come back with it and the
+        vehicles after them draw what they would have (#2823)."""
+        return [
+            parked.draws for parked in self._parked.values() if parked.draws is not None
+        ]
 
     def remove_background(self, world: "carla.World", handle: str) -> None:
         """Take a background vehicle out of the run, wherever it is."""
@@ -483,7 +500,8 @@ class HybridTrafficBackend(TrafficManagerBackend):
         if found is None:
             return False
         edge, offset = found
-        speed_kmh = self._exact_kmh.get(int(actor.id))
+        actor_id = int(actor.id)
+        speed_kmh = self._exact_kmh.get(actor_id)
         try:
             meso.add(
                 handle,
@@ -496,7 +514,11 @@ class HybridTrafficBackend(TrafficManagerBackend):
         except ValueError as exc:
             logger.debug("hybrid: %s stays in CARLA: %s", handle, exc)
             return False
-        self._parked[handle] = _Parked(blueprint, speed_kmh, box_offset)
+        # The same driver when it comes back: its draws are kept by its
+        # handle, as its actor id is not (#2823).
+        self._parked[handle] = _Parked(
+            blueprint, speed_kmh, box_offset, self._take_draws(actor_id)
+        )
         # Out of CARLA as any background vehicle leaves it.
         super().remove_background(world, handle)
         self._level_changes[0] += 1
@@ -527,6 +549,7 @@ class HybridTrafficBackend(TrafficManagerBackend):
             parked.speed_kmh,
             meso.speed(handle, now),
             handle,
+            parked.draws,
         )
         if spawned is None:
             return False

@@ -19,7 +19,7 @@ class ListNatRateLimitRulesResponseBody(DaraModel):
     ):
         # The maximum number of entries returned.
         self.max_results = max_results
-        # The NAT gateway instance ID.
+        # The instance ID of the NAT gateway.
         self.nat_gateway_id = nat_gateway_id
         # The token that is used for the next query. Valid values:
         # - If **NextToken** is empty, no next query is to be sent.
@@ -106,8 +106,8 @@ class ListNatRateLimitRulesResponseBodyRuleInfos(DaraModel):
         self.bandwidth_limit = bandwidth_limit
         # The source match type of the rate limiting rule. Valid values:
         # 
-        # - **CIDR**: CIDR block match. This is the default value.
-        # - **TUNNEL**: tunnel match. If this value is specified, a corresponding SNAT rule of the TUNNEL type must exist.
+        # - **CIDR**: CIDR block match (default value).
+        # - **TUNNEL**: Tunnel match. If this value is specified, a corresponding SNAT rule of the TUNNEL type must exist.
         self.match_type = match_type
         # The description of the rate limiting rule.
         self.rule_description = rule_description
@@ -118,11 +118,11 @@ class ListNatRateLimitRulesResponseBodyRuleInfos(DaraModel):
         # The source CIDR blocks of the rate limiting rule.
         self.source_cidrs = source_cidrs
         # The status of the rate limiting rule. Valid values:
-        # - **Created**: The rule is available.
-        # - **Deleting**: The rule is being deleted.
-        # - **Modifying**: The rule is being modified.
+        # - **Created**: Available.
+        # - **Deleting**: Being deleted.
+        # - **Modifying**: Being modified.
         self.status = status
-        # The tunnel index. If the MatchType parameter is set to TUNNEL, a corresponding SNAT rule must exist.
+        # The tunnel index. If MatchType is set to TUNNEL, a corresponding SNAT rule must exist.
         self.tunnel_index = tunnel_index
 
     def validate(self):

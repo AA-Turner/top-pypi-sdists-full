@@ -54,7 +54,7 @@ OWNER, AGENT, ANON, STRANGER = 'owner', 'agent', 'anon', 'stranger'
 # make it conditional on a setting, and never let a document turn an entry off.
 DENIED = (
     (r'POST', r'^/api/tasks/\d+/resume$', 'resuming previous work is the owner\'s choice'),
-    # an agent never answers its own question - and an answer now lets a held ask go (hooks.ask, 2026-09-28)
+    # an agent never answers its own question - and an answer now lets a held ask go (reasonnet ask_user)
     (r'POST', r'^/api/tasks/\d+/worker/(answer|answers|release)$', 'answering an agent\'s question is the owner\'s'),
     (r'POST', r'^/api/tasks/\d+/view-answer$', "his pick on a view the agent showed is his press (viewspec.answer)"),
     # a chat bound to an agent is a door other people talk through, and the agent's words leave by it (agentchannels.py)
@@ -172,6 +172,9 @@ OWNER_ONLY = (
     # his presses on a turn and a post card (2026-11-22): Try again under a turn that stopped, and a post put up through the agent's browser
     (r'POST', r'^/api/tasks/\d+/again$', "Try again under a turn - his press, never an agent's"),
     (r'POST', r'^/api/tasks/\d+/page/open$', "Open the page on a page step's card - his press brings back the step's run and browser, never an agent's"),
+    # the browser view's own bar and a chat link (2026-12-01): his Back/Forward/Reload/tabs, and a link he pressed - the agent drives its tab itself
+    (r'POST', r'^/api/terminals/[^/]+/browser/nav$', "Back, Forward, Reload and the tabs on the browser view's bar - his press, never an agent's"),
+    (r'POST', r'^/api/tasks/\d+/browser/open$', "A web link he pressed in the chat, opened in the task's browser - his press, never an agent's"),
     (r'POST', r'^/api/reviews/\d+/via-browser$', "Post via the browser on a post card - his press, never an agent's"),
     (r'POST', r'^/api/reviews/\d+/by-email$', "Reply by email with the file - re-addresses a reply to his mail, his press"),
     # a clock the routine editor holds, said in words (reports.schedule_words) - it writes nothing, but it is the page's, not an agent's

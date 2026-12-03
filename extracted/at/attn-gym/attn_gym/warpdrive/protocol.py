@@ -12,10 +12,15 @@ from types import FrameType
 import cutlass
 from cutlass._mlir import ir
 
+from attn_gym.warpdrive._copy_drain import mark_copy_drain_site
+
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 _CONTEXTLIB = os.path.abspath(contextlib.__file__)  # frames of @contextmanager wrappers
 # CuTeDSL calls into this package when it carries a value through a dynamic region.
 _CUTEDSL_DIR = os.path.dirname(os.path.abspath(cutlass.__file__)) + os.sep
+
+
+PTX = "https://docs.nvidia.com/cuda/parallel-thread-execution/index.html"  # rule citations
 
 
 class ProtocolError(Exception):
@@ -27,9 +32,11 @@ class ProtocolError(Exception):
 #   fence     accesses annotated inside the block are left out of the fence check (fences.py)
 #   liveness  channel and barrier ops inside the block are invisible to the liveness check,
 #             which reports the kernel unverified instead of checking them
+#   bounds    tensor indices inside the block are not checked in a checked=True build
+#   copy-drain  one native S-to-T copy is identified in line-info PTX for the teardown check
 # Use a span across a counted loop. ``signal=False`` omits the signal, not the handle close.
 # Leave alias accesses unannotated, carry a Token, or use raw barriers.
-CHECKS = ("tma", "fence", "liveness")
+CHECKS = ("tma", "fence", "liveness", "bounds", "copy-drain")
 
 
 @dataclass
@@ -43,13 +50,50 @@ class OptOut:
     suppressed: list = field(default_factory=list)
 
     def describe(self) -> str:
-        what = "; ".join(sorted(set(self.suppressed))) or "nothing (stale opt-out?)"
+        nothing = "nothing (stale opt-out?)"
+        if self.check == "bounds":  # a build without the checks has none to suppress
+            nothing = "index checks of a checked build"
+        what = "; ".join(sorted(set(self.suppressed))) or nothing
         who = f"{self.role}: " if self.role else ""
         return f"unchecked {self.check} @ {self.site}: {who}{self.reason!r} -> {what}"
 
 
+# What a managed synchronization's ``skip_fence=`` may name: the tcgen05 thread-sync fence before
+# its arrival, the one after its wait, or both (thread_sync.py).
+FENCE_SKIPS = ("before", "after", "both")
+
+
+@dataclass
+class FenceSkip:
+    """A per-call opt-out of automatic tcgen05 thread-sync work, with its reason, site and the
+    instructions it suppressed. ``skips`` holds ``"before"``/``"after"`` (thread-sync fences)
+    or ``"wait::ld"``/``"wait::st"`` (teardown waits). The synchronization itself, other
+    completion waits and every check stay."""
+
+    skips: tuple[str, ...]
+    reason: str
+    site: str
+    op: str
+    role: str | None = None
+    suppressed: list = field(default_factory=list)
+
+    def covers(self, kind: str) -> bool:
+        return kind in self.skips
+
+    def suppress(self, kind: str, role: str):
+        self.role = self.role or role
+        self.suppressed.append(kind)
+
+    def describe(self) -> str:
+        """Two lines: what was skipped where, then the reason (kept apart so neither runs long)."""
+        what = ", ".join(sorted(set(self.suppressed))) or "nothing (not a tcgen05 role?)"
+        who = f"{self.role}: " if self.role else ""
+        skips = "+".join(self.skips)
+        return f"skip {skips} @ {self.site} ({self.op}): {who}skipped {what}\n  {self.reason!r}"
+
+
 _ACTIVE: list[OptOut] = []  # innermost last; tracing is single-threaded
-_SEEN: list[OptOut] = []  # every opt-out entered since the last take_opt_outs()
+_SEEN: list[OptOut | FenceSkip] = []  # every opt-out entered since the last take_opt_outs()
 _ROLE: list = []  # the RoleTrace of the role being traced (alias.py's ordering wrappers)
 
 
@@ -80,24 +124,85 @@ def unchecked(check: str, *, reason: str):
         raise ValueError(f"unknown check {check!r}; one of {CHECKS}")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("unchecked(...) needs a non-empty reason")
+    if check == "copy-drain" and active_opt_out(check) is not None:
+        raise ProtocolError("unchecked('copy-drain') sites cannot be nested")
     opt = OptOut(check, reason, user_site())
     _SEEN.append(opt)
     _ACTIVE.append(opt)
     try:
-        yield opt
+        if check == "copy-drain":
+            line = len(_SEEN)
+            with mark_copy_drain_site(opt.site, line):
+                yield opt
+            if trace := current_trace():
+                opt.role = trace.role_name
+            opt.suppressed.append(f"tcgen05.cp (PTX audit site {line})")
+        else:
+            yield opt
     finally:
         _ACTIVE.remove(opt)
+
+
+def fence_skip(skip_fence: str | None, reason: str | None, op: str, allowed=FENCE_SKIPS):
+    """The ``FenceSkip`` of one managed synchronization's ``skip_fence=..., reason=...``
+    keywords, or None for ``skip_fence=None`` (a reason alone is ignored, so a call can skip
+    conditionally). ``allowed``: the fences ``op`` emits."""
+    if skip_fence is None:
+        return None
+    if skip_fence not in allowed:
+        raise ValueError(f"{op}: skip_fence={skip_fence!r}; one of {allowed}")
+    return _skip(("before", "after") if skip_fence == "both" else (skip_fence,), reason, op)
+
+
+def teardown_skip(waits: str, reason: str) -> FenceSkip:
+    """The ``FenceSkip`` of ``TmemView.skip_teardown_drain(waits, reason=...)``."""
+    kinds = {"load": ("wait::ld",), "store": ("wait::st",), "both": ("wait::ld", "wait::st")}
+    if waits not in kinds:
+        raise ValueError(f"skip_teardown_drain({waits!r}); one of {tuple(kinds)}")
+    return _skip(kinds[waits], reason, "TMEM teardown drain")
+
+
+def _skip(skips: tuple[str, ...], reason, op: str) -> FenceSkip:
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError(f"{op}: a skip needs a non-empty reason")
+    skip = FenceSkip(skips, reason, user_site(), op)
+    _SEEN.append(skip)
+    return skip
 
 
 def active_opt_out(check: str) -> OptOut | None:
     return next((o for o in reversed(_ACTIVE) if o.check == check), None)
 
 
-def take_opt_outs() -> list[OptOut]:
+def take_opt_outs() -> list[OptOut | FenceSkip]:
     """Opt-outs entered since the last call (the kernel collects them once per trace)."""
     seen = list(_SEEN)
     _SEEN.clear()
     return seen
+
+
+_compiles = 0  # compile_scope() blocks in progress
+
+
+@contextmanager
+def compile_scope():
+    """The opt-outs entered inside belong to the kernel compiled there, including those of its
+    launch function, which runs before its roles are traced. An enclosing compile's are set
+    aside, the blocks it is inside of too: they are about its code, not this kernel's."""
+    global _SEEN, _ACTIVE, _compiles
+    outer, active = _SEEN, _ACTIVE
+    _SEEN, _ACTIVE = [], []
+    _compiles += 1
+    try:
+        yield
+    finally:
+        _compiles -= 1
+        _SEEN, _ACTIVE = outer, active
+
+
+def compiling() -> bool:
+    """Whether a compile_scope() is open, which restores trace state if the trace fails."""
+    return _compiles > 0
 
 
 def _user_frame(frame: FrameType | None = None) -> FrameType | None:
@@ -334,7 +439,15 @@ class Lifetime:
 class RoleTrace:
     """Live-resource and event bookkeeping for one traced role instance."""
 
-    def __init__(self, role_name: str, log: ProtocolLog | None, ranges=None, waits: bool = True):
+    def __init__(
+        self,
+        role_name: str,
+        log: ProtocolLog | None,
+        ranges=None,
+        waits: bool = True,
+        instance=None,
+        instances: int = 1,
+    ):
         self.role_name = role_name
         self.log = log
         self.ranges = ranges  # the trace backend's ranges of this role (tracing.py), or None
@@ -346,6 +459,12 @@ class RoleTrace:
         # One record for the trace checks: channel ops, handle lifetimes, accesses and ordering.
         self.events: list[Event] = []
         self.open_turns: set[str] = set()  # turnstiles whose turn this role holds here
+        self.instance = instance  # a shared body's runtime instance index (kernel._dispatch)
+        self.instances = instances  # the instances this trace stands for
+        # The role issues tcgen05 operations (a Tmem or Umma role): its managed waits and
+        # signals take the tcgen05 thread-sync fences (thread_sync.before_sync/after_sync).
+        self.tcgen05 = False
+        self.teardown_skip = None  # TmemView.skip_teardown_drain's FenceSkip
         self._blocks: list = []  # (block, key, kind) of every region an event was recorded in
         self.root = current_block()
 

@@ -13,6 +13,7 @@ import itertools
 import json
 import logging
 import math
+import numbers
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence, Union
@@ -39,7 +40,7 @@ from ..pedestrian.skeleton import Vector, directions_from_joints
 from ..prepare.declare import need_prepare
 from ..prepare.pool import running_backend
 from ..kinematics.walker_motion import world_seconds
-from ..seed import check_seed, resolve_seed
+from ..seed import SMART_PEDESTRIAN_STREAM, check_seed, derived_seed, resolve_seed
 from .base import BaseAction, TickTiming
 
 logger = logging.getLogger(__name__)
@@ -116,17 +117,24 @@ class SmartPedestrianControllerAction(BaseAction):
             from the working directory.
         duration_s: Stop after this many simulated seconds.
         seed: The seed of the generator's draws; ``None`` (the default)
-            takes the run's seed (:func:`~autoware_carla_scenario.seed.resolve_seed`).
+            follows the run's seed (:func:`~autoware_carla_scenario.seed.resolve_seed`)
+            through a stream of it keyed by *label*
+            (:func:`~autoware_carla_scenario.seed.derived_seed`), so two
+            pedestrians following the run's seed move apart, and neither
+            draws what another consumer of the run's seed does (#2798).  A
+            seed given is the generator's seed as it is.
         overrides: Take over a control domain of the pedestrian another
             action holds (:attr:`~BaseAction.overrides`).
 
     Raises:
         FileNotFoundError: If there is no file at *keyframes*.
         ValueError: If *speed_ms* or *duration_s* is not finite and
-            positive or is a boolean, a prompt's time is not finite or is negative, a
-            waypoint is not finite, or the keyframes file is malformed (a
-            keyframe's ``time_s``, joints, ``x``, ``y`` or ``yaw_deg`` not
-            finite included), or *seed* is not a whole number (``2`` or
+            positive or is a boolean, a prompt's time is not finite or is
+            negative, a waypoint's ``x`` or ``y`` is not finite, or the
+            keyframes file is malformed (a keyframe's ``time_s``, joints,
+            ``x``, ``y`` or ``yaw_deg`` not finite included) -- a boolean
+            or what is not a real number (a string) is refused for a
+            prompt's time, a waypoint and a keyframe's values too -- or *seed* is not a whole number (``2`` or
             ``2.0``, read as 2; not ``2.5``, NaN, infinity or a boolean) or
             is negative.  The error names the parameter.
     """
@@ -137,7 +145,8 @@ class SmartPedestrianControllerAction(BaseAction):
     _speed_ms: float
     _keyframes: tuple["_Keyframe", ...]
     _duration_s: Optional[float]
-    _seed: int
+    _seed: int  # the seed given, or the run's
+    _draw_seed: int  # the generator's: _seed, or a stream of the run's
     _poser: WalkerPoser
     _client: Optional[PedestrianMotionClient]
     _session: str
@@ -186,17 +195,23 @@ class SmartPedestrianControllerAction(BaseAction):
             seed = check_seed("seed", seed)
         texts = [(0.0, prompt)] if prompt else []
         for timed in prompts:
-            if not math.isfinite(timed.time_s) or timed.time_s < 0:
+            # A boolean would read as 0 s or 1 s, a string fail the
+            # comparison with a TypeError (#2752).
+            time_s = _real(timed.time_s, "a prompt's time_s")
+            if not math.isfinite(time_s) or time_s < 0:
                 raise ValueError(
                     "a prompt's time_s must be finite and not negative, "
                     f"not {timed.time_s!r}"
                 )
-            texts.append((float(timed.time_s), str(timed.text)))
+            texts.append((time_s, str(timed.text)))
         # A NaN or infinite point would fail int() only when the action
-        # starts, after the generator is up and the walker taken over.
+        # starts, after the generator is up and the walker taken over; a
+        # boolean would read as 0 m or 1 m, and float() would take a string
+        # (#2752).
         points = []
         for index, point in enumerate(waypoints):
-            x, y = float(point.x), float(point.y)
+            x = _real(point.x, f"waypoint {index}'s x")
+            y = _real(point.y, f"waypoint {index}'s y")
             if not (math.isfinite(x) and math.isfinite(y)):
                 raise ValueError(
                     f"waypoint {index} must be finite, not ({point.x!r}, {point.y!r})"
@@ -219,6 +234,13 @@ class SmartPedestrianControllerAction(BaseAction):
         # None takes the run's seed, as the other actions that draw do
         # (:mod:`~autoware_carla_scenario.seed`, #1835).
         self._seed = resolve_seed(seed)
+        # The run's seed is every consumer's: a stream of it keyed by the
+        # label, so two pedestrians following it do not move alike (#2798).
+        self._draw_seed = (
+            self._seed
+            if seed is not None
+            else derived_seed(self._seed, SMART_PEDESTRIAN_STREAM, self.label)
+        )
         self._poser = WalkerPoser(self._entity_name, "SmartPedestrianControllerAction")
         self._client = None
         self._session = ""
@@ -251,6 +273,16 @@ class SmartPedestrianControllerAction(BaseAction):
         frame the run is at, asking for more motion as it runs out."""
         if self.state is ActionState.STANDBY:
             self._start(world)
+            if self._moving:
+                self._step(world)
+            if not self._moving:
+                # Nothing to move (no walker, or a motion over at once, e.g.
+                # a lone keyframe at 0 s): over the moment it was commanded,
+                # so it holds the pedestrian's movement and animation for
+                # this tick alone, not into the next one its *until* is
+                # asked on (#2752).
+                self._hold_for_the_trigger_tick()
+            return
         if self._moving:
             self._step(world)
 
@@ -290,7 +322,7 @@ class SmartPedestrianControllerAction(BaseAction):
             self._session,
             (x, y),
             heading,
-            seed=self._seed,
+            seed=self._draw_seed,
             texts=[
                 TextSpan(start_frame=int(round(at * info.fps)), text=text)
                 for at, text in self._texts
@@ -440,8 +472,8 @@ def _read_keyframes(path: Union[str, Path]) -> tuple[_Keyframe, ...]:
         document = json.loads(file.read_text())
         poses = []
         for entry in document["keyframes"]:
-            time_s = float(entry["time_s"])
-            if not math.isfinite(time_s) or time_s < 0:
+            time_s = _finite(entry["time_s"], "time_s")
+            if time_s < 0:
                 raise ValueError(
                     f"time_s must be finite and not negative, not {time_s!r}"
                 )
@@ -479,15 +511,31 @@ def _read_keyframes(path: Union[str, Path]) -> tuple[_Keyframe, ...]:
     return tuple(sorted(poses, key=lambda pose: pose.time_s))
 
 
-def _finite(value: float, what: str) -> float:
+def _real(value: object, what: str) -> float:
+    """*value* as a float, if it is a real number.  A boolean is refused, as
+    *speed_ms* refuses one: ``True`` would read as 1 (#2273, #2532); so is
+    what is not a real number, a string ``float()`` would take included
+    (#2752).
+
+    Raises:
+        ValueError: If *value* is a boolean or not a real number.  The error
+            names *what*.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{what} must be a finite number, not {value!r}")
+    return float(value)
+
+
+def _finite(value: object, what: str) -> float:
     """*value* (a keyframes file's) as a float.  ``json`` reads ``NaN`` and
     ``Infinity``, which would fail ``int()`` or place the pose nowhere only
     when the action starts.
 
     Raises:
-        ValueError: If *value* is not finite.
+        ValueError: If *value* is a boolean, not a real number (:func:`_real`)
+            or not finite.  The error names *what*.
     """
-    number = float(value)
+    number = _real(value, what)
     if not math.isfinite(number):
         raise ValueError(f"{what} must be finite, not {number!r}")
     return number

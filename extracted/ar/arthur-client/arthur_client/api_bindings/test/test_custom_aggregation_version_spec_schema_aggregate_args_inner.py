@@ -39,6 +39,8 @@ class TestCustomAggregationVersionSpecSchemaAggregateArgsInner(unittest.TestCase
                 friendly_name = '',
                 description = '',
                 parameter_type = 'column',
+                dataset_kind = 'tabular',
+                ml_task_type = 'regression',
                 model_problem_type = 'regression',
                 parameter_dtype = 'undefined',
                 tag_hints = [

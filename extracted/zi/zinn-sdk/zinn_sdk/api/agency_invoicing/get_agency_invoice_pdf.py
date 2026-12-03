@@ -105,10 +105,10 @@ def sync_detailed(
     we hold. Requires `agency.invoicing.view`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
     Raises:
@@ -146,10 +146,10 @@ def sync(
     we hold. Requires `agency.invoicing.view`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
     Raises:
@@ -182,10 +182,10 @@ async def asyncio_detailed(
     we hold. Requires `agency.invoicing.view`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
     Raises:
@@ -221,10 +221,10 @@ async def asyncio(
     we hold. Requires `agency.invoicing.view`.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
     Raises:

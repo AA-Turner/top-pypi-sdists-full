@@ -3,40 +3,53 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
-use crate::id_lists_adapter::membership_client::MembershipRevision;
+use crate::id_lists_adapter::{IdListManifest, membership_client::MembershipRevision};
+
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) enum ObservedList {
+    Local,
+    Remote(Option<Arc<MembershipRevision>>),
+}
 
 #[derive(Default)]
 pub(crate) struct RemoteIdListRevisions {
-    lists: ArcSwap<HashMap<String, Arc<MembershipRevision>>>,
+    lists: ArcSwap<HashMap<String, ObservedList>>,
 }
 
 impl RemoteIdListRevisions {
-    pub(super) fn clear(&self) {
-        self.lists.store(Arc::default());
+    pub(super) fn expire(&self) {
+        let mut next = (**self.lists.load()).clone();
+        for list in next.values_mut() {
+            if let ObservedList::Remote(revision) = list {
+                *revision = None;
+            }
+        }
+        self.lists.store(Arc::new(next));
     }
 
-    pub(crate) fn get(&self, list: &str) -> Option<Arc<MembershipRevision>> {
+    pub(super) fn get(&self, list: &str) -> Option<ObservedList> {
         self.lists.load().get(list).cloned()
     }
 
-    /// Preserve a list's Arc while its observed revision matches, including across CDN fallback.
-    /// Removing and re-adding a list gives it a new Arc.
-    pub(super) fn update<'a>(
-        &self,
-        enrolled: impl Iterator<Item = &'a str>,
-        revision_for: impl Fn(&str) -> Option<MembershipRevision>,
-    ) {
+    /// Preserve a list's Arc while its revision matches. Removing and re-adding
+    /// a list gives it a new Arc, so earlier answers cannot be reused.
+    pub(super) fn update(&self, manifest: &IdListManifest) {
         let current = self.lists.load();
-        let next: HashMap<_, _> = enrolled
-            .filter_map(|name| {
-                let revision = revision_for(name)?;
-                let observed = match current.get(name) {
-                    Some(previous) if **previous == revision => Arc::clone(previous),
-                    _ => Arc::new(revision),
-                };
-                Some((name.to_owned(), observed))
-            })
-            .collect();
+        let mut next = HashMap::with_capacity(manifest.len());
+        for (name, row) in manifest {
+            let observed = if row.is_remote() {
+                let revision = row.metadata.file_version().membership_revision().map(|r| {
+                    match current.get(name) {
+                        Some(ObservedList::Remote(Some(old))) if **old == r => Arc::clone(old),
+                        _ => Arc::new(r),
+                    }
+                });
+                ObservedList::Remote(revision)
+            } else {
+                ObservedList::Local
+            };
+            next.insert(name.clone(), observed);
+        }
         if **current != next {
             self.lists.store(Arc::new(next));
         }

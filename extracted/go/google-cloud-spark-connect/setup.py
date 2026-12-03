@@ -69,7 +69,7 @@ class _CleanEggInfo(egg_info):
 
 setup(
     name="google-cloud-spark-connect",
-    version="2.3.1",
+    version="2.4.0",
     description="Managed Spark client library for Spark Connect",
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -125,6 +125,7 @@ setup(
             # managed_spark_magics; previously these only arrived transitively
             # via google-colabsqlviz.
             "ipython>=7.34.0",
+            "managed-spark-cell-monitoring[connect]>=1.1.0,<2.0",
             # Statement splitting and parameter detection in %%sparksql.
             "sqlparse>=0.5.0",
             "traitlets>=5.1",

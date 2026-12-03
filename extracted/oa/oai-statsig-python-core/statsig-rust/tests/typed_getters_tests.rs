@@ -3,7 +3,8 @@ mod utils;
 use crate::utils::mock_event_logging_adapter::MockEventLoggingAdapter;
 use crate::utils::mock_specs_adapter::MockSpecsAdapter;
 use serde_json::{Value, json};
-use statsig_rust::{Statsig, StatsigOptions, StatsigUser};
+use statsig_rust::statsig_types_raw::DynamicConfigRaw;
+use statsig_rust::{DynamicReturnable, EvaluationDetails, Statsig, StatsigOptions, StatsigUser};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -28,6 +29,58 @@ async fn test_dynamic_config_getters() {
 
     let expected = 0.999_999_999_999_999_1;
     assert_eq!(config.get_f64("f64", 111f64), expected);
+}
+
+#[test]
+fn typed_getters_require_a_recognized_object_but_accept_partial_id_list_defaults() {
+    fn usable(reason: &str, value: Option<&DynamicReturnable>) -> bool {
+        let (source, _) = reason.split_once(':').unwrap();
+        let details = EvaluationDetails {
+            reason: reason.into(),
+            ..EvaluationDetails::unrecognized_no_data()
+        };
+        let mut config = DynamicConfigRaw::empty("config", &details);
+        config.value = value;
+        config.is_usable_for_typed_config(source)
+    }
+
+    assert!(!usable("Network:Recognized", None));
+    assert!(!usable(
+        "Network:Recognized",
+        Some(&DynamicReturnable::empty())
+    ));
+    assert!(!usable(
+        "Network:Recognized",
+        Some(&DynamicReturnable::from_bool(true))
+    ));
+
+    let object = DynamicReturnable::from_map(HashMap::new());
+    for (reason, expected) in [
+        ("Network:Recognized", true),
+        ("Bootstrap:Recognized", true),
+        ("LocalOverride:Recognized", true),
+        (
+            "Network:Recognized:PartialEvaluation:IdListLoadTimeout",
+            true,
+        ),
+        (
+            "Network:Recognized:PartialEvaluation:IdListLoadFailure",
+            true,
+        ),
+        (
+            "Network:Unrecognized:PartialEvaluation:IdListLoadFailure",
+            false,
+        ),
+        ("Network:Unrecognized", false),
+        ("CountryLookupNotLoaded:Recognized", false),
+        ("UAParserNotLoaded:Recognized", false),
+        ("Error:Recognized", false),
+        ("Loading:Recognized", false),
+        ("Uninitialized:Recognized", false),
+        ("NoValues:Recognized", false),
+    ] {
+        assert_eq!(usable(reason, Some(&object)), expected, "{reason}");
+    }
 }
 
 #[tokio::test]

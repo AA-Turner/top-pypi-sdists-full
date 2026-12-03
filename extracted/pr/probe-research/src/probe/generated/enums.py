@@ -615,7 +615,6 @@ class ClientSurface(StrEnum):
     """
 
     terminal = 'terminal'
-    desktop = 'desktop'
     agent = 'agent'
 
 
@@ -883,12 +882,6 @@ class DeliveryStallCause(StrEnum):
     unreachable = 'unreachable'
 
 
-class Role3(StrEnum):
-    owner = 'owner'
-    admin = 'admin'
-    member = 'member'
-
-
 class Decision1(StrEnum):
     approve = 'approve'
     deny = 'deny'
@@ -1150,6 +1143,7 @@ class EpisodeState(StrEnum):
     How a rollout (or its episode) stands: live `queued`, `running`, `scoring`; ended the other five.
     """
 
+    unknown = 'unknown'
     queued = 'queued'
     running = 'running'
     scoring = 'scoring'
@@ -1165,6 +1159,7 @@ class EpisodeStatus(StrEnum):
     The four the Episodes tab draws (a dot and a word); the exact state and reason stay in Details.
     """
 
+    unknown = 'unknown'
     queued = 'queued'
     running = 'running'
     completed = 'completed'
@@ -1515,19 +1510,13 @@ class InstallMode(StrEnum):
     queue = 'queue'
 
 
-class Role5(StrEnum):
-    api = 'api'
-    mcp = 'mcp'
-    companion = 'companion'
-
-
 class IntentEntity(StrEnum):
     run = 'run'
     experiment = 'experiment'
     project = 'project'
 
 
-class Role6(StrEnum):
+class Role4(StrEnum):
     admin = 'admin'
     member = 'member'
 
@@ -2663,11 +2652,6 @@ class RecordKind(StrEnum):
     other = 'other'
 
 
-class AllowedMode(StrEnum):
-    agent = 'agent'
-    daemon = 'daemon'
-
-
 class Fn2(StrEnum):
     sum = 'sum'
     mean = 'mean'
@@ -3301,7 +3285,8 @@ class SummaryState(StrEnum):
 
 class SwitchedBy(StrEnum):
     """
-    Who turned transcripts off: a person at a terminal, a coding agent (no terminal), the Probe app.
+    Who turned transcripts off: a person at a terminal, a coding agent (no terminal), an old desktop app
+    (`app`, still readable on stored rows).
     """
 
     person = 'person'
@@ -3316,7 +3301,7 @@ class SyncState(StrEnum):
     error = 'error'
 
 
-class Role9(StrEnum):
+class Role7(StrEnum):
     system = 'system'
     developer = 'developer'
 
@@ -3337,18 +3322,18 @@ class Trend(StrEnum):
     fixed = 'fixed'
 
 
-class Role10(StrEnum):
+class Role8(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
 
 
-class Role11(StrEnum):
+class Role9(StrEnum):
     admin = 'admin'
     member = 'member'
 
 
-class Role12(StrEnum):
+class Role10(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
@@ -3452,14 +3437,27 @@ class TriggerClass(StrEnum):
     window = 'window'
 
 
+class TurnFailureKind(StrEnum):
+    """
+    How a turn itself failed, as its producer recorded it (never read from message text).
+    """
+
+    reply_rejected = 'reply_rejected'
+    agent_stopped = 'agent_stopped'
+    turn_error = 'turn_error'
+
+
 class TurnState(StrEnum):
     """
-    A turn's colour on the timeline: ended normally, a tool call in it failed, or it ended the rollout with an error.
+    A turn's colour on the timeline: proven fine (green), not recorded (grey), failed but the rollout went on
+    (yellow), or the rollout ended badly here (red). One rule decides it: `detail.get_turn_state`.
     """
 
     ok = 'ok'
     unknown = 'unknown'
     tool_failed = 'tool_failed'
+    turn_failed = 'turn_failed'
+    cut_off = 'cut_off'
     ended_with_error = 'ended_with_error'
 
 

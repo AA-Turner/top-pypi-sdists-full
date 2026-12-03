@@ -118,8 +118,8 @@ def sync_detailed(
     nothing was charged, sent on if it was; audited (`email_marketing.registration.recover`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitEmailMarketingUsRegistrationBody):
 
     Raises:
@@ -163,8 +163,8 @@ def sync(
     nothing was charged, sent on if it was; audited (`email_marketing.registration.recover`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitEmailMarketingUsRegistrationBody):
 
     Raises:
@@ -203,8 +203,8 @@ async def asyncio_detailed(
     nothing was charged, sent on if it was; audited (`email_marketing.registration.recover`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitEmailMarketingUsRegistrationBody):
 
     Raises:
@@ -246,8 +246,8 @@ async def asyncio(
     nothing was charged, sent on if it was; audited (`email_marketing.registration.recover`).
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SubmitEmailMarketingUsRegistrationBody):
 
     Raises:

@@ -35,13 +35,13 @@
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_private.h"
 #include "doppler/awgn/awgn_core.h"
+#include "doppler/ber/ber_core.h" /* dp_ber_lock_all: the observed-lock window */
 #include "doppler/carrier_acq/carrier_acq_core.h" /* its blob magic, for forging */
 #include "doppler/correlator/correlator_private.h" /* the search's extra block */
 #include "doppler/doppler_channel/doppler_channel_core.h"
 #include "doppler/gold/gold_core.h" /* the specification Gold-1023 for the Es/N0-floor sweep   */
 #include "doppler/ppe/ppe_core.h" /* the fine hand-over's estimator */
 #include "dp_air_test.h"
-#include "dp_ber_test.h" /* dp_ber_lock_all: the observed-lock window */
 #include "dp_chunk_inv.h"
 #include "dp_dsss_test.h"
 #include "dp_rng_test.h"
@@ -81,46 +81,6 @@ _stream (dp_async_dsss_receiver_state_t *rx, const float _Complex *x, size_t n,
     }
   *syms_out = syms;
   return n_syms;
-}
-
-/* Best-lag BER over the back half of the recovered symbols against the
- * known data -- mirrors test_dsss_receiver_core.c's own _best_ber(). */
-static double
-_best_ber (const float _Complex *syms, size_t n_syms, const double *data,
-           size_t n_sym)
-{
-  if (n_syms < 20)
-    return 1.0;
-  size_t lo = n_syms / 2, hi = n_syms;
-  double best = 1.0;
-  /* Wide lag search: the acquisition/refine settling delay GROWS as Es/N0
-     drops (tens of symbols near the floor), so a narrow window gives false
-     "chance" BER at low SNR even when the receiver decodes perfectly -- the
-     exact BER fragility the self-referenced EVM/M2M4 validators guard
-     against. Over a several-hundred-symbol back half, a spurious sub-0.05
-     alignment is statistically impossible, so a wide search stays honest. */
-  for (int lag = -250; lag <= 250; lag++)
-    {
-      size_t errs = 0, cnt = 0;
-      for (size_t i = lo; i < hi; i++)
-        {
-          long di = (long)i + lag;
-          if (di < 0 || (size_t)di >= n_sym)
-            continue;
-          double bit = crealf (syms[i]) > 0 ? 1.0 : -1.0;
-          if (bit != data[(size_t)di])
-            errs++;
-          cnt++;
-        }
-      if (cnt < (hi - lo) / 2)
-        continue;
-      double ber = (double)errs / (double)cnt;
-      if (ber < best)
-        best = ber;
-      if (1.0 - ber < best)
-        best = 1.0 - ber;
-    }
-  return best;
 }
 
 /* Both truth-free validators live in dp_sym_test.h so every receiver test
@@ -294,7 +254,7 @@ _test_acquire_and_decode (void)
   DP_CHECK (n_syms > 20);
   DP_CHECK (dp_async_dsss_receiver_get_cn0_dbhz_est (rx) > 0.0);
 
-  double ber = _best_ber (syms, n_syms, data, n_sym + 4);
+  double ber = dp_dsss_sync_ber (syms, n_syms, data, n_sym + 4);
   DP_CHECK (ber < 0.05);
   /* Truth-free corroboration: a real lock, not a lucky BER lag/polarity. */
   DP_CHECK (dp_test_evm_db_hard (syms, n_syms) < -8.0);
@@ -511,7 +471,7 @@ _test_spec_ramp_decode (void)
   float _Complex *syms;
   size_t          n_syms = _stream (rx, x, n, te, &syms);
 
-  double ber = _best_ber (syms, n_syms, data, n_sym + 4);
+  double ber = dp_dsss_sync_ber (syms, n_syms, data, n_sym + 4);
 
   DP_CHECK (dp_async_dsss_receiver_get_tracking (rx) == 1);
   DP_CHECK (n_syms > (n_sym / 2));
@@ -632,7 +592,7 @@ _test_handover_under_clock_offset (void)
   /* Three seeds closing (the code clock fast, the phase advancing), one
      opening (negative ppm: the clock slow, the phase retreating), at each
      operating point. */
-  int decoded = 0;
+  int decoded = 0, floor_decoded = 0;
   for (uint32_t trial = 0; trial < 8; trial++)
     {
       const uint32_t  seed      = 100 + trial % 4;
@@ -652,7 +612,7 @@ _test_handover_under_clock_offset (void)
       DP_REQUIRE (rx != NULL);
       float _Complex *syms;
       size_t          n_syms = _stream (rx, x, n, te, &syms);
-      double          ber    = _best_ber (syms, n_syms, data, n_sym + 4);
+      double          ber = dp_dsss_sync_ber (syms, n_syms, data, n_sym + 4);
       printf ("  hand-over at %+.0f ppm, %.0f dB-Hz, seed %u: tracking %d, "
               "code %d, symbol %d, %zu symbols, BER %.3f, Doppler est "
               "%.0f Hz (truth %.0f), chip %.2f\n",
@@ -679,6 +639,13 @@ _test_handover_under_clock_offset (void)
       if (cn0 == 45.0)
         decoded += dp_async_dsss_receiver_get_locked (rx) == 1
                    && n_syms > n_sym / 2 && ber < 0.05;
+      /* At the floor the code locks at about 0.4 s of the second, and
+         the back half decodes (0.001 to 0.012 measured, doppler#3391).
+         The first output there carries payload symbol 746 to 788, past a
+         +-250 lag search, which read these rows as 0.45: the failing
+         case of _best_ber's search over every lag the data holds. */
+      else
+        floor_decoded += ber < 0.05;
       free (syms);
       free (x);
       free (data);
@@ -686,6 +653,8 @@ _test_handover_under_clock_offset (void)
     }
   DP_CHECK_MSG (decoded == 4, "and at 45 dB-Hz the carrier locks and "
                               "decodes on every seed inside a second");
+  DP_CHECK_MSG (floor_decoded == 4, "and at the floor every seed's back half "
+                                    "decodes, read at its own alignment");
   free (code);
   return 0;
 }
@@ -828,32 +797,30 @@ _test_clock_offset_decodes_inside_the_allocation (void)
       if (lock != SIZE_MAX && ns >= lock + win)
         {
           /* The payload symbol the first output carries, from the truth
-             at its block; the lag search (as _best_ber's, +-250) covers
-             the block's span and the hand-over's own offset. BPSK's sign
-             is folded, as _best_ber does. */
+             at its block, less the 250 symbols the block's span and the
+             hand-over's own offset may move it: the window is MEASURED
+             against that stretch of the truth by the one helper
+             (dp_dsss_sync_ber(), aligned by the BER meter's sync, its lag
+             then 0 to 500), not searched for its best lag (#3396). */
           const long s0 = dp_air_truth (&air, 0, first_in).symbol;
           DP_REQUIRE_MSG (s0 >= 0, "the scene's truth places the first "
                                    "output symbol");
-          for (int lag = -250; lag <= 250; lag++)
+          const size_t n_tr = win + 500;
+          double      *tr   = malloc (n_tr * sizeof *tr);
+          DP_REQUIRE_MSG (tr != NULL, "the truth's stretch allocates");
+          for (size_t j = 0; j < n_tr; j++)
             {
-              size_t errs = 0, cnt = 0;
-              for (size_t i = lock; i < lock + win; i++)
-                {
-                  const int b
-                      = dp_air_symbol_bit (&air, 0, s0 + (long)i + lag);
-                  if (b < 0)
-                    continue;
-                  errs += (crealf (syms[i]) > 0.0f) != (b == 0);
-                  cnt++;
-                }
-              if (cnt < win / 2)
-                continue;
-              const double r = (double)errs / (double)cnt;
-              ber            = fmin (ber, fmin (r, 1.0 - r));
+              const int b = dp_air_symbol_bit (
+                  &air, 0, s0 + (long)lock - 250 + (long)j);
+              /* +1 is BPSK's symbol 0; off the truth (b < 0) a constant */
+              tr[j] = b == 1 ? -1.0 : 1.0;
             }
+          ber = dp_dsss_sync_ber (syms + lock, win, tr, n_tr);
+          free (tr);
         }
       printf ("  clock offset %+.0f ppm, %.0f dB-Hz, seed %u: lock at %.2f s "
-              "(allocation %.0f s), BER %.4f over the second after it; "
+              "(allocation %.0f s), BER %.4f over the back half of the "
+              "second after it; "
               "seed %+.1f Hz off (%+.3f Rs), hand-over %+.2f Hz off "
               "(ho_src %d); "
               "longest run up, symbols: sym %zu code %zu car %zu demod %zu "
@@ -999,6 +966,11 @@ _test_awgn_esn0_floor (void)
   double       evm_at[5]  = { 0, 0, 0, 0, 0 };
   double       snr_at[5]  = { 0, 0, 0, 0, 0 };
   size_t       win_at[5]  = { 0, 0, 0, 0, 0 }; /* symbols M2M4 read */
+  /* The status record's three loop flags (doppler#3350), read against the
+     detectors they publish after every call: each equal to its own, each
+     seen up, and each pair seen apart, so a field filled from a sibling
+     detector is red. */
+  int rec_same = 1, rec_up[3] = { 0, 0, 0 }, rec_apart[3] = { 0, 0, 0 };
 
   for (size_t p = 0; p < n_pts; p++)
     {
@@ -1046,6 +1018,24 @@ _test_awgn_esn0_floor (void)
             first_in = pos + take; /* the first output's call */
           unsigned char f[DP_S415_N_FLAGS];
           dp_s415_lock_flags (rx, f);
+          {
+            const async_dsss_receiver_status_t sr
+                = dp_async_dsss_receiver_status (rx);
+            const int fl3[3] = { sr.carrier_locked, sr.demod_carrier_locked,
+                                 sr.sync_locked };
+            /* The detectors themselves: the truth the record is held to,
+               and the precondition that tells them apart, read without
+               the face under test. */
+            const int det[3] = { dp_carrier_nda_get_locked (&rx->car),
+                                 rx->rx ? rx->rx->l.car_lock.locked : 0,
+                                 rx->rx ? rx->rx->l.timing.lock.locked : 0 };
+            for (int q = 0; q < 3; q++)
+              {
+                rec_same &= fl3[q] == det[q];
+                rec_up[q] |= fl3[q];
+                rec_apart[q] |= det[q] != det[(q + 1) % 3];
+              }
+          }
           for (size_t j = 0; j < k; j++)
             for (size_t q = 0; q < DP_S415_N_FLAGS; q++)
               fl[q * tot + n_syms + j] = f[q];
@@ -1067,10 +1057,11 @@ _test_awgn_esn0_floor (void)
           = first_in > pre
                 ? (size_t)((double)(first_in - pre) / (cps * (double)spc))
                 : 0;
-      double ber = at >= 0 && w0 + base < n_data
-                       ? _best_ber (syms + w0, n_syms - w0, dsym + w0 + base,
+      double ber
+          = at >= 0 && w0 + base < n_data
+                ? dp_dsss_sync_ber (syms + w0, n_syms - w0, dsym + w0 + base,
                                     n_data - w0 - base)
-                       : 0.5;
+                : 0.5;
       double evm = dp_test_evm_db_hard (syms + w0, n_syms - w0); /* no lag */
       double snr = dp_test_m2m4_snr_db (syms + w0, n_syms - w0); /* blind */
       /* dp_test_m2m4_snr_db() reads the window's second half. */
@@ -1096,6 +1087,12 @@ _test_awgn_esn0_floor (void)
       free (dbits);
     }
   free (code);
+  DP_CHECK (rec_same);
+  for (int q = 0; q < 3; q++)
+    {
+      DP_CHECK (rec_up[q]);
+      DP_REQUIRE (rec_apart[q]); /* the control's precondition */
+    }
 
   /* AWGN-only, the receiver decodes at every point down to the use case's
      floor, 4 dB (scored from the record's own timing, above). Failing case:
@@ -1637,7 +1634,7 @@ _test_seed_on_searching_flavor (void)
   DP_CHECK (dp_async_dsss_receiver_seed (rx, 3.0, 0.0, cn0) == DP_ERR_INVALID);
   DP_CHECK (dp_async_dsss_receiver_get_tracking (rx) == 1);
   DP_CHECK (n_syms > 20);
-  DP_CHECK (_best_ber (syms, n_syms, data, n_sym + 4) < 0.05);
+  DP_CHECK (dp_dsss_sync_ber (syms, n_syms, data, n_sym + 4) < 0.05);
   DP_CHECK (dp_test_evm_db_hard (syms, n_syms) < -8.0);
 
   /* reset() on this flavor is still the search. */
@@ -1722,6 +1719,19 @@ _test_lost_after_switch_off (void)
       DP_CHECK (rx != NULL);
       if (!rx)
         continue;
+      /* settle_time is the demodulator's, at the bandwidths this receiver
+         builds it with: the header's 778.5 symbols. Sabotaged by returning
+         half of it. */
+      DP_CHECK (
+          dp_async_dsss_receiver_get_settle_time (rx)
+          == dp_loop_filter_settle_time (ASYNC_DSSS_RX_DEMOD_BN_TIMING,
+                                         ASYNC_DSSS_RX_DEMOD_ZETA,
+                                         DP_LOOP_FILTER_SETTLE_EPS)
+                 + dp_loop_filter_settle_time (ASYNC_DSSS_RX_DEMOD_BN_CARRIER,
+                                               ASYNC_DSSS_RX_DEMOD_ZETA,
+                                               DP_LOOP_FILTER_SETTLE_EPS));
+      DP_CHECK_NEAR (dp_async_dsss_receiver_get_settle_time (rx), 778.47,
+                     0.01);
       DP_CHECK (dp_async_dsss_receiver_seed (rx, 0.0, 0.0, cn0) == DP_OK);
       float _Complex *syms;
       size_t          n_syms
@@ -1907,7 +1917,7 @@ _test_reacquire_after_switch_off (void)
           DP_CHECK (n_syms > 20);
           DP_CHECK (dp_async_dsss_receiver_get_tracking (rx) == 1);
           DP_CHECK (dp_async_dsss_receiver_get_locked (rx) == 1);
-          double ber = _best_ber (syms, n_syms, data, n_sym + 4);
+          double ber = dp_dsss_sync_ber (syms, n_syms, data, n_sym + 4);
           DP_CHECK (ber < 0.05);
           free (syms);
         }
@@ -2274,6 +2284,67 @@ _test_near_far_levels (void)
  * The failing case is the fallback this replaced: a receiver built there
  * with the count 0 and carrier_nda's unsized EMA lock, which this reads
  * as non-NULL. */
+/* The header's carrier design figures, each at the value it prints
+   (#3267, R5, R8, R11):
+   - ASYNC_DSSS_RX_CARRIER_PULLIN_HZ is 97.8 Hz at 5 Mcps over Gold-1023
+     and bn 0.04 (R5);
+   - at the 415.1-B-1 floor, the loop's noise bandwidth bn / T is 31.2 /
+     29.8 Hz and its acquisition bound 15.6 / 14.9 Hz at 2.2 / 2.8 GHz,
+     each to the header's 0.1 Hz (R8);
+   - the carrier lock count is 712 at 30 dB-Hz at 2.8 GHz (R11);
+   - the phase variance the lock is sized at: the rule's bandwidth alone
+     gives 1/200 rad^2, and the delivered B_d at the detector delay is
+     1.059 / 1.044 times the rule's at 2.2 / 2.8 GHz, read as the
+     delivered variance over the rule's (R9).
+   Sabotage: the bound's half (2 T) taken as T -> R5 and R8 red; the
+   lock's Pd ASYNC_DSSS_RX_CAR_LOCK_PD moved -> R11 red; the detector
+   delay taken as 0 -> R9's ratio reads 1, red. */
+static int
+_test_carrier_design_figures (void)
+{
+  DP_CHECK_MSG (
+      fabs (ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (0.04, 5.0e6, 1023) - 97.8) < 0.05,
+      "the acquisition bound is 97.8 Hz at 5 Mcps, bn 0.04");
+  const double fcs[2]    = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
+  const double floor_cn0 = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB);
+  for (int f = 0; f < 2; f++)
+    {
+      const double chip = dp_ccsds_415_chip_rate (fcs[f]);
+      const double bn   = dp_async_dsss_receiver_carrier_bn (floor_cn0, chip,
+                                                             DP_CCSDS_415_SF);
+      const double t_code = (double)DP_CCSDS_415_SF / chip;
+      const double bl     = bn / t_code;
+      const double acq
+          = ASYNC_DSSS_RX_CARRIER_PULLIN_HZ (bn, chip, DP_CCSDS_415_SF);
+      printf ("  carrier at the floor, %.1f GHz: B_L %.1f Hz, acquisition "
+              "bound %.1f Hz\n",
+              fcs[f] / 1e9, bl, acq);
+      static const double bl_hz[2]  = { 31.2, 29.8 },
+                          acq_hz[2] = { 15.6, 14.9 };
+      DP_CHECK_MSG (fabs (bl - bl_hz[f]) < 0.05,
+                    "the loop noise bandwidth is 31.2 / 29.8 Hz");
+      DP_CHECK_MSG (fabs (acq - acq_hz[f]) < 0.05,
+                    "the acquisition bound is 15.6 / 14.9 Hz");
+      /* R9: the rule's variance B (1 + 1/(2 gamma)) / gamma, gamma the
+         update SNR C/N0 T, and the delivered one over it. */
+      static const double ratio[2] = { 1.059, 1.044 };
+      const double        gamma    = pow (10.0, floor_cn0 / 10.0) * t_code;
+      const double        v_rule   = bn * (1.0 + 1.0 / (2.0 * gamma)) / gamma;
+      const double        v        = dp_async_dsss_receiver_carrier_phase_var (
+          floor_cn0, chip, DP_CCSDS_415_SF, 4);
+      DP_CHECK_MSG (fabs (v_rule * 200.0 - 1.0) < 1e-3,
+                    "the rule's bandwidth alone gives 1/200 rad^2");
+      DP_CHECK_MSG (fabs (v / v_rule - ratio[f]) < 5e-4,
+                    "the delivered B_d is 1.059 / 1.044 times the rule's");
+    }
+  DP_CHECK_MSG (dp_async_dsss_receiver_carrier_lock_n_noncoh (
+                    30.0, dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI),
+                    DP_CCSDS_415_SF, 4)
+                    == 712u,
+                "the carrier lock count is 712 at 30 dB-Hz, 2.8 GHz");
+  return 0;
+}
+
 static dp_async_dsss_receiver_state_t *_car_twin (double cn0);
 
 static int
@@ -2382,13 +2453,16 @@ _test_fine_seed_bound (void)
   /* Mid-refine, the ring partly filled: seeded, then fed a dwell's half. */
   DP_REQUIRE (dp_async_dsss_receiver_seed (a, 0.0, 0.0, 40.0) == DP_OK);
   {
-    const size_t    n = (size_t)(0.1 * 1.0e7);
-    float _Complex *x = calloc (n, sizeof *x);
-    float _Complex out[64];
-    DP_REQUIRE (x != NULL);
+    const size_t    n   = (size_t)(0.1 * 1.0e7);
+    const size_t    cap = dp_async_dsss_receiver_steps_max_out (a, n);
+    float _Complex *x   = calloc (n, sizeof *x);
+    float _Complex *out = malloc (cap * sizeof *out);
+    DP_REQUIRE (x != NULL && out != NULL);
     for (size_t i = 0; i < n; i++)
       x[i] = (float _Complex) (code[(i / 2) % 1023] ? -1.0f : 1.0f);
-    (void)dp_async_dsss_receiver_steps (a, x, n, out, 64);
+    (void)dp_async_dsss_receiver_steps (a, x, n, out, cap);
+    DP_CHECK (dp_async_dsss_receiver_get_consumed (a) == n);
+    free (out);
     free (x);
   }
   DP_CHECK (a->state == ASYNC_DSSS_RX_REFINING && a->fine_n > 0
@@ -2656,7 +2730,8 @@ _test_a_refused_blob_changes_nothing (void)
                        - a->srch_hist_cap * sizeof (float _Complex)
                        - a->tsamps * sizeof (float _Complex)
                        - a->refine_hist_cap * sizeof (float _Complex)
-                       - a->fine_cap * sizeof (float _Complex);
+                       - a->fine_cap * sizeof (float _Complex)
+                       - a->hold_cap * sizeof (float _Complex);
           const dp_state_hdr_t *h = (const dp_state_hdr_t *)(blob + off);
           DP_REQUIRE_MSG (h->magic == DLL_STATE_MAGIC,
                           "the offset names the live Dll's header");
@@ -3154,7 +3229,7 @@ _test_refine_stops_at_its_decision (void)
       /* Same symbols, bit for bit: the fix moves cost, not output. */
       DP_CHECK (n1 == n2 && n1 > 20);
       DP_CHECK (n1 == n2 && memcmp (s1, s2, n1 * sizeof *s1) == 0);
-      DP_CHECK (_best_ber (s1, n1, data, n_sym + 4) < 0.05);
+      DP_CHECK (dp_dsss_sync_ber (s1, n1, data, n_sym + 4) < 0.05);
       free (s1);
       free (s2);
     }
@@ -3518,28 +3593,36 @@ _test_emission_by_state (void)
   return 0;
 }
 
-/* Output capacity (#2461 #108, #115): steps() never writes past max_out,
- * and the symbols past it are DROPPED, not held for the next call. Two
- * receivers run in lockstep on one capture: B always has room for the
- * call's x_len (enough on this fixture, at about 0.25 symbols a code
- * period -- not in general, #2469); A has the same, except on the first
- * call where B emits several symbols, where A gets capacity 1. A must keep
- * exactly B's first symbol there, leave a guard region past max_out
- * untouched, and then match B bit for bit on every later call -- a
- * deferral would show up as extra symbols in A's next call. Sabotages:
- * write one past max_out -> red; hold the overflow for the next call ->
- * red. */
+/* Output capacity (#2469): steps() never writes past max_out, and what does
+ * not fit is held and delivered by the next call, in order -- no symbol is
+ * dropped. Two receivers on one capture, one sample a call: B with out
+ * sized by steps_max_out(), so it never holds, and A starved: each
+ * sample's first call has no room and every retry ONE slot, called again
+ * on the same sample until it consumes it, then with no input until
+ * nothing is held. So every symbol A makes passes through the store. A's
+ * stream equals B's symbol for symbol, a guard past max_out is never
+ * written, and A did hold. (Capacity 1 alone never makes this receiver
+ * hold: create() refuses a symbol shorter than a code period, and a call
+ * it can take at capacity 1 makes one symbol at most, measured here.) Then a
+ * third receiver never drains (max_out 0): once it holds, a call neither
+ * consumes nor changes what is held, and a call with room delivers exactly
+ * those symbols, B's first ones, and consumes again. Sabotages: discard the
+ * held symbols -> A's stream is short, red; consume while holding -> the
+ * never-draining receiver takes input, red; write one past max_out -> the
+ * guard, red. */
 static int
 _test_output_capacity (void)
 {
-  const size_t    sf = 7, spc = 4;
-  const double    fs       = 1.0e6 * (double)spc;
-  const double    sym_rate = 35714.29;
+  const size_t sf = 7, spc = 4;
+  const double fs = 1.0e6 * (double)spc;
+  /* just under one symbol a code period (te = 28, a symbol 28.6 samples):
+     the hand-over's ring replay, about 2.4 periods, emits two or three
+     symbols in one call, which is what capacity 1 must hold */
+  const double    sym_rate = 140000.0;
   const double    tsym     = fs / sym_rate;
   const size_t    te       = sf * spc;
   const size_t    n_sym    = 400;
   const size_t    pre      = te * 5 + 3;
-  const size_t    chunk    = 512;
   const size_t    guard    = 16;
   float _Complex *x;
   size_t          n;
@@ -3551,46 +3634,215 @@ _test_output_capacity (void)
       = _searching_rx (70.0, sym_rate, 0.0, false);
   dp_async_dsss_receiver_state_t *b
       = _searching_rx (70.0, sym_rate, 0.0, false);
-  DP_REQUIRE (a != NULL && b != NULL);
-  DP_CHECK (dp_async_dsss_receiver_steps_max_out (a) == 0);
-  float _Complex *oa      = malloc ((chunk + guard) * sizeof *oa);
-  float _Complex *ob      = malloc (chunk * sizeof *ob);
-  int             starved = 0, after = 0, wrote_past = 0;
-  size_t          total_b = 0;
-  for (size_t pos = 0; pos < n; pos += chunk)
+  dp_async_dsss_receiver_state_t *c
+      = _searching_rx (70.0, sym_rate, 0.0, false);
+  DP_REQUIRE (a != NULL && b != NULL && c != NULL);
+  const size_t    capb = dp_async_dsss_receiver_steps_max_out (b, 1);
+  const size_t    most = 2 * n_sym + capb;
+  float _Complex *ob   = malloc (capb * sizeof *ob);
+  float _Complex *oa   = malloc ((1 + guard) * sizeof *oa);
+  float _Complex *sa   = malloc (most * sizeof *sa);
+  float _Complex *sb   = malloc (most * sizeof *sb);
+  DP_REQUIRE (ob && oa && sa && sb);
+  size_t la = 0, lb = 0;
+  int    held = 0, wrote_past = 0;
+  for (size_t g = 0; g < guard; g++)
+    oa[1 + g] = 12345.0f;
+  for (size_t pos = 0; pos < n; pos++)
     {
-      size_t kk = n - pos < chunk ? n - pos : chunk;
-      size_t kb = dp_async_dsss_receiver_steps (b, x + pos, kk, ob, chunk);
-      total_b += kb;
-      size_t cap = (!starved && kb >= 2) ? 1 : chunk;
-      for (size_t g = 0; g < guard; g++)
-        oa[cap + g] = 12345.0f;
-      size_t ka = dp_async_dsss_receiver_steps (a, x + pos, kk, oa, cap);
-      for (size_t g = 0; g < guard; g++)
-        wrote_past |= oa[cap + g] != 12345.0f;
-      if (cap == 1)
+      const size_t kb = dp_async_dsss_receiver_steps (b, x + pos, 1, ob, capb);
+      DP_REQUIRE (lb + kb <= most);
+      memcpy (sb + lb, ob, kb * sizeof *ob);
+      lb += kb;
+      /* A sample's first call has no room, so whatever it makes is held;
+         each retry has one slot, delivering a held symbol, until the store
+         is empty and the sample is taken. */
+      size_t tries = 0;
+      do
         {
-          starved = 1;
-          DP_CHECK (ka == 1);
-          DP_CHECK (memcmp (oa, ob, sizeof *oa) == 0);
-          continue;
+          const size_t ka = dp_async_dsss_receiver_steps (a, x + pos, 1, oa,
+                                                          tries++ ? 1 : 0);
+          DP_REQUIRE (la + ka <= most);
+          memcpy (sa + la, oa, ka * sizeof *oa);
+          la += ka;
+          held |= a->hold_len > 0;
         }
-      if (ka != kb || memcmp (oa, ob, ka * sizeof *oa) != 0)
-        {
-          DP_TEST_ERR ("  call at %zu: A gave %zu, B %zu%s\n", pos, ka, kb,
-                       starved ? " (after the starved call)" : "");
-          fails++;
-        }
-      after += starved;
+      while (dp_async_dsss_receiver_get_consumed (a) == 0);
     }
-  DP_CHECK (wrote_past == 0);
-  DP_CHECK (starved == 1);
-  DP_CHECK (after > 0);
-  DP_CHECK (total_b > n_sym * 3 / 4);
+  /* Then empty calls: what is still held comes out, one at a time. */
+  size_t ka;
+  while ((ka = dp_async_dsss_receiver_steps (a, x, 0, oa, 1)) > 0)
+    {
+      DP_REQUIRE (la + ka <= most);
+      memcpy (sa + la, oa, ka * sizeof *oa);
+      la += ka;
+    }
+  for (size_t g = 0; g < guard; g++)
+    wrote_past |= oa[1 + g] != 12345.0f;
+  DP_CHECK_MSG (held, "at capacity 1, a call held symbols (the premise)");
+  DP_CHECK_MSG (la == lb && memcmp (sa, sb, lb * sizeof *sa) == 0,
+                "held and delivered in order: A's stream is B's");
+  if (la != lb)
+    DP_TEST_ERR ("  A gave %zu symbols, B %zu\n", la, lb);
+  DP_CHECK_MSG (wrote_past == 0, "nothing is written past max_out");
+  DP_CHECK (lb > n_sym * 3 / 4);
+
+  /* Never draining: max_out 0 until it holds, then once more. */
+  size_t pos = 0;
+  while (pos < n && c->hold_len == 0)
+    (void)dp_async_dsss_receiver_steps (c, x + pos++, 1, oa, 0);
+  DP_REQUIRE (c->hold_len > 0);
+  const size_t was = c->hold_len;
+  DP_CHECK (dp_async_dsss_receiver_steps (c, x + pos, 1, oa, 0) == 0);
+  DP_CHECK_MSG (dp_async_dsss_receiver_get_consumed (c) == 0
+                    && c->hold_len == was,
+                "held, a call of no room takes nothing and keeps the hold");
+  const size_t    capc = dp_async_dsss_receiver_steps_max_out (c, 1);
+  float _Complex *oc   = malloc (capc * sizeof *oc);
+  DP_REQUIRE (oc && capc >= was);
+  const size_t kc = dp_async_dsss_receiver_steps (c, x + pos, 1, oc, capc);
+  DP_CHECK_MSG (kc >= was && memcmp (oc, sb, was * sizeof *oc) == 0,
+                "a call with room delivers the held symbols first, in order");
+  DP_CHECK_MSG (dp_async_dsss_receiver_get_consumed (c) == 1,
+                "and consumes again");
   dp_async_dsss_receiver_destroy (a);
   dp_async_dsss_receiver_destroy (b);
+  dp_async_dsss_receiver_destroy (c);
+  free (oc);
   free (oa);
   free (ob);
+  free (sa);
+  free (sb);
+  free (x);
+  free (data);
+  return fails;
+}
+
+/* Held symbols ride the blob (#2469): a receiver holding symbols, restored
+ * into a twin, delivers the same stream as the original from there on --
+ * the held ones first. The store is a fixed size, padded like the carry,
+ * so the blob keeps one size per object, and a blob claiming more held
+ * symbols than the store holds is refused with the twin untouched.
+ * Sabotages: leave the store out of get_state/set_state -> the twin's
+ * stream lacks the held symbols, red; drop the hold_len check -> the
+ * oversized count is accepted, red. */
+static int
+_test_held_symbols_round_trip (void)
+{
+  const size_t    sf = 7, spc = 4;
+  const double    fs       = 1.0e6 * (double)spc;
+  const double    sym_rate = 140000.0;
+  const size_t    te       = sf * spc;
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  int             fails = 0;
+  dp_dsss_capture (CODE7, sf, spc, fs, fs / sym_rate, 0.0, 70.0, 300,
+                   te * 5 + 3, 7, &x, &n, &data);
+  dp_async_dsss_receiver_state_t *a
+      = _searching_rx (70.0, sym_rate, 0.0, false);
+  dp_async_dsss_receiver_state_t *b
+      = _searching_rx (70.0, sym_rate, 0.0, false);
+  DP_REQUIRE (a != NULL && b != NULL);
+  /* Starved (max_out 0) until it holds, then a couple more symbols' worth
+     so the store holds several. */
+  float _Complex none[1];
+  size_t pos = 0;
+  while (pos < n && a->hold_len < 2)
+    {
+      (void)dp_async_dsss_receiver_steps (a, x + pos, 1, none, 0);
+      pos += dp_async_dsss_receiver_get_consumed (a);
+      if (a->hold_len && !dp_async_dsss_receiver_get_consumed (a))
+        break; /* holding: a no-room call takes nothing more */
+    }
+  DP_REQUIRE (a->hold_len > 0);
+  const size_t sz = dp_async_dsss_receiver_state_bytes (a);
+  DP_CHECK_MSG (sz == dp_async_dsss_receiver_state_bytes (b),
+                "one size per object, holding or not");
+  uint8_t *blob = malloc (sz);
+  DP_REQUIRE (blob);
+  dp_async_dsss_receiver_get_state (a, blob);
+  DP_CHECK (dp_async_dsss_receiver_set_state (b, blob) == DP_OK);
+  DP_CHECK (b->hold_len == a->hold_len);
+  /* From here both see the same calls: the same stream comes out. */
+  const size_t    cap = dp_async_dsss_receiver_steps_max_out (a, te);
+  float _Complex *oa  = malloc (cap * sizeof *oa);
+  float _Complex *ob  = malloc (cap * sizeof *ob);
+  DP_REQUIRE (oa && ob);
+  size_t total = 0;
+  for (; pos + te <= n; pos += te)
+    {
+      const size_t ka = dp_async_dsss_receiver_steps (a, x + pos, te, oa, cap);
+      const size_t kb = dp_async_dsss_receiver_steps (b, x + pos, te, ob, cap);
+      if (ka != kb || memcmp (oa, ob, ka * sizeof *oa) != 0)
+        fails++;
+      total += ka;
+    }
+  DP_CHECK_MSG (fails == 0, "the twin delivers the original's stream");
+  DP_CHECK (total > 0);
+  /* A count past the store is refused, the twin as it was. */
+  dp_async_dsss_receiver_get_state (a, blob);
+  async_dsss_receiver_extra_t *ex
+      = (async_dsss_receiver_extra_t *)(blob + sizeof (dp_state_hdr_t));
+  ex->hold_len        = (uint64_t)a->hold_cap + 1;
+  const size_t before = b->hold_len;
+  DP_CHECK_MSG (dp_async_dsss_receiver_set_state (b, blob) == DP_ERR_INVALID
+                    && b->hold_len == before,
+                "a held count past the store is refused");
+  dp_async_dsss_receiver_destroy (a);
+  dp_async_dsss_receiver_destroy (b);
+  free (blob);
+  free (oa);
+  free (ob);
+  free (x);
+  free (data);
+  return fails;
+}
+
+/* A grid change waits for the store (the review of #3397): refused while
+ * symbols are held, and once nothing is held the store is resized to the new
+ * grid's bound. Sabotages: drop the refusal -> taken while holding, red;
+ * skip the resize -> the old grid's capacity, red. */
+static int
+_test_a_grid_change_waits_for_the_store (void)
+{
+  const size_t    sf = 7, spc = 4;
+  const double    fs = 1.0e6 * (double)spc, sym_rate = 140000.0;
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  int             fails = 0;
+  dp_dsss_capture (CODE7, sf, spc, fs, fs / sym_rate, 0.0, 70.0, 300,
+                   sf * spc * 5 + 3, 7, &x, &n, &data);
+  dp_async_dsss_receiver_state_t *a
+      = _searching_rx (70.0, sym_rate, 0.0, false);
+  DP_REQUIRE (a);
+  float _Complex none[1];
+  size_t pos = 0;
+  while (pos < n && a->hold_len == 0)
+    (void)dp_async_dsss_receiver_steps (a, x + pos++, 1, none, 0);
+  DP_REQUIRE (a->hold_len > 0);
+  const size_t was = a->hold_len, old_cap = a->hold_cap;
+  /* sps moves the bound (the converter's ratio is proportional to it;
+     segments cancels between the Dll's partials and the ratio) */
+  const size_t seg = a->segments, sps = 2 * a->sps;
+  const int    m = (int)mpsk_rx_derive_m_out ((double)sps, 0);
+  DP_CHECK_MSG (dp_async_dsss_receiver_configure_chain_raw (a, seg, sps, m)
+                        == -1
+                    && a->hold_len == was && a->sps == sps / 2,
+                "a grid change is refused while symbols are held");
+  const size_t    cap = dp_async_dsss_receiver_steps_max_out (a, 0);
+  float _Complex *o   = malloc (cap * sizeof *o);
+  DP_REQUIRE (o);
+  DP_CHECK (dp_async_dsss_receiver_steps (a, x, 0, o, cap) == was);
+  DP_REQUIRE (a->hold_len == 0);
+  DP_CHECK (dp_async_dsss_receiver_configure_chain_raw (a, seg, sps, m) == 0);
+  DP_CHECK (a->hold_cap != old_cap); /* the premise: the bound moved */
+  DP_CHECK_MSG (a->hold_cap
+                    == dp_async_dsss_receiver_steps_max_out (a, a->tsamps),
+                "the store is resized to the new grid's bound");
+  dp_async_dsss_receiver_destroy (a);
+  free (o);
   free (x);
   free (data);
   return fails;
@@ -4117,7 +4369,7 @@ _test_accessor_coverage (void)
   (void)dp_async_dsss_receiver_get_car_nco_freq (rx);
   (void)dp_async_dsss_receiver_get_car_last_error (rx);
   (void)dp_async_dsss_receiver_get_mpsk_last_error (rx);
-  (void)dp_async_dsss_receiver_steps_max_out (rx); /* 0 until first stream */
+  (void)dp_async_dsss_receiver_steps_max_out (rx, 0);
 
   /* Raw sub-loop reconfiguration: valid grids/detectors, then the chain's
    * accept + both reject branches (segments < 1, and sps not a multiple of n).
@@ -6477,7 +6729,7 @@ _test_chunking_changes_nothing (void)
       const size_t    n_a = _stream (one, x, n, n, &a);
       DP_CHECK (dp_async_dsss_receiver_get_tracking (one) == 1);
       DP_CHECK (n_a > n_sym / 2);
-      DP_CHECK (_best_ber (a, n_a, data, n_sym + 4) == 0.0);
+      DP_CHECK (dp_dsss_sync_ber (a, n_a, data, n_sym + 4) == 0.0);
       /* Tracking after one call that refined and handed over: its blob is
          one set_state takes (the ring's count kept up through the
          hand-over), and a fresh receiver re-serializes it byte for byte. */
@@ -6997,7 +7249,7 @@ _test_no_refine_hands_over_at_the_seed (void)
       DP_CHECK (refining == 0);
       DP_CHECK (dp_async_dsss_receiver_get_tracking (r) == 1);
       DP_CHECK (ns > n_sym / 2);
-      DP_CHECK (_best_ber (syms, ns, data, n_sym + 4) == 0.0);
+      DP_CHECK (dp_dsss_sync_ber (syms, ns, data, n_sym + 4) == 0.0);
       free (syms);
       dp_async_dsss_receiver_destroy (r);
     }
@@ -7346,6 +7598,7 @@ main (void)
   DP_CHECK (_test_a_refused_blob_changes_nothing () == 0);
   DP_CHECK (_test_fine_design () == 0);
   DP_CHECK (_test_unsized_carrier_lock_is_refused () == 0);
+  DP_CHECK (_test_carrier_design_figures () == 0);
   DP_CHECK (_test_fine_seed_bound () == 0);
   DP_CHECK (_test_near_far_levels () == 0);
   DP_CHECK (_test_fine_hands_over () == 0);
@@ -7362,6 +7615,8 @@ main (void)
   (void)_test_symbol_lock_detector_symbol_by_symbol ();
   (void)_test_emission_by_state ();
   DP_CHECK (_test_output_capacity () == 0);
+  DP_CHECK (_test_held_symbols_round_trip () == 0);
+  DP_CHECK (_test_a_grid_change_waits_for_the_store () == 0);
   DP_CHECK (_test_differential_does_not_change_the_symbols () == 0);
   (void)_test_one_flag_down_is_a_degrade ();
   (void)_test_refine_dwell_floor ();

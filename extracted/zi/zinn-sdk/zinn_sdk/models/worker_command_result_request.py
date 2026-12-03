@@ -21,14 +21,13 @@ class WorkerCommandResultRequest:
     Attributes:
         ok (bool):
         result (str | Unset): One redacted line, never raw command output. Truncated keeping BOTH ENDS: a traceback puts
-            its exception on the last line, so a head-only cut discards exactly the words that say what went wrong (docs/72
-            D13255).
+            its exception on the last line, so a head-only cut discards exactly the words that say what went wrong.
         exit_code (int | None | Unset): The process exit status, when a process ran, and the field that separates a
             VERDICT from a CRASH. `lsws_suexec.py check` exits 3 when it has looked and found a broken per-site isolation
             boundary, and something else when it could not look at all; collapsing both into `ok: false` made a Python
             traceback indistinguishable from a cross-tenant exposure and fired a CRITICAL for 27 hours on a box with no
-            tenants (docs/72 D13252). Omit it when no process ran (an unknown action, a file the agent could not write) — an
-            absent value is recorded as UNKNOWN, a third state, and is never backfilled with 0.
+            tenants. Omit it when no process ran (an unknown action, a file the agent could not write) — an absent value is
+            recorded as UNKNOWN, a third state, and is never backfilled with 0.
         inventory (None | Unset | WorkerCommandResultRequestInventoryType0): The document a read-only command produced:
             the software inventory for `software_inventory`, the pending updates for `update_check`, and the local site
             liveness results for `site_liveness`. A DOCUMENT rather than a result line, because `result` is capped at 255

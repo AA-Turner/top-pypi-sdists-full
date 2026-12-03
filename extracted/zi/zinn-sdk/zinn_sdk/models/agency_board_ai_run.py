@@ -48,10 +48,9 @@ class AgencyBoardAiRun:
             carry the meter's and the resolver's own text over an open code vocabulary, and a client must fall back to
             `text` for those rather than substitute a vaguer translated line that drops the only words telling the customer
             what to do.
-        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️ `CLAUDE.md` §57,
-            owner ruling 2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether
-            **their own** account with that provider needs attention, and link that provider's own status board in a new
-            tab.
+        failure (VendorFailure | Unset): One vendor failure, in the shape every AI surface renders. ⚖️, owner ruling
+            2026-09-03: when an AI call fails, tell the customer whether the **provider** is down or whether **their own**
+            account with that provider needs attention, and link that provider's own status board in a new tab.
 
             ⛔⛔ The vendor is named only when the CUSTOMER chose it — an AI provider they may hold the key for, their Stripe,
             their Xero, their own mail server. The suppliers *we* chose (hosting, compute, CDN, network) are never named:

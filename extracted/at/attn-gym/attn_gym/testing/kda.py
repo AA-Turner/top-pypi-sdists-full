@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import torch
 import torch.nn.functional as F
 
 from attn_gym.linear.kda.constants import LOG2_E
 from attn_gym.linear.kda.naive import naive_recurrent_kda
+from attn_gym.linear.types import StateCheckpoints
 
 
 def cumulative_sequence_offsets(
@@ -22,6 +23,59 @@ def cumulative_sequence_offsets(
     for length in lengths:
         offsets.append(offsets[-1] + length)
     return torch.tensor(offsets, device=device, dtype=torch.int32)
+
+
+CHECKPOINT_SENTINEL = 12345.0
+
+
+def sentinel_state_checkpoints(
+    positions: Sequence[int],
+    state_shape: tuple[int, int, int],
+    *,
+    spare: int = 2,
+) -> StateCheckpoints:
+    """Give sequence i slot i + 1 in an FP32 pool; untouched slots retain the sentinel."""
+    n = len(positions)
+    pool = torch.full((1 + n + spare, *state_shape), CHECKPOINT_SENTINEL, device="cuda")
+    return StateCheckpoints(
+        pool,
+        torch.tensor(positions, device="cuda", dtype=torch.int32),
+        torch.arange(1, n + 1, device="cuda", dtype=torch.int32),
+    )
+
+
+def assert_checkpoints_into_cache_match(
+    run: Callable[[torch.Tensor, StateCheckpoints], torch.Tensor],
+    cache: torch.Tensor,
+    reference: StateCheckpoints,
+    checkpoint_slots: Sequence[int],
+    produced_sequences: Sequence[int],
+) -> None:
+    """Check that checkpoints written into the state cache match a separate FP32 pool.
+
+    ``reference`` comes from :func:`sentinel_state_checkpoints`. Compare the whole backing
+    storage, not just the visible states, so writes into page padding also fail.
+    """
+
+    def clone(tensor: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Copy the whole backing storage; return the flat copy and the matching view."""
+        elements = tensor.untyped_storage().nbytes() // tensor.element_size()
+        flat = tensor.new_empty(0).set_(tensor.untyped_storage(), 0, (elements,)).clone()
+        return flat, flat.as_strided(tensor.shape, tensor.stride(), tensor.storage_offset())
+
+    reference_storage, reference_cache = clone(cache)
+    reference.state_pool.fill_(CHECKPOINT_SENTINEL)
+    expected_output = run(reference_cache, reference)
+    written = (reference.state_pool != CHECKPOINT_SENTINEL).flatten(1).any(dim=1)
+    assert written.nonzero().flatten().tolist() == sorted(i + 1 for i in produced_sequences)
+    pool_storage, pool_cache = clone(cache)
+    slots = torch.tensor(checkpoint_slots, device=cache.device, dtype=torch.int32)
+    output = run(pool_cache, reference._replace(state_pool=pool_cache, checkpoint_slots=slots))
+    for i in produced_sequences:
+        if checkpoint_slots[i] > 0:
+            reference_cache[checkpoint_slots[i]] = reference.state_pool[i + 1]
+    torch.testing.assert_close(output, expected_output, rtol=0, atol=0)
+    torch.testing.assert_close(pool_storage, reference_storage, rtol=0, atol=0, equal_nan=True)
 
 
 def packed_chunk_routes(
@@ -58,9 +112,10 @@ def strided_state_pool(
     whose slots are separated by padding, matching how serving engines carve recurrent state
     out of larger per-slot pages. Keep the storage alive while the view is in use.
 
-    The default ``prefix`` deliberately misaligns the pool base to stress the Triton paths,
-    which tolerate arbitrary element offsets. CuTe backends declare ``assumed_align=16`` on
-    the pool pointer, so their tests must pass ``prefix=0`` to keep the base 16-byte aligned.
+    The default ``prefix`` deliberately misaligns the pool base (and, for BF16, the default
+    ``suffix`` the slot stride) to exercise every backend's unaligned state rows. Pass
+    ``prefix=0`` and a suffix that keeps the slot stride a multiple of 16 bytes for 16-byte
+    aligned rows.
     """
     state_elements = heads * key_dim * value_dim
     storage = torch.randn(num_slots, prefix + state_elements + suffix, device="cuda", dtype=dtype)
@@ -86,6 +141,7 @@ def make_kda_test_inputs(
     seed: int = 41,
     gate_scale: float = 5.0,
     gate_value: float | None = None,
+    sigmoid_gate_bound: float | None = None,
     log_uniform_gate: bool = True,
     sigmoid_beta: bool = False,
     dtype: torch.dtype = torch.bfloat16,
@@ -93,7 +149,11 @@ def make_kda_test_inputs(
     value_scale: float = 1.0,
     requires_grad: bool = False,
 ) -> tuple[torch.Tensor, ...]:
-    """Create deterministic public KDA inputs with model-range values and log gates."""
+    """Create deterministic public KDA inputs with model-range values and log gates.
+
+    ``gate_value`` gives uniform gates; ``sigmoid_gate_bound`` Kimi-style bounded gates
+    ``-bound * sigmoid(2 z)`` with standard normal ``z``.
+    """
     generator = torch.Generator(device="cuda").manual_seed(seed)
     shape = (batch, tokens, heads, 128)
     if normalize_qk:
@@ -107,6 +167,9 @@ def make_kda_test_inputs(
     value = (_model_rows(shape, generator) * value_scale).to(dtype)
     if gate_value is not None:
         gate = torch.full(shape, gate_value, device="cuda")
+    elif sigmoid_gate_bound is not None:
+        z = torch.randn(shape, device="cuda", generator=generator)
+        gate = -sigmoid_gate_bound * torch.sigmoid(2 * z)
     elif log_uniform_gate:
         gate = (
             torch.empty(shape, device="cuda")
@@ -128,13 +191,17 @@ def clone_kda_inputs(
     inputs: Sequence[torch.Tensor],
     *,
     dtype: torch.dtype | None = None,
+    requires_grad: bool | None = None,
 ) -> tuple[torch.Tensor, ...]:
-    """Clone KDA inputs into independent autograd leaves, optionally changing precision."""
+    """Clone inputs into independent autograd leaves.
+
+    Preserve each input's dtype and requires_grad unless overridden.
+    """
     return tuple(
         value.detach()
         .to(dtype=value.dtype if dtype is None else dtype)
         .clone()
-        .requires_grad_(value.requires_grad)
+        .requires_grad_(value.requires_grad if requires_grad is None else requires_grad)
         for value in inputs
     )
 
@@ -256,6 +323,17 @@ def assert_relative_rms_within(
         f"{name}: relative RMS error {relative_error:.3e} exceeds {limit:.3e} "
         f"({relative_error / torch.finfo(source_dtype).eps:.2f} {source_dtype} eps)"
     )
+
+
+def assert_matches_fused(actual: torch.Tensor, fused: torch.Tensor, name: str) -> None:
+    """Assert matching dtypes and BF16-based error bounds against the fused reference.
+
+    Allow pointwise error up to two BF16 eps times the reference's maximum magnitude
+    and relative RMS error up to 1%, regardless of the tensors' dtype.
+    """
+    assert actual.dtype == fused.dtype, name
+    assert_matches_low_precision_reference(actual, fused, fused, name)
+    assert_relative_rms_within(actual, fused, name, max_eps=1e-2 / torch.finfo(torch.bfloat16).eps)
 
 
 def bwd_daqk_reference(
@@ -461,6 +539,7 @@ def bwd_wy_dqkg_reference(
 
 
 __all__ = [
+    "assert_matches_fused",
     "assert_matches_low_precision_reference",
     "assert_relative_rms_within",
     "assert_rms_matches_low_precision_reference",

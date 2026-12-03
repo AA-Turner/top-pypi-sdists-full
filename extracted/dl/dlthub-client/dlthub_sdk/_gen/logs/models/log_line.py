@@ -6,7 +6,6 @@ from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
 from ..models.log_io_stream import LogIoStream
 from ..models.log_source import LogSource
@@ -97,7 +96,7 @@ class LogLine:
 
         line_num = d.pop("line_num")
 
-        reported_at = isoparse(d.pop("reported_at"))
+        reported_at = datetime.datetime.fromisoformat(d.pop("reported_at"))
 
         def _parse_source(data: object) -> LogSource | str:
             try:

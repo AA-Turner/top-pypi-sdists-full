@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SiteSmartUpdateRun")
 
 @_attrs_define
 class SiteSmartUpdateRun:
-    """One smart update (docs/1135 §8).
+    """One smart update.
 
     Attributes:
         id (UUID):

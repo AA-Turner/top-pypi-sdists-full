@@ -81,7 +81,7 @@ def sync_detailed(
     `experiment` (a 50/50 landing-page test) — and the next 21 days' calendar (seasonal peaks, the
     monthly ad-copy refresh, the quarterly structure review and the account's scheduled reviews due in
     the next 7 days). Read from our own rows — never a network call; the suggestions are written once a
-    week by the `zinn-ads-grow` Temporal schedule (docs/1006 §60). Nothing here changes the ad account.
+    week by the `zinn-ads-grow` Temporal schedule. Nothing here changes the ad account.
 
     Args:
         connection_id (UUID):
@@ -119,7 +119,7 @@ def sync(
     `experiment` (a 50/50 landing-page test) — and the next 21 days' calendar (seasonal peaks, the
     monthly ad-copy refresh, the quarterly structure review and the account's scheduled reviews due in
     the next 7 days). Read from our own rows — never a network call; the suggestions are written once a
-    week by the `zinn-ads-grow` Temporal schedule (docs/1006 §60). Nothing here changes the ad account.
+    week by the `zinn-ads-grow` Temporal schedule. Nothing here changes the ad account.
 
     Args:
         connection_id (UUID):
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     `experiment` (a 50/50 landing-page test) — and the next 21 days' calendar (seasonal peaks, the
     monthly ad-copy refresh, the quarterly structure review and the account's scheduled reviews due in
     the next 7 days). Read from our own rows — never a network call; the suggestions are written once a
-    week by the `zinn-ads-grow` Temporal schedule (docs/1006 §60). Nothing here changes the ad account.
+    week by the `zinn-ads-grow` Temporal schedule. Nothing here changes the ad account.
 
     Args:
         connection_id (UUID):
@@ -188,7 +188,7 @@ async def asyncio(
     `experiment` (a 50/50 landing-page test) — and the next 21 days' calendar (seasonal peaks, the
     monthly ad-copy refresh, the quarterly structure review and the account's scheduled reviews due in
     the next 7 days). Read from our own rows — never a network call; the suggestions are written once a
-    week by the `zinn-ads-grow` Temporal schedule (docs/1006 §60). Nothing here changes the ad account.
+    week by the `zinn-ads-grow` Temporal schedule. Nothing here changes the ad account.
 
     Args:
         connection_id (UUID):

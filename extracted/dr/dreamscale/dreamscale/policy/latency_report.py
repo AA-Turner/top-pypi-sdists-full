@@ -52,11 +52,11 @@ def _ms(value: Any) -> float | None:
     return round(max(0.0, float(value)), 3)
 
 
-def _server_phases(chunk: Any) -> tuple[dict[str, float], str | None]:
+def _server_phases(chunk: Any) -> tuple[dict[str, float], str | None, str | None]:
     metadata = getattr(chunk, "runtime_metadata", None)
     server = getattr(metadata, "server", None) if metadata is not None else None
     if not isinstance(server, Mapping):
-        return {}, None
+        return {}, None, None
     phases = {}
     for key, value in server.items():
         if isinstance(key, str) and key.endswith("_ms") and (ms := _ms(value)) is not None:
@@ -64,7 +64,12 @@ def _server_phases(chunk: Any) -> tuple[dict[str, float], str | None]:
             if len(phases) >= MAX_PHASES:
                 break
     engine = server.get("engine")
-    return phases, engine if isinstance(engine, str) else None
+    engine_reason = server.get("engine_reason")
+    return (
+        phases,
+        engine if isinstance(engine, str) else None,
+        engine_reason if isinstance(engine_reason, str) else None,
+    )
 
 
 def record(
@@ -77,7 +82,7 @@ def record(
 ) -> dict[str, Any]:
     """One request's record, from its ``ActionChunkResult``."""
     timing = result.timing
-    phases, engine = _server_phases(getattr(result, "raw_chunk", None))
+    phases, engine, engine_reason = _server_phases(getattr(result, "raw_chunk", None))
     fields = {
         "started_unix_ns": int(started_unix_ns),
         "obs_to_action_ms": _ms(timing.obs_to_action_ms),
@@ -96,6 +101,7 @@ def record(
         "upload_bytes": timing.upload_bytes,
         "transport": getattr(result, "transport_mode", None),
         "engine": getattr(result, "engine", None) or engine,
+        "engine_reason": getattr(result, "engine_reason", None) or engine_reason,
         "calibration": calibration or None,
         "server_phases": phases or None,
     }

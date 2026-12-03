@@ -45,7 +45,7 @@ class MarketplaceSearchResult:
             An explicitly ticked filter always wins over an inferred one, and when it does the chip is withdrawn rather than
             shown alongside.
         retrieval (list[MarketplaceSearchResultRetrievalItem]): Which retrieval paths actually ran for this request
-            (docs/83 §2a, D-W15-9). Empty when no phrase was given, or when the deployment has no retrieval objects.
+            (D-W15-9). Empty when no phrase was given, or when the deployment has no retrieval objects.
 
             ⛔⛔ **Not diagnostics.** "Nothing matched" and "the path that would have matched is switched off here" produce an
             identical empty list and an identical healthy 200. `semantic` is absent when the `vector` extension is
@@ -54,9 +54,9 @@ class MarketplaceSearchResult:
         canonical_vertical (None | str | Unset): Set when the request used a SUPERSEDED slug — the segment this page
             should 301 to. `null` on the normal path.
 
-            ⛔ A retired slug still RESOLVES rather than 404ing: docs/83 §6 puts real ranking on these URLs and a 404 throws
-            away what the old link earned. This field is what lets the storefront redirect instead of quietly serving a non-
-            canonical URL — a boolean would leave the page knowing something was wrong and unable to act.
+            ⛔ A retired slug still RESOLVES rather than 404ing: puts real ranking on these URLs and a 404 throws away what
+            the old link earned. This field is what lets the storefront redirect instead of quietly serving a non-canonical
+            URL — a boolean would leave the page knowing something was wrong and unable to act.
         listing_type (None | str | Unset):
     """
 

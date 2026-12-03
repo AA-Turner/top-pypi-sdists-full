@@ -14,8 +14,8 @@ T = TypeVar("T", bound="AdsPlacementGoalInput")
 
 @_attrs_define
 class AdsPlacementGoalInput:
-    """A campaign's top-of-page goal (za-187, docs/1006 §47). Money is integer micros of the account's currency (§2.8); 0
-    leaves it to Zinn® Ads to price from the network's own top-of-page bid estimates.
+    """A campaign's top-of-page goal. Money is integer micros of the account's currency (§2.8); 0 leaves it to Zinn® Ads to
+    price from the network's own top-of-page bid estimates.
 
         Attributes:
             keywords (list[str]): The campaign's main keywords.

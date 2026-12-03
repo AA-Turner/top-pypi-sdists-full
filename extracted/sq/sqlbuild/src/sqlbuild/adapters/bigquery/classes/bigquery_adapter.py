@@ -143,6 +143,7 @@ from sqlbuild.adapters.bigquery.constants import (
     INTEGER_METADATA_TYPE_NAME,
     INTEGER_TYPE_TOKEN,
     INTEGER_WIRE_TYPE_NAME,
+    LAYOUT_REPLACE_REFUSAL,
     NATIVE_TABLE_TYPE,
     NOT_FOUND_ERROR_CLASS_NAME,
     NUMERIC_FRACTION_DIGITS,
@@ -197,6 +198,7 @@ class BigQueryAdapter(
         latest_version=SnapshotLatestVersionStyle.QUALIFY,
         historical_close=HistoricalSnapshotCloseStyle.UPDATE_FROM,
         historical_insert=HistoricalSnapshotInsertStyle.INSERT_WITH,
+        run_time_typed_like_updated_at=True,
     )
 
     def inspect_retention(
@@ -708,8 +710,20 @@ class BigQueryAdapter(
         )
         statement_recorder.record_many(statements)
         stmt: str
-        for stmt in statements:
-            self.execute(connection=connection, sql=stmt)
+        try:
+            for stmt in statements:
+                self.execute(connection=connection, sql=stmt)
+        except AdapterUserError as error:
+            if LAYOUT_REPLACE_REFUSAL not in error.message.lower():
+                raise
+            self.drop(
+                connection=connection,
+                destination=destination,
+                statement_recorder=statement_recorder,
+            )
+            statement_recorder.record_many(statements)
+            for stmt in statements:
+                self.execute(connection=connection, sql=stmt)
 
     def create_view_as(
         self,
@@ -1226,6 +1240,7 @@ class BigQueryAdapter(
         valid_from_column: str,
         valid_to_column: str,
         initial_valid_from: str | None,
+        updated_at_type: str | None = None,
     ) -> tuple[str, ...]:
         return self.render_create_table_as(
             destination=destination,
@@ -1237,6 +1252,7 @@ class BigQueryAdapter(
                 valid_from_column=valid_from_column,
                 valid_to_column=valid_to_column,
                 initial_valid_from=initial_valid_from,
+                updated_at_type=updated_at_type,
                 current_timestamp=self.render_current_timestamp(),
             ),
         )
@@ -1244,30 +1260,20 @@ class BigQueryAdapter(
     def render_apply_timestamp_snapshot_changes(
         self,
         *,
-        destination: str,
-        origin: str,
-        unique_key: tuple[str, ...],
+        target: SnapshotChangeTarget,
         updated_at_column: str,
         observed_at_column: str | None,
-        valid_from_column: str,
-        valid_to_column: str,
         initial_valid_from: str | None,
-        output_columns: tuple[str, ...],
         invalidate_hard_deletes: bool,
+        updated_at_type: str | None = None,
     ) -> tuple[str, ...]:
         return SnapshotSql(dialect=self._snapshot_sql_dialect).timestamp_changes_sql(
-            target=SnapshotChangeTarget(
-                destination=destination,
-                origin=origin,
-                unique_key=unique_key,
-                valid_from_column=valid_from_column,
-                valid_to_column=valid_to_column,
-                output_columns=output_columns,
-            ),
+            target=target,
             updated_at_column=updated_at_column,
             observed_at_column=observed_at_column,
             initial_valid_from=initial_valid_from,
             invalidate_hard_deletes=invalidate_hard_deletes,
+            updated_at_type=updated_at_type,
             current_timestamp=self.render_current_timestamp(),
         )
 
@@ -1722,6 +1728,12 @@ class BigQueryAdapter(
         if cursor_type == CursorKind.TIMESTAMP:
             return f"TIMESTAMP {self._quote_sql_string(value)}"
         return self._quote_sql_string(value)
+
+    def render_cursor_text(self, *, expression: str, cursor_type: str) -> str:
+        """Read a cursor bound as STRING, BigQuery's only text type; timestamps end in `+00`."""
+
+        del cursor_type
+        return f"CAST({expression} AS STRING)"
 
     def default_table_promotion_mode(self) -> TablePromotionMode:
         return TablePromotionMode.STAGED

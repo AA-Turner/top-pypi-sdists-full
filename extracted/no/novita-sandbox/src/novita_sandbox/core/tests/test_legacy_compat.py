@@ -241,14 +241,14 @@ def test_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle(monkeypatch
                 "metadata": {},
                 "timeout": 300,
                 "envVars": {},
-                "secure": False,
+                "secure": True,
                 "allowInternetAccess": True,
             }
         },
     )
 
 
-def test_sandbox_create_legacy_explicit_secure_true_is_preserved(monkeypatch):
+def test_sandbox_create_legacy_explicit_secure_false_is_preserved(monkeypatch):
     calls = []
 
     class Response:
@@ -278,12 +278,12 @@ def test_sandbox_create_legacy_explicit_secure_true_is_preserved(monkeypatch):
 
     Sandbox.create(
         template="base",
-        secure=True,
+        secure=False,
         api_key="test-api-key",
         domain="sandbox.novita.ai",
     )
 
-    assert calls[0][1]["json"]["secure"] is True
+    assert calls[0][1]["json"]["secure"] is False
 
 
 def test_sandbox_create_modern_default_secure_true_is_preserved(monkeypatch):
@@ -399,7 +399,7 @@ def test_sandbox_create_legacy_ignores_lifecycle(monkeypatch):
 
     assert sandbox.sandbox_id == "sandbox-id"
     assert "lifecycle" not in calls[0][1]["json"]
-    assert calls[0][1]["json"]["secure"] is False
+    assert calls[0][1]["json"]["secure"] is True
 
 
 @pytest.mark.parametrize(
@@ -801,7 +801,7 @@ async def test_async_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle
                 "metadata": {},
                 "timeout": 300,
                 "envVars": {},
-                "secure": False,
+                "secure": True,
                 "allowInternetAccess": True,
             }
         },
@@ -809,7 +809,7 @@ async def test_async_sandbox_beta_create_legacy_auto_pause_false_omits_lifecycle
 
 
 @pytest.mark.asyncio
-async def test_async_sandbox_create_legacy_explicit_secure_true_is_preserved(
+async def test_async_sandbox_create_legacy_explicit_secure_false_is_preserved(
     monkeypatch,
 ):
     calls = []
@@ -841,12 +841,12 @@ async def test_async_sandbox_create_legacy_explicit_secure_true_is_preserved(
 
     await AsyncSandbox.create(
         template="base",
-        secure=True,
+        secure=False,
         api_key="test-api-key",
         domain="sandbox.novita.ai",
     )
 
-    assert calls[0][1]["json"]["secure"] is True
+    assert calls[0][1]["json"]["secure"] is False
 
 
 @pytest.mark.asyncio

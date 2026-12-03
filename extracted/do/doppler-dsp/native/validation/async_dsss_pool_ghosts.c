@@ -30,7 +30,9 @@
  *
  * SECOND. A at 70 dB-Hz and a DISTINCT emitter B on A's carrier (+/-5 Hz),
  * at a drawn code offset, at B_DBHZ from the floor up: receiver 1 seeded
- * on B's own phase and Doppler once receiver 0 tracks A. Run until both
+ * on B's own phase and Doppler once receiver 0 tracks A, or, when the
+ * pool's own search took B first (more often the stronger B is), scored
+ * on that seed (by_pool). Run until both
  * rings have been full for a window. Recorded: whether the rule released
  * B, and whether the rule with k = 0 admitted would have
  * (dp__async_dsss_pool_ghost_of_any_k(), the same tests on the same rings
@@ -55,7 +57,13 @@
  * Printed, with Wilson 95% intervals: the forced outcomes by k, the
  * counterfactual release rate by B's level, and the pool's own ghosts.
  * --check: 2.8 GHz, FORCED k = 0 and 2 and SECOND at 38.8 and 50 dB-Hz,
- * one draw each, and the refine-off k = 2 draw.
+ * one draw each, the refine-off k = 2 draw, and SECOND's seed 8 at 50
+ * dB-Hz, a B the pool's search takes itself.
+ *
+ * --emit's blocks are what the certification report reads
+ * (src/doppler/dsss/tests/validation/async_dsss_pool/validate.py): one row
+ * a draw (forced, second), one a tenure (alone), and the two --check pins
+ * as their own blocks (refine_off, second_by_pool).
  *
  * Usage:  validate_async_dsss_pool_ghosts [--check] [--emit] [--draws N]
  *             [--shard i/n] [--forced-s S]  (FORCED's run past the seed,
@@ -152,6 +160,10 @@ typedef struct
   double dphi_start, dphi_end, dphi_spread, acf_start_db;
   int    no_parent; /* SECOND: receiver 0 never tracked A with code lock
                        inside 3 s; the draw is counted, not scored */
+  int no_scene;     /* SECOND: receiver 0 held A, receiver 1 held neither B
+                       nor nothing by 3 s; counted, not scored */
+  int by_pool;      /* SECOND: the pool's own search took B on receiver 1;
+                       scored from the group both hold their emitter */
   /* The phase difference's spread within each GH_WIN_S window (unwrapped
      about the window's first sample), the median over the windows, so a
      reading does not grow with the tenure. */
@@ -197,7 +209,9 @@ typedef struct
 
 /* --handover: SECOND only, every level and carrier, the draws named by
    --seeds (all when empty), and the hand-over columns. */
-static int      gh_ho_only;
+static int gh_ho_only;
+/* --alone: the ALONE arm alone, at the design point, for epsilon. */
+static int      gh_alone_only;
 static uint32_t gh_seeds[16];
 static size_t   gh_n_seeds;
 
@@ -610,7 +624,13 @@ gh_rho_centered (const gh_acc_t *a, gh_t *o)
 
 /* B's error rate against its payload: the symbols receiver 1 emitted while
    both tracked, from the truth's symbol at the first such push, the best of
-   a +-250 lag with the sign folded. */
+   a +-250 lag with the sign folded.
+
+   A declared deviation: this is a private best-lag meter, one lag and one
+   sign over the whole run, not the shipped dp_ber_sync(). A run with a
+   slip reads high, so a count of draws under a threshold near 1e-2 may
+   move under the shipped meter; it has not been re-measured. doppler#3396
+   moves these meters onto the shipped one. */
 static double
 gh_b_ber (const dp_air_t *air, const gh_acc_t *a)
 {
@@ -831,29 +851,53 @@ gh_second (const uint8_t *code, double fc, double b_dbhz, uint32_t seed,
       const async_dsss_receiver_status_t s1 = dp_async_dsss_pool_status (p, 1);
       if (t_seed < 0.0)
         {
-          if (t >= 0.5 && s0.state == ASYNC_DSSS_RX_TRACKING && s0.code_locked
-              && s1.state == ASYNC_DSSS_RX_IDLE)
+          /* Receiver 0 holds A: tracking, code lock up, within a chip of
+             A's phase. Index 0 is the strongest pick's (the pool's seed
+             order), so a scene that puts A anywhere else is a failure. */
+          const dp_air_truth_t ta0 = dp_air_truth (&air, 0, air.n_out);
+          const dp_air_truth_t tb0 = dp_air_truth (&air, 1, air.n_out);
+          const int            a_held
+              = s0.state == ASYNC_DSSS_RX_TRACKING && s0.code_locked
+                && fabs (gh_wrap (s0.chip_phase, ta0.code_chips, 1023.0))
+                       < 1.0;
+          /* While receiver 1 is idle the pool's search runs, and from
+             about 44 dB-Hz it finds B itself, often before A's code lock
+             is up: receiver 1 then tracks B on the pool's own seed, the
+             path a caller's pool takes. That draw is scored from the group
+             both hold their own emitter. It used to wait for an idle
+             receiver 1 that never came and read as "receiver 0 never
+             tracked A". */
+          if (t >= 0.5 && a_held && s1.state == ASYNC_DSSS_RX_TRACKING
+              && fabs (gh_wrap (s1.chip_phase, tb0.code_chips, 1023.0)) < 1.0)
+            {
+              o->by_pool = 1;
+              t_seed     = t;
+              continue;
+            }
+          if (t >= 0.5 && a_held && s1.state == ASYNC_DSSS_RX_IDLE)
             {
               /* B's own phase at the pool's next sample, as a code NCO
                  reads it (half a sample before the continuous phase). */
-              const dp_air_truth_t tb = dp_air_truth (&air, 1, air.n_out);
-              DP_REQUIRE (!isnan (tb.code_chips));
+              DP_REQUIRE (!isnan (tb0.code_chips));
               DP_REQUIRE (
                   dp_async_dsss_receiver_seed (
                       p->rx[1],
-                      fmod (tb.code_chips
+                      fmod (tb0.code_chips
                                 - 0.5 * em[1].chip_rate / DP_CCSDS_415_FS
                                 + 1023.0,
                             1023.0),
-                      tb.car_hz, b_dbhz)
+                      tb0.car_hz, b_dbhz)
                   == DP_OK);
               t_seed = t;
             }
-          /* A draw whose parent never tracks with code lock is counted,
-             not scored, so one does not end the sweep's population. */
+          /* A draw with no scene to score by 3 s is counted, not scored,
+             so one does not end the sweep's population: receiver 0 not
+             holding A (a failure of the seed order, checked by the
+             caller), or receiver 1 holding neither B nor nothing. */
           if (t >= 3.0)
             {
-              o->no_parent = 1;
+              o->no_parent = !a_held;
+              o->no_scene  = a_held;
               break;
             }
           continue;
@@ -896,10 +940,10 @@ gh_second (const uint8_t *code, double fc, double b_dbhz, uint32_t seed,
           || t - t_seed > (gh_second_s > 0.0 ? gh_second_s : GH_SECOND_S))
         break;
     }
-  o->outcome   = o->no_parent        ? -1
-                 : p->released_ghost ? 1
-                 : p->released_lost  ? 2
-                                     : 0;
+  o->outcome   = o->no_parent || o->no_scene ? -1
+                 : p->released_ghost         ? 1
+                 : p->released_lost          ? 2
+                                             : 0;
   o->code_frac = n ? (double)code_up / (double)n : NAN;
   gh_close (code, &acc, o);
   o->b_ber = gh_b_ber (&air, &acc);
@@ -920,23 +964,106 @@ gh_second (const uint8_t *code, double fc, double b_dbhz, uint32_t seed,
 typedef struct
 {
   size_t tenures, ghosts, by_ghost, by_lost, by_dup, open;
+  size_t held_end; /* receivers on the emitter's phase at the run's end */
 } gh_alone_t;
 
+/* The carrier report's error, the epsilon of the scorer's ambiguous class
+   (the pool scene's page, #3345, §7.2). Per on-phase tenure: the largest
+   |status doppler_hz - the emitter's carrier| over its tracked samples from
+   one second into it (the pull-in law's transient is a separate figure). The
+   pool of all such tenures is then read at a stated quantile. Tenures that
+   are off-phase (a ghost) are not in the pool: they are what the scene
+   scores, and are counted apart. Tenures shorter than the skip are counted
+   apart too. */
+#define GH_ALONE_EPS_SKIP_S 1.0
+#define GH_EPS_QUANTILE 0.99
+/* The stability count. The largest of N draws from any distribution bounds
+   its 99th percentile from above with 95% confidence exactly when
+   0.99^N <= 0.05, i.e. N >= ln(0.05)/ln(0.99) = 298.07: N >= 299. */
+#define GH_EPS_MIN_N 299
+
+typedef struct
+{
+  double *v; /* per on-phase tenure, Hz */
+  size_t  n, cap;
+  size_t  too_short;
+  /* The off-phase tenures: a spare receiver on noise, not a ghost (there is
+     no parent). Its distance from the emitter's code phase, chips, and how it
+     ended: by the loss timer, still held at the run's end, or otherwise. */
+  size_t off_phase, off_n, off_loss, off_open, off_other;
+  double off_min, off_max;
+} gh_eps_t;
+
+static void
+gh_off_push (gh_eps_t *e, double chips)
+{
+  if (e->off_n == 0 || chips < e->off_min)
+    e->off_min = chips;
+  if (e->off_n == 0 || chips > e->off_max)
+    e->off_max = chips;
+  e->off_n++;
+}
+
+static void
+gh_eps_push (gh_eps_t *e, double x)
+{
+  if (e->n == e->cap)
+    {
+      e->cap = e->cap ? 2 * e->cap : 256;
+      e->v   = realloc (e->v, e->cap * sizeof *e->v);
+      if (!e->v)
+        abort (); /* a fixture out of memory */
+    }
+  e->v[e->n++] = x;
+}
+
 static int
-gh_alone (const uint8_t *code, double fc, uint32_t seed, gh_alone_t *o,
-          int emit)
+gh_eps_cmp (const void *a, const void *b)
+{
+  const double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+/* --emit's "# alone" block: one row a tenure, so a reader derives the
+   counts, the release causes and epsilon's quantile from the rows. eps_hz
+   is the tenure's carrier error (NaN off phase, or shorter than the skip);
+   ended is how it ended, read from the release counters at the step it left
+   tracking: lost, ghost, duplicate, other, or open (held at the run's
+   end). */
+static void
+gh_alone_row (double fc, double cn0, uint32_t seed, size_t r, int off,
+              double worst, double eps, const char *ended, uint64_t at)
+{
+  printf ("%.1f,%.2f,%u,%zu,%d,%.1f,%.3f,%s,%llu\n", fc / 1e9, cn0, seed, r,
+          off, worst, eps, ended, (unsigned long long)at);
+}
+
+static const char *
+gh_ended (const dp_async_dsss_pool_state_t *p, uint64_t g0, uint64_t l0,
+          uint64_t d0)
+{
+  return p->released_lost > l0        ? "lost"
+         : p->released_ghost > g0     ? "ghost"
+         : p->released_duplicate > d0 ? "duplicate"
+                                      : "other";
+}
+
+static int
+gh_alone (const uint8_t *code, double fc, uint32_t seed, double cn0,
+          gh_alone_t *o, gh_eps_t *ep, int emit)
 {
   uint32_t                    st = trial_rng (seed);
   dp_async_dsss_pool_state_t *p  = gh_pool (code, fc, 4, 2.0);
   DP_REQUIRE (p != NULL);
   dp_air_emitter_t e = gh_emitter (code, fc, -1200.0 + 2400.0 * dp_uni (&st),
-                                   GH_PARENT_DBHZ, 0.0, 300u + seed);
+                                   cn0, 0.0, 300u + seed);
   dp_air_t         air;
   float complex   *x = dp_xmalloc (p->group * sizeof *x);
-  DP_REQUIRE (dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, GH_PARENT_DBHZ,
-                           6007u + seed, p->group));
+  DP_REQUIRE (
+      dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, cn0, 6007u + seed, p->group));
   int      in[4] = { 0 }, off[4] = { 0 };
-  double   worst[4] = { 0 };
+  double   worst[4] = { 0 }, t_in[4] = { 0 }, err[4] = { 0 };
+  int      has_err[4] = { 0 };
   uint64_t g0 = 0, l0 = 0, d0 = 0;
   memset (o, 0, sizeof *o);
   while ((double)air.n_out / DP_CCSDS_415_FS < GH_ALONE_S)
@@ -956,10 +1083,19 @@ gh_alone (const uint8_t *code, double fc, uint32_t seed, gh_alone_t *o,
               d = fabs (d);
               if (!in[r])
                 {
-                  in[r]    = 1;
-                  off[r]   = 0;
-                  worst[r] = 0.0;
+                  in[r]      = 1;
+                  off[r]     = 0;
+                  worst[r]   = 0.0;
+                  t_in[r]    = (double)air.n_out / DP_CCSDS_415_FS;
+                  err[r]     = 0.0;
+                  has_err[r] = 0;
                   o->tenures++;
+                }
+              if ((double)air.n_out / DP_CCSDS_415_FS - t_in[r]
+                  >= GH_ALONE_EPS_SKIP_S)
+                {
+                  err[r]     = fmax (err[r], fabs (s.doppler_hz - t.car_hz));
+                  has_err[r] = 1;
                 }
               if (d > 1.0)
                 off[r] = 1;
@@ -969,15 +1105,29 @@ gh_alone (const uint8_t *code, double fc, uint32_t seed, gh_alone_t *o,
           else if (in[r] && !tracking)
             {
               in[r] = 0;
+              if (emit)
+                gh_alone_row (fc, cn0, seed, r, off[r], worst[r],
+                              !off[r] && has_err[r] ? err[r] : NAN,
+                              gh_ended (p, g0, l0, d0), air.n_out);
+              if (!off[r])
+                {
+                  if (has_err[r])
+                    gh_eps_push (ep, err[r]);
+                  else
+                    ep->too_short++;
+                }
               if (off[r])
                 {
+                  ep->off_phase++;
+                  gh_off_push (ep, worst[r]);
+                  if (p->released_lost > l0)
+                    ep->off_loss++;
+                  else
+                    ep->off_other++;
                   o->ghosts++;
                   o->by_ghost += p->released_ghost > g0;
                   o->by_lost += p->released_lost > l0;
                   o->by_dup += p->released_duplicate > d0;
-                  if (emit)
-                    printf ("%.1f,%u,%zu,%.1f,%llu\n", fc / 1e9, seed, r,
-                            worst[r], (unsigned long long)air.n_out);
                 }
             }
         }
@@ -986,10 +1136,26 @@ gh_alone (const uint8_t *code, double fc, uint32_t seed, gh_alone_t *o,
       d0 = p->released_duplicate;
     }
   for (size_t r = 0; r < 4; r++)
+    if (in[r] && emit)
+      gh_alone_row (fc, cn0, seed, r, off[r], worst[r],
+                    !off[r] && has_err[r] ? err[r] : NAN, "open", air.n_out);
+  for (size_t r = 0; r < 4; r++)
+    o->held_end += (size_t)(in[r] && !off[r]);
+  for (size_t r = 0; r < 4; r++)
     if (in[r] && off[r])
       {
         o->ghosts++;
         o->open++;
+        ep->off_phase++;
+        gh_off_push (ep, worst[r]);
+        ep->off_open++;
+      }
+    else if (in[r])
+      {
+        if (has_err[r])
+          gh_eps_push (ep, err[r]);
+        else
+          ep->too_short++;
       }
   free (x);
   dp_air_free (&air);
@@ -1003,6 +1169,94 @@ gh_rate (const char *what, size_t k, size_t n)
   double lo, hi;
   dp_wilson ((double)k, (double)n, &lo, &hi);
   printf ("      %-30s %3zu of %zu [%.2f, %.2f]\n", what, k, n, lo, hi);
+}
+
+/* The ALONE arm: one lone emitter per draw, at each level, both carriers
+   (check: the 2.8 GHz carrier only). design_only: the Es/N0 4 dB level alone,
+   the level epsilon is measured at (--alone uses it). */
+static int
+gh_alone_arm (const uint8_t *code, const double fcs[2], unsigned draws,
+              unsigned shard, unsigned shards, int check, int emit,
+              int design_only)
+{
+  if (emit)
+    printf ("# alone\nfc_ghz,cn0_dbhz,seed,receiver,off_phase,worst_chips,"
+            "eps_hz,ended,at_sample\n");
+  else
+    printf (
+        "  ALONE: one emitter at each level below, a pool of four, %.0f s\n",
+        GH_ALONE_S);
+  /* Three levels. Es/N0 4 dB (38.77 dB-Hz) is the design point: epsilon is
+     measured there, the lowest level anything on the air has, so the
+     resolution covers the weakest holder. Es/N0 5 dB (39.77 dB-Hz) is the
+     level the bars score from. The parent's 60 dB-Hz is the arm as it has
+     always run. */
+  const double levels[3]
+      = { dp_ccsds_415_cn0 (4.0), dp_ccsds_415_cn0 (5.0), GH_PARENT_DBHZ };
+  for (int lv = 0; lv < (design_only ? 1 : 3); lv++)
+    for (int f = check ? 1 : 0; f < 2; f++)
+      {
+        gh_alone_t a  = { 0 };
+        gh_eps_t   ep = { 0 };
+        size_t     n  = 0;
+        for (uint32_t s = 1; s <= draws; s++)
+          {
+            if ((s - 1) % shards != shard)
+              continue;
+            gh_alone_t o;
+            DP_REQUIRE (gh_alone (code, fcs[f], s, levels[lv], &o, &ep, emit)
+                        == 0);
+            /* The pool's claim at its simplest: one emitter, held, by one
+               receiver (the record: 120 of 120 draws). */
+            DP_CHECK_MSG (o.tenures > o.ghosts,
+                          "a lone emitter is held: an on-phase tenure");
+            DP_CHECK_MSG (o.held_end <= 1,
+                          "a lone emitter is held by one receiver at most");
+            n++;
+            a.tenures += o.tenures;
+            a.ghosts += o.ghosts;
+            a.by_ghost += o.by_ghost;
+            a.by_lost += o.by_lost;
+            a.by_dup += o.by_dup;
+            a.open += o.open;
+          }
+        if (!emit && n)
+          {
+            /* The quantile over on-phase tenures, and its count: stable only
+               when the pool holds GH_EPS_MIN_N tenures or more. */
+            double q = NAN;
+            if (ep.n)
+              {
+                qsort (ep.v, ep.n, sizeof *ep.v, gh_eps_cmp);
+                size_t k = (size_t)ceil (GH_EPS_QUANTILE * (double)ep.n);
+                q        = ep.v[k ? k - 1 : 0];
+              }
+            printf ("    %.1f GHz at %.2f dB-Hz: %zu draws, %zu tenures; "
+                    "release causes: loss timer %zu, duplicate rule %zu, "
+                    "ghost rule %zu, still held %zu\n",
+                    fcs[f] / 1e9, levels[lv], n, a.tenures, a.by_lost,
+                    a.by_dup, a.by_ghost, a.open);
+            printf ("      epsilon: %.0f%% quantile %.2f Hz over %zu on-phase "
+                    "tenures (%zu shorter than the %.0f s skip); largest of "
+                    "those %.2f Hz, the 95%% upper bound on the quantile for "
+                    "N >= 299%s\n",
+                    100.0 * GH_EPS_QUANTILE, q, ep.n, ep.too_short,
+                    GH_ALONE_EPS_SKIP_S, ep.n ? ep.v[ep.n - 1] : NAN,
+                    ep.n >= GH_EPS_MIN_N ? "" : " -- NOT STABLE: too few");
+            printf ("      off-phase, excluded: %zu of %zu tenures (%.1f%%): "
+                    "a spare receiver on noise, %.1f to %.1f chips from the "
+                    "emitter; ended by the loss timer %zu, still held at the "
+                    "run's end %zu, other %zu\n",
+                    ep.off_phase, a.tenures,
+                    a.tenures
+                        ? 100.0 * (double)ep.off_phase / (double)a.tenures
+                        : 0.0,
+                    ep.off_min, ep.off_max, ep.off_loss, ep.off_open,
+                    ep.off_other);
+          }
+        free (ep.v);
+      }
+  return 0;
 }
 
 int
@@ -1022,6 +1276,8 @@ main (int argc, char **argv)
         gh_second_s = strtod (argv[++i], NULL);
       else if (strcmp (argv[i], "--handover") == 0)
         gh_ho_only = 1;
+      else if (strcmp (argv[i], "--alone") == 0)
+        gh_alone_only = 1;
       else if (strcmp (argv[i], "--seeds") == 0 && i + 1 < argc)
         for (char *tok = strtok (argv[++i], ","); tok && gh_n_seeds < 16;
              tok       = strtok (NULL, ","))
@@ -1072,6 +1328,14 @@ main (int argc, char **argv)
       free (gh_ratios);
       DP_TEST_END ("validate_async_dsss_pool_ghosts");
     }
+  if (gh_alone_only)
+    {
+      /* --alone: the ALONE arm alone, at the design point (epsilon's level).
+       */
+      DP_REQUIRE (
+          gh_alone_arm (code, fcs, draws, shard, shards, check, emit, 1) == 0);
+      DP_TEST_END ("validate_async_dsss_pool_ghosts");
+    }
 
   if (emit)
     printf ("# forced\nfc_ghz,k,seed,outcome,code_frac,sym_frac,any_k,"
@@ -1096,6 +1360,11 @@ main (int argc, char **argv)
               continue;
             gh_t o;
             DP_REQUIRE (gh_forced (code, fcs[f], k, s, &o) == 0);
+            /* The premise "held" rests on: the forced ghost reached
+               tracking (code_frac is over its tracked steps; NaN means it
+               never tracked, which would read as held). Record: 200 of 200. */
+            DP_CHECK_MSG (isfinite (o.code_frac),
+                          "the forced ghost reached tracking");
             n++;
             rel += o.outcome == 1;
             lost += o.outcome == 2;
@@ -1137,9 +1406,16 @@ main (int argc, char **argv)
       gh_t o;
       DP_REQUIRE (gh_forced (code, fcs[1], 2, 1, &o) == 0);
       gh_refine = true;
-      printf ("  refine off, 2.8 GHz, k = +2: outcome %d, carrier %.2f "
-              "image spacings off A at the end\n",
-              o.outcome, o.df_end_lat);
+      /* --emit gives it a block of its own, so a reader of the CSV
+         blocks never takes the line for a row of FORCED's. */
+      if (emit)
+        printf ("# refine_off\nfc_ghz,k,outcome,spacings_off\n"
+                "%.1f,2,%d,%.2f\n",
+                fcs[1] / 1e9, o.outcome, o.df_end_lat);
+      else
+        printf ("  refine off, 2.8 GHz, k = +2: outcome %d, carrier %.2f "
+                "image spacings off A at the end\n",
+                o.outcome, o.df_end_lat);
       DP_CHECK_MSG (o.outcome == 1 && round (o.df_end_lat) == 2.0
                         && gh_on_image (o.df_end_hz, o.spacing_hz),
                     "refine off: a k = 2 sidelobe ghost is released by the "
@@ -1160,7 +1436,7 @@ main (int argc, char **argv)
             "ratio_med_db,ratio_p10_db,ratio_p90_db,dphi_start,dphi_end,"
             "dphi_spread,acf_start_db,dphi_win_med,rho_coh,rho_nc,n_rho,"
             "lag_r,b_ber,rc100,rc25,nl100,nl25,ns25,thr25,nb25,t_cross_s,"
-            "win_dev_hz\n");
+            "win_dev_hz,by_pool,df_end_hz\n");
   else
     printf ("  SECOND: a distinct emitter on a %.0f dB-Hz one's carrier\n",
             GH_A2_DBHZ);
@@ -1169,7 +1445,7 @@ main (int argc, char **argv)
       {
         if (check && l != 0 && l != 4)
           continue;
-        size_t n = 0, rel = 0, would = 0, orphan = 0;
+        size_t n = 0, rel = 0, would = 0, orphan = 0, pooled = 0;
         for (uint32_t s = 1; s <= draws; s++)
           {
             if ((s - 1) % shards != shard)
@@ -1179,21 +1455,28 @@ main (int argc, char **argv)
             if (emit)
               printf ("%.1f,%.1f,%u,%d,%.3f,%d,%.2f,%.2f,%.2f,%.3f,%.3f,"
                       "%.3f,%.2f,%.3f,%.4f,%.4f,%zu,%ld,%.5f,%.4f,%.4f,%.4f,"
-                      "%.4f,%.4f,%.4f,%zu,%.2f,%.2f\n",
+                      "%.4f,%.4f,%.4f,%zu,%.2f,%.2f,%d,%.1f\n",
                       fcs[f] / 1e9, b_lvls[l], s, o.outcome, o.code_frac,
                       o.any_k, o.ratio_med_db, o.ratio_p10_db, o.ratio_p90_db,
                       o.dphi_start, o.dphi_end, o.dphi_spread, o.acf_start_db,
                       o.dphi_win_med, o.rho_coh, o.rho_nc, o.n_rho, o.lag_r,
                       o.b_ber, o.rc100, o.rc25, o.nl100, o.nl25, o.ns25,
-                      o.thr25, o.nb25, o.t_cross, o.win_dev_hz);
-            /* Counted, not scored: the parent never tracked A. */
+                      o.thr25, o.nb25, o.t_cross, o.win_dev_hz, o.by_pool,
+                      o.df_end_hz);
+            /* The seed order puts the 70 dB-Hz A on receiver 0. A draw
+               with no scene is counted, not scored. */
             DP_CHECK_MSG (!o.no_parent, "receiver 0 tracks A with code lock");
-            if (o.no_parent)
+            /* With A held, receiver 1 on anything but B for 3 s is an
+               unreleased ghost or duplicate: the arm's own failure. */
+            DP_CHECK_MSG (!o.no_scene, "receiver 1 holds B or nothing while "
+                                       "receiver 0 holds A");
+            if (o.no_parent || o.no_scene)
               {
                 orphan++;
                 continue;
               }
             n++;
+            pooled += (size_t)o.by_pool;
             rel += o.outcome == 1;
             would += (size_t)o.any_k;
             /* Released only on a carrier image of its parent, A's
@@ -1210,12 +1493,36 @@ main (int argc, char **argv)
                     b_lvls[l], n);
             gh_rate ("released by the rule", rel, n);
             gh_rate ("released if k = 0 were admitted", would, n);
+            gh_rate ("B seeded by the pool's search", pooled, n);
           }
         if (!emit && orphan)
           printf ("    %.1f GHz, B at %.1f dB-Hz: %zu draws whose parent "
-                  "never tracked A with code lock (counted, not scored)\n",
+                  "never tracked A with code lock, or whose receiver 1 held "
+                  "neither B nor nothing (counted, not scored)\n",
                   fcs[f] / 1e9, b_lvls[l], orphan);
       }
+  if (check)
+    {
+      /* The scene the pool sets itself: at 50 dB-Hz, seed 8, its search
+         takes B on receiver 1 before A's code lock is up, so the harness
+         never sees receiver 1 idle. The draw is scored, on the pool's own
+         seed, with both receivers on their own emitters. */
+      gh_t o;
+      DP_REQUIRE (gh_second (code, fcs[1], b_lvls[4], 8, &o) == 0);
+      if (emit)
+        printf ("# second_by_pool\nfc_ghz,b_dbhz,seed,outcome,by_pool\n"
+                "%.1f,%.1f,8,%d,%d\n",
+                fcs[1] / 1e9, b_lvls[4], o.outcome, o.by_pool);
+      else
+        printf ("  SECOND, 2.8 GHz, B at 50 dB-Hz, seed 8: outcome %d, B "
+                "seeded by the pool %d\n",
+                o.outcome, o.by_pool);
+      DP_CHECK_MSG (!o.no_scene, "receiver 1 holds B or nothing while "
+                                 "receiver 0 holds A");
+      DP_CHECK_MSG (o.by_pool && o.outcome >= 0,
+                    "a B the pool's own search takes is scored, not read "
+                    "as a parent that never tracked");
+    }
   if (emit)
     {
       printf ("# ratio\nfc_ghz,arm,k_or_b_dbhz,seed,t_s,ratio_db,acf_db,"
@@ -1227,36 +1534,8 @@ main (int argc, char **argv)
                 gh_ratios[i].dphi);
     }
   free (gh_ratios);
-  if (emit)
-    printf ("# alone\nfc_ghz,seed,receiver,worst_chips,ended_at\n");
-  else
-    printf ("  ALONE: one %.0f dB-Hz emitter, a pool of four, %.0f s\n",
-            GH_PARENT_DBHZ, GH_ALONE_S);
-  for (int f = check ? 1 : 0; f < 2; f++)
-    {
-      gh_alone_t a = { 0 };
-      size_t     n = 0;
-      for (uint32_t s = 1; s <= draws; s++)
-        {
-          if ((s - 1) % shards != shard)
-            continue;
-          gh_alone_t o;
-          DP_REQUIRE (gh_alone (code, fcs[f], s, &o, emit) == 0);
-          n++;
-          a.tenures += o.tenures;
-          a.ghosts += o.ghosts;
-          a.by_ghost += o.by_ghost;
-          a.by_lost += o.by_lost;
-          a.by_dup += o.by_dup;
-          a.open += o.open;
-        }
-      if (!emit && n)
-        printf ("    %.1f GHz: %zu draws, %zu tenures, %zu off the emitter's "
-                "phase: ended by the ghost rule %zu, the loss release %zu, "
-                "the duplicate rule %zu, still held %zu\n",
-                fcs[f] / 1e9, n, a.tenures, a.ghosts, a.by_ghost, a.by_lost,
-                a.by_dup, a.open);
-    }
+  DP_REQUIRE (gh_alone_arm (code, fcs, draws, shard, shards, check, emit, 0)
+              == 0);
   if (emit)
     DP_TEST_EMIT_END ("validate_async_dsss_pool_ghosts");
   DP_TEST_END ("validate_async_dsss_pool_ghosts");

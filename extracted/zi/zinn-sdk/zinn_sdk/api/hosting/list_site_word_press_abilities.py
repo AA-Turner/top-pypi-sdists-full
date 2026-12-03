@@ -90,15 +90,15 @@ def sync_detailed(
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
     Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more; docs/901), read from the site itself
-    through each plugin's own MCP server, run on the worker as the site's administrator. `servers` says
-    which plugin answered: `false` when it is not installed, is older than the version with AI agents,
-    or its "AI agents (MCP)" switch is off.
+    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
+    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
+    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
+    "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -129,15 +129,15 @@ def sync(
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
     Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more; docs/901), read from the site itself
-    through each plugin's own MCP server, run on the worker as the site's administrator. `servers` says
-    which plugin answered: `false` when it is not installed, is older than the version with AI agents,
-    or its "AI agents (MCP)" switch is off.
+    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
+    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
+    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
+    "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -163,15 +163,15 @@ async def asyncio_detailed(
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
     Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more; docs/901), read from the site itself
-    through each plugin's own MCP server, run on the worker as the site's administrator. `servers` says
-    which plugin answered: `false` when it is not installed, is older than the version with AI agents,
-    or its "AI agents (MCP)" switch is off.
+    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
+    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
+    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
+    "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -200,15 +200,15 @@ async def asyncio(
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
     Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more; docs/901), read from the site itself
-    through each plugin's own MCP server, run on the worker as the site's administrator. `servers` says
-    which plugin answered: `false` when it is not installed, is older than the version with AI agents,
-    or its "AI agents (MCP)" switch is off.
+    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
+    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
+    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
+    "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

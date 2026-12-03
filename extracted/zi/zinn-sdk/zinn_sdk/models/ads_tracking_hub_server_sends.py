@@ -15,8 +15,8 @@ T = TypeVar("T", bound="AdsTrackingHubServerSends")
 
 @_attrs_define
 class AdsTrackingHubServerSends:
-    """Key kind -> what that key really sent (docs/1006 §122), computed from the per-outcome delivery receipts. Only
-    outcomes whose source reported ad_user_data consent GRANTED are sent, with the hashed e-mail only.
+    """Key kind -> what that key really sent, computed from the per-outcome delivery receipts. Only outcomes whose source
+    reported ad_user_data consent GRANTED are sent, with the hashed e-mail only.
 
     """
 

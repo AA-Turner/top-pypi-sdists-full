@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Tuple
 
 import pytest
 
-from agent_runtimes.agents import AgentspecHost, Agent, MemoryChannel, Session
+from agent_runtimes.agents import Agent, AgentspecHost, MemoryChannel, Session
 from agent_runtimes.agents.build import build
 from agent_runtimes.agents.enforcement import AgentRuleBlockedError
 from agent_runtimes.agents.frameworks import (
@@ -60,22 +60,18 @@ KEPT = ["actions", "decisions", "outputs", "conversations", "approvals"]
 
 def hosted(
     app: Agent, include: List[str] = KEPT
-) -> Tuple[AgentspecHost, MemoryChannel, List[Dict[str, Any]]]:
-    sent: List[Dict[str, Any]] = []
-
-    async def send(body: Dict[str, Any]) -> None:
-        sent.append(body)
-
+) -> Tuple[AgentspecHost, MemoryChannel, AgentRecorder]:
     channel = MemoryChannel()
     spec = app.spec.model_copy(
         update={"record": app.spec.record.model_copy(update={"include": list(include)})}
     )
-    host = AgentspecHost(app, channel, recorder=AgentRecorder(app=spec, send=send))
-    return host, channel, sent
+    recorder = AgentRecorder(app=spec)
+    host = AgentspecHost(app, channel, recorder=recorder)
+    return host, channel, recorder
 
 
-def entries(sent: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return [entry for body in sent for entry in body["entries"]]
+def entries(recorder: AgentRecorder) -> List[Dict[str, Any]]:
+    return recorder.entries
 
 
 def steps(channel: MemoryChannel) -> List[Step]:
@@ -124,7 +120,7 @@ def test_a_plain_function_answers_streamed_and_is_a_step() -> None:
 def test_a_framework_turns_end_is_kept_without_its_answer_when_outputs_are_not() -> (
     None
 ):
-    """Decided 2026-10-13: every run's end is kept, so
+    """Every run's end is kept, so
     Activity never reads the session *In progress* once it answered."""
     app = Agent(id="echo", kind="chat", extends=AGENT)
 
@@ -660,7 +656,7 @@ def test_a_langgraph_run_is_steps_and_its_tokens_the_answer(
     assert declared["search"]["does"] == ["read"]
     assert declared["search"]["description"].startswith("Search the web.")
 
-    async def scenario() -> Tuple[MemoryChannel, List[Dict[str, Any]]]:
+    async def scenario() -> Tuple[MemoryChannel, AgentRecorder]:
         host, channel, sent = hosted(app)
         session = await host.open()
         await host.message(session, "find x")
@@ -702,7 +698,7 @@ def test_a_langgraph_tool_its_rules_ask_of_runs_only_once_allowed(
     app = Agent(id="mailer", kind="chat", extends=AGENT)
     app.agent(graph, name="mailer", tools={"search": "read", "send_email": "send"})
 
-    async def scenario() -> Tuple[MemoryChannel, List[Dict[str, Any]], Any]:
+    async def scenario() -> Tuple[MemoryChannel, AgentRecorder, Any]:
         host, channel, sent = hosted(app)
         session = await host.open()
         channel.reply(answer)
@@ -971,7 +967,7 @@ def test_a_llamaindex_agent_run_is_steps_and_its_answer_given_whole(
     app.agent(agent, name="research", tools={"search": "read", "send_email": "send"})
     assert framework_of(agent) == "llamaindex-agent"
 
-    async def scenario() -> Tuple[MemoryChannel, List[Dict[str, Any]]]:
+    async def scenario() -> Tuple[MemoryChannel, AgentRecorder]:
         host, channel, sent = hosted(app)
         session = await host.open()
         await host.message(session, "find x")

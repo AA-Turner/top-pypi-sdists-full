@@ -44,6 +44,7 @@ __all__ = [
     'OrderExecution',
     'PositionLeg',
     'Quote',
+    'VenueTime',
     'ExchangeCapabilities',
     'EntryIntent',
     'ExitIntent',
@@ -67,6 +68,7 @@ __all__ = [
     'ProtectionRearmedUnverifiedEvent',
     'UnattributedPositionChangeEvent',
     'NativeFailsafeStateTransitionEvent',
+    'NativeFailsafeWithheldEvent',
     'PartialBracketBlockedDegradedFailsafeEvent',
     'EntryBlockedDegradedFailsafeEvent',
     'EntrySkippedDueToDegradedFailsafeEvent',
@@ -555,6 +557,25 @@ class Quote:
     """
     bid: float
     ask: float
+
+
+@dataclass(frozen=True)
+class VenueTime:
+    """The venue's clock, read once by
+    :meth:`~pynecore.core.plugin.broker.BrokerPlugin.fetch_venue_time`.
+
+    :ivar server_ms: The venue's time when it answered, epoch milliseconds, as
+        the venue truncates it.
+    :ivar resolution_ms: The granularity of ``server_ms`` as the venue
+        truncates it, in milliseconds: ``1`` for a millisecond stamp, ``1000``
+        for a seconds-only source (an HTTP ``Date`` header, a ``timeSecond``
+        field). The venue's true time lies in
+        ``[server_ms, server_ms + resolution_ms)``: the core uses it as the
+        upper end of each sample's offset interval, and spaces the samples of a
+        coarse source across its resolution.
+    """
+    server_ms: int
+    resolution_ms: int = 1
 
 
 @dataclass
@@ -2081,6 +2102,22 @@ class NativeFailsafeStateTransitionEvent(BrokerEvent):
 
 
 @dataclass
+class NativeFailsafeWithheldEvent(BrokerEvent):
+    """The plugin started (``withheld=True``) or stopped withholding the
+    native fail-safe stop of ``parent_entry_dispatch_ref`` on purpose.
+
+    A withheld parent has no venue stop while its ``health`` may read
+    ``healthy``: new entries on its symbol are blocked until the plugin's
+    set no longer names it (see
+    :meth:`~pynecore.core.broker.native_failsafe_manager.NativeFailsafeManager.set_withheld`).
+    No quarantine: the plugin re-arms the stop by itself.
+    """
+    parent_entry_dispatch_ref: str
+    symbol: str
+    withheld: bool
+
+
+@dataclass
 class PartialBracketBlockedDegradedFailsafeEvent(BrokerEvent):
     """A new SOFTWARE partial-qty bracket dispatch was rejected because
     the parent's ``NativeStopState`` is ``degrading`` / ``degraded``.
@@ -2099,7 +2136,8 @@ class PartialBracketBlockedDegradedFailsafeEvent(BrokerEvent):
 @dataclass
 class EntryBlockedDegradedFailsafeEvent(BrokerEvent):
     """A new ``strategy.entry`` on a symbol that has at least one
-    ``degrading`` / ``degraded`` ``NativeStopState`` was rejected (§2.6.7).
+    ``degrading`` / ``degraded`` ``NativeStopState``, or one whose stop the
+    plugin withholds, was rejected (§2.6.7).
 
     The script's signal is dropped rather than queued — see
     :class:`EntrySkippedDueToDegradedFailsafeEvent` for the replay-policy
@@ -2107,7 +2145,7 @@ class EntryBlockedDegradedFailsafeEvent(BrokerEvent):
     """
     symbol: str
     pine_id: str
-    health: str  # 'degrading' | 'degraded'
+    health: str  # 'degrading' | 'degraded' | 'withheld'
 
 
 @dataclass

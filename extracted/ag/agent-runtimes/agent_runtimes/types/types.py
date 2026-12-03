@@ -5,7 +5,7 @@
 
 import json
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import (
     AliasChoices,
@@ -150,7 +150,7 @@ class SkillSpec(BaseModel):
     any_of_env_vars: List[str] = Field(
         default_factory=list,
         description=(
-            "Its activation rule (agentspecs 0.0.218): one at least of these, "
+            "Its activation rule: one at least of these, "
             "each among optional_env_vars, must be set, or the skill is not "
             "activated and the agent starts without it"
         ),
@@ -228,7 +228,7 @@ class BackendToolSpec(BaseModel):
         default_factory=list,
         description=(
             "The accounts the person links in Settings that set it up, one of "
-            "them enough (``x``, ``bluesky``; agentspecs 0.0.189): no secret is "
+            "them enough (``x``, ``bluesky``): no secret is "
             "pasted for it"
         ),
     )
@@ -442,7 +442,7 @@ class UISpec(BaseModel):
         default_factory=list,
         description=(
             "Where in the chat it may go, its default first: header, toolbar, footer, "
-            "banner, the side panels left and right, or message (agentspecs 0.0.197)"
+            "banner, the side panels left and right, or message"
         ),
     )
     header: Optional[Dict[str, Any]] = Field(
@@ -526,17 +526,6 @@ class UiChoiceSpec(BaseModel):
         max_length=40,
         description="Its visible name in a left or right panel tab; the UI spec's name unsaid",
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _not_a_bare_id(cls, data: Any) -> Any:
-        """The old shape — a renderer's id under `ui` — is refused, not read."""
-        if isinstance(data, str):
-            raise ValueError(
-                f"`ui` lists UI plugins, each as `{{plugin, renderer}}`, not {data!r}: "
-                "a renderer is said as a plugin's `renderer`"
-            )
-        return data
 
 
 class ProtocolPackagesSpec(BaseModel):
@@ -902,7 +891,9 @@ class FrameSpec(BaseModel):
         description="The Frames it inherits from, nearest parent first",
     )
     tags: List[str] = Field(default_factory=list)
-    enabled: bool = Field(default=True, description="Whether an agent may name it today")
+    enabled: bool = Field(
+        default=True, description="Whether an agent may name it today"
+    )
     icon: Optional[str] = Field(default=None, description="Icon identifier")
     emoji: Optional[str] = Field(default=None, description="Emoji representation")
     rules: List[str] = Field(default_factory=list)
@@ -1064,13 +1055,6 @@ class AIModel(BaseModel):
             "Where the route keeps a log of the requests it carries, apart "
             "from what the provider retains: 'none', or 'gateway' (AI "
             "Gateway's request logs). Read beside zero_data_retention."
-        ),
-    )
-    aliases: List[str] = Field(
-        default_factory=list,
-        description=(
-            "Older ids this spec answers to, kept when an id had to move so "
-            "what a consumer named still resolves."
         ),
     )
 
@@ -2186,7 +2170,7 @@ def _default_runtime_engine() -> str:
 
 
 class AgentspecOptional(BaseModel):
-    """What an agent starts without (agentspecs 0.0.188, the user, 14 November 2026).
+    """What an agent starts without.
 
     MCP servers and skills of the agent's own, by id without version: one
     whose secrets are not set up is left out, and the agent told which,
@@ -2196,8 +2180,8 @@ class AgentspecOptional(BaseModel):
 
     mcp_servers: List[str] = Field(default_factory=list)
     skills: List[str] = Field(default_factory=list)
-    #: Backend tools set up by an account the person linked (``linked_accounts``,
-    #: agentspecs 0.0.189): the posting tools, left out while it is not linked.
+    #: Backend tools set up by an account the person linked (``linked_accounts``):
+    #: the posting tools, left out while it is not linked.
     backend_tools: List[str] = Field(default_factory=list)
     at_least_one: List[List[str]] = Field(default_factory=list)
 
@@ -2268,13 +2252,13 @@ class Agentspec(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _says_backend_tools(cls, data: Any) -> Any:
-        """Refuse `tools`: the field is `backend_tools` (agentspecs >= 0.0.36)."""
+        """Refuse `tools`: the field is `backend_tools`."""
         if isinstance(data, dict) and "tools" in data:
             raise ValueError(
                 "an agent spec says `backend_tools`, not `tools`: the tools that run "
                 "on the runtime, as `frontend_tools` are those that run on the page"
             )
-        # `ui_plugin` is `ui`: an old spec is refused, not read.
+        # The field is `ui`.
         old = [
             key
             for key in ("ui_plugin", "uiPlugin", "ui_extension", "uiExtension")
@@ -2324,7 +2308,7 @@ class Agentspec(BaseModel):
     @field_validator("inference_provider", mode="before")
     @classmethod
     def _normalize_inference_provider(cls, value: Any) -> str:
-        # Keep backward compatibility with previously generated specs that used None.
+        # A spec that says none runs on local inference.
         if value is None or value == "":
             return "local"
         return value
@@ -2659,9 +2643,7 @@ class Agentspec(BaseModel):
     )
     voice: Optional[AgentVoiceSpec] = Field(
         default=None,
-        description=(
-            "Its voice: whether it listens and speaks, with which voice"
-        ),
+        description=("Its voice: whether it listens and speaks, with which voice"),
     )
     identity: Optional[str] = Field(
         default=None,
@@ -3241,7 +3223,7 @@ class AgentCommerceSpec(BaseModel):
     Each merchant names its protocol (`ucp` or `acp`), its domain
     (`merchant`), a level and, to buy, the most one purchase may cost
     (`limit`); never a credential. Test merchants only, every purchase asked
-    of the person (decided 2026-10-13): the gateway's `ucp` and `acp`
+    of the person: the gateway's `ucp` and `acp`
     toolsets reach each one.
     """
 
@@ -3251,7 +3233,7 @@ class AgentCommerceSpec(BaseModel):
 
 
 class AgentSignedFetchSpec(BaseModel):
-    """Signed fetch: the sites it reads pages of (decided 2026-10-13).
+    """Signed fetch: the sites it reads pages of.
 
     Each site names an `id` and its exact domain (`site`); never a
     credential. The gateway's `signed-fetch` toolset reads a page there with
@@ -3264,16 +3246,14 @@ class AgentSignedFetchSpec(BaseModel):
 
 
 class AgentPairSpec(BaseModel):
-    """One of a pair of examples, a PACT business and the personal agent that asks it
-    (decided 2026-10-13): when a person has copied both, the
+    """One of a pair of examples, a PACT business and the personal agent that asks it:
+    when a person has copied both, the
     Studio registers the personal agent's copy with the business's copy.
     """
 
     model_config = ConfigDict(populate_by_name=True)
 
-    id: str = Field(
-        ..., description="The pair's id, the same on both of its agents"
-    )
+    id: str = Field(..., description="The pair's id, the same on both of its agents")
     role: Literal["business", "personal_agent"] = Field(
         ..., description="Which side of the pair it is"
     )
@@ -3535,8 +3515,7 @@ class AgentPageOutputSpec(BaseModel):
     component: str = Field(
         default="Text",
         description=(
-            "`Text`, `Image`, `Table` or `Chart`, or a component of the "
-            "agent's own"
+            "`Text`, `Image`, `Table` or `Chart`, or a component of the agent's own"
         ),
     )
     props: Dict[str, Any] = Field(
@@ -3779,7 +3758,8 @@ class AgentEvalSuiteSpec(BaseModel):
 
 class AgentEvalsSpec(BaseModel):
     """How an agent is verified: its test conversations, and the suites it is
-    evaluated on (agentspecs `AgentEvals`)."""
+    evaluated on (agentspecs `AgentEvals`).
+    """
 
     ready_at: float = Field(
         default=0.8, description="The share of tests that has to pass"
@@ -3970,8 +3950,7 @@ class AgentSpec(BaseModel):
     harness, runtime engine) is its run view, `Agentspec`, of the same id.
     """
 
-    # What it does not know is refused: a document of the retired application
-    # spec (`agent`, `connections`, `instructions`…) is never read as an agent.
+    # What it does not know is refused.
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     schema_: str = Field(
@@ -3981,7 +3960,8 @@ class AgentSpec(BaseModel):
     version: str = Field(default="0.0.1", description="Agent version")
     name: str = Field(..., description="Display name")
     kind: str = Field(
-        default="chat", description="`chat` (when unsaid), `widget`, `decision` or `worker`"
+        default="chat",
+        description="`chat` (when unsaid), `widget`, `decision` or `worker`",
     )
     description: str = Field(default="", description="What it does")
     tagline: str = Field(default="", description="What it does, in one line")
@@ -4077,6 +4057,10 @@ class AgentSpec(BaseModel):
     listed: bool = Field(
         default=True, description="Whether the pickers offer it; run by id when not"
     )
+    example: bool = Field(
+        default=False,
+        description="Whether it is one of the examples the Studio lists to start from",
+    )
     unavailable_because: str = Field(
         default="",
         description=(
@@ -4113,7 +4097,9 @@ class AgentSpec(BaseModel):
         """An attribute said `null` kept apart from one left out, as agentspecs reads it."""
         if not isinstance(data, dict):
             return data
-        nulls = [key for key, value in data.items() if value is None and key != "resets"]
+        nulls = [
+            key for key, value in data.items() if value is None and key != "resets"
+        ]
         if not nulls:
             return data
         kept = {key: value for key, value in data.items() if value is not None}
@@ -4491,8 +4477,7 @@ class TeamSpec(BaseModel):
     #: yet: `datalayer` is the durable control plane,
     #: and `a2a` and `acp` its two adapters. The field is an intention until one of them lands, and the
     #: literal type is what keeps it from naming a protocol nobody is
-    #: building — it used to be a free string defaulting to `datalayer`,
-    #: which read as a protocol that exists.
+    #: building.
     orchestration_protocol: Literal["datalayer", "a2a", "acp"] = Field(
         default="datalayer",
         description=(
@@ -4905,28 +4890,3 @@ class SceneSpec(BaseModel):
     live: str = Field(
         default="", description="A scripted scene: what of it runs on Datalayer today"
     )
-
-
-# -- names that moved to the generated runtime engine catalogue ------------------------------
-
-#: Read from here until 1.8.5, generated since into ``agent_runtimes.specs.runtime_engines``,
-#: which imports this module: they are looked up there when first asked for (PEP 562), so
-#: ``from agent_runtimes.types.types import RUNTIME_ENGINES`` still holds.
-_FROM_RUNTIME_ENGINES = frozenset({"RUNTIME_ENGINES"})
-
-if TYPE_CHECKING:
-    RUNTIME_ENGINES: tuple[str, ...]
-else:
-
-    def __getattr__(name: str) -> Any:
-        """A name the runtime engine catalogue has now, read from it."""
-        if name in _FROM_RUNTIME_ENGINES:
-            from agent_runtimes.specs import runtime_engines
-
-            return getattr(runtime_engines, name)
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    """The module's names, those read from the runtime engine catalogue included."""
-    return sorted({*globals(), *_FROM_RUNTIME_ENGINES})

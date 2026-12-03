@@ -50,9 +50,9 @@ def sync_detailed(
 ) -> Response[Error | str]:
     """ChatGPT app-directory domain-verification token (plain text).
 
-     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for review
-    (docs/925 §6): exactly the token as `text/plain`, never JSON. Public by design; set in Vault without
-    a deploy. `404` while no token is set. Unauthenticated.
+     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for
+    review: exactly the token as `text/plain`, never JSON. Public by design; set in Vault without a
+    deploy. `404` while no token is set. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -77,9 +77,9 @@ def sync(
 ) -> Error | str | None:
     """ChatGPT app-directory domain-verification token (plain text).
 
-     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for review
-    (docs/925 §6): exactly the token as `text/plain`, never JSON. Public by design; set in Vault without
-    a deploy. `404` while no token is set. Unauthenticated.
+     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for
+    review: exactly the token as `text/plain`, never JSON. Public by design; set in Vault without a
+    deploy. `404` while no token is set. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -100,9 +100,9 @@ async def asyncio_detailed(
 ) -> Response[Error | str]:
     """ChatGPT app-directory domain-verification token (plain text).
 
-     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for review
-    (docs/925 §6): exactly the token as `text/plain`, never JSON. Public by design; set in Vault without
-    a deploy. `404` while no token is set. Unauthenticated.
+     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for
+    review: exactly the token as `text/plain`, never JSON. Public by design; set in Vault without a
+    deploy. `404` while no token is set. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -125,9 +125,9 @@ async def asyncio(
 ) -> Error | str | None:
     """ChatGPT app-directory domain-verification token (plain text).
 
-     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for review
-    (docs/925 §6): exactly the token as `text/plain`, never JSON. Public by design; set in Vault without
-    a deploy. `404` while no token is set. Unauthenticated.
+     The token OpenAI's plugin portal asks the MCP host to serve before it connects the server for
+    review: exactly the token as `text/plain`, never JSON. Public by design; set in Vault without a
+    deploy. `404` while no token is set. Unauthenticated.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -11,7 +11,8 @@ from typing import Any, ClassVar
 
 from ...core.command_logger import library_logger
 from ...core.remediation import MCP_ENV_VARS_UNRESOLVED
-from ...models.dependency.mcp import _EXTRA_DENYLIST, TrustedEnvLiteral
+from ...mcp_env_reference import RuntimeEnvSubstitution
+from ...models.dependency.mcp import TrustedEnvLiteral, merge_passthrough_extra
 from ...utils.atomic_io import umask_file_mode
 from ...utils.json_config import json_config_text, write_json_config
 from ...utils.path_security import has_symlink_component, user_config_crosses_link
@@ -347,7 +348,8 @@ class MCPClientAdapter(ABC):
     def _merge_extra(config: dict, server_info: dict) -> dict:
         """Merge harness-specific ``_extra`` keys from server_info into config.
 
-        Two guards apply:
+        Two guards apply (see :func:`merge_passthrough_extra`, shared with
+        ``apm pack``):
 
         * Denylist (unconditional): a key naming a modeled MCP field -- or a
           harness alias of one (see ``_EXTRA_DENYLIST``) -- is dropped on EVERY
@@ -357,14 +359,7 @@ class MCPClientAdapter(ABC):
         * Shadow guard: a non-reserved key is appended only when absent, so it
           never overwrites a value the adapter set itself.
         """
-        extra = server_info.get("_extra")
-        if extra and isinstance(extra, dict):
-            for k, v in extra.items():
-                if k in _EXTRA_DENYLIST:
-                    continue
-                if k not in config:
-                    config[k] = v
-        return config
+        return merge_passthrough_extra(config, server_info.get("_extra"))
 
     # Whether this adapter's config path is user/global-scoped (e.g.
     # ``~/.copilot/``) rather than workspace-scoped (e.g. ``.vscode/``).
@@ -377,12 +372,10 @@ class MCPClientAdapter(ABC):
     # output names it so the account-wide effect is never silent (#3994).
     user_wide_config_display: str | None = None
 
-    # Whether the target runtime resolves ``${VAR}`` placeholders from the
-    # host environment at server-start time. Adapters that opt in (Copilot
-    # CLI) emit placeholders verbatim so secrets never touch disk; legacy
-    # adapters resolve to literal values at install time via env_overrides
-    # -> os.environ -> optional interactive prompt. See issue #1152.
-    _supports_runtime_env_substitution: bool = False
+    # Whether the harness expands ``${VAR}`` itself (placeholders are written)
+    # or values are resolved at install time; the (target, scope) row in
+    # ``mcp_env_reference.py`` decides. See issue #1152.
+    _supports_runtime_env_substitution = RuntimeEnvSubstitution()
 
     # Native project-root reference a project-scope config uses for an authored
     # ``${CLAUDE_PLUGIN_ROOT}`` inside the project (#3825). ``None`` writes the
@@ -399,6 +392,10 @@ class MCPClientAdapter(ABC):
         @functools.wraps(formatter)
         def _format_with_plugin_root(self, *args, **kwargs):
             from ...deps.plugin_root_render import finalize_project_root
+            from ...mcp_env_reference import refuses_render
+
+            if refuses_render(self, args[0] if args else kwargs.get("server_info")):
+                return None
 
             return finalize_project_root(
                 formatter(self, *args, **kwargs), self._plugin_root_reference()

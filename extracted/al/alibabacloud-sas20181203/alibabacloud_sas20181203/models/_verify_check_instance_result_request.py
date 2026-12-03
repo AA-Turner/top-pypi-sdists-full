@@ -14,6 +14,7 @@ class VerifyCheckInstanceResultRequest(DaraModel):
         client_token: str = None,
         dry_run: bool = None,
         instance_ids: List[str] = None,
+        resource_directory_account_id: int = None,
         task_source: str = None,
     ):
         # The ID of the check item.
@@ -32,6 +33,7 @@ class VerifyCheckInstanceResultRequest(DaraModel):
         # The list of instance IDs of the assets affected by the check item.
         # Note: This parameter is actually required. If it is not provided, the API returns a 400 error (Code: -101).
         self.instance_ids = instance_ids
+        self.resource_directory_account_id = resource_directory_account_id
         # The source of the task. Valid values:
         # 
         # - **YAO_CHI**: ApsaraDB console.
@@ -60,6 +62,9 @@ class VerifyCheckInstanceResultRequest(DaraModel):
         if self.instance_ids is not None:
             result['InstanceIds'] = self.instance_ids
 
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
+
         if self.task_source is not None:
             result['TaskSource'] = self.task_source
 
@@ -81,6 +86,9 @@ class VerifyCheckInstanceResultRequest(DaraModel):
 
         if m.get('InstanceIds') is not None:
             self.instance_ids = m.get('InstanceIds')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('TaskSource') is not None:
             self.task_source = m.get('TaskSource')

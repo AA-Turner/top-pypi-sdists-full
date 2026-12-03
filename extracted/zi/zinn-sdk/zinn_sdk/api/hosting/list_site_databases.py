@@ -87,22 +87,21 @@ def sync_detailed(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any database or FTP
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any database or FTP change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
-    **The ceiling is `included + paid`** (`docs/1081` §1). `included` is the plan's database allowance —
-    a plan that publishes no figure still includes the site's own database, so it is never 0 — and
-    `paid` counts the site's `extra_database` add-ons that are paid up today. `can_create` says whether
-    one more fits under `limit`; `can_buy` says whether this caller may buy one more database for this
-    site now, and `extra_price` is that price in the caller's currency (null when not on sale). A
-    cancelled add-on never drops a database: the customer is refused a NEW one until they are back under
-    the ceiling. Requires `sites.view` and `sites.panel_access`.
+    **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
+    publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
+    site's `extra_database` add-ons that are paid up today. `can_create` says whether one more fits
+    under `limit`; `can_buy` says whether this caller may buy one more database for this site now, and
+    `extra_price` is that price in the caller's currency (null when not on sale). A cancelled add-on
+    never drops a database: the customer is refused a NEW one until they are back under the ceiling.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -135,22 +134,21 @@ def sync(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any database or FTP
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any database or FTP change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
-    **The ceiling is `included + paid`** (`docs/1081` §1). `included` is the plan's database allowance —
-    a plan that publishes no figure still includes the site's own database, so it is never 0 — and
-    `paid` counts the site's `extra_database` add-ons that are paid up today. `can_create` says whether
-    one more fits under `limit`; `can_buy` says whether this caller may buy one more database for this
-    site now, and `extra_price` is that price in the caller's currency (null when not on sale). A
-    cancelled add-on never drops a database: the customer is refused a NEW one until they are back under
-    the ceiling. Requires `sites.view` and `sites.panel_access`.
+    **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
+    publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
+    site's `extra_database` add-ons that are paid up today. `can_create` says whether one more fits
+    under `limit`; `can_buy` says whether this caller may buy one more database for this site now, and
+    `extra_price` is that price in the caller's currency (null when not on sale). A cancelled add-on
+    never drops a database: the customer is refused a NEW one until they are back under the ceiling.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -178,22 +176,21 @@ async def asyncio_detailed(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any database or FTP
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any database or FTP change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
-    **The ceiling is `included + paid`** (`docs/1081` §1). `included` is the plan's database allowance —
-    a plan that publishes no figure still includes the site's own database, so it is never 0 — and
-    `paid` counts the site's `extra_database` add-ons that are paid up today. `can_create` says whether
-    one more fits under `limit`; `can_buy` says whether this caller may buy one more database for this
-    site now, and `extra_price` is that price in the caller's currency (null when not on sale). A
-    cancelled add-on never drops a database: the customer is refused a NEW one until they are back under
-    the ceiling. Requires `sites.view` and `sites.panel_access`.
+    **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
+    publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
+    site's `extra_database` add-ons that are paid up today. `can_create` says whether one more fits
+    under `limit`; `can_buy` says whether this caller may buy one more database for this site now, and
+    `extra_price` is that price in the caller's currency (null when not on sale). A cancelled add-on
+    never drops a database: the customer is refused a NEW one until they are back under the ceiling.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -224,22 +221,21 @@ async def asyncio(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (`docs/1081` §"Freshness"): a reading from the last 60 s is
-    returned as is; an older one (up to 7 days) is returned at once while one background refresh reads
-    the server again; only a site with no reading reads the server in the request. Any database or FTP
-    change through this API drops the cached reading, so the customer's own change is always visible on
-    the next call.
+    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
+    older one (up to 7 days) is returned at once while one background refresh reads the server again;
+    only a site with no reading reads the server in the request. Any database or FTP change through this
+    API drops the cached reading, so the customer's own change is always visible on the next call.
 
-    **The ceiling is `included + paid`** (`docs/1081` §1). `included` is the plan's database allowance —
-    a plan that publishes no figure still includes the site's own database, so it is never 0 — and
-    `paid` counts the site's `extra_database` add-ons that are paid up today. `can_create` says whether
-    one more fits under `limit`; `can_buy` says whether this caller may buy one more database for this
-    site now, and `extra_price` is that price in the caller's currency (null when not on sale). A
-    cancelled add-on never drops a database: the customer is refused a NEW one until they are back under
-    the ceiling. Requires `sites.view` and `sites.panel_access`.
+    **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
+    publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
+    site's `extra_database` add-ons that are paid up today. `can_create` says whether one more fits
+    under `limit`; `can_buy` says whether this caller may buy one more database for this site now, and
+    `extra_price` is that price in the caller's currency (null when not on sale). A cancelled add-on
+    never drops a database: the customer is refused a NEW one until they are back under the ceiling.
+    Requires `sites.view` and `sites.panel_access`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

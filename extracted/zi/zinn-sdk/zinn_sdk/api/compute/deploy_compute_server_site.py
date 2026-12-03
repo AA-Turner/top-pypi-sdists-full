@@ -90,12 +90,15 @@ def sync_detailed(
 
      Creates a site pinned to this server after the same live capacity check the list answers. Refusals
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
-    `bad_php_version`, `domain_refused`, `domain_taken`) and, where one input is at fault,
-    `details[0].field`. The deploy is audit-logged as `compute.server.site_deployed`. Requires
-    `sites.create`; `404` for a server that is not the caller's.
+    `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`) and, where one input is at
+    fault, `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSiteDeployRequest):
 
@@ -129,12 +132,15 @@ def sync(
 
      Creates a site pinned to this server after the same live capacity check the list answers. Refusals
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
-    `bad_php_version`, `domain_refused`, `domain_taken`) and, where one input is at fault,
-    `details[0].field`. The deploy is audit-logged as `compute.server.site_deployed`. Requires
-    `sites.create`; `404` for a server that is not the caller's.
+    `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`) and, where one input is at
+    fault, `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSiteDeployRequest):
 
@@ -163,12 +169,15 @@ async def asyncio_detailed(
 
      Creates a site pinned to this server after the same live capacity check the list answers. Refusals
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
-    `bad_php_version`, `domain_refused`, `domain_taken`) and, where one input is at fault,
-    `details[0].field`. The deploy is audit-logged as `compute.server.site_deployed`. Requires
-    `sites.create`; `404` for a server that is not the caller's.
+    `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`) and, where one input is at
+    fault, `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSiteDeployRequest):
 
@@ -200,12 +209,15 @@ async def asyncio(
 
      Creates a site pinned to this server after the same live capacity check the list answers. Refusals
     are `422` with a machine code in `details[0].code` (the list's refusal codes plus `bad_application`,
-    `bad_php_version`, `domain_refused`, `domain_taken`) and, where one input is at fault,
-    `details[0].field`. The deploy is audit-logged as `compute.server.site_deployed`. Requires
-    `sites.create`; `404` for a server that is not the caller's.
+    `bad_php_version`, `bad_product_line`, `domain_refused`, `domain_taken`) and, where one input is at
+    fault, `details[0].field`. `product_line` (P3-016) builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerSiteDeployRequest):
 

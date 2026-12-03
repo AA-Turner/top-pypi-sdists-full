@@ -80,8 +80,8 @@ def sync_detailed(
     has just fixed something and does not want to wait.
 
     `422` (`VERIFY_INCONCLUSIVE`) means we could not check the site just now — the probe has no healthy
-    outbound route and never falls back to a direct call (docs/765 §9). The stored verdict stands and no
-    e-mail is sent; try again later.
+    outbound route and never falls back to a direct call. The stored verdict stands and no e-mail is
+    sent; try again later.
 
     Args:
         site_id (UUID):
@@ -116,8 +116,8 @@ def sync(
     has just fixed something and does not want to wait.
 
     `422` (`VERIFY_INCONCLUSIVE`) means we could not check the site just now — the probe has no healthy
-    outbound route and never falls back to a direct call (docs/765 §9). The stored verdict stands and no
-    e-mail is sent; try again later.
+    outbound route and never falls back to a direct call. The stored verdict stands and no e-mail is
+    sent; try again later.
 
     Args:
         site_id (UUID):
@@ -147,8 +147,8 @@ async def asyncio_detailed(
     has just fixed something and does not want to wait.
 
     `422` (`VERIFY_INCONCLUSIVE`) means we could not check the site just now — the probe has no healthy
-    outbound route and never falls back to a direct call (docs/765 §9). The stored verdict stands and no
-    e-mail is sent; try again later.
+    outbound route and never falls back to a direct call. The stored verdict stands and no e-mail is
+    sent; try again later.
 
     Args:
         site_id (UUID):
@@ -181,8 +181,8 @@ async def asyncio(
     has just fixed something and does not want to wait.
 
     `422` (`VERIFY_INCONCLUSIVE`) means we could not check the site just now — the probe has no healthy
-    outbound route and never falls back to a direct call (docs/765 §9). The stored verdict stands and no
-    e-mail is sent; try again later.
+    outbound route and never falls back to a direct call. The stored verdict stands and no e-mail is
+    sent; try again later.
 
     Args:
         site_id (UUID):

@@ -409,9 +409,11 @@ def handle_update(client: api_client.ApiClient, args: Any) -> Any:
     it exists for: stamping a correlation id that only became known after the
     run, without disturbing whatever the program recorded at the time. The
     labels are user labels, so a reserved key or one past a cap is refused here,
-    with the rule it breaks. Serve names under ``dropped_labels`` every key the
-    trace will not hold because it is already full, which is repeated on stderr;
-    the trace then shows ``cmpnd.labels.dropped``.
+    with the rule it breaks. Serve names under ``dropped_labels`` every key a
+    section cap dropped from the request, which is repeated on stderr; the trace
+    then shows ``cmpnd.labels.dropped``. Serve appends the change without reading
+    the trace, so it cannot say which keys a trace that is already full will
+    leave out; the trace shows ``cmpnd.labels.dropped`` for those too.
     """
     pairs = getattr(args, "labels", None) or []
     removals = getattr(args, "removals", None) or []
@@ -433,9 +435,7 @@ def handle_update(client: api_client.ApiClient, args: Any) -> Any:
     answer = client.patch(f"/api/v1/traces/{resolve_trace_id(client, args.id)}/labels", json=metadata_fact_json(fact))
     if isinstance(answer, dict) and (dropped := answer.get("dropped_labels")):
         print(
-            f"warning: the trace will not hold {len(dropped)} label(s), as a trace holds at most "
-            f"{trace_labels.MAX_KEYS} keys: {', '.join(map(str, dropped))}. "
-            "Remove keys it no longer needs with --remove KEY to make room.",
+            f"warning: serve dropped {len(dropped)} label(s) it cannot store: {', '.join(map(str, dropped))}.",
             file=sys.stderr,
         )
     return answer

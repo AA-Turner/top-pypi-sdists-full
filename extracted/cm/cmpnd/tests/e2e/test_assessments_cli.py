@@ -16,7 +16,7 @@ import pytest
 from cmpnd.cli import api_client
 from cmpnd.cli.commands import assessments
 from tests.e2e.conftest import CMPND_E2E_API_KEY, E2E_ENDPOINT, flush_and_wait
-from tests.e2e.helpers import cli_args, declaring_program
+from tests.e2e.helpers import cli_args, declaring_program, retry_while_trace_arrives
 
 pytestmark = pytest.mark.e2e
 
@@ -43,17 +43,19 @@ class TestAssessmentsCliE2E:
 
         # create — a down judgement with one span annotation and one output
         # pointer into the root span's `answer` output.
-        created = assessments.handle_create(
-            client,
-            _ns(
-                trace_id=trace_id,
-                conclusion="down",
-                body="the answer names the office, not the representative",
-                annotations=[
-                    ["span", span_id, "this predict returned the wrong field"],
-                    ["output", "/answer", "the answer field is the wrong value"],
-                ],
-            ),
+        created = retry_while_trace_arrives(
+            lambda: assessments.handle_create(
+                client,
+                _ns(
+                    trace_id=trace_id,
+                    conclusion="down",
+                    body="the answer names the office, not the representative",
+                    annotations=[
+                        ["span", span_id, "this predict returned the wrong field"],
+                        ["output", "/answer", "the answer field is the wrong value"],
+                    ],
+                ),
+            )
         )
         assert created["id"].startswith("as_")
         assert created["conclusion"] == "down"

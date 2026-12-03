@@ -21,8 +21,7 @@ T = TypeVar("T", bound="SiteBackupState")
 class SiteBackupState:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         backups (list[SiteBackup]):
         can_backup (bool): False while a backup is in flight, when this site's hosting platform cannot take one at all,
             or when the site's on-demand allowance for the last 24 hours is spent.

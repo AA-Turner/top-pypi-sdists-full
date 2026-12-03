@@ -124,13 +124,13 @@ def sync_detailed(
     from an absent one — a 404 — so it cannot be probed by id (register #93).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
-    `confirm_mail_change=true` (issue #622) — it silently stops the customer's email reaching the
-    mailboxes it reaches today, which is data loss rather than a configuration change. So is moving the
-    only apex `MX` onto a subdomain: the record survives, the domain's mail does not. A change that
-    alters only TTL or preference is not refused, because mail still arrives at the same host.
+    `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
+    reaches today, which is data loss rather than a configuration change. So is moving the only apex
+    `MX` onto a subdomain: the record survives, the domain's mail does not. A change that alters only
+    TTL or preference is not refused, because mail still arrives at the same host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):
@@ -177,13 +177,13 @@ def sync(
     from an absent one — a 404 — so it cannot be probed by id (register #93).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
-    `confirm_mail_change=true` (issue #622) — it silently stops the customer's email reaching the
-    mailboxes it reaches today, which is data loss rather than a configuration change. So is moving the
-    only apex `MX` onto a subdomain: the record survives, the domain's mail does not. A change that
-    alters only TTL or preference is not refused, because mail still arrives at the same host.
+    `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
+    reaches today, which is data loss rather than a configuration change. So is moving the only apex
+    `MX` onto a subdomain: the record survives, the domain's mail does not. A change that alters only
+    TTL or preference is not refused, because mail still arrives at the same host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):
@@ -225,13 +225,13 @@ async def asyncio_detailed(
     from an absent one — a 404 — so it cannot be probed by id (register #93).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
-    `confirm_mail_change=true` (issue #622) — it silently stops the customer's email reaching the
-    mailboxes it reaches today, which is data loss rather than a configuration change. So is moving the
-    only apex `MX` onto a subdomain: the record survives, the domain's mail does not. A change that
-    alters only TTL or preference is not refused, because mail still arrives at the same host.
+    `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
+    reaches today, which is data loss rather than a configuration change. So is moving the only apex
+    `MX` onto a subdomain: the record survives, the domain's mail does not. A change that alters only
+    TTL or preference is not refused, because mail still arrives at the same host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):
@@ -276,13 +276,13 @@ async def asyncio(
     from an absent one — a 404 — so it cannot be probed by id (register #93).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
-    `confirm_mail_change=true` (issue #622) — it silently stops the customer's email reaching the
-    mailboxes it reaches today, which is data loss rather than a configuration change. So is moving the
-    only apex `MX` onto a subdomain: the record survives, the domain's mail does not. A change that
-    alters only TTL or preference is not refused, because mail still arrives at the same host.
+    `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
+    reaches today, which is data loss rather than a configuration change. So is moving the only apex
+    `MX` onto a subdomain: the record survives, the domain's mail does not. A change that alters only
+    TTL or preference is not refused, because mail still arrives at the same host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):

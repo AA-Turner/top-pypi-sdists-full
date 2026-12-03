@@ -27,8 +27,11 @@ full sweeps are committed and rendered: `data/sweep.txt` -- twenty
 settled dropout draws a carrier at 10 and 4 dB -- in section 2.5,
 `data/ber_sweep.txt` -- the error rate at both carriers, 4 to 7 dB, 200
 errors a point --
-in section 2.6, and
-`data/loss_sweep.txt` -- the loss by stage at 5 and 8 dB -- in section 2.7.
+in section 2.6,
+`data/loss_sweep.txt` -- the loss by stage at 5 and 8 dB -- in section 2.7,
+and `data/pullin_windows.txt` -- the errors in the demodulator's timing
+pull-in after each hand-over, on the corrected rectangle bank and on the
+arms before it (doppler#3364) -- in section 2.8.
 The loss harness asserts its own gates in ctest (`--check`); this report
 renders its sweep and asserts nothing on it. The findings and the executive
 summary quote them, computed from those files, never typed.
@@ -63,6 +66,8 @@ DATA = HERE / "data"
 SWEEP = DATA / "sweep.txt"
 BER_SWEEP = DATA / "ber_sweep.txt"
 LOSS_SWEEP = DATA / "loss_sweep.txt"
+PULLIN_WINDOWS = DATA / "pullin_windows.txt"
+PARTIAL_SCURVE = DATA / "partial_scurve.txt"
 ROOT = repo_root(__file__)
 HARNESS = exe(
     build_dir(__file__) / "native/validation/validate_async_dsss_receiver_lock"
@@ -284,6 +289,147 @@ def section_loss(lsw: Blocks) -> None:
     R.md()
 
 
+def _pullin_windows() -> dict[str, dict[str, list[list[int]]]]:
+    """The `# windows` rows of `data/pullin_windows.txt`, by bank and carrier.
+
+    The file is two runs of `validate_async_dsss_receiver_pullin --windows`,
+    each opened by a `# bank <name>: <how it was built>` line; every row
+    after it is one draw: `# windows fc <GHz> ... w <W>: e0 e1 ...`, the
+    symbol errors in consecutive windows of W symbols from the hand-over.
+    Returns ``{bank: {carrier: [draw's window counts, ...]}}``.
+    """
+    if not PULLIN_WINDOWS.exists():
+        raise SystemExit(
+            "async_dsss_receiver: data/pullin_windows.txt is missing -- "
+            "see section 2.8 for the command that writes it"
+        )
+    out: dict[str, dict[str, list[list[int]]]] = {}
+    bank = ""
+    for line in PULLIN_WINDOWS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("# bank "):
+            bank = line[len("# bank ") :].split(":", 1)[0]
+            out[bank] = {}
+        elif line.startswith("# windows "):
+            head, counts = line.split(":", 1)
+            fc = head.split()[3]
+            out[bank].setdefault(fc, []).append(
+                [int(c) for c in counts.split()]
+            )
+    return out
+
+
+def _partial_scurve() -> dict[tuple[str, str], dict[str, float]]:
+    """The rows of `data/partial_scurve.txt`, by (case, bank).
+
+    The file is `validate_ratesync_partial_scurve`'s output: a header line
+    beginning `case` names the columns, and each row after it is one case
+    (`ideal8sps`, `2.2GHz`, `2.8GHz`) on one bank (`corrected`, `sampled`).
+    Returns ``{(case, bank): {column: value}}`` for the numeric columns.
+    """
+    if not PARTIAL_SCURVE.exists():
+        raise SystemExit(
+            "async_dsss_receiver: data/partial_scurve.txt is missing -- run "
+            "validate_ratesync_partial_scurve into it"
+        )
+    cols: list[str] = []
+    out: dict[tuple[str, str], dict[str, float]] = {}
+    for line in PARTIAL_SCURVE.read_text(encoding="utf-8").splitlines():
+        f = line.split()
+        if f[:2] == ["case", "bank"]:
+            cols = f
+        elif cols and len(f) == len(cols):
+            out[(f[0], f[1])] = {c: float(v) for c, v in zip(cols[2:], f[2:])}
+    return out
+
+
+def section_pullin(
+    pw: dict[str, dict[str, list[list[int]]]],
+    sc: dict[tuple[str, str], dict[str, float]],
+) -> None:
+    W = 25  # the run's --windows
+    R.md(
+        "### 2.8 Errors while the timing pulls in (`data/pullin_windows.txt`)"
+    )
+    R.md()
+    R.md(
+        "`native/validation/async_dsss_receiver_pullin.c --windows 25` at "
+        "10 dB, static, 16 draws of 3 s a carrier: the demodulator's symbol "
+        f"errors in each window of {W} symbols from the hand-over, summed "
+        "over the draws that aligned. Sections 2.5 and 2.6 score from the "
+        "settled point, hundreds of symbols later, so these errors are in "
+        "neither. The two banks are the matched rectangle arms weighted by "
+        "the share of each input interval inside the symbol (doppler#3362, "
+        "the bank as built) and the arms before it, sampled, run from the "
+        "same harness with that one line changed (doppler#3364)."
+    )
+    R.md()
+    rows = []
+    for bank, by_fc in pw.items():
+        for fc, draws in sorted(by_fc.items()):
+            n = max(len(d) for d in draws)
+            tot = [sum(d[k] for d in draws if k < len(d)) for k in range(n)]
+            last = max((k for k in range(n) if tot[k]), default=-1)
+            rows.append(
+                [
+                    bank,
+                    f"{fc} GHz",
+                    f"{len(draws)}",
+                    " ".join(str(t) for t in tot[: last + 2]),
+                    f"{sum(tot)}",
+                    f"{(last + 1) * W}",
+                ]
+            )
+    R.table(
+        [
+            "bank",
+            "carrier",
+            "draws",
+            f"errors a {W}-symbol window, summed",
+            "errors",
+            "last error by symbol",
+        ],
+        rows,
+    )
+    R.md()
+    tot = {(r[0], r[1]): int(r[4]) for r in rows}  # (bank, carrier) -> errors
+    ratio = [
+        tot[("coverage", c)] / tot[("sampled", c)]
+        for c in ("2.2 GHz", "2.8 GHz")
+        if ("coverage", c) in tot and tot[("sampled", c)]
+    ]
+    R.md(
+        "The demodulator pulls its timing in after every hand-over on both "
+        "banks, over a few hundred symbols, and the errors it makes doing so "
+        "are not in the pooled rate. The span is about the same on both; "
+        "the corrected bank makes "
+        + " and ".join(f"{q:.1f}" for q in ratio)
+        + " times as many errors in it, at 2.2 and 2.8 GHz. Why is "
+        "measured by `native/validation/ratesync_partial_scurve.c` "
+        "(`data/partial_scurve.txt`), the open-loop S-curve on this "
+        "stream: the corrected bank's slope over 1/32 of a symbol about "
+        "the stable zero is "
+        + " and ".join(
+            f"{sc[(c, 'corrected')]['@1/32']:.2f}"
+            for c in ("2.2GHz", "2.8GHz")
+        )
+        + " of the gain `bn` is designed for (the partials' composite is "
+        "not the ideal triangle `ted_scale` assumes), while the sampled "
+        "arms' staircase gives "
+        + " and ".join(
+            f"{sc[(c, 'sampled')]['@1/32']:.2f}" for c in ("2.2GHz", "2.8GHz")
+        )
+        + " times it over 1/32 and "
+        + " and ".join(
+            f"{sc[(c, 'sampled')]['@.01']:.1f}" for c in ("2.2GHz", "2.8GHz")
+        )
+        + " over 0.01, so the old loop snapped in over the last stretch. "
+        "A feedforward "
+        "timing estimate at the hand-over is the design meant to remove "
+        "the transient (`docs/design/ratesync-timing.md` section 9.3)."
+    )
+    R.md()
+
+
 def _write_csv(d: Blocks) -> None:
     DATA.mkdir(exist_ok=True)
     for name, rows in d.items():
@@ -445,9 +591,21 @@ def section_object() -> None:
                 "`_test_handover_holds_the_refined_doppler_to_the_domain`",
             ],
             [
-                "steps() never writes past `max_out`; the excess is "
-                "dropped, not deferred",
+                "steps() never writes past `max_out`; what does not fit is "
+                "held and delivered by the next call, in order: a starved "
+                "caller's stream is a sized caller's, symbol for symbol",
                 "`_test_output_capacity`",
+            ],
+            [
+                "a call takes its input only when nothing stays held and its "
+                "symbols fit; held, a call of no room takes nothing "
+                "(`consumed` 0) and keeps the hold",
+                "`_test_output_capacity`",
+            ],
+            [
+                "held symbols ride the blob at one size per object, and a "
+                "held count past the store is refused",
+                "`_test_held_symbols_round_trip`",
             ],
             [
                 "decodes at the Es/N0 floor (the 3.069 Mcps point's claim; "
@@ -603,9 +761,13 @@ def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
         "uniform over +/-1,500 Hz, the harness's own i.i.d. bits in the "
         "1,000-symbol frame with its code-only window. Every symbol "
         "the receiver emits is kept. The measurement is "
-        "`native/tests/dp_ber_test.h`'s. The window starts at the later of "
-        "the analytic budget for the demodulator's two loops, read from the "
-        "receiver, and its symbol lock sustained. The lag and the BPSK phase "
+        "`native/tests/dp_ber_test.h`'s. The window starts at the latest of "
+        "the receiver's five lock flags' sustained symbols (symbol, code, "
+        "carrier, demodulator carrier and sync, from its status record; "
+        "`dp_ber_lock_all()`), inside the lock allocation: the design page's "
+        "section 4.12, 'The error-rate window'. The demodulator's analytic "
+        "settle budget is a check only, on hand-overs inside the carrier "
+        "loop's no-slip edge (`early_lock`). The lag and the BPSK phase "
         "are detected against a marker of truth past that, and a second "
         "detection at the burst's end must agree (a burst that slipped is "
         "counted, never folded in). Bursts run until 200 errors (inverse "
@@ -738,12 +900,16 @@ def review(sw: Blocks, bsw: Blocks) -> None:
     R.md()
     R.find(
         "steps_max_out_not_a_bound",
-        "GAP",
-        "`steps_max_out()` returns 0, which is not a bound: a call that "
-        "completes a carried code period emits that whole period's symbols, "
-        "so at more than one symbol per period an `out` sized to the call's "
-        "`x_len` drops symbols silently. At the specification's operating "
-        "point (0.9 symbols a period) it never binds. Tracked as #2469.",
+        "FIXED",
+        "`steps_max_out(x_len)` is the call's bound: the symbols held plus "
+        "the most a call of `x_len` samples can produce, by the chain's "
+        "structure (the code loop's own bound, the converter's fixed rate, "
+        "one symbol per demodulator input, one hand-over a call). What does "
+        "not fit `out` is held and delivered first by the next call, and a "
+        "call takes its input only when its symbols fit (#2469). Until "
+        "then `steps_max_out()` returned 0, and a call that completed a "
+        "carried code period at more than one symbol a period dropped what "
+        "did not fit `out` silently.",
     )
     R.find(
         "differential_is_inert",
@@ -853,9 +1019,11 @@ def limits(d: Blocks, sw: Blocks) -> None:
             f"rule)",
         )
         R.limit(
-            int(r["unsettled_inside"]) == 0,
-            f"{tag} no burst handed over inside the carrier loop's reliable "
-            f"pull-in, {float(r['pullin_hz']):.0f} Hz, fails to settle",
+            int(r["handed_inside"]) == int(r["bursts"])
+            and int(r["unsettled_inside"]) == 0,
+            f"{tag} every one of {int(r['bursts'])} bursts is handed over "
+            f"inside the carrier loop's reliable pull-in, "
+            f"{float(r['pullin_hz']):.0f} Hz, and none fails to settle",
         )
 
 
@@ -888,10 +1056,6 @@ def _takeaways(sw: Blocks, bsw: Blocks) -> list[str]:
         f"(median of {len(drops)} settled draws, worst {max(drops):.0f} ms; "
         f"2.5). Printed, not asserted: the requirement is not set "
         f"(doppler#3157).",
-        "**Size `out` with care above one symbol a code period:** "
-        "`steps_max_out()` is not yet a bound "
-        f"({R.ref('steps_max_out_not_a_bound')}, #2469). At the "
-        "specification's operating point it never binds.",
     ]
 
 
@@ -917,6 +1081,7 @@ def build(write: bool = True) -> Report:
         _plot_ber(bsw["ber"])
     characterise(d, sw, bsw)
     section_loss(lsw)
+    section_pullin(_pullin_windows(), _partial_scurve())
     review(sw, bsw)
     limits(d, sw)
     R.executive("AsyncDsssReceiver", _takeaways(sw, bsw))
@@ -932,7 +1097,12 @@ def build(write: bool = True) -> Report:
         "-- the three harnesses' full sweeps; `data/window_comparison.txt` "
         "-- the error-rate harness's `--window-comparison`, both carrier "
         "windows paired at the 4 dB floor, the measurement the owner's "
-        "ruling on the code-period window rests on"
+        "ruling on the code-period window rests on; "
+        "`data/pullin_windows.txt` -- the pull-in harness's `--windows 25`, "
+        "on the corrected rectangle bank and on the sampled arms before it; "
+        "`data/partial_scurve.txt` -- `validate_ratesync_partial_scurve`, "
+        "the open-loop S-curve the demodulator's timing loop sees on the "
+        "partials, both banks"
     )
     R.emit(HERE / "results.md")
     return R

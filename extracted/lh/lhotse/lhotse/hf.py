@@ -3,11 +3,13 @@
 ║ Export/Import CutSet to HuggingFace Dataset ║
 ╚═════════════════════════════════════════════╝
 """
+
 from hashlib import md5
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from lhotse import Image, Recording, SupervisionSegment
 from lhotse.cut import CutSet, MonoCut
+from lhotse.lazy import IteratorNode
 from lhotse.utils import Pathlike, is_module_available
 
 
@@ -278,9 +280,9 @@ def export_cuts_to_hf(cutset: CutSet):
     cut_info, cut_info_description = convert_cuts_info_to_hf(cutset)
     sup_dicts, sup_dicts_info = convert_supervisions_info_to_hf(
         cutset,
-        exclude_attributes={"start", "end", "channel"}
-        if has_one_supervision_per_cut(cutset)
-        else None,
+        exclude_attributes=(
+            {"start", "end", "channel"} if has_one_supervision_per_cut(cutset) else None
+        ),
     )
 
     if has_one_supervision_per_cut(cutset):
@@ -305,7 +307,7 @@ def export_cuts_to_hf(cutset: CutSet):
     return Dataset.from_dict(dataset_dict, features=dataset_info)
 
 
-class LazyHFDatasetIterator:
+class LazyHFDatasetIterator(IteratorNode):
     """
     Thin wrapper on top of HF datasets objects that allows to interact with them through a Lhotse CutSet.
     It can be initialized with an existing HF dataset, or args/kwargs passed on to ``datasets.load_dataset()``.
@@ -339,7 +341,7 @@ class LazyHFDatasetIterator:
         text_key: str = "sentence",
         lang_key: str = "language",
         gender_key: str = "gender",
-        **dataset_kwargs
+        **dataset_kwargs,
     ):
         assert is_module_available("datasets")
         self.audio_key = audio_key

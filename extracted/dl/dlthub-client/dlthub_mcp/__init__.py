@@ -1,15 +1,14 @@
-"""dltHub platform tools, contributed to dlt's MCP server.
+"""dltHub Runtime tools, contributed to the MCP server of dlt.
 
-The tools are plain callables over :mod:`dlthub_sdk`; the MCP runtime belongs to
-whichever server registers them, so nothing here imports ``fastmcp``. dlt
-broadcasts the requested feature names to every installed plugin, so installing
-``dlthub-client`` is what makes these reachable::
+The tools are plain callables over :mod:`dlthub_sdk`. The server that registers them
+owns the MCP framework, so nothing here imports ``fastmcp``. dlt sends the requested
+feature names to every installed plugin, so an install of ``dlthub-client`` makes
+these tools available::
 
     dlthub ai mcp run --stdio --features=+dlthub.jobs,+dlthub.logs
 
-Import-light on purpose: the plugin hooks call the ``*_features`` functions
-while the CLI parser is still being built, and the SDK must not be imported
-until a tool actually runs.
+The plugin hooks call the ``*_features`` functions while dlt builds the CLI parser.
+So this module imports little, and the SDK loads only when a tool runs.
 """
 
 from __future__ import annotations
@@ -17,8 +16,8 @@ from __future__ import annotations
 # Python internals
 from typing import Optional, Set
 
-# Other libraries
-from dlt._workspace._plugins import McpFeatures
+# Current package
+from dlthub_dlt_shim.mcp import McpFeatures
 
 #: Feature names that turn each group on. The bare alias is accepted too, since
 #: dlt's own features are unprefixed.
@@ -36,11 +35,7 @@ _RESTORE_TOKENS = frozenset({RESTORE_FEATURE, "restore_pipeline"})
 
 
 def jobs_features(requested: Set[str]) -> Optional[McpFeatures]:
-    """Return the orientation, job and run tools when the caller asked for them.
-
-    The orientation tools ride here rather than in a group of their own: dlt
-    owns the bare alias ``workspace``, so a ``dlthub.workspace`` group would
-    fire both hookimpls and register both tool sets.
+    """Return the workspace, job and job run tools when the caller asked for them.
 
     Args:
         requested: Feature names the MCP server is assembling.
@@ -53,6 +48,8 @@ def jobs_features(requested: Set[str]) -> Optional[McpFeatures]:
     # Current package
     from dlthub_mcp import jobs_tools, workspace_tools
 
+    # the workspace tools join this group: dlt owns the bare alias `workspace`, and a
+    # `dlthub.workspace` group fires both hookimpls and registers both tool sets
     return McpFeatures(
         name=JOBS_FEATURE,
         tools=[*workspace_tools.__tools__, *jobs_tools.__tools__],
@@ -60,7 +57,7 @@ def jobs_features(requested: Set[str]) -> Optional[McpFeatures]:
 
 
 def logs_features(requested: Set[str]) -> Optional[McpFeatures]:
-    """Return the run log tools when the caller asked for them.
+    """Return the job run log tools when the caller asked for them.
 
     Args:
         requested: Feature names the MCP server is assembling.

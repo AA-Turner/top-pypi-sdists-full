@@ -857,12 +857,13 @@ def test_build_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert agent.model is provider
     assert agent.instructions == builder.GENERIC_INSTRUCTIONS
     # ./.agents/skills -> Skills, plus the on-by-default Todo + Scheduling +
-    # Introspection + Memory + Subagents plugins.
+    # Introspection + Goal + Memory + Subagents plugins.
     assert {type(p).__name__ for p in agent.plugins} == {
         "Skills",
         "Todo",
         "Scheduling",
         "Introspection",
+        "Goal",
         "Memory",
         "Subagents",
     }
@@ -1773,7 +1774,7 @@ def test_main_passes_followups_to_serve(
     # The runtime's suggester: the Settings switch decides.
     assert seen["followups"] == seen["config_runtime"].followups  # type: ignore[union-attr]
     assert seen["followup_model"] is None
-    assert seen["max_turns"] == 200
+    assert seen["max_turns"] == 500
 
     seen.clear()
     write_config(assistant={"max_turns": 7})

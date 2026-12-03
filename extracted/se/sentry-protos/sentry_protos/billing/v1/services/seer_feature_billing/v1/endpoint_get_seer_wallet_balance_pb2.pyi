@@ -39,6 +39,8 @@ class SeerWallet(google.protobuf.message.Message):
     INCLUDED_CREDITS_USED_FIELD_NUMBER: builtins.int
     EXPIRES_AT_FIELD_NUMBER: builtins.int
     CREDITS_USED_TODAY_FIELD_NUMBER: builtins.int
+    LEASED_CREDITS_FIELD_NUMBER: builtins.int
+    PENDING_USED_CREDITS_FIELD_NUMBER: builtins.int
     account_id: builtins.str
     """The ledger account: the uid of the credit-only line item that meters Seer."""
     balance_credits: builtins.int
@@ -64,6 +66,16 @@ class SeerWallet(google.protobuf.message.Message):
     admits usage on its prediction, and the limit can be lowered after
     today's usage.
     """
+    leased_credits: builtins.int
+    """Held by unexpired leases: credit checks that admitted an LLM call whose
+    usage hasn't been reported yet. Rounded up to whole credits. Already
+    subtracted from the balances above and counted in credits_used_today.
+    """
+    pending_used_credits: builtins.int
+    """Reported by LLM calls recently enough that usage data may not include it
+    yet. Rounded up to whole credits. Already subtracted from the balances
+    above and counted in credits_used_today.
+    """
     @property
     def expires_at(self) -> sentry_protos.billing.v1.date_pb2.Date:
         """Purchased credits expire twelve months after the latest ledger deposit.
@@ -80,9 +92,11 @@ class SeerWallet(google.protobuf.message.Message):
         included_credits_used: builtins.int = ...,
         expires_at: sentry_protos.billing.v1.date_pb2.Date | None = ...,
         credits_used_today: builtins.int = ...,
+        leased_credits: builtins.int = ...,
+        pending_used_credits: builtins.int = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["_expires_at", b"_expires_at", "expires_at", b"expires_at"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_expires_at", b"_expires_at", "account_id", b"account_id", "balance_credits", b"balance_credits", "credit_price", b"credit_price", "credits_used_today", b"credits_used_today", "expires_at", b"expires_at", "included_credits", b"included_credits", "included_credits_used", b"included_credits_used"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["_expires_at", b"_expires_at", "account_id", b"account_id", "balance_credits", b"balance_credits", "credit_price", b"credit_price", "credits_used_today", b"credits_used_today", "expires_at", b"expires_at", "included_credits", b"included_credits", "included_credits_used", b"included_credits_used", "leased_credits", b"leased_credits", "pending_used_credits", b"pending_used_credits"]) -> None: ...
     def WhichOneof(self, oneof_group: typing.Literal["_expires_at", b"_expires_at"]) -> typing.Literal["expires_at"] | None: ...
 
 global___SeerWallet = SeerWallet

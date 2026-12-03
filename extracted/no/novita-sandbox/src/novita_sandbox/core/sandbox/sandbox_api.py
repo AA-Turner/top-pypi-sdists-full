@@ -15,7 +15,7 @@ from novita_sandbox.core.api.client.models import (
     SandboxNetworkConfig as ClientSandboxNetworkConfig,
     SandboxState,
 )
-from novita_sandbox.core.api.client.types import Unset
+from novita_sandbox.core.api.client.types import UNSET, Unset
 from novita_sandbox.core.connection_config import ApiParams
 from novita_sandbox.core.sandbox.mcp import McpServer as BaseMcpServer
 
@@ -208,6 +208,11 @@ class SandboxNetworkOpts(TypedDict):
     Examples:
     - Custom subdomain: `"${PORT}-myapp.example.com"`
     """
+
+
+def network_config_to_api(network: SandboxNetworkOpts) -> ClientSandboxNetworkConfig:
+    """Serialize caller-supplied options without generated security defaults."""
+    return ClientSandboxNetworkConfig(**{"allow_public_traffic": UNSET, **network})
 
 
 class SandboxLifecycle(TypedDict):

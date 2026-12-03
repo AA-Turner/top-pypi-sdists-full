@@ -57,13 +57,13 @@ ALL configuration automatically follows this priority (highest to lowest):
 
     Config Path              Auto-Generated ENV Key
     -----------              ----------------------
-    database.host         -> MYAPP_DATABASE_HOST
-    api.timeout           -> MYAPP_API_TIMEOUT
-    cache.disk.enabled    -> MYAPP_CACHE_DISK_ENABLED
+    database.host         -> MYAPP_DATABASE__HOST
+    api.timeout           -> MYAPP_API__TIMEOUT
+    cache.disk.enabled    -> MYAPP_CACHE__DISK__ENABLED
 
     Prefix customizable via: ENV_PREFIX=MYAPP
 
-**Multi-File Discovery (matches scalo-rs):**
+**Multi-File Discovery:**
 
     For each config layer (defaults, settings, settings.{env}), files are
     searched across these locations (all merged, later overrides earlier):
@@ -71,7 +71,8 @@ ALL configuration automatically follows this priority (highest to lowest):
     1. ./                          (current directory)
     2. ./config/                   (project config subdir)
     3. /config/                    (container ConfigMap mount)
-    4. ~/.config/{app_name}/       (user config, XDG-compliant)
+    4. $XDG_CONFIG_HOME/{app_name}/, else ~/.config/{app_name}/ (user config)
+    5. the mount config dir get_mount_config() resolves
 
     Both .yaml and .yml checked (.yaml first). All found files merged.
 
@@ -110,15 +111,20 @@ import re
 import sys
 import tempfile
 import warnings
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from dotenv import load_dotenv as dotenv_load
 from dynaconf import Dynaconf
-from loguru import logger as _loguru_logger
 
 from scalo._env_compat import control_flag, control_var, env_prefix
+from scalo._loguru import logger as _loguru_logger
+from scalo.config.env_layer import EnvLayer
+from scalo.config.env_layer import loader_module as env_loader_module
+from scalo.config.file_layer import FileLayer
+from scalo.config.file_layer import loader_module as file_loader_module
 from scalo.config.managed import ManagedSource, loader_module
 
 
@@ -277,10 +283,10 @@ class MountConfig:
 
     def __post_init__(self):
         """Convert string paths to Path objects."""
-        for field in ("config_dir", "secrets_dir", "data_dir", "temp_dir", "logs_dir", "cache_dir", "run_dir"):
-            value = getattr(self, field)
+        for name in ("config_dir", "secrets_dir", "data_dir", "temp_dir", "logs_dir", "cache_dir", "run_dir"):
+            value = getattr(self, name)
             if isinstance(value, str):
-                setattr(self, field, Path(value))
+                setattr(self, name, Path(value))
 
 
 def detect_helm_deployment() -> bool:
@@ -556,7 +562,7 @@ APP_NAME = get_app_name()
 def get_app_env() -> str:
     """Get application environment with proper priority.
 
-    Priority order (matches scalo-rs):
+    Priority order:
     1. APP_ENV environment variable
     2. ENVIRONMENT environment variable
     3. ENV environment variable
@@ -600,6 +606,17 @@ else:
         config_dir = MOUNT_CONFIG.config_dir
 
 
+def _user_config_home() -> Path | None:
+    """Return ``$XDG_CONFIG_HOME`` when it holds an absolute path, else ``~/.config``, or None with no home."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    if xdg and Path(xdg).is_absolute():
+        return Path(xdg)
+    try:
+        return Path.home() / ".config"
+    except RuntimeError:
+        return None
+
+
 def _find_config_files(base_name: str) -> list[str]:
     """Find config files across all search locations.
 
@@ -607,26 +624,23 @@ def _find_config_files(base_name: str) -> list[str]:
     1. Current directory (./)
     2. Project config subdir (./config/)
     3. Container mount (/config/) -- always checked, no-op if absent
-    4. User config (~/.config/{app_name}/) -- only when app_name is set
+    4. User config ($XDG_CONFIG_HOME/{app_name}/, else ~/.config/{app_name}/) --
+       only when the app name is not the "app" fallback
     5. Mount config dir (from environment detection)
 
     Both .yaml and .yml extensions are checked (.yaml first).
-    Matches scalo-rs's find_config_files() search order.
     """
     found = []
+    seen: set[Path] = set()
     search_dirs = [
         Path("."),
         Path("./config"),
         Path("/config"),
     ]
 
-    # User config directory (XDG-compliant, only when app_name is set)
-    if APP_NAME and APP_NAME != "app":
-        try:
-            user_config = Path.home() / ".config" / APP_NAME
-            search_dirs.append(user_config)
-        except RuntimeError:
-            pass  # No home directory
+    user_config_home = _user_config_home()
+    if APP_NAME and APP_NAME != "app" and user_config_home is not None:
+        search_dirs.append(user_config_home / APP_NAME)
 
     # Mount config dir from environment detection
     if config_dir and config_dir not in search_dirs:
@@ -638,27 +652,27 @@ def _find_config_files(base_name: str) -> list[str]:
         for ext in [".yaml", ".yml"]:
             candidate = search_dir / f"{base_name}{ext}"
             if candidate.exists():
-                resolved = str(candidate.resolve())
-                if resolved not in found:
-                    found.append(resolved)
+                # Kept by the path searched, not its symlink target, so a reload follows a ConfigMap's ..data swap.
+                target = candidate.resolve()
+                if target not in seen:
+                    seen.add(target)
+                    found.append(str(candidate.absolute()))
                     _debug_log(f"Config file found: {candidate}")
 
     return found
 
 
-# Build settings file list using multi-layer discovery
-# Matches scalo-rs cascade: defaults.yaml (layer 7), settings.yaml (layer 6),
-# settings.{env}.yaml (layer 5) -- all merged, later layers override earlier
-settings_files = []
+def _discover_files(app_env: str) -> list[str]:
+    """Return every defaults, settings and ``settings.{app_env}`` file found, lowest priority first."""
+    return [
+        *_find_config_files("defaults"),
+        *_find_config_files("settings"),
+        *_find_config_files(f"settings.{app_env}"),
+    ]
 
-# Layer 7: defaults.yaml (lowest priority file layer)
-settings_files.extend(_find_config_files("defaults"))
 
-# Layer 6: settings.yaml (base application settings)
-settings_files.extend(_find_config_files("settings"))
-
-# Layer 5: settings.{env}.yaml (environment-specific overrides)
-settings_files.extend(_find_config_files(f"settings.{APP_ENV}"))
+# The module-level settings reads the files found at import, for the app env of that moment.
+settings_files = _discover_files(APP_ENV)
 
 
 def _default_dotenv_files(cascade: bool) -> list[str]:
@@ -698,15 +712,60 @@ def _load_dotenv_cascade(dotenv_files: list[str] | None = None) -> None:
             _debug_log(f"Loaded .env file: {path}")
 
 
-# Initialize Dynaconf with discovered settings
-settings = Dynaconf(
-    # Bare env vars by default (no prefix); <PREFIX>_<KEY> when an app sets one.
-    envvar_prefix=ENV_PREFIX or False,
-    settings_files=settings_files if settings_files else [],  # Use discovered files
-    load_dotenv=False,  # layer 3 loads on request, in _load_dotenv_layer
-    environments=False,  # Single config approach
-    # PRECEDENCE: CLI -> ENV -> .env -> settings files -> default -> hardcoded
-)
+def _cascade(
+    prefix: str, files: FileLayer, env: EnvLayer, managed: ManagedSource | None = None, merge_enabled: bool = False
+) -> Dynaconf:
+    """Build a settings object that reads ``files``, then the ``managed`` store, then ``env``.
+
+    Each layer merges itself into the ones beneath, so ``merge_enabled`` decides only
+    what an app's own ``set`` and ``update`` calls do.
+    """
+    loaders = [file_loader_module(files)]
+    if managed:
+        loaders.append(loader_module(managed))
+    loaders.append(env_loader_module(env))
+    built = Dynaconf(
+        envvar_prefix=prefix or False,
+        load_dotenv=False,  # layer 3 loads on request, in _load_dotenv_layer
+        environments=False,
+        merge_enabled=merge_enabled,
+        loaders=loaders,
+    )
+    built._setup()
+    # On the wrapped Settings, which adopt_config hands to the module-level settings.
+    object.__setattr__(built._wrapped, "_scalo_file_layer", files)
+    return built
+
+
+def config_files(config: Any = None) -> list[str]:
+    """Return the settings files ``config`` reads that exist, lowest priority first.
+
+    ``config`` defaults to the module-level ``settings``. The file layer reads them
+    itself, so Dynaconf's ``settings_module`` stays empty.
+    """
+    wrapped = getattr(settings if config is None else config, "_wrapped", None)
+    layer = getattr(wrapped, "_scalo_file_layer", None)
+    return layer.existing() if isinstance(layer, FileLayer) else []
+
+
+# Bare env vars by default (no prefix); <PREFIX>_<KEY> when an app sets one.
+settings = _cascade(ENV_PREFIX, FileLayer(tuple(settings_files), local_siblings=True), EnvLayer(ENV_PREFIX))
+
+
+@dataclass(slots=True)
+class _DotenvLayer:
+    """What the .env layer has done to os.environ, held process-wide as os.environ is.
+
+    Attributes:
+        added: Each variable the layer added, and the value it set.
+        off: A named config file turned the layer off, so ./.env and ~/.env stay unread.
+    """
+
+    added: dict[str, str] = field(default_factory=dict)
+    off: bool = False
+
+
+_DOTENV = _DotenvLayer()
 
 
 def _load_dotenv_layer(cascade: bool = False, dotenv_files: list[str] | None = None) -> None:
@@ -715,17 +774,44 @@ def _load_dotenv_layer(cascade: bool = False, dotenv_files: list[str] | None = N
     Called from get_config() and ServiceApp.cli(), never at import, so a
     process that only imports scalo keeps the environment it started with.
     The DOTENV_CASCADE flag adds ~/.env exactly as ``cascade=True`` does.
+    Once a named config file has turned the layer off, only ``dotenv_files``
+    loads.
 
     Args:
         cascade: Put ~/.env beneath ./.env.
         dotenv_files: Files to load instead of the defaults, lowest priority first.
     """
+    if _DOTENV.off and not dotenv_files:
+        return
     before = dict(os.environ)
     if not dotenv_files:
         dotenv_files = _default_dotenv_files(cascade or control_flag("DOTENV_CASCADE"))
     _load_dotenv_cascade(dotenv_files)
+    _DOTENV.added.update((name, value) for name, value in os.environ.items() if name not in before)
     # Dynaconf snapshots the environment on first access, so a settings object already read would miss the load.
     if settings.configured and dict(os.environ) != before:
+        settings.reload()
+
+
+def _set_by_dotenv(name: str) -> bool:
+    """Return True when the variable ``name`` still holds the value the .env layer gave it."""
+    value = _DOTENV.added.get(name)
+    return value is not None and os.environ.get(name) == value
+
+
+def _turn_off_dotenv_layer() -> None:
+    """Take each variable the .env layer added back out of os.environ, and load no more.
+
+    A variable whose value has changed since it loaded is kept. ``ServiceApp`` calls
+    this when a config file is named, before it parses the flags, so neither the
+    flags nor a later ``get_config()`` read ``.env``.
+    """
+    removed = [name for name, value in _DOTENV.added.items() if os.environ.get(name) == value]
+    for name in removed:
+        del os.environ[name]
+    _DOTENV.added.clear()
+    _DOTENV.off = True
+    if removed and settings.configured:
         settings.reload()
 
 
@@ -767,6 +853,9 @@ def get_config(
     dotenv_cascade: bool = False,
     dotenv_files: list[str] | None = None,
     managed: ManagedSource | None = None,
+    env_map: Mapping[str, str] | None = None,
+    env_raw: bool = False,
+    env_empty_as_unset: bool = False,
 ):
     """Get configuration with optional additional file sources.
 
@@ -824,8 +913,11 @@ def get_config(
                     (default: True). Importing scalo loads none, so this or
                     ServiceApp.cli() is where layer 3 is read.
                     Set False for security-sensitive contexts
-        merge_existing: Merge with existing settings files (default: True)
-                       Set False to use only additional_files
+        merge_existing: Read the defaults, settings and settings.{env} files
+                       the standard locations hold (default: True), found
+                       after the .env load so its APP_ENV counts, and the
+                       <name>.local.<ext> beside each file read.
+                       Set False to read additional_files alone
         dotenv_cascade: Enable .env cascade loading (default: False, or the
                        DOTENV_CASCADE flag). When on, loads ~/.env then ./.env
                        (home as base, project as overlay). Implies load_dotenv=True.
@@ -836,13 +928,22 @@ def get_config(
                  Policy or MDM writes. Read on every load and reload, above
                  the settings files and below env vars. None reads nothing.
                  See docs/core-pillars/managed-config.md.
+        env_map: Env var name to dotted config key, such as
+                 ``{"MYAPP_HUNTS_DIR": "hunts.hunt_dir"}``. Read whatever the
+                 prefix, and a mapped name is not also read by the prefix rule.
+        env_raw: Keep env values as the strings the env holds, for the app's
+                 model to convert. By default a value parses as TOML, so
+                 ``2.2`` reads as a float.
+        env_empty_as_unset: Skip an env var set to the empty string, so the
+                 layers beneath it decide the key.
 
     Returns:
         Dynaconf settings object with cascade built-in
 
     Raises:
         ValueError: On first access, when the managed store sets a key
-            holding a secret.
+            holding a secret. At once, when an ``env_map`` key is not a dotted
+            config key.
 
     Examples:
         # Add monitoring config
@@ -879,12 +980,8 @@ def get_config(
     if load_dotenv or dotenv_cascade or dotenv_files:
         _load_dotenv_layer(dotenv_cascade, dotenv_files)
 
-    # Build file list
-    config_files = []
-
-    # Include existing settings files if merge_existing
-    if merge_existing and settings_files:
-        config_files.extend(settings_files)
+    # Found after the .env load, so an APP_ENV that .env sets picks its settings.{env} files.
+    config_files = _discover_files(get_app_env()) if merge_existing else []
 
     # Add additional files (higher priority than existing)
     if additional_files:
@@ -898,18 +995,9 @@ def get_config(
             else:
                 _debug_log(f"[WARN] Config file not found: {path}")
 
-    # Dynaconf runs its loaders after the settings files, so the managed layer sits between them and env vars.
-    managed_layer = {"loaders": [loader_module(managed), "dynaconf.loaders.env_loader"]} if managed else {}
-
-    # Create new Dynaconf instance (bare env vars when no prefix supplied)
-    return Dynaconf(
-        envvar_prefix=prefix or False,
-        settings_files=config_files,
-        load_dotenv=False,
-        environments=False,
-        merge_enabled=True,
-        **managed_layer,
-    )
+    files = FileLayer(tuple(config_files), local_siblings=merge_existing)
+    env = EnvLayer(prefix or "", dict(env_map or {}), env_raw, env_empty_as_unset)
+    return _cascade(prefix, files, env, managed, merge_enabled=True)
 
 
 def adopt_config(config):
@@ -1094,7 +1182,9 @@ def get_logging_config():
     import os
     import sys
 
-    logging_config = settings.get("logging", {})
+    from scalo._aliases import renamed_section
+
+    logging_config = renamed_section(settings.get("logger"), settings.get("logging"), "logger", "logging")
 
     # LOG_LEVEL: Standard log level
     log_level = os.getenv("LOG_LEVEL")

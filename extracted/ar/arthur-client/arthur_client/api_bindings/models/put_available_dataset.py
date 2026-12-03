@@ -21,7 +21,9 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.dataset_locator import DatasetLocator
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from arthur_client.api_bindings.models.post_dataset_join_spec import PostDatasetJoinSpec
 from arthur_client.api_bindings.models.put_dataset_schema import PutDatasetSchema
@@ -35,13 +37,15 @@ class PutAvailableDataset(BaseModel):
     name: Optional[StrictStr] = None
     dataset_locator: Optional[DatasetLocator] = None
     dataset_schema: Optional[PutDatasetSchema] = None
+    kind: Optional[DatasetKind] = None
+    ml_task_type: Optional[MLTaskType] = None
     model_problem_type: Optional[ModelProblemType] = None
     dataset_join_spec: Optional[PostDatasetJoinSpec] = None
     is_static: Optional[StrictBool] = None
     trace_count: Optional[Annotated[int, Field(strict=True, ge=0)]] = None
     inference_count: Optional[Annotated[int, Field(strict=True, ge=0)]] = None
     last_activity_at: Optional[datetime] = None
-    __properties: ClassVar[List[str]] = ["name", "dataset_locator", "dataset_schema", "model_problem_type", "dataset_join_spec", "is_static", "trace_count", "inference_count", "last_activity_at"]
+    __properties: ClassVar[List[str]] = ["name", "dataset_locator", "dataset_schema", "kind", "ml_task_type", "model_problem_type", "dataset_join_spec", "is_static", "trace_count", "inference_count", "last_activity_at"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -106,6 +110,16 @@ class PutAvailableDataset(BaseModel):
         if self.dataset_schema is None and "dataset_schema" in self.model_fields_set:
             _dict['dataset_schema'] = None
 
+        # set to None if kind (nullable) is None
+        # and model_fields_set contains the field
+        if self.kind is None and "kind" in self.model_fields_set:
+            _dict['kind'] = None
+
+        # set to None if ml_task_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.ml_task_type is None and "ml_task_type" in self.model_fields_set:
+            _dict['ml_task_type'] = None
+
         # set to None if model_problem_type (nullable) is None
         # and model_fields_set contains the field
         if self.model_problem_type is None and "model_problem_type" in self.model_fields_set:
@@ -151,6 +165,8 @@ class PutAvailableDataset(BaseModel):
             "name": obj.get("name"),
             "dataset_locator": DatasetLocator.from_dict(obj["dataset_locator"]) if obj.get("dataset_locator") is not None else None,
             "dataset_schema": PutDatasetSchema.from_dict(obj["dataset_schema"]) if obj.get("dataset_schema") is not None else None,
+            "kind": obj.get("kind"),
+            "ml_task_type": obj.get("ml_task_type"),
             "model_problem_type": obj.get("model_problem_type"),
             "dataset_join_spec": PostDatasetJoinSpec.from_dict(obj["dataset_join_spec"]) if obj.get("dataset_join_spec") is not None else None,
             "is_static": obj.get("is_static"),

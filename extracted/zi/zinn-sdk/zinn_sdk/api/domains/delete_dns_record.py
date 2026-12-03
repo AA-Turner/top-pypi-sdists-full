@@ -102,14 +102,13 @@ def sync_detailed(
      Removes the record `recordId` from the domain's hosted zone. Requires `domains.dns.manage`. As for
     update, a record hidden from the caller's line 404s rather than confirming it exists.
 
-    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`
-    (issue #622). It fires on *any* apex MX deletion, not only the last one — "delete every MX one at a
-    time" is the failure mode, and by the time the last one goes three deletions have already happened.
-    The message says whether the domain would stop receiving mail entirely or merely fall back to a
-    remaining host.
+    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`. It
+    fires on *any* apex MX deletion, not only the last one — "delete every MX one at a time" is the
+    failure mode, and by the time the last one goes three deletions have already happened. The message
+    says whether the domain would stop receiving mail entirely or merely fall back to a remaining host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):
@@ -147,14 +146,13 @@ def sync(
      Removes the record `recordId` from the domain's hosted zone. Requires `domains.dns.manage`. As for
     update, a record hidden from the caller's line 404s rather than confirming it exists.
 
-    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`
-    (issue #622). It fires on *any* apex MX deletion, not only the last one — "delete every MX one at a
-    time" is the failure mode, and by the time the last one goes three deletions have already happened.
-    The message says whether the domain would stop receiving mail entirely or merely fall back to a
-    remaining host.
+    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`. It
+    fires on *any* apex MX deletion, not only the last one — "delete every MX one at a time" is the
+    failure mode, and by the time the last one goes three deletions have already happened. The message
+    says whether the domain would stop receiving mail entirely or merely fall back to a remaining host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):
@@ -187,14 +185,13 @@ async def asyncio_detailed(
      Removes the record `recordId` from the domain's hosted zone. Requires `domains.dns.manage`. As for
     update, a record hidden from the caller's line 404s rather than confirming it exists.
 
-    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`
-    (issue #622). It fires on *any* apex MX deletion, not only the last one — "delete every MX one at a
-    time" is the failure mode, and by the time the last one goes three deletions have already happened.
-    The message says whether the domain would stop receiving mail entirely or merely fall back to a
-    remaining host.
+    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`. It
+    fires on *any* apex MX deletion, not only the last one — "delete every MX one at a time" is the
+    failure mode, and by the time the last one goes three deletions have already happened. The message
+    says whether the domain would stop receiving mail entirely or merely fall back to a remaining host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):
@@ -230,14 +227,13 @@ async def asyncio(
      Removes the record `recordId` from the domain's hosted zone. Requires `domains.dns.manage`. As for
     update, a record hidden from the caller's line 404s rather than confirming it exists.
 
-    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`
-    (issue #622). It fires on *any* apex MX deletion, not only the last one — "delete every MX one at a
-    time" is the failure mode, and by the time the last one goes three deletions have already happened.
-    The message says whether the domain would stop receiving mail entirely or merely fall back to a
-    remaining host.
+    **Deleting an apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless `confirm_mail_change=true`. It
+    fires on *any* apex MX deletion, not only the last one — "delete every MX one at a time" is the
+    failure mode, and by the time the last one goes three deletions have already happened. The message
+    says whether the domain would stop receiving mail entirely or merely fall back to a remaining host.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         record_id (str):
         confirm_mail_change (bool | Unset):

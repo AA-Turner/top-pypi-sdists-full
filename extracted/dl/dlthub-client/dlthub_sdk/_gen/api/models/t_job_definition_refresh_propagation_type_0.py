@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class TJobDefinitionRefreshPropagationType0(str, Enum):
+class TJobDefinitionRefreshPropagationType0(StrEnum):
     ALWAYS = "always"
     AUTO = "auto"
     BLOCK = "block"

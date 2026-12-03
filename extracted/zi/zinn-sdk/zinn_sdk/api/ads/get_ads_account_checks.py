@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[AdsAccountChecks | Error]:
     """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
 
-     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection
-    (docs/1006 §55), read from the rows it stored — never a network call in the request. `maturity`
-    (za-82): the account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at
-    `prior_rate`, updated with the account's own ad-group clicks and conversions over `window_days`) and
+     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
+    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
+    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
+    updated with the account's own ad-group clicks and conversions over `window_days`) and
     `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
     `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
     (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
@@ -122,10 +122,10 @@ def sync(
 ) -> AdsAccountChecks | Error | None:
     """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
 
-     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection
-    (docs/1006 §55), read from the rows it stored — never a network call in the request. `maturity`
-    (za-82): the account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at
-    `prior_rate`, updated with the account's own ad-group clicks and conversions over `window_days`) and
+     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
+    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
+    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
+    updated with the account's own ad-group clicks and conversions over `window_days`) and
     `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
     `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
     (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
@@ -161,10 +161,10 @@ async def asyncio_detailed(
 ) -> Response[AdsAccountChecks | Error]:
     """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
 
-     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection
-    (docs/1006 §55), read from the rows it stored — never a network call in the request. `maturity`
-    (za-82): the account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at
-    `prior_rate`, updated with the account's own ad-group clicks and conversions over `window_days`) and
+     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
+    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
+    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
+    updated with the account's own ad-group clicks and conversions over `window_days`) and
     `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
     `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
     (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its
@@ -203,10 +203,10 @@ async def asyncio(
 ) -> AdsAccountChecks | Error | None:
     """The house checks on this account, in figures (za-82, za-83, za-88, za-89).
 
-     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection
-    (docs/1006 §55), read from the rows it stored — never a network call in the request. `maturity`
-    (za-82): the account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at
-    `prior_rate`, updated with the account's own ad-group clicks and conversions over `window_days`) and
+     Gated on `ads.view`. What the daily audit's house checks concluded on the caller's own connection,
+    read from the rows it stored — never a network call in the request. `maturity` (za-82): the
+    account's conversion rate as a Bayesian estimate (a prior of `prior_clicks` clicks at `prior_rate`,
+    updated with the account's own ad-group clicks and conversions over `window_days`) and
     `clicks_needed`, the clicks a search term or keyword needs before "no conversion" is judged.
     `shared_budgets` (za-83): campaigns moved off a shared budget in the last `window_days` days
     (`moved`), shared budgets waiting for one click with automatic changes off (`waiting`, each with its

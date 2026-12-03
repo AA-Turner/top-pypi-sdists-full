@@ -14,10 +14,9 @@ T = TypeVar("T", bound="KbArticleSummary")
 class KbArticleSummary:
     """One article **in a list** — every field of `KbArticle` except `body`.
 
-    🔴 **The body is omitted deliberately and must not be added back** (D26800). A list of 200 articles carrying full
-    Markdown reached 2,027,887 bytes in Burmese, past the ceiling Next.js puts on a data-cache entry, so the public
-    `/kb` index in five locales was re-fetched and re-rendered on **every request** — uncached for ever, with nothing
-    red anywhere.
+    🔴 **The body is omitted deliberately and must not be added back**. A list of 200 articles carrying full Markdown
+    reached 2,027,887 bytes in Burmese, past the ceiling Next.js puts on a data-cache entry, so the public `/kb` index
+    in five locales was re-fetched and re-rendered on **every request** — uncached for ever, with nothing red anywhere.
 
     ⛔ The ceiling is **not** the "2MB" the Next.js warning names. Next stores a cached response base64-encoded and then
     measures the serialized entry, so a payload inflates by 4/3 before it is checked: the real limit on this list is

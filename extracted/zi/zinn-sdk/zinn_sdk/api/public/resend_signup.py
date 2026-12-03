@@ -80,10 +80,10 @@ def sync_detailed(
 ) -> Response[Error | SignupAccepted]:
     """Mail a fresh sign-up link, including from an expired one.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an
-    EXPIRED link: an expired link's page always offers "Send me a new link". A used or unknown token is
-    a `409` whose `details[0].code` is `USED` or `INVALID`.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an EXPIRED
+    link: an expired link's page always offers "Send me a new link". A used or unknown token is a `409`
+    whose `details[0].code` is `USED` or `INVALID`.
 
     Args:
         body (SignupTokenRequest):
@@ -114,10 +114,10 @@ def sync(
 ) -> Error | SignupAccepted | None:
     """Mail a fresh sign-up link, including from an expired one.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an
-    EXPIRED link: an expired link's page always offers "Send me a new link". A used or unknown token is
-    a `409` whose `details[0].code` is `USED` or `INVALID`.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an EXPIRED
+    link: an expired link's page always offers "Send me a new link". A used or unknown token is a `409`
+    whose `details[0].code` is `USED` or `INVALID`.
 
     Args:
         body (SignupTokenRequest):
@@ -143,10 +143,10 @@ async def asyncio_detailed(
 ) -> Response[Error | SignupAccepted]:
     """Mail a fresh sign-up link, including from an expired one.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an
-    EXPIRED link: an expired link's page always offers "Send me a new link". A used or unknown token is
-    a `409` whose `details[0].code` is `USED` or `INVALID`.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an EXPIRED
+    link: an expired link's page always offers "Send me a new link". A used or unknown token is a `409`
+    whose `details[0].code` is `USED` or `INVALID`.
 
     Args:
         body (SignupTokenRequest):
@@ -175,10 +175,10 @@ async def asyncio(
 ) -> Error | SignupAccepted | None:
     """Mail a fresh sign-up link, including from an expired one.
 
-     docs/576 §9. Unauthenticated (no permission: the token is the credential), throttled per trusted
-    client (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an
-    EXPIRED link: an expired link's page always offers "Send me a new link". A used or unknown token is
-    a `409` whose `details[0].code` is `USED` or `INVALID`.
+     Unauthenticated (no permission: the token is the credential), throttled per trusted client
+    (`signup_token`) and by the same per-address mail budget as `startSignup`. ⭐ Works for an EXPIRED
+    link: an expired link's page always offers "Send me a new link". A used or unknown token is a `409`
+    whose `details[0].code` is `USED` or `INVALID`.
 
     Args:
         body (SignupTokenRequest):

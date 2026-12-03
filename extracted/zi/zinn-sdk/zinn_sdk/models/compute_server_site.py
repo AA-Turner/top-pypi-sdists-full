@@ -21,6 +21,7 @@ class ComputeServerSite:
         name (str):
         status (str):
         stack_type (str):
+        product_line (str): The product line the site is built as (`mainstream`, `footprint_free`, …).
         php_version (None | str):
         created_at (datetime.datetime | None):
         can_move_back (bool): Inside the hold of its move onto this server; `rollbackSiteOwnVps` moves it back.
@@ -31,6 +32,7 @@ class ComputeServerSite:
     name: str
     status: str
     stack_type: str
+    product_line: str
     php_version: None | str
     created_at: datetime.datetime | None
     can_move_back: bool
@@ -46,6 +48,8 @@ class ComputeServerSite:
         status = self.status
 
         stack_type = self.stack_type
+
+        product_line = self.product_line
 
         php_version: None | str
         php_version = self.php_version
@@ -67,6 +71,7 @@ class ComputeServerSite:
                 "name": name,
                 "status": status,
                 "stack_type": stack_type,
+                "product_line": product_line,
                 "php_version": php_version,
                 "created_at": created_at,
                 "can_move_back": can_move_back,
@@ -87,6 +92,8 @@ class ComputeServerSite:
         status = d.pop("status")
 
         stack_type = d.pop("stack_type")
+
+        product_line = d.pop("product_line")
 
         def _parse_php_version(data: object) -> None | str:
             if data is None:
@@ -118,6 +125,7 @@ class ComputeServerSite:
             name=name,
             status=status,
             stack_type=stack_type,
+            product_line=product_line,
             php_version=php_version,
             created_at=created_at,
             can_move_back=can_move_back,

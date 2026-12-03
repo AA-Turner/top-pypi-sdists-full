@@ -21,7 +21,12 @@ from contextlib import contextmanager
 from dlt.common import json, logger
 from dlt.common.time import ensure_datetime_in_tz
 from dlt.common.exceptions import MissingDependencyException, DltException
-from dlt.common.libs.pyarrow import cast_arrow_schema_types, columns_to_arrow, pyarrow as pa
+from dlt.common.libs.pyarrow import (
+    cast_arrow_schema_types,
+    columns_to_arrow,
+    open_local_arrow_dataset,
+    pyarrow as pa,
+)
 from dlt.common.metrics import LoadJobMetrics
 from dlt.common.schema import Schema
 from dlt.common.schema.exceptions import SchemaCorruptedException, TableNotFound
@@ -199,7 +204,7 @@ class IcebergLoadJob(RunnableLoadJob):
                     self._run_append(iceberg_table)
 
     def _run_append(self, iceberg_table: IcebergTable) -> None:
-        ds = pa.dataset.dataset(self._file_paths)
+        ds = open_local_arrow_dataset(self._file_paths)
         batch_size = self._job_client.config.iceberg_write_batch_size
 
         if batch_size == 0:
@@ -232,7 +237,7 @@ class IcebergLoadJob(RunnableLoadJob):
                 '"deduplicated": True}'
             )
 
-        ds = pa.dataset.dataset(self._file_paths)
+        ds = open_local_arrow_dataset(self._file_paths)
         source_filter = self._get_source_filter()
         # the destination scope replaces the delete by keys
         destination_scope = self._get_destination_scope()
@@ -288,7 +293,7 @@ class IcebergLoadJob(RunnableLoadJob):
     def _run_upsert(self, iceberg_table: IcebergTable) -> None:
         batch_size = self._job_client.config.iceberg_write_batch_size
 
-        ds = pa.dataset.dataset(self._file_paths)
+        ds = open_local_arrow_dataset(self._file_paths)
 
         # we check that unique columns or primary key exists in the verify_schema()
         if is_nested_table(self._table):

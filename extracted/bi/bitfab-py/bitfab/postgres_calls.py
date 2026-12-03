@@ -287,8 +287,13 @@ def _traced_runner(client: Any, verb: str, is_async: bool) -> Any:
         runner = send
     runner.__name__ = name.replace(".", "_")
     runner.__qualname__ = runner.__name__
-    traced = client.get_function(name).span(
-        name=name, type="function", finalize=_view_current
+    traced = client._integration_span(
+        name,
+        name=name,
+        type="function",
+        mock_on_replay=False,
+        finalize=_view_current,
+        keeps_own_key=True,
     )(runner)
     _traced[key] = traced
     return traced

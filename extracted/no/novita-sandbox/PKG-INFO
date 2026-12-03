@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: novita-sandbox
-Version: 2.1.4
+Version: 2.1.6
 Summary: Novita Agent Sandbox SDK - Python library for Novita Agent Sandbox
 Project-URL: Homepage, https://novita.ai
 Project-URL: Documentation, https://novita.ai/docs/guides/sandbox-overview
@@ -196,3 +196,31 @@ polling and before accepting completion. The remaining budget caps request
 timeouts; async waits also bound the overall request await. Synchronous HTTP
 transport timeouts apply per phase, so they cannot forcibly interrupt every
 blocking operation at an exact wall-clock deadline.
+
+## Sandbox security options
+
+`Sandbox.create` / `AsyncSandbox.create` defaults `secure=True` on both modern and
+legacy domains, so envd access is secured unless the caller explicitly passes
+`secure=False` (which is forwarded to the backend as `"secure": false`). On
+`connect` and `reset`, explicit `secure=True` or `secure=False` is forwarded to
+the backend; omitting `secure` leaves the existing sandbox setting unchanged.
+
+Public traffic settings are sent only when the caller sets them; when omitted, the
+backend default applies. `Sandbox.create` takes `network={"allow_public_traffic": ...}`.
+Connect and reset additionally accept a top-level `allow_public_traffic` that is sent
+as a top-level field and takes precedence over `network`.
+The returned traffic access token is available on the sandbox instance and is refreshed
+by instance connect/reset when the backend returns a token. Send it in the
+`Sandbox-Traffic-Access-Token` header when accessing a custom port.
+
+### Envd authentication after connect/reset
+
+Instance `connect()` and `reset()` adopt a nonempty envd token returned by the
+backend, including when the instance initially had no token. Empty, null or omitted
+tokens preserve the current credentials. Existing file and command clients, and
+subsequently generated upload/download URLs, use the adopted token.
+`Sandbox.connect(sandbox_id)` and `await AsyncSandbox.connect(sandbox_id)` continue
+to create fresh authenticated instances.
+
+Complete or await connect/reset before issuing further commands or file requests
+on the same instance, and avoid overlapping connect/reset calls on it.

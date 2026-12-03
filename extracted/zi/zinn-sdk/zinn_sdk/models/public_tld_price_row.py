@@ -20,10 +20,10 @@ T = TypeVar("T", bound="PublicTldPriceRow")
 
 @_attrs_define
 class PublicTldPriceRow:
-    """One catalogue row as an anonymous visitor sees it, and since #845 retired `listTldPricing` the only public
-    projection of one. It is a **superset** of the authenticated `TldPrice` row rather than a reuse of it: the
-    `/[locale]/domains/{tld}` landing family is generated from this response, so a row carries the registry policy a
-    per-TLD page has to state in prose. The registrar wholesale is never present, on any field.
+    """One catalogue row as an anonymous visitor sees it, and retired `listTldPricing` the only public projection of one.
+    It is a **superset** of the authenticated `TldPrice` row rather than a reuse of it: the `/[locale]/domains/{tld}`
+    landing family is generated from this response, so a row carries the registry policy a per-TLD page has to state in
+    prose. The registrar wholesale is never present, on any field.
 
         Attributes:
             tld (str): The label with no leading dot. Example: co.uk.

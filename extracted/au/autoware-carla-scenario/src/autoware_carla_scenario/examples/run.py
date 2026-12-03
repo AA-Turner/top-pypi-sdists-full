@@ -156,7 +156,7 @@ from autoware_carla_scenario.scenario_hash import (
     SCENARIO_SETTINGS,
     scenario_hash,
 )
-from autoware_carla_scenario.seed import DEFAULT_SEED, MAX_SEED, set_run_seed
+from autoware_carla_scenario.seed import DEFAULT_SEED, set_run_seed
 from autoware_carla_scenario.server import fog_density_scale_args
 from autoware_carla_scenario.t4 import T4Recorder, T4Settings, T4UnavailableError
 from autoware_carla_scenario.t4_scene import T4SceneExporter
@@ -227,6 +227,7 @@ if TYPE_CHECKING:
     from autoware_carla_scenario import AutowareBridgeConfig
     from autoware_carla_scenario.driver import ControlConfig
     from autoware_carla_scenario.driver.autoware_lateral import LateralChainConfig
+    from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
 
 logger = logging.getLogger(__name__)
 
@@ -518,6 +519,12 @@ def build_ground_projection(cfg: DictConfig) -> GroundProjectionConfig:
 
     Each absent or null is its default (``EntityConfig``'s; #2188).
 
+    Each is read as every other number setting is
+    (:func:`~autoware_carla_scenario.number_settings.number_setting`, #2398):
+    a boolean is refused, not read as a 1 m or 0 m ray (#2791); a quoted
+    number is the number it spells; an int too big for a float (``10**400``)
+    is refused as not finite (#1652).
+
     Raises:
         ValueError: naming the key, for a value that is not a number, is
             negative or not finite, or a ray of no length (both zero): a ray
@@ -530,28 +537,25 @@ def build_ground_projection(cfg: DictConfig) -> GroundProjectionConfig:
         (_RAY_LOWER_KEY, EntityConfig.ground_projection_ray_distance_lower),
     ):
         value = _given(entity, key.split(".", 1)[1], default)
-        try:
-            distances.append(float(value))
-        except (TypeError, ValueError):
-            raise ValueError(f"{key} must be a number, got {value!r}") from None
-        except OverflowError:
-            # An int too big for a float (10**400): not finite (#1652).
-            raise ValueError(
-                f"{key} must be non-negative and finite, got {shown(value)}"
-            ) from None
+        distances.append(number_setting(key, value, text=True))
     upper, lower = distances
     check_ray_distances(upper, lower, _RAY_UPPER_KEY, _RAY_LOWER_KEY)
     return GroundProjectionConfig(ray_distance_upper=upper, ray_distance_lower=lower)
 
 
-def _check_ego_lanelet_ids(cfg: DictConfig) -> None:
+def _check_ego_lanelet_ids(cfg: DictConfig, *, spawn_required: bool = True) -> None:
     """Refuse the ego's lanelet ids -- ``ego.spawn_lanelet_id``,
     ``ego.goal_lanelet_id`` and ``ego.waypoint_lanelet_ids`` -- unless each
     is a whole number (:func:`_lanelet_id`), as building the ego would
     (:func:`build_spawn_pose`, :func:`build_goal_pose`,
     :func:`build_waypoint_poses`), so a batch or a sweep refuses them before
-    CARLA starts (#2089).  A spawn or goal that is absent or null is left to
-    the build, which reads it as none or refuses it.
+    CARLA starts (#2089).  A goal that is absent or null is none.
+
+    A spawn that is absent or null is refused too, with *spawn_required*: the
+    registry's build reads it whatever the scenario (:func:`build_spawn_pose`,
+    #2791).  Without it -- an injected ``build_scenario_fn``, which brings
+    its own spawn, or the base of a sweep that sets it in each case
+    (:func:`_sweeps_spawn`) -- one that is absent or null is left alone.
 
     Raises:
         ValueError: naming the key of the value refused.
@@ -561,9 +565,20 @@ def _check_ego_lanelet_ids(cfg: DictConfig) -> None:
         return
     for key in ("spawn_lanelet_id", "goal_lanelet_id"):
         value = ego_cfg.get(key)
-        if value is not None:
+        if value is not None or (key == "spawn_lanelet_id" and spawn_required):
             _lanelet_id(f"ego.{key}", value)
     _waypoint_lanelet_ids(ego_cfg)
+
+
+def _sweeps_spawn(cfg: DictConfig) -> bool:
+    """Whether *cfg*'s sweep may set the ego's spawn in each of its cases:
+    it has lanelet constraints or a route (``sweep.constraints``,
+    ``sweep.route``), each case's spawn lanelet one of the lanelets they
+    pick.  The sweep's shape is :func:`_has_sweep`'s to refuse."""
+    sweep = OmegaConf.select(cfg, "sweep")
+    if not isinstance(sweep, (DictConfig, Mapping)):
+        return False
+    return any(sweep.get(key) for key in ("constraints", "route"))
 
 
 def _given(block: Any, key: str, default: Any) -> Any:
@@ -642,8 +657,10 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
     CARLA.  The one way a built-in scenario does -- the goal from
     ``scenario.expected_route_lanelet_ids``, with
     :meth:`~autoware_carla_scenario.BaseScenario.derive_goal_from_route` --
-    is followed here with the same rule (a configured goal wins).  Any other
-    is not known before the run: the route then has no goal.
+    is followed here with the same rule (a configured goal wins, and a route
+    that ends on the spawn lanelet, coming nowhere else to it, is refused:
+    its goal would be behind the spawn).  Any other is not known before the
+    run: the route then has no goal.
     """
     ego_cfg = cfg.get("ego") or {}
     if ego_cfg.get("spawn_lanelet_id") is None:
@@ -661,6 +678,18 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
             ),
             s=0.0,
         )
+        ids = [
+            _lanelet_id(f"scenario.expected_route_lanelet_ids[{i}]", lanelet_id)
+            for i, lanelet_id in enumerate(expected)
+        ]
+        if goal.lanelet_id == start.lanelet_id and ids.index(goal.lanelet_id) == (
+            len(ids) - 1
+        ):
+            raise RouteError(
+                f"scenario.expected_route_lanelet_ids {ids} ends on the spawn "
+                f"lanelet {start.lanelet_id}: a goal at its start would be "
+                "behind the spawn (derive_goal_from_route() refuses it)"
+            )
     via = build_waypoint_poses(cfg)
     return PlannedRoute(start=start, goal=goal, via=tuple(via), name=name)
 
@@ -1134,6 +1163,69 @@ def _autoware_bridge_config(cfg: DictConfig) -> "AutowareBridgeConfig":
         raise ValueError(f"autoware.{exc}") from None
 
 
+def _driver_bridge_config(
+    driver_dict: Mapping[str, Any],
+) -> "AutowareBridgeConfig | None":
+    """The bridge an ``ego.entity=carla_driver`` hosts for the stack serving
+    the policy's world (``driver.bridge``), or ``None`` when it has none.
+
+    Read as :func:`_autoware_bridge_config` reads the ``autoware`` group, by
+    :func:`build_ego_entity` and :func:`_check_driver_settings` alike, so a
+    batch refuses what the build would before anything starts (#2791).
+
+    Raises:
+        ValueError: headed ``driver.bridge``, for a block that is not a
+            mapping, a key :class:`AutowareBridgeConfig` does not define or a
+            value it refuses.
+    """
+    bridge_dict = driver_dict.get("bridge")
+    if bridge_dict is None:
+        return None
+    from autoware_carla_scenario import AutowareBridgeConfig  # noqa: PLC0415
+    from autoware_carla_scenario.utils.config import (  # noqa: PLC0415
+        checked_options,
+        checked_section,
+        null_as_default,
+    )
+
+    try:
+        bridge_options = checked_options(
+            AutowareBridgeConfig,
+            checked_section("driver.bridge", bridge_dict) or {},
+        )
+    except ValueError as exc:
+        # Headed as the autoware group's (_autoware_bridge_config).
+        if str(exc).startswith("driver.bridge "):
+            raise
+        raise ValueError(f"driver.bridge: {exc}") from None
+    try:
+        return AutowareBridgeConfig(
+            **null_as_default(AutowareBridgeConfig, bridge_options)
+        )
+    except ValueError as exc:
+        raise ValueError(f"driver.bridge.{exc}") from None
+
+
+def _hils_config(cfg: DictConfig) -> "HilsEgoConfig":
+    """The ``hils`` group of an ``ego.entity=hils`` run, read as
+    :func:`build_ego_entity` and :func:`_check_hils_settings` read it: absent
+    or null, the defaults.
+
+    Raises:
+        ValueError: naming the key, for one
+            :class:`~autoware_carla_scenario.entity.hils_entity.HilsEgoConfig`
+            does not define or a value it refuses (``hils.port`` 0, ...).
+    """
+    from autoware_carla_scenario.entity.hils_entity import (  # noqa: PLC0415
+        HilsEgoConfig,
+    )
+
+    hils_cfg = cfg.get("hils")
+    return HilsEgoConfig.from_mapping(
+        _to_dict(hils_cfg) if hils_cfg is not None else {}
+    )
+
+
 def _check_autoware_liveness(
     bridge_cfg: "AutowareBridgeConfig", launcher: AutowareLauncher | None
 ) -> None:
@@ -1266,20 +1358,13 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
             DriverClientConfig,
         )
 
-        driver_cfg = cfg.get("driver")
-        if driver_cfg is None:
-            msg = (
-                "ego.entity=carla_driver requires the 'driver' config group. "
-                "Add 'driver: default' to the defaults list."
-            )
-            raise ValueError(msg)
-
+        driver_cfg = _entity_group(cfg, "carla_driver", "driver")
         driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
         # ``driver.control: null`` means the default gains, as ``ros2.control`` does.
         control = _control_config(driver_dict, "driver")
         lateral = _lateral_config(driver_dict)
-        bridge_dict = driver_dict.get("bridge")
-        if bridge_dict is None:
+        driver_bridge = _driver_bridge_config(driver_dict)
+        if driver_bridge is None:
             return CarlaDriverEntity(
                 DriverClientConfig.from_mapping(driver_dict),
                 control,
@@ -1289,39 +1374,17 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         # framework hosts for the mission and reports when it is ready, as
         # autoware_carla_interface does for ego.entity=autoware.
         from autoware_carla_scenario import (  # noqa: PLC0415
-            AutowareBridgeConfig,
             GrpcAutowareBridgeServer,
         )
-        from autoware_carla_scenario.utils.config import (  # noqa: PLC0415
-            checked_options,
-            checked_section,
-            null_as_default,
-        )
 
-        try:
-            bridge_options = checked_options(
-                AutowareBridgeConfig,
-                checked_section("driver.bridge", bridge_dict) or {},
-            )
-        except ValueError as exc:
-            # Headed as the autoware group's (_autoware_bridge_config).
-            if str(exc).startswith("driver.bridge "):
-                raise
-            raise ValueError(f"driver.bridge: {exc}") from None
-        try:
-            bridge_cfg = AutowareBridgeConfig(
-                **null_as_default(AutowareBridgeConfig, bridge_options)
-            )
-        except ValueError as exc:
-            raise ValueError(f"driver.bridge.{exc}") from None
         scenario_cfg = cfg.get("scenario") or {}
         # autostart=False: the entity starts the bridge when its own scenario
         # starts, as AutowareEgoEntity does.
         return CarlaDriverEntity(
             DriverClientConfig.from_mapping(driver_dict),
             control,
-            bridge=GrpcAutowareBridgeServer(bridge_cfg, autostart=False),
-            bridge_config=bridge_cfg,
+            bridge=GrpcAutowareBridgeServer(driver_bridge, autostart=False),
+            bridge_config=driver_bridge,
             episode_name=str(scenario_cfg.get("name", "")),
             lateral_config=lateral,
         )
@@ -1335,14 +1398,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         )
         from autoware_carla_scenario.ros2 import Ros2EgoConfig  # noqa: PLC0415
 
-        ros2_cfg = cfg.get("ros2")
-        if ros2_cfg is None:
-            msg = (
-                "ego.entity=ros2 requires the 'ros2' config group. "
-                "Add 'ros2: default' to the defaults list."
-            )
-            raise ValueError(msg)
-
+        ros2_cfg = _entity_group(cfg, "ros2", "ros2")
         if not _paced(cfg):
             # Freshness is judged in simulation time while the nodes publish on
             # the wall clock: unpaced, a 10 Hz node's commands land more than
@@ -1364,16 +1420,12 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         # the HILS PC (scenario-hils, docs/hils.md): the entity tells it when
         # the scenario starts and ends, and applies the ECUs' command.
         from autoware_carla_scenario.entity.hils_entity import (  # noqa: PLC0415
-            HilsEgoConfig,
             HilsEgoEntity,
         )
 
-        hils_cfg = cfg.get("hils")
         scenario_cfg = cfg.get("scenario") or {}
         return HilsEgoEntity(
-            HilsEgoConfig.from_mapping(
-                _to_dict(hils_cfg) if hils_cfg is not None else {}
-            ),
+            _hils_config(cfg),
             episode_name=str(scenario_cfg.get("name", "")),
         )
 
@@ -2014,6 +2066,40 @@ def _t4_settings(*cfgs: DictConfig) -> T4Settings | None:
     return None
 
 
+def warn_if_later_writers(
+    configs: list[DictConfig], labels: list[str] | None = None
+) -> list[str]:
+    """Warn of the writers a later case of a batch enables that its first
+    does not: ``t4.enabled`` and ``t4scene.enabled``.  The batch's queue is
+    built from its first case (:func:`_batch_queue`), so it writes no T4
+    dataset or T4Scene for them, whichever case sets them (docs/t4_dataset.md,
+    docs/t4_scene.md: a batch takes the first case's settings; #2791).
+
+    Returns:
+        The keys warned of.
+    """
+    names = labels if labels is not None else []
+    ignored: list[str] = []
+    for block in ("t4", "t4scene"):
+        if not configs or _switch(configs[0], block, "enabled"):
+            continue
+        cases = [
+            names[i] if i < len(names) else f"case {i + 1}"
+            for i, cfg in enumerate(configs)
+            if i > 0 and _switch(cfg, block, "enabled")
+        ]
+        if cases:
+            ignored.append(f"{block}.enabled")
+            logger.warning(
+                "%s.enabled is set by %s but not by the batch's first case, "
+                "whose settings the batch takes: it is ignored; set it on the "
+                "command line to write every case",
+                block,
+                ", ".join(cases),
+            )
+    return ignored
+
+
 def build_backend_pool(cfg: DictConfig) -> BackendPool:
     """What starts the backends the run's scenarios need, per ``backends``.
 
@@ -2388,6 +2474,7 @@ def _expand_batch(
     overrides: list[str],
     *,
     documents: dict[str, Any] | None = None,
+    build_scenario_fn: BuildScenarioFn | None = None,
 ) -> list[BatchCase]:
     """Every concrete case of *scenario_names*, in order: each scenario's sweep
     expanded the way the lanelet sweeper expands it (``sweep.constraints``,
@@ -2410,7 +2497,8 @@ def _expand_batch(
     one. A scenario without a sweep is one case, never refused.
     ``HYDRA_FULL_ERROR=1`` raises an invalid sweep's error, or a refused
     config value's, instead.  *documents* are the scenario documents already
-    loaded, by name (:func:`check_scenario_maps`), filled here."""
+    loaded, by name (:func:`check_scenario_maps`), filled here;
+    *build_scenario_fn* the one the cases are built with, if any."""
     from ..odd.controls import ControlsError, format_diagnostics  # noqa: PLC0415
     from ..odd.sampler import OddDraws  # noqa: PLC0415
     from ..sweeper.expand import (  # noqa: PLC0415 -- loads Lanelet2
@@ -2433,7 +2521,13 @@ def _expand_batch(
             # refuse is refused once its map is read (#1430).  What only a
             # case's own overrides set is checked once the cases are composed
             # (run_batch).
-            check_batch_configs([cfg], [name], documents=documents)
+            check_batch_configs(
+                [cfg],
+                [name],
+                documents=documents,
+                build_scenario_fn=build_scenario_fn,
+                sweeping=True,
+            )
         except RunConfigError as exc:
             if os.environ.get("HYDRA_FULL_ERROR") == "1":
                 raise
@@ -2724,7 +2818,10 @@ def _check_batch_queue_settings(cfg: DictConfig) -> None:
     server_extra_args(cfg)
     build_traffic_backend(cfg)
     launcher = build_autoware_launcher(cfg)
-    if launcher is not None:
+    # The bridge settings with a launcher, and those of every
+    # ego.entity=autoware case without one too: build_ego_entity reads them
+    # whether or not a launcher starts Autoware (#2791).
+    if launcher is not None or _ego_entity_setting(cfg) == "autoware":
         _check_autoware_liveness(_autoware_bridge_config(cfg), launcher)
 
 
@@ -2733,8 +2830,10 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
     and :func:`build_t4scene_exporter` refuse of a batch's *configs*, read as
     they read them -- ``rerun.lidar_max_points`` of every case asking for
     recordings and their ``rerun.draw_radius_m`` (#1928), the ``t4`` and
-    ``driver`` settings and the ``t4scene`` settings of the first case
-    enabling each -- without the extras those need, which
+    ``driver`` settings and the ``t4scene`` settings of the first case, the
+    one the batch's queue is built from (:func:`_batch_queue`; a later case's
+    are ignored, :func:`warn_if_later_writers`, #2791) -- without the extras
+    those need, which
     :func:`check_run_extras` asks for.  And every case's switches
     (``rerun.enabled``, ``.strict``, ``.lidar`` and ``.cameras``,
     ``t4.enabled``, ``t4scene.enabled``): true or false, or a spelling of
@@ -2753,9 +2852,10 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
         _switch(cfg, "rerun", "cameras")
         _switch(cfg, "t4", "enabled")
         _switch(cfg, "t4scene", "enabled")
-    _t4_settings(*configs)
+    # The first case's, as the queue reads them (none with no case).
+    _t4_settings(*configs[:1])
     # Holds nothing that starts: built to be checked, and dropped.
-    build_t4scene_exporter(*configs)
+    build_t4scene_exporter(*configs[:1])
 
 
 class RunConfigError(ValueError):
@@ -2924,11 +3024,37 @@ def check_config_lanelets(
         raise RunConfigError(f"{prefix}{refusal}")
 
 
+def _check_odd_spec(spec: str | None) -> None:
+    """Refuse the ODD ``odd`` names (*spec*, :func:`_odd_spec`) as the queue
+    would (:func:`~autoware_carla_scenario.odd.registry.resolve_odd`, in
+    :class:`~autoware_carla_scenario.ScenarioQueue`), before anything is
+    built: a YAML file that cannot be read or does not parse, a name that is
+    no ODD's, a builder that cannot be imported (#2791).  A SLURM or Flyte
+    batch builds no queue where it is submitted, so each task would refuse
+    it on its node.
+
+    Raises:
+        ValueError: headed ``odd:``.
+    """
+    from autoware_carla_scenario.odd.registry import resolve_odd  # noqa: PLC0415
+
+    try:
+        resolve_odd(spec)
+    except (ImportError, ValueError) as exc:
+        raise ValueError(f"odd: {exc}") from None
+    except Exception as exc:  # noqa: BLE001 -- a builder's own code may raise any
+        # A scenario package's builder (``odd=json:loads`` raises a TypeError)
+        # is refused as a YAML file is, its exception named (#2791).
+        raise ValueError(f"odd: {type(exc).__name__}: {exc}") from None
+
+
 def check_batch_configs(
     configs: list[DictConfig],
     labels: list[str] | None = None,
     *,
     documents: dict[str, Any] | None = None,
+    build_scenario_fn: BuildScenarioFn | None = None,
+    sweeping: bool = False,
 ) -> None:
     """Refuse the configs of a batch's cases for the values a run reads of its
     config before it starts, building nothing that starts (no queue, no CARLA,
@@ -2955,13 +3081,17 @@ def check_batch_configs(
     ``entity.spawn_retry_*_step`` and ``entity.spawn_retry_max_count``:
     :func:`_check_ego_numbers`), ``ego.vehicle_type``
     (:func:`_ego_vehicle_type`), lanelet ids (``ego.spawn_lanelet_id``,
-    ``ego.goal_lanelet_id``, ``ego.waypoint_lanelet_ids``:
-    :func:`_check_ego_lanelet_ids`), ``ego.native_autoware_interface``
-    (:func:`_native_autoware_interface`), ``odd_case``,
+    which the registry's build requires, ``ego.goal_lanelet_id``,
+    ``ego.waypoint_lanelet_ids``: :func:`_check_ego_lanelet_ids`),
+    ``hils`` settings of an ``ego.entity=hils`` case
+    (:func:`_check_hils_settings`), ``ego.native_autoware_interface``
+    (:func:`_native_autoware_interface`), ``odd_case``, the ODD ``odd``
+    names (:func:`_check_odd_spec`, once for each distinct one),
     ``canvas.config`` (:func:`canvas_config`) and ``metrics.heavy``
-    (:func:`metrics_heavy`); and the server, traffic and Autoware launcher settings its
-    queue is built from (:func:`_batch_queue`, :func:`run_scenario`), once for
-    each distinct set of them.  A batch is refused for these before any
+    (:func:`metrics_heavy`); and the server, traffic and Autoware launcher and bridge settings
+    its queue and its ego are built from (:func:`_batch_queue`,
+    :func:`run_scenario`, :func:`build_ego_entity`), once for each distinct
+    set of them.  A batch is refused for these before any
     scenario is built or the map is resolved (#1430): a local one would refuse
     them only once its queue was built, a SLURM one only on its nodes, once
     submitted; and a lanelet sweep before any case is forked (each case would
@@ -2974,6 +3104,12 @@ def check_batch_configs(
             for a single run.
         documents: The scenario documents already loaded, by name, shared
             with :func:`check_scenario_maps` (and filled by it).
+        build_scenario_fn: The ``build_scenario_fn`` the cases are built
+            with, if any: it brings its own spawn, so ``ego.spawn_lanelet_id``
+            may then be null.
+        sweeping: Whether *configs* are the bases of sweeps about to be
+            expanded: a spawn their sweep sets in each case
+            (:func:`_sweeps_spawn`) may then be null.
 
     Raises:
         RunConfigError: naming the key of the first value refused.
@@ -2989,6 +3125,8 @@ def check_batch_configs(
         raise RunConfigError(str(exc)) from exc
     names = labels if labels is not None else []
     queue_settings: set[str] = set()
+    # Resolved once a distinct spec: a sweep's cases mostly share one.
+    odd_specs: set[str | None] = set()
     for i, cfg in enumerate(configs):
         try:
             run_timeout_seconds(cfg)
@@ -3002,18 +3140,27 @@ def check_batch_configs(
             _check_weather_rules(cfg)
             _check_driver_settings(cfg)
             _check_ros2_settings(cfg)
+            _check_hils_settings(cfg)
             _check_backend_settings(cfg)
             _check_scenario_config(cfg)
             _odd_case(cfg)
             build_ground_projection(cfg)
             _check_ego_numbers(cfg)
             _check_ego_vehicle_type(cfg)
-            _check_ego_lanelet_ids(cfg)
+            _check_ego_lanelet_ids(
+                cfg,
+                spawn_required=build_scenario_fn is None
+                and not (sweeping and _sweeps_spawn(cfg)),
+            )
             _native_autoware_interface(cfg)
             # Each case's alone: that the cases name one is checked below.
             canvas_config(cfg)
             # Every case's, though apply_metrics reads only the first set.
             metrics_heavy(cfg)
+            spec = _odd_spec(cfg)
+            if spec not in odd_specs:
+                odd_specs.add(spec)
+                _check_odd_spec(spec)
             # Once a distinct setting: a sweep's cases mostly share them.  The
             # ego's entity too: build_autoware_launcher reads the launcher only
             # for an ``ego.entity=autoware`` case.
@@ -3042,8 +3189,15 @@ def check_batch_configs(
         raise RunConfigError(str(exc)) from exc
 
 
-def check_run_config(cfg: DictConfig) -> None:
-    """:func:`check_batch_configs` of one run's *cfg*, and that it selects no
+def check_run_config(
+    cfg: DictConfig,
+    *,
+    build_scenario_fn: BuildScenarioFn | None = None,
+    sweeping: bool = False,
+) -> None:
+    """:func:`check_batch_configs` of one run's *cfg* (built with
+    *build_scenario_fn*, if any; the base of a sweep about to be expanded,
+    with *sweeping*), and that it selects no
     launcher in its config: a single run reads ``launcher=`` off the command
     line alone (:func:`_dispatch`), and would run here what its config says to
     submit (#2612).
@@ -3064,7 +3218,7 @@ def check_run_config(cfg: DictConfig) -> None:
             "name the scenario with a glob, to run it as a batch; or "
             "launcher=local, to run it here"
         )
-    check_batch_configs([cfg])
+    check_batch_configs([cfg], build_scenario_fn=build_scenario_fn, sweeping=sweeping)
 
 
 def check_run_extras(cfg: DictConfig) -> None:
@@ -3247,7 +3401,12 @@ def run_batch(
     # Each scenario's document, loaded once for every check of the batch.
     documents: dict[str, Any] = {}
     if expand:
-        cases = _expand_batch(scenario_names, overrides, documents=documents)
+        cases = _expand_batch(
+            scenario_names,
+            overrides,
+            documents=documents,
+            build_scenario_fn=build_scenario_fn,
+        )
     else:
         cases = [(name, list(overrides)) for name in scenario_names]
     # Labelled before resuming, so a case keeps the name it had in the run
@@ -3309,7 +3468,9 @@ def run_batch(
     # task only on its node, once the batch was submitted (#977, #1430).
     # Raised, as RunConfigError: the CLI reports it as an ``Error:`` line,
     # headed by the case's name, and HYDRA_FULL_ERROR=1 raises it (_dispatch).
-    check_batch_configs(configs, labels, documents=documents)
+    check_batch_configs(
+        configs, labels, documents=documents, build_scenario_fn=build_scenario_fn
+    )
 
     if not expand:
         # After the configs are checked: a sweep that is not a mapping is
@@ -3379,9 +3540,11 @@ def run_batch(
     # this decides for the batch (batch_settings_cases), so this only checks.
     rerun = build_rerun_converter(*configs)
     # Likewise a batch asking for T4 datasets without the `t4` extra, and
-    # T4Scenes at a step that does not fit the tick.
-    build_t4_recorder(*configs)
-    build_t4scene_exporter(*configs)
+    # T4Scenes at a step that does not fit the tick: the first case's, the
+    # ones its queue writes with (_batch_queue), a later case's ignored.
+    build_t4_recorder(configs[0])
+    build_t4scene_exporter(configs[0])
+    warn_if_later_writers(configs, labels)
     if rerun is not None and remote_tasks:
         rerun.close()
         rerun = None
@@ -3733,21 +3896,23 @@ def _check_driver_settings(cfg: DictConfig) -> None:
     ``driver.t4_scene`` is without it (#2208).
 
     Raises:
-        ValueError: When :class:`~autoware_carla_scenario.driver.DriverClientConfig`
-            or the trajectory follower's ``driver.control`` refuses them, or
+        ValueError: When :class:`~autoware_carla_scenario.driver.DriverClientConfig`,
+            the trajectory follower's ``driver.control`` or the bridge's
+            ``driver.bridge`` (:func:`_driver_bridge_config`) refuses them, or
             ``t4.enabled`` asks for the driver's LiDARs without
             ``driver.send_renderer_data``.
     """
     if _ego_entity_setting(cfg) != "carla_driver":
         return
-    driver_cfg = cfg.get("driver")
-    if driver_cfg is None:
-        return  # Refused, with its remedy, by build_ego_entity.
+    driver_cfg = _entity_group(cfg, "carla_driver", "driver")
     from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
 
     driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
     _control_config(driver_dict, "driver")
+    _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
+    # Built to be checked, and dropped: no bridge server is started (#2791).
+    _driver_bridge_config(driver_dict)
     if (
         _switch(cfg, "t4", "enabled")
         and driver.lidars
@@ -3758,6 +3923,24 @@ def _check_driver_settings(cfg: DictConfig) -> None:
             "from its renderer_data: driver.lidars needs "
             "driver.send_renderer_data"
         )
+
+
+def _entity_group(cfg: DictConfig, entity: str, group: str) -> Any:
+    """The config group *group* the ego entity *entity* is built from
+    (``driver`` for ``carla_driver``, ``ros2`` for ``ros2``), read as
+    :func:`build_ego_entity` and the checks read it.
+
+    Raises:
+        ValueError: naming the group, when the config has none (``~driver``,
+            #2791).
+    """
+    group_cfg = cfg.get(group)
+    if group_cfg is None:
+        raise ValueError(
+            f"ego.entity={entity} requires the '{group}' config group. "
+            f"Add '{group}: default' to the defaults list."
+        )
+    return group_cfg
 
 
 def _lateral_config(section: Mapping[str, Any]) -> "LateralChainConfig":
@@ -3828,9 +4011,7 @@ def _check_ros2_settings(cfg: DictConfig) -> None:
     """
     if _ego_entity_setting(cfg) != "ros2":
         return
-    ros2_cfg = cfg.get("ros2")
-    if ros2_cfg is None:
-        return  # Refused, with its remedy, by build_ego_entity.
+    ros2_cfg = _entity_group(cfg, "ros2", "ros2")
     from autoware_carla_scenario.ros2 import Ros2EgoConfig  # noqa: PLC0415
 
     ros2_dict = _to_dict(ros2_cfg)
@@ -3839,6 +4020,20 @@ def _check_ros2_settings(cfg: DictConfig) -> None:
         Ros2EgoConfig.from_mapping(ros2_dict)
     except ValueError as exc:
         raise ValueError(f"ros2: {exc}") from None
+
+
+def _check_hils_settings(cfg: DictConfig) -> None:
+    """Refuse the ``hils`` settings of an ``ego.entity=hils`` case as
+    :func:`build_ego_entity` would (``hils.port`` 0, a NaN
+    ``hils.stale_s``, an unknown key, ...), building only the config
+    (:func:`_hils_config`): nothing dials the HILS bridge, which the entity
+    first does once the scenario starts (#2791).
+
+    Raises:
+        ValueError: naming the key.
+    """
+    if _ego_entity_setting(cfg) == "hils":
+        _hils_config(cfg)
 
 
 def _check_backend_settings(cfg: DictConfig) -> None:
@@ -4091,7 +4286,14 @@ def add_environment(cfg: DictConfig, scenario: BaseScenario) -> None:
     # the visibility quantile are the rules' alone; the cloud cover is
     # recorded as the run's, which the ODD measures (rain may render the sky
     # cloudier, #1930).
+    # The lights are switches, not weather: the rules read none of them.
+    switches: dict[str, Any] = {
+        key: settings.pop(key)
+        for key in ("street_lights", "building_lights")
+        if key in settings
+    }
     settings = resolve_environment(settings)
+    settings.update(switches)
     settings.pop("time_of_day", None)
     settings.pop("visibility_quantile", None)
     from autoware_carla_scenario import EnvironmentAction  # noqa: PLC0415
@@ -4106,7 +4308,10 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     :class:`~autoware_carla_scenario.EnvironmentAction` takes, or that the
     weather rules read (``visibility_quantile``) -- but ``time_of_day`` and
     ``cloud_cover``, one of the taxonomy's labels (``day``, ``dusk``,
-    ``night``, ``dawn``; ``clear``, ``partly_cloudy``, ``overcast``).
+    ``night``, ``dawn``; ``clear``, ``partly_cloudy``, ``overcast``) --
+    and ``street_lights`` and ``building_lights``, a light switch
+    (``unchanged``, ``on``, ``off``; the boolean YAML reads an unquoted
+    ``on`` / ``off`` as is taken for it).
 
     Raises:
         ValueError: naming the key, as :func:`add_environment` documents,
@@ -4118,6 +4323,7 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
 
     from autoware_carla_scenario import EnvironmentAction  # noqa: PLC0415
     from autoware_carla_scenario.actions.environment import (  # noqa: PLC0415
+        LIGHT_SWITCHES,
         _refusal,
     )
     from autoware_carla_scenario.odd.probes import (  # noqa: PLC0415
@@ -4126,7 +4332,12 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
     )
 
     # The settings that take one of the taxonomy's labels, not a number.
-    label_settings = {"time_of_day": TIMES_OF_DAY, "cloud_cover": CLOUD_COVERS}
+    label_settings = {
+        "time_of_day": TIMES_OF_DAY,
+        "cloud_cover": CLOUD_COVERS,
+        "street_lights": LIGHT_SWITCHES,
+        "building_lights": LIGHT_SWITCHES,
+    }
 
     env_cfg = cfg.get("environment")
     raw = {} if env_cfg is None else _to_dict(env_cfg)
@@ -4147,6 +4358,10 @@ def environment_settings(cfg: DictConfig) -> dict[str, Any]:
             )
         if value is None:
             continue
+        if key in ("street_lights", "building_lights") and isinstance(value, bool):
+            # YAML 1.1, which Hydra reads, takes an unquoted on / off for a
+            # boolean.
+            value = "on" if value else "off"
         if key in label_settings:
             labels = label_settings[key]
             if value not in labels:
@@ -4416,6 +4631,12 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
     * a :class:`TrafficSinkAction` removing them on ``sink.constraints``, ended
       by ``sink.stop_after_seconds`` when given.
 
+    The sources keep clear of the sink (``avoid=sink.constraints``): they
+    place no vehicle on a lanelet the sink matches, nor anywhere it would take
+    one off on its next tick -- on a source lanelet whose shape overlaps a
+    sink's (#2765) -- and keep doing so once ``sink.stop_after_seconds`` has
+    ended the sink.
+
     So ``background_traffic.enabled=true`` turns it on for any run, and
     ``background_traffic.source.vehicles_per_minute=0`` keeps it to the vehicles
     placed during initialization.
@@ -4458,6 +4679,9 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
             min_gap_m=min_gap_m,
             blueprint=source.get("blueprint"),
             seed=seed,
+            # The sink would take a vehicle placed on it off on its next tick
+            # (#2765); None (no sink) avoids nothing.
+            avoid=sink_constraints or None,
             label=label,
             until=(
                 until(checked.source_stop_after_seconds, "background_source_ends")
@@ -4478,9 +4702,11 @@ def add_background_traffic(cfg: DictConfig, scenario: BaseScenario) -> None:
             source_action(
                 initial=0,
                 rate=rate,
-                # One past the initial vehicles' seed, wrapped into the seed
-                # range: MAX_SEED's successor is 0, not a seed refused (#1560).
-                seed=(seed + 1) % (MAX_SEED + 1),
+                # The same seed: each source draws from a stream of it keyed
+                # by its label (seed.derived_seed), so the two place apart,
+                # and no run's source draws another run's (seed + 1 was the
+                # next run's initial vehicles' seed, #2798).
+                seed=seed,
                 label="background_source",
             )
         )
@@ -4525,7 +4751,7 @@ def run_scenario(
     warn_if_video_set(cfg)
     # Before anything is built: a config value the run would refuse later
     # (RunConfigError, which a case the lanelet sweeper forked exits 2 for).
-    check_run_config(cfg)
+    check_run_config(cfg, build_scenario_fn=build_scenario_fn)
     # Refused at once without the extras.
     rerun = build_rerun_converter(cfg)
     build_t4_recorder(cfg)
@@ -5315,7 +5541,8 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
             _hydra_main()
         finally:
             if reserved is not None:
-                _remove_if_empty(reserved)
+                # outputs/<date>/<time>: its date and root too, if empty.
+                _remove_if_empty(reserved, parents=2)
         _exit_if_multirun_failed()
 
 

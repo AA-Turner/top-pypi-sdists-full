@@ -17,11 +17,13 @@ one; reading such a string gives no value instead.
 import re
 from collections.abc import Callable, Iterator
 from contextlib import suppress
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from fractions import Fraction
 from typing import List, NamedTuple, Optional
 
 from pypdf.generic import NameObject
+
+from .errors import InvalidInputValueError, UnsupportedFeatureValueError
 
 # PDF whitespace, a comment, a name, a run of other characters that aren't
 # delimiters, such as a number or an operator, an array or dictionary
@@ -129,7 +131,7 @@ def _tokenize(default_appearance: str, change: str) -> Iterator[_Token]:
                 f"Cannot change the {change}: /DA {default_appearance!r} has an "
                 f"unexpected {default_appearance[position]!r}."
             )
-            raise ValueError(msg)
+            raise UnsupportedFeatureValueError(msg)
 
         start = match.start()
         position = (
@@ -157,7 +159,7 @@ def _tokenize(default_appearance: str, change: str) -> Iterator[_Token]:
             f"Cannot change the {change}: /DA {default_appearance!r} has an "
             f"unclosed {containers[-1]!r}."
         )
-        raise ValueError(msg)
+        raise UnsupportedFeatureValueError(msg)
 
 
 def _skip_literal_string(default_appearance: str, position: int, change: str) -> int:
@@ -192,7 +194,7 @@ def _skip_literal_string(default_appearance: str, position: int, change: str) ->
         position += 1
 
     msg = f"Cannot change the {change}: /DA {default_appearance!r} has an unclosed '('."
-    raise ValueError(msg)
+    raise UnsupportedFeatureValueError(msg)
 
 
 def _get_word_kind(text: str) -> str:
@@ -244,38 +246,31 @@ def _parse(default_appearance: str, change: str) -> List[_Operation]:
             f"Cannot change the {change}: /DA {default_appearance!r} ends with "
             "operands that no operator uses."
         )
-        raise ValueError(msg)
+        raise UnsupportedFeatureValueError(msg)
 
     return operations
 
 
-def _format_number(value: object, change: str) -> str:
+def _format_number(value: int | float) -> str:
     """
     Writes a number in the decimal form of a PDF number.
 
     A value whose text already has that form, such as `12` or `30.5`, is
-    written as it is, and other numbers, such as `1e-05` or `１２` written
-    with digits other than ASCII, are written in that form, as `0.00001` and
-    `12`.
+    written as it is, and other numbers, such as `1e-05`, are written in that
+    form, as `0.00001`. The text is that of the numeric value, not the
+    value's own `str()`, so a subclass such as a float `Enum` is written as
+    its number. Values are checked when they are assigned to the widget, so
+    the number is finite.
 
     Args:
-        value (object): The number.
-        change (str): What is being changed, such as `font size`, for errors.
+        value (int | float): The number, an `int` or `float` or a subclass.
 
     Returns:
         str: The number as PDF text.
-
-    Raises:
-        ValueError: If the value has no decimal form, such as infinity.
     """
-    text = str(value)
+    text = int.__repr__(value) if isinstance(value, int) else float.__repr__(value)
     if not _NUMBER_PATTERN.fullmatch(text):
-        with suppress(InvalidOperation):
-            text = format(Decimal(text), "f")
-
-    if not _NUMBER_PATTERN.fullmatch(text):
-        msg = f"Cannot change the {change}: {value!r} is not a number a PDF can store."
-        raise ValueError(msg)
+        text = format(Decimal(text), "f")
 
     return text
 
@@ -337,7 +332,7 @@ def _get_font_operations(
             f"Cannot change the {change}: /DA {default_appearance!r} has no "
             f"{_FONT_OPERATOR} operator."
         )
-        raise ValueError(msg)
+        raise UnsupportedFeatureValueError(msg)
 
     for each in result:
         if not _has_font_and_size(each):
@@ -345,7 +340,7 @@ def _get_font_operations(
                 f"Cannot change the {change}: the {_FONT_OPERATOR} operator of "
                 f"/DA {default_appearance!r} needs a font and a font size."
             )
-            raise ValueError(msg)
+            raise UnsupportedFeatureValueError(msg)
 
     return result
 
@@ -422,7 +417,7 @@ def _rewrite(
     if text is None:
         msg = f"Cannot change the {change}: the field's /DA is not a string."
         # malformed PDF data, raised like every other /DA error
-        raise ValueError(msg)
+        raise UnsupportedFeatureValueError(msg)
 
     result = _replace(text, get_replacements(text, _parse(text, change)))
     return result.encode("latin-1") if isinstance(default_appearance, bytes) else result
@@ -488,7 +483,7 @@ def change_font(default_appearance: object, font: str) -> str | bytes:
             "ASCII, with each # followed by two hex digits other than 00, such "
             "as #20 for a space."
         )
-        raise ValueError(msg)
+        raise InvalidInputValueError(msg)
 
     return _replace_font_operands(default_appearance, "font", 0, font)
 
@@ -505,11 +500,11 @@ def change_font_size(default_appearance: object, font_size: float) -> str | byte
         str | bytes: The changed `/DA`, as bytes when it was a byte string.
 
     Raises:
-        ValueError: If the size has no decimal form, or the `/DA` can't be
-            read or has no `Tf` operation with a font and a numeric size.
+        ValueError: If the `/DA` can't be read or has no `Tf` operation with
+            a font and a numeric size.
     """
     return _replace_font_operands(
-        default_appearance, "font size", 1, _format_number(font_size, "font size")
+        default_appearance, "font size", 1, _format_number(font_size)
     )
 
 
@@ -546,7 +541,7 @@ def _get_color_replacements(
                 f"/DA {default_appearance!r} needs {count} "
                 f"{'number' if count == 1 else 'numbers'}."
             )
-            raise ValueError(msg)
+            raise UnsupportedFeatureValueError(msg)
         replacements.append((each.operands[0].start, each.end, color))
 
     # without a fill color operation, the color goes after the last operation
@@ -573,28 +568,18 @@ def change_font_color(default_appearance: object, font_color: tuple) -> str | by
 
     Args:
         default_appearance (object): The resolved `/DA` value.
-        font_color (tuple): The RGB color, each component from 0 to 1, as a
-            tuple or list of three numbers.
+        font_color (tuple): The RGB color, three numbers from 0 to 1, as the
+            widget's `font_color` rule checks it.
 
     Returns:
         str | bytes: The changed `/DA`, as bytes when it was a byte string.
 
     Raises:
-        ValueError: If the color doesn't have three components, or a component
-            has no decimal form, or the `/DA` can't be read, or a gray, RGB, or
-            CMYK fill color operation doesn't have the number of numeric
-            operands it takes.
+        ValueError: If the `/DA` can't be read, or a gray, RGB, or CMYK fill
+            color operation doesn't have the number of numeric operands it
+            takes.
     """
-    if not isinstance(font_color, (tuple, list)) or len(font_color) != 3:
-        msg = (
-            f"Cannot change the font color: {font_color!r} is not an RGB color "
-            "with three components."
-        )
-        raise ValueError(msg)
-    color = (
-        " ".join(_format_number(each, "font color") for each in font_color)
-        + f" {_RGB_OPERATOR}"
-    )
+    color = " ".join(_format_number(each) for each in font_color) + f" {_RGB_OPERATOR}"
 
     return _rewrite(
         default_appearance,

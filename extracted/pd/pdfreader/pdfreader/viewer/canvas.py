@@ -14,8 +14,16 @@ class SimpleCanvas(object):
     #: (decoded strings + markdown for example)
     text_content = None
 
-    #: Shall be al list of decoded strings, no PDF commands
+    #: Shall be a list of decoded source string fragments, no PDF commands
     strings = None
+
+    #: Shall be a list of decoded strings grouped by text-showing operator.
+    #: Positioning numbers in TJ arrays do not create spaces.
+    grouped_strings = None
+
+    #: Shall be the current page annotations, or ``None`` when the page has no
+    #: annotations.
+    annotations = None
 
     #: Shall be list of :class:`~pdfreader.types.content.InlineImage`
     #: objects as they appear on page stream (BI/ID/EI operators)
@@ -30,6 +38,8 @@ class SimpleCanvas(object):
         self.text_content = ""
         self.inline_images = []
         self.strings = []
+        self.grouped_strings = []
+        self.annotations = None
 
     @classmethod
     def fromCanvas(cls, other):
@@ -39,6 +49,8 @@ class SimpleCanvas(object):
         canvas.text_content = other.text_content
         canvas.inline_images = list(other.inline_images)
         canvas.strings = list(other.strings)
+        canvas.grouped_strings = list(other.grouped_strings)
+        canvas.annotations = other.annotations
         return canvas
 
     def copy(self):
@@ -56,6 +68,18 @@ class SimpleCanvas(object):
         >>> isinstance(other.inline_images, list)
         True
         >>> isinstance(other.strings, list)
+        True
+        >>> canvas.grouped_strings.append("Progress Report")
+        >>> other = canvas.copy()
+        >>> other.grouped_strings
+        ['Progress Report']
+        >>> other.grouped_strings is canvas.grouped_strings
+        False
+        >>> canvas.annotations = ["page note"]
+        >>> other = canvas.copy()
+        >>> other.annotations
+        ['page note']
+        >>> other.annotations is canvas.annotations
         True
         """
         return self.fromCanvas(self)

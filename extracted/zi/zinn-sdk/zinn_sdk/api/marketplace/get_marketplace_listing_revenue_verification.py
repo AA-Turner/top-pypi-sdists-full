@@ -70,10 +70,10 @@ def sync_detailed(
 ) -> Response[Error | GetMarketplaceListingRevenueVerificationResponse200]:
     """Your listing's Stripe revenue verification, and whether the key is kept.
 
-     s1014 L69 (Q6), docs/83 §1e. The seller's own view: `status` is `not_connected`, `one_off` (read
-    once, key not kept), `active` (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed
-    and the kept key was deleted). Figures are in the Stripe account's own `currency`, integer minor
-    units. Never the key, never where it is kept.
+     The seller's own view: `status` is `not_connected`, `one_off` (read once, key not kept), `active`
+    (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed and the kept key was deleted).
+    Figures are in the Stripe account's own `currency`, integer minor units. Never the key, never where
+    it is kept.
 
     Args:
         listing_id (UUID):
@@ -104,10 +104,10 @@ def sync(
 ) -> Error | GetMarketplaceListingRevenueVerificationResponse200 | None:
     """Your listing's Stripe revenue verification, and whether the key is kept.
 
-     s1014 L69 (Q6), docs/83 §1e. The seller's own view: `status` is `not_connected`, `one_off` (read
-    once, key not kept), `active` (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed
-    and the kept key was deleted). Figures are in the Stripe account's own `currency`, integer minor
-    units. Never the key, never where it is kept.
+     The seller's own view: `status` is `not_connected`, `one_off` (read once, key not kept), `active`
+    (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed and the kept key was deleted).
+    Figures are in the Stripe account's own `currency`, integer minor units. Never the key, never where
+    it is kept.
 
     Args:
         listing_id (UUID):
@@ -133,10 +133,10 @@ async def asyncio_detailed(
 ) -> Response[Error | GetMarketplaceListingRevenueVerificationResponse200]:
     """Your listing's Stripe revenue verification, and whether the key is kept.
 
-     s1014 L69 (Q6), docs/83 §1e. The seller's own view: `status` is `not_connected`, `one_off` (read
-    once, key not kept), `active` (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed
-    and the kept key was deleted). Figures are in the Stripe account's own `currency`, integer minor
-    units. Never the key, never where it is kept.
+     The seller's own view: `status` is `not_connected`, `one_off` (read once, key not kept), `active`
+    (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed and the kept key was deleted).
+    Figures are in the Stripe account's own `currency`, integer minor units. Never the key, never where
+    it is kept.
 
     Args:
         listing_id (UUID):
@@ -165,10 +165,10 @@ async def asyncio(
 ) -> Error | GetMarketplaceListingRevenueVerificationResponse200 | None:
     """Your listing's Stripe revenue verification, and whether the key is kept.
 
-     s1014 L69 (Q6), docs/83 §1e. The seller's own view: `status` is `not_connected`, `one_off` (read
-    once, key not kept), `active` (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed
-    and the kept key was deleted). Figures are in the Stripe account's own `currency`, integer minor
-    units. Never the key, never where it is kept.
+     The seller's own view: `status` is `not_connected`, `one_off` (read once, key not kept), `active`
+    (key kept in Vault, re-read weekly) or `lapsed` (two refreshes failed and the kept key was deleted).
+    Figures are in the Stripe account's own `currency`, integer minor units. Never the key, never where
+    it is kept.
 
     Args:
         listing_id (UUID):

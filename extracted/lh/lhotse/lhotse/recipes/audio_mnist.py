@@ -23,14 +23,15 @@ import logging
 import os
 import tarfile
 from pathlib import Path
-from typing import Dict, Union
+from typing import Dict, Optional, Union
 
-from lhotse import validate_recordings_and_supervisions
+from lhotse import CutSet, validate_recordings_and_supervisions
 from lhotse.audio import Recording, RecordingSet
 from lhotse.qa import fix_manifests
+from lhotse.recipes.utils import create_cuts_per_recording
 from lhotse.serialization import load_json
 from lhotse.supervision import SupervisionSegment, SupervisionSet
-from lhotse.utils import Pathlike, resumable_download
+from lhotse.utils import Pathlike, resumable_download, safe_extract
 
 # The last update is 5 years ago so it is safe to use the master branch.
 AUDIO_MNIST_URL = "https://github.com/soerenab/AudioMNIST/archive/master.tar.gz"  # noqa
@@ -65,20 +66,22 @@ def download_audio_mnist(
     if not tgz_dir.exists():
         logging.info(f"Untarring {tgz_name}.")
         with tarfile.open(tgz_path) as tar:
-            tar.extractall(path=target_dir)
+            safe_extract(tar, path=target_dir)
         os.rename(str(target_dir / "AudioMNIST-master"), str(tgz_dir))
     return tgz_dir
 
 
 def prepare_audio_mnist(
     corpus_dir: Pathlike,
-    output_dir: Pathlike,
-) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet]]]:
+    output_dir: Optional[Pathlike] = None,
+) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet, CutSet]]]:
     """Prepare manifests for the AudioMNIST corpus.
 
     :param: corpus_dir: We assume it is the github repo directory and it
       contains the following directories: data/{01,02,03,...,60}
-    :param: output_dir: Directory where the manifests should be written.
+    :param: output_dir: Directory where the manifests should be written
+      (``audio-mnist_{manifest}_all.jsonl.gz``). Optional.
+    :return: a dict ``{"all": {"recordings": ..., "supervisions": ..., "cuts": ...}}``.
     """
     in_data_dir = Path(corpus_dir) / "data"
     assert (Path(in_data_dir) / "audioMNIST_meta.txt").is_file()
@@ -136,11 +139,21 @@ def prepare_audio_mnist(
     recordings, supervisions = fix_manifests(recordings, supervisions)
     validate_recordings_and_supervisions(recordings, supervisions)
 
+    cuts_path = None
     if output_dir is not None:
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        supervisions.to_file(output_dir / "audio_mnist_supervisions.jsonl.gz")
-        recordings.to_file(output_dir / "audio_mnist_recordings.jsonl.gz")
+        supervisions.to_file(output_dir / "audio-mnist_supervisions_all.jsonl.gz")
+        recordings.to_file(output_dir / "audio-mnist_recordings_all.jsonl.gz")
+        cuts_path = output_dir / "audio-mnist_cuts_all.jsonl.gz"
 
-    return {"recordings": recordings, "supervisions": supervisions}
+    return {
+        "all": {
+            "recordings": recordings,
+            "supervisions": supervisions,
+            "cuts": create_cuts_per_recording(
+                recordings, supervisions, output_path=cuts_path
+            ),
+        }
+    }

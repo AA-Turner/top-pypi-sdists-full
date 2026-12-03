@@ -16,7 +16,7 @@ class RecordRepoTranslationsBodyItemsItem:
         surface (str):
         object_ref (str):
         field (str):
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         text (str):
         source_hash (str):
     """

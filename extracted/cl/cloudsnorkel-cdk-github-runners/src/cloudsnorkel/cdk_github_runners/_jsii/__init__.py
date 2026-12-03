@@ -19,9 +19,9 @@ import constructs._jsii
 
 __jsii_assembly__ = jsii.JSIIAssembly.load(
     "@cloudsnorkel/cdk-github-runners",
-    "1.1.1",
+    "1.2.0",
     __name__[0:-6],
-    "cdk-github-runners@1.1.1.jsii.tgz",
+    "cdk-github-runners@1.2.0.jsii.tgz",
 )
 
 __all__ = [

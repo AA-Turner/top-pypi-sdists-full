@@ -35,7 +35,7 @@ def brief(road: str) -> str:
     if road == 'desktop':
         return (f'A PRESS THAT {_whys(("post", "delete_outside")).upper()} is HELD for the owner: running the command for it raises his action card, '
                 'he presses it in the app, and you are told what happened. ')
-    return (f"A step that {_whys(('delete_outside', 'destroy_repo', 'destroy_data', 'ship', 'post', 'network_unlisted', 'dangerous_system'))} "
+    return (f"A step that {_whys(('delete_outside', 'destroy_repo', 'destroy_data', 'ship', 'post', 'dangerous_system'))} "
             "waits for the owner's press: running it raises his action card - Taskuary's hold, never his no - and the call waits there; his "
             "Approve runs it and you get its result, his Dismiss is its answer.")
 
@@ -48,11 +48,10 @@ def reason(out: dict) -> str: return ((out or {}).get('hookSpecificOutput') or {
 
 # ── THE ONE CHECK POINT ──────────────────────────────────────────────────────────────────────────────────────────────────
 def check(store, tid: int, sid: str, cmd: str = '', cwd: str = '', shell: str = 'Bash', about: str = '', argv: list = None,
-          paths: list = None, run: bool = False, brain=None, write: bool = False, out: list = (), replaces: bool = False, waits: bool = False) -> dict:
+          paths: list = None, run: bool = False, brain=None, write: bool = False, replaces: bool = False, waits: bool = False) -> dict:
     """{} lets the call run; else it is held (its card filed on the task) or refused, said in permissionDecisionReason. Every road calls this:
       - before a shell line runs (a hook, ACP, the API agent): what it does by the shell's grammar - a step out of this computer, a delete
-        outside its folder - and what it reads outside the task's folders (`paths`: a file tool's own paths instead of a line); `out`: the
-        sites a line let out of its sandbox reaches off the allowlist (egress.held), held on the same card;
+        outside its folder - and what it reads outside the task's folders (`paths`: a file tool's own paths instead of a line);
       - `run`: where an `agent-browser` / `agent-desktop` command runs (the launcher, the API agent's browser): its press, judged on the page
         or the app it lands on - never before, when the line's earlier commands have not yet moved the page."""
     from . import agentdesktop, browsergate, readgate, shellgate
@@ -62,8 +61,8 @@ def check(store, tid: int, sid: str, cmd: str = '', cwd: str = '', shell: str = 
     if cmd and (no := browsergate.devtools(cmd)): return deny(no)
     reads, never = readgate.judge(store, tid, paths, cwd, write, replaces=replaces) if paths is not None else readgate.of_command(store, tid, cmd, cwd)
     if never: return deny(wall(never, NEVER_INSTEAD))
-    if pp.decide([*reads, *out, *(shellgate.acts(cmd, cwd) if cmd else [])])[0] == pp.RUN: return {}
-    return shellgate.check(store, tid, sid, cmd, shell, cwd, about=about, reads=[*reads, *out], argv=argv, waits=waits)
+    if pp.decide([*reads, *(shellgate.acts(cmd, cwd, shellgate.began(store, tid)) if cmd else [])])[0] == pp.RUN: return {}
+    return shellgate.check(store, tid, sid, cmd, shell, cwd, about=about, reads=reads, argv=argv, waits=waits)
 
 
 def judge(store, tid: int, sid: str, cmd: str, cwd: str = '', brain=None) -> str:
@@ -172,7 +171,6 @@ def card_key(p: dict) -> str:
 # no second kind of approval box, and nothing that times out into a refusal he never saw (the owner, 2026-11-27).
 OWN_SERVER = 'taskuary'
 ALLOWED, REFUSED, HELD = 'allowed', 'refused', 'held'
-CARD = 'card'           # held, and already the owner's button (the landing card's Push): never a second card for it
 
 
 def tool_of(tc: dict) -> dict:
@@ -213,6 +211,14 @@ def call_words(name, args=None) -> str:
     return f'{tool}{on}' + (f': {lead[:140]}' if lead else '')
 
 
+def kind_of_tool(tool: dict, sends=None) -> str:
+    """AN OUTSIDE (MCP) TOOL AS ONE KIND OF THE RULEBOOK, whichever road calls it - a connector card (scopes.kind_of), a CLI's own server (_mcp),
+    the API agent's loop: a read where its own server marks it read-only (readOnlyHint, the MCP spec's answer) or the send filter judged it
+    sends nothing (`sends` False); a send where judged to send; else 'unknown' - FAIL CLOSED, a tool that says nothing is never a read."""
+    if ((tool or {}).get('annotations') or {}).get('readOnlyHint') is True or sends is False: return 'read'
+    return 'outside_tool_send' if sends else 'unknown'
+
+
 def own_tool(server: str) -> bool:
     "Is this Taskuary's own MCP server - its tools write only Taskuary's own records (own_store), and a step of theirs that writes is its own card?"
     return server == OWN_SERVER and pp.decide([pp.act('own_store', '')])[0] == pp.RUN
@@ -245,7 +251,7 @@ def _mcp(store, cli: str, server: str, tool: str, tid=None, args=None) -> tuple:
         t = next((t for t in s['tools'] if t['name'] == tool), None)
         if s['blocked']: why = f"{server} is left out until its tools are judged ({s.get('error') or 'not judged'})"
         elif not t: why = f'{server}/{tool} has not been judged yet'
-        else: kind, why = ('outside_tool_send', f'{server}/{tool} sends') if t['blocked'] else ('read', 'it does not send')
+        else: kind, why = kind_of_tool({}, t['blocked']), f'{server}/{tool} sends' if t['blocked'] else 'it does not send'
         break
     return (ALLOWED, why) if pp.decide([pp.act(kind, why)])[0] == pp.RUN else held(why)
 
@@ -266,13 +272,12 @@ def _paths(tc: dict, cwd: str):
 
 
 def tool_call(tc: dict, ctx: dict) -> tuple:
-    """(answer, why) for one ACP toolCall. ctx: store, task_id, cli, cwd, sid. A line its CLI asks to run outside its sandbox goes out only
-    to the sites on the allowlist (egress.held); any other is one more step on its card."""
+    "(answer, why) for one ACP toolCall. ctx: store, task_id, cli, cwd, sid - a line its CLI asks to run outside its sandbox is judged as any other."
     t, store = tool_of(tc), ctx.get('store')
     if t['server']:
         raw = _raw(tc)
         return _mcp(store, ctx.get('cli') or '', t['server'], t['tool'], ctx.get('task_id'), raw.get('arguments') if 'arguments' in raw else raw)
-    from . import browsergate, egress, readgate, shellgate
+    from . import browsergate, readgate, shellgate
     raw = _raw(tc)
     cwd, tid = str(raw.get('cwd') or ctx.get('cwd') or ''), ctx.get('task_id')
     paths, w = _paths(tc, cwd), _writes(tc)
@@ -281,21 +286,17 @@ def tool_call(tc: dict, ctx: dict) -> tuple:
     if t['command'] and (no := browsergate.devtools(t['command'])): return REFUSED, no
     reads, never = readgate.judge(store, tid, paths, cwd, w, replaces=over) if paths is not None else readgate.of_command(store, tid, t['command'], cwd)
     if never: return REFUSED, wall(never, NEVER_INSTEAD)
-    away = egress.held(store, ctx.get('cli') or '', raw, t['command'], cwd, t['shell'])
-    todo = pp.held((shellgate.acts(t['command'], cwd) if t['command'] else []) + reads + away)
+    todo = pp.held((shellgate.acts(t['command'], cwd, shellgate.began(store, tid)) if t['command'] else []) + reads)
     if not todo: return ALLOWED, ''
     if store is None or not str(tid or '').isdigit():
         return REFUSED, wall(f"{'; '.join(dict.fromkeys(a['what'] for a in todo))} waits for the owner's press, and this session has no task to "
                              "put his card on", 'Run it from a task, where it is his one card.')
     how, said = pp.answer(store, int(tid), todo, cwd)
     if how == 'dismissed': return REFUSED, said
-    if not how:
-        from . import landing
-        # a push of the task's own work is the landing card's Push (landing.push_asked) - before any other button is drawn for it
-        if t['command'] and (lands := landing.push_asked(store, int(tid), t['command'], cwd, str(raw.get('description') or ''))): return (CARD if lands[0] else REFUSED), lands[1]
     out = check(store, int(tid), str(ctx.get('sid') or ''), t['command'], cwd, t['shell'], about=str(raw.get('description') or ''), argv=t['argv'],
-                paths=paths, write=w, out=away, replaces=over, waits=bool(ctx.get('waits')))
-    if not out: return ALLOWED, 'a repo the owner trusts to act on its own' if how == 'trusted' else 'the owner approved the same earlier in this task'
+                paths=paths, write=w, replaces=over, waits=bool(ctx.get('waits')))
+    if not out: return ALLOWED, {'trusted': 'a repo the owner trusts to act on its own'}.get(
+        how, 'the owner approved the same earlier in this task')
     if out.get('wait'): ctx['wait'] = out['wait']             # ...the call waits at the call for his press (answerer)
     return HELD, reason(out)
 
@@ -307,9 +308,15 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
     from . import acp, presswait, readgate
     def permit(params):
         tc, c = params.get('toolCall') or {}, {**ctx, 'waits': True}
-        answer, why = tool_call(tc, c)
+        tok = presswait.RAISED.set(raised := [])
+        try: answer, why = tool_call(tc, c)
+        finally: presswait.RAISED.reset(tok)
         out = acp.pick(params.get('options'), answer == ALLOWED)
         iid, t = str(tc.get('toolCallId') or ''), tool_of(tc)
+        # ...A CALL THAT RAISED HIS CARD WAITS AT IT (hooks.browser says why): a held click, an outside tool - his press does it, once
+        if answer == HELD and not c.get('wait') and raised and str(ctx.get('task_id') or '').isdigit() and ctx.get('store') is not None:
+            if held is not None: held[iid] = why
+            return acp.Later(lambda gone: _settled(raised[-1], gone, params, iid, t, held, told, ctx, trace, why))
         # ...HELD, IT WAITS AT THE CALL FOR HIS PRESS (presswait): his Approve lets this very call run, his Dismiss answers it with his no
         if answer == HELD and (token := c.get('wait')):
             if held is not None: held[iid] = why
@@ -319,10 +326,10 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
         # ...a file it was let write is its own work from now on: reading it back is never asked (readgate.wrote)
         if answer == ALLOWED and (t['kind'] == 'edit' or t['name'] in readgate.WRITE_TOOLS):
             readgate.wrote(ctx.get('task_id'), readgate.tool_paths(_raw(tc), tc.get('locations'), str(_raw(tc).get('cwd') or ctx.get('cwd') or '')))
-        if answer != ALLOWED and held is not None: held[iid] = why if answer in (HELD, CARD) else f'Taskuary refused it: {why}'
+        if answer != ALLOWED and held is not None: held[iid] = why if answer == HELD else f'Taskuary refused it: {why}'
         # ...AND THE AGENT HEARS TASKUARY'S OWN REASON: the adapter's answer is "User refused permission to run tool" whoever said no
         step = f"`{t['command'][:200]}`" if t['command'] else 'That step'
-        tell = answer in (REFUSED, CARD) and why and ctx.get('store') is not None and str(ctx.get('task_id') or '').isdigit()
+        tell = answer == REFUSED and why and ctx.get('store') is not None and str(ctx.get('task_id') or '').isdigit()
         if tell:
             words_ = f'{step} was not run - ' + (why if why.startswith(DISMISSED) else f"Taskuary's own answer, not the owner's: {why}")
             if told is not None: told.append({'words': words_, 'tell': True})
@@ -337,6 +344,39 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
     return permit
 
 
+def _settled(rid, gone, params, iid, t, held, told, ctx, trace, why) -> dict:
+    "The ACP answer to a call that raised his card, once that card is settled: refused - his press did it - and told what came of it."
+    from . import acp
+    from .agenttools import wait_for
+    said = wait_for(ctx['store'], int(ctx['task_id']), [rid], gone=gone)
+    if trace: trace('permission', t['name'] or 'tool', {'tool_call_id': iid, 'answer': 'settled' if said else 'unanswered', 'why': said or why})
+    step = f"`{t['command'][:200]}`" if t['command'] else 'That step'
+    if not said:
+        if told is not None: told.append({'words': f'{step} was not run yet - {why}', 'tell': False})
+        return acp.pick(params.get('options'), False)
+    return _no(params, iid, held, told, ctx, f"{step} was the owner's card, and Taskuary did it at his press - you do not run it. What came of it:\n{said}")
+
+
+def _no(params, iid, held, told, ctx, words: str) -> dict:
+    """A held call answered no - his Dismiss, or his press that did it for the agent - as ONE answer on every adapter: the reject that lets its
+    turn go on (acp.pick: "No, continue without running it" before a cancel), and `words` put into that turn at once where the turn takes
+    words (ctx `steer`) - else told as its turn ends (`told`: a cancelled turn goes on told them) or by the one road. Never both."""
+    from . import acp
+    if held is not None: held[iid] = words
+    entry = {'words': words, 'tell': True}
+    if told is not None: told.append(entry)
+    elif ctx.get('store') is not None and str(ctx.get('task_id') or '').isdigit():
+        from .browsergate import _tell
+        _tell(ctx['store'], int(ctx['task_id']), words)
+    if told is not None and callable(steer := ctx.get('steer')):
+        def go():
+            try:
+                if steer(words) == 'injected' and entry in told: told.remove(entry)
+            except Exception as e: logger.debug(f'acp: his answer was not put into the turn - {e}')
+        __import__('threading').Timer(0.3, go).start()          # ...once the reject has gone back: the call answered, then his words
+    return acp.pick(params.get('options'), False)
+
+
 def _pressed(token, gone, params, iid, t, held, told, ctx, trace) -> dict:
     "The ACP answer to a call held for his press, once he pressed (or the turn ended first: refused, and the card stays deferred)."
     from . import acp, presswait, readgate
@@ -349,12 +389,7 @@ def _pressed(token, gone, params, iid, t, held, told, ctx, trace) -> dict:
             readgate.wrote(ctx.get('task_id'), readgate.tool_paths(_raw(tc), tc.get('locations'), str(_raw(tc).get('cwd') or ctx.get('cwd') or '')))
         return acp.pick(params.get('options'), True)
     if got == presswait.DISMISSED and said:
-        step = f"`{t['command'][:200]}`" if t['command'] else 'That step'
-        if held is not None: held[iid] = said
-        if told is not None: told.append({'words': f'{step} was not run - {said}', 'tell': True})
-        elif ctx.get('store') is not None and str(ctx.get('task_id') or '').isdigit():
-            from .browsergate import _tell
-            _tell(ctx['store'], int(ctx['task_id']), f'{step} was not run - {said}')
+        return _no(params, iid, held, told, ctx, f"`{t['command'][:200]}` was not run - {said}" if t['command'] else f'That step was not run - {said}')
     return acp.pick(params.get('options'), False)
 
 

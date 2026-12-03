@@ -159,7 +159,7 @@ class SignalMixin:
 
     """
 
-    def wr_dats(self, expanded, write_dir, wfdb_archive=None):
+    def wr_dats(self, expanded, write_dir, wfdb_archive=None, *, signal_snapshot=None):
         """Write all dat files of a record.
 
         Use expanded=True to use e_d_signal instead of d_signal.
@@ -183,10 +183,8 @@ class SignalMixin:
         if not self.n_sig:
             return
 
-        # Get all the fields used to write the header
-        # Assuming this method was called through wrsamp,
-        # these will have already been checked in wrheader()
-        _, _ = self.get_write_fields()
+        if signal_snapshot is None:
+            self.get_write_fields()
 
         if expanded:
             # Using list of arrays e_d_signal
@@ -199,14 +197,17 @@ class SignalMixin:
         # fields used to write the header.  (Note that for historical
         # reasons, this doesn't actually check any of the optional
         # header fields.)
-        self.check_sig_cohesion([], expanded)
+        self.check_sig_cohesion([], expanded, signal_snapshot=signal_snapshot)
 
         # Write each of the specified dat files
         self.wr_dat_files(
-            expanded=expanded, write_dir=write_dir, wfdb_archive=wfdb_archive
+            expanded=expanded,
+            write_dir=write_dir,
+            wfdb_archive=wfdb_archive,
+            signal_snapshot=signal_snapshot,
         )
 
-    def check_sig_cohesion(self, write_fields, expanded):
+    def check_sig_cohesion(self, write_fields, expanded, *, signal_snapshot=None):
         """Check the cohesion of d_signal/e_d_signal with the other fields.
 
         Parameters
@@ -216,6 +217,8 @@ class SignalMixin:
         expanded : bool
             Whether to transform the `e_d_signal` attribute (True) or
             the `d_signal` attribute (False).
+        signal_snapshot : _SignalFieldSnapshot, optional
+            Channel fields already used to write the header.
 
         Returns
         -------
@@ -224,11 +227,16 @@ class SignalMixin:
         """
         # Using list of arrays e_d_signal
         if expanded:
-            # Set default samps_per_frame
-            spf = self.samps_per_frame
-            for ch in range(len(spf)):
-                if spf[ch] is None:
-                    spf[ch] = 1
+            if signal_snapshot is None:
+                # Preserve the direct method's historical defaulting behavior.
+                spf = self.samps_per_frame
+                for ch in range(len(spf)):
+                    if spf[ch] is None:
+                        spf[ch] = 1
+            else:
+                spf = [
+                    channel.samps_per_frame or 1 for channel in signal_snapshot.channels
+                ]
 
             # Match the actual signal shape against stated length and number of channels
             if self.n_sig != len(self.e_d_signal):
@@ -243,8 +251,12 @@ class SignalMixin:
             # For each channel (if any), make sure the digital format has no values out
             # of bounds
             for ch in range(self.n_sig):
-                fmt = self.fmt[ch]
-                dmin, dmax = _digi_bounds(self.fmt[ch])
+                fmt = (
+                    signal_snapshot.channels[ch].fmt
+                    if signal_snapshot is not None
+                    else self.fmt[ch]
+                )
+                dmin, dmax = _digi_bounds(fmt)
 
                 chmin = np.min(self.e_d_signal[ch])
                 chmax = np.max(self.e_d_signal[ch])
@@ -298,8 +310,12 @@ class SignalMixin:
             # For each channel (if any), make sure the digital format has no values out
             # of bounds
             for ch in range(self.n_sig):
-                fmt = self.fmt[ch]
-                dmin, dmax = _digi_bounds(self.fmt[ch])
+                fmt = (
+                    signal_snapshot.channels[ch].fmt
+                    if signal_snapshot is not None
+                    else self.fmt[ch]
+                )
+                dmin, dmax = _digi_bounds(fmt)
 
                 chmin = np.min(self.d_signal[:, ch])
                 chmax = np.max(self.d_signal[:, ch])
@@ -985,7 +1001,9 @@ class SignalMixin:
             cs = _checksums(self.d_signal)
         return cs
 
-    def wr_dat_files(self, expanded=False, write_dir="", wfdb_archive=None):
+    def wr_dat_files(
+        self, expanded=False, write_dir="", wfdb_archive=None, *, signal_snapshot=None
+    ):
         """Write each of the specified dat files.
 
         Parameters
@@ -1006,19 +1024,32 @@ class SignalMixin:
         """
         # Get the set of dat files to be written, and
         # the channels to be written to each file.
-        file_names, dat_channels = describe_list_indices(self.file_name)
+        storage = signal_snapshot.storage if signal_snapshot is not None else None
+        file_names, dat_channels = describe_list_indices(
+            [channel.file_name for channel in storage]
+            if storage is not None
+            else self.file_name
+        )
+
+        def channel_value(field, channel):
+            if storage is not None:
+                return getattr(storage[channel], field)
+            return getattr(self, field)[channel]
 
         # Get the fmt and byte offset corresponding to each dat file
         DAT_FMTS = {}
         dat_offsets = {}
         for fn in file_names:
-            DAT_FMTS[fn] = self.fmt[dat_channels[fn][0]]
+            DAT_FMTS[fn] = channel_value("fmt", dat_channels[fn][0])
 
             # byte_offset may not be present
-            if self.byte_offset is None:
+            if (
+                signal_snapshot is not None
+                and "byte_offset" not in signal_snapshot.present_fields
+            ) or (signal_snapshot is None and self.byte_offset is None):
                 dat_offsets[fn] = 0
             else:
-                dat_offsets[fn] = self.byte_offset[dat_channels[fn][0]]
+                dat_offsets[fn] = channel_value("byte_offset", dat_channels[fn][0])
 
         # Write the dat files
         if expanded:
@@ -1030,7 +1061,10 @@ class SignalMixin:
                     dat_offsets[fn],
                     True,
                     [self.e_d_signal[ch] for ch in dat_channels[fn]],
-                    [self.samps_per_frame[ch] for ch in dat_channels[fn]],
+                    [
+                        channel_value("samps_per_frame", ch) or 1
+                        for ch in dat_channels[fn]
+                    ],
                     write_dir=write_dir,
                     wfdb_archive=wfdb_archive,
                 )

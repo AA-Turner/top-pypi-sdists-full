@@ -134,7 +134,7 @@ def sync_detailed(
     `UNPROCESSABLE_ENTITY` for every 422 this API produces.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteBlueprintDeployRequest):
@@ -196,7 +196,7 @@ def sync(
     `UNPROCESSABLE_ENTITY` for every 422 this API produces.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteBlueprintDeployRequest):
@@ -253,7 +253,7 @@ async def asyncio_detailed(
     `UNPROCESSABLE_ENTITY` for every 422 this API produces.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteBlueprintDeployRequest):
@@ -313,7 +313,7 @@ async def asyncio(
     `UNPROCESSABLE_ENTITY` for every 422 this API produces.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteBlueprintDeployRequest):

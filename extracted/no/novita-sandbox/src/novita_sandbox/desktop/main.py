@@ -217,7 +217,7 @@ class Sandbox(SandboxBase):
         timeout: Optional[int] = None,
         metadata: Optional[Dict[str, str]] = None,
         envs: Optional[Dict[str, str]] = None,
-        secure: bool = False,
+        secure: Optional[bool] = None,
         # allow_internet_access: bool = True,
         **opts: Unpack[ApiParams],
     ) -> Self:
@@ -234,7 +234,7 @@ class Sandbox(SandboxBase):
         :param timeout: Timeout for the sandbox in **seconds**, default to 300 seconds. The maximum time a sandbox can be kept alive is 24 hours (86_400 seconds) for Pro users and 1 hour (3_600 seconds) for Hobby users.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
-        :param secure: Envd is secured with access token and cannot be used without it
+        :param secure: Deprecated — every sandbox secures envd access; accepted for backward compatibility and ignored
         :param allow_internet_access: Allow sandbox to access the internet, defaults to `True`.
 
         :return: A Sandbox instance for the new sandbox
@@ -288,7 +288,7 @@ class Sandbox(SandboxBase):
         auto_pause: Optional[bool] = False,
         metadata: Optional[Dict[str, str]] = None,
         envs: Optional[Dict[str, str]] = None,
-        secure: bool = False,
+        secure: Optional[bool] = None,
         # allow_internet_access: bool = True,
         **opts: Unpack[ApiParams],
     ) -> Self:
@@ -308,7 +308,7 @@ class Sandbox(SandboxBase):
         :param auto_pause: Automatically pause the sandbox after the timeout expires. Defaults to `False`.
         :param metadata: Custom metadata for the sandbox
         :param envs: Custom environment variables for the sandbox
-        :param secure: Envd is secured with access token and cannot be used without it
+        :param secure: Deprecated — every sandbox secures envd access; accepted for backward compatibility and ignored
         :param allow_internet_access: Allow sandbox to access the internet, defaults to `True`.
 
         :return: A Sandbox instance for the new sandbox

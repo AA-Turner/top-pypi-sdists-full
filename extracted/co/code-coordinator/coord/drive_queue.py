@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence, TypedDict
@@ -2473,6 +2474,109 @@ def rewrite_after_for_split(
     return kept
 
 
+def record_predicted_after_split_rewrite(
+    dep_repo: str, dep_issue: int, original_key: str, sink_keys: Sequence[str],
+) -> None:
+    """Carry PREDICTED or ``--order-only`` provenance across a split
+    re-point (#4263).
+
+    quadraui#3089's split into #3200 → #3201 → #3202 re-pointed every
+    dependent chained on #3089 straight onto #3202 via
+    :func:`rewrite_after_for_split` — a pure list edit with no opinion on
+    provenance. For a dependent whose edge onto #3089 was #2247's own
+    PREDICTED edge (a pure ordering hint, not a real dependency), the
+    rewrite silently turned it into an untouchable operator-looking edge:
+    :func:`coord.overlap_predict.predicted_after_targets` for that
+    dependent still only ever named ``#3089``, never ``#3202``, so #4037's
+    stale-edge sweep stopped recognising it — the exact "queued but
+    blocked — it will never satisfy" shape the issue's seven unrelated
+    rows sat in for hours. The same gap exists for an operator's own
+    ``--order-only`` edge (an explicit ordering-only statement, not a real
+    dependency): :func:`coord.overlap_predict.order_only_after_targets`
+    for that dependent still only ever names the original key too, so
+    :func:`coord.board_doctor.sweep_predicted_after_edges`'s order-only
+    pass can never recognise the rewritten edge either.
+
+    Call this AFTER the rewrite (and its own write-back) for *dep_repo*#
+    *dep_issue*, passing the edge that was superseded (*original_key*) and
+    what it was replaced with (*sink_keys* — :func:`sink_children`'s own
+    frontier). Checks whether *original_key* was itself one of this
+    dependent's predicted edges OR one of its order-only edges; if neither
+    — an operator's own plain ``--after`` or an epic's ``{after:}``
+    survived the split exactly as rewritten — this is a deliberate no-op,
+    never a new provenance record for an edge that was never provenanced.
+    When it WAS predicted, writes one new ``EVENT_PREDICTED`` audit row
+    naming *sink_keys* as ``applied_after``. When it WAS order-only (and
+    not also predicted — the two are mutually exclusive at `add` time),
+    writes one new ``EVENT_ORDER_ONLY`` audit row naming *sink_keys* as
+    ``after``. Either way the row lands under the SAME *dep_repo*/
+    *dep_issue* the original record already used, with a ``carried_from``
+    pointing at *original_key* — a split never changes the dependent's own
+    identity, only what it waits on.
+
+    Best-effort start to finish: an unreadable audit trail, or a failed
+    write, must never abort a split that is already underway — the same
+    posture ``coord.commands.drive_queue._record_overlap_prediction``
+    itself takes for its own write.
+    """
+    try:
+        from coord.overlap_predict import (  # noqa: PLC0415
+            order_only_after_targets,
+            predicted_after_targets,
+        )
+
+        predicted = predicted_after_targets(dep_repo, dep_issue)
+        order_only = order_only_after_targets(dep_repo, dep_issue)
+    except Exception:  # noqa: BLE001 — advisory read
+        return
+    if original_key in predicted:
+        try:
+            from coord.audit import record_audit  # noqa: PLC0415
+            from coord.overlap_predict import AUDIT_CATEGORY, EVENT_PREDICTED  # noqa: PLC0415
+
+            record_audit(
+                tier="business",
+                category=AUDIT_CATEGORY,
+                event_type=EVENT_PREDICTED,
+                actor="drive-queue",
+                summary=(
+                    f"predicted edge carried through split: {original_key} -> "
+                    + ", ".join(sink_keys)
+                ),
+                repo=dep_repo,
+                issue=dep_issue,
+                details={
+                    "applied_after": list(sink_keys),
+                    "carried_from": original_key,
+                },
+            )
+        except Exception:  # noqa: BLE001 — recording must never fail the split
+            pass
+    elif original_key in order_only:
+        try:
+            from coord.audit import record_audit  # noqa: PLC0415
+            from coord.overlap_predict import AUDIT_CATEGORY, EVENT_ORDER_ONLY  # noqa: PLC0415
+
+            record_audit(
+                tier="business",
+                category=AUDIT_CATEGORY,
+                event_type=EVENT_ORDER_ONLY,
+                actor="drive-queue",
+                summary=(
+                    f"order-only edge carried through split: {original_key} -> "
+                    + ", ".join(sink_keys)
+                ),
+                repo=dep_repo,
+                issue=dep_issue,
+                details={
+                    "after": list(sink_keys),
+                    "carried_from": original_key,
+                },
+            )
+        except Exception:  # noqa: BLE001 — recording must never fail the split
+            pass
+
+
 # ── the queue row ────────────────────────────────────────────────────────────
 
 
@@ -2812,6 +2916,56 @@ def record_predicted_after_drop(
             tier="business",
             category=AUDIT_CATEGORY,
             event_type=EVENT_PREDICTED_DROPPED,
+            actor="board-doctor",
+            summary=note,
+            repo=entry.repo,
+            issue=entry.issue,
+            details={
+                "dropped": [
+                    {"after": dep_key, "reason": reason} for dep_key, reason in drops
+                ],
+            },
+        )
+    except Exception:  # noqa: BLE001 — recording must never fail the sweep
+        pass
+    try:
+        from coord.state import update_drive_queue_entry  # noqa: PLC0415
+
+        update_drive_queue_entry(entry.repo, entry.issue, last_reason=note)
+    except Exception:  # noqa: BLE001 — same
+        pass
+
+
+def record_order_only_after_drop(
+    entry: QueueEntry, drops: Sequence[tuple[str, str]],
+) -> None:
+    """Record, durably, that a stale ORDER-ONLY ``after=`` edge was
+    dropped from *entry* (#4263) — the ``--order-only`` twin of
+    :func:`record_predicted_after_drop`, same two sinks, same best-effort
+    posture, differing only in the audit event type and the note's own
+    ``(order-only, ...)`` provenance tag so a later reader can tell which
+    kind of edge this was without re-deriving it from the drop reason
+    alone.
+
+    Does nothing when *drops* is empty.
+    """
+    if not drops:
+        return
+    note = "; ".join(
+        f"edge dropped: {dep_key} (order-only, target {reason})"
+        for dep_key, reason in drops
+    )
+    try:
+        from coord.audit import record_audit  # noqa: PLC0415
+        from coord.overlap_predict import (  # noqa: PLC0415
+            AUDIT_CATEGORY,
+            EVENT_ORDER_ONLY_DROPPED,
+        )
+
+        record_audit(
+            tier="business",
+            category=AUDIT_CATEGORY,
+            event_type=EVENT_ORDER_ONLY_DROPPED,
             actor="board-doctor",
             summary=note,
             repo=entry.repo,
@@ -4758,6 +4912,63 @@ def _prereq_truth_verdict(dep: str, truth: "EntryTruth") -> "_Verdict | None":
     )
 
 
+def is_ordering_only_after_edge(entry_repo: str, entry_issue: int, dep: str) -> bool:
+    """Real seam for #4268: whether *dep* is one of *entry_repo*#
+    *entry_issue*'s own ``after=`` edges that exists purely for file
+    ordering — predicted by the overlap predictor
+    (:func:`coord.overlap_predict.predicted_after_targets`, #2247) or
+    declared ``add --order-only`` (:func:`~coord.overlap_predict.
+    order_only_after_targets`, #4263) — never a plain operator ``--after``
+    or epic ``{after:}`` edge, which #4268's own rule keeps waiting for
+    *dep*'s issue to close.
+
+    Public (not ``_``-prefixed) because :func:`_resolve_prereqs` and
+    :func:`coord.board_doctor.merged_partial_dependent_holds` both need
+    the identical answer to this question — #2096's "one question, one
+    answer" — rather than each recomputing it their own way.
+    """
+    from coord.overlap_predict import (  # noqa: PLC0415
+        order_only_after_targets,
+        predicted_after_targets,
+    )
+
+    return bool(
+        dep in predicted_after_targets(entry_repo, entry_issue)
+        or dep in order_only_after_targets(entry_repo, entry_issue)
+    )
+
+
+def is_merged_partial_remainder_upstream_parked(dep_repo: str, dep_issue: int) -> bool:
+    """Real seam for #4268: whether *dep*'s merged-partial remainder is
+    durably parked as an upstream tracker
+    (:func:`coord.board_doctor_followthrough.upstream_parked_keys`,
+    #4079c) — the one follow-through disposition that leaves *dep*'s own
+    issue open FOREVER, so a predicted/order-only edge to it would
+    otherwise never release without an operator's manual remove+add.
+
+    A remainder that instead gets filed as its own follow-up issue
+    (:data:`~coord.board_doctor_followthrough.ACTION_FILED`) closes *dep*
+    itself as part of that same disposition, so that case already falls
+    through to `facts.landed`/`STATE_DONE_LIKE` above once the `issues`
+    cache catches up — it needs no check here.
+
+    Public for the same #2096 reason as :func:`is_ordering_only_after_edge`
+    — :func:`coord.board_doctor.merged_partial_dependent_holds` reads the
+    identical fact to decide whether an ALREADY-``blocked`` row may
+    release.
+    """
+    from coord.board_doctor_followthrough import upstream_parked_keys  # noqa: PLC0415
+    from coord.state import board_doctor_decisions  # noqa: PLC0415
+
+    # Scoped to this ONE key — `upstream_parked_keys`'s "latest entry
+    # overall" rule still holds (every decision for this key, not just
+    # `ACTION_UPSTREAM_PARKED` ones, so a later override is still seen) —
+    # but this stays a single bounded SQL read, not the full durable log,
+    # since this runs inside a rare but still per-dep, per-tick check.
+    decisions = board_doctor_decisions(repo=dep_repo, issue=dep_issue)
+    return entry_key(dep_repo, dep_issue) in upstream_parked_keys(decisions)
+
+
 def _resolve_prereqs(
     entry: QueueEntry,
     board: BoardView,
@@ -4770,6 +4981,8 @@ def _resolve_prereqs(
     dep_interventions: Mapping[str, Mapping[str, Any]] | None = None,
     tranche_members: Mapping[str, str] | None = None,
     ride_along_members: Mapping[str, str] | None = None,
+    is_ordering_only_after: Callable[[str, int, str], bool] | None = None,
+    is_remainder_upstream_parked: Callable[[str, int], bool] | None = None,
 ) -> _Verdict:
     """Decide whether *entry* may launch now.
 
@@ -4894,9 +5107,50 @@ def _resolve_prereqs(
     tranche row — :func:`ride_along_prereq_members`, checked right after
     *tranche_members* for the same reasons, with its own reason text
     (:func:`ride_along_prereq_reason`).
+
+    *is_ordering_only_after*/*is_remainder_upstream_parked* (#4268) are
+    injectable seams — defaulting to :func:`is_ordering_only_after_edge`/
+    :func:`is_merged_partial_remainder_upstream_parked`, the REAL
+    implementations — consulted only inside the two ``merged_partial``-
+    and-``open`` checks below: a predicted (#2247) or declared
+    ``--order-only`` (#4263) edge to a dep whose remainder is durably
+    parked as an upstream tracker needs nothing from that remainder
+    beyond the code already on the default branch, which the merge
+    already put there — so THAT edge satisfies, even though *dep*'s own
+    issue stays open forever. A plain operator ``--after``/epic
+    ``{after:}`` edge is unaffected: it keeps the pre-#4268 deferral,
+    waiting for *dep*'s issue to actually close. Both default to real
+    reads (an audit-log query and a decision-log query) rather than a
+    pre-threaded mapping like every other live fact above, because the
+    branch they guard is rare (only a dep that is BOTH merged-partial AND
+    still open) — unlike the common-case checks this function runs for
+    every ``waiting`` entry on every tick.
     """
     if entry.key in cycle_keys:
         return _Verdict(False, True, cycle_keys[entry.key])
+
+    def _ordering_only_release(dep: str) -> bool:
+        """Whether *dep*'s merged-partial-and-open edge may release early
+        because it is predicted/order-only AND *dep*'s remainder is
+        upstream-parked — see this function's own docstring. An exception
+        from either real check (a DB read) reads as "not yet resolved",
+        the same fail-closed posture :func:`merged_partial_dependent_holds`
+        already takes for its own uncertain live read.
+        """
+        parsed = parse_key(dep)
+        if parsed is None:
+            return False
+        dep_repo, dep_issue = parsed
+        ordering_check = is_ordering_only_after or is_ordering_only_after_edge
+        parked_check = (
+            is_remainder_upstream_parked or is_merged_partial_remainder_upstream_parked
+        )
+        try:
+            if not ordering_check(entry.repo, entry.issue, dep):
+                return False
+            return parked_check(dep_repo, dep_issue)
+        except Exception:  # noqa: BLE001 — uncertain reads as unresolved
+            return False
 
     for dep in entry.after:
         hold = (held_gates or {}).get(dep)
@@ -4916,7 +5170,13 @@ def _resolve_prereqs(
         # sweep_merged_partial_dependent_holds` repairs/releases on an
         # hourly cadence — by the time that sweep looks, a dependent this
         # check did not stop here would normally already be dispatched.
+        #
+        # #4268: UNLESS this entry's own edge to *dep* is predicted/
+        # order-only AND *dep*'s remainder is durably parked on upstream —
+        # see `_ordering_only_release`'s docstring just above this loop.
         if facts.merged_partial and facts.open:
+            if _ordering_only_release(dep):
+                continue
             return _Verdict(
                 False,
                 False,
@@ -4956,7 +5216,9 @@ def _resolve_prereqs(
             # tells the truth about whether the remainder has closed this
             # issue even while that lag is in effect. Same deferral as the
             # `facts.merged_partial` check above, just reached by the OTHER
-            # signal.
+            # signal — and the identical #4268 ordering-only exception.
+            if _ordering_only_release(dep):
+                continue
             return _Verdict(
                 False,
                 False,

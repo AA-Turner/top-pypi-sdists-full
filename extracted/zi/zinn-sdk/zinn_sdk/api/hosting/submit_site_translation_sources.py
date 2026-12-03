@@ -109,18 +109,18 @@ def sync_detailed(
     are most of the words a visitor actually looks at. The Zinn® Translate plugin runs inside WordPress,
     enumerates all of it, and submits it here.
 
-    **This is a point of spend**, so it asks entitlement, good standing (`CLAUDE.md` §2.46) and the tier
-    allowance before registering anything, exactly as the pull path does and through the same helper. A
-    `402` means the account is on hold, or the site holds more words than the tier covers.
+    **This is a point of spend**, so it asks entitlement, good standing and the tier allowance before
+    registering anything, exactly as the pull path does and through the same helper. A `402` means the
+    account is on hold, or the site holds more words than the tier covers.
 
     **The submission is the complete inventory, not a delta**, and that is load-bearing: anything the
-    site does NOT send is retired (`CLAUDE.md` §2.52), so a deleted page stops being translated instead
-    of being paid for for ever. Sending a partial list therefore deletes the translations of everything
-    you left out. Registration is idempotent at the same content hash, so re-submitting an unchanged
-    site costs nothing. Requires `sites.translation.manage`.
+    site does NOT send is retired, so a deleted page stops being translated instead of being paid for
+    for ever. Sending a partial list therefore deletes the translations of everything you left out.
+    Registration is idempotent at the same content hash, so re-submitting an unchanged site costs
+    nothing. Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTranslationSourceSubmission): A site's COMPLETE translatable inventory. Anything
@@ -164,18 +164,18 @@ def sync(
     are most of the words a visitor actually looks at. The Zinn® Translate plugin runs inside WordPress,
     enumerates all of it, and submits it here.
 
-    **This is a point of spend**, so it asks entitlement, good standing (`CLAUDE.md` §2.46) and the tier
-    allowance before registering anything, exactly as the pull path does and through the same helper. A
-    `402` means the account is on hold, or the site holds more words than the tier covers.
+    **This is a point of spend**, so it asks entitlement, good standing and the tier allowance before
+    registering anything, exactly as the pull path does and through the same helper. A `402` means the
+    account is on hold, or the site holds more words than the tier covers.
 
     **The submission is the complete inventory, not a delta**, and that is load-bearing: anything the
-    site does NOT send is retired (`CLAUDE.md` §2.52), so a deleted page stops being translated instead
-    of being paid for for ever. Sending a partial list therefore deletes the translations of everything
-    you left out. Registration is idempotent at the same content hash, so re-submitting an unchanged
-    site costs nothing. Requires `sites.translation.manage`.
+    site does NOT send is retired, so a deleted page stops being translated instead of being paid for
+    for ever. Sending a partial list therefore deletes the translations of everything you left out.
+    Registration is idempotent at the same content hash, so re-submitting an unchanged site costs
+    nothing. Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTranslationSourceSubmission): A site's COMPLETE translatable inventory. Anything
@@ -214,18 +214,18 @@ async def asyncio_detailed(
     are most of the words a visitor actually looks at. The Zinn® Translate plugin runs inside WordPress,
     enumerates all of it, and submits it here.
 
-    **This is a point of spend**, so it asks entitlement, good standing (`CLAUDE.md` §2.46) and the tier
-    allowance before registering anything, exactly as the pull path does and through the same helper. A
-    `402` means the account is on hold, or the site holds more words than the tier covers.
+    **This is a point of spend**, so it asks entitlement, good standing and the tier allowance before
+    registering anything, exactly as the pull path does and through the same helper. A `402` means the
+    account is on hold, or the site holds more words than the tier covers.
 
     **The submission is the complete inventory, not a delta**, and that is load-bearing: anything the
-    site does NOT send is retired (`CLAUDE.md` §2.52), so a deleted page stops being translated instead
-    of being paid for for ever. Sending a partial list therefore deletes the translations of everything
-    you left out. Registration is idempotent at the same content hash, so re-submitting an unchanged
-    site costs nothing. Requires `sites.translation.manage`.
+    site does NOT send is retired, so a deleted page stops being translated instead of being paid for
+    for ever. Sending a partial list therefore deletes the translations of everything you left out.
+    Registration is idempotent at the same content hash, so re-submitting an unchanged site costs
+    nothing. Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTranslationSourceSubmission): A site's COMPLETE translatable inventory. Anything
@@ -267,18 +267,18 @@ async def asyncio(
     are most of the words a visitor actually looks at. The Zinn® Translate plugin runs inside WordPress,
     enumerates all of it, and submits it here.
 
-    **This is a point of spend**, so it asks entitlement, good standing (`CLAUDE.md` §2.46) and the tier
-    allowance before registering anything, exactly as the pull path does and through the same helper. A
-    `402` means the account is on hold, or the site holds more words than the tier covers.
+    **This is a point of spend**, so it asks entitlement, good standing and the tier allowance before
+    registering anything, exactly as the pull path does and through the same helper. A `402` means the
+    account is on hold, or the site holds more words than the tier covers.
 
     **The submission is the complete inventory, not a delta**, and that is load-bearing: anything the
-    site does NOT send is retired (`CLAUDE.md` §2.52), so a deleted page stops being translated instead
-    of being paid for for ever. Sending a partial list therefore deletes the translations of everything
-    you left out. Registration is idempotent at the same content hash, so re-submitting an unchanged
-    site costs nothing. Requires `sites.translation.manage`.
+    site does NOT send is retired, so a deleted page stops being translated instead of being paid for
+    for ever. Sending a partial list therefore deletes the translations of everything you left out.
+    Registration is idempotent at the same content hash, so re-submitting an unchanged site costs
+    nothing. Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (SiteTranslationSourceSubmission): A site's COMPLETE translatable inventory. Anything

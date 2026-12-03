@@ -57,4 +57,4 @@ class PipelineManager:
         # ad hoc schema contract must not change schema (but here they will)
 
         runner_kwargs = self.factory._get_runner_config(pipeline_name)
-        return dlthub.runner(pipeline, **runner_kwargs).run(source, schema_contract=schema_contract)  # type: ignore[no-any-return]
+        return dlthub.runner(pipeline, **runner_kwargs).run(source, schema_contract=schema_contract)

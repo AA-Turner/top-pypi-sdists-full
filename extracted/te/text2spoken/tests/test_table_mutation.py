@@ -121,7 +121,7 @@ PT_ENTRIES = {
     "letter_free_consonants": "b", "roman_nouns": "capítulo", "roman_words": "MC", "letter_words": "DA",
     "roman_letter_nouns": "capítulo", "unjoined_symbols": "ML", "decimal_unit_symbols": "L", "label_nouns": "sala", "plural_labels": "a páginas",
     "hour_periods": "tarde", "number_links": "vírgula", "letter_label_nouns": "vitamina", "year_words": "desde",
-    "honorific_refusing_next": "o",
+    "honorific_refusing_next": "o", "honorific_agreeing_titles": "sra.",
     "roman_ordinal_limit": DELETE,
     "mixed_word": DELETE, "mixed_half": "other",
 }
@@ -170,7 +170,8 @@ ENTRIES = {
     "bn": {"number_marks": "Latn", "currencies": "Sc", "percent": "signs", "units": "kg", "classifiers": "জন",
            "harmony_classifiers": "টে", "case_suffixes": "খানা", "year_words": "সালে"},
     "da": {"number_marks": "Latn", "sign_words": "-", "noun_one": "en", "year_prepositions": "i", "currencies": "Sc", "percent": "signs",
-           "units": "kg"},
+           "units": "kg", "clock_marks": freeze({"mark": ":", "seconds": False, "needs": "evidence"}),
+           "time_words": "klokken", "time_leads": "klokken er", "time_vetoes": "kr", "clock_readings": "15"},
     "hi": {"number_marks": "Latn", "sign_words": "-", "currencies": "Sc", "percent": "signs", "units": "kg"},
     "kab": {"number_marks": "Latn", "currencies": "Sc", "percent": "signs", "units": "kg"},
     "ja": {"number_marks": "Latn", "sign_words": "-", "currencies": "Sc", "percent": "signs", "units": "kg"},

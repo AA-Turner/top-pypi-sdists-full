@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dlthub-client
-Version: 0.28.8
+Version: 0.33.1
 Summary: dltHub Runtime client: the dlthub CLI commands, MCP tools and the dlthub_sdk Python SDK
 Project-URL: Homepage, https://dlthub.com
 Project-URL: Documentation, https://dlthub.com/docs/hub/introduction
@@ -56,16 +56,34 @@ Description-Content-Type: text/markdown
 </div>
 
 `dlthub-client` connects the open source data load tool ([dlt](https://dlthub.com/docs/)) to the **dltHub Runtime**,
-where you deploy, run and monitor pipelines, notebooks and apps. It contains:
+where you deploy, run and monitor jobs, pipelines and data apps. It contains:
 
 - **`dlthub` CLI commands**: `login`, `deploy`, `run`, `serve`, `job`, `workspace`, `variable`, `dashboard` and more,
   added to the `dlthub` command as a plugin.
-- **MCP tools** that let a coding agent inspect jobs, runs, logs, configuration and pipeline telemetry, served by
-  `dlthub ai mcp`.
-- **`dlthub_sdk`**, a typed Python SDK, blocking and `asyncio`, for scripts, CI and services that call the platform.
+- **MCP tools** that let a coding agent inspect jobs, job runs, logs, variables, configuration and pipeline
+  telemetry, and restore pipeline state. `dlthub ai mcp` serves them.
+- **`dlthub_sdk`**, a typed Python SDK, blocking and `asyncio`, for Python programs, CI and services that call the
+  runtime.
 
-> **Note:** The Python SDK is in public preview. Its interface is stable and will only be extended, but its packaging
-> may still change: it can move to another PyPI package and another top-level package name than `dlthub_sdk`.
+> **Note:** The Python SDK is in public preview. Its interface is stable, and new versions only add to it. Its
+> packaging can still change: the SDK can move to another PyPI package with another top-level package name than
+> `dlthub_sdk`.
+
+## Packages
+
+The client consists of packages, and each dependency between them goes in one direction. Today the packages ship
+together in the `dlthub-client` wheel. dltHub plans to ship each one as its own PyPI package:
+
+- **`dlthub-sdk`** (`dlthub_sdk`): the typed Python SDK. It needs neither `dlt` nor the other packages.
+- **`dlthub-mcp`** (`dlthub_mcp`): the MCP tools, which the MCP server of dlt serves. It uses the SDK and the shim.
+- **`dlthub-client`** (`dlt_runtime`): the `dlthub` CLI commands. It depends on the SDK, the MCP tools and the
+  shim, and `dlt[hub]` installs it.
+- **`dlthub-dlt-shim`** (`dlthub_dlt_shim`): the one package that imports `dlt`. It bridges the releases of `dlt`.
+  Every package that talks to `dlt` depends on the shim, never on `dlt`. The shim declares no `dlt` dependency
+  either: `dlt` is your install, and its `hub` extra brings the client.
+- **`dlthub-snowflake`** can include the SDK and MCP packages.
+
+`tests/test_package_imports.py` makes sure that the import graph and the package list of the wheel agree.
 
 ## Installation
 
@@ -86,7 +104,7 @@ pip install dlthub-client
 
 ## CLI
 
-The Runtime commands appear inside a dlthub workspace. Create one, log in and deploy:
+The runtime commands appear inside a dlt workspace. Create one, log in and deploy:
 
 ```sh
 dlthub init
@@ -94,14 +112,14 @@ dlthub login
 dlthub deploy
 ```
 
-`dlthub run <script>` deploys and runs a batch job, `dlthub serve <notebook>` serves an interactive one, and
-`dlthub job` and `dlthub workspace` manage what is deployed. Every command is listed in the
-[CLI reference](https://dlthub.com/docs/hub/command-line-interface).
+`dlthub run <job>` deploys and runs a batch job, and `dlthub serve <job>` deploys and serves a data app.
+`dlthub job` and `dlthub workspace` manage what is deployed. The
+[CLI reference](https://dlthub.com/docs/hub/command-line-interface) lists every command.
 
 ## MCP tools
 
-The tools are opt-in features of the dlthub MCP server, which a workspace created with `dlthub init` comes with.
-Run it with the features you need:
+The tools are opt-in features of the MCP server of dlt. A workspace that `dlthub init` creates comes with this
+server. Run it with the features that you need:
 
 ```sh
 dlthub ai mcp run --features=+dlthub.jobs,+dlthub.logs
@@ -112,8 +130,9 @@ The features are `dlthub.jobs`, `dlthub.logs`, `dlthub.config`, `dlthub.telemetr
 
 ## Python SDK
 
-Create an API key in the [dltHub web app](https://app.dlthub.com): a personal key (`dlt_u_`) in your account settings,
-or a workspace key (`dlt_sa_`) in the workspace settings. Connect with it, then navigate from the runtime to the objects you need:
+Create an API key in the [dltHub web app](https://app.dlthub.com): a personal API key (`dlt_u_`) in your account
+settings, or a workspace API key (`dlt_sa_`) in the workspace settings. Connect with the key. Then go from the
+`runtime` object to the objects that you need:
 
 ```py
 import dlthub_sdk
@@ -130,7 +149,7 @@ for result in ws.jobs.trigger(refs=["jobs.my_pipeline"]):
         print(run.status)
 ```
 
-`connect_async` returns the same surface for `asyncio`: calls to the platform are awaited and listings are async
+`connect_async` returns the same surface for `asyncio`: calls to the runtime are awaited and listings are async
 iterables.
 
 ```py
@@ -140,9 +159,10 @@ async for job in ws.jobs.list():
     print(job.job_ref)
 ```
 
-Every failure raises a subclass of `dlthub_sdk.DlthubError` (`NotAuthenticated`, `NotFound`, `NotAuthorized`,
-`Conflict`, `ServerError`, ...). When the platform sends a stable `code`, branch on it rather than on the message. For a token that rotates, pass `credentials=` instead of
-`token=`. The SDK reads it before each request and renews it once if the platform rejects it.
+The SDK raises a subclass of `dlthub_sdk.DlthubError` for every failure (`NotAuthenticated`, `NotFound`,
+`NotAuthorized`, `Conflict`, `ServerError` and more). When the server sends a stable `code`, branch on it rather
+than on the message. For a token that rotates, pass `credentials=` instead of `token=`. The SDK reads it before
+each request and renews it once if the server rejects it.
 
 The package is fully typed (`py.typed`). See the [Python SDK reference](https://dlthub.com/docs/hub/reference/python-sdk)
 for every object and method.
@@ -152,4 +172,4 @@ for every object and method.
 - [CLI reference](https://dlthub.com/docs/hub/command-line-interface): every `dlthub` command and its options.
 - [Python SDK reference](https://dlthub.com/docs/hub/reference/python-sdk): the public `dlthub_sdk` API.
 - [REST API reference](https://dlthub.com/docs/hub/reference/api): the HTTP API the CLI and SDK are built on.
-- [dltHub docs](https://dlthub.com/docs/hub/introduction): concepts and guides for the platform.
+- [dltHub docs](https://dlthub.com/docs/hub/introduction): concepts and guides for the runtime.

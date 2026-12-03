@@ -104,12 +104,12 @@ def sync_detailed(
     `Deprecation`, `Sunset` and a `Link` to the successor.
 
     ⛔⛔ **This operation no longer moves the site inside the request, and that is the fix, not a
-    regression (D23680).** It used to create the zone on the destination, repoint the site and delete
-    the old zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your
-    registrar still pointed at the old zone when it was deleted — the site went dark and the response
-    said `200` with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`:
-    the old zone is removed **only once your domain is observed answering from the new nameservers**,
-    and every failure leaves the site serving where it was.
+    regression.** It used to create the zone on the destination, repoint the site and delete the old
+    zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your registrar
+    still pointed at the old zone when it was deleted — the site went dark and the response said `200`
+    with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`: the old
+    zone is removed **only once your domain is observed answering from the new nameservers**, and every
+    failure leaves the site serving where it was.
 
     **The response shape is unchanged** — `CdnConfig`, `200` — and says only what is true the moment the
     move starts: the configuration is still the source's, `old_zone_removed` is `false` and
@@ -125,7 +125,7 @@ def sync_detailed(
     (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwitch):
 
@@ -162,12 +162,12 @@ def sync(
     `Deprecation`, `Sunset` and a `Link` to the successor.
 
     ⛔⛔ **This operation no longer moves the site inside the request, and that is the fix, not a
-    regression (D23680).** It used to create the zone on the destination, repoint the site and delete
-    the old zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your
-    registrar still pointed at the old zone when it was deleted — the site went dark and the response
-    said `200` with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`:
-    the old zone is removed **only once your domain is observed answering from the new nameservers**,
-    and every failure leaves the site serving where it was.
+    regression.** It used to create the zone on the destination, repoint the site and delete the old
+    zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your registrar
+    still pointed at the old zone when it was deleted — the site went dark and the response said `200`
+    with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`: the old
+    zone is removed **only once your domain is observed answering from the new nameservers**, and every
+    failure leaves the site serving where it was.
 
     **The response shape is unchanged** — `CdnConfig`, `200` — and says only what is true the moment the
     move starts: the configuration is still the source's, `old_zone_removed` is `false` and
@@ -183,7 +183,7 @@ def sync(
     (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwitch):
 
@@ -215,12 +215,12 @@ async def asyncio_detailed(
     `Deprecation`, `Sunset` and a `Link` to the successor.
 
     ⛔⛔ **This operation no longer moves the site inside the request, and that is the fix, not a
-    regression (D23680).** It used to create the zone on the destination, repoint the site and delete
-    the old zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your
-    registrar still pointed at the old zone when it was deleted — the site went dark and the response
-    said `200` with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`:
-    the old zone is removed **only once your domain is observed answering from the new nameservers**,
-    and every failure leaves the site serving where it was.
+    regression.** It used to create the zone on the destination, repoint the site and delete the old
+    zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your registrar
+    still pointed at the old zone when it was deleted — the site went dark and the response said `200`
+    with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`: the old
+    zone is removed **only once your domain is observed answering from the new nameservers**, and every
+    failure leaves the site serving where it was.
 
     **The response shape is unchanged** — `CdnConfig`, `200` — and says only what is true the moment the
     move starts: the configuration is still the source's, `old_zone_removed` is `false` and
@@ -236,7 +236,7 @@ async def asyncio_detailed(
     (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwitch):
 
@@ -271,12 +271,12 @@ async def asyncio(
     `Deprecation`, `Sunset` and a `Link` to the successor.
 
     ⛔⛔ **This operation no longer moves the site inside the request, and that is the fix, not a
-    regression (D23680).** It used to create the zone on the destination, repoint the site and delete
-    the old zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your
-    registrar still pointed at the old zone when it was deleted — the site went dark and the response
-    said `200` with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`:
-    the old zone is removed **only once your domain is observed answering from the new nameservers**,
-    and every failure leaves the site serving where it was.
+    regression.** It used to create the zone on the destination, repoint the site and delete the old
+    zone in one call. On a zone-owning CDN the nameservers belong to the ACCOUNT, so your registrar
+    still pointed at the old zone when it was deleted — the site went dark and the response said `200`
+    with `old_zone_removed: true`. It now starts the same durable move as `startSiteCdnSwap`: the old
+    zone is removed **only once your domain is observed answering from the new nameservers**, and every
+    failure leaves the site serving where it was.
 
     **The response shape is unchanged** — `CdnConfig`, `200` — and says only what is true the moment the
     move starts: the configuration is still the source's, `old_zone_removed` is `false` and
@@ -292,7 +292,7 @@ async def asyncio(
     (owner ruling G-3) and needs nothing to move back. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CdnSwitch):
 

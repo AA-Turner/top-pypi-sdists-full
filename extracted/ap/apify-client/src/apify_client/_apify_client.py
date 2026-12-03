@@ -72,7 +72,6 @@ from apify_client._resource_clients import (
     WebhookDispatchCollectionClient,
     WebhookDispatchCollectionClientAsync,
 )
-from apify_client._statistics import ClientStatistics
 from apify_client._utils.http import check_custom_headers, to_api_base_url
 from apify_client.http_clients import HttpClient, HttpClientAsync, ImpitHttpClient, ImpitHttpClientAsync
 from apify_client.http_compressors._resolve import resolve_compressor
@@ -80,6 +79,7 @@ from apify_client.http_compressors._resolve import resolve_compressor
 if TYPE_CHECKING:
     from datetime import timedelta
 
+    from apify_client._statistics import ClientStatistics
     from apify_client.http_compressors._base import HttpCompressor
     from apify_client.types import HttpCompressionAlgorithm
 
@@ -157,11 +157,14 @@ class ApifyClient:
             compression: Compression algorithm for request bodies. Defaults to `'gzip'`. Pass a string literal to select
                 an algorithm, or an `HttpCompressor` instance for finer-grained control. `'brotli'` needs the `brotli`
                 extra (`pip install "apify-client[brotli]"`). It is not the default because the `brotli` package is a C
-                extension, while gzip support is part of the Python standard library.
+                extension, while gzip support is part of the Python standard library. `'zstd'` uses the standard
+                library on Python 3.14 and newer when the Python build includes zstd, and needs the `zstd` extra
+                (`pip install "apify-client[zstd]"`) before that.
 
         Raises:
             ValueError: If `max_retries` is negative.
-            ImportError: If `compression` is `'brotli'` and the `brotli` extra is not installed.
+            ImportError: If `compression` is `'brotli'` or `'zstd'` and the extra it needs is not installed, or, for
+                `'zstd'` on Python 3.14 and newer, if the Python build lacks zstd support.
         """
         if max_retries < 0:
             raise ValueError(f'max_retries must be a non-negative integer, got {max_retries}')
@@ -181,9 +184,6 @@ class ApifyClient:
 
         self._public_base_url = to_api_base_url(api_public_url)
         """Public base URL for CDN access."""
-
-        self._statistics = ClientStatistics()
-        """Collector for client request statistics."""
 
         self._http_client: HttpClient | None = None
         """HTTP client used to communicate with the Apify API. Lazily initialized on first access."""
@@ -285,6 +285,15 @@ class ApifyClient:
         return self._token
 
     @property
+    def stats(self) -> ClientStatistics:
+        """Statistics about API client usage and rate limit errors.
+
+        These are the statistics of the HTTP client in use. A custom HTTP client that overrides `call` counts only
+        what its own implementation records.
+        """
+        return self.http_client.stats
+
+    @property
     def http_client(self) -> HttpClient:
         """The HTTP client instance used for API communication.
 
@@ -300,7 +309,6 @@ class ApifyClient:
                 timeout_max=self._timeout_max,
                 max_retries=self._max_retries,
                 min_delay_between_retries=self._min_delay_between_retries,
-                statistics=self._statistics,
                 headers=self._headers,
                 user_agent_suffix=self._user_agent_suffix,
                 http_compressor=self._http_compressor,
@@ -456,7 +464,7 @@ class ApifyClient:
         return UserClient(resource_id=user_id, **self._base_kwargs)
 
     def store(self) -> StoreCollectionClient:
-        """Get the sub-client for the Apify Store, allowing to list Actors published in the store."""
+        """Get the sub-client for the Apify Store, allowing to list and search Actors published in the Store."""
         return StoreCollectionClient(**self._base_kwargs)
 
 
@@ -540,11 +548,14 @@ class ApifyClientAsync:
             compression: Compression algorithm for request bodies. Defaults to `'gzip'`. Pass a string literal to select
                 an algorithm, or an `HttpCompressor` instance for finer-grained control. `'brotli'` needs the `brotli`
                 extra (`pip install "apify-client[brotli]"`). It is not the default because the `brotli` package is a C
-                extension, while gzip support is part of the Python standard library.
+                extension, while gzip support is part of the Python standard library. `'zstd'` uses the standard
+                library on Python 3.14 and newer when the Python build includes zstd, and needs the `zstd` extra
+                (`pip install "apify-client[zstd]"`) before that.
 
         Raises:
             ValueError: If `max_retries` is negative.
-            ImportError: If `compression` is `'brotli'` and the `brotli` extra is not installed.
+            ImportError: If `compression` is `'brotli'` or `'zstd'` and the extra it needs is not installed, or, for
+                `'zstd'` on Python 3.14 and newer, if the Python build lacks zstd support.
         """
         if max_retries < 0:
             raise ValueError(f'max_retries must be a non-negative integer, got {max_retries}')
@@ -564,9 +575,6 @@ class ApifyClientAsync:
 
         self._public_base_url = to_api_base_url(api_public_url)
         """Public base URL for CDN access."""
-
-        self._statistics = ClientStatistics()
-        """Collector for client request statistics."""
 
         self._http_client: HttpClientAsync | None = None
         """HTTP client used to communicate with the Apify API. Lazily initialized on first access."""
@@ -668,6 +676,15 @@ class ApifyClientAsync:
         return self._token
 
     @property
+    def stats(self) -> ClientStatistics:
+        """Statistics about API client usage and rate limit errors.
+
+        These are the statistics of the HTTP client in use. A custom HTTP client that overrides `call` counts only
+        what its own implementation records.
+        """
+        return self.http_client.stats
+
+    @property
     def http_client(self) -> HttpClientAsync:
         """The HTTP client instance used for API communication.
 
@@ -683,7 +700,6 @@ class ApifyClientAsync:
                 timeout_max=self._timeout_max,
                 max_retries=self._max_retries,
                 min_delay_between_retries=self._min_delay_between_retries,
-                statistics=self._statistics,
                 headers=self._headers,
                 user_agent_suffix=self._user_agent_suffix,
                 http_compressor=self._http_compressor,
@@ -838,5 +854,5 @@ class ApifyClientAsync:
         return UserClientAsync(resource_id=user_id, **self._base_kwargs)
 
     def store(self) -> StoreCollectionClientAsync:
-        """Get the sub-client for the Apify Store, allowing to list Actors published in the store."""
+        """Get the sub-client for the Apify Store, allowing to list and search Actors published in the Store."""
         return StoreCollectionClientAsync(**self._base_kwargs)

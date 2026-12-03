@@ -98,7 +98,7 @@ def sync_detailed(
     **The site picks the change up on its next sync, not in this request.** The Zinn® Translate plugin
     reads this list from `getSiteTranslationServed` when it connects and then hourly, so a language
     switched on here gets its web addresses within the hour. ⛔ Until 2026-09-17 nothing read this column
-    at all and the dashboard said *"your site is serving those languages now"* (D26430, D26950).
+    at all and the dashboard said *"your site is serving those languages now"*.
 
     ⛔ An empty list means the site serves **no** translated URLs — it does not mean "all". Publishing 57
     new indexed URL trees on someone's domain because a field was empty is an SEO event they did not ask
@@ -109,7 +109,7 @@ def sync_detailed(
     `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTranslationUpdate):
 
@@ -151,7 +151,7 @@ def sync(
     **The site picks the change up on its next sync, not in this request.** The Zinn® Translate plugin
     reads this list from `getSiteTranslationServed` when it connects and then hourly, so a language
     switched on here gets its web addresses within the hour. ⛔ Until 2026-09-17 nothing read this column
-    at all and the dashboard said *"your site is serving those languages now"* (D26430, D26950).
+    at all and the dashboard said *"your site is serving those languages now"*.
 
     ⛔ An empty list means the site serves **no** translated URLs — it does not mean "all". Publishing 57
     new indexed URL trees on someone's domain because a field was empty is an SEO event they did not ask
@@ -162,7 +162,7 @@ def sync(
     `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTranslationUpdate):
 
@@ -199,7 +199,7 @@ async def asyncio_detailed(
     **The site picks the change up on its next sync, not in this request.** The Zinn® Translate plugin
     reads this list from `getSiteTranslationServed` when it connects and then hourly, so a language
     switched on here gets its web addresses within the hour. ⛔ Until 2026-09-17 nothing read this column
-    at all and the dashboard said *"your site is serving those languages now"* (D26430, D26950).
+    at all and the dashboard said *"your site is serving those languages now"*.
 
     ⛔ An empty list means the site serves **no** translated URLs — it does not mean "all". Publishing 57
     new indexed URL trees on someone's domain because a field was empty is an SEO event they did not ask
@@ -210,7 +210,7 @@ async def asyncio_detailed(
     `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTranslationUpdate):
 
@@ -250,7 +250,7 @@ async def asyncio(
     **The site picks the change up on its next sync, not in this request.** The Zinn® Translate plugin
     reads this list from `getSiteTranslationServed` when it connects and then hourly, so a language
     switched on here gets its web addresses within the hour. ⛔ Until 2026-09-17 nothing read this column
-    at all and the dashboard said *"your site is serving those languages now"* (D26430, D26950).
+    at all and the dashboard said *"your site is serving those languages now"*.
 
     ⛔ An empty list means the site serves **no** translated URLs — it does not mean "all". Publishing 57
     new indexed URL trees on someone's domain because a field was empty is an SEO event they did not ask
@@ -261,7 +261,7 @@ async def asyncio(
     `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteTranslationUpdate):
 

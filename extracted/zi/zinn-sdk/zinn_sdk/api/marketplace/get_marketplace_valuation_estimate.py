@@ -108,8 +108,8 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceValuationEstimate]:
     """A free instant estimate of what an online business might sell for (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9). Anonymous; nothing is stored. Every input is typed by the visitor, so
-    every input is `declared` (unverified) and verification coverage is `none`. Refusals (422,
+     Anonymous; nothing is stored. Every input is typed by the visitor, so every input is `declared`
+    (unverified) and verification coverage is `none`. Refusals (422,
     `refusal.marketplaceValuation.<code>`): `noProfit`, `notApplicable` (domains), `assetClass`,
     `profitRange`, `noBand`, `fxUnavailable`, `invalid`. ⛔ Behind the valuation switch, OFF: 404
     `refusal.marketplaceValuation.off` unless the switch is ON or the caller is a signed-in principal of
@@ -162,8 +162,8 @@ def sync(
 ) -> Error | MarketplaceValuationEstimate | None:
     """A free instant estimate of what an online business might sell for (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9). Anonymous; nothing is stored. Every input is typed by the visitor, so
-    every input is `declared` (unverified) and verification coverage is `none`. Refusals (422,
+     Anonymous; nothing is stored. Every input is typed by the visitor, so every input is `declared`
+    (unverified) and verification coverage is `none`. Refusals (422,
     `refusal.marketplaceValuation.<code>`): `noProfit`, `notApplicable` (domains), `assetClass`,
     `profitRange`, `noBand`, `fxUnavailable`, `invalid`. ⛔ Behind the valuation switch, OFF: 404
     `refusal.marketplaceValuation.off` unless the switch is ON or the caller is a signed-in principal of
@@ -211,8 +211,8 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceValuationEstimate]:
     """A free instant estimate of what an online business might sell for (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9). Anonymous; nothing is stored. Every input is typed by the visitor, so
-    every input is `declared` (unverified) and verification coverage is `none`. Refusals (422,
+     Anonymous; nothing is stored. Every input is typed by the visitor, so every input is `declared`
+    (unverified) and verification coverage is `none`. Refusals (422,
     `refusal.marketplaceValuation.<code>`): `noProfit`, `notApplicable` (domains), `assetClass`,
     `profitRange`, `noBand`, `fxUnavailable`, `invalid`. ⛔ Behind the valuation switch, OFF: 404
     `refusal.marketplaceValuation.off` unless the switch is ON or the caller is a signed-in principal of
@@ -263,8 +263,8 @@ async def asyncio(
 ) -> Error | MarketplaceValuationEstimate | None:
     """A free instant estimate of what an online business might sell for (an estimate, not advice).
 
-     s1014 L69 (docs/1068 Q9). Anonymous; nothing is stored. Every input is typed by the visitor, so
-    every input is `declared` (unverified) and verification coverage is `none`. Refusals (422,
+     Anonymous; nothing is stored. Every input is typed by the visitor, so every input is `declared`
+    (unverified) and verification coverage is `none`. Refusals (422,
     `refusal.marketplaceValuation.<code>`): `noProfit`, `notApplicable` (domains), `assetClass`,
     `profitRange`, `noBand`, `fxUnavailable`, `invalid`. ⛔ Behind the valuation switch, OFF: 404
     `refusal.marketplaceValuation.off` unless the switch is ON or the caller is a signed-in principal of

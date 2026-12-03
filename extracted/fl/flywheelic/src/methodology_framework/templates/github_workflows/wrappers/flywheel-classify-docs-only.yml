@@ -32,8 +32,8 @@ jobs:
     needs: version-guard
     permissions:
       contents: read
-    uses: invoice-cloud/Flywheel/.github/workflows/classify-docs-only.yml@v1.3.3
+    uses: invoice-cloud/Flywheel/.github/workflows/classify-docs-only.yml@v1.3.4
     with:
       docs-globs: ${{ inputs.docs-globs }}
       install_from_local: false
-      flywheel_version: "1.3.3"
+      flywheel_version: "1.3.4"

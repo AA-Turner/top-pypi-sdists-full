@@ -13,10 +13,10 @@ T = TypeVar("T", bound="AdsAudienceCrmFeed")
 
 @_attrs_define
 class AdsAudienceCrmFeed:
-    """za-95 (docs/1006 §72a): a Customer Match list filled from one of the customer's own CRM sources. People whose lead
-    or deal is at one of `stages` join; a person who leaves those stages, or whose CRM consent field reads a refusal, is
-    removed. The Customer Match attestation is this source's OWN (both consents, who and when) — never the CRM source's
-    ad-measurement `consent_attested`. Until both are attested the CRM is not read for the list. Counts only, never a
+    """a Customer Match list filled from one of the customer's own CRM sources. People whose lead or deal is at one of
+    `stages` join; a person who leaves those stages, or whose CRM consent field reads a refusal, is removed. The
+    Customer Match attestation is this source's OWN (both consents, who and when) — never the CRM source's ad-
+    measurement `consent_attested`. Until both are attested the CRM is not read for the list. Counts only, never a
     person.
 
         Attributes:

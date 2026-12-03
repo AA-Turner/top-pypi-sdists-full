@@ -1574,8 +1574,7 @@ class TestSampleWithTokens:
         assert results[0].sampling_logprobs == [-1.5]
         assert "omitted logprobs.content[].sampling_logprob" in caplog.text
         assert "temperature=1, top_p=1, top_k=0" in caplog.text
-        assert "temperature, top_p, or top_k change the sampling distribution" in caplog.text
-        assert "train/inference logprob drift" in caplog.text
+        assert "filters, penalties, or constraints require serving to emit sampling_logprob" in caplog.text
         sampler.close()
 
     def test_legacy_logprobs_do_not_fall_back_when_sampling_distribution_changes(self):
@@ -3170,16 +3169,12 @@ class TestAttemptRecords:
         raw = f"data: {_json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
 
         async def _post(payload, headers, timeout):
-            resp = MagicMock()
-            resp.status_code = 200
-            resp.raise_for_status = MagicMock()
-            resp.headers = {"x-request-id": "req-parse"}
-
-            async def aiter_bytes():
-                yield raw
-
-            resp.aiter_bytes = aiter_bytes
-            return resp
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", "https://example.invalid"),
+                content=raw,
+                headers={"x-request-id": "req-parse"},
+            )
 
         sampler._post_completion = _post
         with pytest.raises(RuntimeError, match="echoed suffix"):

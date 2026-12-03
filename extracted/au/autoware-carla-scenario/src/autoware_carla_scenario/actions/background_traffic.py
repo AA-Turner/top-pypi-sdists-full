@@ -39,7 +39,13 @@ from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.always_true import NeverCondition
 from ..kinematics.walker_motion import simulated_seconds
-from ..seed import check_seed, check_whole_number, resolve_seed
+from ..seed import (
+    TRAFFIC_SOURCE_STREAM,
+    check_seed,
+    check_whole_number,
+    derived_seed,
+    resolve_seed,
+)
 from ..traffic.base import check_background_speed
 from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
@@ -147,9 +153,11 @@ class LaneletRegion:
 
     Only lanelets a vehicle drives on count: a crosswalk, walkway, stairs,
     road shoulder, bicycle lane or parking lot is never part of a region,
-    whatever the constraints say
-    (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.is_road`,
-    the test vehicle routes use).  Those have no vehicle successor, so "no
+    whatever the constraints say, as for every lanelet constraint
+    (:func:`~autoware_carla_scenario.sweeper.constraints.find_matching_lanelets`
+    keeps only those
+    :meth:`~autoware_carla_scenario.route.geometry.MapFeatures.is_road`
+    accepts, as the test vehicle routes do).  Those have no vehicle successor, so "no
     successor" alone would put every crosswalk in a sink and remove a vehicle
     driving over it; and a source would place vehicles across the road.
 
@@ -159,26 +167,40 @@ class LaneletRegion:
     the map the run loaded, so an action can be built before the map is --
     from a Hydra config, for instance.
 
+    *name* says whose region it is in the log; one that matches no vehicle
+    lanelet is a warning, unless *warn_if_empty* is false (a source's copy of
+    its sink's region, #2765: a map with no dead ends has no sink, which the
+    sink itself already says).
+
     Raises:
         ValueError: when *constraints* is empty, is neither a list nor a
             single mapping, or holds an item that is not a constraint.
     """
 
     _ids: Optional[list[int]]
+    _name: str
+    _warn_if_empty: bool
 
-    def __init__(self, constraints: Constraints) -> None:
+    def __init__(
+        self,
+        constraints: Constraints,
+        *,
+        name: str = "Background traffic region",
+        warn_if_empty: bool = True,
+    ) -> None:
         parsed = parse_constraints(constraints)
         if not parsed:
             raise ValueError("a lanelet region needs at least one constraint")
         self._constraints = parsed
         self._ids: Optional[list[int]] = None
+        self._name = name
+        self._warn_if_empty = warn_if_empty
 
     @property
     def lanelet_ids(self) -> list[int]:
         """The matching vehicle lanelet IDs, sorted."""
         if self._ids is None:
             from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-            from ..route.geometry import MapFeatures  # noqa: PLC0415
             from ..sweeper.constraints import (  # noqa: PLC0415
                 Constraint,
                 find_matching_lanelets,
@@ -193,13 +215,20 @@ class LaneletRegion:
                 parsed = list(self._constraints)
             manager = MapManager.get_instance()
             lanelet_map = manager.lanelet_map
-            matched = find_matching_lanelets(parsed, lanelet_map, manager.routing_graph)
-            self._ids = [
-                lanelet_id
-                for lanelet_id in matched
-                if MapFeatures.is_road(lanelet_map.laneletLayer[lanelet_id])
-            ]
-            logger.info("Background traffic region: %d lanelet(s)", len(self._ids))
+            # Vehicle lanelets only: find_matching_lanelets keeps no other.
+            self._ids = find_matching_lanelets(
+                parsed, lanelet_map, manager.routing_graph
+            )
+            if self._ids or not self._warn_if_empty:
+                logger.info("%s: %d lanelet(s)", self._name, len(self._ids))
+            else:
+                # A source places nothing on it and a sink removes nothing:
+                # said, rather than a run without the traffic it asked for
+                # and no word why (#2765: a source wholly inside its sink).
+                logger.warning(
+                    "%s: the constraints match no vehicle lanelet on this map",
+                    self._name,
+                )
         return self._ids
 
     def contains(self, x: float, y: float, z: Optional[float] = None) -> bool:
@@ -285,15 +314,33 @@ class TrafficSourceAction(_BackendAction):
         max_vehicles: The most background vehicles on the road at once -- this
             source's and any other's -- past which it adds none; ``None`` for
             no limit.
-        speed_kmh: The speed each drives at, at most: the traffic model may
-            hold it below that (a queue, a bend, a red light).  At least
+        speed_kmh: The speed each drives at: the traffic model may hold it
+            below that (a queue, a bend, a red light), and SUMO also caps it
+            at its lane's speed limit times its speed factor, where the
+            TrafficManager does not (``spawn_background``).  At least
             :data:`~autoware_carla_scenario.constants.MIN_BACKGROUND_SPEED_KMH`
             (1 km/h) and finite: a vehicle that never moves is no traffic.
         min_gap_m: The least distance from a new vehicle to any other one.
         blueprint: CARLA blueprint, or ``None`` for the backend's own.
         seed: Seeds the choice of lanelet and position, for a reproducible run;
             ``None`` (default) takes the run's seed
-            (:mod:`~autoware_carla_scenario.seed`).
+            (:mod:`~autoware_carla_scenario.seed`).  The draws come from a
+            stream of the seed keyed by *label*
+            (:func:`~autoware_carla_scenario.seed.derived_seed`), not from
+            the seed itself: two sources given the same seed -- or both
+            following the run's -- place apart, and none draws what the
+            traffic backend draws from the run's seed for how its vehicles
+            drive (#2798).  The same seed and label place the same.
+        avoid: A sink's constraints, which the source keeps clear of: no
+            lanelet they match is part of its region, and a spot on one of
+            their lanelets -- where a lanelet of the region overlaps it in
+            shape, without sharing its id -- is not taken, so the sink does
+            not remove a vehicle on its next tick that the source has just
+            placed (#2765).  Where the two do not overlap, in lanelet ids or
+            in shape, the source's lanelets are the same, in the same order,
+            and so are its seeded draws.  It holds for the whole of the
+            source's run, also once the sink has stopped.  ``None`` (default)
+            or an empty list avoids nothing.
         label, condition, timing, once, until, reissue: as for
             :class:`~autoware_carla_scenario.actions.base.BaseAction`, except
             that with no *until* it runs until the scenario ends.  It reissues
@@ -309,13 +356,15 @@ class TrafficSourceAction(_BackendAction):
     """
 
     _region: LaneletRegion
+    _avoid: Optional[LaneletRegion]
     _initial: int
     _rate: float
     _max: Optional[int]
     _speed_kmh: float
     _min_gap: float
     _blueprint: Optional[str]
-    _seed: int
+    _seed: int  # the seed given, or the run's
+    _stream_seed: int  # what _rng is seeded with: derived_seed of _seed
     _rng: random.Random
     _handles: set[str]
     _started: bool
@@ -333,6 +382,7 @@ class TrafficSourceAction(_BackendAction):
         min_gap_m: float = 15.0,
         blueprint: Optional[str] = None,
         seed: Optional[int] = None,
+        avoid: Optional[Constraints] = None,
         label: str = "traffic_source",
         condition: Optional[BaseCondition] = None,
         timing: TickTiming = TickTiming.PRE_TICK,
@@ -370,7 +420,30 @@ class TrafficSourceAction(_BackendAction):
             until=until,
             reissue=reissue,
         )
-        self._region = LaneletRegion(constraints)
+        name = f"{type(self).__name__} '{self.label}'"
+        # Refused when empty before the avoided ones are added: with them the
+        # list is never empty, and [] would take every road lanelet (#2191).
+        own = parse_constraints(constraints)
+        if not own:
+            raise ValueError("a lanelet region needs at least one constraint")
+        avoided = [] if avoid is None else parse_constraints(avoid, "avoid")
+        if avoided:
+            from ..sweeper.constraints import (  # noqa: PLC0415
+                AndConstraint,
+                NotConstraint,
+            )
+
+            # Anded with the source's own: find_matching_lanelets gives the
+            # lanelets sorted, so dropping the avoided ones leaves the rest in
+            # their order (#2765).
+            outside = NotConstraint(constraint=AndConstraint(tuple(avoided)))
+            self._region = LaneletRegion([*own, outside], name=name)
+            self._avoid: Optional[LaneletRegion] = LaneletRegion(
+                avoided, name=f"{name}, avoided", warn_if_empty=False
+            )
+        else:
+            self._region = LaneletRegion(own, name=name)
+            self._avoid = None
         self._initial = initial_vehicles
         self._rate = vehicles_per_minute / 60.0
         self._max = max_vehicles
@@ -378,7 +451,8 @@ class TrafficSourceAction(_BackendAction):
         self._min_gap = min_gap_m
         self._blueprint = blueprint
         self._seed = resolve_seed(seed)
-        self._rng = random.Random(self._seed)
+        self._stream_seed = derived_seed(self._seed, TRAFFIC_SOURCE_STREAM, self.label)
+        self._rng = random.Random(self._stream_seed)
         self._handles: set[str] = set()
         self._started = False
         self._last_time: Optional[float] = None
@@ -390,7 +464,7 @@ class TrafficSourceAction(_BackendAction):
         BaseAction.reset(
             self
         )  # named: Codon 0.19 cannot dispatch super() two classes up
-        self._rng = random.Random(self._seed)
+        self._rng = random.Random(self._stream_seed)
         self._handles = set()
         self._started = False
         self._last_time = None
@@ -465,6 +539,11 @@ class TrafficSourceAction(_BackendAction):
             else:
                 s = length / 2
             pose = to_carla_world(Lanelet2Pose(lanelet_id=lanelet_id, s=s))
+            # On a lanelet of the region that overlaps an avoided one: the
+            # sink would remove the vehicle on its next tick (#2765).
+            avoid = self._avoid
+            if avoid is not None and avoid.contains(pose.x, pose.y, pose.z):
+                continue
             if _too_near(pose.x, pose.y, pose.z, occupied, self._min_gap):
                 continue
             handle: Optional[str] = None
@@ -530,7 +609,9 @@ class TrafficSinkAction(_BackendAction):
             until=until,
             reissue=reissue,
         )
-        self._region = LaneletRegion(constraints)
+        self._region = LaneletRegion(
+            constraints, name=f"{type(self).__name__} '{self.label}'"
+        )
         self.removed = 0
 
     def reset(self) -> None:

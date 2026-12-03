@@ -1,6 +1,6 @@
 [package]
 name = "jsonschema-value"
-version = "0.64.0"
+version = "0.64.1"
 description = "JSON value representations and semantics shared by the jsonschema validator and its bindings"
 readme = "README.md"
 rust-version.workspace = true
@@ -26,7 +26,7 @@ jsonb-testkit = ["jsonb"]
 json-text = ["serde_json"]
 macros = []
 conformance = []
-arbitrary-precision = ["serde_json/arbitrary_precision", "dep:num-bigint"]
+arbitrary-precision = ["serde_json/arbitrary_precision", "dep:num-bigint", "dep:fraction"]
 
 # `ahash`'s runtime RNG reaches for `getrandom`, which needs to be told which backend to use here.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -37,7 +37,7 @@ ahash.workspace = true
 bytecount = { version = "0.6", features = ["runtime-dispatch-simd"], optional = true }
 zmij = "1.0.23"
 memchr = "2"
-fraction = { version = "0.17", default-features = false, features = [
+fraction = { version = "0.17", default-features = false, optional = true, features = [
   "with-bigint",
 ] }
 num-bigint = { version = "0.4", optional = true }

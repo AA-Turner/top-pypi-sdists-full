@@ -99,9 +99,9 @@ def sync_detailed(
     holds it, and the previous one is cleared in the same transaction.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        column_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        column_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardColumnUpdate):
 
@@ -143,9 +143,9 @@ def sync(
     holds it, and the previous one is cleared in the same transaction.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        column_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        column_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardColumnUpdate):
 
@@ -182,9 +182,9 @@ async def asyncio_detailed(
     holds it, and the previous one is cleared in the same transaction.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        column_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        column_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardColumnUpdate):
 
@@ -224,9 +224,9 @@ async def asyncio(
     holds it, and the previous one is cleared in the same transaction.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        column_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        column_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardColumnUpdate):
 

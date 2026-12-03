@@ -9,8 +9,8 @@
 """Health state manager for Kubernetes-style probes.
 
 Pure Python, no external dependencies. Tracks liveness, readiness, and
-startup state with optional registered checks. Response format matches
-scalo-rs's built-in health endpoints.
+startup state with optional registered checks. A probe body is
+``{"status": ...}`` alone, the body scalo-rs's health endpoints send.
 
 Sync checks run via ``run_blocking`` with a per-check timeout to avoid
 stalling the event loop when called from async probe endpoints.
@@ -32,10 +32,13 @@ Usage::
 
 import asyncio
 import inspect
+import logging
 import threading
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Awaitable, Callable
+
+from .transitions import HealthLog
 
 # Per-check soft cap. Kubelet timeoutSeconds typically 3s; we default
 # the per-check budget to 2s so that even the slowest registered check
@@ -47,6 +50,11 @@ SyncCheck = Callable[[], CheckResult]
 AsyncCheck = Callable[[], Awaitable[CheckResult]]
 AnyCheck = SyncCheck | AsyncCheck
 
+# A check's failure: the reason as text, what it raised, or None when it passed.
+Failure = str | BaseException | None
+
+_LOG = logging.getLogger(__name__)
+
 
 class HealthStatus(StrEnum):
     """Health probe status values matching scalo-rs conventions."""
@@ -57,6 +65,16 @@ class HealthStatus(StrEnum):
     STARTING = "starting"
 
 
+@dataclass(frozen=True, slots=True)
+class _Check:
+    """A registered check, and the log of its transitions."""
+
+    name: str
+    fn: AnyCheck
+    timeout: float
+    log: HealthLog
+
+
 class HealthManager:
     """Track application health state for K8s probes.
 
@@ -65,22 +83,31 @@ class HealthManager:
     - **Liveness:** Is the process alive? Registered checks must all pass.
       No registered checks means alive (default).
     - **Readiness:** Can the service handle traffic? Requires explicit
-      ``set_ready()`` AND all registered readiness checks passing.
+      ``set_ready()`` AND all registered readiness checks passing. Before
+      ``set_started()`` or ``set_ready()`` the status is ``starting``, as
+      scalo-rs reports a service not yet handed control, and ``not_ready``
+      after.
     - **Startup:** Has initialisation completed? Requires explicit
       ``set_started()``.
 
     Checks may be sync (``Callable[[], bool]``) or async
     (``Callable[[], Awaitable[bool]]``). A check that raises, times
-    out, or returns falsy is treated as failing.
+    out, or returns falsy is treated as failing. A check's first failure
+    logs one warning naming the check and the reason, with credentials
+    masked, and its next pass logs one INFO line. A check gives its
+    reason by raising with it.
     """
 
     def __init__(self, default_check_timeout: float = DEFAULT_CHECK_TIMEOUT) -> None:
         self._default_timeout = default_check_timeout
         self._ready: bool = False
         self._started: bool = False
-        self._live_checks: list[tuple[str, AnyCheck, float]] = []
-        self._ready_checks: list[tuple[str, AnyCheck, float]] = []
+        self._live_checks: list[_Check] = []
+        self._ready_checks: list[_Check] = []
         self._lock = threading.Lock()
+
+    def _entry(self, kind: str, name: str, check: AnyCheck, timeout: float | None) -> _Check:
+        return _Check(name, check, timeout or self._default_timeout, HealthLog(_LOG, name, kind=kind))
 
     def register_live_check(
         self,
@@ -89,8 +116,9 @@ class HealthManager:
         per_check_timeout: float | None = None,
     ) -> None:
         """Register a named liveness check (sync or async)."""
+        entry = self._entry("liveness check", name, check, per_check_timeout)
         with self._lock:
-            self._live_checks.append((name, check, per_check_timeout or self._default_timeout))
+            self._live_checks.append(entry)
 
     def register_ready_check(
         self,
@@ -99,8 +127,9 @@ class HealthManager:
         per_check_timeout: float | None = None,
     ) -> None:
         """Register a named readiness check (sync or async)."""
+        entry = self._entry("readiness check", name, check, per_check_timeout)
         with self._lock:
-            self._ready_checks.append((name, check, per_check_timeout or self._default_timeout))
+            self._ready_checks.append(entry)
 
     def set_ready(self, ready: bool = True) -> None:
         """Set the readiness flag, which readiness also gates on its checks."""
@@ -127,128 +156,125 @@ class HealthManager:
         """
         with self._lock:
             checks = list(self._live_checks)
-        return all(self._run_check_sync(c, t) for _, c, t in checks) if checks else True
+        return all(self._run_check_sync(check) for check in checks)
 
     def is_ready(self) -> bool:
         """True if ready flag set AND all readiness checks pass. Sync-only callers."""
         with self._lock:
             ready_flag = self._ready
             checks = list(self._ready_checks)
-        if not ready_flag:
-            return False
-        return all(self._run_check_sync(c, t) for _, c, t in checks) if checks else True
+        return ready_flag and all(self._run_check_sync(check) for check in checks)
 
     def liveness_response(self) -> dict:
         """Sync probe response. Prefer ``liveness_response_async`` from async code."""
-        with self._lock:
-            checks = list(self._live_checks)
-        results = {name: self._run_check_sync(check, timeout) for name, check, timeout in checks}
-        alive = all(results.values()) if results else True
-        return self._build_response("alive" if alive else "not_alive", results)
+        return {"status": "alive" if self.is_live() else "not_alive"}
 
     def readiness_response(self) -> dict:
         """Sync probe response. Prefer ``readiness_response_async`` from async code."""
         with self._lock:
             ready_flag = self._ready
+            started = self._started
             checks = list(self._ready_checks)
-        results = {name: self._run_check_sync(check, timeout) for name, check, timeout in checks}
-        ready = ready_flag and (all(results.values()) if results else True)
-        return self._build_response("ready" if ready else "not_ready", results)
+        passed = ready_flag and all(self._run_check_sync(check) for check in checks)
+        return {"status": _readiness_status(ready_flag, passed, started)}
 
     def startup_response(self) -> dict:
         """Return the startup probe response, ``started`` once :meth:`set_started` has run."""
         with self._lock:
             started = self._started
-        return self._build_response("started" if started else "starting", {})
+        return {"status": "started" if started else "starting"}
 
     # --- async probe responses (preferred for FastAPI endpoints) ---
 
     async def liveness_response_async(self) -> dict:
         """Run all liveness checks concurrently with per-check timeouts."""
-        with self._lock:
-            checks = list(self._live_checks)
-        results = await self._run_checks_async(checks)
-        alive = all(results.values()) if results else True
-        return self._build_response("alive" if alive else "not_alive", results)
+        return {"status": "alive" if await self.is_live_async() else "not_alive"}
 
     async def readiness_response_async(self) -> dict:
         """Run all readiness checks concurrently with per-check timeouts."""
         with self._lock:
             ready_flag = self._ready
+            started = self._started
             checks = list(self._ready_checks)
-        results = await self._run_checks_async(checks)
-        ready = ready_flag and (all(results.values()) if results else True)
-        return self._build_response("ready" if ready else "not_ready", results)
+        passed = ready_flag and all(await self._run_checks_async(checks))
+        return {"status": _readiness_status(ready_flag, passed, started)}
 
     async def is_live_async(self) -> bool:
         """Return True if every liveness check passes, running them concurrently."""
         with self._lock:
             checks = list(self._live_checks)
-        results = await self._run_checks_async(checks)
-        return all(results.values()) if results else True
+        return all(await self._run_checks_async(checks))
 
     async def is_ready_async(self) -> bool:
         """Return True if the ready flag is set and every readiness check passes."""
         with self._lock:
             ready_flag = self._ready
             checks = list(self._ready_checks)
-        if not ready_flag:
-            return False
-        results = await self._run_checks_async(checks)
-        return all(results.values()) if results else True
+        return ready_flag and all(await self._run_checks_async(checks))
 
     # --- internals ---
 
-    async def _run_checks_async(self, checks: list[tuple[str, AnyCheck, float]]) -> dict[str, bool]:
+    async def _run_checks_async(self, checks: list[_Check]) -> list[bool]:
         """Run checks concurrently. Each check has its own timeout budget."""
         if not checks:
-            return {}
-        tasks = [asyncio.create_task(self._run_check_async(check, timeout)) for _, check, timeout in checks]
+            return []
+        tasks = [asyncio.create_task(self._run_check_async(check)) for check in checks]
         outcomes = await asyncio.gather(*tasks, return_exceptions=True)
-        return {
-            name: (outcome if isinstance(outcome, bool) else False)
-            for (name, _, _), outcome in zip(checks, outcomes, strict=True)
-        }
+        return [outcome is True for outcome in outcomes]
 
     @staticmethod
-    async def _run_check_async(check: AnyCheck, timeout: float) -> bool:
-        """Execute one check with timeout. Sync checks go via run_blocking."""
-        try:
-            async with asyncio.timeout(timeout):
-                if inspect.iscoroutinefunction(check):
-                    return bool(await check())
-                from scalo.concurrency import run_blocking
+    async def _run_check_async(check: _Check) -> bool:
+        """Run one check within its timeout and log what changed. Sync checks go via run_blocking."""
 
-                result = await run_blocking(check)
-                # A lambda or an object with an async __call__ hands back its coroutine unrun.
-                if inspect.isawaitable(result):
-                    result = await result
-                return bool(result)
-        except TimeoutError:
-            return False
-        except Exception:
-            return False
+        async def call() -> object:
+            if inspect.iscoroutinefunction(check.fn):
+                return await check.fn()
+            from scalo.concurrency import run_blocking
+
+            result = await run_blocking(check.fn)
+            # A lambda or an object with an async __call__ hands back its coroutine unrun.
+            return await result if inspect.isawaitable(result) else result
+
+        return await check.log.arecord(await _within(call(), check.timeout))
 
     @staticmethod
-    def _run_check_sync(check: AnyCheck, _timeout: float) -> bool:
+    def _run_check_sync(check: _Check) -> bool:
         """Sync execution path. Timeout NOT enforced -- sync callers accept blocking."""
+        failure: Failure
         try:
-            result = check()
+            result = check.fn()
             if inspect.isawaitable(result):
                 # Caller registered an async check but invoked the sync path.
                 # Run it on a fresh loop with timeout.
-                return bool(asyncio.run(asyncio.wait_for(result, _timeout)))
-            return bool(result)
-        except Exception:
-            return False
+                failure = asyncio.run(_within(result, check.timeout))
+            else:
+                failure = _verdict(result)
+        except Exception as fault:
+            failure = fault
+        return check.log.record(failure)
 
-    def _build_response(self, status: str, checks: dict[str, bool]) -> dict:
-        return {
-            "status": status,
-            "timestamp": self._now_rfc3339(),
-            "checks": checks,
-        }
 
-    @staticmethod
-    def _now_rfc3339() -> str:
-        return datetime.now(UTC).isoformat()
+async def _within(awaitable: Awaitable[object], timeout: float) -> Failure:
+    """Await a check's result within ``timeout`` seconds, and return its failure or None."""
+    scope = asyncio.timeout(timeout)
+    try:
+        async with scope:
+            return _verdict(await awaitable)
+    except TimeoutError as fault:
+        return f"timed out after {timeout:g}s" if scope.expired() else fault
+    except Exception as fault:
+        return fault
+
+
+def _verdict(result: object) -> Failure:
+    """Return None for a truthy check result, else the result as the reason."""
+    return None if result else f"returned {result!r}"
+
+
+def _readiness_status(ready_flag: bool, checks_passed: bool, started: bool) -> HealthStatus:
+    """Return the readiness status: ``starting`` until the app is started or marks itself ready."""
+    if ready_flag and checks_passed:
+        return HealthStatus.READY
+    if ready_flag or started:
+        return HealthStatus.NOT_READY
+    return HealthStatus.STARTING

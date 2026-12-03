@@ -87,18 +87,18 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceVendorProfile]:
     """Become a Zinner®.
 
-     docs/82 §7a. Self-service registration — until M1 a vendor row could only be created by staff in
-    admin, which is a marketplace whose seller half is reachable only by asking us.
+     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
+    a marketplace whose seller half is reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
 
-    ⛔⛔ **The organisation registered is the one the request targets** (D51530): body `org_id`, else
-    `X-Zinn-Org`, validated against the caller's scope — a named organisation the caller cannot act in
-    is `403 ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the
-    caller's one direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED`
-    rather than a guess (it used to take the first org by sorted id). ⛔ The row is always created
-    `registered` and never first-party: registering is not approval, and approval is not verification.
+    ⛔⛔ **The organisation registered is the one the request targets**: body `org_id`, else `X-Zinn-Org`,
+    validated against the caller's scope — a named organisation the caller cannot act in is `403
+    ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the caller's one
+    direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED` rather than a
+    guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
+    never first-party: registering is not approval, and approval is not verification.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -132,18 +132,18 @@ def sync(
 ) -> Error | MarketplaceVendorProfile | None:
     """Become a Zinner®.
 
-     docs/82 §7a. Self-service registration — until M1 a vendor row could only be created by staff in
-    admin, which is a marketplace whose seller half is reachable only by asking us.
+     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
+    a marketplace whose seller half is reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
 
-    ⛔⛔ **The organisation registered is the one the request targets** (D51530): body `org_id`, else
-    `X-Zinn-Org`, validated against the caller's scope — a named organisation the caller cannot act in
-    is `403 ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the
-    caller's one direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED`
-    rather than a guess (it used to take the first org by sorted id). ⛔ The row is always created
-    `registered` and never first-party: registering is not approval, and approval is not verification.
+    ⛔⛔ **The organisation registered is the one the request targets**: body `org_id`, else `X-Zinn-Org`,
+    validated against the caller's scope — a named organisation the caller cannot act in is `403
+    ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the caller's one
+    direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED` rather than a
+    guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
+    never first-party: registering is not approval, and approval is not verification.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -172,18 +172,18 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceVendorProfile]:
     """Become a Zinner®.
 
-     docs/82 §7a. Self-service registration — until M1 a vendor row could only be created by staff in
-    admin, which is a marketplace whose seller half is reachable only by asking us.
+     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
+    a marketplace whose seller half is reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
 
-    ⛔⛔ **The organisation registered is the one the request targets** (D51530): body `org_id`, else
-    `X-Zinn-Org`, validated against the caller's scope — a named organisation the caller cannot act in
-    is `403 ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the
-    caller's one direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED`
-    rather than a guess (it used to take the first org by sorted id). ⛔ The row is always created
-    `registered` and never first-party: registering is not approval, and approval is not verification.
+    ⛔⛔ **The organisation registered is the one the request targets**: body `org_id`, else `X-Zinn-Org`,
+    validated against the caller's scope — a named organisation the caller cannot act in is `403
+    ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the caller's one
+    direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED` rather than a
+    guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
+    never first-party: registering is not approval, and approval is not verification.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -215,18 +215,18 @@ async def asyncio(
 ) -> Error | MarketplaceVendorProfile | None:
     """Become a Zinner®.
 
-     docs/82 §7a. Self-service registration — until M1 a vendor row could only be created by staff in
-    admin, which is a marketplace whose seller half is reachable only by asking us.
+     Self-service registration — until M1 a vendor row could only be created by staff in admin, which is
+    a marketplace whose seller half is reachable only by asking us.
 
     ⭐ **Idempotent.** An org that is already registered gets `200` and its existing row, never a `409`:
     two members of one org pressing the button is an ordinary event.
 
-    ⛔⛔ **The organisation registered is the one the request targets** (D51530): body `org_id`, else
-    `X-Zinn-Org`, validated against the caller's scope — a named organisation the caller cannot act in
-    is `403 ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the
-    caller's one direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED`
-    rather than a guess (it used to take the first org by sorted id). ⛔ The row is always created
-    `registered` and never first-party: registering is not approval, and approval is not verification.
+    ⛔⛔ **The organisation registered is the one the request targets**: body `org_id`, else `X-Zinn-Org`,
+    validated against the caller's scope — a named organisation the caller cannot act in is `403
+    ORG_OUT_OF_SCOPE`, never re-routed. With none named it is the API key's org, else the caller's one
+    direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED` rather than a
+    guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
+    never first-party: registering is not approval, and approval is not verification.
 
     Args:
         x_zinn_org (UUID | Unset):

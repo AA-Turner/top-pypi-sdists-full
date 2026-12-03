@@ -78,6 +78,8 @@ class TestResourceListDataset(unittest.TestCase):
                                 column_id = '', 
                                 column_name = '', ), 
                             join_type = 'inner', ), 
+                        kind = 'tabular', 
+                        ml_task_type = 'regression', 
                         model_problem_type = 'regression', 
                         is_static = True, )
                     ],
@@ -132,6 +134,8 @@ class TestResourceListDataset(unittest.TestCase):
                                 column_id = '', 
                                 column_name = '', ), 
                             join_type = 'inner', ), 
+                        kind = 'tabular', 
+                        ml_task_type = 'regression', 
                         model_problem_type = 'regression', 
                         is_static = True, )
                     ],

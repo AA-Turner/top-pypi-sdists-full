@@ -24,6 +24,7 @@ else:
 
 __all__ = (
     "AgentSpacePreferenceKeyType",
+    "AgentSpaceRelationshipTypeType",
     "ApprovalActionTypeType",
     "ApprovalStatusType",
     "AuthFlowType",
@@ -84,6 +85,7 @@ __all__ = (
 
 
 AgentSpacePreferenceKeyType = Literal["elevatedActionsEnabled"]
+AgentSpaceRelationshipTypeType = Literal["consumer", "dependency", "lead", "member"]
 ApprovalActionTypeType = Literal["APPROVED", "REJECTED"]
 ApprovalStatusType = Literal["APPROVED", "PENDING", "REDEEMED", "REJECTED", "REVOKED"]
 AuthFlowType = Literal["iam", "idc", "idp"]
@@ -134,6 +136,7 @@ OrgSourceAccountReasonCodeType = Literal[
     "stackInstanceInoperable",
 ]
 PostRegisterServiceSupportedServiceType = Literal[
+    "agentspace",
     "azureidentity",
     "dynatrace",
     "eventChannel",
@@ -162,6 +165,7 @@ RemoteAgentAuthorizationMethodType = Literal["api-key", "bearer-token", "oauth-c
 ResourceConfigDnsResolutionType = Literal["IN_VPC", "PUBLIC"]
 SchedulerStateType = Literal["DISABLED", "ENABLED"]
 ServiceType = Literal[
+    "agentspace",
     "azure",
     "azuredevops",
     "azureidentity",
@@ -250,6 +254,7 @@ ServiceName = Literal[
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
@@ -329,6 +334,7 @@ ServiceName = Literal[
     "connecthealth",
     "connectparticipant",
     "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",

@@ -13,7 +13,7 @@ T = TypeVar("T", bound="AdsHistoryThresholds")
 
 @_attrs_define
 class AdsHistoryThresholds:
-    """History-import thresholds (za-159, docs/1006 §80); the Recommended defaults when returned as `recommended`.
+    """History-import thresholds; the Recommended defaults when returned as `recommended`.
 
     Attributes:
         window_days (int | Unset):

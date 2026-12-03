@@ -24,7 +24,7 @@ class SiteImportCreate:
         output (SiteImportOutput): What the import produces. Both are supported; neither is a default.
         source_domain (str): The domain whose archive to restore, or — for `archive_url` — the URL of the archive to
             migrate in.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         target_domain (str | Unset): The domain the result is served on. Defaults to `source_domain`.
         site_id (None | Unset | UUID): Restore into an existing site. Omit to produce a bundle and choose the target

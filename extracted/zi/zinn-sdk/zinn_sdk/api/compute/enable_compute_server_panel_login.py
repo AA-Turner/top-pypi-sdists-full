@@ -98,12 +98,12 @@ def sync_detailed(
 ) -> Response[EnableComputeServerPanelLoginResponse202 | Error]:
     """Enable one-click Plesk sign-in on this machine, with your consent.
 
-     PLESK-SSO self-serve (`docs/1112` §6). For a machine whose Plesk add-on is `active` but was
-    installed before one-click sign-in existed, so the server page shows no **Open Plesk**. With your
-    consent and a one-time access to the machine, the platform creates a Plesk API key on it that is
-    **bound to one address of ours** (the pinned egress for "Plesk on our servers"), proves it can mint
-    a single-use login, and stores it in Vault. **Open Plesk** then works for you and for our support,
-    every login single-use and audited.
+     PLESK-SSO self-serve. For a machine whose Plesk add-on is `active` but was installed before one-
+    click sign-in existed, so the server page shows no **Open Plesk**. With your consent and a one-time
+    access to the machine, the platform creates a Plesk API key on it that is **bound to one address of
+    ours** (the pinned egress for "Plesk on our servers"), proves it can mint a single-use login, and
+    stores it in Vault. **Open Plesk** then works for you and for our support, every login single-use
+    and audited.
 
     Requires `sites.view` and `sites.panel_access` — the key that already opens the panel. It changes no
     price.
@@ -119,7 +119,7 @@ def sync_detailed(
     access is deleted before it answers.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EnableComputeServerPanelLoginBody):
 
@@ -151,12 +151,12 @@ def sync(
 ) -> EnableComputeServerPanelLoginResponse202 | Error | None:
     """Enable one-click Plesk sign-in on this machine, with your consent.
 
-     PLESK-SSO self-serve (`docs/1112` §6). For a machine whose Plesk add-on is `active` but was
-    installed before one-click sign-in existed, so the server page shows no **Open Plesk**. With your
-    consent and a one-time access to the machine, the platform creates a Plesk API key on it that is
-    **bound to one address of ours** (the pinned egress for "Plesk on our servers"), proves it can mint
-    a single-use login, and stores it in Vault. **Open Plesk** then works for you and for our support,
-    every login single-use and audited.
+     PLESK-SSO self-serve. For a machine whose Plesk add-on is `active` but was installed before one-
+    click sign-in existed, so the server page shows no **Open Plesk**. With your consent and a one-time
+    access to the machine, the platform creates a Plesk API key on it that is **bound to one address of
+    ours** (the pinned egress for "Plesk on our servers"), proves it can mint a single-use login, and
+    stores it in Vault. **Open Plesk** then works for you and for our support, every login single-use
+    and audited.
 
     Requires `sites.view` and `sites.panel_access` — the key that already opens the panel. It changes no
     price.
@@ -172,7 +172,7 @@ def sync(
     access is deleted before it answers.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EnableComputeServerPanelLoginBody):
 
@@ -199,12 +199,12 @@ async def asyncio_detailed(
 ) -> Response[EnableComputeServerPanelLoginResponse202 | Error]:
     """Enable one-click Plesk sign-in on this machine, with your consent.
 
-     PLESK-SSO self-serve (`docs/1112` §6). For a machine whose Plesk add-on is `active` but was
-    installed before one-click sign-in existed, so the server page shows no **Open Plesk**. With your
-    consent and a one-time access to the machine, the platform creates a Plesk API key on it that is
-    **bound to one address of ours** (the pinned egress for "Plesk on our servers"), proves it can mint
-    a single-use login, and stores it in Vault. **Open Plesk** then works for you and for our support,
-    every login single-use and audited.
+     PLESK-SSO self-serve. For a machine whose Plesk add-on is `active` but was installed before one-
+    click sign-in existed, so the server page shows no **Open Plesk**. With your consent and a one-time
+    access to the machine, the platform creates a Plesk API key on it that is **bound to one address of
+    ours** (the pinned egress for "Plesk on our servers"), proves it can mint a single-use login, and
+    stores it in Vault. **Open Plesk** then works for you and for our support, every login single-use
+    and audited.
 
     Requires `sites.view` and `sites.panel_access` — the key that already opens the panel. It changes no
     price.
@@ -220,7 +220,7 @@ async def asyncio_detailed(
     access is deleted before it answers.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EnableComputeServerPanelLoginBody):
 
@@ -250,12 +250,12 @@ async def asyncio(
 ) -> EnableComputeServerPanelLoginResponse202 | Error | None:
     """Enable one-click Plesk sign-in on this machine, with your consent.
 
-     PLESK-SSO self-serve (`docs/1112` §6). For a machine whose Plesk add-on is `active` but was
-    installed before one-click sign-in existed, so the server page shows no **Open Plesk**. With your
-    consent and a one-time access to the machine, the platform creates a Plesk API key on it that is
-    **bound to one address of ours** (the pinned egress for "Plesk on our servers"), proves it can mint
-    a single-use login, and stores it in Vault. **Open Plesk** then works for you and for our support,
-    every login single-use and audited.
+     PLESK-SSO self-serve. For a machine whose Plesk add-on is `active` but was installed before one-
+    click sign-in existed, so the server page shows no **Open Plesk**. With your consent and a one-time
+    access to the machine, the platform creates a Plesk API key on it that is **bound to one address of
+    ours** (the pinned egress for "Plesk on our servers"), proves it can mint a single-use login, and
+    stores it in Vault. **Open Plesk** then works for you and for our support, every login single-use
+    and audited.
 
     Requires `sites.view` and `sites.panel_access` — the key that already opens the panel. It changes no
     price.
@@ -271,7 +271,7 @@ async def asyncio(
     access is deleted before it answers.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (EnableComputeServerPanelLoginBody):
 

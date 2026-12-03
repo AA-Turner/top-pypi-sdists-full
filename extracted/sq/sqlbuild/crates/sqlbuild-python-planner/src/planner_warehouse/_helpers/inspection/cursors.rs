@@ -5,6 +5,7 @@ use crate::planner_resolution::main::cursor::resolve_effective_timestamp_grain::
 use crate::planner_resolution::main::cursor::resolve_start_cursor_config::resolve_start_cursor_config;
 use crate::planner_resolution::main::safety::maximum_allowed_start::maximum_allowed_start;
 use crate::planner_strategy::main::lineage::resolve_lineage_reference::resolve_lineage_reference;
+use crate::planner_warehouse::_helpers::inspection::snapshot::lower;
 use crate::planner_warehouse::_helpers::inspection::watermarks::validate_watermark_column;
 use crate::planner_warehouse::constants::{
     CURSOR_ALGEBRA_ERROR, CURSOR_BATCH_SIZE, CURSOR_TYPE_INTEGER, CURSOR_TYPE_TIMESTAMP,
@@ -433,13 +434,15 @@ fn collect_models<'py>(
             None => None,
         };
         let target_info = existing_relations.get_item(&name_value)?;
-        let qualified = native_field(&sqlbuild_python_project::compiled_views::main::compiled_models::destination::destination(&model)?, "qualified_name")?;
+        let destination =
+            sqlbuild_python_project::compiled_views::main::compiled_models::destination::destination(&model)?;
+        let qualified = native_field(&destination, "qualified_name")?;
         if let Some(redirected) = redirected.filter(|value| !value.is_none()) {
             target_tag = Some(format!("{model_name}__target__max"));
             target_relation = Some(redirected.extract::<String>()?);
         } else if !qualified.is_none()
             && let Some(info) = target_info
-            && native_field(&info, "name")?.eq(&name_value)?
+            && lower(&native_field(&info, "name")?)? == lower(&native_field(&destination, "name")?)?
         {
             if target_has_cursor_column(
                 py,

@@ -8,6 +8,7 @@ boot and runtime reconfiguration, so both build agents through one path.
 
 from __future__ import annotations
 
+import glob
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -54,6 +55,7 @@ from .config import (
     resolve_skills_dirs,
 )
 from .html import show_html
+from .goal import GOAL_ROUNDS, Goal
 from .introspection import Introspection
 from .mcp import MCPBook, SettingsMCP
 from .search import search_tool
@@ -108,12 +110,15 @@ class Deployment:
     * ``home`` — ``--home``: lovia's home, holding memory and the general
       workspace (and ``config.json`` and the chat history, which the CLI
       opens itself).
+    * ``originals`` — where the files' earlier versions are kept
+      (:mod:`lovia.web.originals`); ``None`` keeps none.
     """
 
     workspace: str | None = "."
     readonly: bool = False
     lock_workspace: bool = False
     home: Path = DEFAULT_HOME
+    originals: Path | None = None
 
     def general_workspace(self) -> Path:
         """Where chats that belong to no project work (and where ``lovia
@@ -436,13 +441,19 @@ def _home_secrets(deployment: Deployment) -> tuple[str, ...]:
     it in the default home, and a ``--home`` elsewhere — inside the
     workspace, even — is named here. The record of which project MCP
     servers are on is the person's decision to make: an agent that could
-    write it would turn its own server on.
+    write it would turn its own server on. The files' earlier versions are
+    what a restore writes back: an agent that could write them would choose
+    what a restore puts there — wherever the database is, since full access
+    writes outside the workspace.
     """
     home = deployment.home.expanduser()
-    decisions = ((home / DECISIONS_FILE).resolve().as_posix(),)
+    own = [(home / DECISIONS_FILE).resolve().as_posix()]
+    if deployment.originals is not None:
+        # A pattern: a ``[``, ``*`` or ``?`` in the path must match itself.
+        own.append(glob.escape(deployment.originals.resolve().as_posix()))
     if home == DEFAULT_HOME.expanduser():
-        return decisions
-    return (config_path(home).resolve().with_suffix(".*").as_posix(), *decisions)
+        return tuple(own)
+    return (config_path(home).resolve().with_suffix(".*").as_posix(), *own)
 
 
 def build_agent(
@@ -456,6 +467,7 @@ def build_agent(
     mcp: MCPBook | None = None,
     project_mcp: ProjectMCP | None = None,
     customize: Customize | None = None,
+    originals: Plugin | None = None,
 ) -> Agent[Any]:
     """The agent ``lovia web`` serves, from ``config`` on ``provider``.
 
@@ -465,6 +477,8 @@ def build_agent(
     one. ``mcp`` records how each MCP server's connections go and where a
     run reports one it started without (``ConfigRuntime`` passes its own);
     ``project_mcp`` is which of a project's own servers are turned on.
+    ``originals`` (:class:`~lovia.web.originals.FileOriginals`) goes on the
+    agent and its background child alike.
     ``customize`` (``default_app``'s) has the last word on the agent and on
     its background child, each under the name it was built with.
     The core ``Agent.name`` is :data:`DEFAULT_AGENT_ID`: what chats store.
@@ -490,6 +504,9 @@ def build_agent(
     # over the app's store so it writes the rows the scheduler polls.
     plugins.append(Scheduling(store))
     plugins.append(Introspection())
+    plugins.append(Goal())
+    if originals is not None:
+        plugins.append(originals)
     if spec.memory:
         if memory is None:
             memory = resolve_memory(True, deployment.home / "memory")
@@ -510,7 +527,8 @@ def build_agent(
         # assistant minus the plugins that must not ride along: Subagents
         # itself (no recursive spawning), Scheduling (a child schedules
         # nothing), and Memory (a task transcript is not user memory) —
-        # Skills and Todo are basic capabilities a delegated task needs.
+        # Skills and Todo are basic capabilities a delegated task needs, and
+        # a task's writes keep their originals as the chat's own do.
         # ask_human is likewise parent-only (added below): a delegated
         # background task has no operator watching to answer it. A fork is
         # this assistant itself, refused those same tools by name
@@ -521,7 +539,9 @@ def build_agent(
             model=provider,
             retry=retry,
             context_policy=policy,
-            plugins=[p for p in plugins if isinstance(p, (Skills, Todo))],
+            plugins=[
+                p for p in plugins if isinstance(p, (Skills, Todo)) or p is originals
+            ],
             tools=tools,
             workspace=workspace,
         )
@@ -531,13 +551,12 @@ def build_agent(
         # model a spawn may pick, by profile id as a chat picks one: the
         # task runner puts it on (web/subagents.py). A Settings change
         # rebuilds this agent, and the list with it.
-        ids = [p.id for p in config.models]
         plugins.append(
             Subagents(
                 [_customized(child, customize)],
                 max_concurrent=3,
-                fork=True,
-                models=ids if len(ids) > 1 else (),
+                allow_fork=True,
+                models=_model_notes(config) if len(config.models) > 1 else (),
             )
         )
     if question_channel is not None:
@@ -553,6 +572,7 @@ def build_agent(
         plugins=plugins,
         tools=tools,
         workspace=workspace,
+        output_continue_limit=GOAL_ROUNDS,
     )
     # This agent only ever runs in the bundled UI, so declare what it renders —
     # untold, models assume plain text and refuse to embed images. Static, so
@@ -565,9 +585,24 @@ def build_agent(
     return _customized(agent, customize)
 
 
+def _model_notes(config: WebConfig) -> dict[str, str]:
+    """What the assistant is told of each model a spawn may pick, by profile
+    id: its model string, whether it is the default, and the profile's own
+    note. Not its display name: Settings says that one is for show only."""
+    notes: dict[str, str] = {}
+    for p in config.models:
+        parts = [p.model]
+        if p.id == config.roles.chat:
+            parts.append("the default")
+        if p.note:
+            parts.append(p.note)
+        notes[p.id] = "; ".join(parts)
+    return notes
+
+
 def on_model(
     agent: Agent[Any],
-    provider: Provider,
+    provider: Provider | str,
     profile: ModelProfile,
     vision_tool: Tool | None,
 ) -> Agent[Any]:

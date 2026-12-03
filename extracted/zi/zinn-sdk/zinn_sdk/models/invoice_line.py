@@ -15,26 +15,23 @@ T = TypeVar("T", bound="InvoiceLine")
 
 @_attrs_define
 class InvoiceLine:
-    """One line of a legal invoice or credit note (docs/34 §6) — **write-once and frozen at issue**, so it is the amount
-    and rate that were actually billed, never a live recomputation. Distinct from `OrderLine`: an order line records
-    what was bought (its kind, what it provisioned, its metadata); an invoice line records what was charged and at what
-    tax rate.
+    """One line of a legal invoice or credit note — **write-once and frozen at issue**, so it is the amount and rate that
+    were actually billed, never a live recomputation. Distinct from `OrderLine`: an order line records what was bought
+    (its kind, what it provisioned, its metadata); an invoice line records what was charged and at what tax rate.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             description (str):
             quantity (int):
             unit_amount_minor (int):
             discount_minor (int):
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
-            tax_rate_bps (int): The captured rate in basis points (20% = 2000), frozen at issue (docs/34 §1.4).
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
+            tax_rate_bps (int): The captured rate in basis points (20% = 2000), frozen at issue.
             tax_amount_minor (int):
-            tax_treatment (TaxTreatment): How a line was taxed, captured at issue and never recomputed (docs/34 §2.2).
-                `not_registered` means no registration of the seller covered the supply date. An order placed through a
-                partner's checkout (PBN.LTD's V1) is Zinn Digital®'s sale and is rated by the same rules (s1014 TAX2, owner
-                2026-10-22).
-            tax_service_type (str | Unset): `electronically_supplied` or `general_service`, frozen at issue (#1480) — the
+            tax_treatment (TaxTreatment): How a line was taxed, captured at issue and never recomputed. `not_registered`
+                means no registration of the seller covered the supply date. An order placed through a partner's checkout
+                (PBN.LTD's V1) is Zinn Digital®'s sale and is rated by the same rules (s1014 TAX2, owner 2026-10-22).
+            tax_service_type (str | Unset): `electronically_supplied` or `general_service`, frozen at issue — the
                 classification that decided **where** this line was supplied. Blank on documents issued before it existed; those
                 were all `not_registered` at 0%, so nobody classified them and inventing one now would put historical money on a
                 return nobody chose.

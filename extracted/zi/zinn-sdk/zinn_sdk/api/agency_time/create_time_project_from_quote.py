@@ -82,11 +82,11 @@ def sync_detailed(
 ) -> Response[Error | TimeProjectFromQuoteResult]:
     """Start a project from a free-quote request.
 
-     Zinn Digital®'s own organisation only (docs/670 §2). In one transaction: the requester becomes a
-    client (found by e-mail, or created, carrying the request's country), a project board is opened with
-    the brief, a time project is linked to both in the quoted currency, the quoted price becomes a
-    fixed-price task, and the request is marked `won` — which is what stops the admin queue's charge
-    conversion and the draft-from-quote invoice billing the same job again.
+     Zinn Digital®'s own organisation only. In one transaction: the requester becomes a client (found by
+    e-mail, or created, carrying the request's country), a project board is opened with the brief, a
+    time project is linked to both in the quoted currency, the quoted price becomes a fixed-price task,
+    and the request is marked `won` — which is what stops the admin queue's charge conversion and the
+    draft-from-quote invoice billing the same job again.
 
     Requires `agency.time.manage` in the organisation **and** the `quotes.manage` staff permission the
     admin queue requires. Idempotent per request: a second call returns the project the first one made,
@@ -121,11 +121,11 @@ def sync(
 ) -> Error | TimeProjectFromQuoteResult | None:
     """Start a project from a free-quote request.
 
-     Zinn Digital®'s own organisation only (docs/670 §2). In one transaction: the requester becomes a
-    client (found by e-mail, or created, carrying the request's country), a project board is opened with
-    the brief, a time project is linked to both in the quoted currency, the quoted price becomes a
-    fixed-price task, and the request is marked `won` — which is what stops the admin queue's charge
-    conversion and the draft-from-quote invoice billing the same job again.
+     Zinn Digital®'s own organisation only. In one transaction: the requester becomes a client (found by
+    e-mail, or created, carrying the request's country), a project board is opened with the brief, a
+    time project is linked to both in the quoted currency, the quoted price becomes a fixed-price task,
+    and the request is marked `won` — which is what stops the admin queue's charge conversion and the
+    draft-from-quote invoice billing the same job again.
 
     Requires `agency.time.manage` in the organisation **and** the `quotes.manage` staff permission the
     admin queue requires. Idempotent per request: a second call returns the project the first one made,
@@ -155,11 +155,11 @@ async def asyncio_detailed(
 ) -> Response[Error | TimeProjectFromQuoteResult]:
     """Start a project from a free-quote request.
 
-     Zinn Digital®'s own organisation only (docs/670 §2). In one transaction: the requester becomes a
-    client (found by e-mail, or created, carrying the request's country), a project board is opened with
-    the brief, a time project is linked to both in the quoted currency, the quoted price becomes a
-    fixed-price task, and the request is marked `won` — which is what stops the admin queue's charge
-    conversion and the draft-from-quote invoice billing the same job again.
+     Zinn Digital®'s own organisation only. In one transaction: the requester becomes a client (found by
+    e-mail, or created, carrying the request's country), a project board is opened with the brief, a
+    time project is linked to both in the quoted currency, the quoted price becomes a fixed-price task,
+    and the request is marked `won` — which is what stops the admin queue's charge conversion and the
+    draft-from-quote invoice billing the same job again.
 
     Requires `agency.time.manage` in the organisation **and** the `quotes.manage` staff permission the
     admin queue requires. Idempotent per request: a second call returns the project the first one made,
@@ -192,11 +192,11 @@ async def asyncio(
 ) -> Error | TimeProjectFromQuoteResult | None:
     """Start a project from a free-quote request.
 
-     Zinn Digital®'s own organisation only (docs/670 §2). In one transaction: the requester becomes a
-    client (found by e-mail, or created, carrying the request's country), a project board is opened with
-    the brief, a time project is linked to both in the quoted currency, the quoted price becomes a
-    fixed-price task, and the request is marked `won` — which is what stops the admin queue's charge
-    conversion and the draft-from-quote invoice billing the same job again.
+     Zinn Digital®'s own organisation only. In one transaction: the requester becomes a client (found by
+    e-mail, or created, carrying the request's country), a project board is opened with the brief, a
+    time project is linked to both in the quoted currency, the quoted price becomes a fixed-price task,
+    and the request is marked `won` — which is what stops the admin queue's charge conversion and the
+    draft-from-quote invoice billing the same job again.
 
     Requires `agency.time.manage` in the organisation **and** the `quotes.manage` staff permission the
     admin queue requires. Idempotent per request: a second call returns the project the first one made,

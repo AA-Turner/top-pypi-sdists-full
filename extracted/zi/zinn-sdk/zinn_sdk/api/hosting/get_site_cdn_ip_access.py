@@ -96,11 +96,14 @@ def sync_detailed(
      Addresses on `allow` skip every other firewall rule for the site (country block, flood challenge,
     the customer's own rules); addresses on `block` are refused at the edge. Scoped to the site's own
     hostnames (and `www.` only when that name is the site's), never the whole zone. `supported` is
-    `false` when the site's CDN cannot express firewall rules. A site on a shared preview zone is
-    refused with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
+    `false` when the site's CDN cannot express firewall rules. `block_asns` are whole networks (AS
+    numbers) refused at the edge; an address on `allow` still gets through. `asn_presets` maps each one-
+    click preset key (`datacentre`: data-centre and VPN-exit networks, never a search crawler's, a
+    webhook sender's or our own fleet's) to its AS numbers. A site on a shared preview zone is refused
+    with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -132,11 +135,14 @@ def sync(
      Addresses on `allow` skip every other firewall rule for the site (country block, flood challenge,
     the customer's own rules); addresses on `block` are refused at the edge. Scoped to the site's own
     hostnames (and `www.` only when that name is the site's), never the whole zone. `supported` is
-    `false` when the site's CDN cannot express firewall rules. A site on a shared preview zone is
-    refused with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
+    `false` when the site's CDN cannot express firewall rules. `block_asns` are whole networks (AS
+    numbers) refused at the edge; an address on `allow` still gets through. `asn_presets` maps each one-
+    click preset key (`datacentre`: data-centre and VPN-exit networks, never a search crawler's, a
+    webhook sender's or our own fleet's) to its AS numbers. A site on a shared preview zone is refused
+    with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -163,11 +169,14 @@ async def asyncio_detailed(
      Addresses on `allow` skip every other firewall rule for the site (country block, flood challenge,
     the customer's own rules); addresses on `block` are refused at the edge. Scoped to the site's own
     hostnames (and `www.` only when that name is the site's), never the whole zone. `supported` is
-    `false` when the site's CDN cannot express firewall rules. A site on a shared preview zone is
-    refused with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
+    `false` when the site's CDN cannot express firewall rules. `block_asns` are whole networks (AS
+    numbers) refused at the edge; an address on `allow` still gets through. `asn_presets` maps each one-
+    click preset key (`datacentre`: data-centre and VPN-exit networks, never a search crawler's, a
+    webhook sender's or our own fleet's) to its AS numbers. A site on a shared preview zone is refused
+    with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -197,11 +206,14 @@ async def asyncio(
      Addresses on `allow` skip every other firewall rule for the site (country block, flood challenge,
     the customer's own rules); addresses on `block` are refused at the edge. Scoped to the site's own
     hostnames (and `www.` only when that name is the site's), never the whole zone. `supported` is
-    `false` when the site's CDN cannot express firewall rules. A site on a shared preview zone is
-    refused with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
+    `false` when the site's CDN cannot express firewall rules. `block_asns` are whole networks (AS
+    numbers) refused at the edge; an address on `allow` still gets through. `asn_presets` maps each one-
+    click preset key (`datacentre`: data-centre and VPN-exit networks, never a search crawler's, a
+    webhook sender's or our own fleet's) to its AS numbers. A site on a shared preview zone is refused
+    with `422` (`refusal.edge.siteUsesSharedPreview2`). Requires `sites.view`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

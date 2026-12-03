@@ -101,7 +101,7 @@ def sync_detailed(
     page; a page is never a cap on the answer. This never calls a provider, so it is free to read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         since (str | Unset):
         before (str | Unset):
@@ -145,7 +145,7 @@ def sync(
     page; a page is never a cap on the answer. This never calls a provider, so it is free to read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         since (str | Unset):
         before (str | Unset):
@@ -184,7 +184,7 @@ async def asyncio_detailed(
     page; a page is never a cap on the answer. This never calls a provider, so it is free to read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         since (str | Unset):
         before (str | Unset):
@@ -226,7 +226,7 @@ async def asyncio(
     page; a page is never a cap on the answer. This never calls a provider, so it is free to read.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         since (str | Unset):
         before (str | Unset):

@@ -83,15 +83,15 @@ def sync_detailed(
 ) -> Response[Error | OrderGuestPostSiteResponse201]:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     FEEDORDER (owner 2026-11-26, docs/1309 §6): a guest-post site is a real order. This reserves a
-    package for the chosen offer that only the caller's org can buy (`reserved_for_org_id`) and returns
-    its id; nothing is charged here. The caller pays through the ordinary basket (`addCartLine` with
-    kind `marketplace_package` and this `listing_package_id`, then checkout); payment creates the order,
-    the marketplace sale (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again
-    before paying returns the same package. A site that leaves the catalogue or changes its price before
-    payment is refused at the basket (`SITE_GONE`); after payment the order line is held for staff,
-    never auto-refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-
-    Org`). An unknown site or offer index is 404.
+     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+    caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
+    pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
+    `listing_package_id`, then checkout); payment creates the order, the marketplace sale
+    (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again before paying
+    returns the same package. A site that leaves the catalogue or changes its price before payment is
+    refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
+    refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
+    unknown site or offer index is 404.
 
     Args:
         site_uid (str):
@@ -125,15 +125,15 @@ def sync(
 ) -> Error | OrderGuestPostSiteResponse201 | None:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     FEEDORDER (owner 2026-11-26, docs/1309 §6): a guest-post site is a real order. This reserves a
-    package for the chosen offer that only the caller's org can buy (`reserved_for_org_id`) and returns
-    its id; nothing is charged here. The caller pays through the ordinary basket (`addCartLine` with
-    kind `marketplace_package` and this `listing_package_id`, then checkout); payment creates the order,
-    the marketplace sale (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again
-    before paying returns the same package. A site that leaves the catalogue or changes its price before
-    payment is refused at the basket (`SITE_GONE`); after payment the order line is held for staff,
-    never auto-refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-
-    Org`). An unknown site or offer index is 404.
+     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+    caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
+    pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
+    `listing_package_id`, then checkout); payment creates the order, the marketplace sale
+    (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again before paying
+    returns the same package. A site that leaves the catalogue or changes its price before payment is
+    refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
+    refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
+    unknown site or offer index is 404.
 
     Args:
         site_uid (str):
@@ -162,15 +162,15 @@ async def asyncio_detailed(
 ) -> Response[Error | OrderGuestPostSiteResponse201]:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     FEEDORDER (owner 2026-11-26, docs/1309 §6): a guest-post site is a real order. This reserves a
-    package for the chosen offer that only the caller's org can buy (`reserved_for_org_id`) and returns
-    its id; nothing is charged here. The caller pays through the ordinary basket (`addCartLine` with
-    kind `marketplace_package` and this `listing_package_id`, then checkout); payment creates the order,
-    the marketplace sale (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again
-    before paying returns the same package. A site that leaves the catalogue or changes its price before
-    payment is refused at the basket (`SITE_GONE`); after payment the order line is held for staff,
-    never auto-refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-
-    Org`). An unknown site or offer index is 404.
+     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+    caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
+    pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
+    `listing_package_id`, then checkout); payment creates the order, the marketplace sale
+    (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again before paying
+    returns the same package. A site that leaves the catalogue or changes its price before payment is
+    refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
+    refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
+    unknown site or offer index is 404.
 
     Args:
         site_uid (str):
@@ -202,15 +202,15 @@ async def asyncio(
 ) -> Error | OrderGuestPostSiteResponse201 | None:
     """Start buying a guest post on one site — reserves the caller's own package to pay for.
 
-     FEEDORDER (owner 2026-11-26, docs/1309 §6): a guest-post site is a real order. This reserves a
-    package for the chosen offer that only the caller's org can buy (`reserved_for_org_id`) and returns
-    its id; nothing is charged here. The caller pays through the ordinary basket (`addCartLine` with
-    kind `marketplace_package` and this `listing_package_id`, then checkout); payment creates the order,
-    the marketplace sale (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again
-    before paying returns the same package. A site that leaves the catalogue or changes its price before
-    payment is refused at the basket (`SITE_GONE`); after payment the order line is held for staff,
-    never auto-refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-
-    Org`). An unknown site or offer index is 404.
+     a guest-post site is a real order. This reserves a package for the chosen offer that only the
+    caller's org can buy (`reserved_for_org_id`) and returns its id; nothing is charged here. The caller
+    pays through the ordinary basket (`addCartLine` with kind `marketplace_package` and this
+    `listing_package_id`, then checkout); payment creates the order, the marketplace sale
+    (`listMarketplacePurchases`) and an order ticket. Ordering the same offer again before paying
+    returns the same package. A site that leaves the catalogue or changes its price before payment is
+    refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
+    refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
+    unknown site or offer index is 404.
 
     Args:
         site_uid (str):

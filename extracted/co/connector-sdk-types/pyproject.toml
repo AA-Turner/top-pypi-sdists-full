@@ -34,7 +34,7 @@ all = ["connector-sdk-types[dev]"]
 Documentation = "https://docs.lumos.com/reference/the-lumos-connector-api"
 
 [build-system]
-requires = ["setuptools >= 77.0.3"]
+requires = ["setuptools>=84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]

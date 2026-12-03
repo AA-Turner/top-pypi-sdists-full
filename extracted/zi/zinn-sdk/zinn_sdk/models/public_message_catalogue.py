@@ -17,7 +17,7 @@ T = TypeVar("T", bound="PublicMessageCatalogue")
 class PublicMessageCatalogue:
     """
     Attributes:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         messages (PublicMessageCatalogueMessages): The catalogue, **nested** — `nav.link.pbn` arrives as three levels of
             object, not as a dotted key — because the consumer is `next-intl`, which reads this shape directly. It is the
             same shape as the committed `marketplace-web/messages/<locale>.json`, and it must stay so: the site merges one

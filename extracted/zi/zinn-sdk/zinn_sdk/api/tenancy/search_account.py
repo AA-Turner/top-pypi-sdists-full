@@ -89,18 +89,18 @@ def sync_detailed(
     org_id: UUID | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> Response[AccountSearchResult | Error]:
-    """Find the caller's own sites, domains, tickets and invoices by name.
+    """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
      The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
-    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
-    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
-    characters returns no items.
+    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
+    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
+    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
+    than two characters returns no items.
 
     Args:
         q (str):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -131,18 +131,18 @@ def sync(
     org_id: UUID | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> AccountSearchResult | Error | None:
-    """Find the caller's own sites, domains, tickets and invoices by name.
+    """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
      The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
-    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
-    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
-    characters returns no items.
+    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
+    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
+    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
+    than two characters returns no items.
 
     Args:
         q (str):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -168,18 +168,18 @@ async def asyncio_detailed(
     org_id: UUID | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> Response[AccountSearchResult | Error]:
-    """Find the caller's own sites, domains, tickets and invoices by name.
+    """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
      The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
-    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
-    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
-    characters returns no items.
+    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
+    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
+    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
+    than two characters returns no items.
 
     Args:
         q (str):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:
@@ -208,18 +208,18 @@ async def asyncio(
     org_id: UUID | Unset = UNSET,
     x_zinn_org: UUID | Unset = UNSET,
 ) -> AccountSearchResult | Error | None:
-    """Find the caller's own sites, domains, tickets and invoices by name.
+    """Find the caller's own sites, servers, domains, tickets and invoices by name.
 
      The dashboard command menu's search (P2-048). Returns at most five of each kind the caller may view
-    (sites and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a kind the
-    caller cannot view is not searched. Fenced like each kind's own list and narrowed to the selected
-    org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter than two
-    characters returns no items.
+    (sites, servers and domains need `sites.view`, tickets `tickets.view`, invoices `billing.view`); a
+    kind the caller cannot view is not searched. Fenced like each kind's own list and narrowed to the
+    selected org, so another tenant's row matches nothing. Deleted sites are excluded. A query shorter
+    than two characters returns no items.
 
     Args:
         q (str):
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         x_zinn_org (UUID | Unset):
 
     Raises:

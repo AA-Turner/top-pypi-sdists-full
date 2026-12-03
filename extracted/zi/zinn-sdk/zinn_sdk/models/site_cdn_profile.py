@@ -23,8 +23,7 @@ class SiteCdnProfile:
     """The recommended edge configuration for a site, the provider's live state, and the drift between them.
 
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         profile (str): Which recommended profile applies to this site, chosen by product line — `footprint_free` caches
             HTML aggressively, `mainstream` leaves that decision to the origin.
         settings_supported (bool): Whether this site's CDN can express the profile's zone settings.

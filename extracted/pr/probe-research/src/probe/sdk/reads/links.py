@@ -33,8 +33,7 @@ _ROUTES = {
 DASHBOARD_URL_ENV = "PROBE_DASHBOARD_URL"
 
 
-#: The hosted dashboard moved from research.prbe.ai to platform.prbe.ai; the API host kept its name.
-_LEGACY_HOSTED_SITE = "research.prbe.ai"
+#: The hosted dashboard (moved from research.prbe.ai); every hosted API name gives it.
 _HOSTED_SITE = "platform.prbe.ai"
 
 
@@ -43,22 +42,25 @@ def _derive(api_base_url: str) -> str | None:
     """Dashboard origin implied by an API base URL, or None if it implies none.
 
     Only an ``api.`` label on an https host is read (``api.platform.prbe.ai`` ->
-    ``platform.prbe.ai``). The hosted API keeps its old name, so ``api.research.prbe.ai`` also
-    gives ``platform.prbe.ai``: research.prbe.ai only redirects there now. A plain host, bare IP, in-cluster Service or localhost
-    API may have its dashboard elsewhere or nowhere, so nothing else is inferred.
+    ``platform.prbe.ai``). An https URL on any hosted API host (``settings.hosted``: ``api.prbe.ai``,
+    ``api.research.prbe.ai``), whatever its path or port, gives ``platform.prbe.ai``: research.prbe.ai only
+    redirects there now. A plain host, bare IP, in-cluster Service or localhost API may have its dashboard
+    elsewhere or nowhere, so nothing else is inferred.
 
     Cached: the MCP annotates every node of every browse response.
     """
+    from probe.sdk.settings.hosted import is_hosted_api_host
+
     parts = urlsplit(api_base_url)
     # http:// is in-cluster/localhost, never a public dashboard.
     if parts.scheme != "https" or not parts.hostname:
         return None
+    if is_hosted_api_host(api_base_url):
+        return f"https://{_HOSTED_SITE}"
     host = parts.hostname
     if not host.startswith("api."):
         return None
     remainder = host[len("api.") :]
-    if remainder == _LEGACY_HOSTED_SITE:
-        remainder = _HOSTED_SITE
     # `api.` alone or `api.localhost` leaves nothing addressable.
     if "." not in remainder:
         return None

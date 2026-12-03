@@ -15,6 +15,12 @@ from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject
 
 from .constants import Subtype, Widget
+from .errors import (
+    InvalidInputError,
+    UnsupportedFeatureValueError,
+    field_label,
+    translating,
+)
 from .field_tree import detach_field
 from .hooks import update_field_readonly
 from .image import get_draw_image_resolutions, get_image_dimensions
@@ -26,6 +32,8 @@ from .middleware.radio import Radio
 from .middleware.signature import Signature
 from .middleware.text import Text
 from .patterns import (
+    get_on_state,
+    get_widget_field,
     get_widget_key,
     get_widget_type,
     is_pushbutton,
@@ -40,45 +48,47 @@ from .watermark import create_watermarks_and_draw, merge_watermarks_with_pdf
 
 def signature_image_handler(
     widget: dict, middleware: Signature | Image, images_to_draw: list
-) -> bool:
+) -> None:
     """Handles signature and image widgets by extracting image data and preparing it for drawing.
 
     This function processes signature and image widgets found in a PDF form. It extracts the
     image data from the widget's middleware and prepares it for drawing on the form. The
     function calculates the position and dimensions of the image based on the widget's
     properties and the `preserve_aspect_ratio` setting. The image data is then stored in a
-    list for later drawing. Widgets without image data are left unchanged and report that
-    no image needs to be drawn.
+    list for later drawing. Filling calls it only for a widget with a value, so it always
+    adds an image.
 
     Args:
         widget (dict): The widget dictionary representing the signature or image field.
         middleware (Signature | Image): The middleware object containing the image data and properties.
         images_to_draw (list): A list to store image data for drawing.
 
-    Returns:
-        bool: True if any image is to be drawn, False otherwise.
+    Raises:
+        InvalidInputError: If the image can't be read, such as a path that
+            doesn't exist, or data that isn't an image. It names the field,
+            is also the `OSError` that reading it raised, such as
+            `FileNotFoundError` or PIL's `UnidentifiedImageError`, and has
+            that error as its cause.
     """
-    stream = middleware.stream
-    any_image_to_draw = False
-    if stream is not None:
-        any_image_to_draw = True
-        image_width, image_height = (
-            get_image_dimensions(stream) if middleware.preserve_aspect_ratio else (0, 0)
-        )
-        x, y, width, height = get_draw_image_resolutions(
-            widget, middleware.preserve_aspect_ratio, image_width, image_height
-        )
-        images_to_draw.append(
-            {
-                "stream": stream,
-                "x": x,
-                "y": y,
-                "width": width,
-                "height": height,
-            }
-        )
-
-    return any_image_to_draw
+    # the image is decoded even when its size isn't used, so data that isn't
+    # an image fails here, naming the field, rather than when it is drawn
+    with translating(InvalidInputError, field_label(middleware.name, middleware)):
+        stream = cast(bytes, middleware.stream)  # the widget has a value
+        image_width, image_height = get_image_dimensions(stream)
+    if not middleware.preserve_aspect_ratio:
+        image_width, image_height = 0, 0
+    x, y, width, height = get_draw_image_resolutions(
+        widget, middleware.preserve_aspect_ratio, image_width, image_height
+    )
+    images_to_draw.append(
+        {
+            "stream": stream,
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+        }
+    )
 
 
 def _is_filled_by(widget: WIDGET_TYPES, annot: DictionaryObject) -> bool:
@@ -155,7 +165,8 @@ def update_widget(
 
     any_image_to_draw = False
     if isinstance(widget, (Signature, Image)):
-        any_image_to_draw = signature_image_handler(annot, widget, images_to_draw_page)
+        signature_image_handler(annot, widget, images_to_draw_page)
+        any_image_to_draw = True
     elif type(widget) is Checkbox:
         update_checkbox_value(annot, widget.value)
     elif isinstance(widget, Radio):
@@ -210,11 +221,18 @@ def fill(
     images, and signatures. A field of another type than the widget under its key,
     such as a checkbox with the short name of a radio group, keeps its value, and a
     radio group fills only its own options. Once every page is visited, the
-    option at a radio group's index is selected, and the other widgets of its
-    field are cleared, including those that the field's `/Kids` doesn't list.
-    A checkbox, text field, or dropdown whose value wasn't supplied, and is
-    still the one the PDF holds, isn't written again, as `is_unchanged`
-    describes. A text field or dropdown that is written loses its
+    option at a radio group's index is selected, and the other options of its
+    key are cleared, with the other widgets of their fields, including those
+    that a field's `/Kids` doesn't list. Radio fields that share a short name
+    are one group, so the fields of the other options get the value /Off,
+    but only when the group's value is supplied or isn't the one the PDF
+    holds, `held_value`; otherwise only the selected option's field is
+    written, so a fill that leaves the key keeps every field's selection.
+    An option without an on state, as `get_on_state` describes, can't be
+    selected. A checkbox without one is filled as `update_checkbox_value`
+    describes. A checkbox, text field, or dropdown whose value wasn't
+    supplied, and is still the one the PDF holds, isn't written again, as
+    `is_unchanged` describes. A text field or dropdown that is written loses its
     appearance, unless appearance streams are generated. It can set fields read-only during
     filling, and when images or signatures are present it removes only the widgets
     whose images were prepared, including their field-tree entries, and returns a
@@ -237,6 +255,10 @@ def fill(
         tuple: A tuple containing the filled PDF as bytes and the image-drawn
                stream as bytes when an image or signature was drawn. The second
                tuple item is None when no image drawing is needed.
+
+    Raises:
+        UnsupportedFeatureError: If the radio option to select has no on
+            state. The error names the field and is also a `ValueError`.
     """
     out = PdfWriter(BytesIO(template))
     write_values = {
@@ -281,12 +303,26 @@ def fill(
                 ]
                 detach_field(out, annot)
 
-    # every option is known now, so the other widgets of the selected
-    # option's field are cleared on any page
+    # every option is known now, so the other options of the key, and the
+    # other widgets of their fields, are cleared on any page
     for key, options in radio_options.items():
-        index = cast(int, widgets[key].value)
+        widget = widgets[key]
+        index = cast(int, widget.value)
         if index < len(options):
-            update_radio_value(options[index], options)
+            selected = options[index]
+            state = get_on_state(selected)
+            if state is None:
+                msg = (
+                    f"{field_label(key, widget)}: Cannot select option "
+                    f"{index}: its normal appearance (/N) has no on state."
+                )
+                raise UnsupportedFeatureValueError(msg)
+            if key not in supplied and widget.value == widget.held_value:
+                # the caller left the selection as the PDF holds it, so the
+                # other fields with the key keep theirs
+                field = get_widget_field(selected)
+                options = [each for each in options if get_widget_field(each) is field]
+            update_radio_value(selected, state, options)
 
     with BytesIO() as f:
         out.write(f)

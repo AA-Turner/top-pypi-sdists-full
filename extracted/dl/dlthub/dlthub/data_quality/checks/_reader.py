@@ -1,59 +1,92 @@
+from typing import Optional, Sequence, Union
+
 import dlt
-from dlt.common.libs.sqlglot import normalize_query_identifiers
-from dlt.common.schema.typing import C_DLT_LOAD_ID, C_DLT_LOADS_TABLE_LOAD_ID
 from sqlglot import expressions as sge
 
 from dlthub.data_quality.storage import (
+    CHECKED_LOAD_ID_COL,
+    CHECK_DATA_TYPE_COL,
+    CHECK_DESCRIPTION_COL,
+    CHECK_ID_COL,
+    CHECK_OUTCOME_COL,
+    CHECK_THRESHOLD_COL,
+    CHECK_VALUE_COL,
     DLT_CHECKS_TABLE_NAME,
+    METRIC_ID_COL,
+    METRIC_IDS_COL,
+    SCHEMA_NAME_COL,
     TABLE_NAME_COL,
     QUALIFIED_CHECK_NAME_COL,
     ROW_COUNT_COL,
     CHECK_SUCCESS_COUNT_COL,
     CHECK_SUCCESS_RATE_COL,
 )
+from dlthub.data_quality._pipeline import ResultsTable, resolve_schema_names
 
 
-# TODO implement filtering and selection options;
-# should be simpler once we can execute query via `dataset.table(...)`
 def read_check(
     dataset: dlt.Dataset,
     *,
-    table: str | None = None,
+    table: Optional[str] = None,
+    schema_names: Union[str, Sequence[str], None] = None,
+    load_ids: Optional[Sequence[str]] = None,
 ) -> dlt.Relation:
-    """Read check results from the _dlt_checks table.
+    """Read check results computed on `dataset`, most recent first.
+
+    A check result points to the metric values it was evaluated on: `metric_id` and
+    `_dlt_load_id` identify them in `read_metrics`.
 
     Args:
-        dataset: The dlt.Dataset to query
-        table: Table name for table-level checks, None for all checks
+        dataset (dlt.Dataset): Dataset on which checks were computed.
+        table (Optional[str]): Read results of checks on this table.
+        schema_names (Union[str, Sequence[str], None]): Read results computed on these
+            schemas. By default on the schemas of `dataset`, or on all schemas when it has none
+            ie. it belongs to a pipeline that loads only results. Results stored without a
+            schema name are always read.
+        load_ids (Optional[Sequence[str]]): Read results written by these loads only.
+
+    Returns:
+        dlt.Relation: Rows with load id, load time and the columns of the check results table.
     """
-    naming = dataset.schema.naming
-    where_condition = None
-    if table:
-        where_condition = sge.Column(this=TABLE_NAME_COL).eq(sge.Literal.string(table))
+    return select_check_results(
+        dataset,
+        table=table,
+        schema_names=resolve_schema_names(dataset, schema_names),
+        load_ids=load_ids,
+    )
 
-    loads_table = dataset.schema.loads_table_name
-    query = sge.select(
-        C_DLT_LOAD_ID,
-        sge.Column(this="inserted_at").as_("loaded_at"),
-        TABLE_NAME_COL,
-        QUALIFIED_CHECK_NAME_COL,
-        ROW_COUNT_COL,
-        CHECK_SUCCESS_COUNT_COL,
-        CHECK_SUCCESS_RATE_COL,
-    ).from_(DLT_CHECKS_TABLE_NAME)
 
-    if where_condition:
-        query = query.where(where_condition)
-
-    query = query.join(
-        loads_table,
-        on=sge.Column(this=C_DLT_LOADS_TABLE_LOAD_ID, table=loads_table).eq(
-            sge.Column(this=C_DLT_LOAD_ID, table=DLT_CHECKS_TABLE_NAME)
-        ),
-        join_type="left",
-    ).order_by(sge.Column(this=C_DLT_LOAD_ID, table=DLT_CHECKS_TABLE_NAME).desc())
-
-    # normalize identifiers for the destination's naming convention
-    normalized_query = normalize_query_identifiers(query, naming)
-    # bypass schema binding since data quality tables are not in the dataset schema
-    return dataset.query(normalized_query, _execute_raw_query=True)
+def select_check_results(
+    dataset: dlt.Dataset,
+    *,
+    table: Optional[str] = None,
+    schema_names: Optional[Sequence[str]] = None,
+    load_ids: Optional[Sequence[str]] = None,
+) -> dlt.Relation:
+    """Check results computed on `dataset`, see `read_check`. Results of all schemas when
+    `schema_names` is `None`."""
+    results = ResultsTable(dataset, DLT_CHECKS_TABLE_NAME)
+    selection = [
+        results.column(TABLE_NAME_COL),
+        results.column(QUALIFIED_CHECK_NAME_COL),
+        results.column(ROW_COUNT_COL),
+        results.column(CHECK_SUCCESS_COUNT_COL),
+        results.column(CHECK_SUCCESS_RATE_COL),
+        results.selected_or_null(CHECKED_LOAD_ID_COL, "text"),
+        results.selected_or_null(SCHEMA_NAME_COL, "text"),
+        results.selected_or_null(CHECK_ID_COL, "text"),
+        results.selected_or_null(METRIC_ID_COL, "text"),
+        # a json column, a text NULL stands in tables that do not have it
+        results.selected_or_null(METRIC_IDS_COL, "text"),
+        results.selected_or_null(CHECK_OUTCOME_COL, "text"),
+        results.selected_or_null(CHECK_VALUE_COL, "text"),
+        results.selected_or_null(CHECK_THRESHOLD_COL, "text"),
+        results.selected_or_null(CHECK_DATA_TYPE_COL, "text"),
+        results.selected_or_null(CHECK_DESCRIPTION_COL, "text"),
+    ]
+    conditions = results.build_conditions(
+        table_name=dataset.schema.naming.normalize_tables_path(table) if table else None,
+        schema_names=schema_names,
+        load_ids=load_ids,
+    )
+    return results.query(selection, sge.and_(*conditions) if conditions else None)

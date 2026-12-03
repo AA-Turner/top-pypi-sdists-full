@@ -36,7 +36,7 @@ pub(super) enum ConfigSyncResponseType {
 
 impl ConfigSyncResponseType {
     pub(super) fn from_headers(data: &ResponseData) -> Option<Self> {
-        if is_true_header(data, "x-cache-hit") {
+        if data.confirmed_no_update || is_true_header(data, "x-cache-hit") {
             return Some(Self::NoUpdate);
         }
         data.get_header_ref("x-deltas-used").map(|_| Self::Delta)

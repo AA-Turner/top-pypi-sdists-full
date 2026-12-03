@@ -35,6 +35,7 @@ def _get_kwargs(
     sort: list[ListPipelineStatsSortType0Item] | None | Unset = UNSET,
     order: list[ListPipelineStatsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
+    recent_pipeline_runs_limit: int | None | Unset = UNSET,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {}
 
@@ -135,6 +136,13 @@ def _get_kwargs(
         json_cursor = cursor
     params["cursor"] = json_cursor
 
+    json_recent_pipeline_runs_limit: int | None | Unset
+    if isinstance(recent_pipeline_runs_limit, Unset):
+        json_recent_pipeline_runs_limit = UNSET
+    else:
+        json_recent_pipeline_runs_limit = recent_pipeline_runs_limit
+    params["recent_pipeline_runs_limit"] = json_recent_pipeline_runs_limit
+
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
@@ -209,6 +217,7 @@ def sync_detailed(
     sort: list[ListPipelineStatsSortType0Item] | None | Unset = UNSET,
     order: list[ListPipelineStatsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
+    recent_pipeline_runs_limit: int | None | Unset = UNSET,
 ) -> Response[ErrorResponse | ListPagePipelineStatsResponse]:
     """ListPipelineOverview
 
@@ -216,7 +225,8 @@ def sync_detailed(
     time range `[start, end)`. Most recently run first by default.
 
     Search with `q` over the pipeline name, filter on what a row displays, and sort
-    with paired `sort` and `order` lists.
+    with paired `sort` and `order` lists. `recent_pipeline_runs_limit` attaches that many of
+    each pipeline's newest runs in the time range.
 
     Args:
         workspace_id (UUID):
@@ -245,6 +255,8 @@ def sync_detailed(
         cursor (None | str | Unset): Opaque cursor from a previous response's `next_cursor`;
             returns the rows after it under the same `sort` and `order`. Mutually exclusive with
             `offset`.
+        recent_pipeline_runs_limit (int | None | Unset): Attach this many of each row's newest
+            pipeline runs in the time range.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -267,6 +279,7 @@ def sync_detailed(
         sort=sort,
         order=order,
         cursor=cursor,
+        recent_pipeline_runs_limit=recent_pipeline_runs_limit,
     )
 
     response = client.get_httpx_client().request(
@@ -292,6 +305,7 @@ def sync(
     sort: list[ListPipelineStatsSortType0Item] | None | Unset = UNSET,
     order: list[ListPipelineStatsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
+    recent_pipeline_runs_limit: int | None | Unset = UNSET,
 ) -> ErrorResponse | ListPagePipelineStatsResponse | None:
     """ListPipelineOverview
 
@@ -299,7 +313,8 @@ def sync(
     time range `[start, end)`. Most recently run first by default.
 
     Search with `q` over the pipeline name, filter on what a row displays, and sort
-    with paired `sort` and `order` lists.
+    with paired `sort` and `order` lists. `recent_pipeline_runs_limit` attaches that many of
+    each pipeline's newest runs in the time range.
 
     Args:
         workspace_id (UUID):
@@ -328,6 +343,8 @@ def sync(
         cursor (None | str | Unset): Opaque cursor from a previous response's `next_cursor`;
             returns the rows after it under the same `sort` and `order`. Mutually exclusive with
             `offset`.
+        recent_pipeline_runs_limit (int | None | Unset): Attach this many of each row's newest
+            pipeline runs in the time range.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -351,6 +368,7 @@ def sync(
         sort=sort,
         order=order,
         cursor=cursor,
+        recent_pipeline_runs_limit=recent_pipeline_runs_limit,
     ).parsed
 
 
@@ -370,6 +388,7 @@ async def asyncio_detailed(
     sort: list[ListPipelineStatsSortType0Item] | None | Unset = UNSET,
     order: list[ListPipelineStatsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
+    recent_pipeline_runs_limit: int | None | Unset = UNSET,
 ) -> Response[ErrorResponse | ListPagePipelineStatsResponse]:
     """ListPipelineOverview
 
@@ -377,7 +396,8 @@ async def asyncio_detailed(
     time range `[start, end)`. Most recently run first by default.
 
     Search with `q` over the pipeline name, filter on what a row displays, and sort
-    with paired `sort` and `order` lists.
+    with paired `sort` and `order` lists. `recent_pipeline_runs_limit` attaches that many of
+    each pipeline's newest runs in the time range.
 
     Args:
         workspace_id (UUID):
@@ -406,6 +426,8 @@ async def asyncio_detailed(
         cursor (None | str | Unset): Opaque cursor from a previous response's `next_cursor`;
             returns the rows after it under the same `sort` and `order`. Mutually exclusive with
             `offset`.
+        recent_pipeline_runs_limit (int | None | Unset): Attach this many of each row's newest
+            pipeline runs in the time range.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -428,6 +450,7 @@ async def asyncio_detailed(
         sort=sort,
         order=order,
         cursor=cursor,
+        recent_pipeline_runs_limit=recent_pipeline_runs_limit,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -451,6 +474,7 @@ async def asyncio(
     sort: list[ListPipelineStatsSortType0Item] | None | Unset = UNSET,
     order: list[ListPipelineStatsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
+    recent_pipeline_runs_limit: int | None | Unset = UNSET,
 ) -> ErrorResponse | ListPagePipelineStatsResponse | None:
     """ListPipelineOverview
 
@@ -458,7 +482,8 @@ async def asyncio(
     time range `[start, end)`. Most recently run first by default.
 
     Search with `q` over the pipeline name, filter on what a row displays, and sort
-    with paired `sort` and `order` lists.
+    with paired `sort` and `order` lists. `recent_pipeline_runs_limit` attaches that many of
+    each pipeline's newest runs in the time range.
 
     Args:
         workspace_id (UUID):
@@ -487,6 +512,8 @@ async def asyncio(
         cursor (None | str | Unset): Opaque cursor from a previous response's `next_cursor`;
             returns the rows after it under the same `sort` and `order`. Mutually exclusive with
             `offset`.
+        recent_pipeline_runs_limit (int | None | Unset): Attach this many of each row's newest
+            pipeline runs in the time range.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -511,5 +538,6 @@ async def asyncio(
             sort=sort,
             order=order,
             cursor=cursor,
+            recent_pipeline_runs_limit=recent_pipeline_runs_limit,
         )
     ).parsed

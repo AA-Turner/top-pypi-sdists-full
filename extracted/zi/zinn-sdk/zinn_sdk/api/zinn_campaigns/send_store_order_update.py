@@ -97,18 +97,18 @@ def sync_detailed(
 ) -> Response[Error | StoreOrderUpdateBooked]:
     """The store plugin sends one order's shopper an update from an approved template.
 
-     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). `kind` is one of the approved, translated templates (never free
-    text); the text goes to the order's own shopper, in their language, from the order's last event (a
-    phone number is never taken from the request). The update is a new event sent by the same durable
-    workflow as `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates
-    consent, the line and channel switches, good standing, the STOP opt-out, the spike pause, the own
-    sender and prepaid credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is
-    the idempotency key for the order, whatever the `kind`: a repeat (even with another `kind`) books
-    nothing and answers the FIRST update with `duplicate: true`. 403 when the account is on hold
-    (nothing is booked), 404 when the engine has no event for the order, 429 after five staff-sent
-    updates to one order in a day, 503 when the workflow service is down (the booking is kept; a retry
-    with the same `request_id` starts it).
+     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (`edit_shop_orders` in
+    WordPress). `kind` is one of the approved, translated templates (never free text); the text goes to
+    the order's own shopper, in their language, from the order's last event (a phone number is never
+    taken from the request). The update is a new event sent by the same durable workflow as
+    `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates consent, the line
+    and channel switches, good standing, the STOP opt-out, the spike pause, the own sender and prepaid
+    credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is the idempotency key
+    for the order, whatever the `kind`: a repeat (even with another `kind`) books nothing and answers
+    the FIRST update with `duplicate: true`. 403 when the account is on hold (nothing is booked), 404
+    when the engine has no event for the order, 429 after five staff-sent updates to one order in a day,
+    503 when the workflow service is down (the booking is kept; a retry with the same `request_id`
+    starts it).
 
     Args:
         ref (str):
@@ -142,18 +142,18 @@ def sync(
 ) -> Error | StoreOrderUpdateBooked | None:
     """The store plugin sends one order's shopper an update from an approved template.
 
-     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). `kind` is one of the approved, translated templates (never free
-    text); the text goes to the order's own shopper, in their language, from the order's last event (a
-    phone number is never taken from the request). The update is a new event sent by the same durable
-    workflow as `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates
-    consent, the line and channel switches, good standing, the STOP opt-out, the spike pause, the own
-    sender and prepaid credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is
-    the idempotency key for the order, whatever the `kind`: a repeat (even with another `kind`) books
-    nothing and answers the FIRST update with `duplicate: true`. 403 when the account is on hold
-    (nothing is booked), 404 when the engine has no event for the order, 429 after five staff-sent
-    updates to one order in a day, 503 when the workflow service is down (the booking is kept; a retry
-    with the same `request_id` starts it).
+     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (`edit_shop_orders` in
+    WordPress). `kind` is one of the approved, translated templates (never free text); the text goes to
+    the order's own shopper, in their language, from the order's last event (a phone number is never
+    taken from the request). The update is a new event sent by the same durable workflow as
+    `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates consent, the line
+    and channel switches, good standing, the STOP opt-out, the spike pause, the own sender and prepaid
+    credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is the idempotency key
+    for the order, whatever the `kind`: a repeat (even with another `kind`) books nothing and answers
+    the FIRST update with `duplicate: true`. 403 when the account is on hold (nothing is booked), 404
+    when the engine has no event for the order, 429 after five staff-sent updates to one order in a day,
+    503 when the workflow service is down (the booking is kept; a retry with the same `request_id`
+    starts it).
 
     Args:
         ref (str):
@@ -182,18 +182,18 @@ async def asyncio_detailed(
 ) -> Response[Error | StoreOrderUpdateBooked]:
     """The store plugin sends one order's shopper an update from an approved template.
 
-     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). `kind` is one of the approved, translated templates (never free
-    text); the text goes to the order's own shopper, in their language, from the order's last event (a
-    phone number is never taken from the request). The update is a new event sent by the same durable
-    workflow as `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates
-    consent, the line and channel switches, good standing, the STOP opt-out, the spike pause, the own
-    sender and prepaid credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is
-    the idempotency key for the order, whatever the `kind`: a repeat (even with another `kind`) books
-    nothing and answers the FIRST update with `duplicate: true`. 403 when the account is on hold
-    (nothing is booked), 404 when the engine has no event for the order, 429 after five staff-sent
-    updates to one order in a day, 503 when the workflow service is down (the booking is kept; a retry
-    with the same `request_id` starts it).
+     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (`edit_shop_orders` in
+    WordPress). `kind` is one of the approved, translated templates (never free text); the text goes to
+    the order's own shopper, in their language, from the order's last event (a phone number is never
+    taken from the request). The update is a new event sent by the same durable workflow as
+    `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates consent, the line
+    and channel switches, good standing, the STOP opt-out, the spike pause, the own sender and prepaid
+    credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is the idempotency key
+    for the order, whatever the `kind`: a repeat (even with another `kind`) books nothing and answers
+    the FIRST update with `duplicate: true`. 403 when the account is on hold (nothing is booked), 404
+    when the engine has no event for the order, 429 after five staff-sent updates to one order in a day,
+    503 when the workflow service is down (the booking is kept; a retry with the same `request_id`
+    starts it).
 
     Args:
         ref (str):
@@ -225,18 +225,18 @@ async def asyncio(
 ) -> Error | StoreOrderUpdateBooked | None:
     """The store plugin sends one order's shopper an update from an approved template.
 
-     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (docs/1297 §22.3,
-    `edit_shop_orders` in WordPress). `kind` is one of the approved, translated templates (never free
-    text); the text goes to the order's own shopper, in their language, from the order's last event (a
-    phone number is never taken from the request). The update is a new event sent by the same durable
-    workflow as `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates
-    consent, the line and channel switches, good standing, the STOP opt-out, the spike pause, the own
-    sender and prepaid credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is
-    the idempotency key for the order, whatever the `kind`: a repeat (even with another `kind`) books
-    nothing and answers the FIRST update with `duplicate: true`. 403 when the account is on hold
-    (nothing is booked), 404 when the engine has no event for the order, 429 after five staff-sent
-    updates to one order in a day, 503 when the workflow service is down (the booking is kept; a retry
-    with the same `request_id` starts it).
+     Store token only. Feeds the plugin's `zinn-ou/send-order-update` ability (`edit_shop_orders` in
+    WordPress). `kind` is one of the approved, translated templates (never free text); the text goes to
+    the order's own shopper, in their language, from the order's last event (a phone number is never
+    taken from the request). The update is a new event sent by the same durable workflow as
+    `ingestStoreEvents`, so every Campaigns guard applies: the shopper's order-updates consent, the line
+    and channel switches, good standing, the STOP opt-out, the spike pause, the own sender and prepaid
+    credit. Its outcome is read back with `getStoreOrderMessages`. `request_id` is the idempotency key
+    for the order, whatever the `kind`: a repeat (even with another `kind`) books nothing and answers
+    the FIRST update with `duplicate: true`. 403 when the account is on hold (nothing is booked), 404
+    when the engine has no event for the order, 429 after five staff-sent updates to one order in a day,
+    503 when the workflow service is down (the booking is kept; a retry with the same `request_id`
+    starts it).
 
     Args:
         ref (str):

@@ -22,7 +22,6 @@ def test_dashboard_open_bootstrap_defaults_true_without_admin(monkeypatch):
     )
 
     assert dashboard_env["DASHBOARD_ALLOW_OPEN_BOOTSTRAP"] == "true"
-    assert dashboard_env["OPENCLAW_ENABLED"] == "false"
     assert dashboard_env["ML_PIPELINE_ENABLED"] == "false"
 
 
@@ -116,7 +115,7 @@ def test_dashboard_docker_published_address(monkeypatch, host_bind, expected):
     monkeypatch.setattr(
         container_start,
         "_build_dashboard_runtime_env",
-        lambda **kw: {"OPENCLAW_ENABLED": "false"},
+        lambda **kw: {},
     )
     monkeypatch.setattr(container_start, "_build_service_run_command", lambda **kw: kw)
     stack = resolve_runtime_stack(stack_name="dashboard-bind-test", port_offset=100)
@@ -126,16 +125,16 @@ def test_dashboard_docker_published_address(monkeypatch, host_bind, expected):
         nofile_limit=1024,
         runtime_network_name="test-network",
         common_env={},
-        config_dir="/tmp/test-config",
         listener_port=8899,
-        openclaw_network_name=None,
         runtime_paths={
+            "instance_socket_dir": "/tmp/instance/socket",
             "log_spool_dashboard_mount": "/tmp/dashboard-log:/app/logs",
             "log_spool_root": "/tmp/logs",
             "active_recipe_root": "",
             "runtime_container_config": "/app/config.yaml",
             "container_recipe_store_dir": "/app/recipes",
             "log_spool_gid": "1000",
+            "recipe_store_gid": "1000",
         },
         stack_layout=stack,
         inherited_sensitive_env=set(),
@@ -207,3 +206,28 @@ def test_public_dashboard_rejects_disabled_bootstrap_without_admin(monkeypatch):
             listener_port=8899,
             stack_layout=resolve_runtime_stack(stack_name="test", port_offset=100),
         )
+
+
+def test_dashboard_allowed_origins_reaches_dashboard(monkeypatch):
+    origins = "http://192.168.1.10:8701,https://192.168.1.10:8701"
+    monkeypatch.setenv("DASHBOARD_ALLOWED_ORIGINS", origins)
+
+    dashboard_env = _build_dashboard_runtime_env(
+        common_env={},
+        listener_port=8899,
+        stack_layout=resolve_runtime_stack(stack_name="test", port_offset=100),
+    )
+
+    assert dashboard_env["DASHBOARD_ALLOWED_ORIGINS"] == origins
+
+
+def test_dashboard_allowed_origins_omitted_when_unset(monkeypatch):
+    monkeypatch.delenv("DASHBOARD_ALLOWED_ORIGINS", raising=False)
+
+    dashboard_env = _build_dashboard_runtime_env(
+        common_env={},
+        listener_port=8899,
+        stack_layout=resolve_runtime_stack(stack_name="test", port_offset=100),
+    )
+
+    assert "DASHBOARD_ALLOWED_ORIGINS" not in dashboard_env

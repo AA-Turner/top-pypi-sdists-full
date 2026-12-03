@@ -21,10 +21,8 @@ T = TypeVar("T", bound="AgencyBoardView")
 class AgencyBoardView:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         name (str):
         definition (AgencyBoardViewDefinition): The filters, grouping and search that make up one cut of a board. ⛔
             Unknown keys are DROPPED on save rather than refused, so a newer console's extra control does not 400 against an

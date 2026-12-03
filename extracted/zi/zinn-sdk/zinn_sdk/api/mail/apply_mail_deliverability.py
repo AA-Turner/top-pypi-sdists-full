@@ -103,13 +103,13 @@ def sync_detailed(
     apex MX is somebody else's - that is not a state to confirm past from this screen, because the
     customer's mail is being delivered today and this button must never be how that stops. When records
     would be **replaced**, answers `409` until `confirm: true` is sent, so a destructive apply is always
-    a deliberate second act (the confirm-gated shape #622 forced on DNS). Also `422`, writing nothing,
-    when the domain's DNS is managed by an external app (`dns_managed_externally` on the platform
-    domain, docs/845 §9). Requires `mail.manage`.
+    a deliberate second act (the confirm-gated shape forced on DNS). Also `422`, writing nothing, when
+    the domain's DNS is managed by an external app (`dns_managed_externally` on the platform domain).
+    Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailDeliverabilityApply | Unset):
 
     Raises:
@@ -144,13 +144,13 @@ def sync(
     apex MX is somebody else's - that is not a state to confirm past from this screen, because the
     customer's mail is being delivered today and this button must never be how that stops. When records
     would be **replaced**, answers `409` until `confirm: true` is sent, so a destructive apply is always
-    a deliberate second act (the confirm-gated shape #622 forced on DNS). Also `422`, writing nothing,
-    when the domain's DNS is managed by an external app (`dns_managed_externally` on the platform
-    domain, docs/845 §9). Requires `mail.manage`.
+    a deliberate second act (the confirm-gated shape forced on DNS). Also `422`, writing nothing, when
+    the domain's DNS is managed by an external app (`dns_managed_externally` on the platform domain).
+    Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailDeliverabilityApply | Unset):
 
     Raises:
@@ -180,13 +180,13 @@ async def asyncio_detailed(
     apex MX is somebody else's - that is not a state to confirm past from this screen, because the
     customer's mail is being delivered today and this button must never be how that stops. When records
     would be **replaced**, answers `409` until `confirm: true` is sent, so a destructive apply is always
-    a deliberate second act (the confirm-gated shape #622 forced on DNS). Also `422`, writing nothing,
-    when the domain's DNS is managed by an external app (`dns_managed_externally` on the platform
-    domain, docs/845 §9). Requires `mail.manage`.
+    a deliberate second act (the confirm-gated shape forced on DNS). Also `422`, writing nothing, when
+    the domain's DNS is managed by an external app (`dns_managed_externally` on the platform domain).
+    Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailDeliverabilityApply | Unset):
 
     Raises:
@@ -219,13 +219,13 @@ async def asyncio(
     apex MX is somebody else's - that is not a state to confirm past from this screen, because the
     customer's mail is being delivered today and this button must never be how that stops. When records
     would be **replaced**, answers `409` until `confirm: true` is sent, so a destructive apply is always
-    a deliberate second act (the confirm-gated shape #622 forced on DNS). Also `422`, writing nothing,
-    when the domain's DNS is managed by an external app (`dns_managed_externally` on the platform
-    domain, docs/845 §9). Requires `mail.manage`.
+    a deliberate second act (the confirm-gated shape forced on DNS). Also `422`, writing nothing, when
+    the domain's DNS is managed by an external app (`dns_managed_externally` on the platform domain).
+    Requires `mail.manage`.
 
     Args:
-        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        mail_service_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailDeliverabilityApply | Unset):
 
     Raises:

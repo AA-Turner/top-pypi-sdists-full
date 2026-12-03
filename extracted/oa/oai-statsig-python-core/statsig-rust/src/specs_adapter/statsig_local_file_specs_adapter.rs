@@ -77,8 +77,15 @@ impl StatsigLocalFileSpecsAdapter {
 
         let mut response = self
             .http_adapter
-            .fetch_hydrated_specs_from_network(specs_info, SpecsSyncTrigger::Manual)
+            .fetch_hydrated_specs(
+                specs_info,
+                SpecsSyncTrigger::Manual,
+                super::SpecsBody::Optional,
+            )
             .await?;
+        if response.data.confirmed_no_update {
+            return write_result;
+        }
         let data = response
             .data
             .read_to_string()

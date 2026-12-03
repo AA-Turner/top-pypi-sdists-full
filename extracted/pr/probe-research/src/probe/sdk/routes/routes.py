@@ -172,17 +172,17 @@ ROUTE_WORDS = frozenset("""
     members teams team scopes scope-options tokens service-tokens enrollment-tokens credentials
     capture-credential companion-credential credential-attachment-grants access-groups
     client-installations agents agent-actions-paused launches trials rules run-alerts decisions
-    directions intent features capabilities onboarding desktop settings options me server
+    directions intent features capabilities onboarding settings options me server
     shared share unshare undelete restore retire retry revert revoke reopen reproduce fork move
     mark pins pin-impact claim cancel extend refresh reconnect sync poll apply copied created
-    counts current latest live default deletion download export preview diff digest query read
+    counts current latest live default deletion download downloads export preview diff digest query read
     search sql browse gallery filing tree subtree upstream provenance usage uses views web wide
     work templates bundle by-hash coordinates contributors chart-opening base-state
     sandbox-state backfills best brief candidates commands compare connections edits example
     failures gc inherited keep media mirror name pulls readme releases
     ack activity agent-settings answer applied availability bundles capture capture-repair chat
     check client client-version command-check companion completions curve device-state
-    diagnostics directives documents enroll episode-rewards episode-task-history episodes evidence failure feedback find
+    diagnostics directives documents enroll episode-rewards episode-task-coverage episode-task-history episode-tasks episodes evidence failure feedback find
     gated-skills gpus head hints import-jobs ingest-state key-drops keys links logs owners people
     pings plan points-store profile projects-search publish queue-jobs records replies reports
     repositories settings-request stages stats stints tasks turns uninstall uninstalled

@@ -157,8 +157,8 @@ def sync_detailed(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (Any): Supply **either** `token` or `credentials`. ⛔ `token` is no longer required,
             because two of the six BYO DNS vendors have no single-token credential to put there:
@@ -239,8 +239,8 @@ def sync(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (Any): Supply **either** `token` or `credentials`. ⛔ `token` is no longer required,
             because two of the six BYO DNS vendors have no single-token credential to put there:
@@ -316,8 +316,8 @@ async def asyncio_detailed(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (Any): Supply **either** `token` or `credentials`. ⛔ `token` is no longer required,
             because two of the six BYO DNS vendors have no single-token credential to put there:
@@ -396,8 +396,8 @@ async def asyncio(
             form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (Any): Supply **either** `token` or `credentials`. ⛔ `token` is no longer required,
             because two of the six BYO DNS vendors have no single-token credential to put there:

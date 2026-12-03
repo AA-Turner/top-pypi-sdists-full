@@ -85,11 +85,11 @@ class AdsAccountConnection:
             listing — the customer's tickbox. Those campaigns get no "free" starter negatives and a "free" search there is
             not a waste class (judged on its spend like any other). [] = none, the default: "free" searches are blocked
             everywhere.
-        offer_profiles (AdsAccountConnectionOfferProfiles): OFFERFIT (docs/1006.d/features/za-261-offerfit.md): per
-            Google campaign id, what the campaign sells. `auto` is the profile the daily audit read from its ads, keywords
-            and landing pages (null until the first audit); `edit` is the customer's own words, which win when present.
-            Every search and own keyword is judged against the profile in force: a search judged off it is blocked EXACT
-            from its first click, an off-offer keyword, a tighter match type and a PHRASE negative are one-click proposals.
+        offer_profiles (AdsAccountConnectionOfferProfiles): per Google campaign id, what the campaign sells. `auto` is
+            the profile the daily audit read from its ads, keywords and landing pages (null until the first audit); `edit`
+            is the customer's own words, which win when present. Every search and own keyword is judged against the profile
+            in force: a search judged off it is blocked EXACT from its first click, an off-offer keyword, a tighter match
+            type and a PHRASE negative are one-click proposals.
         excluded_countries (list[str]): ZWASTE1 (za-175): countries this account never serves (ISO 3166-1 alpha-2). Each
             day every enabled campaign that does not already exclude one gets it as a negative location, through the
             `negatives` mode (approve-first unless Automatic).
@@ -99,12 +99,12 @@ class AdsAccountConnection:
             default) queues the exclusion for approval; `auto` makes it inside the `negatives` mode (a country in `markets`
             still waits for a person); `off` does not look. An account whose deeper signals recorded nothing is never
             judged.
-        country_cut_on (bool): COUNTRYCUT (owner 2026-10-30, docs/1006 §COUNTRYCUT) — on by default. Inside an enabled
-            campaign that serves several countries, a country with no sale is excluded from THAT campaign when, over
-            `country_cut_window_days`, it spent at least `country_cut_spend_minor`, or it took more than
-            `country_cut_share_pct` of the campaign's spend while converting below `country_cut_rate_pct` of the campaign's
-            rate — once its clicks are enough to judge it. Applied on Automatic `negatives`, queued otherwise; every cut has
-            the one-click Undo. Never the campaign's only target, never a pinned (`country_cut_keep`) country.
+        country_cut_on (bool): on by default. Inside an enabled campaign that serves several countries, a country with
+            no sale is excluded from THAT campaign when, over `country_cut_window_days`, it spent at least
+            `country_cut_spend_minor`, or it took more than `country_cut_share_pct` of the campaign's spend while converting
+            below `country_cut_rate_pct` of the campaign's rate — once its clicks are enough to judge it. Applied on
+            Automatic `negatives`, queued otherwise; every cut has the one-click Undo. Never the campaign's only target,
+            never a pinned (`country_cut_keep`) country.
         country_cut_window_days (int): The customer's window; recommended 14.
         country_cut_spend_minor (int | None): Spend with no sale that cuts a country, in account-currency minor units.
             null = the recommended £25 converted at today's stored rate (`country_cut_recommended`).
@@ -169,15 +169,14 @@ class AdsAccountConnection:
             auctions on price gets its CPC cap raised by itself (+20%, once a week, at most twice the cap it started at,
             never while the month is projected at or over the spend ceiling, with its 30-day Undo) — the one exception to
             approve-first. `bids` set to `off` still wins; a plan without autopilot queues it for approval instead.
-        auto_push_tests (bool): za-110 (docs/1006 §69a, default on): the autopilot's push tests. A campaign on its own
-            budget that loses at least 20% of its searches to budget (14 days, at least 30 clicks) gets a dated budget test:
-            +25% for 14 days, judged on the end day (keep, revert or 7 more days). It follows the `budgets` mode: approve-
-            first queues it for a person, `auto` starts it (unless "hold until a sale" or the ROAS target holds it), `off`
-            writes nothing. A campaign is not tested again within 90 days of its last test.
+        auto_push_tests (bool): the autopilot's push tests. A campaign on its own budget that loses at least 20% of its
+            searches to budget (14 days, at least 30 clicks) gets a dated budget test: +25% for 14 days, judged on the end
+            day (keep, revert or 7 more days). It follows the `budgets` mode: approve-first queues it for a person, `auto`
+            starts it (unless "hold until a sale" or the ROAS target holds it), `off` writes nothing. A campaign is not
+            tested again within 90 days of its last test.
         push_test_max_running (int): Push tests waiting or running at once on the account (default 2).
-        push_test_confidence_pct (int): PUSHTESTS (za-16, docs/1006 §82) — the confidence a budget test's result needs:
-            a test is called worse only when its results per click moved with p below 1 - this/100. Recommended 90
-            (`push_test_confidence_recommended`).
+        push_test_confidence_pct (int): the confidence a budget test's result needs: a test is called worse only when
+            its results per click moved with p below 1 - this/100. Recommended 90 (`push_test_confidence_recommended`).
         push_test_confidence_recommended (int): PUSHTESTS (za-16) — the Recommended `push_test_confidence_pct` ("Reset
             to recommended").
         budget_raise_mode (AdsBudgetRaiseMode): za-144 — a converting campaign held back by its budget (≥50% of
@@ -220,7 +219,7 @@ class AdsAccountConnection:
         new_country_min_clicks (int): The trigger — clicks those conversions came from (30 days).
         id (UUID):
         org_id (UUID):
-        platform (AdsPlatform): An advertising platform (docs/1006 §4.1).
+        platform (AdsPlatform): An advertising platform.
         external_id (str):
         login_external_id (str): The manager account it is reached through.
         label (str):
@@ -228,8 +227,7 @@ class AdsAccountConnection:
         modes (AdsModes): The mode per action class. A class the account never set reads `approve`, except `negatives`,
             which reads `auto`: the audit blocks clear waste (searches that spent the money of a sale or the account's
             clicks with no conversion, off-intent consumer searches and wasteful clusters whose negatives pass the collision
-            guard) by itself, each with its 30-day Undo (owner 2026-10-30, WASTEFIX, docs/1006 §36.10a). A stored mode is
-            kept.
+            guard) by itself, each with its 30-day Undo (owner 2026-10-30, WASTEFIX). A stored mode is kept.
         daily_ceiling_minor (int | None):
         monthly_ceiling_minor (int | None):
         ceiling_currency (str):

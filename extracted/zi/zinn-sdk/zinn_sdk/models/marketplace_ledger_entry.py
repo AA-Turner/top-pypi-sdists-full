@@ -17,19 +17,17 @@ T = TypeVar("T", bound="MarketplaceLedgerEntry")
 
 @_attrs_define
 class MarketplaceLedgerEntry:
-    """One append-only line of the engine-side ledger (docs/82 §1, §7). There is no escrow party: Zinn® is merchant of
-    record, buys from the vendor NET and self-bills, so a payable is an unpaid SUPPLIER balance and not money held on
-    someone's behalf.
+    """One append-only line of the engine-side ledger. There is no escrow party: Zinn® is merchant of record, buys from the
+    vendor NET and self-bills, so a payable is an unpaid SUPPLIER balance and not money held on someone's behalf.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             entry_type (MarketplaceLedgerEntryEntryType):
             state (MarketplaceLedgerEntryState): `pending` IS the buyer-protection promise, expressed as a row state — a
                 payable the buyer has not accepted is invisible to every payout run.
             amount_minor (int): Signed. Positive is owed TO the party, negative is paid away from them, so summing a party's
                 rows is their balance with no per-type sign table to get wrong.
-            currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+            currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
             created_at (datetime.datetime):
             note (str | Unset):
             sale_id (None | Unset | UUID):

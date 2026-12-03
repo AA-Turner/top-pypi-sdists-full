@@ -1410,6 +1410,196 @@ def test_record_predicted_after_drop_is_a_noop_with_nothing_to_record(coord_db):
     assert logged["entries"] == []
 
 
+# ── record_order_only_after_drop (#4263) ────────────────────────────────────
+
+
+def test_record_order_only_after_drop_writes_last_reason_and_audit_row(coord_db):
+    from coord.audit import query_audit_log
+    from coord.drive_queue import QueueEntry, record_order_only_after_drop
+    from coord.overlap_predict import AUDIT_CATEGORY, EVENT_ORDER_ONLY_DROPPED
+    from coord.state import enqueue_drive_queue, list_drive_queue
+
+    enqueue_drive_queue(REPO, 45, after=["acme#1"])
+    entry = QueueEntry(repo=REPO, issue=45, after=("acme#1",))
+
+    record_order_only_after_drop(entry, [("acme#1", "blocked")])
+
+    [row] = [r for r in list_drive_queue() if r["issue_number"] == 45]
+    assert row["last_reason"] == "edge dropped: acme#1 (order-only, target blocked)"
+    logged = query_audit_log(
+        event_type=EVENT_ORDER_ONLY_DROPPED, category=AUDIT_CATEGORY,
+        repo=REPO, issue=45,
+    )
+    assert len(logged["entries"]) == 1
+
+
+def test_record_order_only_after_drop_is_a_noop_with_nothing_to_record(coord_db):
+    from coord.audit import query_audit_log
+    from coord.drive_queue import QueueEntry, record_order_only_after_drop
+    from coord.overlap_predict import AUDIT_CATEGORY, EVENT_ORDER_ONLY_DROPPED
+    from coord.state import enqueue_drive_queue, list_drive_queue
+
+    enqueue_drive_queue(REPO, 46, after=["acme#1"])
+    entry = QueueEntry(repo=REPO, issue=46, after=("acme#1",))
+
+    record_order_only_after_drop(entry, [])
+
+    [row] = [r for r in list_drive_queue() if r["issue_number"] == 46]
+    assert row["last_reason"] == ""
+    logged = query_audit_log(
+        event_type=EVENT_ORDER_ONLY_DROPPED, category=AUDIT_CATEGORY,
+        repo=REPO, issue=46,
+    )
+    assert logged["entries"] == []
+
+
+# ── record_predicted_after_split_rewrite (#4263) ────────────────────────────
+
+
+def test_split_rewrite_carries_predicted_provenance_to_the_sink_key(coord_db):
+    from coord.audit import record_audit
+    from coord.drive_queue import entry_key, record_predicted_after_split_rewrite
+    from coord.overlap_predict import AUDIT_CATEGORY, EVENT_PREDICTED, predicted_after_targets
+
+    original_key = entry_key(REPO, 3089)
+    sink_key = entry_key(REPO, 3202)
+    record_audit(
+        tier="business",
+        category=AUDIT_CATEGORY,
+        event_type=EVENT_PREDICTED,
+        actor="drive-queue",
+        summary="predicted file overlap (#2247)",
+        repo=REPO,
+        issue=3090,
+        details={"applied_after": [original_key], "after": [original_key]},
+    )
+
+    record_predicted_after_split_rewrite(REPO, 3090, original_key, [sink_key])
+
+    assert sink_key in predicted_after_targets(REPO, 3090)
+
+
+def test_split_rewrite_carries_order_only_provenance_to_the_sink_key(coord_db):
+    """A dependent chained on the split issue with `--order-only` must land
+    on the sink key still recognised as order-only (#4263 review) —
+    otherwise the sweep can never drop it when the sink is stuck."""
+    from coord.audit import record_audit
+    from coord.drive_queue import entry_key, record_predicted_after_split_rewrite
+    from coord.overlap_predict import (
+        AUDIT_CATEGORY,
+        EVENT_ORDER_ONLY,
+        order_only_after_targets,
+    )
+
+    original_key = entry_key(REPO, 3089)
+    sink_key = entry_key(REPO, 3202)
+    record_audit(
+        tier="business",
+        category=AUDIT_CATEGORY,
+        event_type=EVENT_ORDER_ONLY,
+        actor="drive-queue",
+        summary="ordering-only (#4263), not a real dependency",
+        repo=REPO,
+        issue=3092,
+        details={"after": [original_key]},
+    )
+
+    record_predicted_after_split_rewrite(REPO, 3092, original_key, [sink_key])
+
+    assert sink_key in order_only_after_targets(REPO, 3092)
+
+
+def test_split_rewrite_is_a_noop_for_an_edge_with_no_predicted_record(coord_db):
+    """An operator's own `--after` (never predicted) must not pick up a
+    brand-new predicted record just because it happened to be rewritten by
+    a split."""
+    from coord.drive_queue import entry_key, record_predicted_after_split_rewrite
+    from coord.overlap_predict import predicted_after_targets
+
+    original_key = entry_key(REPO, 3089)
+    sink_key = entry_key(REPO, 3202)
+
+    record_predicted_after_split_rewrite(REPO, 3091, original_key, [sink_key])
+
+    assert predicted_after_targets(REPO, 3091) == frozenset()
+
+
+# ── `add --order-only` / `--after-order` CLI flag (#4263) ───────────────────
+
+
+class TestOrderOnlyAfterCliFlag:
+    """`coord drive-queue add --after N --order-only` must record the
+    edge with #4037's predicted-style provenance, refuse without
+    `--after`, echo the marking, and `list` must show it distinctly."""
+
+    @pytest.fixture
+    def cli(self, tmp_path: Path):
+        config_path = _launch_argv_config(tmp_path)
+
+        def run(*args: str):
+            from click.testing import CliRunner
+
+            from coord.cli import main
+
+            return CliRunner().invoke(
+                main, ["drive-queue", *args, "--config", str(config_path)]
+            )
+
+        return run
+
+    def test_requires_after(self, cli, coord_db):
+        result = cli("add", REPO, "4263", "--order-only")
+
+        assert result.exit_code != 0
+        assert "--order-only requires --after" in result.output
+
+    def test_after_order_is_accepted_as_an_alias(self, cli, coord_db):
+        result = cli(
+            "add", REPO, "4263", "--after", "3200", "--after-order",
+            "--no-predict-overlap",
+        )
+
+        assert result.exit_code == 0, result.output
+
+    def test_order_only_edge_is_recorded_with_predicted_style_provenance(
+        self, cli, coord_db,
+    ):
+        from coord.overlap_predict import order_only_after_targets
+
+        result = cli(
+            "add", REPO, "3090", "--after", "3200", "--order-only",
+            "--no-predict-overlap",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert f"order-only: {REPO}#3200" in result.output
+        assert f"{REPO}#3200" in order_only_after_targets(REPO, 3090)
+
+    def test_plain_after_without_the_flag_is_not_recorded_as_order_only(
+        self, cli, coord_db,
+    ):
+        from coord.overlap_predict import order_only_after_targets
+
+        result = cli(
+            "add", REPO, "3091", "--after", "3200", "--no-predict-overlap",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert order_only_after_targets(REPO, 3091) == frozenset()
+
+    def test_list_marks_the_order_only_edge_distinctly(self, cli, coord_db):
+        result = cli(
+            "add", REPO, "3090", "--after", "3200", "--order-only",
+            "--no-predict-overlap",
+        )
+        assert result.exit_code == 0, result.output
+
+        listed = cli("list")
+
+        assert listed.exit_code == 0, listed.output
+        assert f"after={REPO}#3200(order-only)" in listed.output
+
+
 # ── compute_leg_counts: per-issue assignment leg counts (#3060) ─────────────
 
 
@@ -3233,6 +3423,161 @@ def test_a_merged_partial_queue_row_launches_once_facts_show_the_issue_closed():
     ]
     plan = plan_tick(entries, board(closed=(1960,)), capacity=2)
     assert plan.launch is not None and plan.launch.issue == 1965
+
+
+# ── #4268: an ordering-only edge to a merged-partial, upstream-parked
+# remainder counts as landed ─────────────────────────────────────────────
+#
+# quadrafiles#70/#71/#72/#74/#75/#107 chained a predicted (or declared
+# `--order-only`) `after=` edge onto quadrafiles#69/#66 purely because they
+# touch the same files, not because they need the remainder #3945's
+# follow-through would otherwise file. Once that follow-through parks the
+# remainder on an upstream gap (`coord.board_doctor_followthrough.
+# upstream_parked_keys`), the original issue stays open FOREVER — #4177's
+# pre-#4268 deferral would wait on that forever too, needing an operator
+# remove+add. The merged code is already on the default branch, which is
+# all a file-ordering edge ever needed.
+
+
+def test_an_order_only_edge_to_an_upstream_parked_remainder_launches(monkeypatch):
+    monkeypatch.setattr(
+        "coord.drive_queue.is_ordering_only_after_edge", lambda repo, issue, dep: True,
+    )
+    monkeypatch.setattr(
+        "coord.drive_queue.is_merged_partial_remainder_upstream_parked",
+        lambda repo, issue: True,
+    )
+    dep_key = entry_key(REPO, 69)
+    entries = [
+        entry(69, position=0, after=()),
+        entry(70, position=1, after=(dep_key,)),
+    ]
+    plan = plan_tick(
+        entries, board(merged=(69,), open_=(69,), partial=(69,)), capacity=1,
+    )
+    assert plan.launch is not None
+    assert plan.launch.issue == 70
+
+
+def test_an_order_only_edge_to_a_merged_partial_row_launches_too(monkeypatch):
+    # The #4177 live-tick half: the queue's OWN row already reconciled the
+    # dep to `merged-partial` ahead of the `facts` cache catching up — same
+    # #4268 exception, reached by the OTHER signal.
+    monkeypatch.setattr(
+        "coord.drive_queue.is_ordering_only_after_edge", lambda repo, issue, dep: True,
+    )
+    monkeypatch.setattr(
+        "coord.drive_queue.is_merged_partial_remainder_upstream_parked",
+        lambda repo, issue: True,
+    )
+    dep_key = entry_key(REPO, 1960)
+    entries = [
+        entry(1960, position=0, state=STATE_MERGED_PARTIAL),
+        entry(1965, position=1, after=(dep_key,), state=STATE_WAITING),
+    ]
+    plan = plan_tick(entries, board(open_=(1960,)), capacity=2)
+    assert plan.launch is not None and plan.launch.issue == 1965
+
+
+def test_a_plain_declared_edge_to_an_upstream_parked_remainder_still_defers(
+    monkeypatch,
+):
+    # #4268's other half: an operator/epic plain `--after` edge is
+    # unaffected by the remainder being upstream-parked — only a
+    # predicted/order-only edge may skip ahead of the issue closing.
+    monkeypatch.setattr(
+        "coord.drive_queue.is_ordering_only_after_edge", lambda repo, issue, dep: False,
+    )
+    monkeypatch.setattr(
+        "coord.drive_queue.is_merged_partial_remainder_upstream_parked",
+        lambda repo, issue: True,
+    )
+    entries = [
+        entry(69, position=0, after=()),
+        entry(70, position=1, after=(entry_key(REPO, 69),)),
+    ]
+    plan = plan_tick(
+        entries, board(merged=(69,), open_=(69,), partial=(69,)), capacity=1,
+    )
+    assert plan.launch is None
+    [deferral] = plan.deferrals
+    assert deferral.key == entry_key(REPO, 70)
+    assert "ISSUE_RESOLUTION: partial" in deferral.reason
+
+
+def test_an_order_only_edge_whose_remainder_is_not_parked_still_defers(monkeypatch):
+    # An order-only edge alone is not enough — the remainder must ALSO be
+    # confirmed parked; a still-pending (or filed-elsewhere) follow-through
+    # keeps the pre-#4268 deferral exactly as before.
+    monkeypatch.setattr(
+        "coord.drive_queue.is_ordering_only_after_edge", lambda repo, issue, dep: True,
+    )
+    monkeypatch.setattr(
+        "coord.drive_queue.is_merged_partial_remainder_upstream_parked",
+        lambda repo, issue: False,
+    )
+    entries = [
+        entry(69, position=0, after=()),
+        entry(70, position=1, after=(entry_key(REPO, 69),)),
+    ]
+    plan = plan_tick(
+        entries, board(merged=(69,), open_=(69,), partial=(69,)), capacity=1,
+    )
+    assert plan.launch is None
+    [deferral] = plan.deferrals
+    assert deferral.key == entry_key(REPO, 70)
+
+
+def test_an_ordering_only_check_that_raises_still_defers(monkeypatch):
+    # Uncertain reads as unresolved — same fail-closed posture every other
+    # live check in `_resolve_prereqs` takes.
+    def _boom(*args: object) -> bool:
+        raise RuntimeError("audit log unreachable")
+
+    monkeypatch.setattr("coord.drive_queue.is_ordering_only_after_edge", _boom)
+    entries = [
+        entry(69, position=0, after=()),
+        entry(70, position=1, after=(entry_key(REPO, 69),)),
+    ]
+    plan = plan_tick(
+        entries, board(merged=(69,), open_=(69,), partial=(69,)), capacity=1,
+    )
+    assert plan.launch is None
+    [deferral] = plan.deferrals
+    assert deferral.key == entry_key(REPO, 70)
+
+
+def test_the_real_default_checkers_read_through_to_the_real_modules(monkeypatch):
+    # The injectable seams default to the REAL implementations when the
+    # caller supplies none — confirm the production path (no monkeypatch
+    # beyond the audit/decision-log reads themselves) wires up end to end,
+    # not just that the test double shape is honoured.
+    from coord import board_doctor_followthrough, overlap_predict
+
+    dep_key = entry_key(REPO, 69)
+    monkeypatch.setattr(
+        overlap_predict, "predicted_after_targets", lambda repo, issue: frozenset(),
+    )
+    monkeypatch.setattr(
+        overlap_predict,
+        "order_only_after_targets",
+        lambda repo, issue: frozenset({dep_key}) if (repo, issue) == (REPO, 70) else frozenset(),
+    )
+    monkeypatch.setattr(
+        board_doctor_followthrough,
+        "upstream_parked_keys",
+        lambda decisions: {dep_key},
+    )
+    monkeypatch.setattr("coord.state.board_doctor_decisions", lambda **kwargs: [])
+    entries = [
+        entry(69, position=0, after=()),
+        entry(70, position=1, after=(dep_key,)),
+    ]
+    plan = plan_tick(
+        entries, board(merged=(69,), open_=(69,), partial=(69,)), capacity=1,
+    )
+    assert plan.launch is not None
+    assert plan.launch.issue == 70
 
 
 # ── plan_tick: self-healing a `done` row written before the board caught

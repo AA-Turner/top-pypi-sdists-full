@@ -98,7 +98,7 @@ def sync_detailed(
     platform owns (`CF_PAGES`, `GITHUB_`). Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildEnvWrite): The site's whole build environment after this call: `variables`
             are the ones being SET, `keep` names the ones to retain with the value already stored, and
@@ -142,7 +142,7 @@ def sync(
     platform owns (`CF_PAGES`, `GITHUB_`). Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildEnvWrite): The site's whole build environment after this call: `variables`
             are the ones being SET, `keep` names the ones to retain with the value already stored, and
@@ -181,7 +181,7 @@ async def asyncio_detailed(
     platform owns (`CF_PAGES`, `GITHUB_`). Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildEnvWrite): The site's whole build environment after this call: `variables`
             are the ones being SET, `keep` names the ones to retain with the value already stored, and
@@ -223,7 +223,7 @@ async def asyncio(
     platform owns (`CF_PAGES`, `GITHUB_`). Requires `hosting.deploy.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteBuildEnvWrite): The site's whole build environment after this call: `variables`
             are the ones being SET, `keep` names the ones to retain with the value already stored, and

@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AdsPaidGeo")
 
 @_attrs_define
 class AdsPaidGeo:
-    """za-168 (docs/1006 §PAIDGEO) — paid revenue by country and device.
+    """paid revenue by country and device.
 
     Attributes:
         mode (AdsPaidGeoMode):

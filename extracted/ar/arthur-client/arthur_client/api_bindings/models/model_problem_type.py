@@ -20,7 +20,7 @@ from typing_extensions import Self
 
 class ModelProblemType(str, Enum):
     """
-    ModelProblemType
+    Deprecated: conflates what a dataset holds with the ML task it serves. Use `DatasetKind` and `MLTaskType` instead; `arthur_common.models.dataset_kind` converts between them. Kept until every caller has moved off it.
     """
 
     """

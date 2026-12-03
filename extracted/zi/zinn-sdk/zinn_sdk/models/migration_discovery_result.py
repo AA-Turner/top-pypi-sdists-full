@@ -21,10 +21,10 @@ class MigrationDiscoveryResult:
     """
     Attributes:
         outcome (MigrationDiscoveryResultOutcome): `pending` while the discovery workflow is still probing — poll
-            `getMigrationDiscovery` until it is one of the other three (D19865). ⛔ Three answers and never a boolean.
-            `unidentified` means something answered and we cannot place it — a candidate for the managed migration.
-            `unreachable` means nothing answered at all — usually a typo or a firewall. Opposite remedies; folding them
-            hands both populations the same wrong advice.
+            `getMigrationDiscovery` until it is one of the other three. ⛔ Three answers and never a boolean. `unidentified`
+            means something answered and we cannot place it — a candidate for the managed migration. `unreachable` means
+            nothing answered at all — usually a typo or a firewall. Opposite remedies; folding them hands both populations
+            the same wrong advice.
         host (str): The hostname as it was normalised, which may differ from what was typed.
         source (str): The best candidate's `MigrationSource`, or `""` when there is none.
         port (int): The **login** port for that source, which is not necessarily the port the evidence came from: a

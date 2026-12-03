@@ -108,20 +108,19 @@ def sync_detailed(
 ) -> Response[Any | Error | PublicTldPricingPage]:
     """The public, searchable TLD price table.
 
-     The crawlable price surface `docs/31` §5.1 specifies and nothing served: what every extension we
-    sell costs to **register, renew and transfer**, plus the registry policy a buyer needs (min/max
-    years, WHOIS privacy, IDN, restore, whether a transfer grants a year, and any residency
-    restriction). No account, no cart, no registrar call — a cached read of platform-global reference
-    data.
+     The crawlable price surface specifies and nothing served: what every extension we sell costs to
+    **register, renew and transfer**, plus the registry policy a buyer needs (min/max years, WHOIS
+    privacy, IDN, restore, whether a transfer grants a year, and any residency restriction). No account,
+    no cart, no registrar call — a cached read of platform-global reference data.
 
     **Cursor-paged and searched server-side**, which is now the only public shape: the older
     `listTldPricing` (`GET /v1/domains/pricing`) returned the whole catalogue in one uncursored body and
-    was **retired in wave 8** (issue #845). That was fine at fifteen TLDs and was issue #466 all over
-    again at the ~1,500 the registrar sync imports — on an unauthenticated endpoint, which is the worst
-    place to have one. `q` is a substring match on the label and tolerates a leading dot (`.shop` and
-    `shop` find the same row). Ordered **most popular first** by default, because a visitor who has
-    decided nothing wants `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view.
-    Inactive offers are never returned.
+    was **retired in wave 8**. That was fine at fifteen TLDs and was all over again at the ~1,500 the
+    registrar sync imports — on an unauthenticated endpoint, which is the worst place to have one. `q`
+    is a substring match on the label and tolerates a leading dot (`.shop` and `shop` find the same
+    row). Ordered **most popular first** by default, because a visitor who has decided nothing wants
+    `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view. Inactive offers are
+    never returned.
 
     `summary` appears on the **first page only** and carries `active` — how many extensions we sell,
     *counted*. Any surface stating "search across N extensions" must read it: a hardcoded number is a
@@ -134,8 +133,8 @@ def sync_detailed(
     the same code as the domain-search upsell grid, and unlike that grid it costs **no registrar call**:
     a price table is a browse, not an availability check.
 
-    Prices are USD, the catalogue's authored currency (`docs/29`); a public surface converts for
-    display. Cacheable — strong `ETag` + `Cache-Control: public, max-age=60`.
+    Prices are USD, the catalogue's authored currency; a public surface converts for display. Cacheable
+    — strong `ETag` + `Cache-Control: public, max-age=60`.
 
     Args:
         q (str | Unset):
@@ -181,20 +180,19 @@ def sync(
 ) -> Any | Error | PublicTldPricingPage | None:
     """The public, searchable TLD price table.
 
-     The crawlable price surface `docs/31` §5.1 specifies and nothing served: what every extension we
-    sell costs to **register, renew and transfer**, plus the registry policy a buyer needs (min/max
-    years, WHOIS privacy, IDN, restore, whether a transfer grants a year, and any residency
-    restriction). No account, no cart, no registrar call — a cached read of platform-global reference
-    data.
+     The crawlable price surface specifies and nothing served: what every extension we sell costs to
+    **register, renew and transfer**, plus the registry policy a buyer needs (min/max years, WHOIS
+    privacy, IDN, restore, whether a transfer grants a year, and any residency restriction). No account,
+    no cart, no registrar call — a cached read of platform-global reference data.
 
     **Cursor-paged and searched server-side**, which is now the only public shape: the older
     `listTldPricing` (`GET /v1/domains/pricing`) returned the whole catalogue in one uncursored body and
-    was **retired in wave 8** (issue #845). That was fine at fifteen TLDs and was issue #466 all over
-    again at the ~1,500 the registrar sync imports — on an unauthenticated endpoint, which is the worst
-    place to have one. `q` is a substring match on the label and tolerates a leading dot (`.shop` and
-    `shop` find the same row). Ordered **most popular first** by default, because a visitor who has
-    decided nothing wants `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view.
-    Inactive offers are never returned.
+    was **retired in wave 8**. That was fine at fifteen TLDs and was all over again at the ~1,500 the
+    registrar sync imports — on an unauthenticated endpoint, which is the worst place to have one. `q`
+    is a substring match on the label and tolerates a leading dot (`.shop` and `shop` find the same
+    row). Ordered **most popular first** by default, because a visitor who has decided nothing wants
+    `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view. Inactive offers are
+    never returned.
 
     `summary` appears on the **first page only** and carries `active` — how many extensions we sell,
     *counted*. Any surface stating "search across N extensions" must read it: a hardcoded number is a
@@ -207,8 +205,8 @@ def sync(
     the same code as the domain-search upsell grid, and unlike that grid it costs **no registrar call**:
     a price table is a browse, not an availability check.
 
-    Prices are USD, the catalogue's authored currency (`docs/29`); a public surface converts for
-    display. Cacheable — strong `ETag` + `Cache-Control: public, max-age=60`.
+    Prices are USD, the catalogue's authored currency; a public surface converts for display. Cacheable
+    — strong `ETag` + `Cache-Control: public, max-age=60`.
 
     Args:
         q (str | Unset):
@@ -249,20 +247,19 @@ async def asyncio_detailed(
 ) -> Response[Any | Error | PublicTldPricingPage]:
     """The public, searchable TLD price table.
 
-     The crawlable price surface `docs/31` §5.1 specifies and nothing served: what every extension we
-    sell costs to **register, renew and transfer**, plus the registry policy a buyer needs (min/max
-    years, WHOIS privacy, IDN, restore, whether a transfer grants a year, and any residency
-    restriction). No account, no cart, no registrar call — a cached read of platform-global reference
-    data.
+     The crawlable price surface specifies and nothing served: what every extension we sell costs to
+    **register, renew and transfer**, plus the registry policy a buyer needs (min/max years, WHOIS
+    privacy, IDN, restore, whether a transfer grants a year, and any residency restriction). No account,
+    no cart, no registrar call — a cached read of platform-global reference data.
 
     **Cursor-paged and searched server-side**, which is now the only public shape: the older
     `listTldPricing` (`GET /v1/domains/pricing`) returned the whole catalogue in one uncursored body and
-    was **retired in wave 8** (issue #845). That was fine at fifteen TLDs and was issue #466 all over
-    again at the ~1,500 the registrar sync imports — on an unauthenticated endpoint, which is the worst
-    place to have one. `q` is a substring match on the label and tolerates a leading dot (`.shop` and
-    `shop` find the same row). Ordered **most popular first** by default, because a visitor who has
-    decided nothing wants `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view.
-    Inactive offers are never returned.
+    was **retired in wave 8**. That was fine at fifteen TLDs and was all over again at the ~1,500 the
+    registrar sync imports — on an unauthenticated endpoint, which is the worst place to have one. `q`
+    is a substring match on the label and tolerates a leading dot (`.shop` and `shop` find the same
+    row). Ordered **most popular first** by default, because a visitor who has decided nothing wants
+    `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view. Inactive offers are
+    never returned.
 
     `summary` appears on the **first page only** and carries `active` — how many extensions we sell,
     *counted*. Any surface stating "search across N extensions" must read it: a hardcoded number is a
@@ -275,8 +272,8 @@ async def asyncio_detailed(
     the same code as the domain-search upsell grid, and unlike that grid it costs **no registrar call**:
     a price table is a browse, not an availability check.
 
-    Prices are USD, the catalogue's authored currency (`docs/29`); a public surface converts for
-    display. Cacheable — strong `ETag` + `Cache-Control: public, max-age=60`.
+    Prices are USD, the catalogue's authored currency; a public surface converts for display. Cacheable
+    — strong `ETag` + `Cache-Control: public, max-age=60`.
 
     Args:
         q (str | Unset):
@@ -320,20 +317,19 @@ async def asyncio(
 ) -> Any | Error | PublicTldPricingPage | None:
     """The public, searchable TLD price table.
 
-     The crawlable price surface `docs/31` §5.1 specifies and nothing served: what every extension we
-    sell costs to **register, renew and transfer**, plus the registry policy a buyer needs (min/max
-    years, WHOIS privacy, IDN, restore, whether a transfer grants a year, and any residency
-    restriction). No account, no cart, no registrar call — a cached read of platform-global reference
-    data.
+     The crawlable price surface specifies and nothing served: what every extension we sell costs to
+    **register, renew and transfer**, plus the registry policy a buyer needs (min/max years, WHOIS
+    privacy, IDN, restore, whether a transfer grants a year, and any residency restriction). No account,
+    no cart, no registrar call — a cached read of platform-global reference data.
 
     **Cursor-paged and searched server-side**, which is now the only public shape: the older
     `listTldPricing` (`GET /v1/domains/pricing`) returned the whole catalogue in one uncursored body and
-    was **retired in wave 8** (issue #845). That was fine at fifteen TLDs and was issue #466 all over
-    again at the ~1,500 the registrar sync imports — on an unauthenticated endpoint, which is the worst
-    place to have one. `q` is a substring match on the label and tolerates a leading dot (`.shop` and
-    `shop` find the same row). Ordered **most popular first** by default, because a visitor who has
-    decided nothing wants `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view.
-    Inactive offers are never returned.
+    was **retired in wave 8**. That was fine at fifteen TLDs and was all over again at the ~1,500 the
+    registrar sync imports — on an unauthenticated endpoint, which is the worst place to have one. `q`
+    is a substring match on the label and tolerates a leading dot (`.shop` and `shop` find the same
+    row). Ordered **most popular first** by default, because a visitor who has decided nothing wants
+    `.com` before `.zuerich`; `order=tld` gives the alphabetical reference view. Inactive offers are
+    never returned.
 
     `summary` appears on the **first page only** and carries `active` — how many extensions we sell,
     *counted*. Any surface stating "search across N extensions" must read it: a hardcoded number is a
@@ -346,8 +342,8 @@ async def asyncio(
     the same code as the domain-search upsell grid, and unlike that grid it costs **no registrar call**:
     a price table is a browse, not an availability check.
 
-    Prices are USD, the catalogue's authored currency (`docs/29`); a public surface converts for
-    display. Cacheable — strong `ETag` + `Cache-Control: public, max-age=60`.
+    Prices are USD, the catalogue's authored currency; a public surface converts for display. Cacheable
+    — strong `ETag` + `Cache-Control: public, max-age=60`.
 
     Args:
         q (str | Unset):

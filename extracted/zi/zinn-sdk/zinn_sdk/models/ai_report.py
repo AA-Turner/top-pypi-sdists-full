@@ -24,8 +24,7 @@ class AiReport:
     """One report written by an AI product the customer bought.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (AiReportKind): Which AI product wrote this report. ⛔ Both products write to the same store and arrive in
             the same list, so without this a $19 update pre-flight and a $39 site review render as indistinguishable
             paragraphs and the customer cannot tell which thing they paid for.

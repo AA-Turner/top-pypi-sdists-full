@@ -17,6 +17,7 @@ from dlt._workspace.cli import (
     DEFAULT_VERIFIED_SOURCES_REPO,
 )
 from dlt._workspace.cli._init_command import (
+    _clone_and_get_verified_sources_storage,
     _list_core_sources,
     _list_verified_sources,
     init_pipeline_at_destination,
@@ -741,7 +742,7 @@ def get_verified_sources() -> dict[str, str]:
     sources = {}
     with fmt.suppress_echo():
         for source_name, source_config in _list_verified_sources(
-            repo_location=DEFAULT_VERIFIED_SOURCES_REPO
+            _clone_and_get_verified_sources_storage(DEFAULT_VERIFIED_SOURCES_REPO)
         ).items():
             sources[source_name] = source_config.doc
         return sources

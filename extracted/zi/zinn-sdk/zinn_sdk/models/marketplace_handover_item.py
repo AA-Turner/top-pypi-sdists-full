@@ -36,8 +36,8 @@ class MarketplaceHandoverItem:
         transferred_at (datetime.datetime | None | Unset):
         confirmed_at (datetime.datetime | None | Unset):
         zinn_asset (MarketplaceHandoverItemZinnAsset | Unset): `site`, `domain` or `registrant` for a row the platform
-            ticks when the asset has moved (docs/714 §3) — a seller cannot mark those transferred, and the buyer cannot
-            confirm `registrant` until the domain's registrant record is theirs.
+            ticks when the asset has moved — a seller cannot mark those transferred, and the buyer cannot confirm
+            `registrant` until the domain's registrant record is theirs.
         zinn_refusal (MarketplaceHandoverItemZinnRefusal | Unset): Why the platform could not move the asset yet, as
             codes the screen renders in the reader's language — `code` (`ZONE_COLLISION`, `TRANSFER_REFUSED`, `NOT_SELLERS`,
             `GONE`, `FAILED`) and `blockers`, the site-transfer guard's own codes. Empty once the move has happened.

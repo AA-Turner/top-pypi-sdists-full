@@ -20,6 +20,8 @@ runner = _PipelineRunner
 if not _hub.__found__:
     from importlib import reload as _reload
 
+    # reload keeps module dict: drop stale `__getattr__` so `from . import <submodule>` works
+    vars(_hub).pop("__getattr__", None)
     _reload(_hub)
 
 __all__ = [

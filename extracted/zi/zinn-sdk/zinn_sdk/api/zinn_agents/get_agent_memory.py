@@ -79,7 +79,7 @@ def sync_detailed(
     plan + add-on (the pod's guaranteed REQUEST) and `limit_mb` twice it (the burst limit);
     `applied_addon_mb` what the running pod was last started with. `unit_price` is ONE GB per month in
     the caller's currency (integer minor units). `offered` is false while the add-on's launch switch is
-    off for this organisation. docs/1047 §13.
+    off for this organisation.
 
     Args:
         agent_id (UUID):
@@ -118,7 +118,7 @@ def sync(
     plan + add-on (the pod's guaranteed REQUEST) and `limit_mb` twice it (the burst limit);
     `applied_addon_mb` what the running pod was last started with. `unit_price` is ONE GB per month in
     the caller's currency (integer minor units). `offered` is false while the add-on's launch switch is
-    off for this organisation. docs/1047 §13.
+    off for this organisation.
 
     Args:
         agent_id (UUID):
@@ -152,7 +152,7 @@ async def asyncio_detailed(
     plan + add-on (the pod's guaranteed REQUEST) and `limit_mb` twice it (the burst limit);
     `applied_addon_mb` what the running pod was last started with. `unit_price` is ONE GB per month in
     the caller's currency (integer minor units). `offered` is false while the add-on's launch switch is
-    off for this organisation. docs/1047 §13.
+    off for this organisation.
 
     Args:
         agent_id (UUID):
@@ -189,7 +189,7 @@ async def asyncio(
     plan + add-on (the pod's guaranteed REQUEST) and `limit_mb` twice it (the burst limit);
     `applied_addon_mb` what the running pod was last started with. `unit_price` is ONE GB per month in
     the caller's currency (integer minor units). `offered` is false while the add-on's launch switch is
-    off for this organisation. docs/1047 §13.
+    off for this organisation.
 
     Args:
         agent_id (UUID):

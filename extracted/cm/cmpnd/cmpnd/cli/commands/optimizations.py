@@ -9,6 +9,9 @@ from typing import Any
 from .. import api_client, costs, deprecation, label_args, pagination, views
 from . import programs, top
 
+# The bases `cmpnd optimizations candidate --diff` takes, as the candidate route names them.
+_DIFF_BASES = ("parent", "seed", "winner")
+
 
 def _add_list_args(p: ArgumentParser) -> None:
     p.add_argument(
@@ -111,8 +114,9 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     cont = sub.add_parser(
         "continue",
         help="Run a new optimization from one candidate of a completed run. It reuses that run's data, models "
-        "and credentials, and takes a new budget. --model runs the candidate on another student model, and "
-        "--reflection-model proposes its instructions with another model",
+        "and credentials, and takes a new budget. --model runs the candidate on another student model, "
+        "--lm-override sets the student's sampling parameters, and --reflection-model proposes its "
+        "instructions with another model",
     )
     cont.add_argument("id", help="Completed optimization run ID (op_...)")
     cont.add_argument(
@@ -136,6 +140,18 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     deprecation.renamed_flag(cont, "--credential", "--provider", dest="credential", metavar="NAME")
     cont.add_argument(
+        "--lm-override",
+        dest="lm_override",
+        metavar="KEY=VALUE",
+        type=top._lm_override_arg,
+        action="append",
+        default=None,
+        help="One student sampling parameter the new run sets over the completed run's, as reasoning_effort=high "
+        "or temperature=0.2. KEY is a sampling parameter (temperature, max_tokens, top_p, stop, seed, "
+        "reasoning_effort, ...), and VALUE parses as that key's type. Repeat it for each setting. "
+        "Use --model for the model",
+    )
+    cont.add_argument(
         "--reflection-model",
         dest="reflection_model",
         default=None,
@@ -150,14 +166,21 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         help="The provider the reflection model spends (default: the one the completed run's reflection model "
         "spent). `cmpnd providers list` shows the names",
     )
-    # The budget flags are `cmpnd optimize`'s, and the SDK refuses a run with none or two,
-    # so both commands answer a missing budget the same way.
+    # The budget flags are `cmpnd optimize`'s, and the SDK refuses a run with none or a pair
+    # other than proposals with metric calls, so both commands answer a budget the same way.
     cont.add_argument(
         "--max-metric-calls",
         dest="max_metric_calls",
         type=int,
         default=None,
         help=top.MAX_METRIC_CALLS_HELP,
+    )
+    cont.add_argument(
+        "--max-proposals",
+        dest="max_proposals",
+        type=int,
+        default=None,
+        help=top.MAX_PROPOSALS_HELP + ". The new run counts its proposals from zero",
     )
     cont.add_argument(
         "--auto",
@@ -175,7 +198,26 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     cont.add_argument("--json", action="store_true", help="Emit the result summary as JSON")
     cont.set_defaults(func=handle_continue)
 
-    delete = sub.add_parser("delete", help="Delete an optimization run and everything recorded under it")
+    deploy = sub.add_parser(
+        "deploy",
+        help="Create a deployment of a run's program that runs one of its candidates. The platform builds it from "
+        "the program the run started from, so you do not upload anything. It does not move any tags.",
+    )
+    deploy.add_argument("id", help="Optimization run ID (op_...)")
+    deploy.add_argument(
+        "--candidate",
+        metavar="CANDIDATE_ID",
+        required=True,
+        help="The ca_ id of the candidate to deploy, as `cmpnd optimizations candidates ID` lists them",
+    )
+    deploy.add_argument("--json", action="store_true", help="Print the platform's answer as JSON")
+    deploy.set_defaults(func=handle_deploy)
+
+    delete = sub.add_parser(
+        "delete",
+        help="Delete a completed, cancelled, failed, interrupted or paused optimization run. Deleting an "
+        "interrupted or paused run also cancels it. Cancel a running, pausing or queued run before you delete it",
+    )
     delete.add_argument("id", help="Optimization run ID (op_...)")
     delete.set_defaults(func=handle_delete)
 
@@ -233,6 +275,22 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     views.add_text_flag(cands)
     cands.set_defaults(func=handle_candidates)
+
+    cand = sub.add_parser(
+        "candidate",
+        help="Show one candidate: its parents, its figures, and its instructions against a base "
+        "with its score on each validation example beside the base's",
+    )
+    cand.add_argument("id", help="Optimization run ID (op_...)")
+    cand.add_argument("candidate", help="Candidate ID (ca_...), as `cmpnd optimizations candidates` lists it")
+    cand.add_argument(
+        "--diff",
+        choices=_DIFF_BASES,
+        help="The base the instructions compare against: the candidate's parent (the default, the first "
+        "parent of a merge), the seed, or the winner, the candidate the run reports as best",
+    )
+    views.add_text_flag(cand)
+    cand.set_defaults(func=handle_candidate)
 
     compiled = sub.add_parser(
         "compiled-program",
@@ -338,6 +396,15 @@ def _metric_calls(run: dict[str, Any]) -> str:
     return f"{used}/{budget}" if isinstance(budget, int) and budget > 0 else str(used)
 
 
+def _proposals(run: dict[str, Any]) -> str:
+    """Proposals made of the run's proposal budget. A run with no proposal budget shows its
+    count alone, and one that reported no count shows a dash."""
+    made, budget = run.get("current_proposals"), run.get("max_proposals")
+    if not isinstance(made, int) or isinstance(made, bool):
+        return _UNRECORDED
+    return f"{made}/{budget}" if isinstance(budget, int) and budget > 0 else str(made)
+
+
 def _best_score(run: dict[str, Any]) -> str:
     """The run's best score. Serve sends `best_score` as zero until the run records one,
     and flags that with `best_score_recorded: false`. A serve that sends no flag leaves
@@ -383,13 +450,17 @@ def _render_runs(payload: Any) -> None:
             str(run.get("program_name") or _UNRECORDED),
             str(run.get("optimizer_type") or ""),
             _metric_calls(run),
+            _proposals(run),
             _verdicts(run),
             _best_score(run),
             str(run.get("start_time") or ""),
         )
         for run in runs
     ]
-    _table(("RUN", "STATUS", "PROGRAM", "OPTIMIZER", "METRIC CALLS", "ACCEPTED/REJECTED", "BEST", "STARTED"), rows)
+    _table(
+        ("RUN", "STATUS", "PROGRAM", "OPTIMIZER", "METRIC CALLS", "PROPOSALS", "ACCEPTED/REJECTED", "BEST", "STARTED"),
+        rows,
+    )
     if any(_past_budget(run) for run in runs):
         print(_PAST_BUDGET_NOTE)
     total = payload.get("total") if isinstance(payload, dict) else None
@@ -498,6 +569,7 @@ def handle_continue(client: api_client.ApiClient, args: Any) -> Any:
             f"--reflection-provider {reflection_credential_name}", reflection_credential_name
         ).name
     reflection_model = getattr(args, "reflection_model", None)
+    lm_overrides = top._lm_overrides(getattr(args, "lm_override", None))
     cfg = top.sdk_config(client)
     try:
         started = optimization.start_continuation(
@@ -510,7 +582,9 @@ def handle_continue(client: api_client.ApiClient, args: Any) -> Any:
             reflection_credential_name=reflection_credential_name,
             max_metric_calls=args.max_metric_calls,
             auto=args.auto,
+            max_proposals=args.max_proposals,
             labels=labels,
+            lm_overrides=lm_overrides,
         )
     except (optimization.OptimizeError, ValueError) as exc:
         raise api_client.CliError(str(exc)) from exc
@@ -534,6 +608,10 @@ def handle_continue(client: api_client.ApiClient, args: Any) -> Any:
             top._c(f"on {started.get('model')} with the provider {started.get('credential_name')}", "dim"),
             file=sys.stderr,
         )
+    overridden = started.get("lm_overrides")
+    if lm_overrides is not None and isinstance(overridden, dict):
+        settings = ", ".join(f"{key}={value}" for key, value in sorted(overridden.items()))
+        print(top._c(f"with the student settings {settings}", "dim"), file=sys.stderr)
     if reflection_model is not None or reflection_credential_name is not None:
         reflecting = f"reflecting with {started.get('reflection_model')}"
         if started.get("reflection_credential_name"):
@@ -553,7 +631,13 @@ def handle_continue(client: api_client.ApiClient, args: Any) -> Any:
             "continued_from_candidate_id": started.get("continued_from_candidate_id"),
             **{
                 key: started[key]
-                for key in ("model", "credential_name", "reflection_model", "reflection_credential_name")
+                for key in (
+                    "model",
+                    "credential_name",
+                    "lm_overrides",
+                    "reflection_model",
+                    "reflection_credential_name",
+                )
                 if key in started
             },
         },
@@ -583,7 +667,45 @@ def _first_line(texts: list[tuple[str, str]], width: int = 72) -> str:
     return line
 
 
+def handle_deploy(client: api_client.ApiClient, args: Any) -> Any:
+    """Create the version that runs one candidate of a run, or name the one it has.
+
+    The version's id goes to stdout, and a line on stderr says whether it is new. No tag
+    moves, so the line says how to point one at the version. `--json` prints the
+    platform's answer instead.
+    """
+    from ... import optimization
+
+    try:
+        answer = optimization.deploy_candidate(args.id, args.candidate, cfg=top.sdk_config(client))
+    except optimization.OptimizeError as exc:
+        raise api_client.CliError(str(exc)) from exc
+    if args.json:
+        return answer
+    version = answer["deployment_id"]
+    print(version)
+    if answer.get("created") is False:
+        print(top._c(f"{args.candidate} already has a deployment, {version}.", "dim"), file=sys.stderr)
+    else:
+        print(
+            top._c(
+                f"Created {version} from {args.candidate} of {args.id}. To send runs to it, point a tag at it: "
+                f"`{top.hint_programs('tag', '<program>', '<tag>', version)}`.",
+                "dim",
+            ),
+            file=sys.stderr,
+        )
+    return None
+
+
 def handle_delete(client: api_client.ApiClient, args: Any) -> Any:
+    """Delete a run and return its id.
+
+    A completed, cancelled, failed, interrupted or paused run can be deleted, and
+    deleting an interrupted or paused run also cancels it. A running, pausing or queued
+    run answers 409 with its status, and the message says to cancel it first. The
+    run's traces stay.
+    """
     # 204 No Content → delete() returns None; synthesize a confirmation.
     client.delete(f"/api/v1/optimizations/{args.id}")
     return {"deleted": args.id}
@@ -718,10 +840,11 @@ def _render_candidates(run_id: str, payload: Any, *, full: bool) -> None:
                 _score(c.get("aggregate_score")),
                 _origin(c),
                 "yes" if c.get("is_pareto_member") else "",
+                str(c.get("deployment_id") or ""),
             )
             for c in candidates
         ]
-        _table(("CANDIDATE", "IDX", "PARENT", "GEN", "VAL SCORE", "ORIGIN", "PARETO"), rows)
+        _table(("CANDIDATE", "IDX", "PARENT", "GEN", "VAL SCORE", "ORIGIN", "PARETO", "DEPLOYMENT"), rows)
         if full:
             for c in candidates:
                 print(f"{c.get('candidate_id')}: {_first_line(_instruction_texts(c.get('instructions')))}")
@@ -730,6 +853,110 @@ def _render_candidates(run_id: str, payload: Any, *, full: bool) -> None:
             "The run is open: the list grows as the optimizer reports each candidate it accepts, "
             "and the settled record completes it."
         )
+
+
+def handle_candidate(client: api_client.ApiClient, args: Any) -> Any:
+    diff = getattr(args, "diff", None)
+    params = {"diff": diff} if diff else None
+    payload = client.get(f"/api/v1/optimizations/{args.id}/candidates/{args.candidate}", params=params)
+    if not getattr(args, "text", False):
+        return payload
+    _render_candidate(payload)
+    return None
+
+
+def _candidate_ref(ref: Any) -> str:
+    """A candidate as the route names it: its ca_ id and its index."""
+    if not isinstance(ref, dict):
+        return _UNRECORDED
+    return f"{ref.get('candidate_id') or _UNRECORDED} ({_int(ref.get('idx'))})"
+
+
+def _base_roles(base: dict[str, Any]) -> str:
+    kinds = [str(k) for k in base.get("kinds") or [base.get("kind")] if k]
+    return " and ".join(kinds)
+
+
+def _render_candidate(payload: Any) -> None:
+    if not isinstance(payload, dict):
+        print(payload)
+        return
+    head = (
+        f"{payload.get('candidate_id')}: candidate {_int(payload.get('idx'))} of {payload.get('optimization_run_id')}"
+    )
+    if payload.get("is_seed"):
+        head += " · the seed"
+    if payload.get("is_winner"):
+        head += " · the run's winner"
+    if payload.get("letter"):
+        picks = ", ".join(str(p) for p in payload.get("picks") or [])
+        head += f" · {payload['letter']}" + (f" ({picks})" if picks else "")
+    print(head)
+    parents = payload.get("parents") or []
+    if parents:
+        print(f"Parent{'s' if len(parents) > 1 else ''}: " + ", ".join(_candidate_ref(p) for p in parents))
+    facts = []
+    if payload.get("proposed_in_iteration") is not None:
+        facts.append(f"proposed in iteration {payload['proposed_in_iteration']}")
+    if payload.get("reflection_model_name"):
+        proposer = f"proposer {payload['reflection_model_name']}"
+        if payload.get("proposer"):
+            proposer += f" ({payload['proposer']})"
+        facts.append(proposer)
+    if facts:
+        print(" · ".join(facts))
+    figures = [f"accuracy {float(payload.get('accuracy') or 0):.1f}%"]
+    vs_seed = payload.get("vs_seed")
+    if isinstance(vs_seed, dict):
+        won, lost = _int(vs_seed.get("won")), _int(vs_seed.get("lost"))
+        figures.append(f"vs seed {vs_seed.get('verdict')}: better on {won}, worse on {lost}")
+    usage = _object(payload.get("usage"))
+    if usage.get("median_latency_ms") is not None:
+        figures.append(f"median latency {float(usage['median_latency_ms']):.0f} ms")
+    if usage.get("mean_cost_usd") is not None:
+        figures.append(f"cost ${float(usage['mean_cost_usd']):.6f} per run")
+    print(" · ".join(figures))
+
+    base = _object(payload.get("diff_base"))
+    if payload.get("is_seed"):
+        print("Instructions: the program the run started from")
+    else:
+        print(f"Diff against {_candidate_ref(base)}, the {_base_roles(base)}")
+        others = [b for b in payload.get("diff_bases") or [] if isinstance(b, dict) and b.get("idx") != base.get("idx")]
+        if others:
+            print("Other bases: " + ", ".join(f"--diff {b.get('kind')} ({_base_roles(b)})" for b in others))
+    groups = payload.get("diff") or []
+    if not payload.get("diff_recorded"):
+        print("  The run recorded no instructions to compare for these two candidates.")
+    for g in groups:
+        name = g.get("component") or "instructions"
+        if not g.get("changed") and not payload.get("is_seed"):
+            print(f"  {name}: unchanged")
+            continue
+        print(f"  {name}:")
+        if not payload.get("is_seed"):
+            for line in str(g.get("base") or "").splitlines():
+                print(f"    - {line}")
+        for line in str(g.get("candidate") or "").splitlines():
+            print(f"    + {line}" if not payload.get("is_seed") else f"    {line}")
+    examples = [e for e in payload.get("examples") or [] if isinstance(e, dict)]
+    if examples and not payload.get("is_seed"):
+        better = sum(1 for e in examples if _moved(e) > 0)
+        worse = sum(1 for e in examples if _moved(e) < 0)
+        print(f"Examples against the base: better on {better}, worse on {worse}, of {len(examples)}")
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A JSON object from the answer, or an empty one when the field is absent or null."""
+    return value if isinstance(value, dict) else {}
+
+
+def _moved(example: dict[str, Any]) -> int:
+    """1 when the candidate's score on an example rose from the base's, -1 when it fell."""
+    score, base = example.get("score"), example.get("base_score")
+    if score is None or base is None:
+        return 0
+    return (score > base) - (score < base)
 
 
 def handle_compiled_program(client: api_client.ApiClient, args: Any) -> Any:

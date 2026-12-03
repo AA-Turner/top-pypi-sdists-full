@@ -101,7 +101,7 @@ def sync_detailed(
     cart by a refused call.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CartLineCreate):
 
@@ -145,7 +145,7 @@ def sync(
     cart by a refused call.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CartLineCreate):
 
@@ -184,7 +184,7 @@ async def asyncio_detailed(
     cart by a refused call.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CartLineCreate):
 
@@ -226,7 +226,7 @@ async def asyncio(
     cart by a refused call.
 
     Args:
-        cart_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (CartLineCreate):
 

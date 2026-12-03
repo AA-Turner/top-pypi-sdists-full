@@ -5,10 +5,13 @@
 export const RECONNECT_DELAYS_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 export const STABLE_CONNECTION_MS = 5 * 60_000;
 
+// A LINK THAT KEEPS FAILING KEEPS BEING TRIED, at the longest wait (2026-12-01). It used to pause after four tries, 5s + 30s + 2m + 10m in:
+// a link WhatsApp refused at every login paused at ~12.6 minutes, Taskuary's watchdog restarted the bridge, and the log read "stopped
+// reconnecting - restarting it" every 13 minutes all afternoon while a group's messages waited. Each restart was one more login anyway; the
+// last wait repeating is fewer of them, and the bridge comes back by itself the moment WhatsApp lets it.
 export function nextReconnect(attempt, openForMs = 0) {
   const from = openForMs >= STABLE_CONNECTION_MS ? 0 : Math.max(0, Number(attempt) || 0);
-  if (from >= RECONNECT_DELAYS_MS.length) return { paused: true, attempt: from, delayMs: 0 };
-  return { paused: false, attempt: from + 1, delayMs: RECONNECT_DELAYS_MS[from] };
+  return { paused: false, attempt: from + 1, delayMs: RECONNECT_DELAYS_MS[Math.min(from, RECONNECT_DELAYS_MS.length - 1)] };
 }
 
 // A DIRECT CHAT HAS TWO ADDRESSES (2026-10-23). WhatsApp now writes a 1:1 chat to its LID (<n>@lid) where it used to write the
@@ -23,8 +26,9 @@ export const isDirect = (jid) => /@(s\.whatsapp\.net|lid)$/.test(String(jid || "
 export const isChat = (jid) => isDirect(jid) || String(jid || "").endsWith("@g.us");
 const isPn = (jid) => jid.endsWith("@s.whatsapp.net"), isLid = (jid) => jid.endsWith("@lid");
 
-// PHONE <-> LID, as far as Baileys 6.7 tells us: contacts carrying both, group participants, a shared phone number, a message
-// key's senderPn/senderLid, and onWhatsApp(number) asked outright. Memory only, rebuilt each connect - like the roster.
+// PHONE <-> LID, as far as Baileys 7.0 tells us: contacts carrying both, group participants, every pair it learns (lid-mapping.update),
+// a message key's participantAlt/remoteJidAlt, and its own map asked outright (lidMapping.getLIDsForPNs).
+// Memory only, rebuilt each connect - like the roster.
 export function createLidMap(max = 5000) {
   const lid2pn = new Map(), pn2lid = new Map();
   const learn = (a, b) => {

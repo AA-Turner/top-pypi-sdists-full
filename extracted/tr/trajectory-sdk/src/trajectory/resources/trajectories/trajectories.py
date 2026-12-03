@@ -156,8 +156,9 @@ class Trajectories(APIResource):
     """Detail
 
     Args:
-      include_steps: Include every step. A trajectory over 30 MiB fails with trajectory_too_large; page
-        its steps with listTrajectorySteps.
+      include_steps: Include every step, without decisions. A trajectory over 30 MiB fails with
+        trajectory_too_large; page its steps with listTrajectorySteps, which also returns
+        each step's decision with include_decisions.
 
       include_reward_components: Include the reward components logged with log_reward.
 

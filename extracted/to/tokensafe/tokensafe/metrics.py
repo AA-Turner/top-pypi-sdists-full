@@ -46,6 +46,9 @@ ESTIMATED_EVENT_TYPES = frozenset({
     "GUARD_JUNK_READ",
     "GUARD_INFINITE",
     "GUARD_RAW_CODE_SEARCH",
+    # A blocked raw code-inspection call: the read/search never ran, so its
+    # original_tokens is a bytes/4 counterfactual (zero in advise mode).
+    "MCP_BYPASS",
     # Re-read mass of a stale file is a bytes/4 guess of a read that never ran.
     "STALE_EDIT_ASK",
     # Consolidation/analysis baselines: the "original" is a heuristic multiple
@@ -154,6 +157,12 @@ class MetricsTracker:
         #     short-lived, and a per-thread cache leaked one handle per thread.
         # Threads never share a handle (sqlite3 connections are not safe to
         # interleave).
+        # No background writer thread by design (§6): lifecycle hooks are
+        # short-lived processes that can be SIGKILLed at any moment, so a queued
+        # batch would lose events the synchronous transaction already persisted.
+        # WAL + one transaction per call serialises concurrent writers instead;
+        # `tests/test_metrics_writer.py` proves no thread or process loses a
+        # record.
         self._conn_lock = threading.Lock()
         self._conns: Dict[int, Any] = {}
         self._depth_state = threading.local()
@@ -843,6 +852,65 @@ class MetricsTracker:
         except Exception:
             return dict(empty)
 
+    def get_daily_saved(self, days: int = 14) -> List[Dict[str, Any]]:
+        """Per-day measured savings for the panel sparkline.
+
+        `quota_daily` is monotonic and survives event pruning, so it is the
+        primary series; today's live events can run ahead of the daily upsert,
+        so today is reconciled against `events` as well. Missing days are
+        returned as zeros rather than omitted (the chart needs a dense axis).
+        """
+        days = max(1, min(90, int(days or 14)))
+        today = datetime.now().date()
+        start = today - timedelta(days=days - 1)
+        buckets: Dict[str, int] = {
+            (start + timedelta(days=offset)).isoformat(): 0 for offset in range(days)
+        }
+        try:
+            with self._get_connection() as conn:
+                rows = conn.cursor().execute(
+                    "SELECT day_key, measured_saved FROM quota_daily WHERE day_key >= ? ORDER BY day_key",
+                    (start.isoformat(),),
+                ).fetchall()
+                for row in rows:
+                    key = str(row["day_key"] or "")
+                    if key in buckets:
+                        buckets[key] = int(row["measured_saved"] or 0)
+                live = conn.cursor().execute(
+                    """
+                    SELECT COALESCE(SUM(saved_tokens), 0) AS saved
+                    FROM events
+                    WHERE timestamp >= ? AND measurement = 'measured' AND saved_tokens > 0
+                    """,
+                    (today.isoformat() + "T00:00:00",),
+                ).fetchone()
+                if live:
+                    day_key = today.isoformat()
+                    buckets[day_key] = max(buckets.get(day_key, 0), int(live["saved"] or 0))
+        except Exception:
+            pass
+        return [{"date": key, "saved": value} for key, value in buckets.items()]
+
+    def get_today_saved(self) -> Dict[str, int]:
+        """Today's measured positive-savings events and tokens (panel card)."""
+        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        try:
+            with self._get_connection() as conn:
+                row = conn.cursor().execute(
+                    """
+                    SELECT COUNT(*) AS events, COALESCE(SUM(saved_tokens), 0) AS saved
+                    FROM events
+                    WHERE timestamp >= ? AND saved_tokens > 0 AND measurement = 'measured'
+                    """,
+                    (start,),
+                ).fetchone()
+                return {
+                    "steps": int(row["events"] or 0) if row else 0,
+                    "saved": int(row["saved"] or 0) if row else 0,
+                }
+        except Exception:
+            return {"steps": 0, "saved": 0}
+
     def get_cache_obs(self, limit: int = 300) -> Dict[str, Any]:
         """Aggregates CACHE_OBS proxy events into clean-vs-mutated cache-hit
         ratios — the evidence for the cache-stability claim: history-mutation
@@ -1172,6 +1240,7 @@ class MetricsTracker:
                        optimized_tokens, saved_tokens, reduction_pct, est_usd_saved, details,
                        measurement
                 FROM events
+                WHERE event_type NOT IN ('TOOL_CALL', 'TURN_START', 'TURN_END')
                 ORDER BY id DESC
                 LIMIT ?
             """, (limit,))
@@ -1228,6 +1297,194 @@ class MetricsTracker:
     def get_last_event(self, session_id: str, event_type: str) -> Optional[Dict[str, Any]]:
         """Returns the most recent event of a given type for a session."""
         return self.get_last_events(session_id, [event_type]).get(str(event_type))
+
+    def count_events(self, session_id: str, event_type: str, since_iso: str = "") -> int:
+        """Number of events of one type for a session (protocol enforcement)."""
+        try:
+            sql = "SELECT COUNT(*) FROM events WHERE session_id = ? AND event_type = ?"
+            params: list = [session_id, event_type]
+            if since_iso:
+                sql += " AND timestamp >= ?"
+                params.append(since_iso)
+            with self._get_connection() as conn:
+                row = conn.execute(sql, tuple(params)).fetchone()
+            return int(row[0]) if row else 0
+        except Exception:
+            return 0
+
+    def get_first_event_timestamp(self, session_id: str) -> str:
+        """ISO timestamp of the session's earliest event ("" when unknown)."""
+        try:
+            with self._get_connection() as conn:
+                row = conn.execute(
+                    "SELECT MIN(timestamp) FROM events WHERE session_id = ?",
+                    (session_id,),
+                ).fetchone()
+            return str(row[0]) if row and row[0] else ""
+        except Exception:
+            return ""
+
+    def get_recent_turn_start_root(self, exclude_root: str = "",
+                                   max_age_min: float = 10.0) -> str:
+        """Root of the newest TURN_START within the window ("" when none).
+
+        The MCP process cannot see the host's conversation id, so the newest
+        hook-recorded turn is the cross-process proof of which repo is live.
+        Used to retry a 0-match search against the right repo when the shared
+        server's cwd belongs to another workspace.
+        """
+        excluded = os.path.realpath(exclude_root) if exclude_root else ""
+        try:
+            cutoff = datetime.now() - timedelta(minutes=float(max_age_min))
+            with self._get_connection() as conn:
+                rows = conn.execute(
+                    "SELECT timestamp, details FROM events "
+                    "WHERE event_type = 'TURN_START' ORDER BY id DESC LIMIT 50"
+                ).fetchall()
+            for row in rows:
+                try:
+                    if datetime.fromisoformat(str(row["timestamp"])) < cutoff:
+                        break
+                except Exception:
+                    continue
+                try:
+                    details = json.loads(row["details"] or "{}")
+                except Exception:
+                    continue
+                event_root = str(details.get("root") or "")
+                if not event_root:
+                    continue
+                if excluded and os.path.realpath(event_root) == excluded:
+                    continue
+                return event_root
+        except Exception:
+            pass
+        return ""
+
+    def get_turn_summary(self, root: Optional[str] = None, session_id: str = "") -> Dict[str, Any]:
+        """Savings recorded since the last UserPromptSubmit marker.
+
+        Only the prompt hook knows where a turn begins, so it writes a zero-value
+        TURN_START event; every event after it belongs to that turn. MCP tool
+        calls add one TOOL_CALL event each (the step count). Without a marker for
+        this workspace the turn is reported as unknown - a footer must never guess.
+        """
+        wanted_root = os.path.realpath(root) if root else ""
+        anchor = None
+        anchor_root = ""
+        root_fallback = False
+
+        def _root_matches(event_root: str) -> bool:
+            if not wanted_root or not event_root:
+                return False
+            real = os.path.realpath(event_root)
+            return (
+                real == wanted_root
+                or real.startswith(wanted_root + os.sep)
+                or wanted_root.startswith(real + os.sep)
+            )
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, session_id, timestamp, details FROM events "
+                "WHERE event_type = 'TURN_START' ORDER BY id DESC LIMIT 50"
+            )
+            rows = cursor.fetchall()
+            for row in rows:
+                details = self._event_row(row)["details"]
+                event_root = str(details.get("root") or "")
+                if wanted_root:
+                    if _root_matches(event_root):
+                        anchor = row
+                        anchor_root = event_root
+                        break
+                    continue
+                anchor = row
+                anchor_root = event_root
+                break
+            # The MCP server can be bound to a different cwd than the hook
+            # workspace (one Antigravity window per repo, a shared server). A
+            # footer must not report "unknown" when this session's TURN_START is
+            # right there under another root: fall back to the newest recent turn
+            # and label it, so the caller never sees a silently wrong scope.
+            if anchor is None and wanted_root:
+                for row in rows:
+                    details = self._event_row(row)["details"]
+                    event_root = str(details.get("root") or "")
+                    if not event_root:
+                        continue
+                    try:
+                        age = datetime.now() - datetime.fromisoformat(str(row["timestamp"]))
+                    except Exception:
+                        continue
+                    if age > timedelta(minutes=30):
+                        continue
+                    anchor = row
+                    anchor_root = event_root
+                    root_fallback = True
+                    break
+
+            turn_saved = 0
+            turn_saved_estimated = 0
+            steps = 0
+            turn_events = 0
+            since = None
+            basis = "unknown"
+            if anchor is not None:
+                since = anchor["timestamp"]
+                # Only this conversation's hook events and this server's tool
+                # events belong to the turn; concurrent sessions in the same
+                # metrics DB must not inflate the footer.
+                scope = [str(anchor["session_id"] or "")]
+                if session_id and session_id not in scope:
+                    scope.append(str(session_id))
+                placeholders = ",".join("?" for _ in scope)
+                cursor.execute(
+                    "SELECT COUNT(*) AS events,"
+                    " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN saved_tokens ELSE 0 END), 0) AS measured_saved,"
+                    " COALESCE(SUM(CASE WHEN measurement <> 'measured' THEN saved_tokens ELSE 0 END), 0) AS estimated_saved,"
+                    " COALESCE(SUM(CASE WHEN event_type = 'TOOL_CALL' THEN 1 ELSE 0 END), 0) AS steps,"
+                    " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN 1 ELSE 0 END), 0) AS measured_events"
+                    f" FROM events WHERE id > ? AND event_type <> 'TURN_END' AND session_id IN ({placeholders})",
+                    (int(anchor["id"]), *scope),
+                )
+                row = cursor.fetchone()
+                turn_events = int(row["events"] or 0)
+                turn_saved = int(row["measured_saved"] or 0)
+                turn_saved_estimated = int(row["estimated_saved"] or 0)
+                steps = int(row["steps"] or 0)
+                if int(row["measured_events"] or 0) > 0:
+                    basis = "measured"
+                elif turn_events > 0:
+                    basis = "estimated"
+
+        summary = self.get_summary()
+        if root_fallback:
+            note = (
+                f"no TURN_START matched root '{wanted_root}'; used the newest turn from "
+                f"'{anchor_root}' (root_fallback=true). Pass root='<workspace>' to pin the scope."
+            )
+        elif basis == "unknown":
+            note = (
+                "no TURN_START yet for this turn; n/a is correct for the turn fields. "
+                "Pass root='<workspace>' if the MCP server cwd is a different repo."
+            )
+        else:
+            note = "quote saved_tokens/steps/total_measured_tokens; n/a for the turn fields only when basis is unknown"
+        return {
+            "basis": basis,
+            "saved_tokens": turn_saved,
+            "estimated_saved_tokens": turn_saved_estimated,
+            "steps": steps,
+            "turn_events": turn_events,
+            "total_measured_tokens": int(summary.get("total_saved_tokens_measured") or 0),
+            "since": since,
+            "root": wanted_root or None,
+            "turn_root": anchor_root or None,
+            "root_fallback": root_fallback,
+            "note": note,
+        }
 
     def recalculate_sessions(self):
         """Recalculates sessions table aggregates directly from events table."""

@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class JobCategory(str, Enum):
+class JobCategory(StrEnum):
     BACKGROUND_AGENT = "background_agent"
     DASHBOARD = "dashboard"
     MCP = "mcp"

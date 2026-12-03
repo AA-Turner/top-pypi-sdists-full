@@ -96,19 +96,19 @@ def sync_detailed(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten (docs/34 §1.1). `vat_status` is engine-owned (the validate-not-trust
-    flow, §2.3) and is not accepted here. A changed `vat_number` (or a changed billing country with a
-    number on file) is checked against the VAT registry **in this request**, bounded to three seconds,
-    and the response carries the result: `valid` (VAT is removed on the next invoice where the reverse
-    charge applies), `invalid`, or `pending` when the registry did not answer (VAT is charged and the
-    number is re-checked daily). A number the registry cannot be asked about (for example a UK number)
-    stays `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
+    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    checked against the VAT registry **in this request**, bounded to three seconds, and the response
+    carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
+    `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
+    checked daily). A number the registry cannot be asked about (for example a UK number) stays
+    `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
     prefix names a different country from `billing_address.country` is refused with `422` (`XI` is
     accepted for `GB`, `EL` for `GR`). Requires `billing.invoice.manage` in the target organization.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingProfileUpdate): Full replace of the editable billing-profile fields (PUT).
             Omitted fields reset to blank. `billing_address` is required (with its required
             `country`); `vat_status` and `updated_at` are not accepted (engine-owned / server-set).
@@ -144,19 +144,19 @@ def sync(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten (docs/34 §1.1). `vat_status` is engine-owned (the validate-not-trust
-    flow, §2.3) and is not accepted here. A changed `vat_number` (or a changed billing country with a
-    number on file) is checked against the VAT registry **in this request**, bounded to three seconds,
-    and the response carries the result: `valid` (VAT is removed on the next invoice where the reverse
-    charge applies), `invalid`, or `pending` when the registry did not answer (VAT is charged and the
-    number is re-checked daily). A number the registry cannot be asked about (for example a UK number)
-    stays `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
+    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    checked against the VAT registry **in this request**, bounded to three seconds, and the response
+    carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
+    `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
+    checked daily). A number the registry cannot be asked about (for example a UK number) stays
+    `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
     prefix names a different country from `billing_address.country` is refused with `422` (`XI` is
     accepted for `GB`, `EL` for `GR`). Requires `billing.invoice.manage` in the target organization.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingProfileUpdate): Full replace of the editable billing-profile fields (PUT).
             Omitted fields reset to blank. `billing_address` is required (with its required
             `country`); `vat_status` and `updated_at` are not accepted (engine-owned / server-set).
@@ -187,19 +187,19 @@ async def asyncio_detailed(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten (docs/34 §1.1). `vat_status` is engine-owned (the validate-not-trust
-    flow, §2.3) and is not accepted here. A changed `vat_number` (or a changed billing country with a
-    number on file) is checked against the VAT registry **in this request**, bounded to three seconds,
-    and the response carries the result: `valid` (VAT is removed on the next invoice where the reverse
-    charge applies), `invalid`, or `pending` when the registry did not answer (VAT is charged and the
-    number is re-checked daily). A number the registry cannot be asked about (for example a UK number)
-    stays `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
+    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    checked against the VAT registry **in this request**, bounded to three seconds, and the response
+    carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
+    `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
+    checked daily). A number the registry cannot be asked about (for example a UK number) stays
+    `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
     prefix names a different country from `billing_address.country` is refused with `422` (`XI` is
     accepted for `GB`, `EL` for `GR`). Requires `billing.invoice.manage` in the target organization.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingProfileUpdate): Full replace of the editable billing-profile fields (PUT).
             Omitted fields reset to blank. `billing_address` is required (with its required
             `country`); `vat_status` and `updated_at` are not accepted (engine-owned / server-set).
@@ -233,19 +233,19 @@ async def asyncio(
      A full replace (PUT) of the editable "Bill to" fields; an omitted field resets to blank.
     `billing_address` (with its required `country`, needed for tax) is the one mandatory member. Editing
     changes only invoices issued **afterwards** — a past invoice snapshotted the buyer block at issue
-    time and is never rewritten (docs/34 §1.1). `vat_status` is engine-owned (the validate-not-trust
-    flow, §2.3) and is not accepted here. A changed `vat_number` (or a changed billing country with a
-    number on file) is checked against the VAT registry **in this request**, bounded to three seconds,
-    and the response carries the result: `valid` (VAT is removed on the next invoice where the reverse
-    charge applies), `invalid`, or `pending` when the registry did not answer (VAT is charged and the
-    number is re-checked daily). A number the registry cannot be asked about (for example a UK number)
-    stays `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
+    time and is never rewritten. `vat_status` is engine-owned (the validate-not-trust flow, §2.3) and is
+    not accepted here. A changed `vat_number` (or a changed billing country with a number on file) is
+    checked against the VAT registry **in this request**, bounded to three seconds, and the response
+    carries the result: `valid` (VAT is removed on the next invoice where the reverse charge applies),
+    `invalid`, or `pending` when the registry did not answer (VAT is charged and the number is re-
+    checked daily). A number the registry cannot be asked about (for example a UK number) stays
+    `unvalidated`. The save is never refused because a lookup failed. A `vat_number` whose country
     prefix names a different country from `billing_address.country` is refused with `422` (`XI` is
     accepted for `GB`, `EL` for `GR`). Requires `billing.invoice.manage` in the target organization.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BillingProfileUpdate): Full replace of the editable billing-profile fields (PUT).
             Omitted fields reset to blank. `billing_address` is required (with its required
             `country`); `vat_status` and `updated_at` are not accepted (engine-owned / server-set).

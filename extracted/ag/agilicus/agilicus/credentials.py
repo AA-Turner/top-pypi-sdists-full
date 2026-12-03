@@ -1,16 +1,25 @@
+import hashlib
 import os
 import pathlib
-import hashlib
+import sys
 from urllib.parse import urlparse
+
 from xdg import XDG_CACHE_HOME
 
-from oauth2client import client, tools, transport
-from .keyring_storage import Storage
-
 from . import context
+from .keyring_storage import Storage
+from .oauth_flow import LoginCancelled, LoginError, discover, sign_in
 
 CREDS_FILENAME = "{}/access"
 TOKENS_FILENAME = "{}/tokens"
+
+DEFAULT_SCOPES = [
+    "openid",
+    "profile",
+    "email",
+    "federated:id",
+    "offline_access",
+]
 
 
 def get_store_from_ctx(ctx, token=False):
@@ -24,7 +33,7 @@ def get_store_from_ctx(ctx, token=False):
 
 
 def get_store(issuer, client_id, scopes, token=False, admin=False):
-    """Return a oauth2client.file.Storage object"""
+    """Return the encrypted store for this issuer, client and scope set."""
     home_dir = os.path.join(XDG_CACHE_HOME, "agilicus-cli")
     sha256 = hashlib.new("sha256")
     issuer_dir = urlparse(issuer).netloc
@@ -64,6 +73,28 @@ def get_credentials_from_ctx(ctx, refresh=None):
     )
 
 
+def _ensure_endpoints(credential, issuer, cacert):
+    """Fill in the endpoints an older, oauth2client-written session lacks."""
+    if credential.auth_uri and credential.token_uri:
+        return
+    auth_uri, token_uri = discover(issuer, cacert=cacert)
+    credential.auth_uri = credential.auth_uri or auth_uri
+    credential.token_uri = credential.token_uri or token_uri
+
+
+def scopes_for(agilicus_scopes):
+    scopes = list(DEFAULT_SCOPES)
+    if agilicus_scopes:
+        scopes += list(agilicus_scopes)
+    seen = set()
+    unique = []
+    for scope in scopes:
+        if scope not in seen:
+            seen.add(scope)
+            unique.append(scope)
+    return unique
+
+
 def get_credentials(
     issuer,
     client_id,
@@ -73,97 +104,41 @@ def get_credentials(
     refresh=None,
     admin=False,
 ):
-    """Gets valid user credentials from storage.
-
-    If nothing has been stored, or if the stored credentials are invalid,
-    the OAuth2 flow is completed to obtain the new credentials.
-
-    Returns:
-        Credentials, the obtained credential.
-    """
-
+    """Returns valid user credentials, signing in interactively if needed."""
     store = get_store(issuer, client_id, agilicus_scopes, admin=admin)
-    crd = store.get()
+    credential = store.get()
 
-    # Configure the ouath2 flow to trust the api if a certificate is
-    # provided.
-    http = None
+    if credential is not None:
+        if credential.access_token_expired or refresh:
+            try:
+                _ensure_endpoints(credential, issuer, cacert)
+                credential.refresh(cacert=cacert)
+                store.put(credential)
+                return credential
+            except Exception as exc:
+                print(
+                    "Stored session is no longer usable ({}); signing in again.".format(
+                        exc
+                    ),
+                    file=sys.stderr,
+                )
+                credential = None
+        else:
+            return credential
 
-    # Unfortunately, cacert is a boolean or a string. Some libraries
-    # accept a boolean or a string, but httplib2 does not.
-    if isinstance(cacert, str):
-        http = transport.get_http_object(ca_certs=cacert)
-        # Dex is redirecting us. Let it go through.
-    else:
-        http = transport.get_http_object()
-    http.follow_redirects = True
-    http.follow_all_redirects = True
-
-    if crd and crd.access_token_expired:
-        try:
-            crd.refresh(http)
-            return crd
-        except client.HttpAccessTokenRefreshError:
-            crd = None
-
-    if crd and refresh:
-        try:
-            crd.refresh(http)
-            return crd
-        except Exception:
-            # on failure of refresh, force it to None and do reauth.
-            crd = None
-
-    if not crd:
-        client_info = {}
-        client_info["client_id"] = client_id
-        client_info["auth_uri"] = issuer + "/auth"
-        client_info["token_uri"] = issuer + "/token"
-
-        scopes = [
-            "openid",
-            "profile",
-            "email",
-            "federated:id",
-            "offline_access",
-        ]
-        if agilicus_scopes:
-            scopes += agilicus_scopes
-        scopes = list(set(scopes))
-        client_info["redirect_uri"] = ["http://localhost:4200"]
-
-        constructor_kwargs = {
-            "redirect_uri": client_info["redirect_uri"],
-            "auth_uri": client_info["auth_uri"],
-            "token_uri": client_info["token_uri"],
-        }
-
-        flow = client.OAuth2WebServerFlow(
-            client_info["client_id"],
-            client_secret="",
-            scope=scopes,
-            pkce=True,
-            **constructor_kwargs,
+    try:
+        credential = sign_in(
+            issuer=issuer,
+            client_id=client_id,
+            scopes=scopes_for(agilicus_scopes),
+            cacert=cacert,
+            local_webserver=auth_local_webserver,
         )
+    except LoginCancelled:
+        raise SystemExit("Sign-in cancelled.")
+    except LoginError as exc:
+        raise SystemExit("Sign-in failed: {}".format(exc))
 
-        flow.user_agent = "agilicus-sdk"
-        kwargs = {}
-        # kwargs = ['--auth_host_port', '5000', '5001', '5002', '5003', '5004',
-        #          '--auth_host_name', 'localhost']
-        kwargs = [
-            "--auth_host_port",
-            "4200",
-            "4201",
-            "4202",
-            "4203",
-            "4204",
-            "--auth_host_name",
-            "localhost",
-        ]
-        flags = tools.argparser.parse_args(kwargs)
-        flags.noauth_local_webserver = not auth_local_webserver
-
-        credentials = tools.run_flow(flow, store, flags, http=http)
-        return credentials
-
-    return crd
+    credential.set_store(store)
+    store.put(credential)
+    return credential

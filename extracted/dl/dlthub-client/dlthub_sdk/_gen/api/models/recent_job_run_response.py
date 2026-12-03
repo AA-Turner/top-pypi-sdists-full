@@ -7,7 +7,6 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
 from ..models.run_status import RunStatus
 from ..types import UNSET, Unset
@@ -23,6 +22,7 @@ class RecentJobRunResponse:
         status (RunStatus | str): The status of the run
         duration_seconds (float | None | Unset): Duration of the run in seconds, possibly fractional; `null` until it
             has finished.
+        pipeline_names (list[str] | Unset): The pipelines the run ran, sorted. Empty when it reported none.
         rows_loaded (int | None | Unset): Total rows loaded across the run's pipeline runs; null when not reported.
         started_at (datetime.datetime | None | Unset): When the run started, null if not yet started
     """
@@ -30,6 +30,7 @@ class RecentJobRunResponse:
     id: UUID
     status: RunStatus | str
     duration_seconds: float | None | Unset = UNSET
+    pipeline_names: list[str] | Unset = UNSET
     rows_loaded: int | None | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -48,6 +49,10 @@ class RecentJobRunResponse:
             duration_seconds = UNSET
         else:
             duration_seconds = self.duration_seconds
+
+        pipeline_names: list[str] | Unset = UNSET
+        if not isinstance(self.pipeline_names, Unset):
+            pipeline_names = self.pipeline_names
 
         rows_loaded: int | None | Unset
         if isinstance(self.rows_loaded, Unset):
@@ -73,6 +78,8 @@ class RecentJobRunResponse:
         )
         if duration_seconds is not UNSET:
             field_dict["duration_seconds"] = duration_seconds
+        if pipeline_names is not UNSET:
+            field_dict["pipeline_names"] = pipeline_names
         if rows_loaded is not UNSET:
             field_dict["rows_loaded"] = rows_loaded
         if started_at is not UNSET:
@@ -107,6 +114,8 @@ class RecentJobRunResponse:
 
         duration_seconds = _parse_duration_seconds(d.pop("duration_seconds", UNSET))
 
+        pipeline_names = cast(list[str], d.pop("pipeline_names", UNSET))
+
         def _parse_rows_loaded(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -124,7 +133,7 @@ class RecentJobRunResponse:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                started_at_type_0 = isoparse(data)
+                started_at_type_0 = datetime.datetime.fromisoformat(data)
 
                 return started_at_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
@@ -137,6 +146,7 @@ class RecentJobRunResponse:
             id=id,
             status=status,
             duration_seconds=duration_seconds,
+            pipeline_names=pipeline_names,
             rows_loaded=rows_loaded,
             started_at=started_at,
         )

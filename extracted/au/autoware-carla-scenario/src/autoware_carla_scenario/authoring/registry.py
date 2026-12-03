@@ -141,6 +141,10 @@ FieldKind = Literal[
     # entries repeat -- NADE's adversities, the first to fire winning -- which
     # one field per entry cannot say.
     "record_list",
+    # One record: a mapping of its own typed fields (:attr:`FieldSpec.item_fields`),
+    # edited as one group of controls -- a point ``{x, y}`` in a body's frame,
+    # which two loose number fields would split apart.  ``None`` when unset.
+    "record",
 ]
 
 #: Field kinds that hold one whole number, and those that hold a list of them.
@@ -259,14 +263,17 @@ class FieldSpec:
         place: For a lanelet field, what kind of place it names -- see
             :data:`LaneletPlace`.  Read by the editor's map, which draws a
             destination differently from a place merely watched.
-        item_fields: For a ``record_list`` field, the fields of each record,
-            checked and coerced as a primitive's own are.
+        item_fields: For a ``record_list`` field, the fields of each record;
+            for a ``record`` field, of its one record -- checked and coerced
+            as a primitive's own are.
         minimum: For a ``number`` or whole-number field, the least value it
-            may hold, inclusive (``0.0``: not negative).
+            may hold, inclusive (``0.0``: not negative).  For an ``int_list``,
+            the least each item may hold.
         exclusive_minimum: For a ``number`` or whole-number field, a value it
-            must stay above (``0.0``: positive).
+            must stay above (``0.0``: positive).  For an ``int_list``, a value
+            each item must stay above.
         maximum: For a ``number`` or whole-number field, the most it may
-            hold, inclusive.
+            hold, inclusive.  For an ``int_list``, the most each item may hold.
 
     The bounds are the runtime's: a constructor that raises for a value is
     stated here, so the validator refuses the document that would carry it
@@ -477,15 +484,20 @@ def field_holders(
     """Yield every field of *fields* with the mapping that holds its value.
 
     A ``record_list`` field is not yielded itself: each of its records yields
-    its own fields, with the record as the holder.  For whatever looks for a
-    kind of field -- entity references, action references -- so a reference
-    written in a record is found as one written at the top level is.
+    its own fields, with the record as the holder (a ``record`` field's one
+    record likewise).  For whatever looks for a kind of field -- entity
+    references, action references -- so a reference written in a record is
+    found as one written at the top level is.
     """
     for spec in fields:
         if spec.kind == "record_list":
             for row in params.get(spec.name) or ():
                 if isinstance(row, dict):
                     yield from field_holders(spec.item_fields, row)
+        elif spec.kind == "record":
+            record = params.get(spec.name)
+            if isinstance(record, dict):
+                yield from field_holders(spec.item_fields, record)
         else:
             yield spec, params
 
@@ -612,12 +624,29 @@ def rule_symbol(rule: object) -> str:
     return wanted
 
 
+#: What each of a vehicle's lights is set to: ``VehicleLightsAction``'s
+#: (``utils.vehicles.LIGHT_SETTINGS``, which a test holds this to).
+_VEHICLE_LIGHT_SETTINGS: tuple[SelectOption, ...] = (
+    SelectOption("unchanged", "Unchanged"),
+    SelectOption("on", "On"),
+    SelectOption("off", "Off"),
+)
+
 #: A vehicle's turn indicators, by ``TurnIndicatorState`` member.
 _TURN_INDICATOR_STATES: tuple[SelectOption, ...] = (
     SelectOption("OFF", "Off"),
     SelectOption("LEFT", "Left"),
     SelectOption("RIGHT", "Right"),
     SelectOption("HAZARD", "Hazard (both)"),
+)
+
+#: A light the run may switch: ``EnvironmentAction``'s *street_lights* and
+#: *building_lights* (``actions.environment.LIGHT_SWITCHES``, which a test
+#: holds this to).
+_LIGHT_SWITCHES: tuple[SelectOption, ...] = (
+    SelectOption("unchanged", "Unchanged"),
+    SelectOption("on", "On"),
+    SelectOption("off", "Off"),
 )
 
 #: Mirrors ``perception_fault.PerceivedCategory``.
@@ -1098,12 +1127,37 @@ register_action_spec(
                 maximum=360.0,
                 help="Compass direction of the sun.",
             ),
+            FieldSpec(
+                name="street_lights",
+                label="Street lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_LIGHT_SWITCHES,
+                help=(
+                    "Unchanged: CARLA lights them when the sun sets.  On or "
+                    "Off: every street light so, for the rest of the run.  "
+                    "Night without street lights: Sun altitude -30, Off."
+                ),
+            ),
+            FieldSpec(
+                name="building_lights",
+                label="Building lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_LIGHT_SWITCHES,
+                help="The buildings' lights, as Street lights.",
+            ),
         ),
         description=(
-            "Set the weather and the position of the sun.  Every field left "
-            "empty keeps what the world already has, so a scenario that wants "
-            "rain does not have to restate the time of day and reset it by "
-            "accident.  Time of day is the sun's angle: CARLA has no clock."
+            "Set the weather and the position of the sun, and switch the "
+            "street and building lights.  Every field left empty keeps what "
+            "the world already has, so a scenario that wants rain does not "
+            "have to restate the time of day and reset it by accident.  Time "
+            "of day is the sun's angle: CARLA has no clock; night is a "
+            "negative sun altitude (-30 in Euro NCAP's night tests), and a "
+            "night without street lights also switches them off."
         ),
     )
 )
@@ -1173,6 +1227,58 @@ register_action_spec(
         description=(
             "Light the vehicle's turn indicators (or hazard lights, or neither); "
             "they stay so until set again."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="vehicle_lights",
+        title="Vehicle Lights",
+        category="Vehicle / Lights",
+        builder="build_vehicle_lights_action",
+        target="..actions:VehicleLightsAction",
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="low_beam",
+                label="Low beams",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="high_beam",
+                label="High beams",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="position",
+                label="Position lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+            ),
+            FieldSpec(
+                name="fog",
+                label="Fog lights",
+                kind="select",
+                default="unchanged",
+                required=False,
+                options=_VEHICLE_LIGHT_SETTINGS,
+                help="Front and rear: CARLA has one fog light switch.",
+            ),
+        ),
+        description=(
+            "Switch a vehicle's (the ego's too) low beams, high beams, "
+            "position and fog lights; Unchanged leaves a light as it is.  The "
+            "turn indicators are left as they are, and keep the beams as they "
+            "are; the lights stay so until set again."
         ),
     )
 )
@@ -2793,6 +2899,373 @@ register_action_spec(
 
 register_action_spec(
     ActionSpec(
+        type_id="follow_speed",
+        title="Change Path Speed",
+        category="Vehicle / Motion",
+        builder="build_follow_speed_action",
+        target="..actions:FollowSpeedAction",
+        actor_kinds=("ego", "vehicle", "pedestrian"),
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="target_speed_ms",
+                label="Target speed",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                unit="m/s",
+                help=(
+                    "The speed its path is driven at from here on; 0 stops "
+                    "it on its path, where it stays."
+                ),
+            ),
+            FieldSpec(
+                name="rate_mps2",
+                label="Rate",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=4.0,
+                unit="m/s²",
+                help=(
+                    "How fast the speed changes, up or down: exactly this "
+                    "much every second, from the speed its path has now."
+                ),
+            ),
+        ),
+        description=(
+            "Retime the path a Set Goal card in Follow or Position mode "
+            "drives this entity along (a route with no waypoint times or "
+            "conditions), from when this card fires: its speed ramps at the "
+            "rate to the target and holds it -- a lead car braking at "
+            "-4 m/s² to a standstill on its path, say. The Set Goal card "
+            "keeps the entity: nothing is handed back to traffic. On an "
+            "entity no such card drives it warns and changes nothing."
+        ),
+    )
+)
+
+#: Mirrors ``MeetingPoint``; ``test_authoring_registry`` keeps the two in
+#: step (the codegen refuses an option that names no member).
+_MEETING_POINTS: tuple[SelectOption, ...] = (
+    SelectOption("positions", "At the positions given"),
+    SelectOption("paths_cross", "Where the paths cross"),
+    SelectOption("reference_points", "Where reference points meet"),
+)
+
+#: Mirrors ``ArrivalStart``; ``test_authoring_registry`` keeps the two in
+#: step.
+_ARRIVAL_STARTS: tuple[SelectOption, ...] = (
+    SelectOption("gentle", "Gently, from now"),
+    SelectOption("hold", "Hold, then at full rate"),
+)
+
+
+def _arrival_place_fields(prefix: str, whose: str) -> tuple[FieldSpec, ...]:
+    """The place fields of one of an Arrive Together card's points: a route
+    pose, or a lanelet and s; *prefix* names them (``""`` or ``partner_``)."""
+    return (
+        FieldSpec(
+            name=f"{prefix}position",
+            label=f"{whose} point",
+            kind="route_trajectory",
+            default=None,
+            required=False,
+            help=(
+                f"{whose} point as one route vertex ('kind key=value ...', as "
+                "Route vertices take them), placed on the scenario's route as "
+                "the card fires; it takes the place of lanelet and s. Not "
+                "with Where the paths cross."
+            ),
+        ),
+        FieldSpec(
+            name=f"{prefix}lanelet_id",
+            label=f"{whose} lanelet",
+            kind="lanelet",
+            default=0,
+            required=False,
+            help=f"Or the lanelet holding {whose.lower()} point (None: 0).",
+        ),
+        FieldSpec(
+            name=f"{prefix}s",
+            label=f"{whose} s",
+            kind="number",
+            default=0.0,
+            required=False,
+            unit="m",
+            help="Along that lanelet from its start.",
+        ),
+    )
+
+
+def _body_point_field(name: str, label: str, help_text: str) -> FieldSpec:
+    """An Arrive Together card's reference point: one record ``{x, y}`` in a
+    body's frame (x forward from its origin, y to its left)."""
+    return FieldSpec(
+        name=name,
+        label=label,
+        kind="record",
+        default=None,
+        required=False,
+        unit="m",
+        help=help_text,
+        item_fields=(
+            FieldSpec("x", "Forward", "number", 0.0, unit="m", required=False),
+            FieldSpec("y", "Left", "number", 0.0, unit="m", required=False),
+        ),
+    )
+
+
+register_action_spec(
+    ActionSpec(
+        type_id="arrive_together",
+        title="Arrive Together",
+        category="Vehicle / Motion",
+        builder="build_arrive_together_action",
+        target="..actions:ArriveTogetherAction",
+        actor_kinds=("vehicle", "pedestrian"),
+        visual_kind="continuous",
+        builds=(
+            BuiltArgument(
+                kwarg="position",
+                target="..trajectory.authoring:authored_optional_place",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "lanelet_id"),
+                            ("s", "s"),
+                            ("route_vertex", "position"),
+                        )
+                    ),
+                ),
+            ),
+            BuiltArgument(
+                kwarg="partner_position",
+                target="..trajectory.authoring:authored_optional_place",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "partner_lanelet_id"),
+                            ("s", "partner_s"),
+                            ("route_vertex", "partner_position"),
+                        )
+                    ),
+                ),
+            ),
+            BuiltArgument(
+                kwarg="partner_reference",
+                target="..trajectory.authoring:authored_body_point",
+                parts=(BuiltPart(args=(("record", "partner_reference"),)),),
+            ),
+            BuiltArgument(
+                kwarg="actor_reference",
+                target="..trajectory.authoring:authored_body_point",
+                parts=(BuiltPart(args=(("record", "actor_reference"),)),),
+            ),
+        ),
+        fields=(
+            _entity_field("partner", "Partner", required=False),
+            FieldSpec(
+                name="meet",
+                label="Points",
+                kind="select",
+                options=_MEETING_POINTS,
+                default="positions",
+                required=False,
+                help=(
+                    "Where the two points are: given below; where the "
+                    "partner's path (the ego's: the scenario route) first "
+                    "crosses this entity's; or where a point on the partner's "
+                    "body meets a point on this entity's, each on its path "
+                    "-- both found as the card starts."
+                ),
+            ),
+            *_arrival_place_fields("", "Its"),
+            *_arrival_place_fields("partner_", "Partner's"),
+            FieldSpec(
+                name="final_speed_ms",
+                label="Final speed",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s",
+                help="The speed it arrives at. Empty: any.",
+            ),
+            FieldSpec(
+                name="final_speed_delta_ms",
+                label="Or partner's speed plus",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m/s",
+                help="A final speed relative to the partner's: its speed plus this.",
+            ),
+            FieldSpec(
+                name="final_speed_factor",
+                label="Or partner's speed times",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                help="A final speed relative to the partner's: its speed times this.",
+            ),
+            FieldSpec(
+                name="steady_state_time_s",
+                label="Steady for the last",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="s",
+                help=(
+                    "Hold the final speed for this long before arriving, "
+                    "whatever the partner does then (needs a final speed)."
+                ),
+            ),
+            FieldSpec(
+                name="steady_state_distance_m",
+                label="Or steady for the last",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="m",
+                help="Or for this far before arriving (needs a final speed).",
+            ),
+            FieldSpec(
+                name="tolerance_m",
+                label="Arrived within",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                required=False,
+                unit="m",
+                help="How near its point counts as arrived (0: on reaching it).",
+            ),
+            FieldSpec(
+                name="partner_tolerance_m",
+                label="Partner arrived within",
+                kind="number",
+                minimum=0.0,
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "How near its point counts as the partner having arrived "
+                    "(0: on reaching it)."
+                ),
+            ),
+            FieldSpec(
+                name="max_acceleration_mps2",
+                label="Max acceleration",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=3.0,
+                required=False,
+                unit="m/s²",
+            ),
+            FieldSpec(
+                name="max_deceleration_mps2",
+                label="Max deceleration",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=6.0,
+                required=False,
+                unit="m/s²",
+            ),
+            FieldSpec(
+                name="max_speed_ms",
+                label="Max speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=30.0,
+                required=False,
+                unit="m/s",
+                help="Set a pedestrian's to what it can walk or run.",
+            ),
+            FieldSpec(
+                name="start",
+                label="Start",
+                kind="select",
+                options=_ARRIVAL_STARTS,
+                default="gentle",
+                required=False,
+                help=(
+                    "How it changes to the final speed: at the gentlest rate "
+                    "that arrives on time, from now; or keep its speed (stand, "
+                    "from rest) and change at Max acceleration / deceleration "
+                    "at the latest moment -- a Euro NCAP target launched at "
+                    "its run-up acceleration."
+                ),
+            ),
+            FieldSpec(
+                name="partner_reference_ahead_m",
+                label="Partner's reference ahead",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "Where the paths cross: the partner arrives with this "
+                    "point ahead of its origin at the crossing (its front: "
+                    "half its length)."
+                ),
+            ),
+            FieldSpec(
+                name="across_partner_m",
+                label="Across the partner",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "Where the paths cross: its point lies this far to the "
+                    "partner's left of the crossing, square to the partner's "
+                    "heading (negative: right) -- an impact location."
+                ),
+            ),
+            FieldSpec(
+                name="actor_reference_ahead_m",
+                label="Its reference ahead",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="m",
+                help=(
+                    "Where the paths cross: it arrives with this point ahead "
+                    "of its origin at its point (a bicycle's front wheel)."
+                ),
+            ),
+            _body_point_field(
+                "partner_reference",
+                "Partner's reference point",
+                "Where reference points meet: the point on the partner's body "
+                "that meets this entity's -- x forward from its origin, y to "
+                "its left (the ego's front at an impact location: x half its "
+                "length, y (p / 100 - 0.5) times its width). Empty: its origin.",
+            ),
+            _body_point_field(
+                "actor_reference",
+                "Its reference point",
+                "Where reference points meet: the point on this entity's body "
+                "that meets the partner's -- x forward, y to its left (a car's "
+                "front corner, a bicycle's front wheel). Empty: its origin.",
+            ),
+        ),
+        description=(
+            "Time this entity to reach its point exactly when its partner "
+            "(the ego, by default) reaches its own, however the partner "
+            "drives up: every tick the path a Set Goal card in Follow or "
+            "Position mode drives it along is retimed from the partner's "
+            "progress. Optionally it arrives at a final speed held constant "
+            "for a last stretch, during which the partner is no longer "
+            "watched. Only its speed changes; the Set Goal card keeps it."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
         type_id="set_relative_speed",
         title="Set Relative Speed",
         category="Vehicle / Motion",
@@ -3058,7 +3531,11 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_routing_action",
         target="..actions:RoutingAction",
-        argmap=(("speed_ms", "speed"),),
+        argmap=(
+            ("speed_ms", "speed"),
+            ("initial_speed_ms", "initial_speed"),
+            ("acceleration_mps2", "acceleration"),
+        ),
         actor_kinds=("ego", "vehicle", "pedestrian"),
         visual_kind="continuous",
         vertex_conditions=True,
@@ -3279,11 +3756,15 @@ register_action_spec(
                     "lane ds= offset= d_lane= yaw= anchor= | "
                     "opposite ds= lane= offset= yaw= anchor= | "
                     "crossing junction= approach=same|left|right|opposite distance= "
-                    "turn= offset= yaw= d_lane= | "
+                    "turn= offset= yaw= d_lane= path= origin=entry|cross|centre | "
                     "crosswalk junction= leg=entry|exit side=left|right along= "
                     "yaw= | roadside ds= side= kerb_distance= yaw= anchor=.  "
                     "ds counts from the anchor (start, end, segment:K:start|end, "
-                    "junction:K:entry|exit) or, without one, from the ego.  "
+                    "junction:K:entry|exit|centre, cross:K:<approach>:<turn>) or, "
+                    "without one, from the ego.  A crossing's distance counts "
+                    "from its junction entry, or with origin=cross from where it "
+                    "crosses the route, origin=centre from its point nearest the "
+                    "junction's centre.  "
                     "Placed when the action starts."
                 ),
             ),
@@ -3299,6 +3780,35 @@ register_action_spec(
                     "reference, and after a waypoint condition once the next "
                     "time has passed. Empty: its driver's own speed (Driver), "
                     "the speed it has when the action starts (Follow, Position)."
+                ),
+            ),
+            FieldSpec(
+                name="acceleration_mps2",
+                label="Acceleration",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s²",
+                help=(
+                    "Follow and Position, no time reference and no waypoint "
+                    "conditions: ramp from the start speed to the speed above "
+                    "at this rate, up or down, rather than go at it from the "
+                    "start. Empty: no ramp."
+                ),
+            ),
+            FieldSpec(
+                name="initial_speed_ms",
+                label="Start speed",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="m/s",
+                help=(
+                    "Where the acceleration ramps from (0: pull away from a "
+                    "standstill). Empty: the speed it has when the action "
+                    "starts. Needs an acceleration."
                 ),
             ),
             FieldSpec(
@@ -3440,6 +3950,8 @@ register_action_spec(
                 kind="int_list",
                 default=[],
                 required=False,
+                # Each id: one of 0 or below names no signal (#2805).
+                minimum=1,
                 help="Required, and only used, when Target is 'Selected Lanelet2 IDs'.",
             ),
             FieldSpec(
@@ -4421,7 +4933,9 @@ register_condition_spec(
                 required=False,
                 help=(
                     "start, end, segment:K:start, segment:K:end, "
-                    "junction:K:entry or junction:K:exit (K from 0)."
+                    "junction:K:entry, junction:K:exit, junction:K:centre or "
+                    "cross:K:<approach>[:<turn>[:<path>]] -- where that path "
+                    "through junction K crosses the route (K from 0)."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
@@ -5307,6 +5821,7 @@ register_condition_spec(
                     SelectOption("ANY", "Anything"),
                     SelectOption("VEHICLE", "Vehicle"),
                     SelectOption("PEDESTRIAN", "Pedestrian"),
+                    SelectOption("BICYCLE", "Bicycle"),
                     SelectOption("STATIC", "Static object"),
                 ),
                 required=False,
@@ -5315,6 +5830,21 @@ register_condition_spec(
                     "entity or this, never both: they are two ways of saying "
                     "what was hit, and a condition that said both would be "
                     "asserting one thing twice."
+                ),
+            ),
+            FieldSpec(
+                name="min_relative_speed_kmh",
+                label="Minimum relative speed",
+                kind="number",
+                default=0.0,
+                minimum=0.0,
+                unit="km/h",
+                required=False,
+                help=(
+                    "Ignore an impact slower than this: the ego's speed along "
+                    "its own axis less the other's along it (Euro NCAP's "
+                    "relative impact speed), either way.  0 counts every "
+                    "collision."
                 ),
             ),
         ),
@@ -5346,7 +5876,10 @@ register_condition_spec(
                 name="lanelet2_regulatory_element_id",
                 label="Lanelet2 regulatory element ID",
                 kind="int",
-                default=0,
+                # Blank until typed: an id of 0 or below names no signal, so a
+                # condition on one never holds (#2805).
+                default=None,
+                minimum=1,
                 help=(
                     "Typed, not picked: the viewer's regulatory layer reports "
                     "the linestring that draws a sign, not the id of the "

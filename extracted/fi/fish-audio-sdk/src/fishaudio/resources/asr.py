@@ -13,6 +13,7 @@ from fishaudio.core import (
     RequestOptions,
     WebSocketOptions,
 )
+from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.types import (
     ASRContext,
     ASRRealtimeConfig,
@@ -23,8 +24,27 @@ from fishaudio.types import (
     ASRTurnDetection,
     TurnDetectionMode,
 )
+from fishaudio.types.shared import (
+    DEPRECATED_ASR_MODELS,
+    _set_response_headers,
+    warn_if_deprecated_model,
+)
 
 from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStream
+
+
+def _requested_model(
+    model: Optional[str], request_options: Optional[RequestOptions]
+) -> Optional[str]:
+    """Return the model the request names: the argument, else a model header."""
+    if model is not None:
+        return model
+    if request_options is None:
+        return None
+    for name, value in request_options.additional_headers.items():
+        if name.lower() == "model":
+            return value
+    return None
 
 
 def _realtime_config(
@@ -82,10 +102,14 @@ class ASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
-            model: ASR model, e.g. "transcribe-1-pro" (recommended). Sent as the
+            model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
                 If not provided and request_options sets no ``model`` header, the
-                request runs on the API's default model, transcribe-1
+                request runs on the API's default model, transcribe-1.
+                transcribe-1 is deprecated and will be retired on December 31,
+                2026; after that date, the requests it serves, including those
+                with no ``model`` header, are served by transcribe-2-pro.
+                Passing "transcribe-1" emits a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -100,13 +124,17 @@ class ASRClient:
                 audio_bytes = f.read()
 
             result = client.asr.transcribe(
-                audio=audio_bytes, model="transcribe-1-pro"
+                audio=audio_bytes, model="transcribe-2-pro"
             )
             print(result.text)
             for segment in result.segments:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
             ```
         """
+        warn_if_deprecated_model(
+            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
+        )
+
         # Build request payload
         payload = {
             "audio": audio,
@@ -127,7 +155,9 @@ class ASRClient:
         )
 
         # Parse and return response
-        return ASRResponse.model_validate(response.json())
+        result = ASRResponse.model_validate(response.json())
+        _set_response_headers(result, response.headers)
+        return result
 
     def stream_websocket(
         self,
@@ -139,7 +169,7 @@ class ASRClient:
         drafts: Optional[bool] = None,
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
-        config: ASRRealtimeConfig = ASRRealtimeConfig(),
+        config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
     ) -> ASRRealtimeStream:
@@ -226,7 +256,7 @@ class ASRClient:
             ```
         """
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = self._client.get_headers({"model": model})
+        headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client
 
         return ASRRealtimeStream(
@@ -269,10 +299,14 @@ class AsyncASRClient:
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
             include_timestamps: Whether to include timestamp information for segments
                 (and speaker turns, on models that return them)
-            model: ASR model, e.g. "transcribe-1-pro" (recommended). Sent as the
+            model: ASR model, e.g. "transcribe-2-pro" (recommended). Sent as the
                 ``model`` header and takes precedence over one in request_options.
                 If not provided and request_options sets no ``model`` header, the
-                request runs on the API's default model, transcribe-1
+                request runs on the API's default model, transcribe-1.
+                transcribe-1 is deprecated and will be retired on December 31,
+                2026; after that date, the requests it serves, including those
+                with no ``model`` header, are served by transcribe-2-pro.
+                Passing "transcribe-1" emits a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -287,13 +321,17 @@ class AsyncASRClient:
                 audio_bytes = await f.read()
 
             result = await client.asr.transcribe(
-                audio=audio_bytes, model="transcribe-1-pro"
+                audio=audio_bytes, model="transcribe-2-pro"
             )
             print(result.text)
             for segment in result.segments:
                 print(f"{segment.start}-{segment.end}: {segment.text}")
             ```
         """
+        warn_if_deprecated_model(
+            _requested_model(model, request_options), DEPRECATED_ASR_MODELS
+        )
+
         # Build request payload
         payload = {
             "audio": audio,
@@ -314,7 +352,9 @@ class AsyncASRClient:
         )
 
         # Parse and return response
-        return ASRResponse.model_validate(response.json())
+        result = ASRResponse.model_validate(response.json())
+        _set_response_headers(result, response.headers)
+        return result
 
     def stream_websocket(
         self,
@@ -326,7 +366,7 @@ class AsyncASRClient:
         drafts: Optional[bool] = None,
         diarize: Optional[bool] = None,
         terms: Optional[list[str]] = None,
-        config: ASRRealtimeConfig = ASRRealtimeConfig(),
+        config: ASRRealtimeConfig = ASRRealtimeConfig(),  # noqa: B008 - copied before use
         model: str = "transcribe-stream-1",
         ws_options: Optional[WebSocketOptions] = None,
     ) -> AsyncASRRealtimeStream:
@@ -413,7 +453,7 @@ class AsyncASRClient:
             ```
         """
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
-        headers = self._client.get_headers({"model": model})
+        headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client
 
         return AsyncASRRealtimeStream(

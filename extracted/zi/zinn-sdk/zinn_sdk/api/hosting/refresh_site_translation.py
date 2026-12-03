@@ -94,17 +94,16 @@ def sync_detailed(
     its own cadence; this is the button for a customer who has just published something and wants it
     translated now.
 
-    **This is a point of spend**, so it asks good standing (`CLAUDE.md` §2.46) and the tier allowance
-    before it reads anything. A `402` means the account is on hold — the body says so and says that it
-    resumes automatically — or that the site now holds more words than the tier covers, with both
-    numbers.
+    **This is a point of spend**, so it asks good standing and the tier allowance before it reads
+    anything. A `402` means the account is on hold — the body says so and says that it resumes
+    automatically — or that the site now holds more words than the tier covers, with both numbers.
 
     Idempotent in the way that matters: content already registered at the same hash is a no-op that
     marks nothing stale and translates nothing again, so pressing the button twice costs nothing.
     Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
 
@@ -140,17 +139,16 @@ def sync(
     its own cadence; this is the button for a customer who has just published something and wants it
     translated now.
 
-    **This is a point of spend**, so it asks good standing (`CLAUDE.md` §2.46) and the tier allowance
-    before it reads anything. A `402` means the account is on hold — the body says so and says that it
-    resumes automatically — or that the site now holds more words than the tier covers, with both
-    numbers.
+    **This is a point of spend**, so it asks good standing and the tier allowance before it reads
+    anything. A `402` means the account is on hold — the body says so and says that it resumes
+    automatically — or that the site now holds more words than the tier covers, with both numbers.
 
     Idempotent in the way that matters: content already registered at the same hash is a no-op that
     marks nothing stale and translates nothing again, so pressing the button twice costs nothing.
     Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
 
@@ -181,17 +179,16 @@ async def asyncio_detailed(
     its own cadence; this is the button for a customer who has just published something and wants it
     translated now.
 
-    **This is a point of spend**, so it asks good standing (`CLAUDE.md` §2.46) and the tier allowance
-    before it reads anything. A `402` means the account is on hold — the body says so and says that it
-    resumes automatically — or that the site now holds more words than the tier covers, with both
-    numbers.
+    **This is a point of spend**, so it asks good standing and the tier allowance before it reads
+    anything. A `402` means the account is on hold — the body says so and says that it resumes
+    automatically — or that the site now holds more words than the tier covers, with both numbers.
 
     Idempotent in the way that matters: content already registered at the same hash is a no-op that
     marks nothing stale and translates nothing again, so pressing the button twice costs nothing.
     Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
 
@@ -225,17 +222,16 @@ async def asyncio(
     its own cadence; this is the button for a customer who has just published something and wants it
     translated now.
 
-    **This is a point of spend**, so it asks good standing (`CLAUDE.md` §2.46) and the tier allowance
-    before it reads anything. A `402` means the account is on hold — the body says so and says that it
-    resumes automatically — or that the site now holds more words than the tier covers, with both
-    numbers.
+    **This is a point of spend**, so it asks good standing and the tier allowance before it reads
+    anything. A `402` means the account is on hold — the body says so and says that it resumes
+    automatically — or that the site now holds more words than the tier covers, with both numbers.
 
     Idempotent in the way that matters: content already registered at the same hash is a no-op that
     marks nothing stale and translates nothing again, so pressing the button twice costs nothing.
     Requires `sites.translation.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
 

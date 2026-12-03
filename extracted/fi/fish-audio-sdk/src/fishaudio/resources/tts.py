@@ -3,10 +3,12 @@
 import asyncio
 import base64
 import binascii
+import functools
+import inspect
 import json
 from collections.abc import AsyncIterable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional, Union
+from typing import Any, Callable, Optional, TypeVar, Union, cast
 
 import ormsgpack
 from httpx_ws import AsyncWebSocketSession, WebSocketSession, aconnect_ws, connect_ws
@@ -19,6 +21,7 @@ from fishaudio.core import (
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
 from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core.client_wrapper import _handshake_headers
 from fishaudio.core.iterators import (
     AsyncAudioStream,
     AsyncTTSTimestampStream,
@@ -44,6 +47,26 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import aiter_websocket_audio, iter_websocket_audio
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _warns_when_called(stream_function: _F) -> _F:
+    """Check the model when the method is called, not when its stream is used.
+
+    The body of a generator function runs only when its stream is first
+    iterated, so a check inside it would warn at the consumer's line, or never.
+    """
+    signature = inspect.signature(stream_function)
+
+    @functools.wraps(stream_function)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        warn_if_deprecated_model(bound.arguments["model"])
+        return stream_function(*args, **kwargs)
+
+    return cast("_F", call)
 
 
 def _config_to_tts_request(config: TTSConfig, text: str) -> TTSRequest:
@@ -144,8 +167,8 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AudioStream:
         """
@@ -156,10 +179,12 @@ class TTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -222,7 +247,7 @@ class TTSClient:
             finally:
                 response.close()
 
-        return AudioStream(_stream(), on_close=response.close)
+        return AudioStream(_stream(), on_close=response.close, headers=response.headers)
 
     def convert(
         self,
@@ -233,8 +258,8 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> bytes:
         """
@@ -248,10 +273,12 @@ class TTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -295,8 +322,8 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampStream:
         """
@@ -312,10 +339,12 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -369,7 +398,9 @@ class TTSClient:
             finally:
                 response.close()
 
-        return TTSTimestampStream(_events(), on_close=response.close)
+        return TTSTimestampStream(
+            _events(), on_close=response.close, headers=response.headers
+        )
 
     def convert_with_timestamps(
         self,
@@ -380,8 +411,8 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampResult:
         """
@@ -397,10 +428,12 @@ class TTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -435,6 +468,7 @@ class TTSClient:
             request_options=request_options,
         ).collect()
 
+    @_warns_when_called
     def stream_websocket(
         self,
         text_stream: Iterable[Union[str, TextEvent, FlushEvent]],
@@ -444,8 +478,8 @@ class TTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         max_workers: int = 10,
         ws_options: Optional[WebSocketOptions] = None,
     ) -> Iterator[bytes]:
@@ -459,10 +493,12 @@ class TTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             max_workers: ThreadPoolExecutor workers for concurrent sender
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 Useful for long-running generations that may exceed default timeout values.
@@ -530,8 +566,6 @@ class TTSClient:
                     f.write(audio_chunk)
             ```
         """
-        warn_if_deprecated_model(model)
-
         # Build TTSRequest from config
         tts_request = _config_to_tts_request(config, text="")
 
@@ -555,6 +589,7 @@ class TTSClient:
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
+        headers = _handshake_headers(self._client, model, ws_options)
 
         executor = ThreadPoolExecutor(max_workers=max_workers)
 
@@ -563,7 +598,7 @@ class TTSClient:
             with connect_ws(
                 "/v1/tts/live",
                 client=self._client.client,
-                headers=self._client.get_headers({"model": model}),
+                headers=headers,
                 **ws_kwargs,
             ) as ws:
 
@@ -607,8 +642,8 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncAudioStream:
         """
@@ -619,10 +654,12 @@ class AsyncTTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -686,7 +723,9 @@ class AsyncTTSClient:
             finally:
                 await response.aclose()
 
-        return AsyncAudioStream(_stream(), on_close=response.aclose)
+        return AsyncAudioStream(
+            _stream(), on_close=response.aclose, headers=response.headers
+        )
 
     async def convert(
         self,
@@ -697,8 +736,8 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> bytes:
         """
@@ -712,10 +751,12 @@ class AsyncTTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -760,8 +801,8 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> AsyncTTSTimestampStream:
         """
@@ -777,10 +818,12 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -835,7 +878,9 @@ class AsyncTTSClient:
             finally:
                 await response.aclose()
 
-        return AsyncTTSTimestampStream(_events(), on_close=response.aclose)
+        return AsyncTTSTimestampStream(
+            _events(), on_close=response.aclose, headers=response.headers
+        )
 
     async def convert_with_timestamps(
         self,
@@ -846,8 +891,8 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         request_options: Optional[RequestOptions] = None,
     ) -> TTSTimestampResult:
         """
@@ -863,10 +908,12 @@ class AsyncTTSClient:
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided).
                 "opus" is the best fit for playing audio while it streams; "wav" and "pcm"
                 are uncompressed, which keeps sample positions exact.
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -902,6 +949,7 @@ class AsyncTTSClient:
         )
         return await stream.collect()
 
+    @_warns_when_called
     async def stream_websocket(
         self,
         text_stream: AsyncIterable[Union[str, TextEvent, FlushEvent]],
@@ -911,8 +959,8 @@ class AsyncTTSClient:
         format: Optional[AudioFormat] = None,
         latency: Optional[LatencyMode] = None,
         speed: Optional[float] = None,
-        config: TTSConfig = TTSConfig(),
-        model: Union[Model, str] = "s2.1-pro",
+        config: TTSConfig = TTSConfig(),  # noqa: B008 - never mutated
+        model: Union[Model, str] = "s3-pro",
         ws_options: Optional[WebSocketOptions] = None,
     ):
         """
@@ -925,10 +973,12 @@ class AsyncTTSClient:
             reference_id: Voice reference ID (overrides config.reference_id if provided)
             references: Reference audio samples (overrides config.references if provided)
             format: Audio format - "mp3", "wav", "pcm", or "opus" (overrides config.format if provided)
-            latency: Latency mode - "normal" or "balanced" (overrides config.latency if provided)
+            latency: Latency mode - "normal", "balanced" or "low" (overrides config.latency if provided)
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use
+            model: TTS model to use. Deprecated models ("s1", which will be
+                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
+                emit a FutureWarning.
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 Useful for long-running generations that may exceed default timeout values.
                 See WebSocketOptions class for available parameters.
@@ -995,8 +1045,6 @@ class AsyncTTSClient:
                     await f.write(audio_chunk)
             ```
         """
-        warn_if_deprecated_model(model)
-
         # Build TTSRequest from config
         tts_request = _config_to_tts_request(config, text="")
 
@@ -1020,12 +1068,13 @@ class AsyncTTSClient:
 
         # Prepare WebSocket connection kwargs
         ws_kwargs = ws_options.to_httpx_ws_kwargs() if ws_options else {}
+        headers = _handshake_headers(self._client, model, ws_options)
 
         ws: AsyncWebSocketSession
         async with aconnect_ws(
             "/v1/tts/live",
             client=self._client.client,
-            headers=self._client.get_headers({"model": model}),
+            headers=headers,
             **ws_kwargs,
         ) as ws:
 

@@ -5,6 +5,7 @@ import contextlib
 import pytest
 import torch
 
+from attn_gym._backends import tune as tune_module
 from attn_gym.sparse.gather_attn import AuxRequest, Impl, gather_attn
 from attn_gym.testing import cumulative_sequence_offsets
 from attn_gym.testing.gather_attn import (
@@ -16,7 +17,7 @@ from attn_gym.testing.gather_attn import (
 triton = pytest.importorskip("triton")
 from attn_gym.sparse.gather_attn.impl.triton import backward, forward, shared_backward
 
-# The grouped schedule runs only on datacenter Blackwell (SM100/SM103).
+# The grouped schedule runs only on SM100-family GPUs.
 BLACKWELL_AVAILABLE = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] == 10
 
 pytestmark = [
@@ -107,7 +108,10 @@ def _assert_matches_reference(inputs, mode, *, grad_output=None, **options):
     triton_options = {**options, "kernel_options": {"backend": "triton"}}
     with _deterministic_algorithms(mode == "deterministic"):
         actual = _run(inputs, leaves, grad_output, **triton_options)
-        repeat = _run(inputs, leaves, grad_output, **triton_options)[2]
+        if mode != "atomic":
+            repeat = _run(inputs, leaves, grad_output, **triton_options)[2]
+            for first, second in zip(actual[2], repeat, strict=True):
+                assert torch.equal(first, second)
 
     heads, tokens, head_dim = inputs["query"].shape[1:]
     keys_per_query = inputs["kv_indices"].shape[-1] + options["sliding_window_size"]
@@ -143,9 +147,6 @@ def _assert_matches_reference(inputs, mode, *, grad_output=None, **options):
             gradient_reductions,
             quantized_intermediates=2 if name == "attention_sink" else 0,
         )
-    if mode != "atomic":
-        for first, second in zip(actual[2], repeat, strict=True):
-            assert torch.equal(first, second)
 
 
 @pytest.mark.usefixtures("nan_filled_empty")
@@ -866,6 +867,101 @@ def test_tile_query_map_counts_every_valid_selection(packed, dtype, dense, wide_
         assert sorted(actual) == sorted(expected_pairs)
 
 
+@pytest.mark.parametrize("tokens,topk,sparse_tokens", [(31, 33, 97), (1031, 131, 1537)])
+def test_tile_query_map_dense_graph_replay(monkeypatch, tokens, topk, sparse_tokens):
+    """A captured empty gather map must become live, preserve repeats, then become empty again."""
+    from attn_gym.sparse.gather_attn.impl.triton import key_major_backward as maps
+
+    reference = maps._build_sorted_tile_query_map
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("bounded key-major map used the full-capacity global sort")
+
+    monkeypatch.setattr(maps, "_build_sorted_tile_query_map", forbidden)
+    rows = torch.randint(0, sparse_tokens, (2, tokens, topk), device="cuda", dtype=torch.int32)
+    rows[..., :4] = 32
+    counts = torch.zeros((2, tokens), device="cuda", dtype=torch.int32)
+    # Compile both device branches before capture, with unchanged tensor metadata.
+    maps.build_tile_query_map(rows, counts, sparse_tokens, 32)
+    counts.fill_(topk)
+    maps.build_tile_query_map(rows, counts, sparse_tokens, 32)
+    counts.zero_()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        actual = maps.build_tile_query_map(rows, counts, sparse_tokens, 32)
+    for count in (0, topk, 7, 0):
+        counts.fill_(count)
+        counts[:, 1::2] = 0
+        graph.replay()
+        expected = reference(rows, counts, sparse_tokens, 32)
+        torch.testing.assert_close(actual[2], expected[2], atol=0, rtol=0)
+        for batch in range(2):
+            used = int(expected[2][batch, -1])
+            for a, e in zip(actual[:2], expected[:2]):
+                torch.testing.assert_close(a[batch, :used], e[batch, :used], atol=0, rtol=0)
+
+
+def test_tile_query_map_reuses_dynamic_kernels(triton_compiles):
+    """Query counts and pool lengths within one histogram bucket reuse all map kernels."""
+    from attn_gym.sparse.gather_attn.impl.triton.key_major_backward import (
+        build_tile_query_map,
+    )
+
+    for tokens, sparse_tokens, topk in ((1, 65, 33), (16, 97, 48), (17, 95, 64), (32, 101, 35)):
+        rows = torch.zeros((1, tokens, topk), device="cuda", dtype=torch.int32)
+        counts = torch.full((1, tokens), topk, device="cuda", dtype=torch.int32)
+        _, _, offsets = build_tile_query_map(rows, counts, sparse_tokens, 32)
+        # Repeated selections each need a separate pair.
+        assert offsets[0, -1].item() == tokens * topk
+    expected = {
+        "_query_tile_counts",
+        "_query_tile_prefix",
+        "_query_tile_offsets",
+        "_query_tile_pairs",
+    }
+    assert {name: count for name, count in triton_compiles.items() if name in expected} == {
+        name: 1 for name in expected
+    }
+
+
+def test_dense_key_tiles_reuse_tuning_buckets(monkeypatch, tmp_path):
+    """New token/document counts reuse a winner until average length crosses its bucket."""
+    monkeypatch.setenv("WARPDRIVE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(tune_module, "_WINNERS", {})
+    monkeypatch.setattr(tune_module, "_WINNERS_FAST", {})
+    tune = tune_module.tune
+    decisions = []
+
+    def count_tuning(configs, compile_fn, *args, **kwargs):
+        if compile_fn().__name__ == "_gather_attn_bwd_dsparse_kv_dense":
+            decisions.append(1)
+        return tune(configs, compile_fn, *args, **kwargs)
+
+    monkeypatch.setattr(tune_module, "tune", count_tuning)
+    for documents, length in ((1, 1), (1, 16), (3, 17), (16, 16), (1, 128), (1, 129), (2, 193)):
+        inputs = make_gather_attn_test_inputs(
+            heads=16,
+            kv_heads=1,
+            head_dim=32,
+            tokens=documents * length,
+            sparse_tokens=documents * 32,
+            topk=16,
+            separate_values=True,
+            dtype=torch.bfloat16,
+        )
+        inputs["kv_indices"][:] = torch.arange(16, device="cuda")
+        leaves = _differentiable_leaves(inputs)
+        output = gather_attn(
+            **inputs,
+            sliding_window_size=0,
+            cu_seqlens=cumulative_sequence_offsets([length] * documents),
+            cu_seqlens_k=cumulative_sequence_offsets([32] * documents),
+            kernel_options={"backend": "triton"},
+        )
+        torch.autograd.grad(output.sum(), [tensor for _, tensor in leaves])
+        assert len(decisions) == (1 if length <= 128 else 2)
+
+
 @pytest.mark.parametrize(
     "separate_values", [False, True], ids=["shared-values", "separate-values"]
 )
@@ -935,16 +1031,13 @@ def test_unselected_keys_get_zero_gradients(monkeypatch, separate_values, path, 
 def test_resolver_reuses_one_binary_across_shapes(triton_compiles):
     """Sequence lengths, pool lengths, document counts, batch strides, and top-k widths reuse
     one resolver binary across Triton's == 1 and multiple-of-16 classes.
-
-    Top-k widths stay off both classes because the query stride, kept specialized, equals the
-    top-k width of contiguous indices.
     """
     from attn_gym.sparse.gather_attn.impl.triton.primitives import resolve_selected_rows
 
     for batch, documents, topk in (
-        (1, [1], 23),
-        (2, [8, 8], 37),
-        (1, [3] * 16, 131),
+        (1, [1], 1),
+        (2, [8, 8], 16),
+        (1, [3] * 16, 17),
         (3, [5, 0, 24], 2051),
     ):
         tokens = sum(documents)

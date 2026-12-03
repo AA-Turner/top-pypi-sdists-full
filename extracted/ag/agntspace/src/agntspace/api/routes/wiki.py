@@ -3665,22 +3665,37 @@ async def list_wiki_files(
     """The files of a wiki scope: the bases' library sources and article
     attachments, newest first. ``kb`` (repeatable) names the bases (a
     project passes its linked bases); none means every base. ``tax`` keeps a
-    taxonomy folder. ``counts`` are per kind over the whole scope, so a kind
-    chip shows its true size while another is selected (Rule 20)."""
+    taxonomy folder: the files its articles name as sources, the files filed
+    under it, and its articles' attachments. ``counts`` are per kind over
+    the whole scope, so a kind chip shows its true size while another is
+    selected (Rule 20)."""
     from agntspace.kb.attachments import FILE_KINDS, list_scope_files
 
     vault = request.app.state.vault
     paths = vault.paths
     kbs = [k for k in (kb or []) if k] or _all_kb_slugs(paths)
     slugs = None
+    source_names: dict[str, set[str]] = {}
     if tax:
         articles = await asyncio.to_thread(_get_cached_articles, vault)
         prefix = tax.strip("/")
-        slugs = [
-            a["slug"] for a in articles
+        in_folder = [
+            a for a in articles
             if (a.get("taxonomy_path") or "") == prefix or (a.get("taxonomy_path") or "").startswith(prefix + "/")
         ]
-    files = await asyncio.to_thread(list_scope_files, paths, kbs=kbs, taxonomy_path=tax or None, article_slugs=slugs)
+        slugs = [a["slug"] for a in in_folder]
+        # What a folder holds is what its articles were made from. An
+        # article's ``sources:`` are file names (some carry a path); the
+        # name is matched inside the article's own base.
+        for a in in_folder:
+            for src in a.get("sources") or []:
+                name = str(src).replace("\\", "/").rsplit("/", 1)[-1].strip()
+                if name:
+                    source_names.setdefault(str(a.get("kb") or ""), set()).add(name)
+    files = await asyncio.to_thread(
+        list_scope_files, paths, kbs=kbs, taxonomy_path=tax or None,
+        article_slugs=slugs, source_names=source_names,
+    )
     counts = {k: 0 for k in FILE_KINDS}
     for f in files:
         counts[f.kind] = counts.get(f.kind, 0) + 1

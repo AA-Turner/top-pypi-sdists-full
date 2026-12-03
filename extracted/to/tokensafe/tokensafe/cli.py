@@ -107,7 +107,9 @@ def _print_help():
     print("  oumv doctor --prune            Remove descriptors with no live OUMV runtime")
     print("  create <name> [--template ...] Greenfield project scaffolder (tokensafe-ui + tokensafe-backend)")
     print("  init [--template ...]          Initialize TokenSafe stack in current directory")
-    print("  stats / markdown / html        Savings analytics (terminal / .md report / dashboard)")
+    print("  stats / markdown               Savings analytics (terminal report / .md export)")
+    print("  panel [--port N] [--no-open]   Local GUI control panel: stats, versions, OUMV projects, commands")
+    print("  review [run|init|mode|status|github-app-serve|github-app-post]  Review Gatekeeper (Team): Risk Router, brief, GitHub App")
     print("  savings [--json]               Canonical totals + last event (cite these numbers, never guess)")
     print("  usage [--json] [--session ID]  Per-session context report: peak, host compactions, cache-miss events")
     print("  recall <query> [--sessions this|project|all] [--json] [--id S:N]  BM25 search over prior session transcripts")
@@ -126,7 +128,8 @@ def _print_help():
     print("  graph / map / skeleton         Architecture graph / API surface / AST skeleton of a file")
     print("  test <prompt>                  Preview TOCP S-expression prompt compaction")
     print("  guard <command>                Pre-flight safety check for a shell command")
-    print("  expand-ref <hash>              Restore folded tool/command/file result by its 8-char hash")
+    print("  expand-ref <hash> [--offset N --limit M]  Restore a folded result (optionally paged by line)")
+    print("  consent [status|grant|revoke]  Explicit opt-in for cloud features (prompt-booster)")
     print("  wrap <command>                 Run command with compact output folding (e.g. tests/logs)")
     print("  web <url>                      Fetch web page/docs and print clean compact Markdown")
     print("  doctor [--fix | --cleanup]     Audit MCP/skill overhead, repair configs & consolidate ghost rules")
@@ -603,29 +606,10 @@ def main(argv: Optional[List[str]] = None):
         print(dashboard.render_terminal())
 
     elif command in ("html", "dashboard-html"):
-        from tokensafe.paths import resolve_data_dir
-        tracker = MetricsTracker()
-        dashboard = Dashboard(tracker)
-        html_content = dashboard.render_html()
-        out_path = os.path.join(resolve_data_dir(), "dashboard.html")
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(html_content)
-        print(f"\n⚡ Interactive HTML Dashboard generated at: {out_path}")
-        try:
-            if sys.platform == "darwin":
-                subprocess.run(["open", out_path], check=False)
-            elif os.name == "nt":
-                os.startfile(out_path)  # type: ignore[attr-defined]
-            else:
-                subprocess.run(["xdg-open", out_path], check=False)
-            print("   Opened in default browser.")
-        except Exception:
-            try:
-                import webbrowser
-                webbrowser.open(f"file://{os.path.abspath(out_path)}")
-            except Exception:
-                pass
+        # The static file dashboard was retired in favour of the live panel.
+        print("\n  The HTML dashboard moved into `tokensafe panel` — starting it now.\n")
+        from tokensafe import panel as _panel
+        sys.exit(_panel.run(open_browser=True))
 
     elif command in ("benchmark", "bench"):
         if "--real" in args:
@@ -681,6 +665,8 @@ def main(argv: Optional[List[str]] = None):
                     agents_plugin = args[idx + 1]
             res = AgentInstaller.install_project(os.getcwd(), agents_plugin_path=agents_plugin)
             print(f"\n\033[32m✔ TokenSafe rules injected into project: {', '.join(res['created_rules'])}\033[0m\n")
+        elif "--self-heal" in args:
+            AgentInstaller.maybe_self_heal()
         elif "--refresh" in args or "--sync-installed" in args:
             res = AgentInstaller.refresh_installed_agents()
             print(f"\n\033[32m✔ Synchronized {res['synced_count']} installed/configured agent environment(s).\033[0m\n")
@@ -792,6 +778,46 @@ def main(argv: Optional[List[str]] = None):
                 for rel_p, check, reason in violations:
                     print(f"    \033[31m• [{check}]\033[0m {rel_p}: {reason}")
                 print()
+        elif sub == "explain" and len(args) > 2:
+            # Machine-checkable dry run: exit 2 when the command would be
+            # blocked, and suggest the sanitised form to run instead.
+            json_out = "--json" in args
+            cmd_to_test = " ".join(a for a in args[2:] if a != "--json")
+            res = TokenSafeGuard.inspect_command(cmd_to_test)
+            status = "blocked" if res.blocked else ("warning" if getattr(res, "warning_only", False) else "allowed")
+            suggestion = None
+            if res.blocked:
+                try:
+                    from tokensafe.command_sanitizer import CommandSanitizer
+                    sanitized, _code, _note = CommandSanitizer.sanitize(cmd_to_test)
+                    if sanitized and sanitized.strip() and sanitized.strip() != cmd_to_test:
+                        suggestion = sanitized.strip()
+                except Exception:
+                    suggestion = None
+            if json_out:
+                import json as _json
+                print(_json.dumps({
+                    "command": cmd_to_test,
+                    "status": status,
+                    "check": res.check_name,
+                    "reason": res.reason,
+                    "suggestion": suggestion,
+                }, ensure_ascii=False))
+            else:
+                print(f"\n\033[1m\033[36m🛡️ TOKENSAFE GUARD EXPLAIN 🛡️\033[0m\n")
+                print(f"  Command: \033[1m{cmd_to_test}\033[0m")
+                if status == "blocked":
+                    print(f"  Status:  \033[31m\033[1mBLOCKED\033[0m [{res.check_name}]")
+                    print(f"  Reason:  {res.reason}")
+                    if suggestion:
+                        print(f"  Instead: {suggestion}")
+                elif status == "warning":
+                    print(f"  Status:  \033[33m\033[1mWARNING\033[0m [{res.check_name}]")
+                    print(f"  Notice:  {res.reason}")
+                else:
+                    print("  Status:  \033[32m\033[1mALLOWED\033[0m (Command is safe and policy-compliant)")
+                print()
+            sys.exit(0 if status == "allowed" else 2)
         elif sub in ("check", "test") and len(args) > 2:
             cmd_to_test = " ".join(args[2:])
             print(f"\n\033[1m\033[36m🛡️ TOKENSAFE COMMAND GUARD CHECK 🛡️\033[0m\n")
@@ -822,6 +848,7 @@ def main(argv: Optional[List[str]] = None):
             print("\nUsage:")
             print("  tokensafe guard \"<command>\"       Audit a terminal command line")
             print("  tokensafe guard check \"<command>\" Audit a terminal command line")
+            print("  tokensafe guard explain \"<cmd>\" [--json]  Dry run: why it would be blocked (exit 2) + a safer form")
             print("  tokensafe guard audit [path]      Recursively audit source files for secrets & vulnerabilities\n")
 
     elif command in ("create", "new"):
@@ -1747,6 +1774,19 @@ def main(argv: Optional[List[str]] = None):
                 for path in fixed_perms:
                     print(f"  \033[32m✔\033[0m chmod 600 {path}")
             print(EnvironmentAuditor.format_prod_report())
+            # OUMV exposure check (audit §7.3): is /__oumv reachable in the
+            # production build or deploy? --url probes a live instance.
+            try:
+                from tokensafe.prod_doctor import format_report, run_prod_doctor
+                probe_url = None
+                for i, a in enumerate(args):
+                    if a == "--url" and i + 1 < len(args):
+                        probe_url = args[i + 1]
+                    elif a.startswith("--url="):
+                        probe_url = a.split("=", 1)[1]
+                print(format_report(run_prod_doctor(os.getcwd(), url=probe_url)))
+            except Exception:
+                pass
 
         # Honest per-host feature matrix: what is enforced vs merely available.
         try:
@@ -1784,6 +1824,37 @@ def main(argv: Optional[List[str]] = None):
                 for c in conflicts:
                     res = CompetitorAuditor.cleanup(c["id"])
                     print(f"  \033[32m✔ Cleaned {c['name']}: {', '.join(res.get('removed', []))}\033[0m")
+
+    elif command in ("consent", "opt-in", "optin"):
+        from tokensafe.consent import Consent, FEATURES
+        sub = args[1].lower() if len(args) > 1 else "status"
+        if sub == "status":
+            print("\n\033[1m\033[36m🔐 TOKENSAFE FEATURE CONSENT 🔐\033[0m\n")
+            for row in Consent.status():
+                state = "\033[32m✔ granted\033[0m" if row["granted"] else "\033[33m○ not granted\033[0m"
+                source = {"env": " [env override]", "file": " [file]"}.get(row["source"], "")
+                print(f"  {row['feature']:<16} {state}{source}")
+                print(f"    {row['description']}")
+            print("\n  Grant with: tokensafe consent grant prompt-booster")
+            print("  Revoke with: tokensafe consent revoke prompt-booster\n")
+        elif sub in ("grant", "allow", "on", "enable", "revoke", "deny", "off", "disable"):
+            if len(args) < 3:
+                print(f"Usage: tokensafe consent {sub} <{', '.join(sorted(FEATURES))}>")
+                sys.exit(1)
+            feature = args[2].strip().lower()
+            try:
+                if sub in ("grant", "allow", "on", "enable"):
+                    Consent.grant(feature)
+                    print(f"\033[32m✔ Consent granted: {feature}\033[0m (takes effect on the next prompt)")
+                else:
+                    Consent.revoke(feature)
+                    print(f"\033[32m✔ Consent revoked: {feature}\033[0m")
+            except ValueError as exc:
+                print(f"\033[31mError: {exc}\033[0m")
+                sys.exit(1)
+        else:
+            print("Usage: tokensafe consent [status | grant <feature> | revoke <feature>]")
+            sys.exit(1)
 
     elif command in ("skills", "skill"):
         from tokensafe.environment_auditor import EnvironmentAuditor
@@ -2457,15 +2528,41 @@ def main(argv: Optional[List[str]] = None):
 
     elif command in ("expand-ref", "expand_ref", "expand"):
         if len(args) < 2:
-            print("Usage: tokensafe expand-ref <hash8>")
+            print("Usage: tokensafe expand-ref <hash8> [--offset N] [--limit M]")
             sys.exit(1)
         ref_hash = args[1].strip()
-        from tokensafe.stash import retrieve_block
-        content = retrieve_block(ref_hash)
+        offset, limit = 0, None
+        rest = args[2:]
+        i = 0
+        while i < len(rest):
+            arg = rest[i]
+            if arg in ("--offset", "--limit") and i + 1 < len(rest):
+                try:
+                    value = int(rest[i + 1])
+                except ValueError:
+                    print(f"\033[31mError: {arg} expects an integer.\033[0m")
+                    sys.exit(1)
+                if arg == "--offset":
+                    offset = max(0, value)
+                else:
+                    limit = max(1, value)
+                i += 2
+                continue
+            if arg.startswith("--offset="):
+                offset = max(0, int(arg.split("=", 1)[1]))
+            elif arg.startswith("--limit="):
+                limit = max(1, int(arg.split("=", 1)[1]))
+            i += 1
+        from tokensafe.stash import retrieve_block_page
+        content, total_lines, _total_chars = retrieve_block_page(ref_hash, offset=offset, limit=limit)
         if content is None:
             print(f"\033[31mError: Stashed reference '{ref_hash}' not found or expired.\033[0m")
             sys.exit(1)
-        print(content)
+        print(content, end="" if content.endswith("\n") else "\n")
+        if offset or limit is not None:
+            start_line = offset + 1 if total_lines else 0
+            end_line = min(total_lines, offset + (total_lines - offset if limit is None else limit))
+            print(f"[TokenSafe: lines {start_line}-{end_line} of {total_lines}]", file=sys.stderr)
 
     elif command in ("optimize-image", "image-opt", "image"):
         if len(args) < 2:
@@ -2544,9 +2641,614 @@ def main(argv: Optional[List[str]] = None):
         else:
             print("Reset cancelled.")
 
+    elif command in ("panel", "gui"):
+        from tokensafe import panel as _panel
+
+        port_val = 7788
+        host_val = "127.0.0.1"
+        open_browser = True
+        project_val = ""
+        verbose = False
+        i = 1
+        while i < len(args):
+            arg = args[i]
+            nxt = args[i + 1] if i + 1 < len(args) else None
+            if arg.startswith("--port="):
+                try:
+                    port_val = int(arg.split("=", 1)[1])
+                except ValueError:
+                    print("invalid --port value")
+                    sys.exit(2)
+            elif arg == "--port" and nxt is not None:
+                try:
+                    port_val = int(nxt)
+                    i += 1
+                except ValueError:
+                    print("invalid --port value")
+                    sys.exit(2)
+            elif arg.startswith("--host="):
+                host_val = arg.split("=", 1)[1]
+            elif arg == "--host" and nxt is not None:
+                host_val = nxt
+                i += 1
+            elif arg.startswith("--project="):
+                project_val = arg.split("=", 1)[1]
+            elif arg == "--project" and nxt is not None:
+                project_val = nxt
+                i += 1
+            elif arg in ("--no-open", "--headless"):
+                open_browser = False
+            elif arg in ("--verbose", "-v"):
+                verbose = True
+            elif arg in ("--help", "-h"):
+                print(
+                    "\n  tokensafe panel [--port N|0] [--host H] [--no-open] [--project PATH] [--verbose]\n"
+                    "\n  Starts a local GUI control panel (loopback only by default): measured savings,\n"
+                    "  engine/OUMV versions, per-project OUMV wiring + permissions, curated commands.\n"
+                    "  --port 0 picks a free port; --no-open prints the URL without a browser.\n"
+                )
+                return
+            i += 1
+        sys.exit(_panel.run(port=port_val, host=host_val, open_browser=open_browser,
+                            project=project_val, verbose=verbose))
+
+    elif command in ("review", "gatekeeper"):
+        import json as _json
+        from tokensafe import review_brief, review_gate, review_github_app, review_policy
+
+        def _opt_val(flag: str, default: Optional[str] = None) -> Optional[str]:
+            for idx, a in enumerate(args):
+                if a == flag and idx + 1 < len(args):
+                    return args[idx + 1]
+                if a.startswith(flag + "="):
+                    return a.split("=", 1)[1]
+            return default
+
+        ws = os.path.abspath(_opt_val("--project") or os.getcwd())
+        sub = args[1] if len(args) > 1 and not args[1].startswith("-") else "run"
+
+        if sub in ("help", "--help") or "--help" in args or "-h" in args:
+            print(
+                "\n  tokensafe review [run|init|mode|status|stats|explain|owners|fix|waive|freeze|rollout|audit|outcomes]\n"
+                "                    [link|unlink|github-app-serve|github-app-post|gitlab-post|gitlab-serve]\n"
+                "  Options: [--project PATH] [--base REF] [--head REF] [--staged]\n"
+                "           [--json] [--markdown] [--critic] [--no-critic] [--critic-bundle] [--test-cmd CMD]\n"
+                "  Modes:   tokensafe review mode <dry_run|enforce> [--auto-merge-tier0 on|off]\n"
+                "  Rollout: tokensafe review rollout [status|promote] | freeze on|off [--reason TEXT]\n"
+                "  Owners:  tokensafe review owners [--author LOGIN] [--json]\n"
+                "  Fix:     tokensafe review fix [--apply] [--allow-tier2] [--no-formatter] [--json]\n"
+                "  Waivers: tokensafe review waive --reason TEXT [--ttl-hours 24] [--list|--revoke ID]\n"
+                "  Audit:   tokensafe review audit [verify|export --format jsonl|cef]\n"
+                "  GitHub:  tokensafe review link --installation-id ID [--mode dry_run|enforce] [--auto-merge-tier0] [--critic]\n"
+                "           tokensafe review unlink --installation-id ID\n"
+                "           tokensafe review github-app-serve [--host 127.0.0.1] [--port 8080]\n"
+                "           tokensafe review github-app-post --repo owner/name --pr N\n"
+                "  GitLab:  tokensafe review gitlab-post --project-id N --mr IID --repo group/project\n"
+                "           tokensafe review gitlab-serve [--host 127.0.0.1] [--port 8081]\n"
+            )
+            return
+
+        if sub == "init":
+            access = review_policy.check_access()
+            if not access.get("allowed"):
+                print(f"\n\033[33m⚠ {access.get('reason')}\033[0m\n")
+                sys.exit(2)
+            mode_arg = _opt_val("--mode", "dry_run")
+            cfg_path, cfg = review_policy.ensure_repo_config(ws, mode=mode_arg)
+            print(f"\n\033[32m✔ Initialized Review Gatekeeper config at {cfg_path} (mode={cfg['mode']})\033[0m\n")
+            return
+
+        if sub == "mode":
+            access = review_policy.check_access()
+            if not access.get("allowed"):
+                print(f"\n\033[33m⚠ {access.get('reason')}\033[0m\n")
+                sys.exit(2)
+            target_mode = args[2] if len(args) > 2 else ""
+            auto_m_raw = _opt_val("--auto-merge-tier0")
+            auto_m = None if auto_m_raw is None else (auto_m_raw.lower() in ("1", "true", "yes", "on"))
+            try:
+                cfg = review_policy.set_mode(ws, target_mode, auto_merge_tier0=auto_m)
+                print(f"\n\033[32m✔ Review mode set to '{cfg['mode']}' (auto_merge_tier0={cfg['auto_merge_tier0']})\033[0m\n")
+            except ValueError as exc:
+                print(f"\n\033[31m✖ {exc}\033[0m\n")
+                sys.exit(1)
+            return
+
+        if sub == "status":
+            access = review_policy.check_access()
+            cfg = review_policy.load_config(ws)
+            roi = review_policy.summarize_roi(ws)
+            payload = {"access": access, "config": cfg, "roi": roi}
+            if "--json" in args:
+                print(_json.dumps(payload, indent=2, ensure_ascii=False))
+            else:
+                print(f"\nTokenSafe Review Gatekeeper Status ({ws})")
+                print(f"  License: {'allowed' if access.get('allowed') else 'locked'} (tier={access.get('tier')})")
+                print(f"  Mode:    {cfg['mode']} | auto_merge_tier0={cfg['auto_merge_tier0']} | critic={cfg['semantic_critic']['enabled']}")
+                print(f"  Tests:   {cfg.get('test_command') or '(not configured)'} | ci_checks={cfg.get('check_ci')}")
+                print(f"  Runs:    {roi['total_runs']} | Tier0={roi['tiers']['tier_0']} ({roi['tier0_pct']}%) | Est. saved={roi['estimated_hours_saved']}h")
+                loop_state = review_policy.load_loop_state(ws)
+                if loop_state:
+                    print(f"  Loop:    diff={loop_state.get('diff_hash')} loops={loop_state.get('loop_count')} gate_passed={loop_state.get('gate_passed')}\n")
+                else:
+                    print()
+            return
+
+        if sub == "github-app-serve":
+            host = _opt_val("--host", "127.0.0.1") or "127.0.0.1"
+            port = int(_opt_val("--port", "8080") or "8080")
+            review_github_app.serve_github_app(host=host, port=port)
+            return
+
+        if sub == "link":
+            inst_raw = _opt_val("--installation-id") or (args[2] if len(args) > 2 and not args[2].startswith("-") else "0")
+            try:
+                inst_id = int(inst_raw or 0)
+            except ValueError:
+                inst_id = 0
+            if inst_id <= 0:
+                print("Usage: tokensafe review link --installation-id <ID> [--mode dry_run|enforce] [--auto-merge-tier0] [--critic] [--org-id ID]")
+                sys.exit(1)
+            try:
+                res = review_github_app.link_cloud_installation(
+                    inst_id,
+                    mode=_opt_val("--mode", "dry_run") or "dry_run",
+                    auto_merge_tier0="--auto-merge-tier0" in args,
+                    semantic_critic="--critic" in args,
+                    account_login=_opt_val("--login", "") or "",
+                    org_id=_opt_val("--org-id", "") or "",
+                )
+                if "--json" in args:
+                    print(_json.dumps(res, indent=2, ensure_ascii=False))
+                else:
+                    inst = res.get("installation") or {}
+                    print(f"\n\033[32m✔ Linked GitHub App installation #{inst_id} (mode={inst.get('mode')}, subscribed={inst.get('subscribed')})\033[0m\n")
+            except Exception as exc:
+                print(f"\n\033[31m✖ {exc}\033[0m\n")
+                sys.exit(1)
+            return
+
+        if sub == "unlink":
+            inst_raw = _opt_val("--installation-id") or (args[2] if len(args) > 2 and not args[2].startswith("-") else "0")
+            try:
+                inst_id = int(inst_raw or 0)
+            except ValueError:
+                inst_id = 0
+            if inst_id <= 0:
+                print("Usage: tokensafe review unlink --installation-id <ID> [--org-id ID]")
+                sys.exit(1)
+            try:
+                res = review_github_app.unlink_cloud_installation(inst_id, org_id=_opt_val("--org-id", "") or "")
+                if "--json" in args:
+                    print(_json.dumps(res, indent=2, ensure_ascii=False))
+                else:
+                    print(f"\n\033[32m✔ Unlinked GitHub App installation #{inst_id}\033[0m\n")
+            except Exception as exc:
+                print(f"\n\033[31m✖ {exc}\033[0m\n")
+                sys.exit(1)
+            return
+
+        if sub == "github-app-post":
+            repo_name = _opt_val("--repo", "") or ""
+            pr_num = int(_opt_val("--pr", "0") or "0")
+            if not repo_name or pr_num <= 0:
+                print("Usage: tokensafe review github-app-post --repo owner/name --pr N [--base main] [--head HEAD] [--critic]")
+                sys.exit(1)
+            run_critic = True if "--critic" in args else (False if "--no-critic" in args else None)
+            res = review_github_app.post_current_repo_pr(
+                ws, repo_full_name=repo_name, pr_number=pr_num,
+                base=_opt_val("--base"), head=_opt_val("--head"), run_critic=run_critic,
+            )
+            print(_json.dumps(res, indent=2, ensure_ascii=False))
+            return
+
+        if sub == "gitlab-post":
+            from tokensafe import review_gitlab
+
+            project_id = int(_opt_val("--project-id", "0") or "0")
+            mr_iid = int(_opt_val("--mr", "0") or "0")
+            repo_name = _opt_val("--repo", "") or ""
+            if project_id <= 0 or mr_iid <= 0 or not repo_name:
+                print(
+                    "Usage: tokensafe review gitlab-post --project-id N --mr IID --repo group/project "
+                    "[--base main] [--author LOGIN]"
+                )
+                sys.exit(1)
+            try:
+                res = review_gitlab.post_current_repo_mr(
+                    ws,
+                    project_id=project_id,
+                    mr_iid=mr_iid,
+                    repo_full_name=repo_name,
+                    target_branch=_opt_val("--base"),
+                    author=_opt_val("--author", "") or "",
+                )
+            except Exception as exc:
+                print(f"\n\033[31m✖ {exc}\033[0m\n")
+                sys.exit(1)
+            print(_json.dumps(res, indent=2, ensure_ascii=False))
+            return
+
+        if sub == "gitlab-serve":
+            from tokensafe import review_gitlab
+
+            host = _opt_val("--host", "127.0.0.1") or "127.0.0.1"
+            port = int(_opt_val("--port", "8081") or "8081")
+            try:
+                print(f"TokenSafe GitLab webhook listening on http://{host}:{port}/webhook/gitlab")
+                review_gitlab.serve_gitlab_webhook(host, port)
+            except KeyboardInterrupt:
+                return
+            except Exception as exc:
+                print(f"\n\033[31m✖ {exc}\033[0m\n")
+                sys.exit(1)
+            return
+
+        if sub == "stats":
+            from tokensafe import review_outcomes, review_store
+
+            cfg = review_policy.load_config(ws)
+            store = review_store.ReviewStore(
+                os.environ.get("TOKENSAFE_REVIEW_REPO") or os.path.basename(os.path.abspath(ws))
+            )
+            stats = review_outcomes.compute_stats(
+                store.decisions(2000),
+                store.outcomes(2000),
+                min_sample=int((cfg.get("roi") or {}).get("min_sample") or 30),
+            )
+            payload = {"repo": store.repo, "chain": store.summary(), **stats}
+            if "--json" in args:
+                print(_json.dumps(payload, indent=2, ensure_ascii=False))
+                return
+            roi = stats["roi"]
+            print(f"\nTokenSafe Review calibration ({store.repo})")
+            print(
+                f"  Tier 0 precision: {stats['tier_0_precision']:.1%} "
+                f"(95% CI {stats['tier_0_precision_ci'][0]:.1%}–{stats['tier_0_precision_ci'][1]:.1%}, "
+                f"N={stats['tier_0_merged']})"
+            )
+            print(
+                f"  False escalation: {stats['false_escalation_rate']:.1%} "
+                f"of {stats['tier_1_2_merged']} merged tier_1/2 PRs"
+            )
+            print(
+                f"  ROI: {roi['basis']} · {roi['minutes_saved_per_pr']} min/PR · "
+                f"{roi['estimated_total_hours']}h total (sample_sufficient={stats['sample_sufficient']})"
+            )
+            for tier, values in stats["per_tier"].items():
+                print(
+                    f"  {tier}: n={values['n']} median={values['median_minutes']}m "
+                    f"p25={values['p25_minutes']}m p75={values['p75_minutes']}m"
+                )
+            print(f"  Audit chain: {'ok' if payload['chain']['chain_ok'] else 'BROKEN'} "
+                  f"(head {payload['chain']['chain_head'] or '-'})\n")
+            return
+
+        if sub == "owners":
+            from tokensafe import review_owners
+            from tokensafe.review_router import collect_git_diff, parse_unified_diff
+
+            raw_diff, base_ref, head_ref = collect_git_diff(
+                ws, _opt_val("--base"), _opt_val("--head"), staged="--staged" in args
+            )
+            changed = [cf.path for cf in parse_unified_diff(raw_diff)]
+            cfg = review_policy.load_config(ws)
+            routing_cfg = cfg.get("routing") or {}
+            routing = review_owners.route_reviewers(
+                ws,
+                changed,
+                changes=review_owners.changed_ranges_from_diff(raw_diff),
+                author=_opt_val("--author", "") or "",
+                max_reviewers=int(routing_cfg.get("max_reviewers") or 2),
+                exclude_bots=bool(routing_cfg.get("exclude_bots", True)),
+            )
+            payload = {
+                "repo": os.path.basename(os.path.abspath(ws)),
+                "base": base_ref,
+                "head": head_ref,
+                "files": changed,
+                "enabled": bool(routing_cfg.get("enabled")),
+                **routing,
+            }
+            if "--json" in args:
+                print(_json.dumps(payload, indent=2, ensure_ascii=False))
+                return
+            print(f"\nTokenSafe Review owners ({payload['repo']}, {len(changed)} files)")
+            print(f"  Source: {routing.get('source')} · routing enabled={payload['enabled']}")
+            if routing.get("reviewers"):
+                print(f"  Request: {', '.join('@' + r for r in routing['reviewers'])}")
+            if routing.get("candidates"):
+                print(f"  Candidates: {', '.join(routing['candidates'][:10])}")
+            if routing.get("teams"):
+                print(f"  Teams (separate API): {', '.join(routing['teams'][:10])}")
+            if not routing.get("candidates"):
+                print("  No CODEOWNERS match and no blame owners for this diff.")
+            print()
+            return
+
+        if sub == "fix":
+            from tokensafe import review_fix
+            from tokensafe.review_router import collect_git_diff
+
+            raw_diff, base_ref, _head_ref = collect_git_diff(ws, staged="--staged" in args)
+            report = review_gate.evaluate_review(
+                ws,
+                raw_diff=raw_diff,
+                base=_opt_val("--base"),
+                head=_opt_val("--head"),
+                staged="--staged" in args,
+                run_critic=False,
+                record_telemetry=False,
+            )
+            plan = review_fix.plan_fixes(
+                ws,
+                raw_diff=raw_diff,
+                report=report,
+                apply="--apply" in args,
+                allow_tier2="--allow-tier2" in args,
+                run_formatter="--no-formatter" not in args,
+            )
+            if "--json" in args:
+                print(_json.dumps(plan, indent=2, ensure_ascii=False))
+                return
+            if plan.get("refused"):
+                print(f"\nTokenSafe Review fix refused: {plan.get('reason')}\n")
+                sys.exit(1)
+            mode = "applied" if plan["apply"] else "dry-run"
+            print(f"\nTokenSafe Review fix ({mode}, base {base_ref}, tier {report.tier})")
+            for fix in plan.get("fixes") or []:
+                print(f"  secret → env: {fix['file']} → ${fix['env_var']}")
+            for item in plan.get("formatter") or []:
+                command = item.get("command") or "formatter"
+                if item.get("skipped") or item.get("dry_run"):
+                    print(f"  formatter: {command} ({item.get('skipped') or 'dry-run'})")
+                else:
+                    print(f"  formatter: {command} (exit {item.get('status')})")
+            for note in plan.get("skipped") or []:
+                print(f"  skipped: {note}")
+            if not plan.get("fixes"):
+                print("  Nothing mechanical to fix.")
+            if not plan["apply"]:
+                print("\n  Re-run with --apply to write these changes.\n")
+            else:
+                print()
+            return
+
+        if sub == "explain":
+            report = review_gate.evaluate_review(
+                ws,
+                base=_opt_val("--base"),
+                head=_opt_val("--head"),
+                staged="--staged" in args,
+                run_critic=False,
+                record_telemetry=False,
+            )
+            if "--json" in args:
+                print(_json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+                return
+            a = report.assessment
+            print(f"\nTokenSafe Review explain — {report.tier} (score {a.score}/100)")
+            print(f"  Stage/action: {report.stage}/{report.action} · policy {report.policy_hash[:12]}")
+            print(f"  Signals: files, graph · diff {a.diff_hash}")
+            if report.rules_fired:
+                print(f"  Rules fired: {', '.join(report.rules_fired)}")
+            for rule in report.rules[:10]:
+                evidence = (rule.get("evidence") or [{}])[0]
+                print(
+                    f"  rule {rule.get('id')} [{rule.get('tier')}] {rule.get('reason')} — "
+                    f"{evidence.get('file', '-')}:{evidence.get('line', 0)}"
+                )
+            if a.critical_paths_hit:
+                print(f"  Critical paths: {', '.join(a.critical_paths_hit[:6])}")
+            for cf in a.files[:20]:
+                flags = [k for k in ("is_doc", "is_test", "is_infra", "is_policy", "is_schema", "is_god_node") if getattr(cf, k, False)]
+                print(f"  {cf.status:8} {cf.path} ({', '.join(flags) or 'code'})")
+            for h in a.hotspots[:10]:
+                print(f"  hotspot {h.file}:L{h.new_start} — {'; '.join(h.hotspot_reasons[:3])}")
+            for f in report.findings[:10]:
+                print(f"  finding [{f.severity}] {f.file}:{f.line} ({f.category}) {f.message}")
+            print()
+            return
+
+        if sub == "waive":
+            from tokensafe import review_waivers
+
+            if "--list" in args:
+                waivers = review_waivers.load_waivers(ws)
+                if "--json" in args:
+                    print(_json.dumps(waivers, indent=2, ensure_ascii=False))
+                else:
+                    for w in waivers:
+                        print(f"  {w.get('id')} diff={w.get('diff_hash') or '-'} pr={w.get('pr') or '-'} "
+                              f"expires={w.get('expires_at')} — {w.get('reason')}")
+                    if not waivers:
+                        print("  No waivers.")
+                return
+            revoke_id = _opt_val("--revoke", "")
+            if revoke_id:
+                ok = review_waivers.revoke_waiver(ws, revoke_id)
+                print(f"  {'Revoked' if ok else 'Not found'}: {revoke_id}")
+                sys.exit(0 if ok else 1)
+            reason = _opt_val("--reason", "") or ""
+            diff_hash = _opt_val("--diff-hash", "") or ""
+            pr_num = int(_opt_val("--pr", "0") or "0")
+            if not diff_hash and not pr_num:
+                import hashlib
+                from tokensafe.review_router import collect_git_diff
+
+                raw, _, _ = collect_git_diff(
+                    ws,
+                    base=_opt_val("--base"),
+                    head=_opt_val("--head"),
+                    staged="--staged" in args,
+                    for_push="--push" in args,
+                )
+                diff_hash = hashlib.sha256((raw or "").encode("utf-8", "ignore")).hexdigest()[:16]
+            try:
+                waiver = review_waivers.add_waiver(
+                    ws,
+                    reason=reason,
+                    diff_hash=diff_hash,
+                    pr=pr_num,
+                    ttl_hours=int(_opt_val("--ttl-hours", "24") or 24),
+                    actor=os.environ.get("USER") or os.environ.get("USERNAME") or "",
+                )
+            except ValueError as exc:
+                print(f"\n\033[31m✖ {exc}\033[0m\n")
+                sys.exit(1)
+            print(
+                _json.dumps(waiver, indent=2)
+                if "--json" in args
+                else f"\n\033[32m✔ Waiver {waiver['id']} until {waiver['expires_at']} "
+                f"(loop cap only; security blockers still apply)\033[0m\n"
+            )
+            return
+
+        if sub == "freeze":
+            target = args[2].lower() if len(args) > 2 else ""
+            if target not in ("on", "off"):
+                print("Usage: tokensafe review freeze on|off [--reason TEXT]")
+                sys.exit(1)
+            cfg = review_policy.set_freeze(ws, target == "on", _opt_val("--reason", "") or "")
+            state = "frozen" if cfg["rollout"]["freeze"] else "active"
+            print(f"\n\033[32m✔ Review auto-merge {state}\033[0m\n")
+            return
+
+        if sub == "rollout":
+            import tokensafe.review_contracts as _contracts
+
+            action = args[2].lower() if len(args) > 2 else "status"
+            cfg = review_policy.load_config(ws)
+            stage = cfg["rollout"]["stage"]
+            if action == "status":
+                payload = {"stage": stage, "freeze": cfg["rollout"]["freeze"], "policy_hash": cfg["policy_hash"]}
+                print(
+                    _json.dumps(payload, indent=2)
+                    if "--json" in args
+                    else f"\n  Rollout stage: {stage} | freeze={cfg['rollout']['freeze']} | policy={cfg['policy_hash'][:12]}\n"
+                )
+                return
+            if action == "promote":
+                order = list(_contracts.STAGES)
+                idx = order.index(stage) if stage in order else 0
+                next_stage = order[min(idx + 1, len(order) - 1)]
+                cfg = review_policy.set_stage(ws, next_stage)
+                print(f"\n\033[32m✔ Rollout promoted: {stage} → {cfg['rollout']['stage']}\033[0m\n")
+                return
+            print("Usage: tokensafe review rollout [status|promote]")
+            sys.exit(1)
+            return
+
+        if sub == "audit":
+            from tokensafe import review_store
+
+            action = args[2].lower() if len(args) > 2 else "verify"
+            store = review_store.ReviewStore(
+                os.environ.get("TOKENSAFE_REVIEW_REPO") or os.path.basename(os.path.abspath(ws))
+            )
+            if action == "verify":
+                problems = store.verify()
+                if problems:
+                    print("\n".join(problems))
+                    sys.exit(1)
+                print(f"\n\033[32m✔ Audit chain ok ({store.chain_head() or 'empty'})\033[0m\n")
+                return
+            if action == "sync":
+                from tokensafe import review_audit
+
+                cfg = review_policy.load_config(ws)
+                cloud = review_audit.flush_cloud(store, cfg)
+                sink = review_audit.flush_sink(store, cfg)
+                print(_json.dumps({"cloud": cloud, "sink": sink}, indent=2) if "--json" in args else
+                      f"  Cloud: sent={cloud.get('sent')} pending={cloud.get('pending')} · "
+                      f"Sink: sent={sink.get('sent')} pending={sink.get('pending')}")
+                return
+            if action == "export":
+                fmt = (_opt_val("--format", "jsonl") or "jsonl").lower()
+                for record in reversed(store.decisions(int(_opt_val("--limit", "1000") or 1000))):
+                    if fmt == "cef":
+                        print(
+                            "CEF:0|TokenSafe|Review Gatekeeper|1.0|review.decision|"
+                            f"{record.get('tier')}|{record.get('score')}|"
+                            f"repo={record.get('repo')} pr={record.get('pr')} action={record.get('action')} "
+                            f"policy={record.get('policy_hash')} decision={record.get('decision_id')}"
+                        )
+                    else:
+                        print(_json.dumps(record, ensure_ascii=False, sort_keys=True))
+                return
+            print("Usage: tokensafe review audit [verify|export --format jsonl|cef]")
+            sys.exit(1)
+            return
+
+        if sub == "outcomes":
+            action = args[2].lower() if len(args) > 2 else "sync"
+            if action != "sync":
+                print("Usage: tokensafe review outcomes sync [--repo owner/name] [--limit N]")
+                sys.exit(1)
+            from tokensafe import review_store
+
+            store = review_store.ReviewStore(
+                os.environ.get("TOKENSAFE_REVIEW_REPO") or os.path.basename(os.path.abspath(ws))
+            )
+            repo_full = _opt_val("--repo", "") or (store.repo if "/" in store.repo else "")
+            token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+            if "/" not in repo_full or not token:
+                print("  outcomes sync needs --repo owner/name (or TOKENSAFE_REVIEW_REPO) and GITHUB_TOKEN.")
+                sys.exit(1)
+            owner, repo_name = repo_full.split("/", 1)
+            synced = 0
+            for decision in store.decisions(int(_opt_val("--limit", "50") or 50)):
+                pr_num = int(decision.get("pr") or 0)
+                if pr_num <= 0 or store.get_outcome(str(decision.get("decision_id") or "")):
+                    continue
+                status, pr_data = review_github_app._gh_request(
+                    "GET",
+                    f"{review_github_app._github_api_base()}/repos/{owner}/{repo_name}/pulls/{pr_num}",
+                    token,
+                )
+                if status != 200 or not isinstance(pr_data, dict):
+                    continue
+                payload = {
+                    "action": "closed",
+                    "repository": {"full_name": repo_full},
+                    "pull_request": pr_data,
+                }
+                review_github_app.handle_pr_closed_event(payload, token=token)
+                synced += 1
+            print(f"  Synced outcomes: {synced}")
+            return
+
+        run_critic = True if "--critic" in args else (False if "--no-critic" in args else None)
+        include_bundle = "--critic-bundle" in args
+        report = review_gate.evaluate_review(
+            ws,
+            base=_opt_val("--base"),
+            head=_opt_val("--head"),
+            staged="--staged" in args,
+            run_critic=run_critic,
+            include_bundle=include_bundle,
+            test_cmd=_opt_val("--test-cmd"),
+            source="cli",
+        )
+        if not report.allowed:
+            if "--json" in args:
+                print(_json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(review_brief.render_terminal(report))
+            sys.exit(2)
+        if "--json" in args:
+            print(_json.dumps(report.to_dict(include_bundle=include_bundle), indent=2, ensure_ascii=False))
+        elif "--markdown" in args:
+            print(review_brief.render_markdown(report))
+        else:
+            print(review_brief.render_terminal(report))
+        if report.mode == "enforce" and not report.gate_passed:
+            sys.exit(1)
+        return
+
     else:
         print(f"Unknown command: {command}")
-        print("Available commands: init, login, logout, stats, status, sync, html, test, tests, expand-ref, wrap, web, doctor, skills, providers, mcp, benchmark, proxy, graph, map, skeleton, guard, mistakes, vacuum, prune, digest, activate, license, markdown, install, uninstall, setup, update, check-update, reset. Run 'tokensafe help' for details.")
+        print("Available commands: init, login, logout, stats, status, sync, panel, review, test, tests, expand-ref, consent, wrap, web, doctor, skills, providers, mcp, benchmark, proxy, graph, map, skeleton, guard, mistakes, vacuum, prune, digest, activate, license, markdown, install, uninstall, setup, update, check-update, reset. Run 'tokensafe help' for details.")
         sys.exit(1)
 
 if __name__ == "__main__":

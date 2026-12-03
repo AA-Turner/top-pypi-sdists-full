@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import traceback
+import click
 import typer
 import re
 from contextlib import contextmanager
@@ -11,7 +12,6 @@ from pathlib import Path
 import json
 from typing import Optional
 import shlex
-from dotenv import load_dotenv
 from judgeval.utils import resolve_project_id
 from judgeval.internal.api import JudgmentSyncClient
 from judgeval.api import JudgmentApiClient
@@ -22,7 +22,6 @@ from judgeval.version import get_version
 from judgeval.utils.url import url_for
 from judgeval.judges.function_judge import OutputType
 
-load_dotenv()
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -73,40 +72,119 @@ test_app.add_typer(
 )
 
 
+def _stdin_is_a_terminal() -> bool:
+    """False for a coding agent or CI, which must never be left waiting on a prompt."""
+    return sys.stdin.isatty()
+
+
+def _choose(label: str, options: list[str]) -> int:
+    """Show the options numbered from 1 and ask for one; returns its index."""
+    for number, option in enumerate(options, 1):
+        typer.echo(f"  {number}. {option}")
+    chosen: int = typer.prompt(label, type=click.IntRange(1, len(options)))
+    return chosen - 1
+
+
+def _choose_project(api_key: str, organization_id: str) -> str:
+    """Ask which of the organization's projects this agent belongs to."""
+    with _exit_2_on_error():
+        client = JudgmentApiClient(JUDGMENT_API_URL, api_key, organization_id)
+        projects = client.list_projects()["projects"]
+    names = sorted(project["project_name"] for project in projects)
+    if not names:
+        raise typer.BadParameter(
+            "This organization has no projects. Create one in Judgment first."
+        )
+    return names[_choose("Project", names)]
+
+
+def _choose_baseline_suite(client) -> str:
+    """Ask which of the project's test suites is the baseline, or create one."""
+    from judgeval.testing._runner import _pages
+
+    with _exit_2_on_error():
+        names: list[str] = [
+            suite["name"] for suite in _pages(client.test_suites.list, "test_suites")
+        ]
+    chosen = _choose("Baseline test suite", [*names, "Create a new test suite"])
+    if chosen < len(names):
+        return names[chosen]
+    name: str = typer.prompt("Name for the new test suite", default="Baseline")
+    with _exit_2_on_error():
+        client.test_suites.create(name)
+    return name
+
+
 @test_app.command("init")
 def test_init(
-    project_name: str = typer.Option(..., "--project", "-p", help="Project name"),
+    project_name: Optional[str] = typer.Option(
+        None,
+        "--project",
+        "-p",
+        help="Project name; asked for on a terminal when not given",
+    ),
     suites: list[str] = typer.Option(
         [],
         "--suite",
         "-s",
         help="A test suite `judgeval test run` runs by default, by ID or name; repeat for each",
     ),
+    api_key: str = typer.Option(None, envvar="JUDGMENT_API_KEY"),
+    organization_id: str = typer.Option(None, envvar="JUDGMENT_ORG_ID"),
 ):
-    """Create .judgment/ in this folder: judgment.json and a run.py to fill in."""
+    """Create .judgment/ in this folder: judgment.json and a run.py to fill in.
+
+    On a terminal, asks for the project and the baseline test suite when they
+    are not given. Without a terminal it never asks.
+    """
+    from judgeval import Judgeval
     from judgeval.testing import _runner
 
+    if not api_key or not organization_id:
+        raise typer.BadParameter(
+            "Set JUDGMENT_API_KEY and JUDGMENT_ORG_ID, in the environment or a .env file."
+        )
+    interactive = _stdin_is_a_terminal()
+    if not project_name and not interactive:
+        raise typer.BadParameter("Pass --project: there is no terminal to ask on.")
     try:
-        written = _runner.init(Path.cwd(), project_name, suites)
+        _runner.refuse_existing(Path.cwd())
     except FileExistsError as error:
         raise typer.BadParameter(str(error))
-    for path in written:
+
+    if not project_name:
+        project_name = _choose_project(api_key, organization_id)
+    if not suites and interactive:
+        client = Judgeval(
+            project_name=project_name, api_key=api_key, organization_id=organization_id
+        )
+        suites = [_choose_baseline_suite(client)]
+    for path in _runner.init(Path.cwd(), project_name, suites):
         typer.echo(f"Wrote {path.relative_to(Path.cwd())}")
+    if not suites:
+        typer.echo(
+            'No test suite set: add its name or ID to "suites" in '
+            ".judgment/judgment.json, or pass --suite to `judgeval test run`."
+        )
+
+
+_SUITES = typer.Option(
+    [],
+    "--suite",
+    "-s",
+    help="A test suite, by ID or name, to use instead of the ones in judgment.json; repeat for each",
+)
+_CANDIDATE = typer.Option(
+    None,
+    "--candidate",
+    help="What is being tested, such as a git SHA or a model name",
+)
 
 
 @test_app.command("run")
 def test_run(
-    suites: list[str] = typer.Option(
-        [],
-        "--suite",
-        "-s",
-        help="Run this test suite, by ID or name, instead of the ones in judgment.json; repeat for each",
-    ),
-    candidate: str = typer.Option(
-        None,
-        "--candidate",
-        help="What is being tested, such as a git SHA or a model name",
-    ),
+    suites: list[str] = _SUITES,
+    candidate: str = _CANDIDATE,
     retry_failures: bool = typer.Option(
         False,
         "--retry-failures",
@@ -115,19 +193,99 @@ def test_run(
     concurrency: int = typer.Option(
         4, "--concurrency", min=1, help="How many cases to run at a time"
     ),
+    harbor: bool = typer.Option(
+        False,
+        "--harbor",
+        help="Play each case in its own container with Harbor, from the Dockerfile in this folder",
+    ),
 ):
     """Run test suites through .judgment/run.py.
 
+    With --harbor, each case runs in a fresh container built from the
+    Dockerfile here, and Harbor's job logs go to .judgment/harbor/.
+
     Exits 1 if a case fails, and 2 if the suites could not be run.
+    """
+    from judgeval.testing import _harbor, _runner
+
+    if harbor and retry_failures:
+        raise typer.BadParameter("--retry-failures does not work with --harbor yet.")
+    with _exit_2_on_error():
+        if harbor:
+            failures = _harbor.run_suites(Path.cwd(), suites, candidate, concurrency)
+        else:
+            failures = _runner.run_suites(
+                Path.cwd(), suites, candidate, retry_failures, concurrency
+            )
+    if failures:
+        typer.echo(f"{failures} test case(s) failed", err=True)
+        raise typer.Exit(1)
+
+
+_CASE_FILE = typer.Argument(
+    ...,
+    envvar="JUDGMENT_TEST_CASE",
+    help="A test case file that `judgeval test start --out` wrote",
+)
+
+
+@test_app.command("start")
+def test_start(
+    out: Path = typer.Option(
+        ...,
+        "--out",
+        "-o",
+        help="A new or empty folder to write one <case ID>.json per case into",
+    ),
+    suites: list[str] = _SUITES,
+    candidate: str = _CANDIDATE,
+):
+    """Start test runs and write each case to a file, to be played elsewhere.
+
+    Each file holds one case and its test environment. Deliver it to the
+    process that runs your agent, such as a container, and there run
+    `judgeval test play FILE`, then `judgeval test result FILE` for the score.
     """
     from judgeval.testing import _runner
 
     with _exit_2_on_error():
-        failures = _runner.run_suites(
-            Path.cwd(), suites, candidate, retry_failures, concurrency
+        for line in _runner.start_suites(Path.cwd(), suites, candidate, out):
+            typer.echo(line)
+
+
+@test_app.command("play")
+def test_play(case_file: Path = _CASE_FILE):
+    """Run the agent on one handed-over case, through .judgment/run.py.
+
+    Tags the trace with the case and its run, and applies the case's test
+    environment, as `judgeval test run` does. Exits 2 if the agent raised.
+    """
+    from judgeval.testing import _runner
+
+    with _exit_2_on_error():
+        _runner.play(Path.cwd(), case_file)
+
+
+@test_app.command("result")
+def test_result(
+    case_file: Path = _CASE_FILE,
+    timeout: float = typer.Option(
+        900, "--timeout", help="Seconds to wait for the case to be scored"
+    ),
+):
+    """Wait for one handed-over case's score.
+
+    Exits 1 if the case failed, and 2 if it was not scored in time.
+    """
+    from judgeval.testing import _runner
+
+    with _exit_2_on_error():
+        result = _runner.wait_for_result(
+            _project_client(), _runner.read_case(case_file), timeout
         )
-    if failures:
-        typer.echo(f"{failures} test case(s) failed", err=True)
+    if result["passed"] is False:
+        for line in _runner.failed_check_lines(result):
+            typer.echo(line, err=True)
         raise typer.Exit(1)
 
 
@@ -180,15 +338,39 @@ def test_env_push(
 
 
 @env_app.command("pull")
-def test_env_pull():
+def test_env_pull(
+    names: list[str] = typer.Argument(
+        None, help="Environments to write; every one the project has when none is named"
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Replace files that exist, losing their local changes"
+    ),
+):
     """Write a file in .judgment/environments/ for each of the project's test environments.
 
-    Writes the latest version of each, and never replaces a file.
+    Writes the latest version of each. Replaces a file only with --force.
     """
     from judgeval.testing import _environments
 
     with _exit_2_on_error():
-        for line in _environments.pull(_project_client(), Path.cwd()):
+        for line in _environments.pull(
+            _project_client(), Path.cwd(), names or [], force
+        ):
+            typer.echo(line)
+
+
+@env_app.command("status")
+def test_env_status():
+    """Compare the files in .judgment/environments/ with the project's test environments.
+
+    Says, for each, whether the file matches the latest version, matches an
+    earlier one, differs from every version, or exists on one side only.
+    Changes nothing.
+    """
+    from judgeval.testing import _environments
+
+    with _exit_2_on_error():
+        for line in _environments.status(_project_client(), Path.cwd()):
             typer.echo(line)
 
 

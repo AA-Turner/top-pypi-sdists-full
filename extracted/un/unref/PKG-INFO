@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: unref
-Version: 0.6.2
+Version: 0.6.4
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Quality Assurance
@@ -74,7 +74,7 @@ repos:
       - id: ruff-check
       - id: ruff-format
   - repo: https://github.com/Apakottur/unref-pre-commit
-    rev: v0.6.2
+    rev: v0.6.4
     hooks:
       - id: unref
 ```

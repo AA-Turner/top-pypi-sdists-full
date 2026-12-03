@@ -79,18 +79,18 @@ def sync_detailed(
     """Did each automatic change do what it said? The 14-day scorecard (za-214).
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
-    from the rows the daily scorecard stored (docs/1006 §42) — never a network call in the request. Each
-    change states its expected effect when it is made (`expected`: the metric, the direction, the size
-    it should move by, the harm that counts as worse, the 14-day window); 14 days on the scorecard
-    measures the 14 days after against the 14 days before on its campaign — first-party outcomes where
-    we have them (`basis: first_party`), else the ad network's own conversions (`basis: google`).
-    Outcomes are thousandths, spend is micros of `currency`, `change_bp` is the move in the stated
-    direction in basis points. `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data`
-    (too little to say: never undone on noise), `gone` (undone before it was judged). A worse change's
-    `undo_state`: `proposed` (one click on the findings list: `suggestion_id`), `undone` (automatic
-    changes on for its kind), `owner_lock`, `freeze` (the campaign is learning a new bid strategy),
-    `standing` (the organisation is not in good standing), `not_undoable`, `failed`, `expired`. A
-    customer's change keeps its own 30-day Undo (`change_id`).
+    from the rows the daily scorecard stored — never a network call in the request. Each change states
+    its expected effect when it is made (`expected`: the metric, the direction, the size it should move
+    by, the harm that counts as worse, the 14-day window); 14 days on the scorecard measures the 14 days
+    after against the 14 days before on its campaign — first-party outcomes where we have them (`basis:
+    first_party`), else the ad network's own conversions (`basis: google`). Outcomes are thousandths,
+    spend is micros of `currency`, `change_bp` is the move in the stated direction in basis points.
+    `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data` (too little to say: never
+    undone on noise), `gone` (undone before it was judged). A worse change's `undo_state`: `proposed`
+    (one click on the findings list: `suggestion_id`), `undone` (automatic changes on for its kind),
+    `owner_lock`, `freeze` (the campaign is learning a new bid strategy), `standing` (the organisation
+    is not in good standing), `not_undoable`, `failed`, `expired`. A customer's change keeps its own
+    30-day Undo (`change_id`).
 
     Args:
         connection_id (UUID):
@@ -122,18 +122,18 @@ def sync(
     """Did each automatic change do what it said? The 14-day scorecard (za-214).
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
-    from the rows the daily scorecard stored (docs/1006 §42) — never a network call in the request. Each
-    change states its expected effect when it is made (`expected`: the metric, the direction, the size
-    it should move by, the harm that counts as worse, the 14-day window); 14 days on the scorecard
-    measures the 14 days after against the 14 days before on its campaign — first-party outcomes where
-    we have them (`basis: first_party`), else the ad network's own conversions (`basis: google`).
-    Outcomes are thousandths, spend is micros of `currency`, `change_bp` is the move in the stated
-    direction in basis points. `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data`
-    (too little to say: never undone on noise), `gone` (undone before it was judged). A worse change's
-    `undo_state`: `proposed` (one click on the findings list: `suggestion_id`), `undone` (automatic
-    changes on for its kind), `owner_lock`, `freeze` (the campaign is learning a new bid strategy),
-    `standing` (the organisation is not in good standing), `not_undoable`, `failed`, `expired`. A
-    customer's change keeps its own 30-day Undo (`change_id`).
+    from the rows the daily scorecard stored — never a network call in the request. Each change states
+    its expected effect when it is made (`expected`: the metric, the direction, the size it should move
+    by, the harm that counts as worse, the 14-day window); 14 days on the scorecard measures the 14 days
+    after against the 14 days before on its campaign — first-party outcomes where we have them (`basis:
+    first_party`), else the ad network's own conversions (`basis: google`). Outcomes are thousandths,
+    spend is micros of `currency`, `change_bp` is the move in the stated direction in basis points.
+    `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data` (too little to say: never
+    undone on noise), `gone` (undone before it was judged). A worse change's `undo_state`: `proposed`
+    (one click on the findings list: `suggestion_id`), `undone` (automatic changes on for its kind),
+    `owner_lock`, `freeze` (the campaign is learning a new bid strategy), `standing` (the organisation
+    is not in good standing), `not_undoable`, `failed`, `expired`. A customer's change keeps its own
+    30-day Undo (`change_id`).
 
     Args:
         connection_id (UUID):
@@ -160,18 +160,18 @@ async def asyncio_detailed(
     """Did each automatic change do what it said? The 14-day scorecard (za-214).
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
-    from the rows the daily scorecard stored (docs/1006 §42) — never a network call in the request. Each
-    change states its expected effect when it is made (`expected`: the metric, the direction, the size
-    it should move by, the harm that counts as worse, the 14-day window); 14 days on the scorecard
-    measures the 14 days after against the 14 days before on its campaign — first-party outcomes where
-    we have them (`basis: first_party`), else the ad network's own conversions (`basis: google`).
-    Outcomes are thousandths, spend is micros of `currency`, `change_bp` is the move in the stated
-    direction in basis points. `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data`
-    (too little to say: never undone on noise), `gone` (undone before it was judged). A worse change's
-    `undo_state`: `proposed` (one click on the findings list: `suggestion_id`), `undone` (automatic
-    changes on for its kind), `owner_lock`, `freeze` (the campaign is learning a new bid strategy),
-    `standing` (the organisation is not in good standing), `not_undoable`, `failed`, `expired`. A
-    customer's change keeps its own 30-day Undo (`change_id`).
+    from the rows the daily scorecard stored — never a network call in the request. Each change states
+    its expected effect when it is made (`expected`: the metric, the direction, the size it should move
+    by, the harm that counts as worse, the 14-day window); 14 days on the scorecard measures the 14 days
+    after against the 14 days before on its campaign — first-party outcomes where we have them (`basis:
+    first_party`), else the ad network's own conversions (`basis: google`). Outcomes are thousandths,
+    spend is micros of `currency`, `change_bp` is the move in the stated direction in basis points.
+    `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data` (too little to say: never
+    undone on noise), `gone` (undone before it was judged). A worse change's `undo_state`: `proposed`
+    (one click on the findings list: `suggestion_id`), `undone` (automatic changes on for its kind),
+    `owner_lock`, `freeze` (the campaign is learning a new bid strategy), `standing` (the organisation
+    is not in good standing), `not_undoable`, `failed`, `expired`. A customer's change keeps its own
+    30-day Undo (`change_id`).
 
     Args:
         connection_id (UUID):
@@ -201,18 +201,18 @@ async def asyncio(
     """Did each automatic change do what it said? The 14-day scorecard (za-214).
 
      Gated on `ads.view`. Every automatic change of the last 30 days, newest first (at most 500), read
-    from the rows the daily scorecard stored (docs/1006 §42) — never a network call in the request. Each
-    change states its expected effect when it is made (`expected`: the metric, the direction, the size
-    it should move by, the harm that counts as worse, the 14-day window); 14 days on the scorecard
-    measures the 14 days after against the 14 days before on its campaign — first-party outcomes where
-    we have them (`basis: first_party`), else the ad network's own conversions (`basis: google`).
-    Outcomes are thousandths, spend is micros of `currency`, `change_bp` is the move in the stated
-    direction in basis points. `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data`
-    (too little to say: never undone on noise), `gone` (undone before it was judged). A worse change's
-    `undo_state`: `proposed` (one click on the findings list: `suggestion_id`), `undone` (automatic
-    changes on for its kind), `owner_lock`, `freeze` (the campaign is learning a new bid strategy),
-    `standing` (the organisation is not in good standing), `not_undoable`, `failed`, `expired`. A
-    customer's change keeps its own 30-day Undo (`change_id`).
+    from the rows the daily scorecard stored — never a network call in the request. Each change states
+    its expected effect when it is made (`expected`: the metric, the direction, the size it should move
+    by, the harm that counts as worse, the 14-day window); 14 days on the scorecard measures the 14 days
+    after against the 14 days before on its campaign — first-party outcomes where we have them (`basis:
+    first_party`), else the ad network's own conversions (`basis: google`). Outcomes are thousandths,
+    spend is micros of `currency`, `change_bp` is the move in the stated direction in basis points.
+    `verdict`: `pending` (not due yet), `better`, `same`, `worse`, `no_data` (too little to say: never
+    undone on noise), `gone` (undone before it was judged). A worse change's `undo_state`: `proposed`
+    (one click on the findings list: `suggestion_id`), `undone` (automatic changes on for its kind),
+    `owner_lock`, `freeze` (the campaign is learning a new bid strategy), `standing` (the organisation
+    is not in good standing), `not_undoable`, `failed`, `expired`. A customer's change keeps its own
+    30-day Undo (`change_id`).
 
     Args:
         connection_id (UUID):

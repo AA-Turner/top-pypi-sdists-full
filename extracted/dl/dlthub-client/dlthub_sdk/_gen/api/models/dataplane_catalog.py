@@ -41,7 +41,7 @@ class DataplaneCatalog:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.dataplane_response import DataplaneResponse
+        from ..models.dataplane_response import DataplaneResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         items = []

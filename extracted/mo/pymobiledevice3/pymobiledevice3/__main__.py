@@ -337,8 +337,13 @@ _TRUE_ENV_VALUES = frozenset({"1", "true", "t", "yes", "y", "on"})
 
 def _remotepairing_requested() -> bool:
     """Whether the command runs with --remotepairing: on argv, or through its env var read the way Typer reads
-    it for the option, so ``PYMOBILEDEVICE3_REMOTEPAIRING=0`` means off."""
-    return "--remotepairing" in sys.argv or os.getenv(REMOTEPAIRING_ENV_VAR, "").strip().lower() in _TRUE_ENV_VALUES
+    it for the option, so ``PYMOBILEDEVICE3_REMOTEPAIRING=0`` means off; or with --remotepairing-host, whose
+    address the command's dependency resolved from either."""
+    return (
+        "--remotepairing" in sys.argv
+        or os.getenv(REMOTEPAIRING_ENV_VAR, "").strip().lower() in _TRUE_ENV_VALUES
+        or cli_common.resolved_remotepairing_address() is not None
+    )
 
 
 def invoke_cli_with_error_handling() -> tuple[ExitCode, bool]:
@@ -462,7 +467,11 @@ def main() -> ExitCode:
                 # and leave the target as given (the device UDID names no RemotePairing record).
                 from pymobiledevice3.remote import userspace_tunnel
 
-                asyncio.run(userspace_tunnel.wait_for_remotepairing_device(_cli_udid()))
+                asyncio.run(
+                    userspace_tunnel.wait_for_remotepairing_device(
+                        _cli_udid(), cli_common.resolved_remotepairing_address()
+                    )
+                )
                 logger.info("Device connected")
                 continue
             tunnel = cli_common.resolved_tunnel()

@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import dataclasses
+import numbers
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
-from typing import ClassVar, NamedTuple
+from decimal import Decimal, InvalidOperation
+from types import GenericAlias, MappingProxyType, UnionType
+from typing import ClassVar, NamedTuple, TypeAlias, get_args, get_type_hints
 
 from eventkit import Event
 
 from .contract import Contract, TagValue
-from .objects import Fill, SoftDollarTier, TradeLogEntry
-from .util import UNSET_DOUBLE, UNSET_INTEGER, dataclassNonDefaults
+from .objects import Fill, SoftDollarTier, TradeLogEntry, _CommissionAlias
+from .util import (
+    UNSET_DOUBLE,
+    dataclassDisplayFields,
+    dataclassDisplayPairs,
+    dataclassRepr,
+)
 
 
 @dataclass
@@ -26,10 +35,14 @@ class Order:
     clientId: int = 0
     permId: int = 0
     action: str = ""
-    totalQuantity: float = 0.0
+    # Primary quantity / price fields are ``Decimal | None`` — ``None``
+    # means the wire didn't carry a value, which is falsy under
+    # ``if order.lmtPrice:`` checks. ``Decimal('NaN')`` would be
+    # silently truthy and break those checks across user code.
+    totalQuantity: Decimal | None = None
     orderType: str = ""
-    lmtPrice: float | Decimal | None = UNSET_DOUBLE
-    auxPrice: float | Decimal | None = UNSET_DOUBLE
+    lmtPrice: Decimal | None = None
+    auxPrice: Decimal | None = None
     tif: str = ""
     activeStartTime: str = ""
     activeStopTime: str = ""
@@ -48,13 +61,15 @@ class Order:
     goodTillDate: str = ""
     rule80A: str = ""
     allOrNone: bool = False
-    minQty: int = UNSET_INTEGER
-    percentOffset: float | Decimal = UNSET_DOUBLE
+    # ``None`` is the unset sentinel for every optional numeric field —
+    # the wire encoder translates None to IBKR's UNSET_INTEGER / UNSET_DOUBLE
+    # magic values at send time, but user code never sees those.
+    minQty: int | None = None
+    percentOffset: Decimal | None = None
     overridePercentageConstraints: bool = False
-    trailStopPrice: float | Decimal = UNSET_DOUBLE
-    trailingPercent: float | Decimal = UNSET_DOUBLE
+    trailStopPrice: Decimal | None = None
+    trailingPercent: Decimal | None = None
     faGroup: str = ""
-    faProfile: str = ""  # obsolete
     faMethod: str = ""
     faPercentage: str = ""
     designatedLocation: str = ""
@@ -63,22 +78,18 @@ class Order:
     shortSaleSlot: int = 0
     exemptCode: int = -1
     discretionaryAmt: float = 0.0
-    eTradeOnly: bool = False
-    firmQuoteOnly: bool = False
-    nbboPriceCap: float | Decimal = UNSET_DOUBLE
     optOutSmartRouting: bool = False
-    auctionStrategy: int = 0
-    startingPrice: float | Decimal = UNSET_DOUBLE
-    stockRefPrice: float | Decimal = UNSET_DOUBLE
-    delta: float | Decimal = UNSET_DOUBLE
-    stockRangeLower: float | Decimal = UNSET_DOUBLE
-    stockRangeUpper: float | Decimal = UNSET_DOUBLE
+    startingPrice: Decimal | None = None
+    stockRefPrice: Decimal | None = None
+    delta: Decimal | None = None
+    stockRangeLower: Decimal | None = None
+    stockRangeUpper: Decimal | None = None
     randomizePrice: bool = False
     randomizeSize: bool = False
-    volatility: float | Decimal = UNSET_DOUBLE
-    volatilityType: int = UNSET_INTEGER
+    volatility: Decimal | None = None
+    volatilityType: int | None = None
     deltaNeutralOrderType: str = ""
-    deltaNeutralAuxPrice: float | Decimal = UNSET_DOUBLE
+    deltaNeutralAuxPrice: Decimal | None = None
     deltaNeutralConId: int = 0
     deltaNeutralSettlingFirm: str = ""
     deltaNeutralClearingAccount: str = ""
@@ -88,18 +99,16 @@ class Order:
     deltaNeutralShortSaleSlot: int = 0
     deltaNeutralDesignatedLocation: str = ""
     continuousUpdate: bool = False
-    referencePriceType: int = UNSET_INTEGER
-    basisPoints: float | Decimal = UNSET_DOUBLE
-    basisPointsType: int = UNSET_INTEGER
-    scaleInitLevelSize: int = UNSET_INTEGER
-    scaleSubsLevelSize: int = UNSET_INTEGER
-    scalePriceIncrement: float | Decimal = UNSET_DOUBLE
-    scalePriceAdjustValue: float | Decimal = UNSET_DOUBLE
-    scalePriceAdjustInterval: int = UNSET_INTEGER
-    scaleProfitOffset: float | Decimal = UNSET_DOUBLE
+    referencePriceType: int | None = None
+    scaleInitLevelSize: int | None = None
+    scaleSubsLevelSize: int | None = None
+    scalePriceIncrement: Decimal | None = None
+    scalePriceAdjustValue: Decimal | None = None
+    scalePriceAdjustInterval: int | None = None
+    scaleProfitOffset: Decimal | None = None
     scaleAutoReset: bool = False
-    scaleInitPosition: int = UNSET_INTEGER
-    scaleInitFillQty: int = UNSET_INTEGER
+    scaleInitPosition: int | None = None
+    scaleInitFillQty: int | None = None
     scaleRandomPercent: bool = False
     scaleTable: str = ""
     hedgeType: str = ""
@@ -124,18 +133,32 @@ class Order:
     referenceChangeAmount: float = 0.0
     referenceExchangeId: str = ""
     adjustedOrderType: str = ""
-    triggerPrice: float | Decimal | None = UNSET_DOUBLE
-    adjustedStopPrice: float | Decimal = UNSET_DOUBLE
-    adjustedStopLimitPrice: float | Decimal = UNSET_DOUBLE
-    adjustedTrailingAmount: float | Decimal = UNSET_DOUBLE
+    triggerPrice: Decimal | None = None
+    adjustedStopPrice: Decimal | None = None
+    adjustedStopLimitPrice: Decimal | None = None
+    adjustedTrailingAmount: Decimal | None = None
     adjustableTrailingUnit: int = 0
-    lmtPriceOffset: float | Decimal = UNSET_DOUBLE
+    lmtPriceOffset: Decimal | None = None
     conditions: list[OrderCondition] = field(default_factory=list)
     conditionsCancelOrder: bool = False
     conditionsIgnoreRth: bool = False
+    # Let conditions also evaluate during the overnight session. IBKR
+    # marks it deprecated in 10.53, in favor of conditionsIncludeEarly.
+    conditionsIncludeOvernight: bool = False
+    # Let conditions also evaluate during the early pre-session. Needs
+    # TWS / IB Gateway 10.53 (server version 228).
+    conditionsIncludeEarly: bool = False
     extOperator: str = ""
+    # Attached-order (stop-loss / profit-take) cross-references. The wire
+    # ships them on the ``PlaceOrderRequest.attachedOrders`` sub-message
+    # rather than ``Order`` itself, but the domain dataclass keeps them
+    # here so user code at the call site has a single object to populate.
+    slOrderId: int | None = None
+    slOrderType: str = ""
+    ptOrderId: int | None = None
+    ptOrderType: str = ""
     softDollarTier: SoftDollarTier = field(default_factory=SoftDollarTier)
-    cashQty: float | Decimal = UNSET_DOUBLE
+    cashQty: Decimal | None = None
     mifid2DecisionMaker: str = ""
     mifid2DecisionAlgo: str = ""
     mifid2ExecutionTrader: str = ""
@@ -144,7 +167,7 @@ class Order:
     isOmsContainer: bool = False
     discretionaryUpToLimitPrice: bool = False
     autoCancelDate: str = ""
-    filledQuantity: float | Decimal = UNSET_DOUBLE
+    filledQuantity: Decimal | None = None
     refFuturesConId: int = 0
     autoCancelParent: bool = False
     shareholder: str = ""
@@ -152,27 +175,56 @@ class Order:
     routeMarketableToBbo: bool = False
     parentPermId: int = 0
     usePriceMgmtAlgo: bool = False
-    duration: int = UNSET_INTEGER
-    postToAts: int = UNSET_INTEGER
+    duration: int | None = None
+    postToAts: int | None = None
     advancedErrorOverride: str = ""
     manualOrderTime: str = ""
-    minTradeQty: int = UNSET_INTEGER
-    minCompeteSize: int = UNSET_INTEGER
-    competeAgainstBestOffset: float | Decimal = UNSET_DOUBLE
-    midOffsetAtWhole: float | Decimal = UNSET_DOUBLE
-    midOffsetAtHalf: float | Decimal = UNSET_DOUBLE
+    minTradeQty: int | None = None
+    minCompeteSize: int | None = None
+    competeAgainstBestOffset: Decimal | None = None
+    midOffsetAtWhole: Decimal | None = None
+    midOffsetAtHalf: Decimal | None = None
+    # Compliance / origination fields. Read on receive, written on send.
+    customerAccount: str = ""
+    professionalCustomer: bool = False
+    bondAccruedInterest: Decimal | None = None
+    # Fill during the extended trading hours and the overnight session.
+    # IBKR marks it deprecated in 10.53, in favor of includeEarly.
+    includeOvernight: bool = False
+    # Fill during the extended trading hours and the early pre-session.
+    # Needs TWS / IB Gateway 10.53 (server version 228).
+    includeEarly: bool = False
+    # ``manualOrderIndicator`` pairs with ``extOperator`` for CME-tagged
+    # placements. ``None`` means unset; the wire encoder skips the
+    # field at send time.
+    manualOrderIndicator: int | None = None
+    # ``submitter`` identifies the originating session for compliance
+    # logging. Empty means IBKR did not supply one for this order.
+    submitter: str = ""
+    # ``allowPreOpen`` / ``ignoreOpenAuction`` control auction-window
+    # routing. ``deactivate`` parks the order: it stays stored at IBKR
+    # but is not submitted and cannot execute until it is transmitted
+    # again from the API, TWS, or Client Portal — unlike
+    # ``transmit=False``, which never leaves the TWS session and is lost
+    # at logout. ``postOnly`` rejects an order that would immediately
+    # match (maker-only constraint). ``seekPriceImprovement`` /
+    # ``whatIfType`` / ``hedgeMaxSize`` parameterize specialized order
+    # types. All accept ``None`` to mean "leave at server default".
+    allowPreOpen: bool = False
+    deactivate: bool = False
+    postOnly: bool = False
+    ignoreOpenAuction: bool = False
+    seekPriceImprovement: int | None = None
+    whatIfType: int | None = None
+    hedgeMaxSize: int | None = None
 
     def __repr__(self):
-        attrs = dataclassNonDefaults(self)
-        if self.__class__ is not Order:
-            attrs.pop("orderType", None)
-
+        attrs = dataclassDisplayFields(self)
         if not self.softDollarTier:
-            attrs.pop("softDollarTier")
+            attrs.pop("softDollarTier", None)
 
         clsName = self.__class__.__qualname__
-        kwargs = ", ".join(f"{k}={v!r}" for k, v in attrs.items())
-        return f"{clsName}({kwargs})"
+        return f"{clsName}({dataclassDisplayPairs(attrs)})"
 
     __str__ = __repr__
 
@@ -182,75 +234,148 @@ class Order:
     def __hash__(self):
         return id(self)
 
+    # The Decimal fields where IBKR gives +Infinity a meaning, kept instead
+    # of unset: COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID.
+    _INFINITE_FIELDS: ClassVar[frozenset[str]] = frozenset({"competeAgainstBestOffset"})
 
-class LimitOrder(Order):
-    def __init__(self, action: str, totalQuantity: float, lmtPrice: float, **kwargs):
-        Order.__init__(
-            self,
-            orderType="LMT",
-            action=action,
-            totalQuantity=totalQuantity,
-            lmtPrice=lmtPrice,
-            **kwargs,
-        )
-
-
-class MarketOrder(Order):
-    def __init__(self, action: str, totalQuantity: float, **kwargs):
-        Order.__init__(
-            self, orderType="MKT", action=action, totalQuantity=totalQuantity, **kwargs
-        )
-
-
-class StopOrder(Order):
-    def __init__(self, action: str, totalQuantity: float, stopPrice: float, **kwargs):
-        Order.__init__(
-            self,
-            orderType="STP",
-            action=action,
-            totalQuantity=totalQuantity,
-            auxPrice=stopPrice,
-            **kwargs,
-        )
+    def __post_init__(self) -> None:
+        # Coerce user-supplied ``float`` / ``int`` / ``str`` values of the
+        # Decimal fields to ``Decimal`` via ``str()``, so
+        # ``Order(lmtPrice=50.5)`` lands the right type without every caller
+        # writing ``Decimal('50.5')``.
+        # Always coerce, even pre-coerced ``Decimal`` inputs, so a stray
+        # ``Decimal('NaN')`` from user code lands as ``None`` instead of
+        # as a silently-truthy ``Decimal('NaN')`` that breaks every
+        # downstream ``if order.lmtPrice:`` guard and puts "NaN" on the
+        # wire.
+        for name in _DECIMAL_FIELDS:
+            v = getattr(self, name)
+            if v is not None:
+                setattr(self, name, orderDecimal(name, v))
 
 
-class StopLimitOrder(Order):
-    def __init__(
-        self,
-        action: str,
-        totalQuantity: float,
-        lmtPrice: float,
-        stopPrice: float,
-        **kwargs,
-    ):
-        Order.__init__(
-            self,
-            orderType="STP LMT",
-            action=action,
-            totalQuantity=totalQuantity,
-            lmtPrice=lmtPrice,
-            auxPrice=stopPrice,
-            **kwargs,
-        )
+def takesInfinity(field: str) -> bool:
+    """Whether IBKR gives +Infinity a meaning in Order's Decimal
+    ``field``, which then holds it rather than unset."""
+    return field in Order._INFINITE_FIELDS
+
+
+def orderDecimal(field: str, value: Decimal | float | str | None) -> Decimal | None:
+    """``value`` as Order's Decimal ``field`` holds it: a finite Decimal
+    (:func:`finiteDecimal`), or +Infinity too where IBKR gives it a
+    meaning (:func:`takesInfinity`); None for anything else."""
+    if takesInfinity(field):
+        return decimalOrInfinity(value)
+    return finiteDecimal(value)
+
+
+def finiteDecimal(
+    value: Decimal | float | numbers.Real | str | None,
+) -> Decimal | None:
+    """Coerce a user-supplied numeric to ``Decimal | None``.
+
+    Floats are converted through ``str()`` so binary-float error (e.g.
+    ``Decimal(0.1) → Decimal('0.1000000000000000055...')``) does not leak
+    into fractional-share quantities or option prices. numpy numbers also
+    convert through their printed value.
+
+    ``None``, ``""``, ``float('nan')``, ``float('inf')``, ``Decimal('NaN')``,
+    ``Decimal('Infinity')``, a bool, and a non-numeric string all return
+    ``None``. ``None`` means unset, so ``if order.lmtPrice:`` checks stay
+    correct. A ``Decimal('NaN')`` would be truthy, pass that check, and
+    corrupt the wire message. IBKR's unset double (``UNSET_DOUBLE``)
+    returns ``None`` too, as in :func:`decimalOrInfinity`.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, Decimal):
+        return value if _isDecimalValue(value) else None
+    if isinstance(value, bool):
+        return None  # True is no price
+    if isinstance(value, numbers.Integral):
+        return Decimal(int(value))  # exactly, numpy's ints too
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    return result if _isDecimalValue(result) else None
+
+
+def _isDecimalValue(number: Decimal) -> bool:
+    """Whether ``number`` is a value: finite and not IBKR's unset double."""
+    return number.is_finite() and float(number) != UNSET_DOUBLE
+
+
+# competeAgainstBestOffset for a Pegged to Best order that competes up to the
+# midpoint; sent as "Infinity".
+COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID = Decimal("Infinity")
+
+
+def decimalOrInfinity(value: Decimal | float | str | None) -> Decimal | None:
+    """Like ``finiteDecimal``, but keep +Infinity as Decimal("Infinity").
+
+    Used for fields where IBKR gives +Infinity a meaning; any spelling of
+    it IBKR sends or reads is accepted. IBKR's unset double becomes None,
+    as for any other field."""
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if number.is_nan():
+        return None
+    if number == COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID:
+        return COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID
+    if float(number) == UNSET_DOUBLE:
+        return None
+    return finiteDecimal(value)
+
+
+# TWS API 10.51 reports a completed order's outcome as descriptive text
+# in ``OrderState.completedStatus`` rather than the status names IBKR
+# documents for that field. Each pattern maps one observed phrasing to
+# the terminal status it means; text matching none stays unrecognised so
+# the caller's fallback decides instead of a guess.
+_COMPLETED_STATUS_TEXT: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"Filled Size: \d[\d,]*(?:\.\d+)?"), "Filled"),
+    (re.compile(r"Cancelled by .+", re.DOTALL), "Cancelled"),
+)
 
 
 @dataclass
 class OrderStatus:
     orderId: int = 0
     status: str = ""
-    filled: float = 0.0
-    remaining: float = 0.0
-    avgFillPrice: float = 0.0
+    # Quantity / price fields default to ``None`` so unset is falsy.
+    # ``Decimal('NaN')`` would be silently truthy and break ``if filled:``
+    # checks across user code.
+    filled: Decimal | None = None
+    remaining: Decimal | None = None
+    avgFillPrice: Decimal | None = None
     permId: int = 0
     parentId: int = 0
-    lastFillPrice: float = 0.0
+    lastFillPrice: Decimal | None = None
     clientId: int = 0
     whyHeld: str = ""
-    mktCapPrice: float = 0.0
+    mktCapPrice: Decimal | None = None
+
+    # One display policy for the whole order plane: the generated repr
+    # printed every unset price as ``None`` and every quantity as
+    # ``Decimal('0.0')``, which buried the two fields a status line is
+    # actually about. ``dataclass`` never overwrites a ``__repr__`` the
+    # class body already defines, so this binding wins.
+    __repr__ = dataclassRepr
+    __str__ = dataclassRepr
 
     @property
-    def total(self) -> float:
-        """Helper property to return the total size of this requested order."""
+    def total(self) -> Decimal | None:
+        """Total size of this requested order: ``filled`` + ``remaining``.
+
+        Returns ``None`` when either side is unset — there is no honest
+        sum we can report. Callers that want a definite zero-floor
+        should substitute via ``order.total or Decimal('0')``.
+        """
+        if self.filled is None or self.remaining is None:
+            return None
         return self.filled + self.remaining
 
     PendingSubmit: ClassVar[str] = "PendingSubmit"
@@ -263,6 +388,7 @@ class OrderStatus:
     Cancelled: ClassVar[str] = "Cancelled"
     Filled: ClassVar[str] = "Filled"
     Inactive: ClassVar[str] = "Inactive"
+    Disconnected: ClassVar[str] = "Disconnected"
     ValidationError: ClassVar[str] = "ValidationError"
 
     # order has either been completed, cancelled, or destroyed by IBKR's risk management
@@ -270,13 +396,20 @@ class OrderStatus:
         ["Filled", "Cancelled", "ApiCancelled", "Inactive"]
     )
 
-    # order is capable of executing at sometime in the future
+    # Local transport loss cannot prove whether a remotely working order
+    # filled, remained active, or was cancelled. Keep this distinct from
+    # broker-reported Inactive, which is a terminal rejection.
+    UncertainStates: ClassVar[frozenset[str]] = frozenset(["Disconnected"])
+
+    # order is capable of executing at sometime in the future, including
+    # while a cancel is pending (IBKR: an execution may still arrive)
     ActiveStates: ClassVar[frozenset[str]] = frozenset(
         [
             "PendingSubmit",
             "ApiPending",
             "PreSubmitted",
             "Submitted",
+            "PendingCancel",
             "ValidationError",
             "ApiUpdate",
         ]
@@ -303,6 +436,52 @@ class OrderStatus:
         ]
     )
 
+    @staticmethod
+    def terminalFromCompleted(status: str) -> str | None:
+        """The terminal status a completed-order replay reports, or None.
+
+        Accepts a plain ``DoneStates`` name as-is and maps the descriptive
+        text TWS 10.51 sends (``"Filled Size: 10"``, ``"Cancelled by
+        Trader"``, ``"Cancelled by System:\\n..."``) to the status it
+        names. Returns None for anything else, including the empty string.
+        """
+        if status in OrderStatus.DoneStates:
+            return status
+        for pattern, terminal in _COMPLETED_STATUS_TEXT:
+            if pattern.fullmatch(status):
+                return terminal
+        return None
+
+
+@dataclass(slots=True, frozen=True)
+class OrderCancel:
+    """CME-tagging envelope for cancelOrder + reqGlobalCancel.
+
+    Carries the ``manualOrderCancelTime`` (gate 169), ``extOperator``
+    (gate 192), and ``manualOrderIndicator`` (gate 192) fields the wire
+    protocol grew for CME compliance. ``None`` means unset — the wire encoder
+    skips the field at send time.
+    """
+
+    manualOrderCancelTime: str = ""
+    extOperator: str = ""
+    manualOrderIndicator: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class OrderAllocation:
+    """Per-account allocation snapshot carried on an ``OrderState``
+    for FA / model orders.
+    """
+
+    account: str = ""
+    position: Decimal | None = None
+    positionDesired: Decimal | None = None
+    positionAfter: Decimal | None = None
+    desiredAllocQty: Decimal | None = None
+    allowedAllocQty: Decimal | None = None
+    isMonetary: bool = False
+
 
 @dataclass
 class OrderState:
@@ -316,13 +495,62 @@ class OrderState:
     initMarginAfter: str = ""
     maintMarginAfter: str = ""
     equityWithLoanAfter: str = ""
-    commission: float = UNSET_DOUBLE
-    minCommission: float = UNSET_DOUBLE
-    maxCommission: float = UNSET_DOUBLE
+    # OutsideRTH variants — same str-typed margin shape, but for
+    # the after-hours session window the wire reports separately.
+    initMarginBeforeOutsideRTH: str = ""
+    maintMarginBeforeOutsideRTH: str = ""
+    equityWithLoanBeforeOutsideRTH: str = ""
+    initMarginChangeOutsideRTH: str = ""
+    maintMarginChangeOutsideRTH: str = ""
+    equityWithLoanChangeOutsideRTH: str = ""
+    initMarginAfterOutsideRTH: str = ""
+    maintMarginAfterOutsideRTH: str = ""
+    equityWithLoanAfterOutsideRTH: str = ""
+    marginCurrency: str = ""
+    # Monetary fields are ``Decimal | None`` end-to-end so user code
+    # treats unset as falsy without the ``Decimal('NaN')`` truthy trap.
+    # ``commissionAndFees`` is the IBKR-aligned canonical name in v3.0+;
+    # ``commission`` (below the fields) is its deprecated v2.x name, until
+    # v4.0.
+    commissionAndFees: Decimal | None = None
+    minCommission: Decimal | None = None
+    maxCommission: Decimal | None = None
     commissionCurrency: str = ""
     warningText: str = ""
+    suggestedSize: Decimal | None = None
+    rejectReason: str = ""
+    orderAllocations: list[OrderAllocation] = field(default_factory=list)
     completedTime: str = ""
     completedStatus: str = ""
+    # The order's working state, sent by TWS / IB Gateway 10.53 and later.
+    # IBKR's schema describes each in a few words and no more.
+    averagePrice: Decimal | None = None  # the average fill price
+    submittedQuantity: Decimal | None = None  # the quantity submitted
+    currentPrice: Decimal | None = None  # the current price of the order
+    brokerToClientAssignedNumber: str = ""
+    exchangeToFund: str = ""
+    recentSubmitModifyTime: str = ""  # when last submitted or modified
+    submitTime: str = ""
+    routingStrategy: str = ""
+    assignedTo: str = ""  # the user or desk the order is assigned to
+    trailingKey: str = ""
+    crossType: str = ""
+    ticketOwnerSession: str = ""
+    scaleProgress: int | None = None  # the progress of a scale order
+    # whatIf previews only: the broker's REFUSAL of the preview, which arrives
+    # as an error reply instead of an openOrder answer (e.g. 201 "Order
+    # rejected - reason:MARGIN CALCULATION IS NOT SUPPORTED FOR THIS
+    # CONTRACT"). A refused preview carries no margin or commission facts.
+    # 0 / "" for every answered preview and every live order state.
+    whatIfErrorCode: int = 0
+    whatIfErrorString: str = ""
+
+    commission: ClassVar[_CommissionAlias[Decimal | None]] = _CommissionAlias()
+
+    @property
+    def whatIfRefused(self) -> bool:
+        """True when the broker refused this whatIf preview (see `whatIfErrorCode`)."""
+        return self.whatIfErrorCode != 0
 
     def transform(self, transformer):
         """Convert the numeric values of this OrderState into a new OrderState transformed by 'using'"""
@@ -337,7 +565,28 @@ class OrderState:
             initMarginAfter=transformer(self.initMarginAfter),
             maintMarginAfter=transformer(self.maintMarginAfter),
             equityWithLoanAfter=transformer(self.equityWithLoanAfter),
-            commission=transformer(self.commission),
+            # OutsideRTH variants — same str-typed margin shape, populated
+            # from the wire alongside the non-OutsideRTH fields. Without
+            # transforming them ``state.numeric()`` and ``.formatted()``
+            # would silently leave them as raw strings while their
+            # non-OutsideRTH siblings were converted, breaking callers
+            # iterating margin fields uniformly.
+            initMarginBeforeOutsideRTH=transformer(self.initMarginBeforeOutsideRTH),
+            maintMarginBeforeOutsideRTH=transformer(self.maintMarginBeforeOutsideRTH),
+            equityWithLoanBeforeOutsideRTH=transformer(
+                self.equityWithLoanBeforeOutsideRTH
+            ),
+            initMarginChangeOutsideRTH=transformer(self.initMarginChangeOutsideRTH),
+            maintMarginChangeOutsideRTH=transformer(self.maintMarginChangeOutsideRTH),
+            equityWithLoanChangeOutsideRTH=transformer(
+                self.equityWithLoanChangeOutsideRTH
+            ),
+            initMarginAfterOutsideRTH=transformer(self.initMarginAfterOutsideRTH),
+            maintMarginAfterOutsideRTH=transformer(self.maintMarginAfterOutsideRTH),
+            equityWithLoanAfterOutsideRTH=transformer(
+                self.equityWithLoanAfterOutsideRTH
+            ),
+            commissionAndFees=transformer(self.commissionAndFees),
             minCommission=transformer(self.minCommission),
             maxCommission=transformer(self.maxCommission),
         )
@@ -357,11 +606,16 @@ class OrderState:
 
                 # else, round to the requested precision
                 return round(floated, precision)
-            except Exception as _:
+            except (TypeError, ValueError):
                 # initial conversion failed so just return None in its place
                 return None
 
-        return self.transform(lambda x: floatOrNone(x, digits))
+        # an OrderStateNumeric, as annotated: transform keeps the class it is
+        # given, and replace() on self would keep OrderState
+        numeric = OrderStateNumeric(
+            **{f.name: getattr(self, f.name) for f in dataclasses.fields(self)}
+        )
+        return numeric.transform(lambda x: floatOrNone(x, digits))
 
     def formatted(self, digits: int = 2):
         """Return a new OrderState with the current values as formatted strings."""
@@ -382,22 +636,44 @@ class OrderStateNumeric(OrderState):
 
     state_numeric: OrderStateNumeric = state.numeric(digits=2)"""
 
-    initMarginBefore: float = float("nan")  # type: ignore
-    maintMarginBefore: float = float("nan")  # type: ignore
-    equityWithLoanBefore: float = float("nan")  # type: ignore
-    initMarginChange: float = float("nan")  # type: ignore
-    maintMarginChange: float = float("nan")  # type: ignore
-    equityWithLoanChange: float = float("nan")  # type: ignore
-    initMarginAfter: float = float("nan")  # type: ignore
-    maintMarginAfter: float = float("nan")  # type: ignore
-    equityWithLoanAfter: float = float("nan")  # type: ignore
+    initMarginBefore: float | None = None  # type: ignore[assignment]
+    maintMarginBefore: float | None = None  # type: ignore[assignment]
+    equityWithLoanBefore: float | None = None  # type: ignore[assignment]
+    initMarginChange: float | None = None  # type: ignore[assignment]
+    maintMarginChange: float | None = None  # type: ignore[assignment]
+    equityWithLoanChange: float | None = None  # type: ignore[assignment]
+    initMarginAfter: float | None = None  # type: ignore[assignment]
+    maintMarginAfter: float | None = None  # type: ignore[assignment]
+    equityWithLoanAfter: float | None = None  # type: ignore[assignment]
+    initMarginBeforeOutsideRTH: float | None = None  # type: ignore[assignment]
+    maintMarginBeforeOutsideRTH: float | None = None  # type: ignore[assignment]
+    equityWithLoanBeforeOutsideRTH: float | None = None  # type: ignore[assignment]
+    initMarginChangeOutsideRTH: float | None = None  # type: ignore[assignment]
+    maintMarginChangeOutsideRTH: float | None = None  # type: ignore[assignment]
+    equityWithLoanChangeOutsideRTH: float | None = None  # type: ignore[assignment]
+    initMarginAfterOutsideRTH: float | None = None  # type: ignore[assignment]
+    maintMarginAfterOutsideRTH: float | None = None  # type: ignore[assignment]
+    equityWithLoanAfterOutsideRTH: float | None = None  # type: ignore[assignment]
+    commissionAndFees: float | None = None  # type: ignore[assignment]
+    minCommission: float | None = None  # type: ignore[assignment]
+    maxCommission: float | None = None  # type: ignore[assignment]
 
 
 @dataclass
 class OrderComboLeg:
-    price: float | Decimal = UNSET_DOUBLE
+    price: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        # As for Order's Decimal fields: floats and strings coerce, and a
+        # value that is not a finite number is unset.
+        self.price = finiteDecimal(self.price)
 
 
+# Trade is deliberately not @dataclass(slots=True). __post_init__ assigns
+# seven Event attributes that would first need to become declared fields
+# with a ``created`` guard (see ``Ticker`` for the pattern), and slot
+# enforcement would break user code that attaches arbitrary attributes to
+# Trade instances for application-side bookkeeping.
 @dataclass
 class Trade:
     """
@@ -421,6 +697,21 @@ class Trade:
     log: list[TradeLogEntry] = field(default_factory=list)
     advancedError: str = ""
 
+    # Most recent unmerged TWS-authored snapshot of this order's state.
+    # ``order`` is updated through the MUTABLE_ORDER_FIELDS allowlist in
+    # ``Wrapper.openOrder`` to keep user-set fields safe from TWS
+    # placeholder values; ``serverOrder`` is the raw TWS view, so callers
+    # who need a field that isn't in the allowlist can still read it
+    # without waiting for the allowlist to grow. ``None`` until the first
+    # ``openOrder`` callback for this trade.
+    serverOrder: Order | None = None
+
+    # Same display policy as ``Order`` / ``OrderStatus`` — a Trade printed
+    # on a log line shows its contract, its order, its status and its fills
+    # on ONE line, and nothing that was never set.
+    __repr__ = dataclassRepr
+    __str__ = dataclassRepr
+
     # TODO: replace these with an enum?
     events: ClassVar = (
         "statusEvent",
@@ -433,6 +724,13 @@ class Trade:
     )
 
     def __post_init__(self):
+        # True once a modification of an order TWS has acknowledged is sent,
+        # and it stays True. TWS does not confirm a modification: the status
+        # for an accepted one looks like a repeated status, which TWS often
+        # sends, and it carries no order terms. While True, an error in
+        # ``wrapper._ENDS_UNMODIFIED_ORDER_CODES`` leaves this order live until
+        # TWS reports a status that ends it.
+        self.modifyUnconfirmed: bool = False
         self.statusEvent = Event("statusEvent")
         self.modifyEvent = Event("modifyEvent")
         self.fillEvent = Event("fillEvent")
@@ -446,7 +744,8 @@ class Trade:
         return self.orderStatus.status in OrderStatus.WaitingStates
 
     def isWorking(self) -> bool:
-        """True if sent to IBKR but not "Submitted" for live execution yet."""
+        """True if the order is live and "working" at the broker against
+        public exchanges (e.g. Submitted)."""
         return self.orderStatus.status in OrderStatus.WorkingStates
 
     def isActive(self) -> bool:
@@ -457,18 +756,47 @@ class Trade:
         """True if completely filled or cancelled, false otherwise."""
         return self.orderStatus.status in OrderStatus.DoneStates
 
-    def filled(self) -> float:
-        """Number of shares filled."""
+    def isUncertain(self) -> bool:
+        """True when local state cannot prove the broker order outcome."""
+        return self.orderStatus.status in OrderStatus.UncertainStates
+
+    def filled(self) -> Decimal:
+        """Number of shares filled across all observed executions.
+
+        Returns ``Decimal('0')`` when no fills exist or none have a
+        share quantity yet — never ``None``, since "the trade has
+        zero shares filled so far" is a definite answer that user
+        code can do arithmetic on.
+
+        Every execution of the order counts (for a combo, those of the bag
+        itself), including one IBKR sends as a correction of an earlier one
+        (an execId differing only after the final period; ib_async logs a
+        warning for it). ``orderStatus.filled`` is TWS's own total.
+        """
         fills = self.fills
         if self.contract.secType == "BAG":
             # don't count fills for the leg contracts
             fills = [f for f in fills if f.contract.secType == "BAG"]
 
-        return sum([f.execution.shares for f in fills])
+        total = Decimal(0)
+        for f in fills:
+            shares = f.execution.shares
+            if shares is not None:
+                total += shares
+        return total
 
-    def remaining(self) -> float:
-        """Number of shares remaining to be filled."""
-        return float(self.order.totalQuantity) - self.filled()
+    def remaining(self) -> Decimal:
+        """Number of shares remaining to be filled.
+
+        Returns ``Decimal('0')`` when ``order.totalQuantity`` is
+        unset — there is no honest non-zero "remaining" to report
+        without a known total. Negative outcomes (over-fill) propagate
+        unchanged.
+        """
+        total = self.order.totalQuantity
+        if total is None:
+            return Decimal(0)
+        return total - self.filled()
 
 
 class BracketOrder(NamedTuple):
@@ -554,3 +882,35 @@ class PercentChangeCondition(OrderCondition):
     changePercent: float = 0.0
     conId: int = 0
     exch: str = ""
+
+
+# The type of a scalar Order field.
+OrderScalar: TypeAlias = (
+    type[Decimal] | type[float] | type[int] | type[bool] | type[str]
+)
+
+
+def _scalar(
+    hint: OrderScalar | type[SoftDollarTier] | UnionType | GenericAlias,
+) -> OrderScalar | None:
+    """The scalar type an Order field annotated ``hint`` holds (Decimal,
+    float, int, bool or str), if any."""
+    kinds = get_args(hint) or (hint,)
+    held = [t for t in (Decimal, float, int, bool, str) if t in kinds]
+    return held[0] if held else None
+
+
+# The scalar type each scalar Order field holds, by field; resolved here,
+# at the end of the module, once every type the annotations name is
+# defined.
+ORDER_FIELD_TYPES: Mapping[str, OrderScalar] = MappingProxyType(
+    {
+        name: scalar
+        for name, hint in get_type_hints(Order).items()
+        if name in Order.__dataclass_fields__ and (scalar := _scalar(hint)) is not None
+    }
+)
+# The Decimal fields, which Order.__post_init__ coerces.
+_DECIMAL_FIELDS: tuple[str, ...] = tuple(
+    [name for name, scalar in ORDER_FIELD_TYPES.items() if scalar is Decimal]
+)

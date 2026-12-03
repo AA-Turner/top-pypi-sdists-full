@@ -52,11 +52,11 @@ def sync_detailed(
 ) -> Response[str]:
     """The page a parked domain shows, in the visitor's language.
 
-     Served by the holder-page edge for every hostname it admits (docs/845): a tiny, self-contained HTML
-    page saying the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical
-    for every parked domain — it carries no customer data and echoes nothing the visitor sends. The
-    language is negotiated from `Accept-Language` across every enabled locale (right-to-left languages
-    get `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
+     Served by the holder-page edge for every hostname it admits: a tiny, self-contained HTML page saying
+    the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical for every
+    parked domain — it carries no customer data and echoes nothing the visitor sends. The language is
+    negotiated from `Accept-Language` across every enabled locale (right-to-left languages get
+    `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
     cached per language.
 
     Args:
@@ -88,11 +88,11 @@ def sync(
 ) -> str | None:
     """The page a parked domain shows, in the visitor's language.
 
-     Served by the holder-page edge for every hostname it admits (docs/845): a tiny, self-contained HTML
-    page saying the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical
-    for every parked domain — it carries no customer data and echoes nothing the visitor sends. The
-    language is negotiated from `Accept-Language` across every enabled locale (right-to-left languages
-    get `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
+     Served by the holder-page edge for every hostname it admits: a tiny, self-contained HTML page saying
+    the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical for every
+    parked domain — it carries no customer data and echoes nothing the visitor sends. The language is
+    negotiated from `Accept-Language` across every enabled locale (right-to-left languages get
+    `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
     cached per language.
 
     Args:
@@ -119,11 +119,11 @@ async def asyncio_detailed(
 ) -> Response[str]:
     """The page a parked domain shows, in the visitor's language.
 
-     Served by the holder-page edge for every hostname it admits (docs/845): a tiny, self-contained HTML
-    page saying the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical
-    for every parked domain — it carries no customer data and echoes nothing the visitor sends. The
-    language is negotiated from `Accept-Language` across every enabled locale (right-to-left languages
-    get `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
+     Served by the holder-page edge for every hostname it admits: a tiny, self-contained HTML page saying
+    the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical for every
+    parked domain — it carries no customer data and echoes nothing the visitor sends. The language is
+    negotiated from `Accept-Language` across every enabled locale (right-to-left languages get
+    `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
     cached per language.
 
     Args:
@@ -153,11 +153,11 @@ async def asyncio(
 ) -> str | None:
     """The page a parked domain shows, in the visitor's language.
 
-     Served by the holder-page edge for every hostname it admits (docs/845): a tiny, self-contained HTML
-    page saying the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical
-    for every parked domain — it carries no customer data and echoes nothing the visitor sends. The
-    language is negotiated from `Accept-Language` across every enabled locale (right-to-left languages
-    get `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
+     Served by the holder-page edge for every hostname it admits: a tiny, self-contained HTML page saying
+    the domain is registered with Zinn Digital®, with a link to zinndigital.com. Identical for every
+    parked domain — it carries no customer data and echoes nothing the visitor sends. The language is
+    negotiated from `Accept-Language` across every enabled locale (right-to-left languages get
+    `dir="rtl"`); each string falls back to English until its translation is up to date. `noindex`,
     cached per language.
 
     Args:

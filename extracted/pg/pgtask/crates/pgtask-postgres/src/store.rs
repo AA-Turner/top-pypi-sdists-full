@@ -5,7 +5,6 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, Utc};
 use pgtask_core::{
     Checkpoint, EnqueueRequest, EnqueueResult, HandlerVersion, LeaseRenewal, LeaseToken, MisfirePolicy, Queue,
     QueueConfig, QueueName, RetryPolicy, Schedule, ScheduleConfig, ScheduleDefinition, ScheduleError, ScheduleId,
@@ -18,13 +17,18 @@ use sqlx::{
     postgres::{PgListener, PgPoolOptions},
 };
 use thiserror::Error;
+use time::OffsetDateTime;
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tracing::{Instrument, info_span};
+use tracing::{Instrument, info_span, warn};
 use uuid::Uuid;
 
 static MIGRATION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const UNDEFINED_SCHEMA: &str = "3F000";
+const CHECKPOINT_NOTIFICATION_BATCH: usize = 4_096;
+const CHECKPOINT_NOTIFICATION_DELAY: Duration = Duration::from_millis(10);
+const TASK_CHANGES_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+const TASK_CHANGES_RESUBSCRIBE_DELAY: Duration = Duration::from_secs(2);
 
 /// How long a schedule that cannot be materialized waits before a worker tries it again.
 pub const SCHEDULE_FAILURE_RETRY_DELAY: Duration = Duration::from_mins(1);
@@ -100,6 +104,22 @@ impl PostgresError {
         self.database_code()
             .is_some_and(|code| code.starts_with("22") || code.starts_with("23"))
     }
+
+    /// Whether PostgreSQL refused a value on its own merits: a data exception (SQLSTATE class 22), or a row
+    /// that broke a table's `CHECK` constraint. Narrower than [`Self::is_rejected_value`]: a unique or foreign
+    /// key violation, and a check violation that a function raises, depend on other rows.
+    pub fn is_invalid_value(&self) -> bool {
+        let Self::Database(error) = self else {
+            return false;
+        };
+        error
+            .as_database_error()
+            .is_some_and(|error| match error.code().as_deref() {
+                Some("23514") => error.constraint().is_some(),
+                Some(code) => code.starts_with("22"),
+                None => false,
+            })
+    }
 }
 
 #[derive(Clone)]
@@ -144,6 +164,7 @@ impl StoreConfig {
 pub struct Store {
     pool: PgPool,
     notifications: Arc<NotificationHub>,
+    checkpoint_notifications: mpsc::Sender<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,14 +190,16 @@ pub struct ReadyListener {
 }
 
 impl ReadyListener {
+    fn matches(&self, notification: &Notification) -> bool {
+        self.filters
+            .get(notification.channel())
+            .is_some_and(|payload| payload.as_ref().is_none_or(|payload| payload == notification.payload()))
+    }
+
     pub async fn recv(&mut self) -> Result<Notification, PostgresError> {
         loop {
             match self.receiver.recv().await {
-                Ok(NotificationEvent::Ready(notification))
-                    if self.filters.get(notification.channel()).is_some_and(|payload| {
-                        payload.as_ref().is_none_or(|payload| payload == notification.payload())
-                    }) =>
-                {
+                Ok(NotificationEvent::Ready(notification)) if self.matches(&notification) => {
                     return Ok(notification);
                 }
                 Ok(NotificationEvent::Ready(_)) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -188,6 +211,56 @@ impl ReadyListener {
             }
         }
     }
+
+    // Unlike recv(), a change listener treats a buffer overrun as a wakeup: the caller
+    // reads current state, so it doesn't need the notifications it missed.
+    async fn recv_change(&mut self) -> bool {
+        loop {
+            match self.receiver.recv().await {
+                Ok(NotificationEvent::Ready(notification)) if !self.matches(&notification) => {}
+                Ok(NotificationEvent::Disconnected(_)) | Err(broadcast::error::RecvError::Closed) => return false,
+                _ => return true,
+            }
+        }
+    }
+}
+
+/// Wakeups for a task's checkpoints and terminal transitions.
+pub struct TaskChanges {
+    store: Store,
+    task_id: TaskId,
+    listener: Option<ReadyListener>,
+}
+
+impl TaskChanges {
+    /// Wait for a change, a reconnect, a notification buffer overrun or 30 seconds of inactivity.
+    ///
+    /// Subscription failures after the first are retried until the next refresh, because the caller
+    /// rereads state either way.
+    pub async fn wait(&mut self) {
+        let refresh = tokio::time::Instant::now() + TASK_CHANGES_REFRESH_INTERVAL;
+        while tokio::time::Instant::now() < refresh {
+            if let Some(listener) = &mut self.listener {
+                // A disconnect falls through to resubscribe; the caller rereads after the reconnect.
+                if tokio::time::timeout_at(refresh, listener.recv_change()).await != Ok(false) {
+                    return;
+                }
+                self.listener = None;
+            }
+            match self.store.subscribe_task_changes(self.task_id).await {
+                Ok(listener) => {
+                    self.listener = Some(listener);
+                    return;
+                }
+                Err(error) => warn!(%error, task_id = %self.task_id, "task change subscription failed"),
+            }
+            tokio::time::sleep_until(refresh.min(tokio::time::Instant::now() + TASK_CHANGES_RESUBSCRIBE_DELAY)).await;
+        }
+    }
+}
+
+fn checkpoint_channel(result_channel: &str) -> String {
+    result_channel.replacen("pgtask_result_", "pgtask_checkpoint_", 1)
 }
 
 #[derive(Clone, Debug)]
@@ -300,7 +373,7 @@ struct SuspendTaskRequest<'a> {
     lease_token: LeaseToken,
     step_name: &'a StepName,
     occurrence: u32,
-    wake_at: Option<DateTime<Utc>>,
+    wake_at: Option<OffsetDateTime>,
     delay_milliseconds: Option<i64>,
 }
 
@@ -326,6 +399,41 @@ impl NotificationHub {
             .map_err(|_| PostgresError::Notification("notification hub stopped".to_owned()))?
             .map_err(PostgresError::Notification)?;
         Ok(ReadyListener { filters, receiver })
+    }
+}
+
+async fn notify_checkpoints(pool: PgPool, mut pending: mpsc::Receiver<Uuid>) {
+    let mut task_ids = Vec::new();
+    while let Some(task_id) = pending.recv().await {
+        task_ids.push(task_id);
+        tokio::time::sleep(CHECKPOINT_NOTIFICATION_DELAY).await;
+        for _ in 1..CHECKPOINT_NOTIFICATION_BATCH {
+            let Ok(task_id) = pending.try_recv() else {
+                break;
+            };
+            task_ids.push(task_id);
+        }
+        task_ids.sort_unstable();
+        task_ids.dedup();
+
+        // Match result_channel's shard assignment without requiring the worker role
+        // to have EXECUTE on that producer function.
+        if let Err(error) = sqlx::query(
+            r"
+            SELECT pg_notify(
+                'pgtask_checkpoint_' || lpad(((hashtextextended(task_id::text, 0) & 63)::integer)::text, 2, '0'),
+                task_id::text
+            )
+            FROM unnest($1::uuid[]) AS tasks(task_id)
+            ",
+        )
+        .bind(&task_ids)
+        .execute(&pool)
+        .await
+        {
+            warn!(%error, "checkpoint wakeup batch could not be sent");
+        }
+        task_ids.clear();
     }
 }
 
@@ -421,10 +529,7 @@ impl Store {
             .max_connections(config.listener_connections.get())
             .connect(&config.listener_url)
             .await?;
-        Ok(Self {
-            pool,
-            notifications: NotificationHub::start(listener_pool),
-        })
+        Ok(Self::from_pools(pool, listener_pool))
     }
 
     pub fn from_pool(pool: PgPool) -> Self {
@@ -432,9 +537,12 @@ impl Store {
     }
 
     pub fn from_pools(pool: PgPool, listener_pool: PgPool) -> Self {
+        let (checkpoint_notifications, pending) = mpsc::channel(CHECKPOINT_NOTIFICATION_BATCH);
+        tokio::spawn(notify_checkpoints(pool.clone(), pending));
         Self {
             pool,
             notifications: NotificationHub::start(listener_pool),
+            checkpoint_notifications,
         }
     }
 
@@ -514,13 +622,43 @@ impl Store {
     }
 
     pub async fn result_listener(&self, task_id: TaskId) -> Result<ReadyListener, PostgresError> {
-        let channel: String = sqlx::query_scalar("SELECT pgtask.result_channel($1)")
-            .bind(task_id.as_uuid())
-            .fetch_one(&self.pool)
-            .await?;
+        let channel = self.task_result_channel(task_id).await?;
         self.notifications
             .subscribe(HashMap::from([(channel, Some(task_id.to_string()))]))
             .await
+    }
+
+    /// Register for task changes before reading the initial snapshot.
+    pub async fn task_changes(&self, task_id: TaskId) -> Result<TaskChanges, PostgresError> {
+        Ok(TaskChanges {
+            store: self.clone(),
+            task_id,
+            listener: Some(self.subscribe_task_changes(task_id).await?),
+        })
+    }
+
+    async fn subscribe_task_changes(&self, task_id: TaskId) -> Result<ReadyListener, PostgresError> {
+        let channel = self.task_result_channel(task_id).await?;
+        let payload = task_id.to_string();
+        self.notifications
+            .subscribe(HashMap::from([
+                (checkpoint_channel(&channel), Some(payload.clone())),
+                (channel, Some(payload)),
+            ]))
+            .await
+    }
+
+    /// Queue a best-effort wakeup for readers of a task whose checkpoints just committed.
+    fn wake_task_changes(&self, task_id: TaskId) {
+        // A full queue only drops a hint.
+        let _ = self.checkpoint_notifications.try_send(task_id.as_uuid());
+    }
+
+    async fn task_result_channel(&self, task_id: TaskId) -> Result<String, PostgresError> {
+        Ok(sqlx::query_scalar("SELECT pgtask.result_channel($1)")
+            .bind(task_id.as_uuid())
+            .fetch_one(&self.pool)
+            .await?)
     }
 
     pub async fn register_worker(
@@ -766,7 +904,7 @@ impl Store {
 
     pub async fn put_schedule(&self, config: &ScheduleConfig) -> Result<Schedule, PostgresError> {
         Self::validate_request(&config.task)?;
-        let now: DateTime<Utc> = sqlx::query_scalar("SELECT statement_timestamp()")
+        let now: OffsetDateTime = sqlx::query_scalar("SELECT statement_timestamp()")
             .fetch_one(&self.pool)
             .await?;
         // A schedule with no occurrence after its first due time could never be materialized.
@@ -868,7 +1006,7 @@ impl Store {
         }
         let started_at = std::time::Instant::now();
         let mut transaction = self.pool.begin().await?;
-        let now: DateTime<Utc> = sqlx::query_scalar("SELECT statement_timestamp()")
+        let now: OffsetDateTime = sqlx::query_scalar("SELECT statement_timestamp()")
             .fetch_one(&mut *transaction)
             .await?;
         let rows: Vec<ScheduleRow> = sqlx::query_as(
@@ -898,9 +1036,7 @@ impl Store {
                 Err(error) if is_deterministic_schedule_failure(&error) => {
                     savepoint.rollback().await?;
                     let retry_at = now
-                        .checked_add_signed(
-                            chrono::TimeDelta::from_std(SCHEDULE_FAILURE_RETRY_DELAY).map_err(invalid_number)?,
-                        )
+                        .checked_add(time::Duration::try_from(SCHEDULE_FAILURE_RETRY_DELAY).map_err(invalid_number)?)
                         .ok_or(ScheduleError::DateOutOfRange)?;
                     tracing::warn!(
                         %error,
@@ -1064,10 +1200,11 @@ impl Store {
         .instrument(span)
         .await?;
         let result = row.map(EnqueueResult::from);
-        if let Some(result) = result
-            && result.created
-        {
-            pgtask_otel::record_enqueued(request.task.queue_name.as_str(), request.task.task_name.as_str(), 1);
+        if let Some(result) = result {
+            self.wake_task_changes(request.parent_task_id);
+            if result.created {
+                pgtask_otel::record_enqueued(request.task.queue_name.as_str(), request.task.task_name.as_str(), 1);
+            }
         }
         Ok(result)
     }
@@ -1322,6 +1459,20 @@ impl Store {
         row.map(Checkpoint::try_from).transpose()
     }
 
+    /// A task's checkpoints, oldest first.
+    pub async fn task_checkpoints(&self, task_id: TaskId) -> Result<Vec<Checkpoint>, PostgresError> {
+        let rows: Vec<CheckpointRow> = sqlx::query_as(
+            r"
+            SELECT task_id, handler_version, step_name, occurrence, value, created_at
+            FROM pgtask.task_checkpoints($1)
+            ",
+        )
+        .bind(task_id.as_uuid())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(Checkpoint::try_from).collect()
+    }
+
     pub async fn commit_checkpoint(
         &self,
         task_id: TaskId,
@@ -1346,7 +1497,11 @@ impl Store {
         .bind(value)
         .fetch_optional(&self.pool)
         .await?;
-        row.map(Checkpoint::try_from).transpose()
+        let checkpoint = row.map(Checkpoint::try_from).transpose()?;
+        if checkpoint.is_some() {
+            self.wake_task_changes(task_id);
+        }
+        Ok(checkpoint)
     }
 
     pub async fn sleep_until(
@@ -1356,8 +1511,8 @@ impl Store {
         lease_token: LeaseToken,
         step_name: &StepName,
         occurrence: u32,
-        wake_at: DateTime<Utc>,
-    ) -> Result<Option<DateTime<Utc>>, PostgresError> {
+        wake_at: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, PostgresError> {
         self.suspend_task(SuspendTaskRequest {
             task_id,
             attempt,
@@ -1378,7 +1533,7 @@ impl Store {
         step_name: &StepName,
         occurrence: u32,
         duration: Duration,
-    ) -> Result<Option<DateTime<Utc>>, PostgresError> {
+    ) -> Result<Option<OffsetDateTime>, PostgresError> {
         let delay_milliseconds =
             i64::try_from(duration.as_millis()).map_err(|_| PostgresError::InvalidSleepDuration)?;
         self.suspend_task(SuspendTaskRequest {
@@ -1393,18 +1548,22 @@ impl Store {
         .await
     }
 
-    async fn suspend_task(&self, request: SuspendTaskRequest<'_>) -> Result<Option<DateTime<Utc>>, PostgresError> {
+    async fn suspend_task(&self, request: SuspendTaskRequest<'_>) -> Result<Option<OffsetDateTime>, PostgresError> {
         let occurrence = i32::try_from(request.occurrence).map_err(invalid_number)?;
-        let wake_at = sqlx::query_scalar("SELECT pgtask.suspend_task($1, $2, $3, $4, $5, $6, $7)")
-            .bind(request.task_id.as_uuid())
-            .bind(i32::from(request.attempt))
-            .bind(request.lease_token.as_uuid())
-            .bind(request.step_name.as_str())
-            .bind(occurrence)
-            .bind(request.wake_at)
-            .bind(request.delay_milliseconds)
-            .fetch_one(&self.pool)
-            .await?;
+        let wake_at: Option<OffsetDateTime> =
+            sqlx::query_scalar("SELECT pgtask.suspend_task($1, $2, $3, $4, $5, $6, $7)")
+                .bind(request.task_id.as_uuid())
+                .bind(i32::from(request.attempt))
+                .bind(request.lease_token.as_uuid())
+                .bind(request.step_name.as_str())
+                .bind(occurrence)
+                .bind(request.wake_at)
+                .bind(request.delay_milliseconds)
+                .fetch_one(&self.pool)
+                .await?;
+        if wake_at.is_some() {
+            self.wake_task_changes(request.task_id);
+        }
         Ok(wake_at)
     }
 
@@ -1425,6 +1584,8 @@ impl Store {
         .bind(value)
         .fetch_one(&self.pool)
         .await?;
+        // The signal may resolve a registered wait with a checkpoint.
+        self.wake_task_changes(task_id);
         Signal::try_from(row)
     }
 
@@ -1447,7 +1608,11 @@ impl Store {
                 .bind(timeout_milliseconds)
                 .fetch_optional(&self.pool)
                 .await?;
-        row.map(SignalWait::try_from).transpose()
+        let wait = row.map(SignalWait::try_from).transpose()?;
+        if matches!(wait, Some(SignalWait::Ready(_))) {
+            self.wake_task_changes(request.task_id);
+        }
+        Ok(wait)
     }
 
     pub async fn wait_for_result(&self, request: ResultWaitRequest<'_>) -> Result<Option<ResultWait>, PostgresError> {
@@ -1472,7 +1637,11 @@ impl Store {
                 .bind(timeout_milliseconds)
                 .fetch_optional(&self.pool)
                 .await?;
-        row.map(ResultWait::try_from).transpose()
+        let wait = row.map(ResultWait::try_from).transpose()?;
+        if matches!(wait, Some(ResultWait::Ready(_))) {
+            self.wake_task_changes(request.task_id);
+        }
+        Ok(wait)
     }
 
     pub async fn task_result(&self, task_id: TaskId) -> Result<Option<TaskResult>, PostgresError> {
@@ -1775,7 +1944,7 @@ impl Store {
 async fn materialize_claimed_schedule(
     connection: &mut PgConnection,
     row: ScheduleRow,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<u64, PostgresError> {
     let schedule = Schedule::try_from(row)?;
     let materialization =
@@ -1805,7 +1974,7 @@ async fn materialize_claimed_schedule(
         .occurrences
         .first()
         .map_or(Duration::ZERO, |occurrence| {
-            now.signed_duration_since(*occurrence).to_std().unwrap_or_default()
+            Duration::try_from(now - *occurrence).unwrap_or_default()
         });
     pgtask_otel::record_schedule_occurrences(
         schedule.config.task.queue_name.as_str(),
@@ -1831,13 +2000,13 @@ fn is_deterministic_schedule_failure(error: &PostgresError) -> bool {
 async fn defer_schedule(
     connection: &mut PgConnection,
     schedule_id: Uuid,
-    expected_next_run_at: DateTime<Utc>,
-    retry_at: DateTime<Utc>,
+    expected_next_run_at: OffsetDateTime,
+    retry_at: OffsetDateTime,
 ) -> Result<(), PostgresError> {
     sqlx::query_scalar::<_, i64>("SELECT pgtask.materialize_schedule($1, $2, $3, $4)")
         .bind(schedule_id)
         .bind(expected_next_run_at)
-        .bind(Vec::<DateTime<Utc>>::new())
+        .bind(Vec::<OffsetDateTime>::new())
         .bind(retry_at)
         .fetch_one(&mut *connection)
         .await?;
@@ -1882,9 +2051,9 @@ struct QueueRow {
     idempotency_retention_seconds: i64,
     max_outstanding_tasks: Option<i64>,
     starvation_timeout_seconds: i64,
-    paused_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    paused_at: Option<OffsetDateTime>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 #[derive(FromRow)]
@@ -1903,10 +2072,10 @@ struct ScheduleRow {
     headers: Value,
     priority: i16,
     max_attempts: i32,
-    next_run_at: DateTime<Utc>,
-    paused_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    next_run_at: OffsetDateTime,
+    paused_at: Option<OffsetDateTime>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 #[derive(FromRow)]
@@ -1915,9 +2084,9 @@ struct WorkerRow {
     queue_name: String,
     version: String,
     draining: bool,
-    started_at: DateTime<Utc>,
-    heartbeat_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    started_at: OffsetDateTime,
+    heartbeat_at: OffsetDateTime,
+    expires_at: OffsetDateTime,
 }
 
 #[derive(FromRow)]
@@ -1933,7 +2102,7 @@ struct CheckpointRow {
     step_name: String,
     occurrence: i32,
     value: Value,
-    created_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
 }
 
 #[derive(FromRow)]
@@ -1942,7 +2111,7 @@ struct SignalRow {
     signal_name: String,
     occurrence: i32,
     value: Value,
-    created_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
 }
 
 #[derive(FromRow)]
@@ -1962,7 +2131,7 @@ struct TaskResultRow {
     state: String,
     result: Option<Value>,
     error: Option<Value>,
-    completed_at: Option<DateTime<Utc>>,
+    completed_at: Option<OffsetDateTime>,
 }
 
 impl TryFrom<CheckpointRow> for Checkpoint {
@@ -2168,7 +2337,7 @@ struct TaskRow {
     headers: Value,
     state: String,
     priority: i16,
-    run_at: DateTime<Utc>,
+    run_at: OffsetDateTime,
     attempt: i32,
     failed_attempts: i32,
     max_attempts: i32,
@@ -2178,10 +2347,10 @@ struct TaskRow {
     retry_max_delay_milliseconds: Option<i64>,
     lease_token: Option<Uuid>,
     lease_owner: Option<Uuid>,
-    lease_expires_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    completed_at: Option<DateTime<Utc>>,
+    lease_expires_at: Option<OffsetDateTime>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
+    completed_at: Option<OffsetDateTime>,
     result: Option<Value>,
     error: Option<Value>,
 }

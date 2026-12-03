@@ -15,6 +15,7 @@ from azure.mgmt.resource.deployments.models import (
     Deployment,
     DeploymentMode,
     DeploymentProperties,
+    ProvisioningState,
 )
 from click import ClickException
 
@@ -134,7 +135,8 @@ class ARMTemplateUtils:
                     if deployment_operation.done():
                         result = deployment_operation.result()
 
-                        if result.properties.provisioning_state == "Succeeded":
+                        state = result.properties.provisioning_state
+                        if state == "Succeeded":
                             self.log.info(
                                 f"ARM deployment {deployment_name} completed successfully"
                             )
@@ -144,9 +146,14 @@ class ARMTemplateUtils:
                         error_msg = self._get_deployment_errors(
                             client, resource_group, deployment_name
                         )
+                        # azure-mgmt-resource-deployments 2.x returns the state as
+                        # a ProvisioningState (a str Enum, which formats as
+                        # "ProvisioningState.FAILED" on Python 3.11 and later);
+                        # 1.x returns a plain str.
+                        if isinstance(state, ProvisioningState):
+                            state = state.value
                         raise ClickException(
-                            f"ARM deployment failed with state: "
-                            f"{result.properties.provisioning_state}. "
+                            f"ARM deployment failed with state: {state}. "
                             f"Errors: {error_msg}. "
                             f"Check the deployment at: {portal_url}"
                         )

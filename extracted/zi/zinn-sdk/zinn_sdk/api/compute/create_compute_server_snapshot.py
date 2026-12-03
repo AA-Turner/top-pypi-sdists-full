@@ -115,7 +115,7 @@ def sync_detailed(
     `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCreateSnapshotRequest):
 
@@ -164,7 +164,7 @@ def sync(
     `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCreateSnapshotRequest):
 
@@ -208,7 +208,7 @@ async def asyncio_detailed(
     `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCreateSnapshotRequest):
 
@@ -255,7 +255,7 @@ async def asyncio(
     `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ComputeServerCreateSnapshotRequest):
 

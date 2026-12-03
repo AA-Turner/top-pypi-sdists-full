@@ -42,6 +42,7 @@ import hashlib
 import logging
 import os
 import random
+import re
 import shlex
 import socket
 import subprocess
@@ -134,6 +135,48 @@ _DEPENDENCY_IMAGE_VERSION = 2
 
 #: The package whose launch file takes ``scenario_mode``.
 _INTERFACE_PACKAGE = "autoware_carla_interface"
+
+#: The launch argument a launch file with scenario support declares.
+_SCENARIO_MODE = "scenario_mode"
+
+#: ``scenario_mode`` quoted either way (no backreference: Codon's ``re`` has
+#: none).
+_QUOTED_SCENARIO_MODE = "(?:\"scenario_mode\"|'scenario_mode')"
+
+#: An XML launch's ``<arg ...>`` element; the group is its attributes, a ``>``
+#: inside a quoted value (``default="$(eval '1 > 0')"``) not ending it.
+_XML_ARG = re.compile(r"""<arg\s((?:[^>"']|"[^"]*"|'[^']*')*)>""")
+
+#: An ``<arg>`` that names ``scenario_mode``, quoted either way, spaces
+#: allowed around ``=``.
+_XML_NAME = re.compile(r"(?:^|\s)name\s*=\s*" + _QUOTED_SCENARIO_MODE)
+
+#: An ``<arg>`` with a ``value``: one an ``<include>`` passes, not declared.
+_XML_VALUE = re.compile(r"(?:^|\s)value\s*=")
+
+#: A Python launch's ``DeclareLaunchArgument('scenario_mode', ...)``, the name
+#: positional or ``name=``.
+_PYTHON_DECLARATION = re.compile(
+    r"DeclareLaunchArgument\(\s*"
+    + _QUOTED_SCENARIO_MODE
+    + r"|DeclareLaunchArgument\([^()]*\bname\s*=\s*"
+    + _QUOTED_SCENARIO_MODE
+)
+
+#: A YAML launch's flow-style ``arg: {name: scenario_mode, ...}``.
+_YAML_FLOW_ARG = re.compile(
+    r"\barg\s*:\s*\{[^}]*\bname\s*:\s*[\"']?scenario_mode[\"']?\s*[,}]"
+)
+
+#: A block-style YAML ``arg:`` key, alone on its line (``- arg:`` or
+#: ``arg:``); the group is the text before it.
+_YAML_ARG_KEY = re.compile(r"^(\s*(?:-\s+)?)arg\s*:\s*(?:#.*)?$")
+
+#: A block-style YAML ``name: scenario_mode`` line.
+_YAML_NAME = re.compile(r"^\s*name\s*:\s*[\"']?scenario_mode[\"']?\s*(?:#.*)?$")
+
+#: A block-style YAML ``value:`` key.
+_YAML_VALUE = re.compile(r"^\s*value\s*:")
 
 #: Where the ``scenario_bridge`` node's package is mounted in a stack's
 #: container: the directory put on ``PYTHONPATH``.
@@ -325,6 +368,41 @@ def _protobuf_upgrade_script() -> str:
     )
 
 
+def host_typesafe_carla() -> Optional[str]:
+    """The typesafe-carla version this framework runs, as its lock pins it;
+    ``None`` where it is not installed (a platform it does not ship for)."""
+    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
+
+    try:
+        return version("typesafe-carla")
+    except PackageNotFoundError:
+        return None
+
+
+def _typesafe_carla_pin_script(pinned: str) -> str:
+    """The dependency image's step that puts the image's typesafe-carla at
+    *pinned*, the framework's own: ``&& ...``, to append after rosdep's.
+
+    A workspace node that talks to CARLA (``autoware_carla_interface_v2``)
+    depends on typesafe-carla through an unversioned rosdep pip key, so rosdep
+    installs whichever release is newest when the image is made, and the image
+    keeps it.  The server is chosen for the framework's client
+    (``scenario-setup --auto``), so the two clients and the server agree only
+    when the image's client is the framework's.  An image whose rosdep keys
+    installed no typesafe-carla is left without one.  pip runs as
+    :func:`_protobuf_upgrade_script`'s does.
+    """
+    requirement = shlex.quote(f"typesafe-carla=={pinned}")
+    return (
+        " && if python3 -m pip show -q typesafe-carla >/dev/null 2>&1; then "
+        + 'if [ -n "${VIRTUAL_ENV:-}" ]; then python3 -m pip install '
+        + requirement
+        + "; else sudo python3 -m pip install "
+        + requirement
+        + "; fi; fi"
+    )
+
+
 def _image_missing(stderr: str) -> bool:
     """Whether a failed ``docker image inspect`` said the image is not there
     (Docker's ``Error: No such image: ...`` or ``No such object``, Podman's
@@ -378,6 +456,87 @@ def _probe_prefix(settings: TopicRates, expected: Optional[str]) -> str:
     for key, value in probe_environment(settings, TOPIC_RATES_MOUNT, expected).items():
         words.append(shlex.quote(f"{key}={value}"))
     return " ".join(words) + " "
+
+
+def _without_xml_comments(text: str) -> str:
+    """*text* without its ``<!-- -->`` comments: a commented-out ``<arg>``
+    declares nothing."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = text.find("<!--", pos)
+        if start == -1:
+            break
+        out.append(text[pos:start])
+        end = text.find("-->", start + 4)
+        if end == -1:
+            pos = len(text)
+            break
+        pos = end + 3
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _xml_declares_scenario_mode(text: str) -> bool:
+    """An ``<arg>`` named ``scenario_mode`` without a ``value``: an
+    ``<include>``'s ``<arg name="scenario_mode" value="..."/>`` passes it on,
+    and ``$(var scenario_mode)`` only reads it."""
+    for match in _XML_ARG.finditer(_without_xml_comments(text)):
+        attributes = match.group(1) or ""
+        if _XML_NAME.search(attributes) and not _XML_VALUE.search(attributes):
+            return True
+    return False
+
+
+def _yaml_declares_scenario_mode(text: str) -> bool:
+    """An ``arg:`` mapping whose ``name`` is ``scenario_mode`` and that has no
+    ``value`` (an ``include``'s ``arg:`` is a list of ``- name: ... value:``)."""
+    if _YAML_FLOW_ARG.search(text):
+        return True
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        key = _YAML_ARG_KEY.match(line)
+        if key is None:
+            continue
+        # The mapping under the key: the lines indented past its column.
+        column = len(key.group(1) or "")
+        named = False
+        valued = False
+        for child in lines[i + 1 :]:
+            if not child.strip() or child.lstrip().startswith("#"):
+                continue
+            if len(child) - len(child.lstrip()) <= column:
+                break
+            if _YAML_NAME.match(child):
+                named = True
+            elif _YAML_VALUE.match(child):
+                valued = True
+        if named and not valued:
+            return True
+    return False
+
+
+def _declares_scenario_mode(text: str, file_name: str) -> bool:
+    """Whether the launch file *file_name*, *text*, declares ``scenario_mode``
+    -- in XML (``<arg name='scenario_mode' .../>``, quoted either way), Python
+    (``DeclareLaunchArgument("scenario_mode", ...)``, or ``name=``) or YAML
+    (``- arg: {name: scenario_mode}``), told apart by its suffix, any of the
+    three for another.  A use (``$(var scenario_mode)``,
+    ``LaunchConfiguration('scenario_mode')``) is no declaration (#2736).
+    """
+    if _SCENARIO_MODE not in text:
+        return False
+    if file_name.endswith(".py"):
+        return _PYTHON_DECLARATION.search(text) is not None
+    if file_name.endswith(".yaml") or file_name.endswith(".yml"):
+        return _yaml_declares_scenario_mode(text)
+    if file_name.endswith(".xml"):
+        return _xml_declares_scenario_mode(text)
+    return (
+        _xml_declares_scenario_mode(text)
+        or _PYTHON_DECLARATION.search(text) is not None
+        or _yaml_declares_scenario_mode(text)
+    )
 
 
 @dataclass(frozen=True)
@@ -789,10 +948,14 @@ class DockerAutowareLauncher:
             candidates.append(self._installed_launch(launch_args[0], launch_args[1]))
         for launch in candidates:
             try:
-                if 'name="scenario_mode"' in self._on_host(launch).read_text():
-                    return True
-            except OSError:
+                text = self._on_host(launch).read_text()
+            except (OSError, ValueError):
+                # ValueError: UnicodeDecodeError, a launch file that is not
+                # text in the locale's encoding -- unreadable, so it declares
+                # nothing, rather than crash prepare() (#2736).
                 continue
+            if _declares_scenario_mode(text, launch.name):
+                return True
         return False
 
     def _installed_launch(self, package: str, launch_file: str) -> Path:
@@ -1020,6 +1183,9 @@ class DockerAutowareLauncher:
         if not self._config.rosdep:
             return digest.hexdigest()[:16]
         digest.update(b"rosdep\0")
+        # The typesafe-carla the image's is pinned to: a framework that moves
+        # to another release makes the image again.
+        digest.update(f"typesafe-carla {host_typesafe_carla()}\0".encode())
         source = self._workspace / "src"
         for relative in _package_manifests(source):
             digest.update(relative.encode())
@@ -1118,6 +1284,9 @@ class DockerAutowareLauncher:
                 '--rosdistro "${ROS_DISTRO}"'
                 "${VIRTUAL_ENV:+ --as-root pip:false}"
             )
+            pinned = host_typesafe_carla()
+            if pinned is not None:
+                script += _typesafe_carla_pin_script(pinned)
         # Last, so it checks the protobuf the image ends up with: one of
         # rosdep's keys may have installed another (#2217).
         script += _protobuf_upgrade_script()

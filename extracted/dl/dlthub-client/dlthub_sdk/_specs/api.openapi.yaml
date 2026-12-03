@@ -157,7 +157,8 @@ components:
             returns the job''s pending, starting or running run if it has one, otherwise
             creates a new one.'
         profile:
-          description: The profile to run under; defaults to the job's own profile.
+          description: 'Deprecated: a job runs under its own profile. Only that profile''s
+            name is accepted; any other is refused with 400.'
           oneOf:
           - type: string
           - type: 'null'
@@ -522,6 +523,13 @@ components:
               $ref: '#/components/schemas/RecentJobRunResponse'
             type: array
           - type: 'null'
+        retry_policy:
+          description: The job's retry settings, resolved from its `__retry*` tags;
+            `null` when there is no `__retry` tag or the tags are malformed.
+          oneOf:
+          - $ref: '#/components/schemas/RetryPolicyResponse'
+          - type: 'null'
+          readOnly: true
         triggers:
           description: Every trigger the job answers to, computed from its definition;
             selectors match against these.
@@ -554,6 +562,7 @@ components:
       - job_url
       - profile
       - public_url
+      - retry_policy
       - updated_at
       - version
       - workspace_id
@@ -561,6 +570,11 @@ components:
       type: object
     DetailedJobRunResponse:
       properties:
+        attempt:
+          default: 1
+          description: Which try this is of the run, starting at 1. Later tries share
+            `number`.
+          type: integer
         attention_reasons:
           description: 'Why the run needs an operator''s look, every reason that applies
             in a fixed order: it failed, it completed but loaded no rows, it completed
@@ -598,6 +612,18 @@ components:
           oneOf:
           - type: number
           - type: 'null'
+        exit_code:
+          description: Process exit code of a finished run; null until the run has
+            one.
+          oneOf:
+          - type: integer
+          - type: 'null'
+        exit_reason:
+          anyOf:
+          - $ref: '#/components/schemas/RunExitReason'
+          - type: string
+          - type: 'null'
+          description: Why the run finished, when that is known.
         finished_at:
           description: When the run finished; `null` until it has.
           oneOf:
@@ -661,6 +687,13 @@ components:
         profile:
           description: The name of the profile that was used for the run
           type: string
+        retry_at:
+          description: When a failed run is scheduled to be tried again; null when
+            none is pending.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
         started_at:
           description: When the run started; `null` until it has.
           oneOf:
@@ -995,6 +1028,13 @@ components:
           - type: string
           - type: 'null'
           readOnly: true
+        retry_policy:
+          description: The job's retry settings, resolved from its `__retry*` tags;
+            `null` when there is no `__retry` tag or the tags are malformed.
+          oneOf:
+          - $ref: '#/components/schemas/RetryPolicyResponse'
+          - type: 'null'
+          readOnly: true
         triggers:
           description: Every trigger the job answers to, computed from its definition;
             selectors match against these.
@@ -1027,6 +1067,7 @@ components:
       - job_url
       - profile
       - public_url
+      - retry_policy
       - updated_at
       - version
       - workspace_id
@@ -1034,6 +1075,11 @@ components:
       type: object
     JobRunResponse:
       properties:
+        attempt:
+          default: 1
+          description: Which try this is of the run, starting at 1. Later tries share
+            `number`.
+          type: integer
         configuration_id:
           description: The ID of the configuration the run uses.
           format: uuid
@@ -1052,6 +1098,18 @@ components:
           oneOf:
           - type: number
           - type: 'null'
+        exit_code:
+          description: Process exit code of a finished run; null until the run has
+            one.
+          oneOf:
+          - type: integer
+          - type: 'null'
+        exit_reason:
+          anyOf:
+          - $ref: '#/components/schemas/RunExitReason'
+          - type: string
+          - type: 'null'
+          description: Why the run finished, when that is known.
         finished_at:
           description: When the run finished; `null` until it has.
           oneOf:
@@ -1107,6 +1165,13 @@ components:
         profile:
           description: The name of the profile that was used for the run
           type: string
+        retry_at:
+          description: When a failed run is scheduled to be tried again; null when
+            none is pending.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
         started_at:
           description: When the run started; `null` until it has.
           oneOf:
@@ -1276,6 +1341,13 @@ components:
           - type: string
           description: Run provider for runs using this job version (e.g. 'tower',
             'modal', 'local')
+        retry_policy:
+          description: The job's retry settings, resolved from its `__retry*` tags;
+            `null` when there is no `__retry` tag or the tags are malformed.
+          oneOf:
+          - $ref: '#/components/schemas/RetryPolicyResponse'
+          - type: 'null'
+          readOnly: true
         triggers:
           description: Every trigger the job answers to, computed from its definition;
             selectors match against these.
@@ -1311,6 +1383,7 @@ components:
       - max_run_time_seconds
       - profile
       - provider
+      - retry_policy
       - updated_at
       - version
       title: JobVersionResponse
@@ -1748,9 +1821,7 @@ components:
         predefined_profiles:
           additionalProperties:
             type: string
-          description: "Built-in profiles by data access: `DATA_WRITE` \u2192 `prod`\
-            \ (runs need developer or owner), `DATA_READ` \u2192 `access` (viewers\
-            \ may run)."
+          description: Empty. A job definition declares its data access.
           type: object
         updated_at:
           description: When it was last changed.
@@ -1858,6 +1929,11 @@ components:
           description: The run ID
           format: uuid
           type: string
+        pipeline_names:
+          description: The pipelines the run ran, sorted. Empty when it reported none.
+          items:
+            type: string
+          type: array
         rows_loaded:
           description: Total rows loaded across the run's pipeline runs; null when
             not reported.
@@ -1880,6 +1956,39 @@ components:
       - status
       title: RecentJobRunResponse
       type: object
+    RetryPolicyResponse:
+      properties:
+        backoff_factor:
+          description: The factor each later attempt multiplies the delay by.
+          type: number
+        initial_delay_seconds:
+          description: Seconds before the first retry.
+          type: number
+        max_delay_seconds:
+          description: The longest a retry waits, in seconds.
+          type: number
+        max_retry_count:
+          description: How many further attempts a failed run may start.
+          type: integer
+      required:
+      - backoff_factor
+      - initial_delay_seconds
+      - max_delay_seconds
+      - max_retry_count
+      title: RetryPolicyResponse
+      type: object
+    RunExitReason:
+      description: Source cause for the terminal state, if any.
+      enum:
+      - 'null'
+      - user
+      - user_transient
+      - system
+      - external
+      - timeout
+      - unknown
+      title: RunExitReason
+      type: string
     RunMode:
       description: 'How to create a run: `always` creates a new run; `when_not_running`
         returns the job''s pending, starting or running run if it has one, otherwise
@@ -1890,12 +1999,13 @@ components:
       title: RunMode
       type: string
     RunProvider:
-      description: 'Compute backend that runs a job: `modal`, `tower`, or `local`
+      description: 'Where a job asks to run: `dlthub`, `modal`, `tower`, or `local`
         in local development.'
       enum:
       - tower
       - modal
       - local
+      - dlthub
       title: RunProvider
       type: string
     RunStatus:
@@ -2253,7 +2363,8 @@ components:
             type: array
           - type: 'null'
         profile:
-          description: Profile override for all triggered runs.
+          description: 'Deprecated: a job runs under its own profile. Only that profile''s
+            name is accepted; any other is refused with 400.'
           oneOf:
           - type: string
           - type: 'null'
@@ -2565,9 +2676,7 @@ components:
         predefined_profiles:
           additionalProperties:
             type: string
-          description: "Built-in profiles by data access: `DATA_WRITE` \u2192 `prod`\
-            \ (runs need developer or owner), `DATA_READ` \u2192 `access` (viewers\
-            \ may run)."
+          description: Empty. A job definition declares its data access.
           type: object
         updated_at:
           description: When it was last changed.
@@ -4986,6 +5095,7 @@ paths:
               enum:
               - created_at
               - number
+              - attempt
               - duration_seconds
               - started_at
               - finished_at
@@ -5118,20 +5228,23 @@ paths:
     post:
       deprecated: false
       description: "\nStarts a run of the job's latest version with the workspace's\
-        \ latest deployment and\nconfiguration, under `profile` or the job's own profile.\
-        \ A paused job still runs; pausing\nonly stops scheduled runs.\n\n`mode` controls\
-        \ run creation:\n- `always` (default): always creates a new run (201).\n-\
-        \ `when_not_running`: returns the job's pending, starting or running run (200)\
-        \ if it has one,\n  otherwise creates a new one (201).\n\nAnswers 400 for\
-        \ an archived job, and 404 when the job has no version or the workspace has\
-        \ no\ndeployment or configuration yet. A run the platform declines to start\
-        \ answers 409 or 403 with\na `code` naming why and the reasons in `extra`:\
-        \ `upstream_not_fresh`, `outside_job_interval`,\n`job_concurrency_limit`,\
-        \ `organization_concurrency_limit` (409), `trial_expired`,\n`compute_minutes_exhausted`\
-        \ (403), or `run_not_started` for any other reason (409).\n\nRequires the\
-        \ viewer role (or higher) in the workspace. Viewers may only run jobs that\
-        \ use the\nread-only `access` profile (by default interactive and agent jobs);\
-        \ any other profile needs\nthe developer role and answers 403.\n"
+        \ latest deployment and\nconfiguration, under the job's own profile. A paused\
+        \ job still runs; pausing only stops\nscheduled runs. The deprecated `profile`\
+        \ is accepted only when it names the job's own profile;\nany other is refused\
+        \ with 400.\n\n`mode` controls run creation:\n- `always` (default): always\
+        \ creates a new run (201).\n- `when_not_running`: returns the job's pending,\
+        \ starting or running run (200) if it has one,\n  otherwise creates a new\
+        \ one (201).\n\nAnswers 400 for an archived job, and 404 when the job has\
+        \ no version or the workspace has no\ndeployment or configuration yet. A run\
+        \ the runtime declines to start answers 409 or 403 with\na `code` naming why\
+        \ and the reasons in `extra`: `upstream_not_fresh`, `outside_job_interval`,\n\
+        `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,\n\
+        `compute_minutes_exhausted` (403), or `run_not_started` for any other reason\
+        \ (409).\n\nRequires the viewer role (or higher) in the workspace. Viewers\
+        \ may run only jobs that declare\nread or no data access; a job that declares\
+        \ write access needs the developer role and answers\n403. A job definition\
+        \ that declares no access is judged by its profile: `access` reads, any\n\
+        other profile writes.\n"
       operationId: create_job_run
       parameters:
       - deprecated: false
@@ -5952,13 +6065,23 @@ paths:
         creating runs.
 
 
-        Requires the viewer role (or higher) in the workspace. Viewers may only run
-        jobs that use the
+        Requires the viewer role (or higher) in the workspace. Viewers may run only
+        jobs that declare
 
-        read-only `access` profile (by default interactive and agent jobs); any other
-        profile needs
+        read or no data access; a job that declares write access needs the developer
+        role, and a single
 
-        the developer role, and a single such job rejects the whole request with 403.
+        such job rejects the whole request with 403. A job definition that declares
+        no access is judged
+
+        by its profile: `access` reads, any other profile writes.
+
+
+        Each job runs under its own profile. The deprecated `profile` is accepted
+        only when it names the
+
+        profile of every matched job; otherwise the whole request is refused with
+        400.
 
         '
       operationId: trigger_jobs

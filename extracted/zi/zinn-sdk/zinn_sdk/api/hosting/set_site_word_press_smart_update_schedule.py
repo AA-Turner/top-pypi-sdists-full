@@ -105,7 +105,7 @@ def sync_detailed(
     audited as `wordpress.smart_update_schedule`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteSmartUpdateScheduleInput):
 
@@ -144,7 +144,7 @@ def sync(
     audited as `wordpress.smart_update_schedule`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteSmartUpdateScheduleInput):
 
@@ -178,7 +178,7 @@ async def asyncio_detailed(
     audited as `wordpress.smart_update_schedule`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteSmartUpdateScheduleInput):
 
@@ -215,7 +215,7 @@ async def asyncio(
     audited as `wordpress.smart_update_schedule`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteSmartUpdateScheduleInput):
 

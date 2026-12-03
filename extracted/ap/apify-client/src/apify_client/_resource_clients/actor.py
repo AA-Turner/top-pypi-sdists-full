@@ -24,7 +24,7 @@ from apify_client._models import (
 )
 from apify_client._resource_clients._resource_client import ResourceClient, ResourceClientAsync
 from apify_client._utils.encoding import encode_key_value_store_record_value, encode_webhooks_to_base64
-from apify_client._utils.http import response_to_dict
+from apify_client._utils.http import response_to_dict, validate_response
 from apify_client._utils.server_args import build_actor_standby
 from apify_client._utils.time import to_seconds
 from apify_client._utils.wait_for_resources import (
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
         WebhookCollectionClient,
         WebhookCollectionClientAsync,
     )
-    from apify_client.types import Timeout, WebhooksList
+    from apify_client.types import ActorInput, Timeout, WebhooksList
 
 _PricingInfo = (
     PayPerEventActorPricingInfo
@@ -104,7 +104,7 @@ class ActorClient(ResourceClient):
         result = self._get(timeout=timeout)
         if result is None:
             return None
-        return ActorResponse.model_validate(result).data
+        return validate_response(ActorResponse, result).data
 
     def update(
         self,
@@ -264,7 +264,7 @@ class ActorClient(ResourceClient):
             tagged_builds=tagged_builds,
         )
         result = self._update(timeout=timeout, **actor_fields.model_dump(by_alias=True, exclude_none=True))
-        return ActorResponse.model_validate(result).data
+        return validate_response(ActorResponse, result).data
 
     def delete(self, *, timeout: Timeout = 'short') -> None:
         """Delete the Actor.
@@ -279,7 +279,7 @@ class ActorClient(ResourceClient):
     def start(
         self,
         *,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         content_type: str | None = None,
         build: str | None = None,
         max_items: int | None = None,
@@ -288,7 +288,7 @@ class ActorClient(ResourceClient):
         memory_mbytes: int | None = None,
         run_timeout: timedelta | None = None,
         force_permission_level: ActorPermissionLevel | None = None,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         webhooks: WebhooksList | None = None,
         wait_for_resources: bool | timedelta = False,
         timeout: Timeout = 'medium',
@@ -298,10 +298,9 @@ class ActorClient(ResourceClient):
         https://docs.apify.com/api/v2#/reference/actors/run-collection/run-actor
 
         Args:
-            run_input: The input to pass to the Actor run. Accepts the same values as
-                `KeyValueStoreClient.set_record`, including an `io.IOBase` stream such as an open file, an iterable
-                of byte chunks, or a streamed `HttpResponse`, which are uploaded in chunks without being held in
-                memory. Streaming is experimental, and its behavior may change in future versions.
+            run_input: The input to pass to the Actor run. See `ActorInput` for the accepted values. A stream, such as
+                an open file, an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without
+                being held in memory. Streaming is experimental, and its behavior may change in future versions.
             content_type: The content type of the input.
             build: Specifies the Actor build to run. It can be either a build tag or build number. By default,
                 the run uses the build specified in the default run configuration for the Actor (typically latest).
@@ -316,8 +315,8 @@ class ActorClient(ResourceClient):
                 in the default run configuration for the Actor.
             force_permission_level: Override the Actor's permissions for this run. If not set, the Actor will run
                 with permissions configured in the Actor settings.
-            wait_for_finish: The maximum number of seconds the server waits for the run to finish. By default,
-                it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the run to finish, as a `timedelta` or a number of
+                seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             webhooks: Optional ad-hoc webhooks (https://docs.apify.com/webhooks/ad-hoc-webhooks) associated with
                 the Actor run which can be used to receive a notification, e.g. when the Actor finished or failed.
                 If you already have a webhook set up for the Actor or task, you do not have to add it again here.
@@ -342,6 +341,7 @@ class ActorClient(ResourceClient):
         run_input, content_type = encode_key_value_store_record_value(run_input, content_type=content_type)
         run_input, wait_for_resources = prepare_resendable_body(run_input, wait_for_resources=wait_for_resources)
 
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
             build=build,
             maxItems=max_items,
@@ -349,7 +349,7 @@ class ActorClient(ResourceClient):
             restartOnError=restart_on_error,
             memory=memory_mbytes,
             timeout=to_seconds(run_timeout, as_int=True),
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
             forcePermissionLevel=force_permission_level,
             webhooks=encode_webhooks_to_base64(webhooks),
         )
@@ -361,18 +361,18 @@ class ActorClient(ResourceClient):
                 headers={'content-type': content_type},
                 data=run_input,
                 params=request_params,
-                timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+                timeout=request_timeout,
             ),
             wait_for_resources=wait_for_resources,
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def call(
         self,
         *,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         content_type: str | None = None,
         build: str | None = None,
         max_items: int | None = None,
@@ -394,10 +394,9 @@ class ActorClient(ResourceClient):
         https://docs.apify.com/api/v2#/reference/actors/run-collection/run-actor
 
         Args:
-            run_input: The input to pass to the Actor run. Accepts the same values as
-                `KeyValueStoreClient.set_record`, including an `io.IOBase` stream such as an open file, an iterable
-                of byte chunks, or a streamed `HttpResponse`, which are uploaded in chunks without being held in
-                memory. Streaming is experimental, and its behavior may change in future versions.
+            run_input: The input to pass to the Actor run. See `ActorInput` for the accepted values. A stream, such as
+                an open file, an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without
+                being held in memory. Streaming is experimental, and its behavior may change in future versions.
             content_type: The content type of the input.
             build: Specifies the Actor build to run. It can be either a build tag or build number. By default,
                 the run uses the build specified in the default run configuration for the Actor (typically latest).
@@ -458,20 +457,7 @@ class ActorClient(ResourceClient):
             client_registry=self._client_registry,
         )
 
-        if not logger:
-            return run_client.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
-
-        if logger == 'default':
-            logger = None
-
-        # With the default logger, each helper rebuilds the same redirect logger from scratch, so both must exist before
-        # either starts polling; otherwise the streamed log reconfigures a logger the status watcher thread is already
-        # writing into.
-        status_redirector = run_client.get_status_message_watcher(to_logger=logger)
-        streamed_log = run_client.get_streamed_log(to_logger=logger)
-
-        with status_redirector, streamed_log:
-            return run_client.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+        return run_client._wait_with_logs(logger=logger, wait_duration=wait_duration, timeout=timeout)  # noqa: SLF001
 
     def build(
         self,
@@ -480,7 +466,7 @@ class ActorClient(ResourceClient):
         beta_packages: bool | None = None,
         tag: str | None = None,
         use_cache: bool | None = None,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         timeout: Timeout = 'medium',
     ) -> Build:
         """Build the Actor.
@@ -496,31 +482,32 @@ class ActorClient(ResourceClient):
             use_cache: If true, the Actor's Docker container will be rebuilt using layer cache
                 (https://docs.docker.com/develop/develop-images/dockerfile_best-practices/#leverage-build-cache).
                 This is to enable quick rebuild during development. By default, the cache is not used.
-            wait_for_finish: The maximum number of seconds the server waits for the build to finish before returning.
-                By default it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the build to finish, as a `timedelta` or a number
+                of seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             timeout: Timeout for the API HTTP request. A timeout tier is extended by `wait_for_finish`, so the
                 request outlasts the time the API holds the response.
 
         Returns:
             The build object.
         """
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
             version=version_number,
             betaPackages=beta_packages,
             tag=tag,
             useCache=use_cache,
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
         )
 
         response = self._http_client.call(
             url=self._build_url('builds'),
             method='POST',
             params=request_params,
-            timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+            timeout=request_timeout,
         )
 
         result = response_to_dict(response)
-        return BuildResponse.model_validate(result).data
+        return validate_response(BuildResponse, result).data
 
     def builds(self) -> BuildCollectionClient:
         """Retrieve a client for the builds of this Actor."""
@@ -539,7 +526,7 @@ class ActorClient(ResourceClient):
     def default_build(
         self,
         *,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         timeout: Timeout = 'short',
     ) -> BuildClient:
         """Retrieve Actor's default build.
@@ -547,23 +534,24 @@ class ActorClient(ResourceClient):
         https://docs.apify.com/api/v2/act-build-default-get
 
         Args:
-            wait_for_finish: The maximum number of seconds the server waits for the build to finish before returning.
-                By default it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the build to finish, as a `timedelta` or a number
+                of seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             timeout: Timeout for the API HTTP request. A timeout tier is extended by `wait_for_finish`, so the
                 request outlasts the time the API holds the response.
 
         Returns:
             The resource client for the default build of this Actor.
         """
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
         )
 
         response = self._http_client.call(
             url=self._build_url('builds/default'),
             method='GET',
             params=request_params,
-            timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+            timeout=request_timeout,
         )
         result = response_to_dict(response)
 
@@ -626,7 +614,7 @@ class ActorClient(ResourceClient):
 
     def validate_input(
         self,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         *,
         build: str | None = None,
         content_type: str | None = None,
@@ -636,10 +624,9 @@ class ActorClient(ResourceClient):
         """Validate an input for the Actor that defines an input schema.
 
         Args:
-            run_input: The input to validate. Accepts the same values as `KeyValueStoreClient.set_record`,
-                including an `io.IOBase` stream such as an open file, an iterable of byte chunks, or a streamed
-                `HttpResponse`, which are uploaded in chunks without being held in memory. Streaming is experimental,
-                and its behavior may change in future versions.
+            run_input: The input to validate. See `ActorInput` for the accepted values. A stream, such as an open file,
+                an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without being held in
+                memory. Streaming is experimental, and its behavior may change in future versions.
             build: The Actor build to validate the input against. It can be either a build tag or build number. By
                 default, the build specified in the default run configuration for the Actor (typically latest) is used.
             content_type: The content type of the input.
@@ -748,7 +735,7 @@ class ActorClientAsync(ResourceClientAsync):
         result = await self._get(timeout=timeout)
         if result is None:
             return None
-        return ActorResponse.model_validate(result).data
+        return validate_response(ActorResponse, result).data
 
     async def update(
         self,
@@ -908,7 +895,7 @@ class ActorClientAsync(ResourceClientAsync):
             tagged_builds=tagged_builds,
         )
         result = await self._update(timeout=timeout, **actor_fields.model_dump(by_alias=True, exclude_none=True))
-        return ActorResponse.model_validate(result).data
+        return validate_response(ActorResponse, result).data
 
     async def delete(self, *, timeout: Timeout = 'short') -> None:
         """Delete the Actor.
@@ -923,7 +910,7 @@ class ActorClientAsync(ResourceClientAsync):
     async def start(
         self,
         *,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         content_type: str | None = None,
         build: str | None = None,
         max_items: int | None = None,
@@ -932,7 +919,7 @@ class ActorClientAsync(ResourceClientAsync):
         memory_mbytes: int | None = None,
         run_timeout: timedelta | None = None,
         force_permission_level: ActorPermissionLevel | None = None,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         webhooks: WebhooksList | None = None,
         wait_for_resources: bool | timedelta = False,
         timeout: Timeout = 'medium',
@@ -942,10 +929,9 @@ class ActorClientAsync(ResourceClientAsync):
         https://docs.apify.com/api/v2#/reference/actors/run-collection/run-actor
 
         Args:
-            run_input: The input to pass to the Actor run. Accepts the same values as
-                `KeyValueStoreClientAsync.set_record`, including an `io.IOBase` stream such as an open file, an iterable
-                of byte chunks, or a streamed `HttpResponse`, which are uploaded in chunks without being held in
-                memory. Streaming is experimental, and its behavior may change in future versions.
+            run_input: The input to pass to the Actor run. See `ActorInput` for the accepted values. A stream, such as
+                an open file, an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without
+                being held in memory. Streaming is experimental, and its behavior may change in future versions.
             content_type: The content type of the input.
             build: Specifies the Actor build to run. It can be either a build tag or build number. By default,
                 the run uses the build specified in the default run configuration for the Actor (typically latest).
@@ -960,8 +946,8 @@ class ActorClientAsync(ResourceClientAsync):
                 in the default run configuration for the Actor.
             force_permission_level: Override the Actor's permissions for this run. If not set, the Actor will run
                 with permissions configured in the Actor settings.
-            wait_for_finish: The maximum number of seconds the server waits for the run to finish. By default,
-                it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the run to finish, as a `timedelta` or a number of
+                seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             webhooks: Optional ad-hoc webhooks (https://docs.apify.com/webhooks/ad-hoc-webhooks) associated with
                 the Actor run which can be used to receive a notification, e.g. when the Actor finished or failed.
                 If you already have a webhook set up for the Actor or task, you do not have to add it again here.
@@ -986,6 +972,7 @@ class ActorClientAsync(ResourceClientAsync):
         run_input, content_type = encode_key_value_store_record_value(run_input, content_type=content_type)
         run_input, wait_for_resources = prepare_resendable_body(run_input, wait_for_resources=wait_for_resources)
 
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
             build=build,
             maxItems=max_items,
@@ -993,7 +980,7 @@ class ActorClientAsync(ResourceClientAsync):
             restartOnError=restart_on_error,
             memory=memory_mbytes,
             timeout=to_seconds(run_timeout, as_int=True),
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
             forcePermissionLevel=force_permission_level,
             webhooks=encode_webhooks_to_base64(webhooks),
         )
@@ -1005,18 +992,18 @@ class ActorClientAsync(ResourceClientAsync):
                 headers={'content-type': content_type},
                 data=run_input,
                 params=request_params,
-                timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+                timeout=request_timeout,
             ),
             wait_for_resources=wait_for_resources,
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def call(
         self,
         *,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         content_type: str | None = None,
         build: str | None = None,
         max_items: int | None = None,
@@ -1038,10 +1025,9 @@ class ActorClientAsync(ResourceClientAsync):
         https://docs.apify.com/api/v2#/reference/actors/run-collection/run-actor
 
         Args:
-            run_input: The input to pass to the Actor run. Accepts the same values as
-                `KeyValueStoreClientAsync.set_record`, including an `io.IOBase` stream such as an open file, an iterable
-                of byte chunks, or a streamed `HttpResponse`, which are uploaded in chunks without being held in
-                memory. Streaming is experimental, and its behavior may change in future versions.
+            run_input: The input to pass to the Actor run. See `ActorInput` for the accepted values. A stream, such as
+                an open file, an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without
+                being held in memory. Streaming is experimental, and its behavior may change in future versions.
             content_type: The content type of the input.
             build: Specifies the Actor build to run. It can be either a build tag or build number. By default,
                 the run uses the build specified in the default run configuration for the Actor (typically latest).
@@ -1103,20 +1089,7 @@ class ActorClientAsync(ResourceClientAsync):
             client_registry=self._client_registry,
         )
 
-        if not logger:
-            return await run_client.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
-
-        if logger == 'default':
-            logger = None
-
-        # With the default logger, each helper rebuilds the same redirect logger from scratch, so both must exist before
-        # either starts polling; otherwise the streamed log reconfigures a logger the status watcher task is already
-        # writing into.
-        status_redirector = await run_client.get_status_message_watcher(to_logger=logger)
-        streamed_log = await run_client.get_streamed_log(to_logger=logger)
-
-        async with status_redirector, streamed_log:
-            return await run_client.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+        return await run_client._wait_with_logs(logger=logger, wait_duration=wait_duration, timeout=timeout)  # noqa: SLF001
 
     async def build(
         self,
@@ -1125,7 +1098,7 @@ class ActorClientAsync(ResourceClientAsync):
         beta_packages: bool | None = None,
         tag: str | None = None,
         use_cache: bool | None = None,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         timeout: Timeout = 'medium',
     ) -> Build:
         """Build the Actor.
@@ -1141,31 +1114,32 @@ class ActorClientAsync(ResourceClientAsync):
             use_cache: If true, the Actor's Docker container will be rebuilt using layer cache
                 (https://docs.docker.com/develop/develop-images/dockerfile_best-practices/#leverage-build-cache).
                 This is to enable quick rebuild during development. By default, the cache is not used.
-            wait_for_finish: The maximum number of seconds the server waits for the build to finish before returning.
-                By default it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the build to finish, as a `timedelta` or a number
+                of seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             timeout: Timeout for the API HTTP request. A timeout tier is extended by `wait_for_finish`, so the
                 request outlasts the time the API holds the response.
 
         Returns:
             The build object.
         """
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
             version=version_number,
             betaPackages=beta_packages,
             tag=tag,
             useCache=use_cache,
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
         )
 
         response = await self._http_client.call(
             url=self._build_url('builds'),
             method='POST',
             params=request_params,
-            timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+            timeout=request_timeout,
         )
 
         result = response_to_dict(response)
-        return BuildResponse.model_validate(result).data
+        return validate_response(BuildResponse, result).data
 
     def builds(self) -> BuildCollectionClientAsync:
         """Retrieve a client for the builds of this Actor."""
@@ -1184,7 +1158,7 @@ class ActorClientAsync(ResourceClientAsync):
     async def default_build(
         self,
         *,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         timeout: Timeout = 'short',
     ) -> BuildClientAsync:
         """Retrieve Actor's default build.
@@ -1192,23 +1166,24 @@ class ActorClientAsync(ResourceClientAsync):
         https://docs.apify.com/api/v2/act-build-default-get
 
         Args:
-            wait_for_finish: The maximum number of seconds the server waits for the build to finish before returning.
-                By default it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the build to finish, as a `timedelta` or a number
+                of seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             timeout: Timeout for the API HTTP request. A timeout tier is extended by `wait_for_finish`, so the
                 request outlasts the time the API holds the response.
 
         Returns:
             The resource client for the default build of this Actor.
         """
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
         )
 
         response = await self._http_client.call(
             url=self._build_url('builds/default'),
             method='GET',
             params=request_params,
-            timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+            timeout=request_timeout,
         )
         result = response_to_dict(response)
 
@@ -1271,7 +1246,7 @@ class ActorClientAsync(ResourceClientAsync):
 
     async def validate_input(
         self,
-        run_input: Any = None,
+        run_input: ActorInput | None = None,
         *,
         build: str | None = None,
         content_type: str | None = None,
@@ -1281,10 +1256,9 @@ class ActorClientAsync(ResourceClientAsync):
         """Validate an input for the Actor that defines an input schema.
 
         Args:
-            run_input: The input to validate. Accepts the same values as `KeyValueStoreClientAsync.set_record`,
-                including an `io.IOBase` stream such as an open file, an iterable of byte chunks, or a streamed
-                `HttpResponse`, which are uploaded in chunks without being held in memory. Streaming is experimental,
-                and its behavior may change in future versions.
+            run_input: The input to validate. See `ActorInput` for the accepted values. A stream, such as an open file,
+                an iterable of byte chunks, or a streamed `HttpResponse`, is uploaded in chunks without being held in
+                memory. Streaming is experimental, and its behavior may change in future versions.
             build: The Actor build to validate the input against. It can be either a build tag or build number. By
                 default, the build specified in the default run configuration for the Actor (typically latest) is used.
             content_type: The content type of the input.

@@ -144,6 +144,7 @@ class MetricsReporter:
             progress = dict(trainer.progress())
             if not self.include_rollouts:
                 progress.pop("rollouts", None)
+                progress.pop("finished_groups_awaiting_training", None)
             self._log(progress, "progress")
         except Exception as error:
             self._warn("progress snapshot failed", error)

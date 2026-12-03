@@ -7,12 +7,9 @@ import os
 from contextlib import suppress
 from dataclasses import dataclass
 
-# Other libraries
-import dlt
-from dlt.common.runtime.run_context import active
-from dlt.common.utils import set_working_dir
-
 # Current package
+from dlthub_dlt_shim import run_context_active as active
+from dlthub_dlt_shim.workspace import dlt, set_working_dir
 from dlthub_mcp._client import tool_error
 
 
@@ -27,6 +24,8 @@ class RestoredPipeline:
         workspace_dir: The workspace the state was restored into.
         schema_names: The schemas restored with it.
         default_schema_name: Its default schema.
+        profile: The profile whose state holds it, which dlt's ``pipeline`` and
+            ``dataset`` tools take to find it. ``None`` outside a workspace.
     """
 
     pipeline_name: str
@@ -35,6 +34,7 @@ class RestoredPipeline:
     workspace_dir: str
     schema_names: tuple[str, ...]
     default_schema_name: str | None
+    profile: str | None = None
 
 
 def workspace_root() -> str:
@@ -49,7 +49,8 @@ def workspace_root() -> str:
     run_dir = active().run_dir
     if not run_dir or not os.path.isdir(run_dir):
         raise tool_error(
-            "No active workspace directory. Run this from inside a dlt workspace."
+            "dlt found no active workspace directory. Run this tool inside a dlt"
+            " workspace."
         )
     return os.path.abspath(run_dir)
 
@@ -84,9 +85,9 @@ def restore_pipeline(
             pipeline.sync_destination()
         except Exception as e:
             raise tool_error(
-                f"Could not restore pipeline {pipeline_name!r} from dataset"
-                f" {dataset!r} on destination {destination!r}: {e}. The"
-                " workspace profile must hold credentials for that destination."
+                f"dlt failed to restore pipeline {pipeline_name!r} from dataset"
+                f" {dataset!r} on destination {destination!r}: {e}. Make sure that"
+                " the workspace profile holds credentials for this destination."
             ) from e
 
         # Still a first run means the destination held no state for it.
@@ -105,4 +106,5 @@ def restore_pipeline(
             workspace_dir=root,
             schema_names=tuple(pipeline.schema_names),
             default_schema_name=pipeline.default_schema_name,
+            profile=getattr(active(), "profile", None),
         )

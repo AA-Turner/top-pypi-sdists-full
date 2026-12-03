@@ -32,7 +32,10 @@ deployment's owner only with it. It is held in this process's memory alone: it
 is no variable of the environment, so no subprocess, harness or kernel inherits
 it; no route reads it back; it is written in no log, and it is sent to the one
 ai-agents this runtime knew as it was given it, whatever the environment says
-since. The same proof puts the runtime behind the agent's own routes from
+since — and, for a session that came through the deployment (its
+principal's, a host's), to the one Runtimes it knew then, for the Operator that minted it
+(`runtime_proof_for_sessions`: the session's object, `sessions.platform`).
+The same proof puts the runtime behind the agent's own routes from
 its launch rather than from its first agent (`launched_for`).
 
 **What it runs is not the launcher's to say.** A proof is minted for whoever
@@ -66,7 +69,7 @@ runs as the same user, so the process is first made undumpable
 The sandbox reaches the MCP proxy without it, and only as a tool call of the run
 whose code is running (`enforcement.through_the_code_run`).
 
-**A Preview is held to the same grants** (decided 2026-10-06):
+**A Preview is held to the same grants**:
 though it runs as the person trying it, it reaches only the Spaces its
 agent is granted, and the companies it works with. As its session opens, and on each of its requests, the runtime asks
 ai-agents with the person's token for a token of theirs narrowed to what the
@@ -115,6 +118,8 @@ __all__ = [
     "give_pod_secret",
     "give_principal_token",
     "give_runtime_proof",
+    "runtime_proof_header",
+    "runtime_proof_for_sessions",
     "holds_principal_token",
     "holds_a_pod_secret",
     "pod_secret_is",
@@ -159,8 +164,8 @@ RUNTIME_PROOF_HEADER = "X-Datalayer-Runtime-Proof"
 #: platform has finished its start hooks.
 RUNTIME_PROOF_WAIT = 15.0
 
-#: This runtime's proof: {"token", "pod_secret", "deployment_uid", "ai_agents_url"}, as it was
-#: given. Process memory only: never `os.environ`, which a harness or a kernel
+#: This runtime's proof: {"token", "pod_secret", "deployment_uid", "ai_agents_url",
+#: "runtimes_url"}, as it was given. Process memory only: never `os.environ`, which a harness or a kernel
 #: could read, and never answered by a route.
 _PROOF: dict[str, str] = {}
 
@@ -198,9 +203,7 @@ def serves_a_deployment(agent_id: Optional[str]) -> bool:
     the runtime's agent-wide reads (the monitoring stream, history, context,
     checkpoints) hand them to nobody, and nobody decides an approval there:
     a person's own conversation is their session's (`/agents/sessions`), their
-    approvals ai-agents' (the release gates, found on r1, 14
-    October 2026: a second account, and a caller with no token at all, read
-    the first person's turns and approved their tool call).
+    approvals ai-agents'.
     """
     from agent_runtimes.models.models import agentspec_instance_of
 
@@ -261,7 +264,7 @@ def pod_secret_is(given: Optional[str]) -> bool:
 def give_pod_secret(pod_secret: str) -> None:
     """
     Keep the secret this runtime's companion is told by from now on, on any
-    runtime a companion runs beside (decided 27 November 2026).
+    runtime a companion runs beside.
 
     A person's own runtime was given none, so its companion's calls were the
     loopback's alone, which proves nothing (`callers.proves_the_runtime`).
@@ -336,6 +339,7 @@ def give_runtime_proof(proof: str, pod_secret: str) -> str:
         ai_agents_url=(DatalayerURLs.from_environment().ai_agents_url or "").rstrip(
             "/"
         ),
+        runtimes_url=(DatalayerURLs.from_environment().runtimes_url or "").rstrip("/"),
     )
     return deployment
 
@@ -427,15 +431,42 @@ NO_SANDBOX_IN_THIS_PROCESS = (
 )
 
 
+def runtime_proof_header(url: str) -> dict[str, str]:
+    """The header proving this runtime to ai-agents at that address, on a call
+    of the runtime's own (a session's event, `sessions.events`): nothing when
+    no proof is held — a machine's runtime, one launched for no deployment —
+    or the address is another's.
+    """
+    if not _PROOF.get("token") or _PROOF.get("ai_agents_url") != url.rstrip("/"):
+        return {}
+    return {RUNTIME_PROOF_HEADER: _PROOF["token"]}
+
+
+def runtime_proof_for_sessions(deployment_uid: str, url: str) -> dict[str, str]:
+    """The header proving this runtime to the Operator, through Runtimes at
+    that address, for a session of the deployment it was launched for
+    (`sessions.platform`): what a session that came through the deployment
+    (its principal's, a host's) is opened and reported with, where a
+    person's goes with their bearer. Nothing when
+    no proof is held, the deployment is another's, or the address is not the
+    Runtimes this runtime knew as it was given its proof.
+    """
+    if not deployment_uid or _PROOF.get("deployment_uid") != deployment_uid:
+        return {}
+    if not _PROOF.get("token") or not url:
+        return {}
+    if _PROOF.get("runtimes_url") != url.rstrip("/"):
+        return {}
+    return {RUNTIME_PROOF_HEADER: _PROOF["token"]}
+
+
 def _proved(deployment_uid: str, url: str) -> dict[str, str]:
     """The header proving this runtime to ai-agents, for that deployment and that
     address alone: no header at all for any other.
     """
-    if _PROOF.get("deployment_uid") != deployment_uid or _PROOF.get(
-        "ai_agents_url"
-    ) != url.rstrip("/"):
+    if _PROOF.get("deployment_uid") != deployment_uid:
         return {}
-    return {RUNTIME_PROOF_HEADER: _PROOF["token"]}
+    return runtime_proof_header(url)
 
 
 async def _asked_with_proof(
@@ -468,8 +499,7 @@ def a_deployment_is_served() -> bool:
     launched for it — then answers anybody but itself only on the
     agent's own routes (`agent_runtimes.agents.anonymous_shared.path_answered`):
     configuring it, making, changing or listing its agents, its MCP servers,
-    its sandbox and its monitoring stream are nobody's to reach from outside
-    (the release gates, decided 14 October 2026).
+    its sandbox and its monitoring stream are nobody's to reach from outside.
     """
     from agent_runtimes.models.models import agents_serving_apps
 
@@ -491,8 +521,8 @@ def owner_of(deployment_uid: str) -> str:
 
     As the token of its principal held here says (``account_uid``, which IAM
     signs and ai-agents handed this runtime as its agent was made) — never as
-    a caller says. What keeps it on this runtime answers its owner alone
-    (the release gates, decided 14 October 2026). ``""`` when no
+    a caller says. What keeps it on this runtime answers its owner alone.
+    ``""`` when no
     token of its principal is held here: nobody's, so nobody is answered.
     """
     held = _HELD.get(deployment_uid)
@@ -1047,7 +1077,7 @@ async def read_owner_secrets() -> dict[str, str]:
 
 async def ensure_launcher_known() -> None:
     """Whether its owner launched this runtime, asked of ai-agents once when it has
-    not been said yet (7 November 2026).
+    not been said yet.
 
     The companion reads the owner's secrets in the start hooks, which is when
     ai-agents says who launched the runtime; the keeper's relaunch of a kept

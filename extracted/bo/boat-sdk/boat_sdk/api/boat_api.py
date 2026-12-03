@@ -2232,10 +2232,11 @@ class BoatApi:
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         mode: Annotated[Optional[StrictStr], Field(description="Only these modes, comma-separated: sync, stream, detached, process, or `commands` for the first three. Default: all.")] = None,
-        q: Annotated[Optional[Annotated[str, Field(strict=True, max_length=200)]], Field(description="Only commands whose command line contains this text, in any case.")] = None,
+        q: Annotated[Optional[Annotated[str, Field(strict=True, max_length=200)]], Field(description="Only commands whose command line contains this text, in any case. A search can read the whole history. On a busy sandbox, add `startedAfter`.")] = None,
         include: Annotated[Optional[StrictStr], Field(description="`repeatCount`: add `repeatCount` to each record.")] = None,
         limit: Optional[Annotated[int, Field(le=100, strict=True, ge=1)]] = None,
         cursor: Annotated[Optional[StrictStr], Field(description="The `nextCursor` of the previous page.")] = None,
+        started_after: Annotated[Optional[datetime], Field(description="Only records whose `startedAt` is at or after this ISO 8601 time, for example `2026-12-01T10:00:00Z`. Send it again with each `cursor`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2251,13 +2252,13 @@ class BoatApi:
     ) -> CommandListResponse:
         """List the command and process history
 
-        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`), newest first. Works while the sandbox is stopped.
+        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
         :param mode: Only these modes, comma-separated: sync, stream, detached, process, or `commands` for the first three. Default: all.
         :type mode: str
-        :param q: Only commands whose command line contains this text, in any case.
+        :param q: Only commands whose command line contains this text, in any case. A search can read the whole history. On a busy sandbox, add `startedAfter`.
         :type q: str
         :param include: `repeatCount`: add `repeatCount` to each record.
         :type include: str
@@ -2265,6 +2266,8 @@ class BoatApi:
         :type limit: int
         :param cursor: The `nextCursor` of the previous page.
         :type cursor: str
+        :param started_after: Only records whose `startedAt` is at or after this ISO 8601 time, for example `2026-12-01T10:00:00Z`. Send it again with each `cursor`.
+        :type started_after: datetime
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2294,6 +2297,7 @@ class BoatApi:
             include=include,
             limit=limit,
             cursor=cursor,
+            started_after=started_after,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2322,10 +2326,11 @@ class BoatApi:
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         mode: Annotated[Optional[StrictStr], Field(description="Only these modes, comma-separated: sync, stream, detached, process, or `commands` for the first three. Default: all.")] = None,
-        q: Annotated[Optional[Annotated[str, Field(strict=True, max_length=200)]], Field(description="Only commands whose command line contains this text, in any case.")] = None,
+        q: Annotated[Optional[Annotated[str, Field(strict=True, max_length=200)]], Field(description="Only commands whose command line contains this text, in any case. A search can read the whole history. On a busy sandbox, add `startedAfter`.")] = None,
         include: Annotated[Optional[StrictStr], Field(description="`repeatCount`: add `repeatCount` to each record.")] = None,
         limit: Optional[Annotated[int, Field(le=100, strict=True, ge=1)]] = None,
         cursor: Annotated[Optional[StrictStr], Field(description="The `nextCursor` of the previous page.")] = None,
+        started_after: Annotated[Optional[datetime], Field(description="Only records whose `startedAt` is at or after this ISO 8601 time, for example `2026-12-01T10:00:00Z`. Send it again with each `cursor`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2341,13 +2346,13 @@ class BoatApi:
     ) -> ApiResponse[CommandListResponse]:
         """List the command and process history
 
-        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`), newest first. Works while the sandbox is stopped.
+        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
         :param mode: Only these modes, comma-separated: sync, stream, detached, process, or `commands` for the first three. Default: all.
         :type mode: str
-        :param q: Only commands whose command line contains this text, in any case.
+        :param q: Only commands whose command line contains this text, in any case. A search can read the whole history. On a busy sandbox, add `startedAfter`.
         :type q: str
         :param include: `repeatCount`: add `repeatCount` to each record.
         :type include: str
@@ -2355,6 +2360,8 @@ class BoatApi:
         :type limit: int
         :param cursor: The `nextCursor` of the previous page.
         :type cursor: str
+        :param started_after: Only records whose `startedAt` is at or after this ISO 8601 time, for example `2026-12-01T10:00:00Z`. Send it again with each `cursor`.
+        :type started_after: datetime
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2384,6 +2391,7 @@ class BoatApi:
             include=include,
             limit=limit,
             cursor=cursor,
+            started_after=started_after,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2412,10 +2420,11 @@ class BoatApi:
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         mode: Annotated[Optional[StrictStr], Field(description="Only these modes, comma-separated: sync, stream, detached, process, or `commands` for the first three. Default: all.")] = None,
-        q: Annotated[Optional[Annotated[str, Field(strict=True, max_length=200)]], Field(description="Only commands whose command line contains this text, in any case.")] = None,
+        q: Annotated[Optional[Annotated[str, Field(strict=True, max_length=200)]], Field(description="Only commands whose command line contains this text, in any case. A search can read the whole history. On a busy sandbox, add `startedAfter`.")] = None,
         include: Annotated[Optional[StrictStr], Field(description="`repeatCount`: add `repeatCount` to each record.")] = None,
         limit: Optional[Annotated[int, Field(le=100, strict=True, ge=1)]] = None,
         cursor: Annotated[Optional[StrictStr], Field(description="The `nextCursor` of the previous page.")] = None,
+        started_after: Annotated[Optional[datetime], Field(description="Only records whose `startedAt` is at or after this ISO 8601 time, for example `2026-12-01T10:00:00Z`. Send it again with each `cursor`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2431,13 +2440,13 @@ class BoatApi:
     ) -> RESTResponseType:
         """List the command and process history
 
-        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`), newest first. Works while the sandbox is stopped.
+        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
         :param mode: Only these modes, comma-separated: sync, stream, detached, process, or `commands` for the first three. Default: all.
         :type mode: str
-        :param q: Only commands whose command line contains this text, in any case.
+        :param q: Only commands whose command line contains this text, in any case. A search can read the whole history. On a busy sandbox, add `startedAfter`.
         :type q: str
         :param include: `repeatCount`: add `repeatCount` to each record.
         :type include: str
@@ -2445,6 +2454,8 @@ class BoatApi:
         :type limit: int
         :param cursor: The `nextCursor` of the previous page.
         :type cursor: str
+        :param started_after: Only records whose `startedAt` is at or after this ISO 8601 time, for example `2026-12-01T10:00:00Z`. Send it again with each `cursor`.
+        :type started_after: datetime
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2474,6 +2485,7 @@ class BoatApi:
             include=include,
             limit=limit,
             cursor=cursor,
+            started_after=started_after,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2501,6 +2513,7 @@ class BoatApi:
         include,
         limit,
         cursor,
+        started_after,
         _request_auth,
         _content_type,
         _headers,
@@ -2544,6 +2557,19 @@ class BoatApi:
         if cursor is not None:
             
             _query_params.append(('cursor', cursor))
+            
+        if started_after is not None:
+            if isinstance(started_after, datetime):
+                _query_params.append(
+                    (
+                        'startedAfter',
+                        started_after.strftime(
+                            self.api_client.configuration.datetime_format
+                        )
+                    )
+                )
+            else:
+                _query_params.append(('startedAfter', started_after))
             
         # process the header parameters
         # process the form parameters

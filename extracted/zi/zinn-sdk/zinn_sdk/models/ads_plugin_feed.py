@@ -17,7 +17,7 @@ T = TypeVar("T", bound="AdsPluginFeed")
 
 @_attrs_define
 class AdsPluginFeed:
-    """The plugin conversion feed on one ad account (za-96, docs/1006 §PLUGINFEED).
+    """The plugin conversion feed on one ad account.
 
     Attributes:
         connection_id (UUID):

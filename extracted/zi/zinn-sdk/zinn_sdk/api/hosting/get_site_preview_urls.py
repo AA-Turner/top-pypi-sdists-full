@@ -80,16 +80,15 @@ def sync_detailed(
     """Get the URLs at which a site can be viewed before its DNS resolves.
 
      How a customer sees their site **before** they point their domain at us — the "temporary URL" the
-    product has advertised on both lines since the first feature matrix (docs/37) and the import flow
-    tells them to use ("Check it over, then point your domain at us"). Requires `sites.view`.
+    product has advertised on both lines since the first feature matrix and the import flow tells them
+    to use ("Check it over, then point your domain at us"). Requires `sites.view`.
 
     Every hostname is **read from the hosting platform, never derived**: they are not uniformly
     `<label>.<preview-domain>` and a formula produces confidently wrong links (one live package answers
     with a datacentre label in the middle of the hostname).
 
-    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a docs/62
-    §3.7 breach. Such a URL is reported so staff can see it, and **must not be offered to a customer**
-    by any client.
+    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a breach.
+    Such a URL is reported so staff can see it, and **must not be offered to a customer** by any client.
 
     A site with no preview URL returns `200` with an empty `urls` and a machine-readable
     `unavailable_reason` — that is an answer, not an error. ⛔ A fleet site is deliberately **not** a
@@ -111,7 +110,7 @@ def sync_detailed(
     of those is true.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -141,16 +140,15 @@ def sync(
     """Get the URLs at which a site can be viewed before its DNS resolves.
 
      How a customer sees their site **before** they point their domain at us — the "temporary URL" the
-    product has advertised on both lines since the first feature matrix (docs/37) and the import flow
-    tells them to use ("Check it over, then point your domain at us"). Requires `sites.view`.
+    product has advertised on both lines since the first feature matrix and the import flow tells them
+    to use ("Check it over, then point your domain at us"). Requires `sites.view`.
 
     Every hostname is **read from the hosting platform, never derived**: they are not uniformly
     `<label>.<preview-domain>` and a formula produces confidently wrong links (one live package answers
     with a datacentre label in the middle of the hostname).
 
-    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a docs/62
-    §3.7 breach. Such a URL is reported so staff can see it, and **must not be offered to a customer**
-    by any client.
+    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a breach.
+    Such a URL is reported so staff can see it, and **must not be offered to a customer** by any client.
 
     A site with no preview URL returns `200` with an empty `urls` and a machine-readable
     `unavailable_reason` — that is an answer, not an error. ⛔ A fleet site is deliberately **not** a
@@ -172,7 +170,7 @@ def sync(
     of those is true.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -197,16 +195,15 @@ async def asyncio_detailed(
     """Get the URLs at which a site can be viewed before its DNS resolves.
 
      How a customer sees their site **before** they point their domain at us — the "temporary URL" the
-    product has advertised on both lines since the first feature matrix (docs/37) and the import flow
-    tells them to use ("Check it over, then point your domain at us"). Requires `sites.view`.
+    product has advertised on both lines since the first feature matrix and the import flow tells them
+    to use ("Check it over, then point your domain at us"). Requires `sites.view`.
 
     Every hostname is **read from the hosting platform, never derived**: they are not uniformly
     `<label>.<preview-domain>` and a formula produces confidently wrong links (one live package answers
     with a datacentre label in the middle of the hostname).
 
-    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a docs/62
-    §3.7 breach. Such a URL is reported so staff can see it, and **must not be offered to a customer**
-    by any client.
+    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a breach.
+    Such a URL is reported so staff can see it, and **must not be offered to a customer** by any client.
 
     A site with no preview URL returns `200` with an empty `urls` and a machine-readable
     `unavailable_reason` — that is an answer, not an error. ⛔ A fleet site is deliberately **not** a
@@ -228,7 +225,7 @@ async def asyncio_detailed(
     of those is true.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -256,16 +253,15 @@ async def asyncio(
     """Get the URLs at which a site can be viewed before its DNS resolves.
 
      How a customer sees their site **before** they point their domain at us — the "temporary URL" the
-    product has advertised on both lines since the first feature matrix (docs/37) and the import flow
-    tells them to use ("Check it over, then point your domain at us"). Requires `sites.view`.
+    product has advertised on both lines since the first feature matrix and the import flow tells them
+    to use ("Check it over, then point your domain at us"). Requires `sites.view`.
 
     Every hostname is **read from the hosting platform, never derived**: they are not uniformly
     `<label>.<preview-domain>` and a formula produces confidently wrong links (one live package answers
     with a datacentre label in the middle of the hostname).
 
-    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a docs/62
-    §3.7 breach. Such a URL is reported so staff can see it, and **must not be offered to a customer**
-    by any client.
+    `vendor_branded` marks a URL whose hostname is not under our configured preview domain — a breach.
+    Such a URL is reported so staff can see it, and **must not be offered to a customer** by any client.
 
     A site with no preview URL returns `200` with an empty `urls` and a machine-readable
     `unavailable_reason` — that is an answer, not an error. ⛔ A fleet site is deliberately **not** a
@@ -287,7 +283,7 @@ async def asyncio(
     of those is true.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

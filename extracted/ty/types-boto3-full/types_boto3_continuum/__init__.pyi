@@ -19,8 +19,12 @@ Usage::
         ListCodeIssueArtifactsPaginator,
         ListCodeIssuesPaginator,
         ListCodeScansPaginator,
+        ListDecisionEvidencePaginator,
         ListEnvironmentsPaginator,
         ListIntegrationsPaginator,
+        ListPackageDecisionsPaginator,
+        ListSupplyChainPoliciesPaginator,
+        ListSupplyChainPolicyExceptionsPaginator,
     )
 
     session = Session()
@@ -34,8 +38,12 @@ Usage::
     list_code_issue_artifacts_paginator: ListCodeIssueArtifactsPaginator = client.get_paginator("list_code_issue_artifacts")
     list_code_issues_paginator: ListCodeIssuesPaginator = client.get_paginator("list_code_issues")
     list_code_scans_paginator: ListCodeScansPaginator = client.get_paginator("list_code_scans")
+    list_decision_evidence_paginator: ListDecisionEvidencePaginator = client.get_paginator("list_decision_evidence")
     list_environments_paginator: ListEnvironmentsPaginator = client.get_paginator("list_environments")
     list_integrations_paginator: ListIntegrationsPaginator = client.get_paginator("list_integrations")
+    list_package_decisions_paginator: ListPackageDecisionsPaginator = client.get_paginator("list_package_decisions")
+    list_supply_chain_policies_paginator: ListSupplyChainPoliciesPaginator = client.get_paginator("list_supply_chain_policies")
+    list_supply_chain_policy_exceptions_paginator: ListSupplyChainPolicyExceptionsPaginator = client.get_paginator("list_supply_chain_policy_exceptions")
     ```
 """
 
@@ -47,8 +55,12 @@ from .paginator import (
     ListCodeIssueArtifactsPaginator,
     ListCodeIssuesPaginator,
     ListCodeScansPaginator,
+    ListDecisionEvidencePaginator,
     ListEnvironmentsPaginator,
     ListIntegrationsPaginator,
+    ListPackageDecisionsPaginator,
+    ListSupplyChainPoliciesPaginator,
+    ListSupplyChainPolicyExceptionsPaginator,
 )
 from .waiter import CodeScanSucceededWaiter
 
@@ -64,6 +76,10 @@ __all__ = (
     "ListCodeIssueArtifactsPaginator",
     "ListCodeIssuesPaginator",
     "ListCodeScansPaginator",
+    "ListDecisionEvidencePaginator",
     "ListEnvironmentsPaginator",
     "ListIntegrationsPaginator",
+    "ListPackageDecisionsPaginator",
+    "ListSupplyChainPoliciesPaginator",
+    "ListSupplyChainPolicyExceptionsPaginator",
 )

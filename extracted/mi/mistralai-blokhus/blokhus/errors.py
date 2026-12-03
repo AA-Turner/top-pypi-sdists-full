@@ -1,3 +1,4 @@
+from types import MappingProxyType
 from typing import Annotated, Literal
 
 from blokhus_common.errors import (
@@ -6,19 +7,20 @@ from blokhus_common.errors import (
     SandboxNotFound as SandboxNotFound,
     SidecarStartFailed as SidecarStartFailed,
 )
-from blokhus_common.models import GuestErrorReason
-from blokhus_common.wire import LegacyName, WireModel
+from blokhus_common.models import FailureCause, GuestErrorReason
+from blokhus_common.wire import WireModel
 from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
 
-# Statuses after which the same request may be observed or reattached again.
 TRANSIENT_STATUSES = frozenset({408, 429, 502, 503, 504})
 
 
 class ExecTimeout(WireModel):
+    legacy_names = MappingProxyType({"timeout_ms": "timeoutMs"})
+
     model_config = ConfigDict(frozen=True)
     code: Literal["exec_timeout"] = "exec_timeout"
     cmd: str = ""
-    timeout_ms: Annotated[int, LegacyName("timeoutMs")] = 0
+    timeout_ms: int = 0
     stdout: str = ""
     stderr: str = ""
 
@@ -33,7 +35,6 @@ class OutputLost(WireModel):
     stderr: str = ""
 
 
-# A command's own failure: it ran too long, or its output was lost.
 CommandFailure = ExecTimeout | OutputLost
 
 SandboxErrorDetail = Annotated[
@@ -49,7 +50,6 @@ _DETAIL_ADAPTER: TypeAdapter[SandboxErrorDetail] = TypeAdapter(SandboxErrorDetai
 
 
 def detail_from_payload(payload: JsonValue, *, status: int) -> SandboxErrorDetail:
-    """Parse an API error body; proxies and gateways can answer with anything."""
     try:
         return _DETAIL_ADAPTER.validate_python(payload)
     except ValidationError:
@@ -78,7 +78,6 @@ class SandboxSDKError(Exception):
     @property
     def transient(self) -> bool:
         match self.detail:
-            # The transport already resent it; see RUNTIME_UNAVAILABLE_RETRIES.
             case ApiError(reason="checkpoint_runtime_unavailable"):
                 return False
             case ApiError(status=status):
@@ -103,6 +102,33 @@ class ListenerLostError(SandboxSDKError):
     pass
 
 
+class SandboxLostError(SandboxSDKError):
+    """Blokhus lost the sandbox and its state: a platform fault, not the caller's.
+    Recreate the sandbox, or restore it from `restore_checkpoint_id` when set."""
+
+    def __init__(self, detail: ApiError, *, command_id: str | None = None) -> None:
+        super().__init__(detail, command_id=command_id)
+        self._lost = detail
+
+    @property
+    def transient(self) -> bool:
+        return False
+
+    @property
+    def cause(self) -> FailureCause | None:
+        return self._lost.cause
+
+    @property
+    def lost_reason(self) -> str | None:
+        """Why the sandbox was lost, such as `host_rebooted`. Newer APIs may send
+        values this SDK doesn't know."""
+        return self._lost.lost_reason
+
+    @property
+    def restore_checkpoint_id(self) -> str | None:
+        return self._lost.restore_checkpoint_id
+
+
 class UploadNotReplayableError(SandboxSDKError):
     """A retryable upload failure after more than 16 MiB of a one-shot source was
     sent. The source is consumed, so the upload can't be resent: never transient."""
@@ -110,6 +136,36 @@ class UploadNotReplayableError(SandboxSDKError):
     @property
     def transient(self) -> bool:
         return False
+
+
+class TransportError(ConnectionError):
+    """The connection to the API or a sandbox failed, broke before a complete
+    answer, or answered something that is not HTTP."""
+
+
+class TransportTimeoutError(TimeoutError):
+    """A connection or an answer outlived its timeout. An operation's own budget,
+    such as a readiness wait, raises the builtin `TimeoutError`."""
+
+
+TokenRefusalReason = Literal["token_file", "exchange", "subject", "command"]
+
+
+class TokenRefusedError(Exception):
+    """A request a fenced client (`ClientConfig.required_subject`) did not send:
+    it holds no valid token of the subject for the request's origin. Nothing
+    reached the API, so a refused create allocated nothing."""
+
+    def __init__(self, message: str, reason: TokenRefusalReason) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def error_from_detail(detail: SandboxErrorDetail) -> SandboxSDKError:
+    match detail:
+        case ApiError(cause="platform", lost_reason=str()):
+            return SandboxLostError(detail)
+    return SandboxSDKError(detail)
 
 
 def api_error(

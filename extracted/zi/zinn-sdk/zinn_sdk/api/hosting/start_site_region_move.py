@@ -120,9 +120,9 @@ def sync_detailed(
 ) -> Response[Error | SiteRegionMove | SiteRegionMovePaid]:
     """Move this site to another region (audited).
 
-     Starts the site move (`docs/88`) to a server in `region`, chosen by the engine. The site keeps
-    serving throughout; writes are held only for the short freeze before the cutover. Refused with a
-    `422` naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
+     Starts the site move to a server in `region`, chosen by the engine. The site keeps serving
+    throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
+    naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
     `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
@@ -132,7 +132,7 @@ def sync_detailed(
     reseller's client is never charged: the move starts and the reseller is billed at wholesale.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteRegionMoveBody):
 
@@ -164,9 +164,9 @@ def sync(
 ) -> Error | SiteRegionMove | SiteRegionMovePaid | None:
     """Move this site to another region (audited).
 
-     Starts the site move (`docs/88`) to a server in `region`, chosen by the engine. The site keeps
-    serving throughout; writes are held only for the short freeze before the cutover. Refused with a
-    `422` naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
+     Starts the site move to a server in `region`, chosen by the engine. The site keeps serving
+    throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
+    naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
     `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
@@ -176,7 +176,7 @@ def sync(
     reseller's client is never charged: the move starts and the reseller is billed at wholesale.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteRegionMoveBody):
 
@@ -203,9 +203,9 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteRegionMove | SiteRegionMovePaid]:
     """Move this site to another region (audited).
 
-     Starts the site move (`docs/88`) to a server in `region`, chosen by the engine. The site keeps
-    serving throughout; writes are held only for the short freeze before the cutover. Refused with a
-    `422` naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
+     Starts the site move to a server in `region`, chosen by the engine. The site keeps serving
+    throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
+    naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
     `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
@@ -215,7 +215,7 @@ async def asyncio_detailed(
     reseller's client is never charged: the move starts and the reseller is billed at wholesale.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteRegionMoveBody):
 
@@ -245,9 +245,9 @@ async def asyncio(
 ) -> Error | SiteRegionMove | SiteRegionMovePaid | None:
     """Move this site to another region (audited).
 
-     Starts the site move (`docs/88`) to a server in `region`, chosen by the engine. The site keeps
-    serving throughout; writes are held only for the short freeze before the cutover. Refused with a
-    `422` naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
+     Starts the site move to a server in `region`, chosen by the engine. The site keeps serving
+    throughout; writes are held only for the short freeze before the cutover. Refused with a `422`
+    naming the reason (`NOT_OFFERED`, `NO_REGION_CHOICE`, `NOT_ON_FLEET`, `DNS_ELSEWHERE`,
     `REGION_UNAVAILABLE`) or a `409` while a move is already open (`MOVE_IN_PROGRESS`). Requires
     `sites.create`. P4-037: the first move per site every 12 months is free; after it the `fee` on
     `getSiteRegionMove` is charged through the add-on order (tax, invoice) and needs
@@ -257,7 +257,7 @@ async def asyncio(
     reseller's client is never charged: the move starts and the reseller is billed at wholesale.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (StartSiteRegionMoveBody):
 

@@ -94,9 +94,9 @@ def sync_detailed(
      Notifies the agency (`agency_board.answered`).
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAnswer):
 
@@ -133,9 +133,9 @@ def sync(
      Notifies the agency (`agency_board.answered`).
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAnswer):
 
@@ -167,9 +167,9 @@ async def asyncio_detailed(
      Notifies the agency (`agency_board.answered`).
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAnswer):
 
@@ -204,9 +204,9 @@ async def asyncio(
      Notifies the agency (`agency_board.answered`).
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (AgencyBoardAnswer):
 

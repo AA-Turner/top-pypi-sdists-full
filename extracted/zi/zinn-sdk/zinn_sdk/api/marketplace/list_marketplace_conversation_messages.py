@@ -98,9 +98,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceMessageList]:
     """One thread's messages, for whichever side of it you are on.
 
-     docs/147 §5. The door both parties share — above all the SELLER's way to read a pre-sales question,
-    which the buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held
-    messages are hidden from both parties.
+     The door both parties share — above all the SELLER's way to read a pre-sales question, which the
+    buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held messages are
+    hidden from both parties.
 
     Args:
         conversation_id (UUID):
@@ -143,9 +143,9 @@ def sync(
 ) -> Error | MarketplaceMessageList | None:
     """One thread's messages, for whichever side of it you are on.
 
-     docs/147 §5. The door both parties share — above all the SELLER's way to read a pre-sales question,
-    which the buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held
-    messages are hidden from both parties.
+     The door both parties share — above all the SELLER's way to read a pre-sales question, which the
+    buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held messages are
+    hidden from both parties.
 
     Args:
         conversation_id (UUID):
@@ -183,9 +183,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceMessageList]:
     """One thread's messages, for whichever side of it you are on.
 
-     docs/147 §5. The door both parties share — above all the SELLER's way to read a pre-sales question,
-    which the buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held
-    messages are hidden from both parties.
+     The door both parties share — above all the SELLER's way to read a pre-sales question, which the
+    buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held messages are
+    hidden from both parties.
 
     Args:
         conversation_id (UUID):
@@ -226,9 +226,9 @@ async def asyncio(
 ) -> Error | MarketplaceMessageList | None:
     """One thread's messages, for whichever side of it you are on.
 
-     docs/147 §5. The door both parties share — above all the SELLER's way to read a pre-sales question,
-    which the buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held
-    messages are hidden from both parties.
+     The door both parties share — above all the SELLER's way to read a pre-sales question, which the
+    buyer-keyed enquiry route cannot serve. Reading clears your side's unread count. Held messages are
+    hidden from both parties.
 
     Args:
         conversation_id (UUID):

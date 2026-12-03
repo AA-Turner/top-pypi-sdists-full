@@ -20,7 +20,7 @@ class AdsWebhookEventFindingOpenedFinding:
     """
     Attributes:
         id (UUID):
-        kind (str): waste_term, good_term, poor_keyword, landing, pacing, … (docs/1006).
+        kind (str): waste_term, good_term, poor_keyword, landing, pacing, ….
         key (str):
         status (str):
         detail (AdsWebhookEventFindingOpenedFindingDetail): The figures (campaign

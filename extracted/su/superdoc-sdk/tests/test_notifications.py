@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import pytest
 
 import superdoc.transport as transport_module
-from superdoc.errors import HOST_DISCONNECTED, NOTIFICATIONS_LAGGED, SuperDocError
+from superdoc.errors import HOST_DISCONNECTED, HOST_SHUTDOWN_FAILED, NOTIFICATIONS_LAGGED, SuperDocError
 from superdoc.notifications import NotificationHub
 from superdoc.protocol import JsonRpcNotification, parse_jsonrpc_line
 from superdoc.transport import AsyncHostTransport, SyncHostTransport
@@ -147,6 +147,10 @@ class TestSyncTransportNotifications:
             with pytest.raises(SuperDocError) as disconnected:
                 subscription.recv(timeout=5)
             assert disconnected.value.code == HOST_DISCONNECTED
+            with pytest.raises(SuperDocError) as shutdown:
+                transport.dispose()
+            assert shutdown.value.code == HOST_SHUTDOWN_FAILED
+            assert shutdown.value.details['returncode'] == 3
         finally:
             transport.dispose()
             _cleanup_wrapper(cli)
@@ -220,6 +224,10 @@ class TestAsyncTransportNotifications:
             with pytest.raises(SuperDocError) as disconnected:
                 await subscription.recv(timeout=5)
             assert disconnected.value.code == HOST_DISCONNECTED
+            with pytest.raises(SuperDocError) as shutdown:
+                await transport.dispose()
+            assert shutdown.value.code == HOST_SHUTDOWN_FAILED
+            assert shutdown.value.details['returncode'] == 3
         finally:
             await transport.dispose()
             _cleanup_wrapper(cli)

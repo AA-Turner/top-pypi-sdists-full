@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: bittensor
-Version: 11.3.7
+Version: 11.3.8
 Summary: A lean Python SDK (import bittensor) and CLI (btcli) for the Bittensor chain.
 Project-URL: Documentation, https://bittensor.com/docs
 Project-URL: Repository, https://github.com/RaoFoundation/subtensor
@@ -9,6 +9,7 @@ License: Apache-2.0
 Requires-Python: <3.15,>=3.10
 Requires-Dist: bittensor-core<0.2.0,>=0.1.10
 Requires-Dist: eth-account<0.14,>=0.13
+Requires-Dist: pyyaml<7,>=6.0
 Requires-Dist: qrcode<9,>=8.0
 Requires-Dist: rich>=13.0.0
 Requires-Dist: typer>=0.12.0

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -58,6 +59,13 @@ class SiteMigrationCreate:
             are distinct because the second is a customer who was about to replace the wrong site. The server decides which
             path this is, never the client: a caller able to skip the confirmation by omitting the field would be a control
             enforced on the far side of the request. Case- and whitespace-insensitive. Default: ''.
+        resync_of (None | Unset | UUID): P4-052 ("Copy the latest changes from your old host"): the id of a COMPLETED,
+            not rolled-back move of THIS site that this move repeats. The transfer is a full copy; the apply step writes
+            only what differs, behind the same typed confirmation and safety backup as any move over a live site. A re-sync
+            is website only: `include_mail` is forced to `false`, because the move it repeats already cut the mail over. The
+            source login must be sent again (it was deleted when that move finished). Refused before the source is
+            contacted, with 422 `resync_source_not_found` (no such move of this site), `resync_source_not_finished`
+            (running, failed or cancelled) or `resync_source_rolled_back` (the customer put it back).
     """
 
     source: MigrationSource
@@ -76,6 +84,7 @@ class SiteMigrationCreate:
     database_password: str | Unset = ""
     database_name: str | Unset = ""
     replace_confirmation: str | Unset = ""
+    resync_of: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -113,6 +122,14 @@ class SiteMigrationCreate:
 
         replace_confirmation = self.replace_confirmation
 
+        resync_of: None | str | Unset
+        if isinstance(self.resync_of, Unset):
+            resync_of = UNSET
+        elif isinstance(self.resync_of, UUID):
+            resync_of = str(self.resync_of)
+        else:
+            resync_of = self.resync_of
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -147,6 +164,8 @@ class SiteMigrationCreate:
             field_dict["database_name"] = database_name
         if replace_confirmation is not UNSET:
             field_dict["replace_confirmation"] = replace_confirmation
+        if resync_of is not UNSET:
+            field_dict["resync_of"] = resync_of
 
         return field_dict
 
@@ -192,6 +211,23 @@ class SiteMigrationCreate:
 
         replace_confirmation = d.pop("replace_confirmation", UNSET)
 
+        def _parse_resync_of(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                resync_of_type_0 = UUID(data)
+
+                return resync_of_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        resync_of = _parse_resync_of(d.pop("resync_of", UNSET))
+
         site_migration_create = cls(
             source=source,
             host=host,
@@ -209,6 +245,7 @@ class SiteMigrationCreate:
             database_password=database_password,
             database_name=database_name,
             replace_confirmation=replace_confirmation,
+            resync_of=resync_of,
         )
 
         site_migration_create.additional_properties = d

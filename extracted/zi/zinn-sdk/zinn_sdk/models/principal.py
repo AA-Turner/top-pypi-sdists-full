@@ -27,12 +27,12 @@ class Principal:
         capabilities (PrincipalCapabilities): What this **deployment** is wired to do — not what this person is
             permitted to do. ⛔ The two fail differently: a missing permission means the control is correctly absent, while a
             missing capability means the control is present, the person is entitled to press it, and the backend refuses
-            **after** a confirmation dialog. A console gates its UI on both (#1329).
+            **after** a confirmation dialog. A console gates its UI on both.
 
             `impersonation` — whether staff can open a customer's dashboard as them. True exactly when this deployment holds
             a grant signing key. Wired from the same object the feature uses, so it cannot drift from the behaviour it
             describes. Example: {'impersonation': True}.
-        memberships (list[Membership]): The user's org memberships and roles (docs/02 §1).
+        memberships (list[Membership]): The user's org memberships and roles.
         account_restrictions (list[PrincipalAccountRestrictionsItem] | Unset): The organisations this person reaches
             that are in **bad standing** and are therefore locked to billing (W43-107, owner ruling 2026-09-15). While an
             org is listed here every non-billing endpoint answers `403` with code `ACCOUNT_RESTRICTED` for it — tools,
@@ -43,10 +43,10 @@ class Principal:
             real mailbox whose inbox was FULL when they signed up, so our e-mails may bounce; the dashboard shows a banner
             asking them to clear it. `null` when there is nothing to say, and once the day-long check expires.
         is_staff (bool | None | Unset): HOSTILE1116 (2026-11-16): whether this person is a member of a staff
-            organisation, the same test the engine applies to every `/v1/admin/*` route. A membership `role` cannot answer
-            it, because customer organisations have a `manager` role too. The admin console shows a "not a staff account"
-            screen and calls no staff endpoint unless this is `true`; it fails closed, so `null` (the engine did not compute
-            it) is treated as not staff.
+            organisation, the same test the engine applies to every staff-only route. A membership `role` cannot answer it,
+            because customer organisations have a `manager` role too. The admin console shows a "not a staff account" screen
+            and calls no staff endpoint unless this is `true`; it fails closed, so `null` (the engine did not compute it) is
+            treated as not staff.
     """
 
     user: User

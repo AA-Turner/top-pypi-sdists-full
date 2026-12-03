@@ -100,7 +100,7 @@ def sync_detailed(
     catalogue row in `currency`. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         currency (str | Unset):
 
@@ -139,7 +139,7 @@ def sync(
     catalogue row in `currency`. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         currency (str | Unset):
 
@@ -173,7 +173,7 @@ async def asyncio_detailed(
     catalogue row in `currency`. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         currency (str | Unset):
 
@@ -210,7 +210,7 @@ async def asyncio(
     catalogue row in `currency`. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         currency (str | Unset):
 

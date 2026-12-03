@@ -185,6 +185,117 @@ dp_gnu_compile_options(validate_ratesync_scurve PRIVATE -O3 -funroll-loops
 add_test(NAME validate_ratesync_scurve
          COMMAND validate_ratesync_scurve --check)
 
+# The open-loop Gardner S-curve the async DSSS receiver's timing loop sees:
+# code-period partials interpolated to 8 sps into the rectangle bank, for
+# the bank as built and the sampled bank it replaced. Same flags as
+# ratesync_scurve: the statistics are sums of products.
+add_executable(validate_ratesync_partial_scurve
+               ${CMAKE_CURRENT_SOURCE_DIR}/ratesync_partial_scurve.c)
+target_include_directories(validate_ratesync_partial_scurve
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ratesync_partial_scurve PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ratesync_partial_scurve PRIVATE -O3
+                                                         -fno-fast-math
+                                                         -ffp-contract=off)
+add_test(NAME validate_ratesync_partial_scurve
+         COMMAND validate_ratesync_partial_scurve --check)
+
+# Handing a feedforward timing estimate to the matched cascade: the count,
+# the remainder as one symbol of control, and where the on-time outputs
+# land, on the public calls (docs/design/ratesync-timing.md, 9.3).
+add_executable(validate_ratesync_seed
+               ${CMAKE_CURRENT_SOURCE_DIR}/ratesync_seed.c)
+target_include_directories(validate_ratesync_seed
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ratesync_seed PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ratesync_seed PRIVATE -O3
+                                               -fno-fast-math
+                                               -ffp-contract=off)
+add_test(NAME validate_ratesync_seed
+         COMMAND validate_ratesync_seed --check)
+
+# The timing detector's noise spectrum and the closed loop's timing error,
+# against docs/design/symsync.md section 5. Same flags as ratesync_scurve:
+# the statistics are sums of products, and a fused multiply-add would move
+# their last digits between hosts.
+add_executable(validate_timing_loop_noise
+               ${CMAKE_CURRENT_SOURCE_DIR}/timing_loop_noise.c)
+target_include_directories(validate_timing_loop_noise
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_timing_loop_noise PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_timing_loop_noise PRIVATE -O3 -funroll-loops
+                                                               -fno-fast-math
+                                                               -ffp-contract=off)
+add_test(NAME validate_timing_loop_noise
+         COMMAND validate_timing_loop_noise --check)
+
+# The rectangle as the matched bank sees it behind each planned cascade, and
+# the matched filter for that pulse and noise, beside the arms as built.
+add_executable(validate_ratesync_pulse_model
+               ${CMAKE_CURRENT_SOURCE_DIR}/ratesync_pulse_model.c)
+target_include_directories(validate_ratesync_pulse_model
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ratesync_pulse_model PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ratesync_pulse_model PRIVATE -O3)
+add_test(NAME validate_ratesync_pulse_model
+         COMMAND validate_ratesync_pulse_model --check)
+
+# Which arms the derivative detector reads on a matched rectangle: the
+# candidates' BER with the timing held at each one's eye (doppler#3442).
+add_executable(validate_ratesync_arm_choice
+               ${CMAKE_CURRENT_SOURCE_DIR}/ratesync_arm_choice.c)
+target_include_directories(validate_ratesync_arm_choice
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ratesync_arm_choice PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ratesync_arm_choice PRIVATE -O3)
+add_test(NAME validate_ratesync_arm_choice
+         COMMAND validate_ratesync_arm_choice --check)
+
+# RateSync run to its own settle_time: the starts past the claimed range and
+# the Gardner baseline on the rectangle.
+add_executable(validate_ratesync_settle
+               ${CMAKE_CURRENT_SOURCE_DIR}/ratesync_settle.c)
+target_include_directories(validate_ratesync_settle
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ratesync_settle PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ratesync_settle PRIVATE -O3)
+add_test(NAME validate_ratesync_settle
+         COMMAND validate_ratesync_settle --check)
+
+# Gardner and the derivative-bank detector closed around each planned
+# cascade: a model of what the second would do, before it is built.
+add_executable(validate_ratesync_loop_model
+               ${CMAKE_CURRENT_SOURCE_DIR}/ratesync_loop_model.c)
+target_include_directories(validate_ratesync_loop_model
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ratesync_loop_model PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ratesync_loop_model PRIVATE -O3)
+add_test(NAME validate_ratesync_loop_model
+         COMMAND validate_ratesync_loop_model --check)
+
+# SymbolTimingEstimator under noise, clock offset and Doppler, against
+# docs/design/timing-estimator.md sections 4 and 7. --check is one seeded
+# row an axis, each with its control; the sweep is run on purpose. The
+# statistics are sums of products, so no fused multiply-add: its last
+# digits would move between hosts.
+add_executable(validate_timing_est_noise
+               ${CMAKE_CURRENT_SOURCE_DIR}/timing_est_noise.c)
+target_include_directories(validate_timing_est_noise
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_timing_est_noise PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_timing_est_noise PRIVATE -O3 -fno-fast-math
+                                                         -ffp-contract=off)
+add_test(NAME validate_timing_est_noise
+         COMMAND validate_timing_est_noise --check)
+
 add_executable(validate_lockdet_verify
                ${CMAKE_CURRENT_SOURCE_DIR}/lockdet_verify.c)
 target_include_directories(validate_lockdet_verify

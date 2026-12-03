@@ -720,6 +720,9 @@ DisputeStatus: typing.TypeAlias = typing.Annotated[
     ],
     _OPEN_ENUM,
 ]
+Environment: typing.TypeAlias = typing.Annotated[
+    typing.Literal["testmode", "livemode"], _OPEN_ENUM
+]
 EventNamesSortProperty: typing.TypeAlias = typing.Annotated[
     typing.Literal[
         "name",
@@ -774,6 +777,10 @@ Format: typing.TypeAlias = typing.Annotated[
 ]
 """The format of the webhook payload."""
 Func: typing.TypeAlias = typing.Literal["sum", "max", "min", "avg"]
+IdTokenSignedResponseAlg: typing.TypeAlias = typing.Annotated[
+    typing.Literal["RS256", "ES256"], _OPEN_ENUM
+]
+"""Signing algorithm for ID tokens. Defaults to RS256."""
 LicenseKeyStatus: typing.TypeAlias = typing.Annotated[
     typing.Literal["granted", "revoked", "disabled"], _OPEN_ENUM
 ]
@@ -851,6 +858,9 @@ OrderStatus: typing.TypeAlias = typing.Annotated[
         "draft", "pending", "paid", "refunded", "partially_refunded", "void"
     ],
     _OPEN_ENUM,
+]
+OrganizationPaymentUnavailableReason: typing.TypeAlias = typing.Annotated[
+    typing.Literal["test_mode", "denied", "unavailable"], _OPEN_ENUM
 ]
 OrganizationSocialPlatforms: typing.TypeAlias = typing.Annotated[
     typing.Literal[
@@ -1150,6 +1160,8 @@ Scope: typing.TypeAlias = typing.Annotated[
         "products:write",
         "benefits:read",
         "benefits:write",
+        "catalogs:read",
+        "catalogs:write",
         "events:read",
         "events:write",
         "meters:read",
@@ -1902,6 +1914,8 @@ WebhookEventType: typing.TypeAlias = typing.Annotated[
         "subscription.migrated",
         "refund.created",
         "refund.updated",
+        "dispute.created",
+        "dispute.updated",
         "product.created",
         "product.updated",
         "discount.created",

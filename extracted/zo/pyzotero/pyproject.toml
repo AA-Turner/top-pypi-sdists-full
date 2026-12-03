@@ -1,6 +1,6 @@
 [project]
 name = "pyzotero"
-version = "1.17.1"
+version = "1.17.2"
 description = "Python wrapper for the Zotero API"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -60,12 +60,8 @@ pyzotero-mcp = "pyzotero._entry:mcp"
 [dependency-groups]
 dev = [
     "pytest >= 8.4.2",
-    "pytz>=2025.2",
-    "python-dateutil",
     "ipython",
-    "pytest-asyncio",
     "pytest-cov>=6.0.0",
-    "tzdata>=2025.2",
 ]
 doc = [
     "sphinx",
@@ -93,8 +89,6 @@ addopts = [
     "--cov-report=xml",
 ]
 testpaths = ["tests"]
-asyncio_mode = "strict"
-asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 exclude = [

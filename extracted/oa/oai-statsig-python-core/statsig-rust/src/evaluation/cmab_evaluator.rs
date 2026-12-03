@@ -2,7 +2,7 @@ use super::dynamic_string::DynamicString;
 use super::evaluator::Evaluator;
 use crate::evaluation::evaluation_types::SecondaryExposure;
 use crate::evaluation::evaluator::SpecType;
-use crate::evaluation::evaluator_context::EvaluatorContext;
+use crate::evaluation::evaluator_context::{EvaluatorContext, MissingIdList};
 use crate::evaluation::get_unit_id::get_unit_id;
 use crate::interned_string::InternedString;
 use crate::specs_response::cmab_types::{CMABConfig, CMABGroup, CMABGroupConfig};
@@ -116,7 +116,7 @@ pub(crate) fn evaluate_cmab(
         Some(cmabs) => cmabs,
         None => return false,
     };
-    let cmab = unwrap_or_return!(cmabs.get(spec_name), false);
+    let (name, cmab) = unwrap_or_return!(cmabs.get_key_value(spec_name), false);
 
     if !is_cmab_started(cmab) {
         ctx.result.id_type = Some(cmab.id_type.value.clone());
@@ -158,10 +158,10 @@ pub(crate) fn evaluate_cmab(
         None => false,
     };
 
-    if should_sample && apply_sampling_group(ctx, cmab, config) {
+    if should_sample && apply_sampling_group(ctx, name, cmab, config) {
         return true;
     }
-    apply_best_group(ctx, cmab, config);
+    apply_best_group(ctx, name, cmab, config);
     true
 }
 
@@ -180,11 +180,14 @@ fn get_passes_targeting<'a>(ctx: &mut EvaluatorContext<'a>, cmab: &'a CMABConfig
         }
     }
 
-    let result = match Evaluator::evaluate_with_name(ctx, targeting_gate_name, &SpecType::Gate) {
+    let result = match Evaluator::evaluate_nested(ctx, targeting_gate_name, &SpecType::Gate) {
         Ok(_) => ctx.result.bool_value,
         Err(_) => false,
     };
 
+    if ctx.missing_id_list == MissingIdList::Required {
+        return false;
+    }
     if !&targeting_gate_name.starts_with("segment:") {
         let expo = SecondaryExposure {
             gate: targeting_gate_name.clone(),
@@ -228,6 +231,7 @@ fn apply_random_group<'a>(
 
 fn apply_sampling_group<'a>(
     ctx: &mut EvaluatorContext<'a>,
+    name: &'a str,
     cmab: &'a CMABConfig,
     config: &HashMap<String, CMABGroupConfig>,
 ) -> bool {
@@ -241,8 +245,10 @@ fn apply_sampling_group<'a>(
     }
 
     let mut sum: f64 = 0.0;
-    let mut rng = crate::utils::random::rng();
-    let value: f64 = rng.random::<f64>();
+    let Some(value) = cmab_draw(ctx, name, cmab.groups.len()) else {
+        // Recovery can't prove an assignment for an experiment never sampled.
+        return true;
+    };
     for group in &cmab.groups {
         let cur_count = match config.get(group.id.as_str()) {
             Some(config_for_group) => config_for_group.records + 1,
@@ -264,6 +270,7 @@ fn apply_sampling_group<'a>(
 
 fn apply_best_group<'a>(
     ctx: &mut EvaluatorContext<'a>,
+    name: &'a str,
     cmab: &'a CMABConfig,
     config: &HashMap<String, CMABGroupConfig>,
 ) {
@@ -289,8 +296,9 @@ fn apply_best_group<'a>(
 
     // if we had no score for any group randomly select one
     if !has_score {
-        let mut rng = crate::utils::random::rng();
-        let random: f64 = rng.random::<f64>();
+        let Some(random) = cmab_draw(ctx, name, cmab.groups.len()) else {
+            return;
+        };
         best_group = &cmab.groups[(random * cmab.groups.len() as f64).floor() as usize];
     }
     ctx.result.bool_value = true;
@@ -299,6 +307,30 @@ fn apply_best_group<'a>(
         best_group.name.clone(),
     ));
     ctx.result.json_value = Some(best_group.parameter_values.clone());
+}
+
+// Recheck targeting before replaying the draw. An experiment may be reached
+// more than once, so consume its draws in the original order.
+fn cmab_draw<'a>(ctx: &mut EvaluatorContext<'a>, name: &'a str, groups: usize) -> Option<f64> {
+    let draws = &mut ctx.recorded.cmab_draws;
+    if ctx.is_probe {
+        if let Some(index) = draws.iter().position(|(key, _)| *key == name) {
+            return Some(draws.remove(index).1);
+        }
+        if groups == 1 {
+            return Some(0.0);
+        }
+        ctx.missing_id_list = MissingIdList::Required;
+        return None;
+    }
+    let draw = crate::utils::random::rng().random::<f64>();
+    if matches!(
+        ctx.missing_id_list,
+        MissingIdList::Track | MissingIdList::Observed
+    ) {
+        draws.push((name, draw));
+    }
+    Some(draw)
 }
 
 fn get_cmab_score_for_group(

@@ -37,7 +37,11 @@ from novita_sandbox.core.template.types import (
     TemplateTag,
     TemplateTagInfo,
 )
-from novita_sandbox.core.template.utils import get_build_step_index, tar_file_stream
+from novita_sandbox.core.template.utils import (
+    get_build_step_index,
+    tar_file_stream,
+    validate_disk_size_mb,
+)
 
 
 async def request_build(
@@ -46,7 +50,10 @@ async def request_build(
     tags: Optional[List[str]],
     cpu_count: int,
     memory_mb: int,
+    disk_size_mb: Optional[int] = None,
 ):
+    validate_disk_size_mb(disk_size_mb)
+
     res = await post_v3_templates.asyncio_detailed(
         client=client,
         body=TemplateBuildRequestV3(
@@ -54,6 +61,7 @@ async def request_build(
             tags=tags if tags else UNSET,
             cpu_count=cpu_count,
             memory_mb=memory_mb,
+            disk_size_mb=disk_size_mb if disk_size_mb is not None else UNSET,
         ),
     )
 

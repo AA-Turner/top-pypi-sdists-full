@@ -18,12 +18,10 @@ T = TypeVar("T", bound="SiteBlueprintDeployment")
 class SiteBlueprintDeployment:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        blueprint_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        blueprint_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         status (SiteBlueprintDeployStatus): ⭐ `waiting` is a real state and not a synonym for `pending`. A deploy
             started from the create form cannot restore anything until the new site has finished provisioning, which takes
             minutes — so the screen has to be able to say "waiting for the new site to be built" rather than showing a

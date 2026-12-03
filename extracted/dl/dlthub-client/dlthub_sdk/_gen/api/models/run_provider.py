@@ -1,7 +1,8 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class RunProvider(str, Enum):
+class RunProvider(StrEnum):
+    DLTHUB = "dlthub"
     LOCAL = "local"
     MODAL = "modal"
     TOWER = "tower"

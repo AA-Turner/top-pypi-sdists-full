@@ -1,6 +1,6 @@
-"""Workspace variables — the configuration a run reads at execution time.
+"""Workspace variables: the values that the runtime gives to job runs.
 
-Variables live on the workspace's data plane rather than with the rest of its
+Variables are on the data plane of the workspace, not with the rest of its
 record.
 """
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 WORKSPACE_PROFILE: Final[None] = None
 """The workspace-level variable scope, which every profile inherits.
 
-Pass it as ``profile`` to read or write only that scope.
+With it as ``profile``, a call reads or writes only that scope.
 """
 
 
@@ -46,9 +46,9 @@ class VariableChangeStatus(StrEnum):
     REMOVED = "removed"
     """Deleted."""
     NOT_FOUND = "not_found"
-    """Asked to be deleted, but was not there."""
+    """The change named it for deletion, but it did not exist."""
     UNKNOWN = "unknown"
-    """A status this SDK version does not know."""
+    """A status that this SDK version does not know."""
 
 
 @dataclass(frozen=True)
@@ -74,15 +74,16 @@ class VariableChange:
 
 @dataclass(frozen=True)
 class Variable:
-    """One variable, as the platform reports it.
+    """One variable, as the runtime reports it.
 
-    A secret's ``value`` is ``None`` because it is withheld, not empty.
+    The ``value`` of a secret is ``None`` because the runtime withholds it, not
+    because it is empty.
     """
 
     name: str
     """Environment variable name."""
     secret: bool
-    """Whether the platform stores it as a secret."""
+    """Whether the runtime stores it as a secret."""
     value: str | None
     """The value, or ``None`` for a secret."""
     created_at: datetime
@@ -111,7 +112,7 @@ class Variable:
 
 @dataclass(frozen=True)
 class VariableScope:
-    """The variables one profile sees, or the workspace-level set."""
+    """The variables that one profile sees, or the workspace-level set."""
 
     profile: str | None
     """Profile owning this scope; `None` is the workspace-wide scope."""
@@ -135,7 +136,7 @@ class VariableScope:
 class Variables(Namespace[M]):
     """The variables of one workspace, across its scopes.
 
-    A whole scope is read at once — there is no paging and no per-variable
+    The SDK reads a whole scope at once. There is no paging and no per-variable
     address.
     """
 
@@ -152,25 +153,25 @@ class Variables(Namespace[M]):
     def list(
         self, *, profile: str | None | Keep = KEEP
     ) -> tuple[VariableScope, ...] | Awaitable[tuple[VariableScope, ...]]:
-        """Read the workspace's variables, by scope.
+        """Read the variables of the workspace, by scope.
 
         Args:
-            profile: Omit for every scope. Pass a profile name for that
-                profile's scope, or :data:`WORKSPACE_PROFILE` for the
-                workspace-level one.
+            profile: A profile name reads the scope of that profile.
+                :data:`WORKSPACE_PROFILE` reads the workspace-level scope.
+                :data:`KEEP`, the default, reads every scope.
 
         Returns:
-            One entry per scope read, always as scopes even when one was
-            selected; awaitable in async mode.
+            One entry per scope read, as scopes even when the call selected one.
+            Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -219,27 +220,28 @@ class Variables(Namespace[M]):
 
         Args:
             profile: The scope to write to, or :data:`WORKSPACE_PROFILE` for the
-                workspace-level one. Required: a write always names one scope.
+                workspace-level one. Required, because a write always names one
+                scope.
             upserts: Names and values to store as plain text.
             secrets: Names and values to store as secrets.
-            deletes: Names to remove. Removing an absent name is reported, not
-                raised.
+            deletes: Names to remove. The result reports an absent name, and the
+                call does not raise.
 
         Returns:
-            One result per name in the request; awaitable in async mode.
+            One result per name in the request. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: Another change to the same scope is in progress
+                (`variables_scope_locked`). A retry can succeed.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
             ValueError: Nothing to do, or a name appears in more than one of the
-                three arguments, where the outcome would be undefined.
+                three arguments, which has no defined outcome.
         """
         plain = dict(upserts or {})
         hidden = dict(secrets or {})
@@ -253,7 +255,10 @@ class Variables(Namespace[M]):
         ):
             clash = sorted(set(first) & set(second))
             if clash:
-                raise ValueError(f"{clash} named in both {label}")
+                raise ValueError(
+                    f"{clash} are in both {label}. Name each variable in one "
+                    "argument only."
+                )
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
         return self._ctx.run(
@@ -299,24 +304,25 @@ class Variables(Namespace[M]):
         """Store one variable.
 
         Args:
-            name: The variable's name.
+            name: The name of the variable.
             value: Its value.
             profile: The scope to write to, or :data:`WORKSPACE_PROFILE`.
-            secret: Store it as a secret, so reads never return the value.
+            secret: Whether the runtime stores it as a secret. A read never
+                returns a secret value.
 
         Returns:
-            What the platform did with it; awaitable in async mode.
+            What the runtime did with it. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: Another change to the same scope is in progress
+                (`variables_scope_locked`). A retry can succeed.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -349,24 +355,24 @@ class Variables(Namespace[M]):
         """Remove one variable.
 
         Args:
-            name: The variable's name.
+            name: The name of the variable.
             profile: The scope to remove it from, or :data:`WORKSPACE_PROFILE`.
 
         Returns:
-            What the platform did; a name that was not there comes back as
-            :attr:`VariableChangeStatus.NOT_FOUND` rather than raising.
-            Awaitable in async mode.
+            What the runtime did. An absent name comes back as
+            :attr:`VariableChangeStatus.NOT_FOUND`, and the call does not raise.
+            Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            Conflict: The current state does not allow the call, e.g. the workspace is
-                archived; `code` and `message` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
-            ScopeMissing: Reached without a workspace in scope.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            Conflict: Another change to the same scope is in progress
+                (`variables_scope_locked`). A retry can succeed.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -393,24 +399,24 @@ class Variables(Namespace[M]):
     def get(self, name: str, *, profile: str | None) -> Variable | Awaitable[Variable]:
         """Return one variable from one scope.
 
-        There is no single-variable endpoint, so this reads the whole scope.
+        There is no single-variable endpoint, so the call reads the whole scope.
 
         Args:
-            name: The variable's name.
+            name: The name of the variable.
             profile: The scope to read, or :data:`WORKSPACE_PROFILE`.
 
         Returns:
-            The variable; awaitable in async mode.
+            The variable. Async mode returns an awaitable.
 
         Raises:
-            BadRequest: The request was rejected as invalid; `message`, `code` and
-                `fields` say why.
-            DataplaneTokenRejected: The data plane rejected the token the
-                platform issued for it.
-            NotAuthorized: The caller lacks the access this call needs; `message` says
-                why.
+            BadRequest: The runtime rejected the request as invalid. `message`, `code`
+                and `fields` say why.
+            DataplaneTokenRejected: The data plane rejected the token that the
+                runtime issued for it.
+            NotAuthorized: The caller lacks the access that this call needs. `message`
+                says why.
             NotFound: No variable of that name in that scope.
-            ScopeMissing: Reached without a workspace in scope.
+            ScopeMissing: No workspace in scope.
         """
         workspace_id = self._ctx.require_workspace()
         dataplane_url = self._ctx.require_dataplane()
@@ -436,20 +442,20 @@ def _one_change(ctx: _Ctx[Any], payload: UpdatedVariablesResponse) -> VariableCh
         That result.
 
     Raises:
-        InvalidResponse: The platform reported no result for the name.
+        InvalidResponse: The runtime reported no result for the name.
     """
     changes = VariableChange._all_from_payload(ctx, payload)
     if not changes:
-        raise InvalidResponse("the platform reported no result for the change")
+        raise InvalidResponse("the runtime reported no result for the change")
     return changes[0]
 
 
 def _named(name: str, payload: WorkspaceVariablesResponse, ctx: _Ctx[Any]) -> Variable:
-    """Pick one variable out of a scope read.
+    """Pick one variable from a scope read.
 
     Args:
         name: The variable to find.
-        payload: The scopes the platform returned.
+        payload: The scopes that the runtime returned.
         ctx: The calling context.
 
     Returns:

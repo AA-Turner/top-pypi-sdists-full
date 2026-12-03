@@ -19,7 +19,9 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
 from arthur_client.api_bindings.models.dataset_locator import DatasetLocator
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from arthur_client.api_bindings.models.model_problem_type import ModelProblemType
 from arthur_client.api_bindings.models.post_dataset_join_spec import PostDatasetJoinSpec
 from arthur_client.api_bindings.models.put_dataset_schema import PutDatasetSchema
@@ -34,9 +36,11 @@ class PostDataset(BaseModel):
     dataset_locator: Optional[DatasetLocator] = None
     dataset_schema: Optional[PutDatasetSchema] = None
     dataset_join_spec: Optional[PostDatasetJoinSpec] = None
-    model_problem_type: ModelProblemType = Field(description="Model problem type associated with the dataset.")
+    kind: Optional[DatasetKind] = None
+    ml_task_type: Optional[MLTaskType] = None
+    model_problem_type: Optional[ModelProblemType] = None
     is_static: Optional[StrictBool] = Field(default=False, description="Whether this dataset has no time dimension. Static datasets are fully loaded on each metrics run.")
-    __properties: ClassVar[List[str]] = ["name", "dataset_locator", "dataset_schema", "dataset_join_spec", "model_problem_type", "is_static"]
+    __properties: ClassVar[List[str]] = ["name", "dataset_locator", "dataset_schema", "dataset_join_spec", "kind", "ml_task_type", "model_problem_type", "is_static"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -106,6 +110,21 @@ class PostDataset(BaseModel):
         if self.dataset_join_spec is None and "dataset_join_spec" in self.model_fields_set:
             _dict['dataset_join_spec'] = None
 
+        # set to None if kind (nullable) is None
+        # and model_fields_set contains the field
+        if self.kind is None and "kind" in self.model_fields_set:
+            _dict['kind'] = None
+
+        # set to None if ml_task_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.ml_task_type is None and "ml_task_type" in self.model_fields_set:
+            _dict['ml_task_type'] = None
+
+        # set to None if model_problem_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.model_problem_type is None and "model_problem_type" in self.model_fields_set:
+            _dict['model_problem_type'] = None
+
         return _dict
 
     @classmethod
@@ -122,6 +141,8 @@ class PostDataset(BaseModel):
             "dataset_locator": DatasetLocator.from_dict(obj["dataset_locator"]) if obj.get("dataset_locator") is not None else None,
             "dataset_schema": PutDatasetSchema.from_dict(obj["dataset_schema"]) if obj.get("dataset_schema") is not None else None,
             "dataset_join_spec": PostDatasetJoinSpec.from_dict(obj["dataset_join_spec"]) if obj.get("dataset_join_spec") is not None else None,
+            "kind": obj.get("kind"),
+            "ml_task_type": obj.get("ml_task_type"),
             "model_problem_type": obj.get("model_problem_type"),
             "is_static": obj.get("is_static") if obj.get("is_static") is not None else False
         })

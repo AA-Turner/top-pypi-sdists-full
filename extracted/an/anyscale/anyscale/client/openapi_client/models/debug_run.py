@@ -40,6 +40,7 @@ class DebugRun(object):
         'origin': 'DebugRunOrigin',
         'started_by_caller': 'bool',
         'can_cancel': 'bool',
+        'capabilities': 'DebugRunCapabilities',
         'rerun_of_run_id': 'str',
         'state': 'DebugRunState',
         'created_at': 'datetime',
@@ -62,6 +63,7 @@ class DebugRun(object):
         'origin': 'origin',
         'started_by_caller': 'started_by_caller',
         'can_cancel': 'can_cancel',
+        'capabilities': 'capabilities',
         'rerun_of_run_id': 'rerun_of_run_id',
         'state': 'state',
         'created_at': 'created_at',
@@ -76,7 +78,7 @@ class DebugRun(object):
         'trace_id': 'trace_id'
     }
 
-    def __init__(self, run_id=None, debug_session_id=None, entity_type=None, entity_id=None, origin=None, started_by_caller=False, can_cancel=False, rerun_of_run_id=None, state=None, created_at=None, started_at=None, finished_at=None, steps=None, analysis=None, analysis_format=None, rehydrated=False, error=None, last_event_id=0, trace_id=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, run_id=None, debug_session_id=None, entity_type=None, entity_id=None, origin=None, started_by_caller=False, can_cancel=False, capabilities=None, rerun_of_run_id=None, state=None, created_at=None, started_at=None, finished_at=None, steps=None, analysis=None, analysis_format=None, rehydrated=False, error=None, last_event_id=0, trace_id=None, local_vars_configuration=None):  # noqa: E501
         """DebugRun - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -89,6 +91,7 @@ class DebugRun(object):
         self._origin = None
         self._started_by_caller = None
         self._can_cancel = None
+        self._capabilities = None
         self._rerun_of_run_id = None
         self._state = None
         self._created_at = None
@@ -114,6 +117,8 @@ class DebugRun(object):
             self.started_by_caller = started_by_caller
         if can_cancel is not None:
             self.can_cancel = can_cancel
+        if capabilities is not None:
+            self.capabilities = capabilities
         if rerun_of_run_id is not None:
             self.rerun_of_run_id = rerun_of_run_id
         self.state = state
@@ -303,6 +308,29 @@ class DebugRun(object):
         """
 
         self._can_cancel = can_cancel
+
+    @property
+    def capabilities(self):
+        """Gets the capabilities of this DebugRun.  # noqa: E501
+
+        What the calling user may do with this run, with reasons.  # noqa: E501
+
+        :return: The capabilities of this DebugRun.  # noqa: E501
+        :rtype: DebugRunCapabilities
+        """
+        return self._capabilities
+
+    @capabilities.setter
+    def capabilities(self, capabilities):
+        """Sets the capabilities of this DebugRun.
+
+        What the calling user may do with this run, with reasons.  # noqa: E501
+
+        :param capabilities: The capabilities of this DebugRun.  # noqa: E501
+        :type: DebugRunCapabilities
+        """
+
+        self._capabilities = capabilities
 
     @property
     def rerun_of_run_id(self):

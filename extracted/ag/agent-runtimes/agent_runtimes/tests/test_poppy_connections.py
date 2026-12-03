@@ -104,7 +104,7 @@ async def test_the_rules_decide_a_companys_tools_by_what_they_do() -> None:
     assert await harness.call(ask, {"message": "Where is my order?"}) == {
         "message": "Where is my order?"
     }
-    # A message to the company goes out in the person's name: `send` (decided 13 October 2026).
+    # A message to the company goes out in the person's name: `send`.
     assert harness.recorded[-1].decision.classes == ("send",)
     assert poppy_connections.classes_of("pap_manzanita_example_pap_confirm") == (
         "write",
@@ -356,7 +356,7 @@ def test_a_merchant_is_the_gateways_commerce_toolset_in_the_persons_name() -> No
 
 @pytest.mark.asyncio
 async def test_a_purchase_is_always_asked_by_the_gateway_never_twice() -> None:
-    """Decided 2026-10-13: whatever the rule on buying says, the gateway asks the
+    """Whatever the rule on buying says, the gateway asks the
     person with the exact checkout; the runtime does not ask again. A connection
     that only reads buys nothing."""
     spec = shop()

@@ -7,7 +7,6 @@ About the Fisher Spanish corpus
     This data is not available for free - your institution needs to have an LDC subscription.
 """
 
-import codecs
 import itertools as it
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -17,19 +16,21 @@ from typing import Dict, List, Optional, Tuple, Union
 from tqdm.auto import tqdm
 
 from lhotse.audio import RecordingSet
+from lhotse.cut import CutSet
 from lhotse.qa import fix_manifests, validate_recordings_and_supervisions
 from lhotse.recipes.fisher_english import create_recording
+from lhotse.recipes.utils import create_cuts_per_recording
 from lhotse.supervision import SupervisionSegment, SupervisionSet
 from lhotse.utils import Pathlike, check_and_rglob
 
 
 def create_supervision(
-    sessions_and_transcript_path: Tuple[Dict[str, Dict[str, str]], Pathlike]
+    sessions_and_transcript_path: Tuple[Dict[str, Dict[str, str]], Pathlike],
 ) -> List[SupervisionSegment]:
 
     sessions, transcript_path = sessions_and_transcript_path
     transcript_path = Path(transcript_path)
-    with codecs.open(transcript_path, "r", "utf8") as trans_f:
+    with open(transcript_path, "r", encoding="utf8", newline="") as trans_f:
 
         lines = [l.rstrip("\n") for l in trans_f.readlines()][3:]
         lines = [l.split("\t") for l in lines if l.strip() != ""]
@@ -65,17 +66,18 @@ def prepare_fisher_spanish(
     transcript_dir_path: Pathlike,
     output_dir: Optional[Pathlike] = None,
     absolute_paths: bool = False,
-) -> Dict[str, Union[RecordingSet, SupervisionSet]]:
-
+) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet, CutSet]]]:
     """
     Prepares manifests for Fisher Spanish.
     We create two manifests: one with recordings, and the other one with text supervisions.
 
     :param audio_dir_path: Path to audio directory (usually LDC2010S01).
     :param transcript_dir_path: Path to transcript directory (usually LDC2010T04).
-    :param output_dir: Directory where the manifests should be written. Can be omitted to avoid writing.
+    :param output_dir: Directory where the manifests should be written as
+        ``fisher-spanish_<manifest>_all.jsonl.gz``. Can be omitted to avoid writing.
     :param absolute_paths: Whether to return absolute or relative (to the corpus dir) paths for recordings.
-    :return: A dict with manifests. The keys are: ``{'recordings', 'supervisions'}``.
+    :return: A dict with the single part ``'all'``, holding a dict of manifests with the keys:
+        ``{'recordings', 'supervisions', 'cuts'}``.
     """
 
     audio_dir_path, transcript_dir_path = (
@@ -87,7 +89,7 @@ def prepare_fisher_spanish(
     transcript_paths = check_and_rglob(transcript_dir_path, "*.tdf")
 
     sessions_data_path = check_and_rglob(transcript_dir_path, "*_call.tbl")[0]
-    with codecs.open(sessions_data_path, "r", "utf8") as sessions_data_f:
+    with open(sessions_data_path, "r", encoding="utf8", newline="") as sessions_data_f:
         session_lines = [
             l.rstrip("\n").split(",") for l in sessions_data_f.readlines()
         ][1:]
@@ -125,10 +127,20 @@ def prepare_fisher_spanish(
     recordings, supervisions = fix_manifests(recordings, supervisions)
     validate_recordings_and_supervisions(recordings, supervisions)
 
+    cuts_path = None
     if output_dir is not None:
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        recordings.to_file(output_dir / "fisher-spanish_recordings_all.jsonl")
-        supervisions.to_file(output_dir / "fisher-spanish_supervisions_all.jsonl")
+        recordings.to_file(output_dir / "fisher-spanish_recordings_all.jsonl.gz")
+        supervisions.to_file(output_dir / "fisher-spanish_supervisions_all.jsonl.gz")
+        cuts_path = output_dir / "fisher-spanish_cuts_all.jsonl.gz"
 
-    return {"recordings": recordings, "supervisions": supervisions}
+    return {
+        "all": {
+            "recordings": recordings,
+            "supervisions": supervisions,
+            "cuts": create_cuts_per_recording(
+                recordings, supervisions, output_path=cuts_path
+            ),
+        }
+    }

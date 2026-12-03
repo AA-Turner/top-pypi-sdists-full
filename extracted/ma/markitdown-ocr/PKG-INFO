@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: markitdown-ocr
-Version: 0.1.2
+Version: 0.1.3
 Summary: OCR plugin for MarkItDown - Extracts text from images in PDF, DOCX, PPTX, and XLSX via LLM Vision
 Project-URL: Documentation, https://github.com/microsoft/markitdown#readme
 Project-URL: Issues, https://github.com/microsoft/markitdown/issues
@@ -17,8 +17,9 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Requires-Python: >=3.10
+Requires-Dist: defusedxml
 Requires-Dist: mammoth<2,>=1.12.2
-Requires-Dist: markitdown<0.2.0,>=0.1.9
+Requires-Dist: markitdown<2.0,>=0.1.10
 Requires-Dist: openpyxl
 Requires-Dist: pandas
 Requires-Dist: pdfminer-six>=20251230
@@ -47,7 +48,7 @@ Uses the same `llm_client` / `llm_model` pattern that MarkItDown already support
 
 ## Installation
 
-Requires `markitdown>=0.1.8,<0.2.0`, which provides the Office image-rendering hooks used by this plugin. Installing the plugin automatically resolves a compatible core version.
+Requires `markitdown>=0.1.10,<0.2.0`, which provides the Office image-rendering hooks and resource-limit exception used by this plugin. Installing the plugin automatically resolves a compatible core version.
 
 ```bash
 pip install markitdown-ocr

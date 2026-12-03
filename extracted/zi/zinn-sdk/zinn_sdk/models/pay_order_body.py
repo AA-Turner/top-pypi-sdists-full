@@ -39,10 +39,10 @@ class PayOrderBody:
             the balance, whatever is sent here. Anything that is not a JSON boolean is `422` with `details[0].field =
             use_balance`; `false` together with `credit_only: true` is a contradiction and also `422` on `use_balance`.
             Nothing is drawn or charged on either refusal. Example: False.
-        expected_usd_total_minor (int | Unset): Crypto is priced and invoiced in USD only (owner 2026-11-18, docs/311).
-            When `gateway` is `nowpayments` and the unpaid order is in another currency, the exact USD total (minor units)
-            the customer confirmed from `getOrderPaymentOptions.crypto_usd.total_minor`. The order is converted to USD in
-            place only when this equals the engine's current quote; otherwise `422` with `details[0].code =
+        expected_usd_total_minor (int | Unset): Crypto is priced and invoiced in USD only (owner 2026-11-18). When
+            `gateway` is `nowpayments` and the unpaid order is in another currency, the exact USD total (minor units) the
+            customer confirmed from `getOrderPaymentOptions.crypto_usd.total_minor`. The order is converted to USD in place
+            only when this equals the engine's current quote; otherwise `422` with `details[0].code =
             USD_CONFIRMATION_REQUIRED` and `details[0].message` = the current exact USD total, nothing charged and nothing
             converted. Ignored for any other rail or a USD order. Example: 6000.
         renew_automatically (bool | Unset): Crypto's "renew automatically" choice (D4b, as V1). When `gateway` is

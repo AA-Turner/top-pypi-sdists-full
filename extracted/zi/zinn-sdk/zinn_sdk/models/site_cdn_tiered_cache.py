@@ -14,8 +14,7 @@ T = TypeVar("T", bound="SiteCdnTieredCache")
 class SiteCdnTieredCache:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         supported (bool): A fact about the **driver** — whether this provider has the feature at all. Example: True.
         tiered_cache (bool):  Example: False.
         tiered_cache_editable (bool): A fact about the **zone's plan**, reported separately from `supported`. A free

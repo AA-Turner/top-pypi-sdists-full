@@ -22,9 +22,9 @@ class McpOAuthConsentRequest:
         redirect_host (str):  Example: claude.ai.
         requested_scopes (list[str]):
         offered_scopes (list[str]): The permissions this client can use: each grants at least one tool the client is
-            served. A connector directory's app (Claude, ChatGPT) gets a narrower tool set (docs/925 §1a), so a permission
-            whose only tools that app leaves out (image generation, purchases) is not offered. The consent screen lists only
-            these, and approving any other answers `422`.
+            served. A connector directory's app (Claude, ChatGPT) gets a narrower tool set, so a permission whose only tools
+            that app leaves out (image generation, purchases) is not offered. The consent screen lists only these, and
+            approving any other answers `422`.
         resource (str):
     """
 

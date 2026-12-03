@@ -128,6 +128,11 @@ class ConnectionConfig:
             "X-Novita-SDK-Version": package_version,
         }
         self.__extra_sandbox_headers = extra_sandbox_headers or {}
+        # Existing RPC clients keep this dictionary by reference.
+        self.__sandbox_headers: Dict[str, str] = {
+            **self.headers,
+            **self.__extra_sandbox_headers,
+        }
 
         self.proxy = proxy
 
@@ -232,10 +237,13 @@ class ConnectionConfig:
         """
         We need this separate as we use the same header for Novita access token to API and envd access token to sandbox.
         """
-        return {
-            **self.headers,
-            **self.__extra_sandbox_headers,
-        }
+        return self.__sandbox_headers
+
+    def set_envd_access_token(self, token: Optional[str]) -> None:
+        """Update envd authentication without clearing it for missing credentials."""
+        if isinstance(token, str) and token:
+            self.__extra_sandbox_headers["X-Access-Token"] = token
+            self.__sandbox_headers["X-Access-Token"] = token
 
 
 Username = str

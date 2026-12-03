@@ -101,7 +101,7 @@ def sync_detailed(
     Calling it twice returns the existing agent with 200 rather than an error.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChatAgentUpdate | Unset): Any subset of the agent's settings. Every field is
             optional.
@@ -145,7 +145,7 @@ def sync(
     Calling it twice returns the existing agent with 200 rather than an error.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChatAgentUpdate | Unset): Any subset of the agent's settings. Every field is
             optional.
@@ -184,7 +184,7 @@ async def asyncio_detailed(
     Calling it twice returns the existing agent with 200 rather than an error.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChatAgentUpdate | Unset): Any subset of the agent's settings. Every field is
             optional.
@@ -226,7 +226,7 @@ async def asyncio(
     Calling it twice returns the existing agent with 200 rather than an error.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (ChatAgentUpdate | Unset): Any subset of the agent's settings. Every field is
             optional.

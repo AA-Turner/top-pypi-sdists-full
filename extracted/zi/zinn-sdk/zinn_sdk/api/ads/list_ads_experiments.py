@@ -83,8 +83,8 @@ def sync_detailed(
     rejected or undone), the campaigns with their budget before and during the test, the step in
     percent, the days, its change and — once applied — its dated review with the verdict and the keep /
     revert / extend offer. `supported` is false for a network other than Google Ads; `campaigns` are the
-    campaigns with stored figures a new test can cover. Read from our own rows — never a network call
-    (docs/1006 §69). The same rows answer the MCP tool `ads_experiment_read`.
+    campaigns with stored figures a new test can cover. Read from our own rows — never a network call.
+    The same rows answer the MCP tool `ads_experiment_read`.
 
     Args:
         connection_id (UUID):
@@ -120,8 +120,8 @@ def sync(
     rejected or undone), the campaigns with their budget before and during the test, the step in
     percent, the days, its change and — once applied — its dated review with the verdict and the keep /
     revert / extend offer. `supported` is false for a network other than Google Ads; `campaigns` are the
-    campaigns with stored figures a new test can cover. Read from our own rows — never a network call
-    (docs/1006 §69). The same rows answer the MCP tool `ads_experiment_read`.
+    campaigns with stored figures a new test can cover. Read from our own rows — never a network call.
+    The same rows answer the MCP tool `ads_experiment_read`.
 
     Args:
         connection_id (UUID):
@@ -152,8 +152,8 @@ async def asyncio_detailed(
     rejected or undone), the campaigns with their budget before and during the test, the step in
     percent, the days, its change and — once applied — its dated review with the verdict and the keep /
     revert / extend offer. `supported` is false for a network other than Google Ads; `campaigns` are the
-    campaigns with stored figures a new test can cover. Read from our own rows — never a network call
-    (docs/1006 §69). The same rows answer the MCP tool `ads_experiment_read`.
+    campaigns with stored figures a new test can cover. Read from our own rows — never a network call.
+    The same rows answer the MCP tool `ads_experiment_read`.
 
     Args:
         connection_id (UUID):
@@ -187,8 +187,8 @@ async def asyncio(
     rejected or undone), the campaigns with their budget before and during the test, the step in
     percent, the days, its change and — once applied — its dated review with the verdict and the keep /
     revert / extend offer. `supported` is false for a network other than Google Ads; `campaigns` are the
-    campaigns with stored figures a new test can cover. Read from our own rows — never a network call
-    (docs/1006 §69). The same rows answer the MCP tool `ads_experiment_read`.
+    campaigns with stored figures a new test can cover. Read from our own rows — never a network call.
+    The same rows answer the MCP tool `ads_experiment_read`.
 
     Args:
         connection_id (UUID):

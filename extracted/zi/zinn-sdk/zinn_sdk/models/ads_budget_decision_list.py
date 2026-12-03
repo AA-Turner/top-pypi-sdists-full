@@ -19,10 +19,9 @@ class AdsBudgetDecisionList:
     """
     Attributes:
         currency (str): The account's ISO 4217 currency.
-        time_zone (str): ACCTTZ (docs/1006 §84) — the Google Ads account's own time zone (IANA name, Google's
-            customer.time_zone, refreshed on every sync). Every date in this list (starts_on, ends_on) is that account's
-            calendar day and starts at 00:00 in this zone. Empty until the first sync has read it; the dates are then UTC
-            days.
+        time_zone (str): the Google Ads account's own time zone (IANA name, Google's customer.time_zone, refreshed on
+            every sync). Every date in this list (starts_on, ends_on) is that account's calendar day and starts at 00:00 in
+            this zone. Empty until the first sync has read it; the dates are then UTC days.
         campaigns (list[AdsBudgetDecisionListCampaignsItem]): The campaigns a person can pick (those the daily audit
             stored figures for lately).
         data (list[AdsBudgetDecision]):

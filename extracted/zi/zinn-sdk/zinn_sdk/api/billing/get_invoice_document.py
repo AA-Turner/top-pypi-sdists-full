@@ -98,8 +98,8 @@ def sync_detailed(
 ) -> Response[Error | InvoiceDocumentLink]:
     """Download the invoice or credit note as a PDF, in a chosen language.
 
-     The rendered legal document (#708, `docs/34` §4.2) — server-side HTML→PDF, in all 58 locales
-    including RTL, with embedded fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
+     The rendered legal document — server-side HTML→PDF, in all 58 locales including RTL, with embedded
+    fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
 
     Rendered from the invoice's **immutable snapshot**, never from live data: a customer who has since
     moved still sees the address that was on the document, because a re-render that updated it would be
@@ -117,7 +117,7 @@ def sync_detailed(
     customer must not be unable to download their own invoice because a bucket is missing.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
@@ -149,8 +149,8 @@ def sync(
 ) -> Error | InvoiceDocumentLink | None:
     """Download the invoice or credit note as a PDF, in a chosen language.
 
-     The rendered legal document (#708, `docs/34` §4.2) — server-side HTML→PDF, in all 58 locales
-    including RTL, with embedded fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
+     The rendered legal document — server-side HTML→PDF, in all 58 locales including RTL, with embedded
+    fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
 
     Rendered from the invoice's **immutable snapshot**, never from live data: a customer who has since
     moved still sees the address that was on the document, because a re-render that updated it would be
@@ -168,7 +168,7 @@ def sync(
     customer must not be unable to download their own invoice because a bucket is missing.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
@@ -195,8 +195,8 @@ async def asyncio_detailed(
 ) -> Response[Error | InvoiceDocumentLink]:
     """Download the invoice or credit note as a PDF, in a chosen language.
 
-     The rendered legal document (#708, `docs/34` §4.2) — server-side HTML→PDF, in all 58 locales
-    including RTL, with embedded fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
+     The rendered legal document — server-side HTML→PDF, in all 58 locales including RTL, with embedded
+    fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
 
     Rendered from the invoice's **immutable snapshot**, never from live data: a customer who has since
     moved still sees the address that was on the document, because a re-render that updated it would be
@@ -214,7 +214,7 @@ async def asyncio_detailed(
     customer must not be unable to download their own invoice because a bucket is missing.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 
@@ -244,8 +244,8 @@ async def asyncio(
 ) -> Error | InvoiceDocumentLink | None:
     """Download the invoice or credit note as a PDF, in a chosen language.
 
-     The rendered legal document (#708, `docs/34` §4.2) — server-side HTML→PDF, in all 58 locales
-    including RTL, with embedded fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
+     The rendered legal document — server-side HTML→PDF, in all 58 locales including RTL, with embedded
+    fonts covering Latin, Greek, Cyrillic, CJK, Arabic and Hebrew.
 
     Rendered from the invoice's **immutable snapshot**, never from live data: a customer who has since
     moved still sees the address that was on the document, because a re-render that updated it would be
@@ -263,7 +263,7 @@ async def asyncio(
     customer must not be unable to download their own invoice because a bucket is missing.
 
     Args:
-        invoice_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        invoice_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         locale (str | Unset):
 

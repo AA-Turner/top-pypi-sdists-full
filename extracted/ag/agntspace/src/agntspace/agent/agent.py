@@ -1663,7 +1663,8 @@ class Agent:
         return f"Now: {format_local(now, '%A %Y-%m-%d %H:%M')} ({now.tzname() or 'local time'})."
 
     async def _compose_system_prompt(
-        self, query: str | None = None, *, force_condensed: bool = False
+        self, query: str | None = None, *, force_condensed: bool = False,
+        quick_reply: bool = False,
     ) -> str:
         """Compose the full system prompt for a single chat turn.
 
@@ -1782,6 +1783,22 @@ class Agent:
                 )
 
         stable = self._stable_prefix or ""
+        if quick_reply:
+            # An explicit, tool-free turn does not need the entire skill
+            # catalog or capability inventory. Keep the complete identity,
+            # contract, profile, relationship and long-term memory; the
+            # ordinary volatile/relevant-memory path below still runs.
+            stable = build_stable_prefix(**{
+                **self._stable_prompt_inputs,
+                "skills_summary": None,
+                "connected_integrations": None,
+                "capabilities_text": (
+                    "# Quick reply\n\nNo tools are available in this turn. "
+                    "Answer from the supplied context and say when a live "
+                    "check or action would be needed."
+                ),
+                "skill_loader": None,
+            })
         volatile_kwargs = self._gather_volatile_kwargs()
         # Session B / P1b: when a user message is in hand (chat / chat_stream),
         # auto-retrieve a relevance-ranked `# Relevant Memories` block keyed on
@@ -2247,6 +2264,7 @@ class Agent:
         self, conversation_id: str, user_message: str,
         provenance: dict | None = None,
         model_override: str | None = None,
+        quick_reply: bool = False,
     ) -> str:
         """Non-streaming chat with tool use. Provider-independent.
 
@@ -2348,6 +2366,7 @@ class Agent:
         _effective_system = await self._compose_system_prompt(
             user_message,
             force_condensed=bool(_chat_profile["condensed"]) and not self._local_mode,
+            quick_reply=quick_reply,
         )
         # Move 3 follow-up (2026-05-11): when catalog/hybrid mode is on,
         # semantic-match the user message against active skills and append
@@ -2355,7 +2374,9 @@ class Agent:
         #
         # P4.7 Fix #3 (2026-05-17) — 200ms deadline on the matcher; fail
         # open to empty list when the embedder is slow.
-        _activated_skills = await self._resolve_skill_activation_with_deadline(user_message)
+        _activated_skills = (
+            [] if quick_reply else await self._resolve_skill_activation_with_deadline(user_message)
+        )
         _activation_suffix = self._render_skill_activation_suffix(_activated_skills)
         if _activation_suffix:
             _effective_system = _effective_system + "\n\n" + _activation_suffix
@@ -2385,7 +2406,7 @@ class Agent:
         _protocol_repair = ToolProtocolRepair(self._skill_loader)
         _include_tools = bool(_chat_profile["include_tools"]) or self._local_mode
         tool_defs = None
-        if _include_tools:
+        if _include_tools and not quick_reply:
             if self._registry:
                 tool_defs = self._registry.get_contract_filtered_definitions()
             else:
@@ -2500,7 +2521,10 @@ class Agent:
         # method for the main agent) and every REST caller would keep the old
         # in-turn behaviour — Rule 8 parity is not optional, and a gate that
         # only fires in the browser is a gate half the surfaces do not have.
-        _gate_ack = await self._gate_deliverable(conversation_id, user_message)
+        _gate_ack = (
+            await self._gate_deliverable(conversation_id, user_message)
+            if not quick_reply else ""
+        )
         if _gate_ack:
             await self._memory.add_message(conversation_id, "assistant", _gate_ack)
             return _gate_ack
@@ -3636,6 +3660,7 @@ class Agent:
         model_override: str | None = None,
         branch_group_id: str | None = None,
         agent_key: str | None = None,
+        quick_reply: bool = False,
     ) -> AsyncIterator[StreamChunk]:
         """Streaming chat with tool use support.
 
@@ -3918,6 +3943,7 @@ class Agent:
         _compose_task = asyncio.create_task(self._compose_system_prompt(
             store_message or user_message,
             force_condensed=bool(_chat_profile["condensed"]) and not self._local_mode,
+            quick_reply=quick_reply,
         ))
         # Store the clean version in conversation history (without prompt
         # guard envelopes), but send the full version to the LLM.
@@ -3985,7 +4011,9 @@ class Agent:
         # a slow embedder (Ollama queued behind heavy work) can't stall
         # TTFT. Sync helper unchanged for the 30+ unit tests that exercise
         # it directly.
-        _activated_skills = await self._resolve_skill_activation_with_deadline(user_message)
+        _activated_skills = (
+            [] if quick_reply else await self._resolve_skill_activation_with_deadline(user_message)
+        )
         _activation_suffix = self._render_skill_activation_suffix(_activated_skills)
         # Build the effective system prompt for this call.  The suffix
         # is NOT persisted — it only exists in the LLM call so that
@@ -4147,7 +4175,7 @@ class Agent:
         _protocol_repair = ToolProtocolRepair(self._skill_loader)
         _include_tools = bool(_chat_profile["include_tools"]) or self._local_mode
         tool_defs = None
-        if self._registry and self._tool_executor and not skip_tools and _include_tools:
+        if self._registry and self._tool_executor and not (skip_tools or quick_reply) and _include_tools:
             tool_defs = self._registry.get_contract_filtered_definitions()
         # Bot thread (A1): the bot sees ONLY its own effective tools — access
         # tier + skill grants under the contract ceiling — exactly what a
@@ -4390,8 +4418,11 @@ class Agent:
             # back on. Everything about when this fires is YAML
             # (_meta/deliverable-intent); every failure path returns None and
             # the ordinary turn runs exactly as before.
-            _ack = await self._gate_deliverable(
-                conversation_id, user_message, agent_key=agent_key,
+            _ack = (
+                await self._gate_deliverable(
+                    conversation_id, user_message, agent_key=agent_key,
+                )
+                if not quick_reply else ""
             )
             if _ack:
                 await _save_assistant_msg(_ack)

@@ -234,7 +234,7 @@ rusty_fork_test! {
                 let metrics = remote_id_list_metrics::RemoteIdListMetrics::new(
                     &statsig.options, &statsig.ops_stats,
                 );
-                metrics.record_cache_hit("members", Some(true), true);
+                metrics.record("members", "cache_hit");
                 metrics.record_rpc_latency("members", Some(Duration::ZERO), "answered");
                 entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
                 // The observer is blocked. A second cold list must still load on this call.

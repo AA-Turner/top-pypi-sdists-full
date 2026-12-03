@@ -24,7 +24,8 @@ class FootprintRunDetailPluginRecommendationsItem:
     Attributes:
         category (FootprintRunDetailPluginRecommendationsItemCategory):
         plugin (str):
-        replaces (list[str]):
+        replaces (list[str]): Third-party plugin folders it replaces. Empty when the row is offered only because a
+            hosted site is on a Footprint-Free line: ours are offered there even with nothing to replace (owner 2026-11-30).
         sites (list[FootprintRunDetailPluginRecommendationsItemSitesItem]):
     """
 

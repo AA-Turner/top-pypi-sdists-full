@@ -1,8 +1,10 @@
+import logging
 import re
 
 from ..constants import WHITESPACE_CODES, EOL, SP
 from ..exceptions import ParserException
 from ..types import *
+from ..types.xref import TYPE_FREE, TYPE_IN_USE
 
 from .base import BasicTypesParser
 
@@ -12,8 +14,10 @@ class BruteForceRecursion(Exception):
 
 
 class PDFParser(BasicTypesParser):
-    PDF_HEADER = re.compile(b"^%PDF-(\d\.\d)", re.MULTILINE)
-    IPS_HEADER = re.compile(b"^%IPS-Adobe-\d\.\d PDF-(\d\.\d)", re.MULTILINE)
+
+    xref_batch_size = 4096
+    PDF_HEADER = re.compile(br"^%PDF-(\d\.\d)", re.MULTILINE)
+    IPS_HEADER = re.compile(br"^%IPS-Adobe-\d\.\d PDF-(\d\.\d)", re.MULTILINE)
 
     @staticmethod
     def is_empty_line(bline):
@@ -105,6 +109,12 @@ class PDFParser(BasicTypesParser):
         1. Acrobat viewers require only that the header appear somewhere within the first 1024 bytes of the file
         2. Acrobat viewers will also accept a header in the form of
         %IPS-Adobe-N.n PDF-M.m
+
+        PDF 2.0 uses the same header syntax.
+
+        >>> f = b'%PDF-2.0\\nblablablanblablabla'
+        >>> PDFParser(f).pdf_header()
+        <PDF Header:v=2.0 (major=2, minor=0), offset=0)>
 
         >>> f = b'%PDF-1.6\\nblablablanblablabla'
         >>> PDFParser(f).pdf_header()
@@ -266,10 +276,51 @@ class PDFParser(BasicTypesParser):
         while self.current in b'0123456789':
             first_object, n_entries = self.xref_range()
             self.eol()
-            for i in range(n_entries):
-                offset, gen, flag = self.xref_entry()
-                xref.add_entry(XRefEntry(number=first_object + i, offset=offset, generation=gen, typ=flag))
+            for i, (offset, gen, typ) in enumerate(self.xref_entries(n_entries)):
+                xref.add_parsed_entry(first_object + i, offset, gen, typ)
         return xref
+
+    def xref_entries(self, n_entries):
+        file_position = self.buffer.fileobj.tell()
+        try:
+            file_size = self.buffer.fileobj.seek(0, 2)
+        finally:
+            self.buffer.fileobj.seek(file_position)
+        available = max(0, file_size - self.buffer.position)
+        if n_entries < 0 or n_entries > available // 5:
+            raise ParserException("Wrong xref range")
+
+        remaining = n_entries
+        while remaining:
+            state = self.get_state()
+            batch_entries = min(remaining, self.xref_batch_size)
+            batch_size = batch_entries * 20
+            available = max(0, file_size - self.buffer.position)
+            if batch_size > available:
+                for _ in range(remaining):
+                    yield self.xref_entry()
+                return
+            try:
+                data = self.read(batch_size)
+                for offset in range(0, len(data), 20):
+                    row = data[offset:offset + 20]
+                    if len(row) != 20 or row[10:11] != SP or row[16:17] != SP \
+                            or row[18:20].strip() \
+                            or not row[:10].isdigit() or not row[11:16].isdigit():
+                        raise ValueError
+                    if row[17:18] not in (b'n', b'f'):
+                        raise ValueError
+            except (TypeError, UnicodeDecodeError, ValueError):
+                self.set_state(state)
+                for _ in range(remaining):
+                    yield self.xref_entry()
+                return
+
+            for offset in range(0, len(data), 20):
+                row = data[offset:offset + 20]
+                typ = TYPE_IN_USE if row[17:18] == b'n' else TYPE_FREE
+                yield int(row[:10]), int(row[11:16]), typ
+            remaining -= batch_entries
 
     def body_element(self):
         """
@@ -307,14 +358,21 @@ class PDFParser(BasicTypesParser):
         return d1, d2
 
     def xref_entry(self):
-        data = b"".join([self.next() for _ in range(20)]).strip()
-        offset, gen, flag = data.split(b" ", 2)
+        parts = []
+        while len(parts) < 64 and not self.is_eol and not self.is_eof:
+            parts.append(self.next())
+        if len(parts) == 64 and not self.is_eol and not self.is_eof:
+            raise ParserException("Xref entry is too long")
+        data = b''.join(parts).strip()
+        if self.is_eol:
+            self.maybe_eol()
         try:
+            offset, gen, flag = data.split()
             offset, gen = int(offset), int(gen)
-            flag = flag.decode("utf-8")
-            if flag not in ('n', 'f'):
+            flag = flag.decode("ascii")
+            if offset < 0 or gen < 0 or flag not in ('n', 'f'):
                 raise ValueError()
-        except ValueError:
+        except (UnicodeDecodeError, ValueError):
             raise ParserException("Wrong xref entry: {}".format(data))
         return offset, gen, flag
 
@@ -349,19 +407,12 @@ class PDFParser(BasicTypesParser):
             pdfreader.exceptions.ParserException: %%EOF not found
         """
         self.reset(-1024)
-        window = b''
-        for _ in range(5):
-            window = self.prev() + window
-
-        n_read = len(window)
-
-        while n_read < 1024 and not self.is_eof:
-            if window == b"%%EOF":
-                break
-            window = self.prev() + window[:-1]
-            n_read += 1
-        else:
+        distance = self.buffer.rfind(b"%%EOF", max_bytes=1024)
+        if distance < 0:
             self.on_parser_error("%%EOF not found")
+        marker_position = self.buffer.position - distance
+        self.reset(marker_position)
+        self.prev()
         return True
 
     def xref_offset(self):
@@ -389,21 +440,11 @@ class PDFParser(BasicTypesParser):
         """
         self.seek_eof()
         token = b'startxref'
-        window = b''
-        for _ in range(len(token)):
-            window = self.prev() + window
-
-        n_read = len(window)
-
-        while not self.is_eof:
-            if window == token:
-                break
-            window = self.prev() + window[:-1]
-            n_read += 1
-        else:
+        distance = self.buffer.rfind(token)
+        if distance < 0:
             self.on_parser_error("startxref not found")
-
-        self.read(len(token) + 1)
+        marker_position = self.buffer.position - distance
+        self.reset(marker_position + len(token))
         self.maybe_spaces_or_comments()
         offset = self.non_negative_int()
         return offset
@@ -414,12 +455,16 @@ class RegistryPDFParser(PDFParser):
     def __init__(self, fileobj, registry, security_handler=None):
         super(RegistryPDFParser, self).__init__(fileobj)
         self.registry = registry
+        self._record_indirect_object_offsets = registry.cache_size is not None
+        self.registry.set_object_loader(self.locate_object)
         self.security_handler = security_handler
         self.header = self.pdf_header()
         self.trailer = self.pdf_trailer()
+        self.xref_index = XRef.build_lookup(self.trailer.xrefs)
         self.reset(self.header.offset)
         self.brute_force_state = self.get_state()
         self.brute_force_lookup_stack = []
+        self.xref_lookup_stack = set()
 
     def set_security_handler(self, handler):
         """
@@ -438,7 +483,10 @@ class RegistryPDFParser(PDFParser):
             raise ValueError("Security handler already set")
 
     def on_parsed_indirect_object(self, obj):
-        self.registry.register(obj)
+        offsets = getattr(self, '_parsed_indirect_object_offsets', (None, None))
+        self.registry.register(
+            obj, b_offset=offsets[0], e_offset=offsets[1]
+        )
 
     def decrypt_indirect_object_if_necessary(self, obj):
         if self.security_handler and isinstance(obj.val, (String, Stream, HexString)):
@@ -454,28 +502,50 @@ class RegistryPDFParser(PDFParser):
 
     def locate_object_by_xref(self, num, gen):
         """ Locate by xref """
-        for xref in self.trailer.xrefs:
-            # try to find in-use object
-            xre = xref.in_use.get(num)
-            if xre and xre.generation == gen:
+        key = (num, gen)
+        if key in self.xref_lookup_stack:
+            return self.registry.get(num, gen)
+
+        xre = self.xref_index.get(num)
+        if xre is None or xre.is_free or xre.is_unknown or xre.generation != gen:
+            return self.registry.get(num, gen)
+
+        self.xref_lookup_stack.add(key)
+        try:
+            if xre.is_in_use:
                 try:
                     self.reset(xre.offset)
                     self.indirect_object()
                 except ParserException:
                     pass
-                if self.registry.is_registered(num, gen):
-                    break
-            # Try to find a compressed object
-            xre = xref.compressed.get(num)
-            if xre and xre.generation == gen:
-                # Need to locate Object Stream in order to locate a compressed object
-                if xre.number != num:
-                    # Avoid infinite loops when compressed object is not listed on xref
-                    # See https://github.com/maxpmaxp/pdfreader/issues/16
-                    self.locate_object(xre.number, xre.generation)
-                    if self.registry.is_registered(num, gen):
-                        break
+            elif xre.is_compressed and xre.object_stream_number != num:
+                # Avoid infinite loops when compressed object is not listed on xref.
+                # See https://github.com/maxpmaxp/pdfreader/issues/16
+                object_stream_entry = self.xref_index.get(
+                    xre.object_stream_number)
+                object_stream_generation = object_stream_entry.generation \
+                    if object_stream_entry is not None else 0
+                self.locate_object(
+                    xre.object_stream_number, object_stream_generation)
+        finally:
+            self.xref_lookup_stack.remove(key)
 
+        return self.registry.get(num, gen)
+
+    def locate_object_by_registry_offset(self, num, gen):
+        """Reload a previously scanned object without restarting brute force."""
+        offsets = self.registry.indirect_object_offsets.get((num, gen))
+        if offsets is None or offsets[0] is None:
+            return None
+
+        saved_state = self.get_state()
+        try:
+            self.reset(offsets[0])
+            self.indirect_object()
+        except ParserException:
+            return None
+        finally:
+            self.set_state(saved_state)
         return self.registry.get(num, gen)
 
 
@@ -497,9 +567,29 @@ class RegistryPDFParser(PDFParser):
         :return: instance of one of supported PDF types (incl. null object) if found, null object otherwise.
                  Doesn't resolve indirect references.
         """
+        xre = self.xref_index.get(num)
+        if xre is not None and xre.is_unknown:
+            return null
+        shadows_older = xre is not None and getattr(
+            xre, '_shadows_older_revision', False
+        )
+        tombstone = xre is not None and (
+            xre.is_free or xre.is_unknown or xre.generation != gen
+        )
+        if shadows_older and tombstone:
+            return null
+
         # locate in registry
-        obj = self.locate_object_in_registry(num, gen) or self.locate_object_by_xref(num, gen)
-        if obj:
+        obj = self.locate_object_in_registry(num, gen)
+        if self.registry.is_registered(num, gen):
+            return obj
+
+        obj = self.locate_object_by_xref(num, gen)
+        if self.registry.is_registered(num, gen):
+            return obj
+
+        obj = self.locate_object_by_registry_offset(num, gen)
+        if self.registry.is_registered(num, gen):
             return obj
 
         while not self.registry.is_registered(num, gen):
@@ -508,6 +598,9 @@ class RegistryPDFParser(PDFParser):
             try:
                 self.brute_force_lookup_stack.append((num, gen))
                 _ = self.next_brute_force_object()
+                # A newly discovered object stream may now index the requested
+                # compressed object without eagerly registering its siblings.
+                self.registry.get(num, gen)
             except ParserException:
                 # treat not-found objects as nulls
                 logging.exception("!!!Failed to locate {} {}: assuming null".format(num, gen))
@@ -558,14 +651,19 @@ class RegistryPDFParser(PDFParser):
         chunk_len = len(expected_obj)
         obj_header = self.read(chunk_len)
 
-        while obj_header != expected_obj:
-            self.skip_backwards_until(b"endobj")
-            self.skip_backwards_until(b"endobj")
-            self.read(6)
-            self.maybe_spaces_or_comments()
-            obj_header = self.read(chunk_len)
-            if len(obj_header) < chunk_len:
-                return
+        try:
+            while obj_header != expected_obj:
+                self.skip_backwards_until(b"endobj")
+                self.skip_backwards_until(b"endobj")
+                self.read(6)
+                self.maybe_spaces_or_comments()
+                obj_header = self.read(chunk_len)
+                if len(obj_header) < chunk_len:
+                    return
+        except TypeError:
+            # Issue 135: https://github.com/maxpmaxp/pdfreader/issues/135
+            logging.debug("Failed to locate backwards from trailer")
+            return
 
         self.read_backward(chunk_len)
         obj = self.indirect_object()
@@ -577,28 +675,22 @@ class RegistryPDFParser(PDFParser):
         """ This method is just an attempt to locate end of the current object, and may get broken by some
             specific example. Makes sense for brute-force objects lookup only
         """
-        token = self.read(6)
-        while token != b"endobj":
-            token = token[1:] + self.read(1)
+        if not self.buffer.skip_until(b"endobj"):
+            self.on_parser_error("endobj expected")
         self.maybe_spaces_or_comments()
 
     def skip_backwards_until(self, s):
         self.prev()
-        l = len(s)
-        token = self.read_backward(l)
-        while token != s:
-            token = self.prev() + token[:-1]
-        self.next()
+        if not self.buffer.skip_backwards_until(s):
+            raise TypeError("{} not found".format(s))
 
     def skip_until_prev_indirect_object(self):
         """ This method is just an attempt to locate end of the current object, and may get broken by some
             specific example. Makes sense for brute-force objetcs lookup only
         """
         self.prev()
-        token = self.read_backward(6)
-        while token != b"endobj":
-            token = self.prev() + token[:-1]
-        self.next()
+        if not self.buffer.skip_backwards_until(b"endobj"):
+            raise TypeError("endobj not found")
         self.read(6)
         self.maybe_spaces_or_comments()
 
@@ -615,10 +707,21 @@ class RegistryPDFParser(PDFParser):
         return res
 
     def indirect_object(self):
+        if not self._record_indirect_object_offsets:
+            obj = super(RegistryPDFParser, self).indirect_object()
+            obj = self.decrypt_indirect_object_if_necessary(obj)
+            self.on_parsed_indirect_object(obj)
+            return obj
+        begin_offset = self.buffer.position
         obj = super(RegistryPDFParser, self).indirect_object()
+        end_offset = self.buffer.position
         obj = self.decrypt_indirect_object_if_necessary(obj)
         # handle all known indirect objects
-        self.on_parsed_indirect_object(obj)
+        self._parsed_indirect_object_offsets = (begin_offset, end_offset)
+        try:
+            self.on_parsed_indirect_object(obj)
+        finally:
+            del self._parsed_indirect_object_offsets
         return obj
 
 

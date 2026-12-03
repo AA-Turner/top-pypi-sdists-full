@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ..sampling import MAX_POLL_RPCS, MAX_SAMPLING_BATCH, STREAM_WINDOW_BYTES
+from ..sampling import TransportOptions
 
 
 def _integer(value, name, minimum=0):
@@ -289,8 +289,71 @@ class Admission:
 
 
 @dataclass(frozen=True)
+class Batching:
+    """Choose which finished reward groups fill each training batch.
+
+    With ``order="completion"`` (the default) a batch takes the groups that
+    finish first, oldest admission first among those finished. When rollouts
+    take very different times this favors short rollouts: the first batches of
+    a run, and the first batches after a resume, hold mostly the fastest
+    groups.
+
+    With ``order="admission"`` a batch takes finished groups in admission
+    order, oldest first, from a window of the oldest ``groups_per_step + K``
+    outstanding groups, where ``K = floor(max_skipped_group_ratio ×
+    groups_per_step)``. A batch therefore passes over at most ``K`` unfinished
+    groups admitted before the ones it trains on, and the trainer waits while
+    more of the oldest groups are still sampling. The first update therefore
+    waits for most of the first groups admitted, which gives the run a
+    burn-in.
+    Groups the staleness bound requires in a batch are always in its window.
+    Groups that finish and wait to train do not count against
+    ``Admission.ahead``, so sampling continues while the trainer waits;
+    every outstanding group still has to train within ``max_staleness``.
+    Resumed groups keep their admission order, including rollouts that
+    restart from their reset.
+
+    Attributes:
+        order: ``"completion"`` or ``"admission"``.
+        max_skipped_group_ratio: Admission order only: unfinished, older
+            groups a batch may pass over, as a fraction of
+            ``groups_per_step`` (rounded down). ``0`` trains exactly the
+            oldest ``groups_per_step`` groups. Values above 1 are allowed and
+            widen the window to more than one batch beyond it; the larger the
+            ratio, the closer the order is to completion order. Completion
+            order ignores it.
+    """
+
+    order: Literal["completion", "admission"] = "completion"
+    max_skipped_group_ratio: float = 0.25
+
+    def __post_init__(self):
+        if self.order not in {"completion", "admission"}:
+            raise ValueError("Batching order must be completion or admission")
+        ratio = self.max_skipped_group_ratio
+        if (
+            isinstance(ratio, bool)
+            or not isinstance(ratio, int | float)
+            or not math.isfinite(ratio)
+            or ratio < 0
+        ):
+            raise ValueError("max_skipped_group_ratio must be finite and >= 0")
+        object.__setattr__(self, "max_skipped_group_ratio", float(ratio))
+
+    def skipped_groups(self, groups_per_step):
+        """Unfinished groups a batch may pass, or None for completion order."""
+        if self.order == "completion":
+            return None
+        # Round first so that, e.g., 0.29 × 100 gives 29, not 28.
+        return math.floor(round(self.max_skipped_group_ratio * groups_per_step, 9))
+
+
+@dataclass(frozen=True)
 class Schedule:
-    """Client-side sampling transport and queue limits.
+    """Client-side sampling batching and queue limits.
+
+    How results come back is set on the client with
+    ``river_client.TransportOptions``.
 
     Attributes:
         window: Seconds to gather ready prompts into a sampling batch.
@@ -304,14 +367,11 @@ class Schedule:
         admit_ahead: Deprecated; use ``Admission.ahead``.
         priority: Ready-queue ordering policy.
         oversample_factor: Deprecated; use ``Admission.oversample``.
-        max_poll_rpcs: Most concurrent result-retrieval streams for native
-            sampling. None scales with the outstanding prompts so one sweep
-            asks after all of them: ``ceil(max_sample_requests / 128)``,
-            clamped to 4..64. Set it only to lower that on a client short of
-            memory; each stream can buffer about ``stream_window_bytes`` plus
-            two results.
-        stream_window_bytes: Per-stream HTTP/2 read-ahead for result
-            retrieval. Lower it only on a client short of memory.
+        max_poll_rpcs: Deprecated; use ``TransportOptions.max_poll_rpcs``.
+            When set, overrides the client's value for this engine.
+        stream_window_bytes: Deprecated; use
+            ``TransportOptions.stream_window_bytes``. When set, overrides the
+            client's value for this engine.
     """
 
     window: float = 0.01
@@ -328,19 +388,27 @@ class Schedule:
     admit_ahead: int | None = None
     priority: Literal["fifo", "predicted_length"] = "fifo"
     oversample_factor: float | None = None
-    # Appended after the existing fields to keep positional construction.
+    # Deprecated transport fields from 0.23.0, kept last so positional
+    # construction keeps its meaning. None leaves the client's value.
     max_poll_rpcs: int | None = None
-    stream_window_bytes: int = STREAM_WINDOW_BYTES
+    stream_window_bytes: int | None = None
 
     def __post_init__(self):
         if self.window < 0 or not math.isfinite(self.window):
             raise ValueError("window must be finite and nonnegative")
         for name in ("max_batch", "max_batch_bytes", "concurrency", "max_rpc_workers"):
             _integer(getattr(self, name), name, 1)
-        for name in ("max_sample_requests", "max_poll_rpcs"):
-            if getattr(self, name) is not None:
-                _integer(getattr(self, name), name, 1)
-        _integer(self.stream_window_bytes, "stream_window_bytes", 1)
+        if self.max_sample_requests is not None:
+            _integer(self.max_sample_requests, "max_sample_requests", 1)
+        if self._transport_overrides:
+            TransportOptions(**self._transport_overrides)  # validates
+            warnings.warn(
+                "Schedule.max_poll_rpcs and stream_window_bytes are deprecated and "
+                "will be removed in a future river-client release; use "
+                "river_client.Client(transport=river_client.TransportOptions(...)).",
+                FutureWarning,
+                stacklevel=3,
+            )
         if self.admit_ahead is not None:
             _integer(self.admit_ahead, "admit_ahead")
         if self.priority not in {"fifo", "predicted_length"}:
@@ -359,11 +427,20 @@ class Schedule:
             )
 
     @property
+    def _transport_overrides(self) -> dict[str, int]:
+        """The deprecated transport fields that were set."""
+        return {
+            name: getattr(self, name)
+            for name in ("max_poll_rpcs", "stream_window_bytes")
+            if getattr(self, name) is not None
+        }
+
+    @property
     def poll_rpc_limit(self):
-        if self.max_poll_rpcs is not None:
-            return self.max_poll_rpcs
-        streams = -(-self.sample_request_limit // MAX_SAMPLING_BATCH)
-        return min(MAX_POLL_RPCS, max(4, streams))
+        """Deprecated; ``TransportOptions.poll_rpc_limit`` with this schedule."""
+        return TransportOptions(max_poll_rpcs=self.max_poll_rpcs).poll_rpc_limit(
+            self.sample_request_limit
+        )
 
     @property
     def sample_request_limit(self):

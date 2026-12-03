@@ -595,13 +595,71 @@ class AsyncRemotePolicy:
                 "oldest first: [] for an episode's first call",
             )
         history.replay_from_request()
+        transport = self._connection.transport
+        can_batch = (
+            history.sends_ahead
+            and HISTORY_FRAMES_CAPABILITY in getattr(transport, "capabilities", ())
+            and callable(getattr(transport, "send_history_batch", None))
+            and "send_history_frames" not in getattr(transport, "__dict__", {})
+        )
+        if not can_batch:
+            for index, seen in enumerate(executed):
+                if index:
+                    history.executed()
+                    await self.push_history(seen)
+                else:
+                    # The last request's own step: its frames are on the server already.
+                    history.push(seen)
+            history.executed()
+            return history.window(observation)
+
+        self._raise_history_error()
+        send_key = getattr(history, "send_key", None)
+        pending: list[tuple[int, asyncio.Future[dict[str, bytes]]]] = []
+
+        def encode(snapshot: Any) -> dict[str, bytes]:
+            with wire.wire_image(self.wire_image, per_camera=self.wire_images):
+                return wire.encoded_frames(snapshot)
+
         for index, seen in enumerate(executed):
-            if index:
-                history.executed()
-                await self.push_history(seen)
-            else:
+            if not index:
                 # The last request's own step: its frames are on the server already.
                 history.push(seen)
+                continue
+            history.executed()
+            key = send_key() if send_key is not None else time.time_ns()
+            if key is None:
+                history.push(seen)
+                continue
+            try:
+                snapshot = _detached(seen)
+            except _NotDetached:
+                encoded: asyncio.Future[dict[str, bytes]] = (
+                    asyncio.get_running_loop().create_future()
+                )
+                encoded.set_result(encode(seen))
+            else:
+                encoded = self._hand_off(lambda snap=snapshot: encode(snap))
+            pending.append((key, encoded))
+            history.push(seen, key=key)
+
+        if pending:
+            async def send_batch() -> None:
+                items: list[tuple[int, dict[str, bytes], int | None]] = []
+                for key, fut in pending:
+                    try:
+                        frames = await fut
+                    except Exception as exc:  # the caller's frames: raised at its next call
+                        self._history_error = self._history_error or exc
+                        return
+                    items.append((key, frames, None))
+                with suppress(Exception):  # a failed send only costs context: the server pads
+                    await transport.send_history_batch(items)
+
+            task = asyncio.create_task(send_batch())
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+
         history.executed()
         return history.window(observation)
 

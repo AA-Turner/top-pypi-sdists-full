@@ -78,15 +78,15 @@ def sync_detailed(
 ) -> Response[Error | ListAdsPlacementGoalsResponse200]:
     """Every top-of-page goal, measured, diagnosed and priced (za-187).
 
-     Gated on `ads.view`. One row per campaign with a top-of-page goal (docs/1006 §47) — its main
-    keywords, the target share of the top (`top`) or absolute top (`absolute_top`) of the page, the max
-    CPC and daily budget (0: priced for you) — and `report`, the daily audit's latest reading: the
-    measured share and verdict (`on_target` / `off_target` / `no_data`) and, below target, the `causes`
-    in order (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and
-    `budget`) with each fix, and the priced `proposals` (Target impression share with a max CPC from the
-    network's own top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page
-    clicks a day; or `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the
-    Search campaigns a goal can be set on. Never a network call in the request; at most 500.
+     Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
+    share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
+    (0: priced for you) — and `report`, the daily audit's latest reading: the measured share and verdict
+    (`on_target` / `off_target` / `no_data`) and, below target, the `causes` in order
+    (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and `budget`) with
+    each fix, and the priced `proposals` (Target impression share with a max CPC from the network's own
+    top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page clicks a day; or
+    `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the Search campaigns a
+    goal can be set on. Never a network call in the request; at most 500.
 
     Args:
         connection_id (UUID):
@@ -117,15 +117,15 @@ def sync(
 ) -> Error | ListAdsPlacementGoalsResponse200 | None:
     """Every top-of-page goal, measured, diagnosed and priced (za-187).
 
-     Gated on `ads.view`. One row per campaign with a top-of-page goal (docs/1006 §47) — its main
-    keywords, the target share of the top (`top`) or absolute top (`absolute_top`) of the page, the max
-    CPC and daily budget (0: priced for you) — and `report`, the daily audit's latest reading: the
-    measured share and verdict (`on_target` / `off_target` / `no_data`) and, below target, the `causes`
-    in order (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and
-    `budget`) with each fix, and the priced `proposals` (Target impression share with a max CPC from the
-    network's own top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page
-    clicks a day; or `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the
-    Search campaigns a goal can be set on. Never a network call in the request; at most 500.
+     Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
+    share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
+    (0: priced for you) — and `report`, the daily audit's latest reading: the measured share and verdict
+    (`on_target` / `off_target` / `no_data`) and, below target, the `causes` in order
+    (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and `budget`) with
+    each fix, and the priced `proposals` (Target impression share with a max CPC from the network's own
+    top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page clicks a day; or
+    `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the Search campaigns a
+    goal can be set on. Never a network call in the request; at most 500.
 
     Args:
         connection_id (UUID):
@@ -151,15 +151,15 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsPlacementGoalsResponse200]:
     """Every top-of-page goal, measured, diagnosed and priced (za-187).
 
-     Gated on `ads.view`. One row per campaign with a top-of-page goal (docs/1006 §47) — its main
-    keywords, the target share of the top (`top`) or absolute top (`absolute_top`) of the page, the max
-    CPC and daily budget (0: priced for you) — and `report`, the daily audit's latest reading: the
-    measured share and verdict (`on_target` / `off_target` / `no_data`) and, below target, the `causes`
-    in order (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and
-    `budget`) with each fix, and the priced `proposals` (Target impression share with a max CPC from the
-    network's own top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page
-    clicks a day; or `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the
-    Search campaigns a goal can be set on. Never a network call in the request; at most 500.
+     Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
+    share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
+    (0: priced for you) — and `report`, the daily audit's latest reading: the measured share and verdict
+    (`on_target` / `off_target` / `no_data`) and, below target, the `causes` in order
+    (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and `budget`) with
+    each fix, and the priced `proposals` (Target impression share with a max CPC from the network's own
+    top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page clicks a day; or
+    `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the Search campaigns a
+    goal can be set on. Never a network call in the request; at most 500.
 
     Args:
         connection_id (UUID):
@@ -188,15 +188,15 @@ async def asyncio(
 ) -> Error | ListAdsPlacementGoalsResponse200 | None:
     """Every top-of-page goal, measured, diagnosed and priced (za-187).
 
-     Gated on `ads.view`. One row per campaign with a top-of-page goal (docs/1006 §47) — its main
-    keywords, the target share of the top (`top`) or absolute top (`absolute_top`) of the page, the max
-    CPC and daily budget (0: priced for you) — and `report`, the daily audit's latest reading: the
-    measured share and verdict (`on_target` / `off_target` / `no_data`) and, below target, the `causes`
-    in order (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and
-    `budget`) with each fix, and the priced `proposals` (Target impression share with a max CPC from the
-    network's own top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page
-    clicks a day; or `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the
-    Search campaigns a goal can be set on. Never a network call in the request; at most 500.
+     Gated on `ads.view`. One row per campaign with a top-of-page goal — its main keywords, the target
+    share of the top (`top`) or absolute top (`absolute_top`) of the page, the max CPC and daily budget
+    (0: priced for you) — and `report`, the daily audit's latest reading: the measured share and verdict
+    (`on_target` / `off_target` / `no_data`) and, below target, the `causes` in order
+    (`missing_keywords`, `ad_relevance`, `landing_page`, `expected_ctr`, then `bid` and `budget`) with
+    each fix, and the priced `proposals` (Target impression share with a max CPC from the network's own
+    top-of-page bid estimates; the budget that buys about `min_top_clicks` top-of-page clicks a day; or
+    `concentrate` when the monthly ceiling cannot fund it as well). `campaigns`: the Search campaigns a
+    goal can be set on. Never a network call in the request; at most 500.
 
     Args:
         connection_id (UUID):

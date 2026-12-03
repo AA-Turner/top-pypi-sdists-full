@@ -1,7 +1,7 @@
-"""Narrowing the values a generated model may leave unset.
+"""Helpers that narrow the values that a generated model can leave unset.
 
-A leaf module: every entity parses the same handful of shapes, so the checks
-live here rather than once per domain module.
+A leaf module: every entity parses the same few shapes, so the checks are here
+and not in each domain module.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 
 
 def text(value: Any) -> str | None:
-    """Narrow one of the many strings the generated model may leave unset.
+    """Narrow one of the many strings that the generated model can leave unset.
 
     Args:
         value: What the payload carries.
@@ -24,7 +24,7 @@ def text(value: Any) -> str | None:
 
 
 def whole(value: Any) -> int | None:
-    """Narrow a nullable counter the generated model may leave unset.
+    """Narrow a nullable counter that the generated model can leave unset.
 
     Args:
         value: What the payload carries.
@@ -36,7 +36,7 @@ def whole(value: Any) -> int | None:
 
 
 def moment(value: Any) -> datetime | None:
-    """Narrow a nullable timestamp the generated model may leave unset.
+    """Narrow a nullable timestamp that the generated model can leave unset.
 
     Args:
         value: What the payload carries.
@@ -48,14 +48,14 @@ def moment(value: Any) -> datetime | None:
 
 
 def data(value: Any) -> Any:
-    """Narrow a job-defined value the generated model may leave unset.
+    """Narrow a job-defined value that the generated model can leave unset.
 
     Args:
         value: What the payload carries.
 
     Returns:
-        The value as JSON carried it, or ``None`` when it was unset. Admits
-        every JSON shape by type, so a falsy result — ``0``, ``false``, ``[]``
-        — survives where a truthiness test would drop it.
+        The value as JSON carried it, or ``None`` when it was unset. It admits
+        every JSON shape by type, so a falsy result (``0``, ``false``, ``[]``)
+        survives. A truthiness test drops such a result.
     """
     return value if isinstance(value, (str, int, float, list, dict)) else None

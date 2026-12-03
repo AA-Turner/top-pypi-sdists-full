@@ -78,7 +78,7 @@ def sync_detailed(
     """List purchasable services.
 
      The extras (services) catalog — DB maintenance, SSL setup, managed migration, malware cleanup, and
-    more (docs/26). Optionally filtered to those offered on a product line. Requires `billing.view`.
+    more. Optionally filtered to those offered on a product line. Requires `billing.view`.
 
     **`price` is in the org's billing currency** (`Organization.default_currency`, CHK-D r10: an org's
     orders are priced in the purse its credit sits in, so credit can pay them); only when the org cannot
@@ -87,7 +87,7 @@ def sync_detailed(
     cached FX rates and `price.currency` reports the code actually used — which falls back to the base
     currency when the requested one has no stored rate, rather than labelling an unconverted amount with
     the requested symbol. `purchaseExtra` applies the **same** conversion and captures it, so the amount
-    shown here is the amount billed (#471).
+    shown here is the amount billed.
 
     Args:
         product_line (str | Unset):
@@ -122,7 +122,7 @@ def sync(
     """List purchasable services.
 
      The extras (services) catalog — DB maintenance, SSL setup, managed migration, malware cleanup, and
-    more (docs/26). Optionally filtered to those offered on a product line. Requires `billing.view`.
+    more. Optionally filtered to those offered on a product line. Requires `billing.view`.
 
     **`price` is in the org's billing currency** (`Organization.default_currency`, CHK-D r10: an org's
     orders are priced in the purse its credit sits in, so credit can pay them); only when the org cannot
@@ -131,7 +131,7 @@ def sync(
     cached FX rates and `price.currency` reports the code actually used — which falls back to the base
     currency when the requested one has no stored rate, rather than labelling an unconverted amount with
     the requested symbol. `purchaseExtra` applies the **same** conversion and captures it, so the amount
-    shown here is the amount billed (#471).
+    shown here is the amount billed.
 
     Args:
         product_line (str | Unset):
@@ -161,7 +161,7 @@ async def asyncio_detailed(
     """List purchasable services.
 
      The extras (services) catalog — DB maintenance, SSL setup, managed migration, malware cleanup, and
-    more (docs/26). Optionally filtered to those offered on a product line. Requires `billing.view`.
+    more. Optionally filtered to those offered on a product line. Requires `billing.view`.
 
     **`price` is in the org's billing currency** (`Organization.default_currency`, CHK-D r10: an org's
     orders are priced in the purse its credit sits in, so credit can pay them); only when the org cannot
@@ -170,7 +170,7 @@ async def asyncio_detailed(
     cached FX rates and `price.currency` reports the code actually used — which falls back to the base
     currency when the requested one has no stored rate, rather than labelling an unconverted amount with
     the requested symbol. `purchaseExtra` applies the **same** conversion and captures it, so the amount
-    shown here is the amount billed (#471).
+    shown here is the amount billed.
 
     Args:
         product_line (str | Unset):
@@ -203,7 +203,7 @@ async def asyncio(
     """List purchasable services.
 
      The extras (services) catalog — DB maintenance, SSL setup, managed migration, malware cleanup, and
-    more (docs/26). Optionally filtered to those offered on a product line. Requires `billing.view`.
+    more. Optionally filtered to those offered on a product line. Requires `billing.view`.
 
     **`price` is in the org's billing currency** (`Organization.default_currency`, CHK-D r10: an org's
     orders are priced in the purse its credit sits in, so credit can pay them); only when the org cannot
@@ -212,7 +212,7 @@ async def asyncio(
     cached FX rates and `price.currency` reports the code actually used — which falls back to the base
     currency when the requested one has no stored rate, rather than labelling an unconverted amount with
     the requested symbol. `purchaseExtra` applies the **same** conversion and captures it, so the amount
-    shown here is the amount billed (#471).
+    shown here is the amount billed.
 
     Args:
         product_line (str | Unset):

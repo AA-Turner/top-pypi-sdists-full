@@ -110,9 +110,9 @@ def sync_detailed(
     on's price now joins the machine's subscription (priced into the cart line at order, moved from the
     next period when taken later), so this no longer spends Zinn®'s money and bills nobody.
 
-    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17
-    (`docs/136` §2e) — `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites,
-    and does not commit the organisation to a recurring licence.
+    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17 —
+    `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites, and does not
+    commit the organisation to a recurring licence.
 
     ⛔ **A machine with no subscription is refused `422`** unless the caller also holds
     `billing.entitlement.manage`. Nothing would charge for the add-on there — that is the staff "on the
@@ -126,9 +126,9 @@ def sync_detailed(
     `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
     needed: the install signs in with the server's own pinned login.
 
-    ⭐ **Staff move access (`docs/1104` §7).** Staff acting through a staff-arranged delegation (`X-Zinn-
-    Org` names the account) may buy with `billing.entitlement.manage` alone, in that one account only,
-    and the add-on is then **forced on the house**: a machine that has a subscription is refused `422`
+    ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
+    account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
+    is then **forced on the house**: a machine that has a subscription is refused `422`
     `refusal.computeAddon.delegationBillableMachine`, because an add-on there would move the customer's
     recurring price. Audited with `staff_delegation_id` and `on_the_house: true`.
 
@@ -136,8 +136,8 @@ def sync_detailed(
     STANDS, AND THE DATA ON IT IS NOT TOUCHED.** Until 2026-08-31 this endpoint refused every one of
     them with a sentence about rebuilding the disk. That sentence described a limitation of **cloud-
     init**, which runs only at create, and not of Plesk or CloudLinux — both of which ship installers
-    whose documented purpose is converting a server that is already running. `docs/314` carries the
-    vendor evidence.
+    whose documented purpose is converting a server that is already running. carries the vendor
+    evidence.
 
     Such a request starts a Temporal workflow and answers `201` with `state` of `installing` (or
     `queued`, when a pooled licence is out of stock). The client polls `GET` for `install_step`. Plesk
@@ -145,10 +145,10 @@ def sync_detailed(
 
     ⛔⛔ **It requires `access` — one-time root credentials — and it is refused `422` without them.** This
     range hands SSH keys to the *customer* at build and the platform holds no key to any machine on it,
-    so there is no standing credential to reach a running box with, and `docs/127` D4 chose deliberately
-    never to create one. The credential is written to Vault under a path scoped to this one assignment,
-    read only inside the install activities, kept out of the workflow history, and **deleted on every
-    terminal outcome** — success, failure or refusal.
+    so there is no standing credential to reach a running box with, and D4 chose deliberately never to
+    create one. The credential is written to Vault under a path scoped to this one assignment, read only
+    inside the install activities, kept out of the workflow history, and **deleted on every terminal
+    outcome** — success, failure or refusal.
 
     ⛔ **A genuinely build-only add-on is still refused `422`** with a sentence naming the remedy.
     Nothing in the catalogue is build-only today; the refusal is kept for the day something is.
@@ -159,7 +159,7 @@ def sync_detailed(
     moment differs, and at order time a refusal still reaches the customer before they have committed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BuyComputeServerAddOnBody):
 
@@ -197,9 +197,9 @@ def sync(
     on's price now joins the machine's subscription (priced into the cart line at order, moved from the
     next period when taken later), so this no longer spends Zinn®'s money and bills nobody.
 
-    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17
-    (`docs/136` §2e) — `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites,
-    and does not commit the organisation to a recurring licence.
+    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17 —
+    `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites, and does not
+    commit the organisation to a recurring licence.
 
     ⛔ **A machine with no subscription is refused `422`** unless the caller also holds
     `billing.entitlement.manage`. Nothing would charge for the add-on there — that is the staff "on the
@@ -213,9 +213,9 @@ def sync(
     `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
     needed: the install signs in with the server's own pinned login.
 
-    ⭐ **Staff move access (`docs/1104` §7).** Staff acting through a staff-arranged delegation (`X-Zinn-
-    Org` names the account) may buy with `billing.entitlement.manage` alone, in that one account only,
-    and the add-on is then **forced on the house**: a machine that has a subscription is refused `422`
+    ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
+    account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
+    is then **forced on the house**: a machine that has a subscription is refused `422`
     `refusal.computeAddon.delegationBillableMachine`, because an add-on there would move the customer's
     recurring price. Audited with `staff_delegation_id` and `on_the_house: true`.
 
@@ -223,8 +223,8 @@ def sync(
     STANDS, AND THE DATA ON IT IS NOT TOUCHED.** Until 2026-08-31 this endpoint refused every one of
     them with a sentence about rebuilding the disk. That sentence described a limitation of **cloud-
     init**, which runs only at create, and not of Plesk or CloudLinux — both of which ship installers
-    whose documented purpose is converting a server that is already running. `docs/314` carries the
-    vendor evidence.
+    whose documented purpose is converting a server that is already running. carries the vendor
+    evidence.
 
     Such a request starts a Temporal workflow and answers `201` with `state` of `installing` (or
     `queued`, when a pooled licence is out of stock). The client polls `GET` for `install_step`. Plesk
@@ -232,10 +232,10 @@ def sync(
 
     ⛔⛔ **It requires `access` — one-time root credentials — and it is refused `422` without them.** This
     range hands SSH keys to the *customer* at build and the platform holds no key to any machine on it,
-    so there is no standing credential to reach a running box with, and `docs/127` D4 chose deliberately
-    never to create one. The credential is written to Vault under a path scoped to this one assignment,
-    read only inside the install activities, kept out of the workflow history, and **deleted on every
-    terminal outcome** — success, failure or refusal.
+    so there is no standing credential to reach a running box with, and D4 chose deliberately never to
+    create one. The credential is written to Vault under a path scoped to this one assignment, read only
+    inside the install activities, kept out of the workflow history, and **deleted on every terminal
+    outcome** — success, failure or refusal.
 
     ⛔ **A genuinely build-only add-on is still refused `422`** with a sentence naming the remedy.
     Nothing in the catalogue is build-only today; the refusal is kept for the day something is.
@@ -246,7 +246,7 @@ def sync(
     moment differs, and at order time a refusal still reaches the customer before they have committed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BuyComputeServerAddOnBody):
 
@@ -279,9 +279,9 @@ async def asyncio_detailed(
     on's price now joins the machine's subscription (priced into the cart line at order, moved from the
     next period when taken later), so this no longer spends Zinn®'s money and bills nobody.
 
-    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17
-    (`docs/136` §2e) — `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites,
-    and does not commit the organisation to a recurring licence.
+    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17 —
+    `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites, and does not
+    commit the organisation to a recurring licence.
 
     ⛔ **A machine with no subscription is refused `422`** unless the caller also holds
     `billing.entitlement.manage`. Nothing would charge for the add-on there — that is the staff "on the
@@ -295,9 +295,9 @@ async def asyncio_detailed(
     `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
     needed: the install signs in with the server's own pinned login.
 
-    ⭐ **Staff move access (`docs/1104` §7).** Staff acting through a staff-arranged delegation (`X-Zinn-
-    Org` names the account) may buy with `billing.entitlement.manage` alone, in that one account only,
-    and the add-on is then **forced on the house**: a machine that has a subscription is refused `422`
+    ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
+    account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
+    is then **forced on the house**: a machine that has a subscription is refused `422`
     `refusal.computeAddon.delegationBillableMachine`, because an add-on there would move the customer's
     recurring price. Audited with `staff_delegation_id` and `on_the_house: true`.
 
@@ -305,8 +305,8 @@ async def asyncio_detailed(
     STANDS, AND THE DATA ON IT IS NOT TOUCHED.** Until 2026-08-31 this endpoint refused every one of
     them with a sentence about rebuilding the disk. That sentence described a limitation of **cloud-
     init**, which runs only at create, and not of Plesk or CloudLinux — both of which ship installers
-    whose documented purpose is converting a server that is already running. `docs/314` carries the
-    vendor evidence.
+    whose documented purpose is converting a server that is already running. carries the vendor
+    evidence.
 
     Such a request starts a Temporal workflow and answers `201` with `state` of `installing` (or
     `queued`, when a pooled licence is out of stock). The client polls `GET` for `install_step`. Plesk
@@ -314,10 +314,10 @@ async def asyncio_detailed(
 
     ⛔⛔ **It requires `access` — one-time root credentials — and it is refused `422` without them.** This
     range hands SSH keys to the *customer* at build and the platform holds no key to any machine on it,
-    so there is no standing credential to reach a running box with, and `docs/127` D4 chose deliberately
-    never to create one. The credential is written to Vault under a path scoped to this one assignment,
-    read only inside the install activities, kept out of the workflow history, and **deleted on every
-    terminal outcome** — success, failure or refusal.
+    so there is no standing credential to reach a running box with, and D4 chose deliberately never to
+    create one. The credential is written to Vault under a path scoped to this one assignment, read only
+    inside the install activities, kept out of the workflow history, and **deleted on every terminal
+    outcome** — success, failure or refusal.
 
     ⛔ **A genuinely build-only add-on is still refused `422`** with a sentence naming the remedy.
     Nothing in the catalogue is build-only today; the refusal is kept for the day something is.
@@ -328,7 +328,7 @@ async def asyncio_detailed(
     moment differs, and at order time a refusal still reaches the customer before they have committed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BuyComputeServerAddOnBody):
 
@@ -364,9 +364,9 @@ async def asyncio(
     on's price now joins the machine's subscription (priced into the cart line at order, moved from the
     next period when taken later), so this no longer spends Zinn®'s money and bills nobody.
 
-    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17
-    (`docs/136` §2e) — `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites,
-    and does not commit the organisation to a recurring licence.
+    ⚖️ `billing.payment.manage` is the key the owner ruled for this class of control on 2026-08-17 —
+    `owner` and `billing`, and deliberately **not** `dev`: a developer creates sites, and does not
+    commit the organisation to a recurring licence.
 
     ⛔ **A machine with no subscription is refused `422`** unless the caller also holds
     `billing.entitlement.manage`. Nothing would charge for the add-on there — that is the staff "on the
@@ -380,9 +380,9 @@ async def asyncio(
     `refusal.compute.accountSuspendedActiveSubscription` while its billing is held. No `access` is
     needed: the install signs in with the server's own pinned login.
 
-    ⭐ **Staff move access (`docs/1104` §7).** Staff acting through a staff-arranged delegation (`X-Zinn-
-    Org` names the account) may buy with `billing.entitlement.manage` alone, in that one account only,
-    and the add-on is then **forced on the house**: a machine that has a subscription is refused `422`
+    ⭐ **Staff move access.** Staff acting through a staff-arranged delegation (`X-Zinn-Org` names the
+    account) may buy with `billing.entitlement.manage` alone, in that one account only, and the add-on
+    is then **forced on the house**: a machine that has a subscription is refused `422`
     `refusal.computeAddon.delegationBillableMachine`, because an add-on there would move the customer's
     recurring price. Audited with `staff_delegation_id` and `on_the_house: true`.
 
@@ -390,8 +390,8 @@ async def asyncio(
     STANDS, AND THE DATA ON IT IS NOT TOUCHED.** Until 2026-08-31 this endpoint refused every one of
     them with a sentence about rebuilding the disk. That sentence described a limitation of **cloud-
     init**, which runs only at create, and not of Plesk or CloudLinux — both of which ship installers
-    whose documented purpose is converting a server that is already running. `docs/314` carries the
-    vendor evidence.
+    whose documented purpose is converting a server that is already running. carries the vendor
+    evidence.
 
     Such a request starts a Temporal workflow and answers `201` with `state` of `installing` (or
     `queued`, when a pooled licence is out of stock). The client polls `GET` for `install_step`. Plesk
@@ -399,10 +399,10 @@ async def asyncio(
 
     ⛔⛔ **It requires `access` — one-time root credentials — and it is refused `422` without them.** This
     range hands SSH keys to the *customer* at build and the platform holds no key to any machine on it,
-    so there is no standing credential to reach a running box with, and `docs/127` D4 chose deliberately
-    never to create one. The credential is written to Vault under a path scoped to this one assignment,
-    read only inside the install activities, kept out of the workflow history, and **deleted on every
-    terminal outcome** — success, failure or refusal.
+    so there is no standing credential to reach a running box with, and D4 chose deliberately never to
+    create one. The credential is written to Vault under a path scoped to this one assignment, read only
+    inside the install activities, kept out of the workflow history, and **deleted on every terminal
+    outcome** — success, failure or refusal.
 
     ⛔ **A genuinely build-only add-on is still refused `422`** with a sentence naming the remedy.
     Nothing in the catalogue is build-only today; the refusal is kept for the day something is.
@@ -413,7 +413,7 @@ async def asyncio(
     moment differs, and at order time a refusal still reaches the customer before they have committed.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (BuyComputeServerAddOnBody):
 

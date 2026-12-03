@@ -1581,3 +1581,46 @@ def test_cli_update_system_options_allowed_domains(monkeypatch):
         "b.example.com",
         "c.example.com",
     ]
+
+
+# ---------------------------------------------------------------------------
+# list-config output format
+# ---------------------------------------------------------------------------
+def test_list_config_json_output(capsys):
+    config = MagicMock()
+    config.to_dict.return_value = {
+        "id": "cfg-1",
+        "config_type": "configmap_mount",
+        "mount_path": "/cfg",
+        "env_config_vars": [{"name": "A", "value": "1"}],
+    }
+    ctx = click.Context(main_module.cli)
+    ctx.obj = {"output_format": "json"}
+
+    with ctx, patch.object(main_module.env_config, "query", return_value=[config]):
+        main_module.list_config.callback(application="app", env_name="env", org_id="org")
+
+    assert json.loads(capsys.readouterr().out) == [config.to_dict.return_value]
+
+
+def test_list_config_console_output(capsys):
+    config = MagicMock()
+    config.id = "cfg-1"
+    config.config_type = "configmap_mount"
+    config.mount_hostname = None
+    config.mount_src_path = None
+    config.mount_domain = None
+    config.mount_share = None
+    config.mount_username = None
+    config.mount_password = None
+    config.mount_path = "/cfg"
+    config.file_store_uri = "/tmp/x"
+    ctx = click.Context(main_module.cli)
+    ctx.obj = {"output_format": "console"}
+
+    with ctx, patch.object(main_module.env_config, "query", return_value=[config]):
+        main_module.list_config.callback(application="app", env_name="env", org_id="org")
+
+    out = capsys.readouterr().out
+    assert "cfg-1" in out
+    assert "/cfg" in out

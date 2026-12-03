@@ -102,6 +102,7 @@ from g4f.cookies import read_cookie_files, get_cookies_dir
 from g4f.providers.types import ProviderType
 from g4f.providers.response import AudioResponse
 from g4f.providers.any_provider import AnyProvider, clean_name
+from g4f.providers.base_provider import MODEL_CAPABILITY_TAGS, get_model_tags
 from g4f.providers.any_model_map import (
     model_map,
     vision_models,
@@ -139,6 +140,7 @@ except ImportError:
     has_crypto = False
 
 logger = logging.getLogger(__name__)
+from .. import debug
 
 V1_LANDING_PAGE = """<!doctype html>
 <html lang="en">
@@ -389,10 +391,10 @@ def _save_har_entry(
         with open(path, "w", encoding="utf-8") as f:
             json.dump(har, f, ensure_ascii=False, indent=2)
         entry["_har_path"] = path
-        logger.debug("Saved HAR request log: %s", path)
+        debug.log("Saved HAR request log:", path)
         return path
     except Exception as e:
-        logger.warning("Failed to save HAR request log: %s", e)
+        debug.log("Failed to save HAR request log:", e)
         return None
 
 def _save_request_har(request: Request, entry: dict) -> Optional[str]:
@@ -684,17 +686,6 @@ def create_app():
         "X-Request-ID",
     ]
 
-    # Add CORS middleware
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cors_origins,
-        allow_origin_regex=cors_regex,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=_cors_allow_headers,
-        expose_headers=_cors_expose_headers,
-    )
-
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         global _log_id_counter
@@ -832,7 +823,6 @@ def create_app():
     register_remote_desktop_routes(app)
 
     api.register_routes()
-    api.register_authorization()
     api.register_validation_exception_handler()
 
     # Warm the MCP server and its tool registry while the app starts, so the
@@ -866,6 +856,27 @@ def create_app():
             get_gui_app(AppConfig.demo, AppConfig.timeout, AppConfig.stream_timeout)
         )
         app.mount("/", gui_app)
+
+    # Register authorization after the domain router so HTTP requests for
+    # host-routed apps pass through the same API-key check before the router
+    # forwards them.
+    api.register_authorization()
+
+    # Add CORS middleware last so it is the outermost middleware. Middleware
+    # added earlier (authorization, request logging, CDP relay) can return
+    # early — for example a 401 before the API key is validated. If CORS were
+    # registered before them, those responses would have no
+    # Access-Control-Allow-Origin header and browsers would report a CORS
+    # failure instead of the real status code.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_origin_regex=cors_regex,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=_cors_allow_headers,
+        expose_headers=_cors_expose_headers,
+    )
 
     return app
 
@@ -933,6 +944,74 @@ def update_headers(
     return request
 
 
+def get_registered_model_tags(model_id: str) -> list[str]:
+    """Derive capability tags from the static model registry by model class."""
+    model_info = g4f.models.ModelUtils.convert.get(model_id)
+    return [
+        tag
+        for tag, model_type in (
+            ("image", g4f.models.ImageModel),
+            ("vision", g4f.models.VisionModel),
+            ("audio", g4f.models.AudioModel),
+            ("video", g4f.models.VideoModel),
+        )
+        if isinstance(model_info, model_type)
+    ]
+
+
+def _api_key_from_headers(headers) -> Optional[str]:
+    """Extract a candidate G4F API key from request headers."""
+    api_key = headers.get("g4f-api-key")
+    if api_key:
+        return api_key
+    authorization = headers.get("authorization", "")
+    scheme, _, credentials = authorization.partition(" ")
+    credentials = credentials.strip()
+    if not credentials:
+        return None
+    if scheme.lower() == "bearer":
+        return credentials
+    if scheme.lower() == "basic":
+        try:
+            decoded = base64.b64decode(credentials, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        _, _, password = decoded.partition(":")
+        return password
+    return None
+
+
+def _api_key_matches(candidate: Optional[str], expected: str) -> bool:
+    return candidate is not None and secrets.compare_digest(
+        str(candidate), str(expected)
+    )
+
+
+class ApiKeyWebSocketMiddleware:
+    """Enforce G4F_API_KEY for WebSocket handshakes.
+
+    The HTTP authorization middleware is a ``BaseHTTPMiddleware`` and never
+    sees WebSocket scopes. Without this guard, routes forwarded by the domain
+    router (remote desktop, noVNC, OpenCode, ...) could bypass authentication.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "websocket" and AppConfig.g4f_api_key:
+            headers = {
+                key.decode("latin-1").lower(): value.decode("latin-1")
+                for key, value in scope.get("headers") or ()
+            }
+            if not _api_key_matches(
+                _api_key_from_headers(headers), AppConfig.g4f_api_key
+            ):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
 class Api:
     def __init__(self, app: FastAPI) -> None:
         self.app = app
@@ -963,17 +1042,18 @@ class Api:
 
     async def get_username(self, request: Request) -> str:
         credentials = await self.basic_security(request)
-        current_password_bytes = credentials.password.encode()
-        is_correct_password = secrets.compare_digest(
-            current_password_bytes, AppConfig.g4f_api_key.encode()
+        api_key = AppConfig.g4f_api_key
+        # An empty key means authentication is disabled. Never accept an empty
+        # Basic password as a valid credential.
+        if api_key and secrets.compare_digest(
+            credentials.password.encode(), api_key.encode()
+        ):
+            return credentials.username
+        raise HTTPException(
+            status_code=HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Basic"},
         )
-        if not is_correct_password:
-            raise HTTPException(
-                status_code=HTTP_401_UNAUTHORIZED,
-                detail="Incorrect username or password",
-                headers={"WWW-Authenticate": "Basic"},
-            )
-        return credentials.username
 
     def register_authorization(self):
         if AppConfig.g4f_api_key:
@@ -991,10 +1071,8 @@ class Api:
             if user and user.startswith("XX:") and request.headers.get("cf-ipcountry"):
                 user = f"{request.headers.get('cf-ipcountry')}:{user[3:]}"
             remove_authorization_header = False
-            if (
-                request.method != "OPTIONS"
-                and AppConfig.g4f_api_key is not None
-            ):
+            api_key = AppConfig.g4f_api_key
+            if request.method != "OPTIONS" and api_key:
                 try:
                     user_g4f_api_key = await self.get_g4f_api_key(request)
                 except HTTPException:
@@ -1002,12 +1080,8 @@ class Api:
                         await self.security(request), "credentials", None
                     )
                     remove_authorization_header = True
-                if (
-                    AppConfig.g4f_api_key is None
-                    or not user_g4f_api_key
-                    or not secrets.compare_digest(
-                        AppConfig.g4f_api_key, user_g4f_api_key
-                    )
+                if not user_g4f_api_key or not secrets.compare_digest(
+                    api_key, user_g4f_api_key
                 ):
                     try:
                         new_user = await self.get_username(request)
@@ -1021,6 +1095,8 @@ class Api:
                 request = update_headers(request, user, remove_authorization_header)
             response = await call_next(request)
             return response
+
+        self.app.add_middleware(ApiKeyWebSocketMiddleware)
 
     def register_validation_exception_handler(self):
         @self.app.exception_handler(RequestValidationError)
@@ -1093,8 +1169,11 @@ class Api:
                         "object": "model",
                         "created": 0,
                         "owned_by": "",
-                        "image": isinstance(model, g4f.models.ImageModel),
-                        "vision": isinstance(model, g4f.models.VisionModel),
+                        "tags": get_model_tags(
+                            AnyProvider,
+                            model,
+                            extra_tags=get_registered_model_tags(model),
+                        ),
                     }
                     for model in models_list
                 ],
@@ -1123,33 +1202,32 @@ class Api:
 
             provider_api_key = credentials.credentials if credentials and len(credentials.credentials) > 7 else None
             models = await ProviderRouter.get_provider_models(provider, provider_api_key, refresh=True)
+
+            def format_model(model) -> dict:
+                model_id = model.get("id") if isinstance(model, dict) else model
+                tags = get_model_tags(provider, model_id, model)
+                model_data = {
+                    key: value
+                    for key, value in (model.items() if isinstance(model, dict) else [])
+                    if key not in MODEL_CAPABILITY_TAGS
+                }
+                return {
+                    "id": model_id,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": provider.__name__,
+                    "type": "image" if "image" in tags else "chat",
+                    "count": (getattr(provider, "models_count", None) or {}).get(
+                        model_id, 0
+                    ),
+                    **model_data,
+                    "tags": tags,
+                }
+
             return {
                 "object": "list",
                 "data": [
-                    {
-                        "id": model.get("id") if isinstance(model, dict) else model,
-                        "object": "model",
-                        "created": 0,
-                        "owned_by": getattr(provider, "label", provider.__name__),
-                        "image": (model.get("id") if isinstance(model, dict) else model)
-                        in getattr(provider, "image_models", []),
-                        "vision": (
-                            model.get("id") if isinstance(model, dict) else model
-                        )
-                        in getattr(provider, "vision_models", []),
-                        "audio": (model.get("id") if isinstance(model, dict) else model)
-                        in getattr(provider, "audio_models", []),
-                        "video": (model.get("id") if isinstance(model, dict) else model)
-                        in getattr(provider, "video_models", []),
-                        "type": "image"
-                        if (model.get("id") if isinstance(model, dict) else model)
-                        in getattr(provider, "image_models", [])
-                        else "chat",
-                        "count": getattr(provider, "models_count", {}).get(
-                            model.get("id") if isinstance(model, dict) else model, 0
-                        ),
-                        **(model if isinstance(model, dict) else {}),
-                    }
+                    format_model(model)
                     for model in (
                         models.values() if isinstance(models, dict) else models
                     )
@@ -1247,6 +1325,11 @@ class Api:
                         "object": "model",
                         "created": 0,
                         "owned_by": model_info.base_provider,
+                        "tags": get_model_tags(
+                            AnyProvider,
+                            model_name,
+                            extra_tags=get_registered_model_tags(model_name),
+                        ),
                     }
                 )
             return ErrorResponse.from_message(

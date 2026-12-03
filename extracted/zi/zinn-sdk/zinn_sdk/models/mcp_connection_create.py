@@ -26,8 +26,7 @@ class McpConnectionCreate:
         org_id (None | Unset | UUID): The org the connection belongs to. Defaults to the caller's sole managed org.
         spend_cap_minor (int | None | Unset): Optional per-window paid-action budget (integer minor units). Null = no
             cap.
-        spend_currency (str | Unset): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8).
-            Example: USD.
+        spend_currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Example: USD.
         spend_window_seconds (int | Unset):  Default: 86400.
     """
 

@@ -29,8 +29,6 @@ class ProductSurface(StrEnum):
     PLUGIN = "plugin"
     #: The npm launcher (`npx probe-research`).
     LAUNCHER = "launcher"
-    #: The Mac app, and the wizard and command runs it launches (`PROBE_DESKTOP_HUMAN=1`).
-    DESKTOP = "desktop"
     #: The website, and server events from its requests.
     DASHBOARD = "dashboard"
     #: The hosted MCP, and server events from MCP requests.

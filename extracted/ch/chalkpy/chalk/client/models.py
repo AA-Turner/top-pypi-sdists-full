@@ -1146,42 +1146,61 @@ class OfflineQueryDeadlineOptions(BaseModel):
         )
 
 
+class NamespaceFilter(BaseModel, frozen=True, extra="forbid"):
+    """Inclusive feature-time bounds for one namespace, normalized to UTC."""
+
+    feature_time_min: datetime | None = None
+    feature_time_max: datetime | None = None
+
+    @validator("feature_time_min", "feature_time_max", pre=True)
+    def _parse_bound(cls, bound: Any) -> datetime | None:
+        if bound is None or isinstance(bound, datetime):
+            return bound
+        if isinstance(bound, str):
+            return datetime.fromisoformat(bound.replace("Z", "+00:00"))
+        raise ValueError("namespace_filters bounds must be datetime values or ISO timestamps")
+
+    @root_validator(skip_on_failure=True)
+    def _validate_bounds(cls, values: Dict[str, Any]):
+        for key in ("feature_time_min", "feature_time_max"):
+            bound = values.get(key)
+            if bound is not None:
+                if bound.utcoffset() is None:
+                    raise ValueError("namespace_filters timestamps must include a timezone")
+                values[key] = bound.astimezone(timezone.utc)
+        lower, upper = values.get("feature_time_min"), values.get("feature_time_max")
+        if lower is None and upper is None:
+            raise ValueError("namespace_filters requires at least one non-null bound")
+        if lower is not None and upper is not None and lower > upper:
+            raise ValueError("namespace_filters feature_time_min must be <= feature_time_max")
+        return values
+
+
 class CreateOfflineQueryJobRequest(BaseModel):
-    namespace_filters: Mapping[str, Mapping[str, datetime | str | None]] | None = None
+    namespace_filters: Mapping[str, NamespaceFilter] | None = None
 
     @validator("namespace_filters")
     def _validate_namespace_filters(
-        cls, value: Mapping[str, Mapping[str, datetime | str | None]] | None
-    ) -> Dict[str, Dict[str, str]] | None:
-        if value is None:
-            return value
-        if not value:
-            raise ValueError("namespace_filters must name at least one namespace")
-        normalized: Dict[str, Dict[str, str]] = {}
-        for namespace, bounds in value.items():
-            if not namespace or any(key not in ("feature_time_min", "feature_time_max") for key in bounds):
-                raise ValueError(
-                    "namespace_filters requires namespace names and feature_time_min/feature_time_max bounds"
-                )
-            timestamps: Dict[str, datetime] = {}
-            for key, bound in bounds.items():
-                if bound is None:
-                    continue
-                if isinstance(bound, str):
-                    bound = datetime.fromisoformat(bound.replace("Z", "+00:00"))
-                if bound.utcoffset() is None:
-                    raise ValueError("namespace_filters timestamps must include a timezone")
-                timestamps[key] = bound.astimezone(timezone.utc)
-            if not timestamps:
-                raise ValueError("namespace_filters requires at least one non-null bound")
-            if (
-                "feature_time_min" in timestamps
-                and "feature_time_max" in timestamps
-                and timestamps["feature_time_min"] > timestamps["feature_time_max"]
-            ):
-                raise ValueError("namespace_filters feature_time_min must be <= feature_time_max")
-            normalized[namespace] = {key: bound.isoformat() for key, bound in timestamps.items()}
-        return normalized
+        cls, value: Mapping[str, NamespaceFilter] | None
+    ) -> Mapping[str, NamespaceFilter] | None:
+        if value is not None and (not value or any(not namespace for namespace in value)):
+            raise ValueError("namespace_filters must name at least one non-empty namespace")
+        return value
+
+    def dict(self, **kwargs: Any) -> Dict[str, Any]:
+        data = super().dict(**kwargs)
+        # The HTTP client sends dict() directly. Preserve its ISO-string payload while
+        # keeping validated datetime bounds on the model, including inherited requests.
+        if data.get("namespace_filters") is not None:
+            data["namespace_filters"] = {
+                namespace: {
+                    key: bound.isoformat() if isinstance(bound, datetime) else bound
+                    for key, bound in bounds.items()
+                    if bound is not None
+                }
+                for namespace, bounds in data["namespace_filters"].items()
+            }
+        return data
 
     output: List[str]
     """A list of output feature root fqns to query"""

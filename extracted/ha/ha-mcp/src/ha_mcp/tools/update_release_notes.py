@@ -1,4 +1,5 @@
-"""The release notes ``ha_manage_updates(action="get")`` returns for one update."""
+"""The release notes ``ha_manage_updates(action="get")`` and the Marketplace's
+repository info return for one update."""
 
 import logging
 import re
@@ -45,16 +46,43 @@ def http_problem(what: str, response: httpx.Response) -> str:
     return problem
 
 
-async def release_notes_fields(
-    client: Any, entity_id: str, attributes: dict[str, Any], *, is_core: bool
-) -> dict[str, Any]:
-    """Core's release notes for the entity, else GitHub's, else a hint; Core's
-    refusal (other than having no notes) as ``release_notes_error`` either way."""
-    reply = await _core_release_notes(client, entity_id)
-    if reply and reply.get("success") and reply.get("result"):
-        return {"release_notes": reply["result"], "release_notes_source": "websocket"}
+def entity_release_notes(result: dict[str, Any]) -> dict[str, Any]:
+    """Core's answer as ``release_notes`` plus each other non-empty field
+    (the translated ``messages``) under a ``release_notes_`` prefix."""
+    return {
+        "release_notes": result.get("release_notes"),
+        **{
+            f"release_notes_{key}": value
+            for key, value in result.items()
+            if key != "release_notes" and value not in (None, [], {}, "")
+        },
+    }
 
+
+async def release_notes_fields(
+    client: Any,
+    entity_id: str,
+    attributes: dict[str, Any],
+    *,
+    is_core: bool,
+    language: str | None = None,
+) -> dict[str, Any]:
+    """Core's release notes for the entity, else GitHub's, else a hint, with
+    the other fields of Core's answer (``release_notes_messages``) either way;
+    Core's refusal (other than having no notes) as ``release_notes_error``.
+    """
+    reply = await _core_release_notes(client, entity_id, language)
     fields: dict[str, Any] = {}
+    if reply and reply.get("success"):
+        fields.update(entity_release_notes(reply["result"]))
+        notes = fields.pop("release_notes")
+        if notes:
+            return {
+                **fields,
+                "release_notes": notes,
+                "release_notes_source": "websocket",
+            }
+
     if (
         reply
         and not reply.get("success")
@@ -75,10 +103,14 @@ async def release_notes_fields(
     return fields
 
 
-async def _core_release_notes(client: Any, entity_id: str) -> dict[str, Any] | None:
+async def _core_release_notes(
+    client: Any, entity_id: str, language: str | None
+) -> dict[str, Any] | None:
+    """Read the release notes in the requested language."""
+    message = {"type": "update/release_notes", "entity_id": entity_id}
     try:
         reply: dict[str, Any] = await client.send_websocket_message(
-            {"type": "update/release_notes", "entity_id": entity_id},
+            message if language is None else {**message, "language": language},
             expected_error_codes=_ANSWERED_CODES,
         )
     except HomeAssistantConnectionError as e:

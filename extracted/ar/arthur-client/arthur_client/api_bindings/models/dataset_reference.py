@@ -20,6 +20,8 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.connector_type import ConnectorType
+from arthur_client.api_bindings.models.dataset_kind import DatasetKind
+from arthur_client.api_bindings.models.ml_task_type import MLTaskType
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,7 +32,9 @@ class DatasetReference(BaseModel):
     dataset_id: StrictStr = Field(description="ID of the dataset.")
     dataset_name: StrictStr = Field(description="Name of the dataset.")
     dataset_connector_type: Optional[ConnectorType]
-    __properties: ClassVar[List[str]] = ["dataset_id", "dataset_name", "dataset_connector_type"]
+    kind: DatasetKind = Field(description="What the dataset holds. Tells an application's traces dataset from its guardrails dataset.")
+    ml_task_type: Optional[MLTaskType] = None
+    __properties: ClassVar[List[str]] = ["dataset_id", "dataset_name", "dataset_connector_type", "kind", "ml_task_type"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -76,6 +80,11 @@ class DatasetReference(BaseModel):
         if self.dataset_connector_type is None and "dataset_connector_type" in self.model_fields_set:
             _dict['dataset_connector_type'] = None
 
+        # set to None if ml_task_type (nullable) is None
+        # and model_fields_set contains the field
+        if self.ml_task_type is None and "ml_task_type" in self.model_fields_set:
+            _dict['ml_task_type'] = None
+
         return _dict
 
     @classmethod
@@ -90,7 +99,9 @@ class DatasetReference(BaseModel):
         _obj = cls.model_validate({
             "dataset_id": obj.get("dataset_id"),
             "dataset_name": obj.get("dataset_name"),
-            "dataset_connector_type": obj.get("dataset_connector_type")
+            "dataset_connector_type": obj.get("dataset_connector_type"),
+            "kind": obj.get("kind"),
+            "ml_task_type": obj.get("ml_task_type")
         })
         return _obj
 

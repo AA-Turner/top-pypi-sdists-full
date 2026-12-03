@@ -11,7 +11,7 @@ use crate::evaluation::evaluation_data::{RuleRef, SpecView};
 use crate::evaluation::evaluation_details::EvaluationDetails;
 use crate::evaluation::evaluation_types::{GateEvaluation, SharedControlLayerExposure};
 use crate::evaluation::evaluator::{Evaluator, Recognition, SpecType};
-use crate::evaluation::evaluator_context::{EvaluatorContext, IdListResolution};
+use crate::evaluation::evaluator_context::{EvaluatorContext, IdListResolution, MissingIdList};
 use crate::evaluation::evaluator_result::{
     EvaluatorResult, result_to_dynamic_config_eval, result_to_experiment_eval,
     result_to_extra_exposure_info, result_to_gate_eval, result_to_layer_eval,
@@ -85,7 +85,9 @@ use crate::{
     },
 };
 use chrono::Utc;
-use local_id_lists::{LazyIdListLoadOutcome, LocalIdLists, mark_partial_id_list_evaluation};
+use local_id_lists::{
+    LazyIdListLoadOutcome, LazyIdListLoadStatus, LocalIdLists, mark_partial_id_list_evaluation,
+};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -137,7 +139,6 @@ lazy_static::lazy_static! {
 }
 
 mod local_id_lists;
-mod remote_id_list_allowlist;
 mod remote_id_list_metrics;
 mod remote_id_list_revisions;
 pub(crate) mod remote_id_lists;
@@ -277,14 +278,8 @@ impl Statsig {
             Some(&options),
         ));
 
-        let (id_lists_adapter, remote_id_list_resolver) = initialize_id_lists(
-            sdk_key,
-            &options,
-            &spec_store,
-            &specs_adapter,
-            &statsig_runtime,
-            &ops_stats,
-        );
+        let (id_lists_adapter, remote_id_list_resolver) =
+            LocalIdLists::initialize(sdk_key, &options, &spec_store, &statsig_runtime, &ops_stats);
 
         let environment = options
             .environment
@@ -1265,7 +1260,13 @@ impl Statsig {
         let _output_scope = self.output_policy.enter();
         let user_internal = self.internalize_user(user);
 
-        let mut experiment = self.get_experiment_impl(&user_internal, cmab_name, None, None, false);
+        let mut experiment = self.get_experiment_impl(
+            &user_internal,
+            cmab_name,
+            None,
+            None,
+            LazyIdListLoadStatus::Ready,
+        );
         experiment.rule_id = group_id;
 
         self.event_logger.enqueue(EnqueueExperimentExpoOp {
@@ -1509,14 +1510,13 @@ impl Statsig {
         let _output_scope = self.output_policy.enter();
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(gate_name, &SpecType::Gate);
-        let (mut details, evaluation) = self.get_gate_evaluation(
+        let (details, evaluation) = self.get_gate_evaluation(
             user_internal,
             gate_name,
             Some(options.disable_exposure_logging),
             Some(load.data),
-            load.status.has_unresolved_lists(),
+            load.status,
         );
-        mark_partial_id_list_evaluation(&mut details, load.status);
 
         let value = evaluation.as_ref().map(|e| e.value).unwrap_or_default();
         let rule_id = evaluation
@@ -1558,14 +1558,13 @@ impl Statsig {
         let user_internal = self.internalize_user(user);
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(gate_name, &SpecType::Gate);
-        let (mut details, evaluation) = self.get_gate_evaluation(
+        let (details, evaluation) = self.get_gate_evaluation(
             &user_internal,
             gate_name,
             Some(options.disable_exposure_logging),
             Some(load.data),
-            load.status.has_unresolved_lists(),
+            load.status,
         );
-        mark_partial_id_list_evaluation(&mut details, load.status);
 
         if disable_exposure_logging {
             log_d!(TAG, "Exposure logging is disabled for gate {}", gate_name);
@@ -1670,14 +1669,13 @@ impl Statsig {
     ) -> DynamicConfig {
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(dynamic_config_name, &SpecType::DynamicConfig);
-        let mut dynamic_config = self.get_dynamic_config_impl(
+        let dynamic_config = self.get_dynamic_config_impl(
             user_internal,
             dynamic_config_name,
             Some(options.disable_exposure_logging),
             Some(load.data),
-            load.status.has_unresolved_lists(),
+            load.status,
         );
-        mark_partial_id_list_evaluation(&mut dynamic_config.details, load.status);
 
         if disable_exposure_logging {
             log_d!(
@@ -1773,7 +1771,7 @@ impl Statsig {
             experiment_name,
             Some(options.disable_exposure_logging),
             Some(load.data),
-            load.status.has_unresolved_lists(),
+            load.status,
         );
         mark_partial_id_list_evaluation(&mut experiment.details, load.status);
 
@@ -2275,17 +2273,15 @@ impl Statsig {
 
         let interned_gate_name = InternedString::from_str_ref(gate_name);
         let load = self.ensure_spec_id_lists(gate_name, &SpecType::Gate);
-        let (mut details, evaluation, _) = self
-            .evaluate_spec_raw_with_include_local_override::<false>(
-                user_internal,
-                gate_name,
-                &SpecType::Gate,
-                None,
-                include_local_override,
-                Some(load.data),
-                load.status.has_unresolved_lists(),
-            );
-        mark_partial_id_list_evaluation(&mut details, load.status);
+        let (details, evaluation, _) = self.evaluate_spec_raw_with_include_local_override::<false>(
+            user_internal,
+            gate_name,
+            &SpecType::Gate,
+            None,
+            include_local_override,
+            Some(load.data),
+            load.status,
+        );
 
         let raw = result_to_gate_raw(gate_name, &details, evaluation.as_ref());
         let result = callback(&raw);
@@ -2441,7 +2437,7 @@ impl Statsig {
         let interned_dynamic_config_name = InternedString::from_str_ref(dynamic_config_name);
         let disable_exposure_logging: bool = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(dynamic_config_name, &SpecType::DynamicConfig);
-        let (mut details, evaluation, data) = self
+        let (details, evaluation, data) = self
             .evaluate_spec_raw_with_include_local_override::<false>(
                 user_internal,
                 dynamic_config_name,
@@ -2449,9 +2445,8 @@ impl Statsig {
                 Some(disable_exposure_logging),
                 raw_options.include_local_override,
                 Some(load.data),
-                load.status.has_unresolved_lists(),
+                load.status,
             );
-        mark_partial_id_list_evaluation(&mut details, load.status);
 
         let raw = result_to_dynamic_config_raw(dynamic_config_name, &details, evaluation.as_ref());
         // Accepted snapshots, including empty ones, retain their receipt time across failures.
@@ -2806,7 +2801,7 @@ impl Statsig {
                 Some(disable_exposure_logging),
                 include_local_override,
                 Some(load.data),
-                load.status.has_unresolved_lists(),
+                load.status,
             );
         mark_partial_id_list_evaluation(&mut details, load.status);
 
@@ -2984,7 +2979,7 @@ impl Statsig {
                 Some(disable_exposure_logging),
                 include_local_override,
                 Some(load.data),
-                load.status.has_unresolved_lists(),
+                load.status,
             );
         mark_partial_id_list_evaluation(&mut details, load.status);
 
@@ -3693,10 +3688,7 @@ impl Statsig {
             .event_logger
             .id_list_access_recorder(self.output_policy);
         context.unresolved_missing_id_lists = unresolved_lazy_id_lists;
-        context.remote_id_lists = self
-            .remote_id_list_resolver
-            .as_ref()
-            .and_then(|resolver| resolver.session(user_internal.membership_deadline));
+        context.remote_id_lists = self.remote_id_list_session(user_internal.membership_deadline);
         // GCIR v2 hashes the original assembled returnable. Keep its context on that path.
         context.reuse_default_only_layer_values = self.reuse_default_only_layer_values;
         context
@@ -3731,6 +3723,7 @@ impl Statsig {
         context.id_list_access_recorder = self
             .event_logger
             .id_list_access_recorder(self.output_policy);
+        context.remote_id_lists = self.remote_id_list_session(user_internal.membership_deadline);
         context
     }
 
@@ -3748,7 +3741,7 @@ impl Statsig {
             disable_exposure_logging,
             true,
             None,
-            false,
+            LazyIdListLoadStatus::Ready,
         );
         (details, evaluation)
     }
@@ -3762,7 +3755,7 @@ impl Statsig {
         disable_exposure_logging: Option<bool>,
         include_local_override: bool,
         pinned_data: Option<Arc<SpecStoreData>>,
-        unresolved_lazy_id_lists: bool,
+        list_status: LazyIdListLoadStatus,
     ) -> (
         EvaluationDetails,
         Option<EvaluatorResult>,
@@ -3781,12 +3774,13 @@ impl Statsig {
             &data,
             data.snapshot.app_id.as_ref(),
             override_adapter,
-            unresolved_lazy_id_lists,
+            list_status.has_unresolved_lists(),
         );
 
         context.manual_layer_exposure_only =
             MANUAL_EXPOSURE && matches!(spec_type, SpecType::Layer);
-        let evaluation = Self::evaluate_with_details(&mut context, &data, spec_name, spec_type);
+        let evaluation =
+            Self::evaluate_with_details(&mut context, &data, spec_name, spec_type, list_status);
         self.report_nested_experiment_evaluations(
             &data,
             &mut context,
@@ -3816,7 +3810,7 @@ impl Statsig {
         spec_type: &SpecType,
         disable_exposure_logging: Option<bool>,
         pinned_data: Option<Arc<SpecStoreData>>,
-        unresolved_lazy_id_lists: bool,
+        list_status: LazyIdListLoadStatus,
     ) -> T {
         let data = pinned_data.unwrap_or_else(|| self.spec_store.load_data());
 
@@ -3825,10 +3819,11 @@ impl Statsig {
             &data,
             data.snapshot.app_id.as_ref(),
             self.override_adapter.as_ref(),
-            unresolved_lazy_id_lists,
+            list_status.has_unresolved_lists(),
         );
 
-        let evaluation = Self::evaluate_with_details(&mut context, &data, spec_name, spec_type);
+        let evaluation =
+            Self::evaluate_with_details(&mut context, &data, spec_name, spec_type, list_status);
         self.report_nested_experiment_evaluations(
             &data,
             &mut context,
@@ -3900,11 +3895,23 @@ impl Statsig {
         spec_store_data: &SpecStoreData,
         spec_name: &str,
         spec_type: &SpecType,
+        list_status: LazyIdListLoadStatus,
     ) -> Result<EvaluationDetails, StatsigErr> {
+        // Only these direct getters return the caller's declared default. Client
+        // initialization payloads use a separate evaluation path.
+        if matches!(spec_type, SpecType::Gate | SpecType::DynamicConfig) {
+            ctx.missing_id_list = MissingIdList::UseSpecDefault;
+        }
         let recognized = Evaluator::evaluate(ctx, spec_name, spec_type)? == Recognition::Recognized;
-        let details = Self::evaluation_details(spec_store_data, recognized, &ctx.result);
+        let mut details = Self::evaluation_details(spec_store_data, recognized, &ctx.result);
         if ctx.result.blob_unavailable {
             ctx.result.clear_for_reuse();
+        } else if ctx.missing_id_list == MissingIdList::Required {
+            let reason = list_status
+                .partial_evaluation_reason()
+                .unwrap_or(EvaluationDetails::ID_LIST_UNAVAILABLE);
+            details.reason.push_str(":PartialEvaluation:");
+            details.reason.push_str(reason);
         }
         Ok(details)
     }
@@ -3959,7 +3966,7 @@ impl Statsig {
         gate_name: &str,
         disable_exposure_logging: Option<bool>,
         pinned_data: Option<Arc<SpecStoreData>>,
-        unresolved_lazy_id_lists: bool,
+        list_status: LazyIdListLoadStatus,
     ) -> (EvaluationDetails, Option<GateEvaluation>) {
         self.evaluate_spec(
             user_internal,
@@ -3972,7 +3979,7 @@ impl Statsig {
             &SpecType::Gate,
             disable_exposure_logging,
             pinned_data,
-            unresolved_lazy_id_lists,
+            list_status,
         )
     }
 
@@ -3982,7 +3989,7 @@ impl Statsig {
         config_name: &str,
         disable_exposure_logging: Option<bool>,
         pinned_data: Option<Arc<SpecStoreData>>,
-        unresolved_lazy_id_lists: bool,
+        list_status: LazyIdListLoadStatus,
     ) -> DynamicConfig {
         self.evaluate_spec(
             user_internal,
@@ -3995,7 +4002,7 @@ impl Statsig {
             &SpecType::DynamicConfig,
             disable_exposure_logging,
             pinned_data,
-            unresolved_lazy_id_lists,
+            list_status,
         )
     }
 
@@ -4005,7 +4012,7 @@ impl Statsig {
         experiment_name: &str,
         disable_exposure_logging: Option<bool>,
         pinned_data: Option<Arc<SpecStoreData>>,
-        unresolved_lazy_id_lists: bool,
+        list_status: LazyIdListLoadStatus,
     ) -> Experiment {
         self.evaluate_spec(
             user_internal,
@@ -4018,7 +4025,7 @@ impl Statsig {
             &SpecType::Experiment,
             disable_exposure_logging,
             pinned_data,
-            unresolved_lazy_id_lists,
+            list_status,
         )
     }
 
@@ -4065,7 +4072,7 @@ impl Statsig {
             &SpecType::Layer,
             Some(evaluation_options.disable_exposure_logging),
             Some(load.data),
-            load.status.has_unresolved_lists(),
+            load.status,
         );
         mark_partial_id_list_evaluation(&mut layer.details, load.status);
 
@@ -4114,7 +4121,7 @@ impl Statsig {
                     None,
                     include_local_override,
                     None,
-                    false,
+                    LazyIdListLoadStatus::Ready,
                 );
                 let mut result = result?;
                 if !result.is_experiment_group
@@ -4262,56 +4269,6 @@ fn initialize_specs_adapter(
         as_default_adapter: Some(adapter),
         as_customized_adapter: None,
     }
-}
-
-fn initialize_id_lists(
-    sdk_key: &str,
-    options: &Arc<StatsigOptions>,
-    spec_store: &Arc<SpecStore>,
-    specs_adapter: &SpecsAdapterHousing,
-    statsig_runtime: &Arc<StatsigRuntime>,
-    ops_stats: &Arc<OpsStatsForInstance>,
-) -> (
-    LocalIdLists,
-    Option<Arc<remote_id_lists::RemoteIdListResolver>>,
-) {
-    let id_lists_adapter = LocalIdLists::new(sdk_key, options, spec_store);
-    if matches!(id_lists_adapter, LocalIdLists::Disabled) || options.disable_network == Some(true) {
-        return (id_lists_adapter, None);
-    }
-    let remote_id_list_allowlist = remote_id_list_allowlist::RemoteIdListAllowlist::from_env();
-    let remote_id_list_resolver = remote_id_list_allowlist.and_then(|allowlist| {
-        let endpoint = crate::id_lists_adapter::membership_client::membership_url(
-            sdk_key,
-            options.id_lists_url.as_deref(),
-        )?;
-        let network = id_lists_adapter
-            .network()
-            .or_else(|| {
-                specs_adapter
-                    .as_default_adapter
-                    .as_ref()
-                    .map(|adapter| adapter.network())
-            })
-            .or_else(|| {
-                specs_adapter
-                    .as_customized_adapter
-                    .as_ref()
-                    .and_then(|adapter| adapter.http_network())
-            });
-        let client = Arc::new(remote_id_lists::RemoteIdListResolver::new(
-            options,
-            ops_stats,
-            endpoint,
-            sdk_key,
-            statsig_runtime,
-            network,
-            allowlist,
-        ));
-        id_lists_adapter.observe_revisions(&client);
-        Some(client)
-    });
-    (id_lists_adapter, remote_id_list_resolver)
 }
 
 struct SpecsAdapterHousing {

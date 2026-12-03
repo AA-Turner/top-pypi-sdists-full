@@ -21,8 +21,7 @@ T = TypeVar("T", bound="SharedAgencyBoardActivity")
 class SharedAgencyBoardActivity:
     """
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         verb (str):
         created_at (datetime.datetime):
         actor_label (str): ⚖️ **Who did it, as the CLIENT is allowed to see it.** Owner ruling 2026-09-01: a client is

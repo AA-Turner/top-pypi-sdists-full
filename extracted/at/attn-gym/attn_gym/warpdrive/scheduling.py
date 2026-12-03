@@ -92,9 +92,10 @@ from dataclasses import dataclass, field, fields, is_dataclass
 
 import cutlass
 from cutlass import Int32, Int64, Uint32, cute
+from cutlass._mlir.dialects import llvm
 
 from attn_gym.warpdrive.channels import Ring, Slots, Threads, Tma
-from attn_gym.warpdrive.compat import store_async_dsmem
+from attn_gym.warpdrive.compat import dsl_user_op, store_async_dsmem
 from attn_gym.warpdrive.protocol import (
     Lineage,
     ProtocolError,
@@ -102,7 +103,7 @@ from attn_gym.warpdrive.protocol import (
     current_block,
     user_site,
 )
-from attn_gym.warpdrive.tracing import push_if
+from attn_gym.warpdrive.tracing import pop_if, push_if
 
 AXES = ("m", "n", "l")
 INT32_MAX = 2**31 - 1
@@ -162,7 +163,8 @@ class WorkMap:
       a cache, never an input to the answer: from any state reachable from ``start``,
       ``decode`` must return the ``keep`` and kept words that ``start``'s state would, for
       indices in any order (schedules jump; CLC and custom schedules may go backwards). Make it
-      fast for increasing indices and correct for the rest.
+      fast for increasing indices and correct for the rest. If the decoder uses full-warp
+      collectives, every lane must call it together on the same index, including in a raw role.
     * ``decodes_any_index`` (class attribute, default ``False``): set it only when ``decode`` is
       a pure function of launch-time data, defined for every nonnegative Int32 index including
       ``index >= total`` and empty spaces (no table reads, no division by a runtime value that
@@ -420,9 +422,10 @@ class IndexSchedule:
     ``>= problem.total``; never negative. Once a unit returns a terminal index its stream has
     ended.
 
-    A schedule's kind is the direct ``IndexSchedule`` subclass it derives from: a built-in, or
-    a custom schedule that subclasses ``IndexSchedule`` itself. A class deriving from two kinds
-    raises a ``TypeError`` where it is defined.
+    A schedule kind subclasses ``IndexSchedule`` without another schedule among its bases.
+    Built-ins and direct custom schedules are kinds; a redundant ``IndexSchedule`` base does
+    not introduce a new one. Deriving from two kinds raises a ``TypeError`` where the class is
+    defined.
 
     Class attributes:
 
@@ -483,10 +486,13 @@ class IndexSchedule:
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        # A schedule's kind is the direct IndexSchedule subclass it derives from: a built-in or
-        # a custom schedule. The layer derives a stream's grid, first item and decode from that
-        # kind, so a class of two kinds would mix the answers of both.
-        kinds = [k.__name__ for k in cls.__mro__ if IndexSchedule in k.__bases__]
+        # Mixing kinds would combine incompatible grid, first-item and decode rules.
+        kinds = []
+        for base in cls.__mro__:
+            if IndexSchedule in base.__bases__:
+                parents = [p for p in base.__bases__ if p is not IndexSchedule]
+                if not any(issubclass(p, IndexSchedule) for p in parents):
+                    kinds.append(base.__name__)
         if len(kinds) > 1:
             raise TypeError(
                 f"{cls.__name__} derives from the schedules {', '.join(kinds)}; a schedule "
@@ -800,8 +806,6 @@ class TilePersistent(IndexSchedule):
             )
 
     def _assignment(self, stream, space, max_ctas, decode) -> list[list[tuple]]:
-        # CTAs in launch order (blockIdx.x fastest), each running the items along its axis, with
-        # the total and units the launch computes.
         if decode is not None:
             raise ValueError(f"{self.describe()} reads items from blockIdx; drop decode")
         _check_single_cta(stream, stream.cluster_size)
@@ -809,7 +813,7 @@ class TilePersistent(IndexSchedule):
         total = bound.total
         k = AXES.index(self.axis)
         units = _launch_units(self, total, bound.max_ctas, bound.cs)
-        dims = _tile_persistent_dims(bound.space, self.axis, units)
+        dims = self._grid(bound, units)
         rows = []
         for z, y, x in itertools.product(*(range(d) for d in reversed(dims))):  # x fastest
             block = (x, y, z)
@@ -883,6 +887,30 @@ class AtomicPersistent(IndexSchedule):
         _report_finished(problem.workspace, problem.units())
 
 
+@dsl_user_op
+def _canceled_cta_x(slot: cute.Pointer, fallback: Int32, *, loc=None, ip=None) -> Int32:
+    """Return the canceled cluster's first CTA x, or ``fallback`` on failure."""
+    # CuTeDSL 4.8.1's clc_response extracts coordinates unconditionally. PTX makes the
+    # instruction itself undefined on failure, not just the value it returns.
+    return Int32(
+        llvm.inline_asm(
+            Int32.mlir_type,
+            [slot.toint(loc=loc, ip=ip).ir_value(), fallback.ir_value(loc=loc, ip=ip)],
+            "{\n\t.reg .b128 response;\n\t.reg .pred canceled;\n\t"
+            "ld.shared.b128 response, [$1];\n\t"
+            "mov.b32 $0, $2;\n\t"
+            "clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 canceled, response;\n\t"
+            "@canceled clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 $0, response;"
+            "\n\t}",
+            "=r,r,r,~{memory}",
+            has_side_effects=True,
+            is_align_stack=False,
+            loc=loc,
+            ip=ip,
+        )
+    )
+
+
 @dataclass(frozen=True)
 class ClusterLaunchControl(IndexSchedule):
     """Blackwell cluster launch control: ``grid = total``. A running CTA cancels a CTA that has
@@ -919,16 +947,19 @@ class ClusterLaunchControl(IndexSchedule):
             cute.arch.issue_clc_query(h.barrier, h.data.iterator, multicast=False)
         h.commit()  # TMA-like producer: completed by the response bytes
         r = cons.wait(0)
-        x, _, _, ok = cute.arch.clc_response(r.data.iterator)
+        # Express the terminal index in CTA coordinates too (index_limit bounds the product).
+        x = _canceled_cta_x(r.data.iterator, Int32(problem.total * problem.cs))
         r.release()
-        if cutlass.const_expr(problem.cs > 1):
-            x = x // problem.cs  # first CTA of the canceled cluster -> cluster index
-        return x * ok + problem.total * (1 - ok)
+        return problem._in_units(x)
 
 
 # --------------------------------------------------------------------------- #
 # Declaration and bound work
 # --------------------------------------------------------------------------- #
+
+
+# The fields a kernel's cache key reads (WarpSpecialized._call_key).
+_KEYED_STREAM_FIELDS = frozenset({"mapping", "schedule", "ready", "scheduler_warp"})
 
 
 @dataclass
@@ -950,6 +981,8 @@ class WorkStream:
     roles: list = field(default_factory=list, init=False)
     # The declaring kernel (set on attribute assignment); its cluster fixes CTAs per work unit.
     owner: object = field(default=None, init=False, repr=False, compare=False)
+    # This trace's problem, handed over by the owner's begin_roles; single_item() reads it.
+    _bound: BoundWork | None = field(default=None, init=False, repr=False, compare=False)
     _workspaces: dict = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self):
@@ -986,6 +1019,11 @@ class WorkStream:
             raise ValueError("broadcast schedule stages must be a positive int")
         self.schedule._check_stream(self)
 
+    def __setattr__(self, name, value):
+        if name in _KEYED_STREAM_FIELDS and self.owner is not None:
+            self.owner._check_constructing(f"WorkStream.{name}")
+        super().__setattr__(name, value)
+
     @property
     def cluster_size(self) -> int:
         """CTAs per work unit: the owning kernel's cluster size (2 for ``CtaPair``)."""
@@ -995,6 +1033,10 @@ class WorkStream:
     def payload_words(self) -> int:
         """Broadcast payload per stage: ``[index, item words]`` padded to 16 bytes."""
         return -(-(1 + self.mapping.words) // 4) * 4
+
+    @staticmethod
+    def _channel_name(name: str, key: str) -> str:
+        return f"{name}_{key}"
 
     def channel(self) -> Ring:
         """The broadcast work ring.
@@ -1063,13 +1105,12 @@ class WorkStream:
         Call it after ``begin_roles``.
         """
         _check_single_item(self)
-        problems = getattr(self.owner, "_ws_problems", {})
-        if self.name not in problems:
+        if self._bound is None:
             raise ProtocolError(
                 f"WorkStream {self.name or '?'}: call single_item() inside a role, after "
                 "begin_roles()"
             )
-        return _single_item(self, problems[self.name])
+        return _single_item(self, self._bound)
 
     # ---- host, plain Python ------------------------------------------------ #
 
@@ -1716,6 +1757,12 @@ class WorkCursor:
         if trace.ranges is not None:  # one range per work item, named after the role
             push_if(trace.ranges, self.index < self._problem.total, trace.role_name)
 
+    def _exit_item(self):
+        """Close this item's trace range when the role exits."""
+        trace = self._rec.trace
+        if trace.ranges is not None:
+            pop_if(trace.ranges, self.index < self._problem.total, trace.role_name, self.index)
+
     def __extract_mlir_values__(self):
         values = [self.index.ir_value()] + [w.ir_value() for w in self._words]
         if self._state is not None:
@@ -1897,9 +1944,8 @@ class _Fetch:
 
 
 def _publish(h, index, words, total):
-    chan = h._end._chan
-    if isinstance(chan.producer, Tma):  # a cluster's ring: the bytes complete each full barrier
-        targets = chan.scope.full_ctas if chan.scope.pair else (0,)  # local: leader-only users
+    targets = h._transaction_ctas
+    if targets is not None:  # a cluster's ring: the bytes complete each full barrier
         _publish_cluster(h.data.iterator, h.barrier, [index, *words], targets)
     else:
         _publish_local(h, index, words, total)

@@ -111,7 +111,7 @@ def sync_detailed(
     standing. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ComputeTrafficPackOrderRequest):
@@ -155,7 +155,7 @@ def sync(
     standing. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ComputeTrafficPackOrderRequest):
@@ -194,7 +194,7 @@ async def asyncio_detailed(
     standing. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ComputeTrafficPackOrderRequest):
@@ -236,7 +236,7 @@ async def asyncio(
     standing. Requires `billing.payment.manage`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         idempotency_key (UUID | Unset):
         body (ComputeTrafficPackOrderRequest):

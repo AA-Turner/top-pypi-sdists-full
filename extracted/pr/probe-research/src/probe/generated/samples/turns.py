@@ -108,6 +108,24 @@ class TurnUsage(BaseModel):
     response_tokens: int | None = Field(default=None, ge=0)
 
 
+class TurnFailureKind(StrEnum):
+    """How a turn itself failed, as its producer recorded it (never read from message text)."""
+
+    #: The agent refused the model's reply (mini-swe-agent's `FormatError`) and asked again.
+    REPLY_REJECTED = "reply_rejected"
+    #: The agent quit the rollout on its own error at this turn (mini-swe-agent's `exit_status`).
+    AGENT_STOPPED = "agent_stopped"
+    #: The producer flagged the turn failed for another reason (ATIF `steps[].extra.is_error`).
+    TURN_ERROR = "turn_error"
+
+
+class TurnFailure(BaseModel):
+    """Why a turn failed, apart from its tool calls; the timeline shows `detail` as the turn's "Why"."""
+
+    kind: TurnFailureKind
+    detail: str | None = Field(default=None, max_length=MAX_DETAIL_CHARS)
+
+
 class Turn(BaseModel):
     messages: list[Message] = Field(default_factory=list)
     #: A process or step-wise reward for this turn alone.
@@ -115,6 +133,15 @@ class Turn(BaseModel):
     tool_calls: list[TurnToolCall] = Field(default_factory=list)
     #: Its model call's tokens, where the integration recorded them (None: unknown, never a guess).
     usage: TurnUsage | None = None
+    #: Set only when the producer recorded the turn itself failing; omitted when None, so old turns keep their bytes.
+    failure: TurnFailure | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_no_failure(self, handler: SerializerFunctionWrapHandler):
+        body = handler(self)
+        if self.failure is None:
+            body.pop("failure", None)
+        return body
 
 
 class ToolDefinition(BaseModel):

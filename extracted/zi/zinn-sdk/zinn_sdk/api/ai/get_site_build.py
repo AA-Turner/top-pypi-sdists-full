@@ -82,7 +82,7 @@ def sync_detailed(
     than a `403`, because a `403` would confirm the identifier exists. Requires `sites.view`.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -115,7 +115,7 @@ def sync(
     than a `403`, because a `403` would confirm the identifier exists. Requires `sites.view`.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -143,7 +143,7 @@ async def asyncio_detailed(
     than a `403`, because a `403` would confirm the identifier exists. Requires `sites.view`.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -174,7 +174,7 @@ async def asyncio(
     than a `403`, because a `403` would confirm the identifier exists. Requires `sites.view`.
 
     Args:
-        site_build_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_build_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: roboflow
-Version: 1.7.4
+Version: 1.7.5
 Summary: Official Python package for working with the Roboflow API
 Home-page: https://github.com/roboflow-ai/roboflow-python
 Author: Roboflow
@@ -280,6 +280,8 @@ Within the workspace object you can perform actions like making a new project, l
 Within the project object, you can retrieve metadata about the project, list versions, generate a new dataset version with preprocessing and augmentation settings, train a model in your project, and upload images and annotations to your project.
 
 Within the version object, you can download the dataset version in any model format, train the version on Roboflow, and deploy your own external model to Roboflow.
+
+For custom OWLv2 checkpoints and Auto Label, see [Upload a custom OWLv2 model](docs/owlv2-upload.md).
 
 ## 🏆 Contributing
 

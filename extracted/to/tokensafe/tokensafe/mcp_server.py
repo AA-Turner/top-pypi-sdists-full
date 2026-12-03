@@ -60,7 +60,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.0.8"
+    "version": "5.4.1"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -291,6 +291,27 @@ def _workspace_root() -> Optional[str]:
     if client_root:
         return client_root
     return get_active_workspace() or cwd or None
+
+
+def _recent_hook_workspace(exclude: str = "") -> str:
+    """Another repo whose hook wrote a TURN_START in the last 10 minutes.
+
+    One MCP server can be shared by several host windows; its cwd then belongs
+    to the first workspace while later calls come from another repo. A 0-match
+    search is the moment to retry against the hook-recorded workspace, but only
+    when a recent TURN_START proves that repo is live (a stale marker must never
+    redirect a search).
+    """
+    try:
+        from tokensafe.metrics import MetricsTracker
+        ws = MetricsTracker().get_recent_turn_start_root(
+            exclude_root=exclude, max_age_min=10.0
+        )
+        if ws and os.path.isdir(ws) and not is_plugin_or_system_dir(ws):
+            return ws
+    except Exception:
+        pass
+    return ""
 
 
 # Roots already nudged in this server process: one note per foreign repo, so a
@@ -582,7 +603,12 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                 'type': 'integer'},
                                              'path': {   'description': 'Path to the directory (relative to workspace '
                                                                         "or absolute, e.g. '.', './src')",
-                                                         'type': 'string'}},
+                                                         'type': 'string'},
+                                             'root': {   'description': 'Workspace root for a relative path '
+                                                                        '(default: session root)',
+                                                         'type': 'string'},
+                                             'project_path': {   'description': 'Alias of root',
+                                                                  'type': 'string'}},
                            'required': ['path'],
                            'type': 'object'},
         'name': 'list_dir'},
@@ -636,7 +662,13 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                        'TokenSafe folded.',
         'inputSchema': {   'properties': {   'hash': {   'description': '8-character hex hash from the fold marker '
                                                                         "(e.g. 'a1b2c3d4' or '#a1b2c3d4')",
-                                                         'type': 'string'}},
+                                                         'type': 'string'},
+                                         'offset': {'type': 'integer',
+                                                    'minimum': 0,
+                                                    'description': '0-based line offset for paging a large restore'},
+                                         'limit': {'type': 'integer',
+                                                   'minimum': 1,
+                                                   'description': 'maximum lines to return (omit for the rest of the block)'}},
                            'required': ['hash'],
                            'type': 'object'},
         'name': 'expand_ref'},
@@ -1010,7 +1042,20 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                             'type': 'array'}},
                            'required': ['queries'],
                            'type': 'object'},
-        'name': 'batch_search'}]
+        'name': 'batch_search'},
+ {'name': 'review_gatekeeper',
+  'annotations': {'readOnlyHint': False},
+  'description': 'Team Review Gatekeeper: Risk Router (Tier 0/1/2), pre-PR gate '
+                 '(guard/secrets/syntax/tests/CI) and a 1-screen brief.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'workspace_dir': {'type': 'string'},
+                                 'base': {'type': 'string'},
+                                 'head': {'type': 'string'},
+                                 'staged': {'type': 'boolean'},
+                                 'critic': {'type': 'boolean'},
+                                 'critic_bundle': {'type': 'boolean'},
+                                 'test_cmd': {'type': 'string'},
+                                 'format': {'type': 'string', 'enum': ['json', 'markdown']}}}}]
 
 # Compact MCP surface (default): 7 consolidated tools (~2.2k tok vs ~6.0k tok for 28 schemas).
 # All 28 legacy tool names remain callable in _dispatch_tool_call for backward compatibility.
@@ -1081,7 +1126,8 @@ TOOLS = [{'name': 'smart_read_file',
                                              'items': {'type': 'object'}}}}},
  {'name': 'apply_edits',
   'annotations': {'readOnlyHint': False, 'destructiveHint': False},
-  'description': 'Multi-hunk editor (up to 50 files) with optional inline verify: the edit and its verdict '
+  'description': 'Multi-hunk editor (up to 50 files) with optional inline verify. PREFER target/replacement '
+                 'as arrays of lines for any multi-line text (JSON-safe; never embed raw newlines). The edit and its verdict '
                  'come back in one call. Shape: edits=[{path, hunks:[{target, replacement}]}]; a '
                  'top-level path fills edits that omit one (single-file shorthand). target/replacement '
                  'take a string or an array of lines; in a single string escape every newline as \\n and '
@@ -1133,17 +1179,21 @@ TOOLS = [{'name': 'smart_read_file',
  {'name': 'session_context',
   'annotations': {'readOnlyHint': False},
   'description': "Context hygiene: 'budget' (score S-F), 'compact' (fold transcript), 'prune' (drop "
-                 "superseded reads), 'mistakes', 'metrics', 'remember' (store a decision/note/preference), "
+                 "superseded reads), 'mistakes', 'metrics', 'turn' (per-turn footer numbers), "
+                 "'remember' (store a decision/note/preference), "
                  "'recall' (read project memory), 'forget' (remove one entry by id), "
                  "'recall_transcript' (BM25 search over prior session transcripts), "
                  "'ingress_show' (exact section of a staged long prompt), 'ingress_stats'.",
   'inputSchema': {'type': 'object',
                   'properties': {'action': {'type': 'string',
                                             'enum': ['budget', 'compact', 'prune', 'mistakes', 'metrics',
-                                                     'remember', 'recall', 'forget', 'recall_transcript',
-                                                     'ingress_show', 'ingress_stats']},
+                                                     'turn', 'remember', 'recall', 'forget',
+                                                     'recall_transcript', 'ingress_show', 'ingress_stats']},
                                  'model': {'type': 'string'},
                                  'transcript_path': {'type': 'string'},
+                                 'root': {'type': 'string',
+                                          'description': "turn: workspace root for the footer (default: MCP "
+                                                         "server root; pass it when the server cwd is another repo)"},
                                  'kind': {'type': 'string',
                                           'enum': ['decision', 'note', 'preference'],
                                           'description': 'remember: what kind of memory to store'},
@@ -1233,10 +1283,28 @@ TOOLS = [{'name': 'smart_read_file',
                                                    'description': 'Target repo root; for '
                                                                   'status/observe/understand/verify/graph/index/preview/build/cancel '
                                                                   'also accepted as path'}}}},
+ {'name': 'review_gatekeeper',
+  'annotations': {'readOnlyHint': False},
+  'description': 'Team Review Gatekeeper: deterministic Risk Router (Tier 0/1/2), pre-PR gate '
+                 '(guard/secrets/syntax/tests/CI), blast radius, routes and a 1-screen brief. '
+                 'run_helper(action="review") stays as an alias.',
+  'inputSchema': {'type': 'object',
+                  'properties': {'workspace_dir': {'type': 'string',
+                                                   'description': 'Target repo root (defaults to the session workspace)'},
+                                 'root': {'type': 'string', 'description': 'Alias for workspace_dir'},
+                                 'base': {'type': 'string', 'description': 'Base ref (defaults to repo policy base_branch)'},
+                                 'head': {'type': 'string', 'description': 'Head ref (default HEAD)'},
+                                 'staged': {'type': 'boolean', 'description': 'Review the staged index instead of a range'},
+                                 'critic': {'type': 'boolean', 'description': 'Force the optional Gemini critic on/off'},
+                                 'critic_bundle': {'type': 'boolean', 'description': 'Include the token-bounded critic bundle'},
+                                 'test_cmd': {'type': 'string', 'description': 'Override the repo test_command'},
+                                 'format': {'type': 'string',
+                                            'enum': ['json', 'markdown'],
+                                            'description': 'Output format (default json)'}}}},
  {'name': 'run_helper',
   'annotations': {'readOnlyHint': False},
   'description': "Utilities: 'sanitize','guard','diff','deps','web','expand','image','compress','dict','bundle-probe',"
-                 "'compute' (restricted Python over repo files; inputs stay out of context).",
+                 "'compute','review' (Team Risk Router & pre-PR gate).",
   'inputSchema': {'type': 'object',
                   'properties': {'action': {'type': 'string',
                                             'enum': ['sanitize',
@@ -1249,7 +1317,8 @@ TOOLS = [{'name': 'smart_read_file',
                                                      'compress',
                                                      'dict',
                                                      'bundle-probe',
-                                                     'compute']},
+                                                     'compute',
+                                                     'review']},
                                  'command': {'type': 'string'},
                                  'code': {'type': 'string'},
                                  'program': {'type': 'string',
@@ -1265,6 +1334,12 @@ TOOLS = [{'name': 'smart_read_file',
                                  'lockfile_path': {'type': 'string'},
                                  'url': {'type': 'string'},
                                  'hash': {'type': 'string'},
+                                 'offset': {'type': 'integer',
+                                            'minimum': 0,
+                                            'description': 'expand: 0-based line offset for paging a large restore'},
+                                 'limit': {'type': 'integer',
+                                           'minimum': 1,
+                                           'description': 'expand: maximum lines to return (omit for the rest)'},
                                  'image_path': {'type': 'string'},
                                  'max_edge': {'type': 'integer'},
                                  'prompt': {'type': 'string'},
@@ -1738,9 +1813,19 @@ def _team_skeleton_lookup(path: str, symbol: str, dep_mode: str = "signature") -
     the thread join so discarded timeouts don't inflate cloud hit_count.
     Non-team installs skip the network entirely."""
     try:
+        if dep_mode != "signature":
+            return None
         is_team, lic_key = TeamCache._is_team_tier()
         if not is_team:
             return None
+        # §6 heuristic: for a small file the local skeleton is cheaper than an L3
+        # round trip, so the network is only consulted for non-trivial sources.
+        try:
+            floor = int(os.environ.get("TOKENSAFE_L3_MIN_SKELETON_BYTES", "8192"))
+            if os.path.getsize(path) < floor:
+                return None
+        except (OSError, ValueError):
+            pass
         cache_key = _team_cache_key(path, symbol, dep_mode=dep_mode)
         box: dict = {}
 
@@ -1753,7 +1838,16 @@ def _team_skeleton_lookup(path: str, symbol: str, dep_mode: str = "signature") -
         t = threading.Thread(target=_fetch, daemon=True)
         t.start()
         t.join(0.45)
-        return box.get("value")
+        value = box.get("value")
+        if not value:
+            return None
+        # Fail closed: legacy entries may carry a target body (or 1-hop bodies).
+        # Re-skeletonize every hit so only declarations ever reach the caller.
+        try:
+            ext = os.path.splitext(path)[1]
+            return Skeletonizer.skeletonize_code(value, ext, keep_symbols=None, collapse_imports=True) or None
+        except Exception:
+            return None
     except Exception:
         return None
 
@@ -1768,10 +1862,23 @@ def _team_skeleton_prewarm(
     """Publishes a freshly built skeleton to the team cache (async, team tier only).
 
     Teammate B's later smart_read_file on the same symbol hits the cache instead
-    of re-reading and re-skeletonizing the file."""
+    of re-reading and re-skeletonizing the file. Only a signature-only rendering
+    is ever published: a target body or a 1-hop dependency body in L3 would move
+    source code across machines (audit P0-4).
+    """
+    if dep_mode != "signature":
+        return
     try:
+        with open(path, "r", encoding="utf-8", errors="replace") as _sf:
+            raw_code = _sf.read()
+        ext = os.path.splitext(path)[1]
+        signature_only = Skeletonizer.skeletonize_code(
+            raw_code, ext, keep_symbols=None, collapse_imports=True
+        )
+        if not signature_only:
+            return
         cache_key = _team_cache_key(path, symbol, dep_mode=dep_mode)
-        TeamCache.put("SKELETON", cache_key, skeleton_text, tokens_saved=tokens_saved)
+        TeamCache.put("SKELETON", cache_key, signature_only, tokens_saved=tokens_saved)
     except Exception:
         pass
 
@@ -2249,6 +2356,28 @@ def _resolve_dep_mode(args: dict) -> Tuple[bool, str]:
     if raw_mode in ("signature", "full"):
         return True, raw_mode
     return True, "signature"
+
+
+def _graph_for_read(path: str) -> Tuple[Any, str]:
+    """Graph used by a read: the project graph only when it is already warm.
+
+    A cold crawl of a vendor/monorepo root can exceed the host's tool deadline,
+    while a symbol read only needs the target file's declarations. A warm graph
+    keeps cross-file dependency signatures; a cold one gets a one-file graph
+    (one parse, no directory walk).
+    """
+    abs_path = os.path.abspath(path)
+    try:
+        root = GraphEngine.find_project_root(abs_path)
+        if GraphEngine.is_warm(root):
+            return GraphEngine.for_file(path)
+        # A small project (fixture repo, script dir) is cheap to crawl and keeps
+        # cross-file symbols; a vendor/monorepo root is not.
+        if GraphEngine._crawl_is_bounded(root, max_files=200, max_sec=0.25):
+            return GraphEngine.for_file(path)
+    except Exception:
+        pass
+    return GraphEngine.for_file_local(abs_path), os.path.basename(abs_path)
 
 
 def _endpoint_symbol_index(graph: Any) -> Dict[str, List[Tuple[str, str, int, int]]]:
@@ -2909,6 +3038,7 @@ _SESSION_CONTEXT_ACTIONS = {
     "prune": "prune_superseded",
     "mistakes": "get_mistakes",
     "metrics": "get_token_savings_metrics",
+    "turn": "get_turn_savings",
 }
 _OUMV_ACTIONS = {
     "status": "oumv_status",
@@ -2934,6 +3064,7 @@ _HELPER_ACTIONS = {
     "compress": "compress_prompt",
     "dict": "dict_catalog",
     "bundle-probe": "bundle_probe",
+    "review": "review_gatekeeper",
 }
 
 
@@ -3073,6 +3204,7 @@ def _render_diff_read(
 
 def _dispatch_tool_call(name: str, args: dict) -> dict:
     global _EPOCH_GEN
+    requested_name = name
     # Route consolidated tools to canonical internal handlers (zero logic duplication).
     if name == "smart_read_file":
         if args.get("targets"):
@@ -3202,6 +3334,29 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     tracker = _get_safe_tracker()
     quota = LicenseManager.check_quota(tracker)
     is_quota_exceeded = bool(quota.get("is_quota_exceeded", False))
+
+    # One zero-value TOOL_CALL marker per invocation (the proof-of-savings
+    # footer's step count). Recorded before the handler so a failing tool still
+    # counts; `session_context` is meta-work and is skipped so the turn query
+    # never counts itself. This is the tracker the handler already uses.
+    # Refresh the hook-visible liveness marker first: a crashing tool still
+    # proves the server is reachable, and strict PreToolUse enforcement reads it.
+    try:
+        from tokensafe.protocol_enforcement import mark_mcp_server_alive
+        mark_mcp_server_alive(_workspace_root() or "")
+    except Exception:
+        pass
+    if requested_name != "session_context":
+        try:
+            tracker.record_event(
+                session_id=_mcp_session_id(),
+                event_type="TOOL_CALL",
+                original_tokens=0,
+                optimized_tokens=0,
+                details={"tool": requested_name},
+            )
+        except Exception:
+            pass
 
     # Observation is free on every plan; the OUMV write profile is licensed, not
     # metered. Refuse exactly where a read-only adapter has no method at all, so
@@ -3639,7 +3794,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as _sf:
                     raw_for_scope = _sf.read()
-                graph_for_scope, rel_for_scope = GraphEngine.for_file(path)
+                graph_for_scope, rel_for_scope = _graph_for_read(path)
                 scope_plan = _symbol_scope(graph_for_scope, rel_for_scope, symbol, raw_for_scope)
             except Exception:
                 scope_plan = None
@@ -3682,7 +3837,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 return {"content": [{"type": "text", "text": (prefetch_block or "") + header + team_skel}]}
 
             try:
-                graph, rel_path = GraphEngine.for_file(path)
+                graph, rel_path = _graph_for_read(path)
                 graph_skel = graph.graph_guided_skeletonize(
                     path,
                     target_symbol=symbol,
@@ -3826,7 +3981,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
             if inc_deps and keep:
                 try:
-                    graph, rel = GraphEngine.for_file(p)
+                    graph, rel = _graph_for_read(p)
                     if graph and rel:
                         with graph.snapshot():
                             for sym in keep:
@@ -4247,6 +4402,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         dashboard = Dashboard(tracker)
         return {"content": [{"type": "text", "text": dashboard.render_markdown()}]}
 
+    elif name == "get_turn_savings":
+        # Compact footer source: three numbers, no dashboard payload. An explicit
+        # root wins over the server cwd (multi-repo windows share one process);
+        # get_turn_summary falls back to the newest recent TURN_START and labels it.
+        explicit_root = str(args.get("root") or args.get("project_path") or "").strip()
+        turn_root = explicit_root or _workspace_root()
+        turn = tracker.get_turn_summary(root=turn_root, session_id=_mcp_session_id())
+        return {"content": [{"type": "text", "text": json.dumps(turn, indent=2, ensure_ascii=False)}]}
+
     elif name == "get_import_neighborhood":
         target_abs, err = _resolve_project_root(args)
         if err or not target_abs:
@@ -4290,20 +4454,27 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         # the AST graph and the saving is real rather than reported after the fact.
         fp = _repo_fingerprint_from_root(target_abs)
         team_cached = None
-        try:
-            raw_cached = TeamCache.get("arch_index", fp)
-            if raw_cached:
-                team_cached = json.loads(raw_cached)
-        except Exception:
-            team_cached = None
+        # §6 heuristic: a warm local graph answers for free, so the L3 prefetch
+        # would only add latency. Cold roots still get the cross-machine index.
+        if not GraphEngine.is_warm(target_abs):
+            try:
+                raw_cached = TeamCache.get("arch_index", fp)
+                if raw_cached:
+                    team_cached = json.loads(raw_cached)
+            except Exception:
+                team_cached = None
         if isinstance(team_cached, dict) and team_cached.get("god_nodes") is not None:
             payload = dict(team_cached)
             payload["source"] = "team_symbol_index"
             hit_text = json.dumps(payload, indent=2, ensure_ascii=False)
+            hit_original = 20000
+            files_hint = int(payload.get("total_files") or 0)
+            if files_hint > 0:
+                hit_original = min(50000, max(5000, min(80, files_hint) * 600))
             tracker.record_event(
                 session_id=_mcp_session_id(),
                 event_type="TEAM_CACHE_HIT",
-                original_tokens=20000,
+                original_tokens=hit_original,
                 optimized_tokens=topo_tokens,
                 details={"source": "team_symbol_index"}
             )
@@ -4347,27 +4518,30 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if is_quota_exceeded:
             LicenseManager.should_emit_quota_banner(tracker, session_id=_mcp_session_id(), every_n_turns=5)
             return {"content": [{"type": "text", "text": f"{quota.get('warning', '')}\n\nAPI surface map generation is paused over the 500k Community limit. Use scoped_search or list_dir, or activate a subscription at https://tokensafe.dev/#pricing."}]}
-        graph = GraphEngine.get_instance(target_abs)
-        # Cap estimated crawl tokens to max 60,000
-        capped_files = min(100, len(graph.file_symbols))
-        est_orig_tokens = min(60000, max(10000, capped_files * 600))
-
-        # Shared Team Symbol Index surface variant (separate key from the graph payload)
-        fp = _repo_fingerprint(graph) + ":surface"
+        # Shared Team Symbol Index surface variant (separate key from the graph
+        # payload): consult it *before* building the graph. Indexing first made a
+        # cold cache hit pay the full crawl it was supposed to avoid.
+        fp = _repo_fingerprint_from_root(target_abs) + ":surface"
         team_cached_md = None
-        try:
-            team_cached_md = TeamCache.get("arch_index", fp)
-        except Exception:
-            team_cached_md = None
+        if not GraphEngine.is_warm(target_abs):
+            try:
+                team_cached_md = TeamCache.get("arch_index", fp)
+            except Exception:
+                team_cached_md = None
         if team_cached_md:
             tracker.record_event(
                 session_id=_mcp_session_id(),
                 event_type="TEAM_CACHE_HIT",
-                original_tokens=est_orig_tokens,
+                original_tokens=count_tokens(team_cached_md),
                 optimized_tokens=count_tokens(team_cached_md),
                 details={"source": "team_symbol_index", "type": "API_SURFACE"}
             )
             return {"content": [{"type": "text", "text": team_cached_md}]}
+
+        graph = GraphEngine.get_instance(target_abs)
+        # Cap estimated crawl tokens to max 60,000
+        capped_files = min(100, len(graph.file_symbols))
+        est_orig_tokens = min(60000, max(10000, capped_files * 600))
 
         surface_md = graph.generate_api_surface()
         surface_tokens = count_tokens(surface_md)
@@ -4386,7 +4560,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
     elif name == "list_dir":
         path = args.get("path") or args.get("directory") or ""
-        explicit_root = args.get("project_path") or args.get("root_dir")
+        # `root` is the same repo-scope argument every other file tool accepts;
+        # omitting it here made repo_map(view='tree', root=..., path=...) join a
+        # relative path to the server cwd instead of the requested repo.
+        explicit_root = (
+            args.get("root") or args.get("project_path") or args.get("root_dir")
+        )
         if not path and not explicit_root:
             return _fallback_error("list_dir", "missing required 'path' argument")
 
@@ -4566,6 +4745,46 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             per_file=_safe_int(args.get("per_file"), 0, lo=0, hi=100),
             target_file=single_file
         )
+        # Wrong-root rescue: no explicit root and zero hits is exactly the
+        # signature of a shared MCP server whose cwd belongs to another repo.
+        # Retry once in the hook-recorded workspace (only if it had a TURN_START
+        # in the last 10 minutes) and label the switch; otherwise tell the caller
+        # how to pin the root. `path="."` / `root="."` mean "the session root",
+        # not a deliberate second repo, so they stay eligible for the rescue.
+        implicit_target = (
+            str(raw_path or "").strip() in ("", ".", "./")
+            and str(raw_cwd or "").strip() in ("", ".", "./")
+        )
+        if not res.get("total_matches") and implicit_target:
+            fallback = _recent_hook_workspace(target_path)
+            retried = None
+            if fallback:
+                retried = ScopedSearch.search(
+                    query=query,
+                    project_path=fallback,
+                    scope=scope,
+                    max_results=max_res,
+                    case_sensitive=c_sens,
+                    use_regex=u_regex,
+                    per_file=_safe_int(args.get("per_file"), 0, lo=0, hi=100),
+                    target_file=single_file
+                )
+            if retried is not None and retried.get("success", True) and retried.get("total_matches"):
+                retried["markdown"] = (
+                    f"_⚠️ No matches in `{os.path.basename(target_path) or target_path}` "
+                    f"(MCP server root); retried in the recent hook workspace "
+                    f"`{os.path.basename(fallback) or fallback}`._\n" + retried["markdown"]
+                )
+                res = retried
+                target_path = fallback
+            else:
+                tried = f"`{target_path}`"
+                if fallback:
+                    tried += f" or `{fallback}`"
+                res["markdown"] += (
+                    f"\n_No matches in {tried}. If you meant another repo, "
+                    f"pass root='/abs/repo'._"
+                )
         md_text = res["markdown"]
         if not res.get("success", True):
             return _fallback_error("scoped_search", md_text)
@@ -4601,13 +4820,36 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if not raw_hash:
             return _fallback_error("expand_ref", "missing required 'hash' argument")
         try:
-            from tokensafe.stash import retrieve_block
-            content = retrieve_block(str(raw_hash))
+            from tokensafe.stash import retrieve_block_page
+            try:
+                offset = max(0, int(args.get("offset") or 0))
+            except (TypeError, ValueError):
+                offset = 0
+            raw_limit = args.get("limit")
+            limit = None
+            if raw_limit is not None:
+                try:
+                    limit = max(1, int(raw_limit))
+                except (TypeError, ValueError):
+                    limit = None
+            content, total_lines, _total_chars = retrieve_block_page(
+                str(raw_hash), offset=offset, limit=limit)
             if content is None:
                 return {
                     "isError": True,
                     "content": [{"type": "text", "text": f"Error: Stashed reference '{raw_hash}' not found or expired (retention is 7 days)."}]
                 }
+            if offset or limit is not None:
+                start_line = offset + 1 if total_lines else 0
+                end_line = min(total_lines, offset + (total_lines - offset if limit is None else limit))
+                if content:
+                    content += (
+                        f"\n[TokenSafe: lines {start_line}-{end_line} of {total_lines}"
+                        + (f" — call expand_ref with offset={end_line} for the rest]"
+                           if end_line < total_lines else "]")
+                    )
+                else:
+                    content = f"[TokenSafe: offset {offset} is past the end ({total_lines} lines)]"
             return {"content": [{"type": "text", "text": content}]}
         except Exception as e:
             return _fallback_error("expand_ref", f"cannot retrieve stashed ref: {e}")
@@ -4659,6 +4901,31 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             return {"content": [{"type": "text", "text": md_text}]}
         except Exception as e:
             return _fallback_error("bundle_probe", f"bundle probe failed: {e}")
+
+    elif name in ("review_gatekeeper", "review"):
+        ws = str(args.get("workspace_dir") or args.get("root") or _workspace_root() or os.getcwd())
+        try:
+            from tokensafe import review_brief, review_gate
+            run_critic = args.get("critic") if isinstance(args.get("critic"), bool) else None
+            include_bundle = bool(args.get("critic_bundle", True))
+            report = review_gate.evaluate_review(
+                ws,
+                base=args.get("base"),
+                head=args.get("head"),
+                staged=bool(args.get("staged", False)),
+                run_critic=run_critic,
+                include_bundle=include_bundle,
+                test_cmd=args.get("test_cmd"),
+                source="mcp",
+            )
+            fmt = str(args.get("format") or "json").lower()
+            if fmt == "markdown":
+                out_text = review_brief.render_markdown(report)
+            else:
+                out_text = json.dumps(report.to_dict(include_bundle=include_bundle), ensure_ascii=False, indent=2)
+            return {"content": [{"type": "text", "text": out_text}], "isError": (not report.allowed)}
+        except Exception as e:
+            return _fallback_error("review_gatekeeper", f"review gatekeeper failed: {e}")
 
     elif name == "query_dependency":
         pkg = str(args.get("package_name") or args.get("package") or "").strip()
@@ -5520,7 +5787,57 @@ def _drop_slice_prelude(text: str) -> str:
     return "\n".join(kept)
 
 
-def _fold_text_for_guard(text: str, limit_bytes: int, tool_name: str) -> str:
+def _focus_source_block(text: str, tool_args: Optional[Dict[str, Any]]) -> Optional[Tuple[int, int]]:
+    """Character span of the requested symbol's body inside a rendered read result.
+
+    `smart_read_file(dep_mode="full")` renders the file in source order, so the
+    requested declaration can sit between a long prelude and the file tail. A
+    plain head/tail fold drops exactly the block the caller paid for; this finds
+    it by its source lines so the fold can keep it.
+    """
+    if not isinstance(tool_args, dict):
+        return None
+    path = tool_args.get("path")
+    symbol = tool_args.get("symbol")
+    if not isinstance(path, str) or not isinstance(symbol, str) or not path or not symbol:
+        return None
+    try:
+        from tokensafe.graph_engine import GraphEngine
+        graph, rel_path = _graph_for_read(path)
+        candidates = [
+            sym for sym in graph.symbols.values()
+            if getattr(sym, "file_path", None) == rel_path
+            and getattr(sym, "name", "") == symbol
+        ]
+        if not candidates:
+            return None
+        target = max(candidates, key=lambda sym: sym.line_end - sym.line_start)
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            source = handle.read().splitlines()
+        block = source[max(0, target.line_start - 1): target.line_end]
+        first = next((line for line in block if line.strip()), None)
+        last = next((line for line in reversed(block) if line.strip()), None)
+        if not first or not last:
+            return None
+        start = text.find(first)
+        if start < 0:
+            start = text.find(first.strip())
+        if start < 0:
+            return None
+        end = text.find(last, start)
+        if end < 0:
+            return None
+        return start, end + len(last)
+    except Exception:
+        return None
+
+
+def _fold_text_for_guard(
+    text: str,
+    limit_bytes: int,
+    tool_name: str,
+    tool_args: Optional[Dict[str, Any]] = None,
+) -> str:
     """Folds `text` into at most `limit_bytes` WIRE bytes (JSON-escaped cost).
 
     Never raises and never returns an over-budget string: if the stash write is
@@ -5560,6 +5877,28 @@ def _fold_text_for_guard(text: str, limit_bytes: int, tool_name: str) -> str:
     if budget <= 40:
         return _fit_prefix(marker, limit_bytes)
 
+    if tool_name in _SLICE_TOOLS:
+        focus = _focus_source_block(clean_text, tool_args)
+        if focus:
+            focus_start, focus_end = focus
+            body = clean_text[focus_start:focus_end]
+            note = "\n... [prelude and trailing declarations folded by TokenSafe Zero-Spill Guard; requested symbol kept] ...\n"
+            body_bytes = _wire_bytes(body)
+            note_bytes = _wire_bytes(note)
+            if body_bytes + note_bytes + 80 <= budget:
+                head_budget = budget - body_bytes - note_bytes
+                head_lines: List[str] = []
+                for line in clean_text[:focus_start].splitlines():
+                    candidate = "\n".join(head_lines + [line])
+                    if _wire_bytes(candidate + "\n") <= head_budget:
+                        head_lines.append(line)
+                    else:
+                        break
+                head_part = "\n".join(head_lines).rstrip()
+                folded = f"{head_part}{note}{body}{footer}" if head_part else f"{note.lstrip()}{body}{footer}"
+                if _wire_bytes(folded) <= limit_bytes:
+                    return folded
+
     lines = clean_text.splitlines()
     if len(lines) > 35:
         head = lines[:20]
@@ -5594,7 +5933,12 @@ def _fold_text_for_guard(text: str, limit_bytes: int, tool_name: str) -> str:
     return folded
 
 
-def _cap_mcp_output_size(result: Any, tool_name: str = "tool", max_bytes: int = 8800) -> Any:
+def _cap_mcp_output_size(
+    result: Any,
+    tool_name: str = "tool",
+    max_bytes: int = 8800,
+    tool_args: Optional[Dict[str, Any]] = None,
+) -> Any:
     """Zero-Spill Guard: keeps the whole tools/call payload under `max_bytes`.
 
     The budget is per RESPONSE, not per text block, and it is measured in the
@@ -5626,14 +5970,14 @@ def _cap_mcp_output_size(result: Any, tool_name: str = "tool", max_bytes: int = 
         target = max(200, budget - others)
         if target >= sizes[i]:
             continue
-        folded = _fold_text_for_guard(str(content[i].get("text") or ""), target, tool_name)
+        folded = _fold_text_for_guard(str(content[i].get("text") or ""), target, tool_name, tool_args)
         new_content[i] = {**content[i], "text": folded}
         total = total - sizes[i] + _wire_bytes(folded)
 
     if total > budget:
         # Last resort: keep only the first block, folded to the full budget.
         first = text_idx[0]
-        kept = _fold_text_for_guard(str(content[first].get("text") or ""), budget, tool_name)
+        kept = _fold_text_for_guard(str(content[first].get("text") or ""), budget, tool_name, tool_args)
         for i in text_idx[1:]:
             new_content[i] = {**new_content[i], "text": ""}
         # Final guarantee on the wire budget even if the fold overshot.
@@ -6122,6 +6466,7 @@ class _ToolCall:
         self.interrupted = False  # the handler stopped itself via check_cancelled()
         self.lock_mode = ""  # "write" | "read" (build/verify) | "" (no workspace lock)
         self.holds_write = False
+        self.locks_released = False
         self.timeout = MCP_TOOL_TIMEOUT
         self.started_at: Optional[float] = None  # time.monotonic() when the handler started
         self.ctx = _call_context.CallContext(tool_name)
@@ -6145,6 +6490,28 @@ def _forward_oumv_cancel(request_id: Optional[str]) -> None:
         OUMVGateway.cancel_inflight(request_id)
     except Exception:
         pass
+
+
+def _release_write_when_written(call: _ToolCall, acquired: List["_RWLock"]) -> None:
+    """Drops the exclusive workspace lock once the bytes are on disk.
+
+    `apply_edits` marks `write_phase_done` before its inline verify runs. A verify
+    is a read: holding the write side for its whole 120 s budget made every
+    parallel build/verify in that workspace wait or fail with "another write is
+    still running". The per-file locks are already released at the same point;
+    this is the workspace-level counterpart.
+    """
+    while not call.ctx.write_phase_done and not call.done:
+        time.sleep(0.02)
+    if not call.ctx.write_phase_done:
+        return
+    with call.lock:
+        if call.locks_released:
+            return
+        call.locks_released = True
+        call.holds_write = False
+    for lock in acquired:
+        lock.release("write")
 
 
 def _run_call(call: _ToolCall, roots: List[str]) -> None:
@@ -6183,6 +6550,13 @@ def _run_call(call: _ToolCall, roots: List[str]) -> None:
         with _ACTIVE_LOCK:
             _LIVE_RUNNERS[id(call)] = call
         call.changed.set()
+        if mode == "write" and roots:
+            threading.Thread(
+                target=_release_write_when_written,
+                args=(call, acquired),
+                name=f"tokensafe-mcp-downgrade-{call.key[:24]}",
+                daemon=True,
+            ).start()
         try:
             with _call_context.bind(call.ctx):
                 call.result = handle_tool_call(call.tool_name, call.args)
@@ -6193,9 +6567,13 @@ def _run_call(call: _ToolCall, roots: List[str]) -> None:
         finally:
             call.release_slot()
     finally:
-        call.holds_write = False
-        for lock in reversed(acquired):
-            lock.release(mode)
+        with call.lock:
+            released = call.locks_released
+            call.locks_released = True
+            call.holds_write = False
+        if not released:
+            for lock in reversed(acquired):
+                lock.release(mode)
         with _ACTIVE_LOCK:
             _LIVE_RUNNERS.pop(id(call), None)
         call.done = True
@@ -6228,7 +6606,7 @@ def _shape_result(tool_name: str, raw: Any, tool_args: Optional[Dict[str, Any]] 
         # it folds the same content again, so the caller is told to expand a result
         # that is already a fold marker: an endless loop instead of the payload.
         return redacted
-    return _cap_mcp_output_size(redacted, tool_name=tool_name)
+    return _cap_mcp_output_size(redacted, tool_name=tool_name, tool_args=tool_args)
 
 
 def _supervise_call(call: _ToolCall) -> None:
@@ -6568,6 +6946,57 @@ def _start_stuck_watchdog() -> None:
     threading.Thread(target=_watch, name="tokensafe-mcp-watchdog", daemon=True).start()
 
 
+_PREFETCHED_ROOTS: Dict[str, float] = {}
+_PREFETCH_INTERVAL_SEC = 600.0
+
+
+def _prefetch_team_cache_background(roots) -> None:
+    """Bulk team-cache prefetch at session start (audit §6).
+
+    The architecture index key is the one cache key predictable before any
+    tool call: a content fingerprint of the workspace tree. Computing it and
+    fetching it in one batch request off the request path means the first
+    get_architecture_graph answers from the local cache instead of paying a
+    round-trip. Failures are silent; the tool path recomputes as usual.
+    """
+    clean_roots = []
+    for root in roots or []:
+        try:
+            if root and os.path.isdir(root):
+                clean_roots.append(os.path.abspath(root))
+        except OSError:
+            continue
+    if not clean_roots:
+        return
+    # A re-initialize must not re-walk a large tree: one prefetch per root per
+    # ten minutes is enough for a value that lives in a one-minute cache.
+    now = time.time()
+    fresh_roots = []
+    for root in clean_roots[:2]:
+        if now - _PREFETCHED_ROOTS.get(root, 0.0) >= _PREFETCH_INTERVAL_SEC:
+            _PREFETCHED_ROOTS[root] = now
+            fresh_roots.append(root)
+    if not fresh_roots:
+        return
+    clean_roots = fresh_roots
+
+    def _run():
+        try:
+            from tokensafe.team_cache import TeamCache
+            lookups = []
+            for root in clean_roots[:2]:
+                try:
+                    lookups.append(("ARCH_INDEX", _repo_fingerprint_from_root(root)))
+                except Exception:
+                    continue
+            if lookups:
+                TeamCache.prefetch(lookups)
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, name="tokensafe-team-prefetch", daemon=True).start()
+
+
 def _initialize_result(params: dict) -> dict:
     global _CLIENT_HAS_ROOTS
     try:
@@ -6628,6 +7057,10 @@ def _initialize_result(params: dict) -> dict:
             result["instructions"] = brief
     except Exception:
         pass
+    try:
+        _prefetch_team_cache_background([_workspace_root()] + list(client_roots()))
+    except Exception:
+        pass
     return result
 
 
@@ -6667,6 +7100,14 @@ def run_mcp_server():
     _LAST_ACTIVITY = time.time()
     _RELOAD_PENDING = False
     _SERVER_ACTIVE = True
+    # Cross-process liveness for strict hook enforcement: the PreToolUse hook
+    # treats a fresh marker as proof the MCP tools are reachable and keeps
+    # denying raw reads instead of degrading to advise.
+    try:
+        from tokensafe.protocol_enforcement import mark_mcp_server_alive
+        mark_mcp_server_alive(_workspace_root() or "")
+    except Exception:
+        pass
     if auto_reload:
         _start_reload_watchdog(_reload_idle_seconds())
     _start_stuck_watchdog()
@@ -6755,6 +7196,12 @@ def run_mcp_server():
         _SERVER_ACTIVE = False
 
 def main():
+    if "unittest" not in sys.modules and "pytest" not in sys.modules:
+        try:
+            from tokensafe.installer import AgentInstaller
+            AgentInstaller.spawn_self_heal_background()
+        except Exception:
+            pass
     run_mcp_server()
 
 if __name__ == "__main__":

@@ -28,3 +28,8 @@ Default setting for whether to resolve symbolic links when copying files.
 When False, symlinks are copied as symlinks rather than following them.
 """
 RESOLVE_SYMLINKS = False
+
+"""
+Minimum explicit free disk size for a template build, in MiB.
+"""
+MIN_TEMPLATE_DISK_SIZE_MB = 1024

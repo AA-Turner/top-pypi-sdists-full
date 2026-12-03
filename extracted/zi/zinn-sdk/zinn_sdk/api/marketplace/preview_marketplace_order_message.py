@@ -78,9 +78,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceContactDecision]:
     """Assess a draft before it is sent — the inline nudge.
 
-     docs/133 D26, the top rung of the ladder and the one that does most of the work: most circumvention
-    is naive, and telling someone once, before they send, that the platform holds the money and the
-    guarantee stops most of it.
+     D26, the top rung of the ladder and the one that does most of the work: most circumvention is naive,
+    and telling someone once, before they send, that the platform holds the money and the guarantee
+    stops most of it.
 
     Writes nothing and counts nothing, so it is safe to call on blur. Storing a policy event for a draft
     somebody then edits would also poison the false-positive rate with messages that were never sent.
@@ -119,9 +119,9 @@ def sync(
 ) -> Error | MarketplaceContactDecision | None:
     """Assess a draft before it is sent — the inline nudge.
 
-     docs/133 D26, the top rung of the ladder and the one that does most of the work: most circumvention
-    is naive, and telling someone once, before they send, that the platform holds the money and the
-    guarantee stops most of it.
+     D26, the top rung of the ladder and the one that does most of the work: most circumvention is naive,
+    and telling someone once, before they send, that the platform holds the money and the guarantee
+    stops most of it.
 
     Writes nothing and counts nothing, so it is safe to call on blur. Storing a policy event for a draft
     somebody then edits would also poison the false-positive rate with messages that were never sent.
@@ -155,9 +155,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceContactDecision]:
     """Assess a draft before it is sent — the inline nudge.
 
-     docs/133 D26, the top rung of the ladder and the one that does most of the work: most circumvention
-    is naive, and telling someone once, before they send, that the platform holds the money and the
-    guarantee stops most of it.
+     D26, the top rung of the ladder and the one that does most of the work: most circumvention is naive,
+    and telling someone once, before they send, that the platform holds the money and the guarantee
+    stops most of it.
 
     Writes nothing and counts nothing, so it is safe to call on blur. Storing a policy event for a draft
     somebody then edits would also poison the false-positive rate with messages that were never sent.
@@ -194,9 +194,9 @@ async def asyncio(
 ) -> Error | MarketplaceContactDecision | None:
     """Assess a draft before it is sent — the inline nudge.
 
-     docs/133 D26, the top rung of the ladder and the one that does most of the work: most circumvention
-    is naive, and telling someone once, before they send, that the platform holds the money and the
-    guarantee stops most of it.
+     D26, the top rung of the ladder and the one that does most of the work: most circumvention is naive,
+    and telling someone once, before they send, that the platform holds the money and the guarantee
+    stops most of it.
 
     Writes nothing and counts nothing, so it is safe to call on blur. Storing a policy event for a draft
     somebody then edits would also poison the false-positive rate with messages that were never sent.

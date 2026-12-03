@@ -43,6 +43,7 @@ from . import (
     deployment,
     execution,
     helpers,
+    lm_settings,
     packaging,
     retry,
 )
@@ -110,10 +111,14 @@ class OptimizeError(RuntimeError):
         error_code: str | None = None,
         remedy: _http.Remedy | None = None,
         optimization_id: str | None = None,
+        values: dict[str, Any] | None = None,
     ) -> None:
         self.status_code = status_code
         #: The machine-readable reason serve gave, such as ``not_completed``, when it gave one.
         self.error_code = error_code
+        #: The values serve's message names, by name, such as ``optimization_id``. Empty when
+        #: serve sent none.
+        self.values: dict[str, Any] = values or {}
         #: The steps that clear a versioning refusal, such as ``program_unnamed``, when serve sent them.
         self.remedy = remedy
         #: The ``op_`` id of the run the error is about, once serve has accepted one. A
@@ -131,6 +136,7 @@ class OptimizeError(RuntimeError):
             status_code=resp.status_code,
             error_code=code if isinstance(code, str) else None,
             remedy=_http.Remedy.from_body(body),
+            values=_http.refusal_values(body),
         )
 
 
@@ -214,15 +220,22 @@ def check_optimizer(optimizer: str) -> None:
         raise ValueError(f"unknown optimizer {optimizer!r}; choose one of {sorted(_OPTIMIZERS)}")
 
 
-# The three budget forms the hosted optimizer accepts, and the only three
-# (``optimizer/gepa/config.go``'s ``Config.Budget``).
-# ``auto``'s values are GEPA's own.
-_BUDGET_KEYS = ("auto", "max_full_evals", "max_metric_calls")
+# The budget forms the hosted optimizer accepts, and the only ones
+# (``optimizer/gepa/config.go``'s ``Config.Budget``). ``auto``'s values are GEPA's own.
+# ``max_proposals`` counts reflections that return a candidate, accepted or rejected.
+_BUDGET_KEYS = ("auto", "max_full_evals", "max_metric_calls", "max_proposals")
 _AUTO_BUDGETS = ("light", "medium", "heavy")
+# The one pair of terms a run may state: the run stops at whichever it reaches first.
+_BUDGET_PAIR = {"max_proposals", "max_metric_calls"}
 
 
 def _apply_budget(
-    config: dict[str, Any], *, max_metric_calls: int | None, auto: str | None, config_budgets: bool = True
+    config: dict[str, Any],
+    *,
+    max_metric_calls: int | None,
+    auto: str | None,
+    max_proposals: int | None,
+    config_budgets: bool = True,
 ) -> None:
     """Merge the budget arguments into ``config`` and refuse a run that has none.
 
@@ -234,42 +247,47 @@ def _apply_budget(
     given here, before any network call — the treatment ``reflection_lm`` and the
     metric's arity already get.
 
-    Passing more than one is refused rather than ranked. GEPA's precedence
-    (``auto`` over ``max_full_evals`` over ``max_metric_calls``) would silently drop
-    the others, and a caller who set two disagreed with themselves about how much to
-    spend; better to ask which they meant.
+    A run states one budget, or ``max_proposals`` with ``max_metric_calls``, which stops
+    the run at whichever it reaches first. Any other pair is refused rather than ranked.
+    GEPA's precedence (``auto`` over ``max_full_evals`` over ``max_metric_calls``) would
+    silently drop the others, and a caller who set two disagreed with themselves about
+    how much to spend; better to ask which they meant. Serve and the optimizer hold a
+    run to the same rule.
 
-    Either name may also arrive inside ``config``, since that is how the budget was
+    Each name may also arrive inside ``config``, since that is how the budget was
     reachable before it had parameters of its own; the parameters win nothing by
     fighting it, so a value in both places is the same "said it twice" refusal.
 
     ``config_budgets`` is false for a call that takes no ``config``, such as a
-    continuation. Its refusals then name only the two parameters.
+    continuation. Its refusals then name only the parameters.
     """
-    if max_metric_calls is not None:
-        if "max_metric_calls" in config:
-            raise ValueError("max_metric_calls given both as an argument and in config")
-        config["max_metric_calls"] = max_metric_calls
-    if auto is not None:
-        if "auto" in config:
-            raise ValueError("auto given both as an argument and in config")
-        config["auto"] = auto
+    for key, value in (("max_metric_calls", max_metric_calls), ("auto", auto), ("max_proposals", max_proposals)):
+        if value is None:
+            continue
+        if key in config:
+            raise ValueError(f"{key} given both as an argument and in config")
+        config[key] = value
 
     if config.get("auto") is not None and config["auto"] not in _AUTO_BUDGETS:
         raise ValueError(f"unknown auto budget {config['auto']!r}; expected one of {list(_AUTO_BUDGETS)}")
+    proposals = config.get("max_proposals")
+    if proposals is not None and (isinstance(proposals, bool) or not isinstance(proposals, int) or proposals <= 0):
+        raise ValueError(f"max_proposals is {proposals!r}; the budget in proposals is a whole number above zero")
 
     keys = _BUDGET_KEYS if config_budgets else tuple(key for key in _BUDGET_KEYS if key != "max_full_evals")
     named = [key for key in keys if config.get(key)]
-    if len(named) > 1:
+    if len(named) > 1 and set(named) != _BUDGET_PAIR:
         raise ValueError(
             f"more than one budget given ({', '.join(named)}); pass exactly one of "
-            f"{list(keys)} so the run spends what you asked for"
+            f"{list(keys)}, or max_proposals with max_metric_calls, so the run spends what you asked for"
         )
     if not named:
         in_config = ', or config={"max_full_evals": N}' if config_budgets else ""
         raise ValueError(
-            "a budget is required: pass max_metric_calls=N (the metric-call ceiling, one "
-            f"call per rollout) or auto={_AUTO_BUDGETS[0]!r}/{_AUTO_BUDGETS[1]!r}/"
+            "a budget is required: pass max_proposals=N (the number of proposals, each one "
+            "reflection that returns a new candidate, accepted or rejected), max_metric_calls=N "
+            "(the metric-call ceiling, one call per rollout), or both to stop at whichever the "
+            f"run reaches first, or auto={_AUTO_BUDGETS[0]!r}/{_AUTO_BUDGETS[1]!r}/"
             f"{_AUTO_BUDGETS[2]!r} (sized from the program and valset){in_config}. The "
             "optimizer will not choose one for you, so that a run's spend is always "
             "something you asked for"
@@ -1060,6 +1078,7 @@ def optimize_deployment(
     credential: credentials.Provider | None = None,
     max_metric_calls: int | None = None,
     auto: str | None = None,
+    max_proposals: int | None = None,
     may_author_code: bool | None = None,
     seed: int = 0,
     poll_interval: float = 3.0,
@@ -1085,7 +1104,7 @@ def optimize_deployment(
     config = dict(config or {})
     _reflection_config(config, reflection_lm)
     _lms_config(config, lms)
-    _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto)
+    _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto, max_proposals=max_proposals)
     _check_gepa_settings(config)
     train_rows = _split_rows(trainset, "trainset", input_fields)
     val_rows = _split_rows(valset, "valset", input_fields)
@@ -1234,6 +1253,40 @@ def list_candidates(run_id: str, *, cfg: configuration.Config) -> list[dict[str,
     return list(resp.json().get("candidates") or [])
 
 
+def deploy_candidate(run_id: str, candidate_id: str, *, cfg: configuration.Config) -> dict[str, Any]:
+    """Create the version of run ``run_id``'s program that runs ``candidate_id``, and return serve's answer.
+
+    The platform builds the version from the package of the deployment the run started
+    from, with the candidate appended, so nothing is uploaded. The answer names the
+    version (``deployment_id``), its ``status`` and ``program_id``, the run and candidate
+    it runs, and ``created``, which is false when the candidate already had a version and
+    nothing was created. No tag moves. The call is not re-sent when no answer came back,
+    because a lost answer may hide a version the first request created.
+
+    The platform answers only after it ingests the version's source, which can wait for
+    a worker to load its kernel, so the call reads as long as a deployment's source
+    upload does.
+    """
+    headers = {"X-API-Key": cfg.api_key}
+    what = f"deploy candidate {candidate_id} of optimization {run_id}"
+    timeout = httpx.Timeout(deployment._UPLOAD_TIMEOUT_SECONDS, connect=deployment._CONNECT_TIMEOUT_SECONDS)
+    with _http.new_client(timeout=timeout) as client:
+        resp = _request(
+            lambda: client.post(
+                f"{cfg.endpoint}/api/v1/optimizations/{run_id}/candidates/{candidate_id}/deploy",
+                headers=headers,
+            ),
+            what,
+            retry_transport=False,
+        )
+    if not resp.is_success:
+        raise OptimizeError.refused(what, resp)
+    answer = _http._json_object(resp)
+    if not answer.get("deployment_id"):
+        raise OptimizeError(f"failed to {what}: the platform answered no deployment id")
+    return answer
+
+
 def start_continuation(
     run_id: str,
     *,
@@ -1245,7 +1298,9 @@ def start_continuation(
     reflection_credential_name: str | None = None,
     max_metric_calls: int | None = None,
     auto: str | None = None,
+    max_proposals: int | None = None,
     labels: object = None,
+    lm_overrides: lm_settings.LMOverrides | None = None,
 ) -> dict[str, Any]:
     """Start a run from one candidate of the completed run ``run_id``, and return serve's answer.
 
@@ -1256,11 +1311,20 @@ def start_continuation(
     evaluation data and configuration, so the request carries only the candidate, the
     budget, an optional student model and credential, an optional reflection model and
     credential and the run's labels, and nothing is uploaded. Without ``labels`` the run
-    carries the completed run's, and ``labels={}`` starts it with none.
+    carries the completed run's, and ``labels={}`` starts it with none. ``lm_overrides``
+    sets the student's sampling parameters over the completed run's, and the answer
+    echoes them. A continuation names its student model in ``model``, so overrides that
+    set ``model`` raise ValueError.
     """
+    if lm_overrides is not None and lm_overrides.model is not None:
+        raise ValueError(
+            f"lm_overrides sets model={lm_overrides.model!r}, and a continuation names its student model in "
+            f"model=. Pass model={lm_overrides.model!r} instead"
+        )
+    overrides = lm_overrides.to_wire() if lm_overrides is not None else {}
     run_labels = _run_labels(labels)
     body: dict[str, Any] = {}
-    _apply_budget(body, max_metric_calls=max_metric_calls, auto=auto, config_budgets=False)
+    _apply_budget(body, max_metric_calls=max_metric_calls, auto=auto, max_proposals=max_proposals, config_budgets=False)
     if candidate is not None:
         body["candidate_id"] = candidate
     if model is not None:
@@ -1273,6 +1337,8 @@ def start_continuation(
         body["reflection_credential_name"] = reflection_credential_name
     if run_labels is not None:
         body["labels"] = run_labels
+    if overrides:
+        body["lm_overrides"] = overrides
     headers = {"X-API-Key": cfg.api_key, "Content-Type": "application/json"}
     what = f"continue optimization {run_id}"
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
@@ -1289,7 +1355,28 @@ def start_continuation(
     answer = resp.json()
     if (reflection_model is not None or reflection_credential_name is not None) and "reflection_model" not in answer:
         _refuse_unreflected_continuation(answer)
+    if overrides and "lm_overrides" not in answer:
+        _refuse_unoverridden_continuation(answer)
     return answer
+
+
+def _refuse_unoverridden_continuation(answer: dict[str, Any]) -> None:
+    """Raise for a continuation an older platform started on its parent's student settings.
+
+    Serve's answer echoes ``lm_overrides``. A platform that predates the field ignores it
+    in the request, starts the run on the completed run's student settings, and its
+    answer echoes none. The error names that run and how to stop it.
+    """
+    run = answer.get("optimization_id")
+    run_id = run if isinstance(run, str) and run else None
+    stop = f" Stop it with `cmpnd optimizations cancel {run_id}`." if run_id else ""
+    raise OptimizeError(
+        f"this platform predates setting a continuation's student LM settings, so it started {run_id or 'a run'} "
+        f"with the completed run's settings.{stop} Continue without lm_overrides, or ask the platform's "
+        "operator to upgrade.",
+        error_code="lm_overrides_unsupported",
+        optimization_id=run_id,
+    )
 
 
 def _refuse_unreflected_continuation(answer: dict[str, Any]) -> None:
@@ -1363,6 +1450,7 @@ def _run_request(run_id: str, verb: str, *, cfg: configuration.Config) -> dict[s
         status_code=resp.status_code,
         error_code=code if isinstance(code, str) else None,
         optimization_id=run_id,
+        values=_http.refusal_values(body),
     )
 
 
@@ -1374,6 +1462,29 @@ def pause_optimization(run_id: str, *, cfg: configuration.Config) -> dict[str, A
 def cancel_optimization(run_id: str, *, cfg: configuration.Config) -> dict[str, Any]:
     """Stop run ``run_id`` on ``cfg``'s account; ``cmpnd.Client.cancel_optimization`` documents it."""
     return _run_request(run_id, "cancel", cfg=cfg)
+
+
+def delete_optimization(run_id: str, *, cfg: configuration.Config) -> None:
+    """Delete run ``run_id`` on ``cfg``'s account; ``cmpnd.Client.delete_optimization`` documents it.
+
+    The call is not re-sent when no answer came back, or when a gateway answered in
+    serve's place, because either may hide a delete that landed, and a second delete of
+    that run answers not found. Only serve's own `retryable` earns a re-send.
+    """
+    headers = {"X-API-Key": cfg.api_key}
+    what = f"delete optimization {run_id}"
+    with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
+        resp = _request(
+            lambda: client.delete(f"{cfg.endpoint}/api/v1/optimizations/{run_id}", headers=headers),
+            what,
+            retry_transport=False,
+            retryable=retry.signalled_retryable,
+            optimization_id=run_id,
+        )
+    if not resp.is_success:
+        refused = OptimizeError.refused(what, resp)
+        refused.optimization_id = run_id
+        raise refused
 
 
 def resume_optimization(
@@ -1407,9 +1518,11 @@ def continue_optimization(
     reflection_credential_name: str | None = None,
     max_metric_calls: int | None = None,
     auto: str | None = None,
+    max_proposals: int | None = None,
     poll_interval: float = 3.0,
     timeout: float = 600.0,
     labels: object = None,
+    lm_overrides: lm_settings.LMOverrides | None = None,
 ) -> execution.DeployedProgram:
     """Run a continuation of ``run_id`` to the end, on ``cfg``'s account.
 
@@ -1425,7 +1538,9 @@ def continue_optimization(
         reflection_credential_name=reflection_credential_name,
         max_metric_calls=max_metric_calls,
         auto=auto,
+        max_proposals=max_proposals,
         labels=labels,
+        lm_overrides=lm_overrides,
     )
     return wait_for_continuation(started, cfg=cfg, poll_interval=poll_interval, timeout=timeout)
 
@@ -1445,6 +1560,7 @@ def optimize_authored(
     provider: credentials.Provider | None = None,
     max_metric_calls: int | None = None,
     auto: str | None = None,
+    max_proposals: int | None = None,
     may_author_code: bool | None = None,
     seed: int = 0,
     poll_interval: float = 3.0,
@@ -1501,7 +1617,7 @@ def optimize_authored(
     _reflection_config(config, reflection_lm)
     _lms_config(config, lms)
     _lm_credentials_config(config, lm_credentials)
-    _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto)
+    _apply_budget(config, max_metric_calls=max_metric_calls, auto=auto, max_proposals=max_proposals)
     _check_gepa_settings(config)
 
     if prepared.program_bundle is None and deployment_id is not None and program_name is not None:
@@ -1758,6 +1874,7 @@ def _request(
                 f"HTTP {resp.status_code}: {_error_detail(resp)}",
                 status_code=resp.status_code,
                 optimization_id=optimization_id,
+                values=_http.refusal_values(_http._json_object(resp)),
             )
 
 
@@ -1982,6 +2099,7 @@ def _poll_until_terminal(
                 f"failed to {what}: HTTP {resp.status_code}: {_error_detail(resp)}",
                 status_code=resp.status_code,
                 optimization_id=optimization_id,
+                values=_http.refusal_values(_http._json_object(resp)),
             )
         first_missing = None
         status_data = resp.json()

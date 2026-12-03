@@ -116,16 +116,16 @@ def sync_detailed(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, D26270 — owner ruling 2026-09-15: no row that can
-    never be actioned). It has no control left, and the row records no deletion date to window on, so it
-    is left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers
-    for it.
+    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
+    be actioned). It has no control left, and the row records no deletion date to window on, so it is
+    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
+    it.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
         site_id (UUID | Unset):
         worker_id (UUID | Unset):
@@ -171,16 +171,16 @@ def sync(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, D26270 — owner ruling 2026-09-15: no row that can
-    never be actioned). It has no control left, and the row records no deletion date to window on, so it
-    is left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers
-    for it.
+    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
+    be actioned). It has no control left, and the row records no deletion date to window on, so it is
+    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
+    it.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
         site_id (UUID | Unset):
         worker_id (UUID | Unset):
@@ -221,16 +221,16 @@ async def asyncio_detailed(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, D26270 — owner ruling 2026-09-15: no row that can
-    never be actioned). It has no control left, and the row records no deletion date to window on, so it
-    is left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers
-    for it.
+    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
+    be actioned). It has no control left, and the row records no deletion date to window on, so it is
+    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
+    it.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
         site_id (UUID | Unset):
         worker_id (UUID | Unset):
@@ -274,16 +274,16 @@ async def asyncio(
 
      Every domain the organization has email on, cursor-paginated and RLS-scoped. Requires `mail.view`.
 
-    ⚖️ **A `deleted` service is not listed** (W43-99, D26270 — owner ruling 2026-09-15: no row that can
-    never be actioned). It has no control left, and the row records no deletion date to window on, so it
-    is left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers
-    for it.
+    ⚖️ **A `deleted` service is not listed** (W43-99, — owner ruling 2026-09-15: no row that can never
+    be actioned). It has no control left, and the row records no deletion date to window on, so it is
+    left out rather than shown for a period. `GET /v1/mail/services/{mailServiceId}` still answers for
+    it.
 
     Args:
         cursor (str | Unset):
         limit (int | Unset):  Default: 50.
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         fqdn (str | Unset):
         site_id (UUID | Unset):
         worker_id (UUID | Unset):

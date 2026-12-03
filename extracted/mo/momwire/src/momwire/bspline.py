@@ -1930,6 +1930,7 @@ class BSplineSolver(
         crossing_above_rule=None,
         kcl_nullspace=None,
         cancel=None,
+        wire_labels=None,
     ):
         # momwire#1042: a wire listed twice is solved once. Dropped here,
         # before anything reads a wire index, and every wire-indexed argument
@@ -2501,6 +2502,16 @@ class BSplineSolver(
         # names the geometry while the caller still has it in hand, rather than
         # at the end of a fill. `None` is the whole of the default path: no
         # attribute the dense route reads changes, and no new code runs.
+        # momwire#2111: per SOLVED wire, the deck's own tags (`momwire.deck`
+        # passes each wire's GW tags), which the sector route's refusals and
+        # advisory name; None through the Python API, which names indices.
+        self._wire_labels = (
+            None
+            if wire_labels is None
+            else self._wire_dedup.to_solved(wire_labels)
+            if self._wire_dedup is not None
+            else list(wire_labels)
+        )
         self._rotational_map = None
         # How far the N axis-against-sector copies of Z disagree on the last
         # solve, relative to their largest entry — PLAN-phase1 §4's free check
@@ -6826,7 +6837,9 @@ class BSplineSolver(
         if not self._reuse_on:
             return None
         if restrict is not None:
-            self._decline_unread_plan("a fill of chosen rows does not read the hint")
+            self._decline_unread_plan(
+                "only part of the matrix was filled, which reuse does not cover"
+            )
             return None
         plan = self._reuse_plan(geom)
         if plan is None:

@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SiteBlueprintDeployRequest")
 class SiteBlueprintDeployRequest:
     """
     Attributes:
-        blueprint_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        blueprint_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         site_title (str | Unset): The copy's WordPress site title, one line. Blank or omitted means a fresh one is
             chosen (`getSiteBlueprintTitleSuggestion`). ⛔ A copy never keeps the original site's title or tagline, which

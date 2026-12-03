@@ -5,7 +5,7 @@ from dataclasses import replace
 from functools import lru_cache
 from typing import Dict
 
-from linguatag._bcp47 import LanguageTagError, _raw_registry, parse, _posix_to_tag, standardize
+from linguatag._bcp47 import LanguageTagError, _raw_data, _raw_registry, parse, _posix_to_tag, standardize
 
 __all__ = ["standardize_lang"]
 
@@ -24,6 +24,14 @@ def _preferred_values(kind: str) -> Dict[str, str]:
             if "deprecated" in record and "preferred" in record}
 
 
+@lru_cache(maxsize=None)
+def _alias_languages() -> frozenset:
+    """The language subtags that a CLDR alias names. Each language subtag with
+    an IANA Preferred-Value is one, so the language records of the registry
+    (a large file) are read only for these."""
+    return frozenset(subtag.lower() for subtag in _raw_data("aliases.json")["language"])
+
+
 def _without_extlang(tag: str) -> str:
     """A language and its extlang replaced by the extlang's IANA
     Preferred-Value (RFC 5646 section 4.5): `zh-hak-TW` is `hak-TW`."""
@@ -38,6 +46,8 @@ def _without_deprecated_language(tag: str) -> str:
     """A deprecated language subtag replaced by its IANA Preferred-Value
     (RFC 5646 section 4.5): `ajp-JO` is `apc-JO`."""
     language, sep, rest = tag.replace("_", "-").partition("-")
+    if language.lower() not in _alias_languages():
+        return tag
     preferred = _preferred_values("language").get(language.lower())
     return tag if preferred is None else preferred + sep + rest
 
@@ -68,8 +78,8 @@ def standardize_lang(tag: str, macro: bool = False) -> str:
     White space around the tag is removed (RFC 5646 section 2.1). A string
     that is not a well-formed tag keeps its shape, with its language and
     extlang replaced and each subtag in its BCP-47 case. An empty subtag
-    (``pt-BR-``) makes a string that is no tag, and it matches nothing. The rules and
-    examples are in ``docs/parsing.md``.
+    (``pt-BR-``) makes a string that is no tag, and it matches nothing. The rules
+    and examples are in ``docs/parsing.md``.
 
     With ``macro``, an individual language that CLDR folds into its
     macrolanguage takes the macrolanguage: ``cmn`` is ``zh`` and ``arb`` is

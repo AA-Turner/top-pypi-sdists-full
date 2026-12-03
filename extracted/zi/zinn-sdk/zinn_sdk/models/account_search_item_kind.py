@@ -4,6 +4,7 @@ from enum import StrEnum
 class AccountSearchItemKind(StrEnum):
     DOMAIN = "domain"
     INVOICE = "invoice"
+    SERVER = "server"
     SITE = "site"
     TICKET = "ticket"
 

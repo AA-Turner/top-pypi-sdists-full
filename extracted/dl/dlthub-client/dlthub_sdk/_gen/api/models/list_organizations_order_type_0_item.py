@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListOrganizationsOrderType0Item(str, Enum):
+class ListOrganizationsOrderType0Item(StrEnum):
     ASC = "asc"
     DESC = "desc"
 

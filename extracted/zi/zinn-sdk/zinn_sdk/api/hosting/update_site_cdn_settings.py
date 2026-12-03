@@ -120,7 +120,7 @@ def sync_detailed(
     works. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSettingsUpdate): A **partial** update — send only what should change. An
             absent field is left alone, never reset, so a client that predates a setting cannot switch
@@ -173,7 +173,7 @@ def sync(
     works. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSettingsUpdate): A **partial** update — send only what should change. An
             absent field is left alone, never reset, so a client that predates a setting cannot switch
@@ -221,7 +221,7 @@ async def asyncio_detailed(
     works. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSettingsUpdate): A **partial** update — send only what should change. An
             absent field is left alone, never reset, so a client that predates a setting cannot switch
@@ -272,7 +272,7 @@ async def asyncio(
     works. Requires `hosting.cdn.manage`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteCdnSettingsUpdate): A **partial** update — send only what should change. An
             absent field is left alone, never reset, so a client that predates a setting cannot switch

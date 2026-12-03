@@ -80,7 +80,7 @@ import time
 import warnings
 import weakref
 
-from . import _lapack
+from . import _lapack, _served
 
 REPORT_VERSION = 1
 
@@ -102,12 +102,13 @@ class PairReuseDeclined(UserWarning):
 # razor2p's refusal tokens (`RazorSolver._pair_reuse_refusal`), in plain words.
 _RAZOR_REASONS = {
     "no-kernel": "the C++ reuse kernel is not built here",
-    "restricted": "this fill is of chosen rows, which reads no reuse plan",
+    "restricted": "only part of the matrix was filled, which reuse does not cover",
     "path-rule": "the deck's integration path rule is not the one reuse serves",
     "chop": "the fill's moments are chopped, which reuse does not serve",
     "complex-k": "a complex wavenumber (a fill inside a lossy medium)",
     "numpy-route": "this fill takes the numpy route, not the fused kernel",
     "image-token": "the ground image's moments do not match the direct block's",
+    "unfused": "this fill does not take the fused kernel",
 }
 
 
@@ -127,8 +128,15 @@ def _warn_declined(solver, ledger):
     warnings.warn(
         f"MOMWIRE_X_PAIR_REUSE: filled the ordinary way; {reason}",
         PairReuseDeclined,
-        stacklevel=4,
+        stacklevel=5,
     )
+
+
+def fill_ended(solver, ledger):
+    """One fill's end, its ledger written: the decline advisory, and what it
+    served for the printout's notes (`momwire._served`)."""
+    _warn_declined(solver, ledger)
+    _served.record_fill(solver, ledger)
 
 
 class FillLedger:
@@ -228,7 +236,7 @@ class fill_clock:
                 ledger.fills += 1
                 ledger.frequencies += self.frequencies
                 self.solver._fill_report_end(ledger)
-                _warn_declined(self.solver, ledger)
+                fill_ended(self.solver, ledger)
             # The running fill's notes can hold a plan strongly: past the fill
             # only the process's caches may keep one alive.
             ledger.pending = None

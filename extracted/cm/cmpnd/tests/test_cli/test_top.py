@@ -656,6 +656,24 @@ class TestOptimize:
         assert "max_steps" not in opt_kwargs and "patience" not in opt_kwargs
         assert "d_best" in capsys.readouterr().out
 
+    def test_the_proposal_budget_reaches_the_run(self, monkeypatch):
+        """`--max-proposals` names the run's budget in proposals, alone or beside
+        `--max-metric-calls`."""
+        for argv, want in (
+            (["--max-proposals", "10"], (10, None)),
+            (["--max-proposals", "10", "--max-metric-calls", "400"], (10, 400)),
+        ):
+            monkeypatch.setattr("sys.stdin", _stdin(_OPTIMIZE_FILE))
+            args = _parse_optimize(["optimize", "gepa", "-", PROGRAM_NAME, *argv])
+            with (
+                mock.patch("cmpnd.configuration.configure", autospec=True),
+                mock.patch("cmpnd.authored.prepare_optimize_stdin", autospec=True, return_value=_prepared()),
+                mock.patch("cmpnd.optimization.optimize_authored", autospec=True, return_value=_FakeResult()) as m_opt,
+            ):
+                top.cmd_optimize(_fake_client(), args)
+            kwargs = m_opt.call_args.kwargs
+            assert (kwargs["max_proposals"], kwargs["max_metric_calls"]) == want
+
     def test_a_deployment_id_means_the_file_must_not_bind_a_program(self, monkeypatch):
         monkeypatch.setattr("sys.stdin", _stdin(_OPTIMIZE_FILE))
         c = _fake_client()
@@ -1063,6 +1081,7 @@ class TestDeployStagesAuthoredSource:
             kernel_line=None,
             dependency_versions=prepared.dependency_versions,
             lm_overrides=None,
+            from_candidate=None,
         )
         sent = deploy.call_args.kwargs["config"]
         assert (sent.api_key, sent.program_id) == (client._api_key, None)

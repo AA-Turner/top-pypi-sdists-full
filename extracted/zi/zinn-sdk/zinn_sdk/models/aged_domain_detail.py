@@ -50,7 +50,7 @@ class AgedDomainDetail:
         language (str | Unset):
         possible_use (str | Unset):
         added_year (int | None | Unset): Year the domain was first registered, or null when unknown. Never a value
-            outside 1985..this year: the V1 feed's legacy column held a count, which is dropped (D35801).
+            outside 1985..this year: the V1 feed's legacy column held a count, which is dropped.
         has_wiki (bool | Unset):
         has_gnews (bool | Unset):
     """

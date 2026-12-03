@@ -51,8 +51,8 @@ jobs:
 
     - name: Install Fil-C toolchain
       run: |-
-        version=0.684  # of 2026-08-22
-        sha256sum=eefb594bcbc1261a18dfa8b50041674635f53df2b5fe067915b5652adaed4e3f
+        version=0.687  # of 2026-10-23
+        sha256sum=aab538401f78a47ab261ee79afed8c6b99e1d4848e263ae159a75b03c1288da1
 
         dirname="filc-${version}-linux-$(uname -m)"
         tarball="${dirname}.tar.xz"

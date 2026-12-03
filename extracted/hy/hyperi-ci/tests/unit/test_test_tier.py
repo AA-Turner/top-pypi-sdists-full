@@ -297,6 +297,38 @@ class TestTheTierReachesTheHandler:
         )
         assert dispatch._normalize_rust_features(config, "build") == "w"
 
+    @pytest.mark.parametrize(
+        ("yaml_text", "quality", "test"),
+        [
+            ("", "all", "all"),
+            (
+                "test:\n  rust:\n    features: [all, default]\n",
+                "all|default",
+                "all|default",
+            ),
+            # A quality-only matrix leaves the test stage on "all".
+            ("quality:\n  rust:\n    features: x\n", "x", "all"),
+            (
+                "quality:\n  rust:\n    features: x\ntest:\n  rust:\n    features: y\n",
+                "x",
+                "y",
+            ),
+        ],
+    )
+    def test_quality_falls_back_to_test_features(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        yaml_text: str,
+        quality: str,
+        test: str,
+    ) -> None:
+        monkeypatch.setattr(dispatch.sys, "platform", "linux")
+        (tmp_path / ".hyperi-ci.yaml").write_text(yaml_text, encoding="utf-8")
+        config = load_config(reload=True, project_dir=tmp_path)
+        assert dispatch._normalize_rust_features(config, "quality") == quality
+        assert dispatch._normalize_rust_features(config, "test") == test
+
     def test_check_tier_full_reaches_the_handler(
         self, project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

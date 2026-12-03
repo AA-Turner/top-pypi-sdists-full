@@ -171,11 +171,18 @@ def maybe_combine_cis_snvs(variants, args):
         samples = list(getattr(variants, "samples", ()))
         if len(samples) == 1:
             sample = samples[0]
+        elif len(samples) == 0:
+            raise ValueError(
+                "--combine-cis-snvs requires --tumor-sample-name with phased VCF "
+                "genotypes (GT/PS/PGT), but the input has 0 VCF sample(s) (site-only "
+                "VCF). Pre-merge cis MNV records or supply a tumor RNA --bam for "
+                "read-backed phasing."
+            )
         else:
             raise ValueError(
                 "--combine-cis-snvs requires --tumor-sample-name when the "
                 "input has %d VCF sample(s) (found: %s)"
-                % (len(samples), ", ".join(samples) if samples else "none")
+                % (len(samples), ", ".join(samples))
             )
     combined = combine_cis_snvs(variants, sample=sample)
     if len(combined) != len(variants):
@@ -2126,7 +2133,46 @@ def _run_parsed_cli(args, args_list):
                 len(clonality_audit.get('dropped', ())),
             )
 
-    from ..longitudinal_observations import collect_observations
+    from ..longitudinal_observations import (
+        AssayObservation,
+        collect_observations,
+        observation_report,
+    )
+    from ..tumor_single_cell import (
+        TumorSingleCellReport,
+        build_incomplete_single_cell_report,
+        to_assay_observations,
+    )
+
+    sc_evidence_path = getattr(args, 'tumor_single_cell_evidence', None)
+    saved_sc = dataset.selection.get('tumor_single_cell') if dataset is not None else None
+    sc_report = None
+    if sc_evidence_path:
+        sc_report = TumorSingleCellReport.load(sc_evidence_path)
+    elif saved_sc:
+        sc_report = TumorSingleCellReport.from_dict(saved_sc)
+    elif getattr(args, 'require_tumor_single_cell', False):
+        expected_visits = tuple(
+            v.strip()
+            for v in (getattr(args, 'tumor_single_cell_expected_visits', 'T1,T2,T3') or '').split(',')
+            if v.strip()
+        ) or ('T1', 'T2', 'T3')
+        sc_report = build_incomplete_single_cell_report(
+            patient_id=getattr(patient_info, 'patient_id', '') or '',
+            expected_visits=expected_visits,
+            archived_scope_note=(
+                "Historical native-evidence replay without supplied tumor single-cell evidence."
+                if getattr(args, 'input_epitopes', None) else ""
+            ),
+        )
+    if sc_report is not None:
+        sc_dict = sc_report.to_dict()
+        if dataset is not None:
+            dataset.selection['tumor_single_cell'] = sc_dict
+        data.setdefault('selection', {})['tumor_single_cell'] = sc_dict
+        if getattr(args, 'output_dir', None):
+            sc_audit_path = os.path.join(args.output_dir, 'tumor_single_cell_audit.json')
+            sc_report.save(sc_audit_path)
 
     observations = collect_observations(
         getattr(args, 'longitudinal_observations', None) or (),
@@ -2134,6 +2180,26 @@ def _run_parsed_cli(args, args_list):
         clonality_bundle,
         getattr(patient_info, 'patient_id', None),
     )
+    if sc_report is not None and sc_report.target_evidence and sc_evidence_path:
+        sc_obs = to_assay_observations(sc_report)
+        if sc_obs:
+            existing_obs = [
+                AssayObservation.from_dict(row)
+                for row in (observations or {}).get('observations', ())
+            ]
+            seen_keys = {
+                (o.target_id, o.assay, o.specimen_id, o.sorted_fraction, o.timepoint, o.measurement_type)
+                for o in existing_obs
+            }
+            for o in sc_obs:
+                key = (o.target_id, o.assay, o.specimen_id, o.sorted_fraction, o.timepoint, o.measurement_type)
+                if key not in seen_keys:
+                    existing_obs.append(o)
+                    seen_keys.add(key)
+            observations = observation_report(
+                existing_obs,
+                patient_id=getattr(patient_info, 'patient_id', None),
+            )
     if observations:
         if dataset is not None:
             dataset.selection['longitudinal_observations'] = observations
@@ -2370,20 +2436,38 @@ def main(args_list=None):
             _LOGGING_SCOPE_LOCAL.in_main = previous
 
 
-def _dna_only_isovar_results(variants, germline_variants=None):
+def _dna_only_isovar_results(variants, germline_variants=None, phase_resolver=None):
     """Build RNA-free IsovarResult shells for DNA-only direct runs without a BAM."""
     from isovar import IsovarResult, ReadEvidence
     from ..mutant_protein_fragment import resolve_germline_context
 
     germline_context = resolve_germline_context(germline_variants)
+    phased_effects_by_variant = {}
+    if phase_resolver is not None and len(variants) > 0:
+        from varcode import VariantCollection
+        from isovar.effect_prediction import _top_phased_effect_for_variant
+
+        effect_kwargs = {"raise_on_error": False, "phase_resolver": phase_resolver}
+        if germline_context is not None:
+            effect_kwargs["germline"] = germline_context
+        collection = VariantCollection(list(variants))
+        all_effects = collection.effects(**effect_kwargs)
+        for variant in variants:
+            top = _top_phased_effect_for_variant(variant, all_effects)
+            if top is not None:
+                phased_effects_by_variant[variant] = top
+
     results = []
     for variant in variants:
-        effects = (
-            variant.effects(germline=germline_context)
-            if germline_context is not None
-            else variant.effects()
-        )
-        predicted_effect = effects.top_priority_effect() if effects else None
+        if variant in phased_effects_by_variant:
+            predicted_effect = phased_effects_by_variant[variant]
+        else:
+            effects = (
+                variant.effects(germline=germline_context)
+                if germline_context is not None
+                else variant.effects()
+            )
+            predicted_effect = effects.top_priority_effect() if effects else None
         read_evidence = ReadEvidence(
             trimmed_base1_start=variant.start,
             trimmed_ref=getattr(variant, 'ref', '') or '',

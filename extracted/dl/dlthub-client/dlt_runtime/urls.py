@@ -1,4 +1,4 @@
-"""Web UI URL templates and builders. Mirrors `web/src/misc/routes.tsx`."""
+"""URL builders for the dltHub web app. Mirrors `clients/web/src/misc/routes.tsx`."""
 
 # Python internals
 import re
@@ -6,8 +6,8 @@ from typing import Union
 from urllib.parse import quote, urlparse
 from uuid import UUID
 
-# Other libraries
-from dlt._workspace._workspace_context import active
+# Current package
+from dlthub_dlt_shim.workspace import active
 
 _LEGACY_API_BASE_URL_RE = re.compile(
     r"^(?P<scheme>https?)://dlthub\.(?P<tld>app|net|test|dev)/api/(?:api|auth)/?$"
@@ -23,12 +23,11 @@ def normalize_api_base_url(url: str) -> str:
 
 
 def web_ui_base() -> str:
-    """Web UI base URL: strips `api.` prefix; prod uses the `app.dlthub.com` split."""
+    """Return the base URL of the dltHub web app: the API host without `api.`."""
     api_base_url = normalize_api_base_url(active().runtime_config.api_base_url or "")
     parsed = urlparse(api_base_url)
     bare = parsed.netloc.removeprefix("api.")
-    # Prod splits the web UI off the platform base domain: `dlthub.com`
-    # serves marketing, the app lives on `app.dlthub.com`.
+    # in production, `dlthub.com` is the marketing site and `app.dlthub.com` the web app
     host = f"app.{bare}" if bare.startswith("dlthub.com") else bare
     return f"{parsed.scheme}://{host}"
 

@@ -37,14 +37,19 @@ __all__ = (
     "CrlTypeType",
     "ExtendedKeyUsageTypeType",
     "FailureReasonType",
+    "IssueCertificateReturnValueType",
     "KeyAlgorithmType",
     "KeyStorageSecurityStandardType",
     "ListCertificateAuthoritiesPaginatorName",
+    "ListCertificateAuthorityAssociationsPaginatorName",
+    "ListCertificateAuthorityReplicasPaginatorName",
     "ListPermissionsPaginatorName",
     "ListTagsPaginatorName",
+    "MultiRegionTypeType",
     "PaginatorName",
     "PolicyQualifierIdType",
     "RegionName",
+    "ReplicaFailureReasonType",
     "ResourceOwnerType",
     "ResourceServiceName",
     "RevocationReasonType",
@@ -57,7 +62,15 @@ __all__ = (
 
 
 AccessMethodTypeType = Literal["CA_REPOSITORY", "RESOURCE_PKI_MANIFEST", "RESOURCE_PKI_NOTIFY"]
-ActionTypeType = Literal["GetCertificate", "IssueCertificate", "ListPermissions"]
+ActionTypeType = Literal[
+    "CreateCertificateAuthorityAssociation",
+    "DeleteCertificateAuthorityAssociation",
+    "DescribeCertificateAuthority",
+    "GetCertificate",
+    "GetCertificateAuthorityCertificate",
+    "IssueCertificate",
+    "ListPermissions",
+]
 AuditReportCreatedWaiterName = Literal["audit_report_created"]
 AuditReportResponseFormatType = Literal["CSV", "JSON"]
 AuditReportStatusType = Literal["CREATING", "FAILED", "SUCCESS"]
@@ -66,7 +79,9 @@ CertificateAuthorityStatusType = Literal[
     "ACTIVE", "CREATING", "DELETED", "DISABLED", "EXPIRED", "FAILED", "PENDING_CERTIFICATE"
 ]
 CertificateAuthorityTypeType = Literal["ROOT", "SUBORDINATE"]
-CertificateAuthorityUsageModeType = Literal["GENERAL_PURPOSE", "SHORT_LIVED_CERTIFICATE"]
+CertificateAuthorityUsageModeType = Literal[
+    "GENERAL_PURPOSE", "SERVICE_AFFILIATED", "SHORT_LIVED_CERTIFICATE"
+]
 CertificateIssuedWaiterName = Literal["certificate_issued"]
 CrlTypeType = Literal["COMPLETE", "PARTITIONED"]
 ExtendedKeyUsageTypeType = Literal[
@@ -81,6 +96,7 @@ ExtendedKeyUsageTypeType = Literal[
     "TIME_STAMPING",
 ]
 FailureReasonType = Literal["OTHER", "REQUEST_TIMED_OUT", "UNSUPPORTED_ALGORITHM"]
+IssueCertificateReturnValueType = Literal["ARN", "CERTIFICATE"]
 KeyAlgorithmType = Literal[
     "EC_prime256v1",
     "EC_secp384r1",
@@ -97,9 +113,17 @@ KeyStorageSecurityStandardType = Literal[
     "CCPC_LEVEL_1_OR_HIGHER", "FIPS_140_2_LEVEL_2_OR_HIGHER", "FIPS_140_2_LEVEL_3_OR_HIGHER"
 ]
 ListCertificateAuthoritiesPaginatorName = Literal["list_certificate_authorities"]
+ListCertificateAuthorityAssociationsPaginatorName = Literal[
+    "list_certificate_authority_associations"
+]
+ListCertificateAuthorityReplicasPaginatorName = Literal["list_certificate_authority_replicas"]
 ListPermissionsPaginatorName = Literal["list_permissions"]
 ListTagsPaginatorName = Literal["list_tags"]
+MultiRegionTypeType = Literal["PRIMARY", "REPLICA"]
 PolicyQualifierIdType = Literal["CPS"]
+ReplicaFailureReasonType = Literal[
+    "CONFLICT", "INVALID_TAG", "LIMIT_EXCEEDED", "OTHER", "REQUEST_IN_PROGRESS", "REQUEST_TIMED_OUT"
+]
 ResourceOwnerType = Literal["OTHER_ACCOUNTS", "SELF"]
 RevocationReasonType = Literal[
     "AFFILIATION_CHANGED",
@@ -130,23 +154,28 @@ SigningAlgorithmType = Literal[
 ValidityPeriodTypeType = Literal["ABSOLUTE", "DAYS", "END_DATE", "MONTHS", "YEARS"]
 ACMPCAServiceName = Literal["acm-pca"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -156,18 +185,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -200,6 +232,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -238,10 +271,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -279,6 +316,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -422,6 +460,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -429,10 +468,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -488,7 +529,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -569,7 +612,13 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-PaginatorName = Literal["list_certificate_authorities", "list_permissions", "list_tags"]
+PaginatorName = Literal[
+    "list_certificate_authorities",
+    "list_certificate_authority_associations",
+    "list_certificate_authority_replicas",
+    "list_permissions",
+    "list_tags",
+]
 WaiterName = Literal[
     "audit_report_created", "certificate_authority_csr_created", "certificate_issued"
 ]

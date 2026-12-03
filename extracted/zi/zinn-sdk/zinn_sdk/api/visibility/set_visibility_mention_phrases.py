@@ -98,7 +98,7 @@ def sync_detailed(
     shorter than three characters.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SetVisibilityMentionPhrasesBody):
 
@@ -140,7 +140,7 @@ def sync(
     shorter than three characters.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SetVisibilityMentionPhrasesBody):
 
@@ -177,7 +177,7 @@ async def asyncio_detailed(
     shorter than three characters.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SetVisibilityMentionPhrasesBody):
 
@@ -217,7 +217,7 @@ async def asyncio(
     shorter than three characters.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SetVisibilityMentionPhrasesBody):
 

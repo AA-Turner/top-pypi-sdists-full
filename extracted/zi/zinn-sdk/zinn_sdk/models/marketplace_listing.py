@@ -51,8 +51,8 @@ class MarketplaceListing:
             authored against.
         published_at (datetime.datetime | None | Unset):
         inclusion_items (list[MarketplaceInclusionItem] | Unset): What comes with the asset, as the seller composed it.
-            Rows carrying `zinn_asset` were added by the platform because the listing sells a site or domain hosted with us
-            (docs/714 §3); a seller cannot remove, rename or reorder them.
+            Rows carrying `zinn_asset` were added by the platform because the listing sells a site or domain hosted with us;
+            a seller cannot remove, rename or reorder them.
         inclusion_revision (int | Unset): How many times the seller has revised the list since publishing.
         description (str | Unset): s1006 — the long description, PLAIN TEXT: paragraphs separated by a blank line, list
             lines starting `- `. Never HTML; it is rendered as text.

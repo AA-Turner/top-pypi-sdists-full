@@ -17,7 +17,7 @@ T = TypeVar("T", bound="SiteEventReportRequest")
 
 @_attrs_define
 class SiteEventReportRequest:
-    """What a site's Zinn® plugin reports about itself (docs/85 §6.2).
+    """What a site's Zinn® plugin reports about itself.
 
     Attributes:
         site (str): The site's own `home_url()`. **An untrusted claim** — it selects which site's derived secret the

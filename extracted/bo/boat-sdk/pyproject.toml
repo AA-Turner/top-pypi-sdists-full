@@ -1,7 +1,7 @@
 [project]
 license = "MIT"
 name = "boat_sdk"
-version = "1.14.1"
+version = "1.15.0"
 description = "Boat Public API v1"
 authors = [
   {name = "OpenAPI Generator Community",email = "team@openapitools.org"},

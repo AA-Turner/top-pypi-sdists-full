@@ -79,11 +79,11 @@ def sync_detailed(
 ) -> Response[CodeCareState | Error]:
     """The account's Code Care plan, this month's hours, and the fix rate.
 
-     Code Care (`docs/1327`): a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro
-    6 h) plus a discount on extra time. `tier` is null when the account has none. `plans` are priced in
-    the caller's currency (EUR exact, others converted). `allowance` is the month the account is in now:
-    included, used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice
-    is unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
+     Code Care: a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro 6 h) plus a
+    discount on extra time. `tier` is null when the account has none. `plans` are priced in the caller's
+    currency (EUR exact, others converted). `allowance` is the month the account is in now: included,
+    used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice is
+    unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
     organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
@@ -115,11 +115,11 @@ def sync(
 ) -> CodeCareState | Error | None:
     """The account's Code Care plan, this month's hours, and the fix rate.
 
-     Code Care (`docs/1327`): a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro
-    6 h) plus a discount on extra time. `tier` is null when the account has none. `plans` are priced in
-    the caller's currency (EUR exact, others converted). `allowance` is the month the account is in now:
-    included, used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice
-    is unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
+     Code Care: a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro 6 h) plus a
+    discount on extra time. `tier` is null when the account has none. `plans` are priced in the caller's
+    currency (EUR exact, others converted). `allowance` is the month the account is in now: included,
+    used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice is
+    unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
     organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
@@ -146,11 +146,11 @@ async def asyncio_detailed(
 ) -> Response[CodeCareState | Error]:
     """The account's Code Care plan, this month's hours, and the fix rate.
 
-     Code Care (`docs/1327`): a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro
-    6 h) plus a discount on extra time. `tier` is null when the account has none. `plans` are priced in
-    the caller's currency (EUR exact, others converted). `allowance` is the month the account is in now:
-    included, used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice
-    is unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
+     Code Care: a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro 6 h) plus a
+    discount on extra time. `tier` is null when the account has none. `plans` are priced in the caller's
+    currency (EUR exact, others converted). `allowance` is the month the account is in now: included,
+    used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice is
+    unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
     organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:
@@ -180,11 +180,11 @@ async def asyncio(
 ) -> CodeCareState | Error | None:
     """The account's Code Care plan, this month's hours, and the fix rate.
 
-     Code Care (`docs/1327`): a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro
-    6 h) plus a discount on extra time. `tier` is null when the account has none. `plans` are priced in
-    the caller's currency (EUR exact, others converted). `allowance` is the month the account is in now:
-    included, used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice
-    is unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
+     Code Care: a monthly add-on of included developer time (Basic 1 h, Standard 2.5 h, Pro 6 h) plus a
+    discount on extra time. `tier` is null when the account has none. `plans` are priced in the caller's
+    currency (EUR exact, others converted). `allowance` is the month the account is in now: included,
+    used, reserved by approved jobs and left, in minutes; `frozen` is true while a fix invoice is
+    unpaid. `rate` is the pay-as-you-go rate (15-minute blocks, 30-minute minimum per job). The
     organization is `org_id` or `X-Zinn-Org`. Requires `billing.view`.
 
     Args:

@@ -117,7 +117,7 @@ class SDKWorkers:
 
 def wait_for_membership(workers, expected):
     values = {
-        user: {"gate": value is True, "config": {} if value is None else {"member": value}}
+        user: {"gate": value, "config": {"member": value}}
         for user, value in expected.items()
     }
     deadline = monotonic() + 15
@@ -246,8 +246,7 @@ def test_eight_workers_share_initial_base_and_refresh_independently(
 
         downloads_before_removal = len(file_requests(server))
         server.control({"op": "set_manifest", "names": []})
-        # Lazy reports unknown membership. Eager uses the config default.
-        wait_for_membership(workers, dict.fromkeys(expected, None if lazy else False))
+        wait_for_membership(workers, dict.fromkeys(expected, False))
         assert len(file_requests(server)) == downloads_before_removal
 
 
@@ -319,7 +318,9 @@ def eager_sdk(
     [(False, None, False), (True, None, True), (False, "true", True),
      (True, "false", False), (True, "", False), (True, "invalid", False)],
 )
-def test_failed_cold_refresh_keeps_eager_gate_semantics(monkeypatch, flag, environment, expected):
+def test_failed_cold_refresh_defaults_only_gates_missing_their_lists(
+    monkeypatch, flag, environment, expected
+):
     from statsig_python_core import StatsigUser
 
     if environment is None:
@@ -328,14 +329,15 @@ def test_failed_cold_refresh_keeps_eager_gate_semantics(monkeypatch, flag, envir
         monkeypatch.setenv("STATSIG_PARTIAL_ID_LIST_REFRESH", environment)
     with IdListHTTPFixture({"a": ["member"], "b": ["member"]}) as server:
         server.control({"op": "set_failures", "file_status": {"b-initial": 403}})
-        # The failed list is absent: its negative condition keeps the ordinary eager result.
         server.specs["condition_map"]["member-1"]["operator"] = "not_in_segment_list"
         with eager_sdk(server, partial_refresh=flag) as (sdk, details):
             assert details.is_config_spec_ready
             assert details.is_id_list_ready is False
             user = StatsigUser("member")
             assert sdk.check_gate(user, "a") is expected
-            assert sdk.check_gate(user, "b")
+            excluded = sdk.get_feature_gate(user, "b")
+            assert not excluded.value
+            assert excluded.details.reason.endswith(":PartialEvaluation:IdListUnavailable")
 
 
 @pytest.mark.parametrize("partial_refresh", [False, True], ids=["default", "partial"])

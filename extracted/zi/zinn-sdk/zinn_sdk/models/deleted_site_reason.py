@@ -7,6 +7,7 @@ class DeletedSiteReason(StrEnum):
     CUSTOMER = "customer"
     DUNNING = "dunning"
     STAFF = "staff"
+    TRIAL_EXPIRED = "trial_expired"
 
     def __str__(self) -> str:
         return str(self.value)

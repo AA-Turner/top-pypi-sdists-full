@@ -3288,6 +3288,7 @@ class Volume(BaseModel):
                 f"reconcile or upload still pending). The live mount is intact — retry "
                 f"once uploads catch up."
             )
+        self._refuse_lost_writes(backend, mount_path, publishing="a new version")
         used_bytes, inode_count = self._seal_stats(backend, mount_path)
 
         # The in-client verb talks to the running client through the mount's
@@ -3602,6 +3603,30 @@ class Volume(BaseModel):
             return True
         return await backend.drain_writeback(mount_path, timeout=timeout)
 
+    def _refuse_lost_writes(self, backend, mount_path: str, *, publishing: str) -> None:
+        """Refuse to publish when the client at ``mount_path`` refused writes.
+
+        Call after the drain: a FUSE passthrough file is copied into the volume
+        once it is closed, so a write the client refuses then has already been
+        reported to the application as a success, and the published version
+        would silently lack it (an empty or missing file). The client's only
+        ENOSPC is a slice allocator past its 42-bit lane, which retrying cannot
+        fix. Unreadable stats (NFS, or a wedged mount the drain already let
+        through) are not evidence either way and do not refuse.
+        """
+        refused = backend.refused_writes(mount_path)
+        if not refused:
+            return
+        raise VolumeCommitError(
+            f"refusing to publish {publishing} of volume {self.name!r}: the volume client at {mount_path} "
+            f"refused {refused} write(s) with ENOSPC since it mounted, so data written through this mount "
+            f"is missing and publishing would silently drop it. The client returns ENOSPC when this "
+            f"volume's slice allocator has run past its lane (a volume cloned by a juicefs client whose "
+            f"load leaked slice domains into the allocator; its writers all fail this way), which a retry "
+            f"or remount does not fix: clone it again with a fixed client. Nothing was published; the "
+            f"live mount is intact."
+        )
+
     async def _stop_client_or_kill(self, proc: subprocess.Popen, mount_path: str, *, timeout: float) -> None:
         """Stop the client's process group; SIGKILL it if it outlives ``timeout``.
 
@@ -3791,6 +3816,7 @@ class Volume(BaseModel):
                 ) from e
             if after_snapshot is not None and not pinned:
                 await after_snapshot()
+            self._refuse_lost_writes(backend, mount_path, publishing="a snapshot")
             if result is None:
                 return await self._upload_index_snapshot(tmp.name, store.published_filename())
             return await self._upload_chained_checkpoint(tmp.name, store.published_filename(), result)
@@ -4430,6 +4456,7 @@ class Volume(BaseModel):
                     f"{mount_path} did not confirm drained to object storage. The live mount is "
                     f"intact — retry once uploads catch up."
                 )
+            self._refuse_lost_writes(backend, mount_path, publishing="a fork")
             return None
         # Non-broker: drain while the mount is live before unmounting.
         # ``umount --flush`` alone polls the queue *before* detach and so misses
@@ -4443,6 +4470,7 @@ class Volume(BaseModel):
                 f"{mount_path} did not confirm drained to object storage. The live mount is "
                 f"intact — retry once uploads catch up."
             )
+        self._refuse_lost_writes(backend, mount_path, publishing="a fork")
         try:
             await self._unmount_transport(backend, mount_path, flush=True)
         except VolumeUnmountUnsupportedError as e:
@@ -4464,6 +4492,7 @@ class Volume(BaseModel):
                     f"drained to object storage, so the fork's snapshot could reference chunks that "
                     f"aren't durable yet. The live mount is intact — retry once uploads catch up."
                 )
+            self._refuse_lost_writes(backend, mount_path, publishing="a fork")
             return None
 
         proc = type(self)._live_procs.pop(mount_path, None)
@@ -4637,6 +4666,7 @@ class Volume(BaseModel):
                     f"seal a snapshot referencing chunks that aren't durable yet, which a later "
                     f"hard-kill would lose. The live mount is intact — retry once uploads catch up."
                 )
+            self._refuse_lost_writes(backend, mount_path, publishing="a keep-alive checkpoint")
 
         # Read usedSpace / totalInodes from the LIVE mount (it stays mounted
         # here) before snapshotting — juicefs holds the authoritative counters
@@ -5457,10 +5487,18 @@ def _promoted_next_chunk(next_chunk: int, store_name: str) -> int:
     Badger: a fixed step (its domains are per bucket, so a destination writer
     may hold the same domain as a source writer; the raw part must differ).
     Other stores: the random offset forks use.
+
+    The step is taken from the raw part of ``next_chunk``. The counter is raw
+    by design (a writer composes its domain into each slice ID after drawing
+    from it), but a ``juicefs load`` older than the fix in unionai/juicefs
+    rebuilt it as ``max(counter, slice ID + 1)`` over domain-tagged slice IDs,
+    so a volume cloned by such a client carries its last slice's domain in the
+    counter (``17 << 42 | 57351`` for one customer). Taken whole, that refuses
+    every further hop as "too close to the end of its lane".
     """
     if store_name != "badger":
         return next_chunk + _random_fork_offset()
-    new = next_chunk + _CLONE_RAW_STEP
+    new = (next_chunk & (_BADGER_RAW_LANE - 1)) + _CLONE_RAW_STEP
     if new >= _BADGER_RAW_LANE - _CLONE_RAW_STEP:
         raise VolumeCloneUnsupported(
             f"cannot clone: the slice allocator ({next_chunk}) is too close to the end of its lane to move it past "

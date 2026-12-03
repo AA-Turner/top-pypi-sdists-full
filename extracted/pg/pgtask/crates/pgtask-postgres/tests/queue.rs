@@ -5,10 +5,9 @@ use std::{
     sync::Arc,
 };
 
-use chrono::{Duration as ChronoDuration, Utc};
 use pgtask_core::{
     EnqueueRequest, EnqueueResult, HandlerVersion, LeaseRenewal, QueueConfig, QueueName, RetryPolicy,
-    STORAGE_PROTOCOL_RANGE, STORAGE_PROTOCOL_VERSION, StepName, TaskName, TaskState, WorkerId,
+    STORAGE_PROTOCOL_RANGE, STORAGE_PROTOCOL_VERSION, StepName, TaskId, TaskName, TaskState, WorkerId,
 };
 use pgtask_postgres::{PostgresError, Store, StoreConfig, TaskCompletion, TaskFailure};
 use serde_json::json;
@@ -16,6 +15,7 @@ use sqlx::{
     Acquire, PgConnection,
     postgres::{PgListener, PgPoolOptions},
 };
+use time::{Duration as TimeDelta, OffsetDateTime};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -117,6 +117,20 @@ async fn assert_worker_protocol_grants(connection: &mut PgConnection, queue_name
         maintenance_grants,
         (true, true, true, true, true, true, true, true, true)
     );
+}
+
+async fn assert_producer_reads_checkpoints_by_task_only(producer: &mut PgConnection, task_id: Uuid) {
+    let checkpoints: i64 = sqlx::query_scalar("SELECT count(*) FROM pgtask.task_checkpoints($1)")
+        .bind(task_id)
+        .fetch_one(&mut *producer)
+        .await
+        .unwrap();
+    assert_eq!(checkpoints, 0);
+    let error = sqlx::query("SELECT count(*) FROM pgtask.checkpoint_view")
+        .execute(&mut *producer)
+        .await
+        .unwrap_err();
+    assert_eq!(error.as_database_error().unwrap().code().as_deref(), Some("42501"));
 }
 
 async fn can_execute(connection: &mut PgConnection, function: &str) -> bool {
@@ -309,7 +323,7 @@ async fn queue_demand_separates_capable_and_unroutable_ready_tasks() {
     }
     let mut delayed = EnqueueRequest::new(supported, json!({}));
     delayed.queue_name = queue_name.clone();
-    delayed.run_at = Some(Utc::now() + ChronoDuration::hours(1));
+    delayed.run_at = Some(OffsetDateTime::now_utc() + TimeDelta::hours(1));
     requests.push(delayed);
     store.enqueue_many(&requests).await.unwrap();
     let worker_id = WorkerId::new();
@@ -880,7 +894,7 @@ async fn enqueue_deduplicate_and_claim_supported_due_tasks() {
 
     let mut delayed = EnqueueRequest::new(task_name.clone(), json!({"message": "later"}));
     delayed.queue_name = queue_name.clone();
-    delayed.run_at = Some(Utc::now() + ChronoDuration::hours(1));
+    delayed.run_at = Some(OffsetDateTime::now_utc() + TimeDelta::hours(1));
     store.enqueue(&delayed).await.unwrap();
 
     let claimed = store
@@ -1065,14 +1079,14 @@ async fn claim_orders_due_tasks_by_priority_then_run_time() {
 
     let queue_name = QueueName::new(format!("priority-{}", Uuid::new_v4())).unwrap();
     let task_name = TaskName::new("priority-task").unwrap();
-    let now = Utc::now() - ChronoDuration::minutes(1);
+    let now = OffsetDateTime::now_utc() - TimeDelta::minutes(1);
     let requests: Vec<_> = [("low", -1, 0), ("new-high", 10, 20), ("old-high", 10, 10)]
         .into_iter()
         .map(|(name, priority, seconds)| {
             let mut request = EnqueueRequest::new(task_name.clone(), json!({"name": name}));
             request.queue_name = queue_name.clone();
             request.priority = priority;
-            request.run_at = Some(now + ChronoDuration::seconds(seconds));
+            request.run_at = Some(now + TimeDelta::seconds(seconds));
             request
         })
         .collect();
@@ -1111,14 +1125,14 @@ async fn starvation_timeout_rescues_the_oldest_due_task() {
     let mut queue = QueueConfig::new(queue_name.clone());
     queue.starvation_timeout = Duration::ZERO;
     store.put_queue(&queue).await.unwrap();
-    let now = Utc::now() - ChronoDuration::minutes(1);
+    let now = OffsetDateTime::now_utc() - TimeDelta::minutes(1);
     let requests: Vec<_> = [("old-low", -10, 0), ("new-high", 10, 30)]
         .into_iter()
         .map(|(name, priority, seconds)| {
             let mut request = EnqueueRequest::new(task_name.clone(), json!({"name": name}));
             request.queue_name = queue_name.clone();
             request.priority = priority;
-            request.run_at = Some(now + ChronoDuration::seconds(seconds));
+            request.run_at = Some(now + TimeDelta::seconds(seconds));
             request
         })
         .collect();
@@ -1984,6 +1998,35 @@ async fn committed_completion_and_recovery_survive_client_restarts() {
 }
 
 #[tokio::test]
+async fn a_run_at_beyond_the_year_9999_reads_back() {
+    let Some(database_url) = database_url() else {
+        return;
+    };
+    let store = Store::connect(&database_url).await.unwrap();
+    store.migrate().await.unwrap();
+
+    let queue_name = QueueName::new(format!("far-future-{}", Uuid::new_v4())).unwrap();
+    let mut request = EnqueueRequest::new(TaskName::new("far-future").unwrap(), json!({}));
+    request.queue_name = queue_name.clone();
+    // A producer that passes milliseconds where seconds belong lands tens of thousands of years out.
+    let run_at = time::macros::datetime!(+58000-01-01 0:00 UTC);
+    request.run_at = Some(run_at);
+    let task_id = store.enqueue(&request).await.unwrap().task_id;
+    assert_eq!(store.get_task(task_id).await.unwrap().unwrap().run_at, run_at);
+
+    // Only SQL can write `infinity`, and reading it back must not fail either.
+    let task_id: Uuid =
+        sqlx::query_scalar("SELECT task_id FROM pgtask.enqueue('far-future', '{}'::jsonb, $1, 1, 'infinity')")
+            .bind(queue_name.as_str())
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    let task = store.get_task(TaskId::from_uuid(task_id)).await.unwrap().unwrap();
+    assert_eq!(task.state, TaskState::Pending);
+    assert!(task.run_at > run_at);
+}
+
+#[tokio::test]
 async fn checkpoints_replay_the_first_fenced_value_and_enforce_size_limits() {
     let Some(database_url) = database_url() else {
         return;
@@ -2075,6 +2118,59 @@ async fn checkpoints_replay_the_first_fenced_value_and_enforce_size_limits() {
 }
 
 #[tokio::test]
+async fn task_checkpoints_lists_one_tasks_checkpoints_oldest_first() {
+    let Some(database_url) = database_url() else {
+        return;
+    };
+    let store = Store::connect(&database_url).await.unwrap();
+    store.migrate().await.unwrap();
+
+    let queue_name = QueueName::new(format!("checkpoint-list-{}", Uuid::new_v4())).unwrap();
+    let task_name = TaskName::new("checkpoint-list-task").unwrap();
+    let mut request = EnqueueRequest::new(task_name.clone(), json!({}));
+    request.queue_name = queue_name.clone();
+    let task_id = store.enqueue(&request).await.unwrap().task_id;
+    let other_task_id = store.enqueue(&request).await.unwrap().task_id;
+    let claimed = store
+        .claim(
+            &queue_name,
+            WorkerId::new(),
+            &[(task_name, HandlerVersion::default())],
+            2,
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.task_checkpoints(task_id).await.unwrap(), []);
+
+    let mut committed = Vec::new();
+    for (owner, step_name) in [
+        (task_id, "second-by-name"),
+        (other_task_id, "other"),
+        (task_id, "first-by-name"),
+    ] {
+        let task = claimed.iter().find(|task| task.id == owner).unwrap();
+        let checkpoint = store
+            .commit_checkpoint(
+                owner,
+                task.attempt,
+                task.lease_token.unwrap(),
+                &StepName::new(step_name).unwrap(),
+                0,
+                &json!(step_name),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        if owner == task_id {
+            committed.push(checkpoint);
+        }
+    }
+
+    assert_eq!(store.task_checkpoints(task_id).await.unwrap(), committed);
+}
+
+#[tokio::test]
 async fn runtime_roles_only_receive_their_protocol_capabilities() {
     let Some(database_url) = database_url() else {
         return;
@@ -2107,6 +2203,7 @@ async fn runtime_roles_only_receive_their_protocol_capabilities() {
         .await
         .unwrap();
     assert!(result_channel.starts_with("pgtask_result_"));
+    assert_producer_reads_checkpoints_by_task_only(&mut producer, task_id).await;
     let error = sqlx::query("SELECT count(*) FROM pgtask.tasks")
         .execute(&mut *producer)
         .await
@@ -2121,6 +2218,7 @@ async fn runtime_roles_only_receive_their_protocol_capabilities() {
         .await
         .unwrap();
     assert_worker_protocol_grants(&mut worker, &queue_name).await;
+    assert!(!can_execute(&mut worker, "pgtask.task_checkpoints(uuid)").await);
     let claimed_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM pgtask.claim($1, gen_random_uuid(), ARRAY['role-task'], ARRAY[1], 1, 30000)",
     )

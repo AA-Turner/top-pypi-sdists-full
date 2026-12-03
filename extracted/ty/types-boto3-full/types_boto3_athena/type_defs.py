@@ -21,11 +21,15 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Union
 
+from botocore.response import StreamingBody
+
 from .literals import (
     CalculationExecutionStateType,
     CapacityAllocationStatusType,
     CapacityReservationStatusType,
     ColumnNullableType,
+    CompatibilityConfidenceType,
+    CompatibilityStatusType,
     ConnectionTypeType,
     DataCatalogStatusType,
     DataCatalogTypeType,
@@ -76,6 +80,8 @@ __all__ = (
     "CloudWatchLoggingConfigurationUnionTypeDef",
     "ColumnInfoTypeDef",
     "ColumnTypeDef",
+    "CompatibilityContextTypeDef",
+    "CompatibilityResultTypeDef",
     "CreateCapacityReservationInputTypeDef",
     "CreateDataCatalogInputTypeDef",
     "CreateDataCatalogOutputTypeDef",
@@ -133,6 +139,8 @@ __all__ = (
     "GetPreparedStatementOutputTypeDef",
     "GetQueryExecutionInputTypeDef",
     "GetQueryExecutionOutputTypeDef",
+    "GetQueryResultStreamInputTypeDef",
+    "GetQueryResultStreamOutputTypeDef",
     "GetQueryResultsInputPaginateTypeDef",
     "GetQueryResultsInputTypeDef",
     "GetQueryResultsOutputTypeDef",
@@ -203,6 +211,7 @@ __all__ = (
     "MonitoringConfigurationOutputTypeDef",
     "MonitoringConfigurationTypeDef",
     "MonitoringConfigurationUnionTypeDef",
+    "NamedQueryCompatibilityResultTypeDef",
     "NamedQueryTypeDef",
     "NotebookMetadataTypeDef",
     "NotebookSessionSummaryTypeDef",
@@ -289,15 +298,6 @@ class AthenaErrorTypeDef(TypedDict):
 
 class BatchGetNamedQueryInputTypeDef(TypedDict):
     NamedQueryIds: Sequence[str]
-
-
-class NamedQueryTypeDef(TypedDict):
-    Name: str
-    Database: str
-    QueryString: str
-    Description: NotRequired[str]
-    NamedQueryId: NotRequired[str]
-    WorkGroup: NotRequired[str]
 
 
 class ResponseMetadataTypeDef(TypedDict):
@@ -432,6 +432,23 @@ ColumnTypeDef = TypedDict(
         "Comment": NotRequired[str],
     },
 )
+
+
+class CompatibilityContextTypeDef(TypedDict):
+    Id: NotRequired[str]
+    SourceQueryExecutionId: NotRequired[str]
+    SourceWorkGroup: NotRequired[str]
+
+
+class CompatibilityResultTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TargetQuery: NotRequired[str]
+    Status: NotRequired[CompatibilityStatusType]
+    Confidence: NotRequired[CompatibilityConfidenceType]
+    SourceQueryExecutionId: NotRequired[str]
+    TargetQueryExecutionId: NotRequired[str]
+    TargetQueryExecutionAttempts: NotRequired[list[str]]
+    ResultSummary: NotRequired[str]
 
 
 class TagTypeDef(TypedDict):
@@ -622,6 +639,11 @@ class GetPreparedStatementInputTypeDef(TypedDict):
 
 class GetQueryExecutionInputTypeDef(TypedDict):
     QueryExecutionId: str
+
+
+class GetQueryResultStreamInputTypeDef(TypedDict):
+    QueryExecutionId: str
+    Range: NotRequired[str]
 
 
 class PaginatorConfigTypeDef(TypedDict):
@@ -833,6 +855,14 @@ class S3LoggingConfigurationTypeDef(TypedDict):
     LogLocation: NotRequired[str]
 
 
+class NamedQueryCompatibilityResultTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TargetQuery: NotRequired[str]
+    Status: NotRequired[CompatibilityStatusType]
+    Confidence: NotRequired[CompatibilityConfidenceType]
+    ResultSummary: NotRequired[str]
+
+
 class QueryExecutionContextTypeDef(TypedDict):
     Database: NotRequired[str]
     Catalog: NotRequired[str]
@@ -984,8 +1014,11 @@ class GetCalculationExecutionCodeResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class GetNamedQueryOutputTypeDef(TypedDict):
-    NamedQuery: NamedQueryTypeDef
+class GetQueryResultStreamOutputTypeDef(TypedDict):
+    Body: StreamingBody
+    ContentType: str
+    ContentRange: str
+    AcceptRanges: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1064,12 +1097,6 @@ class UpdateSystemTableConfigurationOutputTypeDef(TypedDict):
     KmsKeyArn: str
     CreatedAt: datetime
     LastModifiedAt: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class BatchGetNamedQueryOutputTypeDef(TypedDict):
-    NamedQueries: list[NamedQueryTypeDef]
-    UnprocessedNamedQueryIds: list[UnprocessedNamedQueryIdTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1401,6 +1428,16 @@ class MonitoringConfigurationOutputTypeDef(TypedDict):
     S3LoggingConfiguration: NotRequired[S3LoggingConfigurationTypeDef]
 
 
+class NamedQueryTypeDef(TypedDict):
+    Name: str
+    Database: str
+    QueryString: str
+    Description: NotRequired[str]
+    NamedQueryId: NotRequired[str]
+    WorkGroup: NotRequired[str]
+    CompatibilityResult: NotRequired[NamedQueryCompatibilityResultTypeDef]
+
+
 class QueryExecutionStatisticsTypeDef(TypedDict):
     EngineExecutionTimeInMillis: NotRequired[int]
     DataScannedInBytes: NotRequired[int]
@@ -1412,6 +1449,7 @@ class QueryExecutionStatisticsTypeDef(TypedDict):
     ServiceProcessingTimeInMillis: NotRequired[int]
     ResultReuseInformation: NotRequired[ResultReuseInformationTypeDef]
     DpuCount: NotRequired[float]
+    DpuConsumedInMillis: NotRequired[int]
 
 
 class QueryStageTypeDef(TypedDict):
@@ -1537,6 +1575,17 @@ class WorkGroupConfigurationOutputTypeDef(TypedDict):
     SystemTableStatuses: NotRequired[list[SystemTableStatusTypeDef]]
 
 
+class BatchGetNamedQueryOutputTypeDef(TypedDict):
+    NamedQueries: list[NamedQueryTypeDef]
+    UnprocessedNamedQueryIds: list[UnprocessedNamedQueryIdTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetNamedQueryOutputTypeDef(TypedDict):
+    NamedQuery: NamedQueryTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class QueryRuntimeStatisticsTypeDef(TypedDict):
     Timeline: NotRequired[QueryRuntimeStatisticsTimelineTypeDef]
     Rows: NotRequired[QueryRuntimeStatisticsRowsTypeDef]
@@ -1560,6 +1609,9 @@ class QueryExecutionTypeDef(TypedDict):
     QueryResultsS3AccessGrantsConfiguration: NotRequired[
         QueryResultsS3AccessGrantsConfigurationTypeDef
     ]
+    EngineConfiguration: NotRequired[EngineConfigurationOutputTypeDef]
+    CompatibilityResult: NotRequired[CompatibilityResultTypeDef]
+    CompatibilityContext: NotRequired[CompatibilityContextTypeDef]
 
 
 EngineConfigurationUnionTypeDef = Union[
@@ -1634,6 +1686,7 @@ class StartQueryExecutionInputTypeDef(TypedDict):
     ExecutionParameters: NotRequired[Sequence[str]]
     ResultReuseConfiguration: NotRequired[ResultReuseConfigurationTypeDef]
     EngineConfiguration: NotRequired[EngineConfigurationUnionTypeDef]
+    EngineVersion: NotRequired[str]
 
 
 class StartSessionRequestTypeDef(TypedDict):

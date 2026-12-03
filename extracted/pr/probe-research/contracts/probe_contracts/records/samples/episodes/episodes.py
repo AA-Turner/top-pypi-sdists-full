@@ -18,6 +18,7 @@ from ..samples import BranchCause, EnvironmentLink, FinishReason, Timing, TrialF
 from ..task import BlobRef
 from ..turns import ToolDefinition, Turn, TurnsSource
 from .status import EpisodeState, EpisodeStatus
+from .tasks import EpisodeStepCount, MatchedWords
 
 #: Episodes one list page holds at most.
 MAX_EPISODE_PAGE = 500
@@ -78,8 +79,15 @@ class EpisodeTaskHistory(BaseModel):
     evidence_snapshot: str
 
 
-class EpisodeLabels(BaseModel):
-    """What every row of one episode shares."""
+class EpisodeTaskCoverage(BaseModel):
+    """Captured steps and the scored step numbers for each task, across all parts."""
+    steps: list[int]
+    scored_steps: dict[str, list[int]]
+
+
+# BaseModel named too: the naming guard reads a wire class only by a base it can see.
+class EpisodeLabels(MatchedWords, BaseModel):
+    """What every row of one episode shares (`matched_words`: its task name's, on a search)."""
 
     episode_key: str
     #: The Episode # column: its place in the step by creation order, from 1.
@@ -161,16 +169,26 @@ class EpisodeList(BaseModel):
     rollouts: list[RolloutRow] = Field(default_factory=list)
     groups: list[EpisodeGroup] = Field(default_factory=list)
     next_cursor: str | None = None
+    #: Exact row counts before and after search, on the indexed dashboard read.
+    total_count: int | None = None
+    matched_count: int | None = None
     #: The step held more samples than one read takes: later episodes are left out.
     is_truncated: bool = False
+    #: Set only when a search matches nothing at this step: the other steps where it matches a task name or key.
+    other_steps: list[EpisodeStepCount] | None = None
 
 
 class TurnState(StrEnum):
-    """A turn's colour on the timeline: ended normally, a tool call in it failed, or it ended the rollout with an error."""
+    """A turn's colour on the timeline: proven fine (green), not recorded (grey), failed but the rollout went on
+    (yellow), or the rollout ended badly here (red). One rule decides it: `detail.get_turn_state`."""
 
     OK = "ok"
     UNKNOWN = "unknown"
     TOOL_FAILED = "tool_failed"
+    #: The turn itself failed (a rejected reply, a producer-flagged error); the rollout went on.
+    TURN_FAILED = "turn_failed"
+    #: The branch's last reply was cut at the length limit.
+    CUT_OFF = "cut_off"
     ENDED_WITH_ERROR = "ended_with_error"
 
 
@@ -192,12 +210,16 @@ class EpisodeTurn(BaseModel):
     #: Some message text in it was cut (`?text=N`; read it whole with `GET /v1/samples/{id}/turns`). Omitted when
     #: false, so an uncut read keeps its bytes.
     is_cut: bool = False
+    #: Why the turn is not green ("Reply rejected: FormatError", "No result recorded"); omitted when None.
+    state_reason: str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_uncut(self, handler: SerializerFunctionWrapHandler):
         body = handler(self)
         if not self.is_cut:
             body.pop("is_cut", None)
+        if self.state_reason is None:
+            body.pop("state_reason", None)
         return body
 
 
@@ -299,6 +321,9 @@ class EpisodeDetail(EpisodeLabels):
     reward: EpisodeReward
     created_at: datetime | None = None
     rollouts: list[EpisodeRollout] = Field(default_factory=list)
+    #: One selected rollout, in creation order. Older callers receive the entire episode.
+    rollout_offset: int | None = None
+    rollout_total: int | None = None
 
 
 class EpisodeLink(BaseModel):

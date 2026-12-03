@@ -89,10 +89,10 @@ def sync_detailed(
     """A server's DDoS protection add-on.
 
      Whether this server's location offers DDoS protection (`available`), whether it is on, and what it
-    costs a month while on, in the server's billing currency (docs/1124). Requires `sites.view`.
+    costs a month while on, in the server's billing currency. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -122,10 +122,10 @@ def sync(
     """A server's DDoS protection add-on.
 
      Whether this server's location offers DDoS protection (`available`), whether it is on, and what it
-    costs a month while on, in the server's billing currency (docs/1124). Requires `sites.view`.
+    costs a month while on, in the server's billing currency. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -150,10 +150,10 @@ async def asyncio_detailed(
     """A server's DDoS protection add-on.
 
      Whether this server's location offers DDoS protection (`available`), whether it is on, and what it
-    costs a month while on, in the server's billing currency (docs/1124). Requires `sites.view`.
+    costs a month while on, in the server's billing currency. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -181,10 +181,10 @@ async def asyncio(
     """A server's DDoS protection add-on.
 
      Whether this server's location offers DDoS protection (`available`), whether it is on, and what it
-    costs a month while on, in the server's billing currency (docs/1124). Requires `sites.view`.
+    costs a month while on, in the server's billing currency. Requires `sites.view`.
 
     Args:
-        server_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

@@ -154,10 +154,8 @@ async def resume_waiting(
         return None
     try:
         # The agent the run was handed, when this process suspended it (a
-        # subagent task's is an unregistered clone); else the run's entry
-        # agent by the registry key its record keeps. (The snapshot names the
-        # agent that was acting, a handoff target perhaps, which the resume
-        # finds again from the entry agent's handoffs.)
+        # subagent task's is an unregistered clone); else the run's agent by
+        # the registry key its record keeps.
         kept = deps.supervisor.kept(sid)
         name = waiting.record.agent or waiting.snapshot.agent_name
         agent = kept.agent if kept is not None else deps.agents.get(name)
@@ -168,13 +166,17 @@ async def resume_waiting(
                 f"agent {name!r} is no longer served",
                 hint="serve it again to resume this run, or stop the run",
             )
-        binding = deps.chat_binding(agent, await store.get(sid))
+        meta = await store.get(sid)
+        binding = deps.chat_binding(agent, meta)
         client = await store.get_active_context(sid) or {}
         run_deps = await build_run_deps(
             deps.run_deps,
             RunTrigger(
                 session_id=sid,
-                agent=deps.at_root(agent, binding),
+                # On the chat's model, as the run will be (``api/chat.py``).
+                agent=deps.on_chat_model(
+                    deps.at_root(agent, binding), meta.model if meta else None
+                ),
                 source="user",
                 request=request,
                 client_context=client,
@@ -253,13 +255,20 @@ async def find_interrupted(deps: RouterDeps, session_id: str) -> Interrupted | N
     snapshot = await store.checkpointer.load(run_id)
     if snapshot is None or snapshot.status not in RESUMABLE:
         return None
-    # The snapshot names the agent that was acting (a handoff target, or one
-    # served under another key); the run's record keeps the registry key it
-    # started on, from which the resume finds the acting one again.
-    record_id = await store.get_active_record_id(session_id, run_id)
-    records = await store.list_runs(run_id=record_id, limit=1)
-    name = (records[0].agent if records else None) or snapshot.agent_name
+    name = await run_agent(deps, session_id, snapshot)
     return Interrupted(snapshot, name) if name in deps.agents else None
+
+
+async def run_agent(deps: RouterDeps, session_id: str, snapshot: RunSnapshot) -> str:
+    """The registry key of the agent the chat's checkpointed run started on.
+
+    The snapshot names the agent by its own name, which may differ from the
+    key it is served under (and be another served agent's key); the run's
+    record keeps the key. A checkpoint with no record goes by its name."""
+    store = deps.store
+    record_id = await store.get_active_record_id(session_id, snapshot.run_id)
+    records = await store.list_runs(run_id=record_id, limit=1)
+    return (records[0].agent if records else None) or snapshot.agent_name
 
 
 async def resume_interrupted(
@@ -287,14 +296,17 @@ async def resume_interrupted(
     agent = deps.agents[interrupted.agent]
     # Checked like a fresh turn: a chat whose directory this server no longer
     # allows is refused, not resumed elsewhere.
-    binding = deps.chat_binding(agent, await store.get(sid))
+    meta = await store.get(sid)
+    binding = deps.chat_binding(agent, meta)
     # The run's own client context (a checkpoint keeps none).
     client = await store.get_active_context(sid) or {}
     run_deps = await build_run_deps(
         deps.run_deps,
         RunTrigger(
             session_id=sid,
-            agent=deps.at_root(agent, binding),
+            agent=deps.on_chat_model(
+                deps.at_root(agent, binding), meta.model if meta else None
+            ),
             source=source,
             request=request,
             client_context=client,

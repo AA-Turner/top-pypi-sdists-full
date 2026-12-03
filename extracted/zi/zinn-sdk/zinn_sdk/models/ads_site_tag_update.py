@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AdsSiteTagUpdate")
 
 @_attrs_define
 class AdsSiteTagUpdate:
-    """The editable settings of a site tag (za-128, docs/1006 §84).
+    """The editable settings of a site tag.
 
     Attributes:
         site_host (str | Unset):  Example: shop.example.com.

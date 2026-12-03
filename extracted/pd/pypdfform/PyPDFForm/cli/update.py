@@ -25,10 +25,11 @@ from .common import (
     data_file_option,
     get_widget,
     handle_font_registration,
+    library_errors,
     load_data_file,
     load_data_options,
 )
-from .schemas.update import FIELD_SCHEMA, RENAME_SCHEMA
+from .schemas.update import field_options_schema, field_schema, rename_schema
 
 update_cli = typer.Typer(
     context_settings={"help_option_names": ["--help", "-h"]}, no_args_is_help=True
@@ -74,7 +75,8 @@ def title(
         output (Path, optional): Output PDF path. If omitted, the input PDF is
             overwritten. Defaults to None.
     """
-    PdfWrapper(str(pdf), title=new_title, **ctx.obj).write(output or pdf)
+    with library_errors():
+        PdfWrapper(str(pdf), title=new_title, **ctx.obj).write(output or pdf)
 
 
 @update_cli.command(
@@ -106,9 +108,10 @@ def version(
         output (Path, optional): Output PDF path. If omitted, the input PDF is
             overwritten. Defaults to None.
     """
-    PdfWrapper(str(pdf), **ctx.obj).change_version(pdf_version.value).write(
-        output or pdf
-    )
+    with library_errors():
+        PdfWrapper(str(pdf), **ctx.obj).change_version(pdf_version.value).write(
+            output or pdf
+        )
 
 
 @update_cli.command(
@@ -174,15 +177,16 @@ def bounds(
     Raises:
         typer.BadParameter: Raised when the requested field does not exist.
     """
-    obj = PdfWrapper(str(pdf), **ctx.obj)
-    f = get_widget(obj, widget, "--field")
+    with library_errors():
+        obj = PdfWrapper(str(pdf), **ctx.obj)
+        f = get_widget(obj, widget, "--field")
 
-    f.x = x if x is not None else f.x
-    f.y = y if y is not None else f.y
-    f.width = width if width is not None else f.width
-    f.height = height if height is not None else f.height
+        f.x = x if x is not None else f.x
+        f.y = y if y is not None else f.y
+        f.width = width if width is not None else f.width
+        f.height = height if height is not None else f.height
 
-    obj.write(output or pdf)
+        obj.write(output or pdf)
 
 
 @update_cli.command(
@@ -208,13 +212,15 @@ def rename(
     """
     Rename form fields from a data file or command-line options.
 
-    The command rejects full widget name mode, validates the input against the
-    rename schema, resolves each existing field, queues the requested key
-    updates on the `PdfWrapper`, commits the rename operations, and writes the
-    modified PDF to the requested output path or back to the input file. A data
-    file can rename multiple fields. Without `--file`, `--field` and the rename
-    options update one field. The data file takes precedence when both input
-    forms are supplied.
+    The command rejects full widget name mode, opens the PDF, validates the
+    input against the rename schema that `rename_schema` makes for it, so an
+    index must be the index of one of the field's widgets, resolves each
+    existing field, queues the requested key updates on the `PdfWrapper`,
+    commits the rename operations, and writes the modified PDF to the
+    requested output path or back to the input file. A data file can rename
+    multiple fields. Without `--file`, `--field` and the rename options update
+    one field. The data file takes precedence when both input forms are
+    supplied.
 
     Args:
         ctx (typer.Context): Typer context containing global `PdfWrapper`
@@ -238,37 +244,41 @@ def rename(
             param_hint="--use-full-widget-name",
         )
 
+    if data is None and widget is None:
+        cli_bad_parameter(
+            "Specify a form field when --file is omitted.",
+            param_hint="--field",
+        )
+    field_param_hint = "--file" if data is not None else "--field"
+
+    with library_errors(field_param_hint, "--use-full-widget-name"):
+        obj = PdfWrapper(str(pdf), **ctx.obj)
+    schema = rename_schema(obj)
     if data is not None:
-        input_data = load_data_file(data, RENAME_SCHEMA, "--file")
-        field_param_hint = "--file"
+        input_data = load_data_file(data, schema, "--file")
     else:
-        if widget is None:
-            cli_bad_parameter(
-                "Specify a form field when --file is omitted.",
-                param_hint="--field",
-            )
+        items = schema["items"]
         input_data = [
             {
                 widget: load_data_options(
                     ctx.args,
-                    RENAME_SCHEMA["items"]["additionalProperties"],
+                    items["properties"].get(widget, items["additionalProperties"]),
                     "rename options",
                 )
             }
         ]
-        field_param_hint = "--field"
 
-    obj = PdfWrapper(str(pdf), **ctx.obj)
-    for item in input_data:
-        for k, v in item.items():
-            field_widget = get_widget(obj, k, field_param_hint)
-            obj.update_widget_key(
-                field_widget.name,
-                v["new_key"],
-                index=v.get("index", 0),
-            )
+    with library_errors(field_param_hint, "--use-full-widget-name"):
+        for item in input_data:
+            for k, v in item.items():
+                field_widget = get_widget(obj, k, field_param_hint)
+                obj.update_widget_key(
+                    field_widget.name,
+                    v["new_key"],
+                    index=v.get("index", 0),
+                )
 
-    obj.commit_widget_key_updates().write(output or pdf)
+        obj.commit_widget_key_updates().write(output or pdf)
 
 
 @update_cli.command(
@@ -295,7 +305,9 @@ def field(
     """
     Update form field properties from a data file or command-line options.
 
-    The command validates the input against the field update schema, loads the
+    The command validates the input against the field update schema, which
+    `field_schema` makes from the properties' rules, so null clears a property
+    the field can clear, such as `tooltip`. It loads the
     PDF with the global CLI options stored in `ctx.obj`, resolves each field
     name, checks that each field type supports its requested properties,
     registers any referenced fonts once per invocation, assigns the requested
@@ -321,7 +333,7 @@ def field(
             property.
     """
     if data is not None:
-        input_data = load_data_file(data, FIELD_SCHEMA, "--file")
+        input_data = load_data_file(data, field_schema(), "--file")
         field_param_hint = "--file"
     else:
         if widget is None:
@@ -332,30 +344,29 @@ def field(
         input_data = {
             widget: load_data_options(
                 ctx.args,
-                FIELD_SCHEMA["patternProperties"][".+"],
+                field_options_schema(),
                 "field update options",
             )
         }
         field_param_hint = "--field"
 
-    obj = PdfWrapper(str(pdf), **ctx.obj)
-    field_widgets = {}
-    for k, each in input_data.items():
-        field_widget = get_widget(obj, k, field_param_hint)
-        for param in each:
-            try:
+    with library_errors(field_param_hint):
+        obj = PdfWrapper(str(pdf), **ctx.obj)
+        field_widgets = {}
+        for k, each in input_data.items():
+            field_widget = get_widget(obj, k, field_param_hint)
+            # every field and property before anything changes
+            for param in each:
                 field_widget.check_property_supported(param)
-            except AttributeError as exc:
-                cli_bad_parameter(str(exc), param_hint=field_param_hint, cause=exc)
-        field_widgets[k] = field_widget
+            field_widgets[k] = field_widget
 
-    registered_font = {}
-    for k, each in input_data.items():
-        handle_font_registration(obj, each, registered_font)
-        for param, v in each.items():
-            setattr(field_widgets[k], param, v)
+        registered_font = {}
+        for k, each in input_data.items():
+            handle_font_registration(obj, each, registered_font)
+            for param, v in each.items():
+                setattr(field_widgets[k], param, v)
 
-    obj.write(output or pdf)
+        obj.write(output or pdf)
 
 
 @update_cli.command(
@@ -406,6 +417,7 @@ def script(
         output (Path, optional): Output PDF path. If omitted, the input PDF is
             overwritten. Defaults to None.
     """
-    obj = PdfWrapper(str(pdf), **ctx.obj)
-    setattr(obj, f"on_{event.value}_javascript", str(js_script))
-    obj.write(output or pdf)
+    with library_errors():
+        obj = PdfWrapper(str(pdf), **ctx.obj)
+        setattr(obj, f"on_{event.value}_javascript", str(js_script))
+        obj.write(output or pdf)

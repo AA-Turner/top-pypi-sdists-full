@@ -96,13 +96,12 @@ def sync_detailed(
 ) -> Response[AdsShield | Error]:
     """The organisation's click-fraud shield and its totals for a period.
 
-     Gated on `ads.view` (docs/1006 §15). Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid,
-    epik) that landed on the organisation's sites hosted by Zinn®, scored from the sites' own access
-    logs. `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the
-    organisation's own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The
-    shield is free on all Zinn® hosting and on by default. With a connected Google Ads account the
-    estimate uses Google's own measured average CPC for the click's keyword (else campaign) that day
-    (`estimate_sources`).
+     Gated on `ads.view`. Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) that
+    landed on the organisation's sites hosted by Zinn®, scored from the sites' own access logs.
+    `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the organisation's
+    own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The shield is free on
+    all Zinn® hosting and on by default. With a connected Google Ads account the estimate uses Google's
+    own measured average CPC for the click's keyword (else campaign) that day (`estimate_sources`).
 
     Args:
         org_id (UUID | Unset):
@@ -136,13 +135,12 @@ def sync(
 ) -> AdsShield | Error | None:
     """The organisation's click-fraud shield and its totals for a period.
 
-     Gated on `ads.view` (docs/1006 §15). Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid,
-    epik) that landed on the organisation's sites hosted by Zinn®, scored from the sites' own access
-    logs. `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the
-    organisation's own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The
-    shield is free on all Zinn® hosting and on by default. With a connected Google Ads account the
-    estimate uses Google's own measured average CPC for the click's keyword (else campaign) that day
-    (`estimate_sources`).
+     Gated on `ads.view`. Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) that
+    landed on the organisation's sites hosted by Zinn®, scored from the sites' own access logs.
+    `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the organisation's
+    own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The shield is free on
+    all Zinn® hosting and on by default. With a connected Google Ads account the estimate uses Google's
+    own measured average CPC for the click's keyword (else campaign) that day (`estimate_sources`).
 
     Args:
         org_id (UUID | Unset):
@@ -171,13 +169,12 @@ async def asyncio_detailed(
 ) -> Response[AdsShield | Error]:
     """The organisation's click-fraud shield and its totals for a period.
 
-     Gated on `ads.view` (docs/1006 §15). Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid,
-    epik) that landed on the organisation's sites hosted by Zinn®, scored from the sites' own access
-    logs. `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the
-    organisation's own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The
-    shield is free on all Zinn® hosting and on by default. With a connected Google Ads account the
-    estimate uses Google's own measured average CPC for the click's keyword (else campaign) that day
-    (`estimate_sources`).
+     Gated on `ads.view`. Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) that
+    landed on the organisation's sites hosted by Zinn®, scored from the sites' own access logs.
+    `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the organisation's
+    own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The shield is free on
+    all Zinn® hosting and on by default. With a connected Google Ads account the estimate uses Google's
+    own measured average CPC for the click's keyword (else campaign) that day (`estimate_sources`).
 
     Args:
         org_id (UUID | Unset):
@@ -209,13 +206,12 @@ async def asyncio(
 ) -> AdsShield | Error | None:
     """The organisation's click-fraud shield and its totals for a period.
 
-     Gated on `ads.view` (docs/1006 §15). Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid,
-    epik) that landed on the organisation's sites hosted by Zinn®, scored from the sites' own access
-    logs. `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the
-    organisation's own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The
-    shield is free on all Zinn® hosting and on by default. With a connected Google Ads account the
-    estimate uses Google's own measured average CPC for the click's keyword (else campaign) that day
-    (`estimate_sources`).
+     Gated on `ads.view`. Paid clicks (gclid, msclkid, fbclid, ttclid, li_fat_id, twclid, epik) that
+    landed on the organisation's sites hosted by Zinn®, scored from the sites' own access logs.
+    `estimated_wasted` is an ESTIMATE in integer minor units — suspected clicks times the organisation's
+    own `avg_cpc_minor` — never a refund promise; Google decides what is invalid. The shield is free on
+    all Zinn® hosting and on by default. With a connected Google Ads account the estimate uses Google's
+    own measured average CPC for the click's keyword (else campaign) that day (`estimate_sources`).
 
     Args:
         org_id (UUID | Unset):

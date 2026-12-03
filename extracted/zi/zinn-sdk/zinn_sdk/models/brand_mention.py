@@ -19,8 +19,7 @@ class BrandMention:
     """One public web page that mentions one of the organisation's phrases.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         phrase (str): The phrase it matched, lower-cased (the phrase's identity).
         url (str):
         tone (BrandMentionTone):

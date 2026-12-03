@@ -18,12 +18,11 @@ T = TypeVar("T", bound="ComputeCluster")
 
 @_attrs_define
 class ComputeCluster:
-    """A k3s cluster on the organisation's own pay-by-the-hour machines (W43-49, `docs/689`). Every version and health
-    figure is the cluster's own answer, read from it.
+    """A k3s cluster on the organisation's own pay-by-the-hour machines. Every version and health figure is the cluster's
+    own answer, read from it.
 
         Attributes:
-            id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-                0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             name (str):
             deploy_target (str):
             zone (str):

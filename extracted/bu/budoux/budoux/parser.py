@@ -15,10 +15,64 @@
 
 import json
 import os
+import unicodedata
 
-from .html_processor import get_text, resolve
+from .html_processor import HTML_SPEC, translate
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), 'models')
+INVISIBLE_FORMAT_CHARS: set[str] = set(HTML_SPEC['invisible_format_chars'])
+
+
+# Characters outside General_Category M that UAX #29 still keeps in the cluster
+# before them: ZWNJ (Extend), Thai and Lao SARA AM (SpacingMark) and the
+# halfwidth katakana voiced sound marks (Extend).
+_EXTEND_NOT_MARK = frozenset('\u200c\u0e33\u0eb3\uff9e\uff9f')
+
+
+def _continues_cluster(chars: list[str], offsets: list[int], i: int) -> bool:
+  """Checks whether chars[i] continues the grapheme cluster before it.
+
+  A boundary before such a character would split a combining mark (such as a
+  decomposed dakuten U+3099), a variation selector, an emoji modifier or tag,
+  a ZWJ sequence, a regional indicator pair or CR LF.
+
+  Args:
+    chars (list[str]): The visible characters of a sentence.
+    offsets (list[int]): The offset of each character in the sentence.
+    i (int): An index into chars, greater than 0.
+
+  Returns:
+    True if no boundary may be placed before chars[i].
+  """
+  if offsets[i - 1] + 1 != offsets[i]:
+    # An invisible format character in between already ends the cluster.
+    return False
+  ch = chars[i]
+  if ch == '\u200d' or chars[i - 1] == '\u200d':
+    return True
+  if '\U0001f1e6' <= ch <= '\U0001f1ff':
+    # Only the second regional indicator of an adjacent pair continues it.
+    j = i - 1
+    while (
+      j >= 0
+      and '\U0001f1e6' <= chars[j] <= '\U0001f1ff'
+      and offsets[j] + 1 == offsets[j + 1]
+    ):
+      j -= 1
+    return (i - j) % 2 == 0
+  # Below U+0300 only LF continues a cluster, after CR.
+  if ch < '\u0300':
+    return ch == '\n' and chars[i - 1] == '\r'
+  # No combining mark lies among U+4E00-9FFF ideographs.
+  if '\u4e00' <= ch <= '\u9fff':
+    return False
+  if (
+    '\U0001f3fb' <= ch <= '\U0001f3ff'
+    or '\U000e0020' <= ch <= '\U000e007f'
+    or ch in _EXTEND_NOT_MARK
+  ):
+    return True
+  return unicodedata.category(ch)[0] == 'M'
 
 
 class Parser:
@@ -37,25 +91,30 @@ class Parser:
     Args:
       model (Dict[str, Dict[str, int]]): A dict mapping a feature and its score.
     """
-    self._model = model
-    self._base_score = -sum(sum(g.values()) for g in self._model.values()) * 0.5
+    self._model: dict[str, dict[str, int]] = {k: dict(v) for k, v in model.items()}
+    self._total_score: int = sum(sum(g.values()) for g in self._model.values())
 
   @property
   def model(self) -> dict[str, dict[str, int]]:
     return self._model
 
-  def parse(self, sentence: str) -> list[str]:
-    """Parses the input sentence and returns a list of semantic chunks.
+  def parse_boundaries(self, sentence: str) -> list[int]:
+    """Parses the input sentence and returns boundary character offsets.
+
+    Invisible format characters (such as U+200B ZERO WIDTH SPACE) are treated as
+    transparent in the feature window so repeated segmentation stays idempotent.
+    No boundary is placed inside a grapheme cluster, such as before a combining
+    mark or a variation selector.
 
     Args:
       sentence (str): An input sentence.
 
     Returns:
-      A list of semantic chunks (List[str]).
+      A list of character offsets where phrase boundaries occur.
     """
     if sentence == '':
       return []
-    chunks = [sentence[0]]
+
     uw1 = self._model.get('UW1', {})
     uw2 = self._model.get('UW2', {})
     uw3 = self._model.get('UW3', {})
@@ -69,38 +128,59 @@ class Parser:
     tw2 = self._model.get('TW2', {})
     tw3 = self._model.get('TW3', {})
     tw4 = self._model.get('TW4', {})
-    for i in range(1, len(sentence)):
-      score = self._base_score
+
+    chars: list[str] = []
+    offsets: list[int] = []
+    for idx, ch in enumerate(sentence):
+      if ch in INVISIBLE_FORMAT_CHARS:
+        continue
+      chars.append(ch)
+      offsets.append(idx)
+
+    boundaries: list[int] = []
+    n = len(chars)
+    for i in range(1, n):
+      score = -self._total_score
       if i > 2:
-        score += uw1.get(sentence[i - 3], 0)
+        score += 2 * uw1.get(chars[i - 3], 0)
+        score += 2 * tw1.get(chars[i - 3] + chars[i - 2] + chars[i - 1], 0)
       if i > 1:
-        score += uw2.get(sentence[i - 2], 0)
-      score += uw3.get(sentence[i - 1], 0)
-      score += uw4.get(sentence[i], 0)
-      if i + 1 < len(sentence):
-        score += uw5.get(sentence[i + 1], 0)
-      if i + 2 < len(sentence):
-        score += uw6.get(sentence[i + 2], 0)
+        score += 2 * uw2.get(chars[i - 2], 0)
+        score += 2 * bw1.get(chars[i - 2] + chars[i - 1], 0)
+        score += 2 * tw2.get(chars[i - 2] + chars[i - 1] + chars[i], 0)
+      score += 2 * uw3.get(chars[i - 1], 0)
+      score += 2 * uw4.get(chars[i], 0)
+      score += 2 * bw2.get(chars[i - 1] + chars[i], 0)
+      if i + 1 < n:
+        score += 2 * uw5.get(chars[i + 1], 0)
+        score += 2 * bw3.get(chars[i] + chars[i + 1], 0)
+        score += 2 * tw3.get(chars[i - 1] + chars[i] + chars[i + 1], 0)
+      if i + 2 < n:
+        score += 2 * uw6.get(chars[i + 2], 0)
+        score += 2 * tw4.get(chars[i] + chars[i + 1] + chars[i + 2], 0)
 
-      if i > 1:
-        score += bw1.get(sentence[i - 2 : i], 0)
-      score += bw2.get(sentence[i - 1 : i + 1], 0)
-      if i + 1 < len(sentence):
-        score += bw3.get(sentence[i : i + 2], 0)
+      if score > 0 and not _continues_cluster(chars, offsets, i):
+        boundaries.append(offsets[i])
+    return boundaries
 
-      if i > 2:
-        score += tw1.get(sentence[i - 3 : i], 0)
-      if i > 1:
-        score += tw2.get(sentence[i - 2 : i + 1], 0)
-      if i + 1 < len(sentence):
-        score += tw3.get(sentence[i - 1 : i + 2], 0)
-      if i + 2 < len(sentence):
-        score += tw4.get(sentence[i : i + 3], 0)
+  def parse(self, sentence: str) -> list[str]:
+    """Parses the input sentence and returns a list of semantic chunks.
 
-      if score > 0:
-        chunks.append(sentence[i])
-      else:
-        chunks[-1] += sentence[i]
+    Args:
+      sentence (str): An input sentence.
+
+    Returns:
+      A list of semantic chunks (List[str]).
+    """
+    if sentence == '':
+      return []
+    boundaries = self.parse_boundaries(sentence)
+    chunks: list[str] = []
+    start = 0
+    for boundary in boundaries:
+      chunks.append(sentence[start:boundary])
+      start = boundary
+    chunks.append(sentence[start:])
     return chunks
 
   def translate_html_string(self, html: str, wrap: bool = True) -> str:
@@ -114,10 +194,7 @@ class Parser:
     Returns:
       The translated HTML string (str).
     """
-    # TODO: Align with the JavaScript API regarding the parent element addition.
-    text_content = get_text(html)
-    chunks = self.parse(text_content)
-    return resolve(chunks, html, wrap=wrap)
+    return translate(self, html, wrap=wrap)
 
 
 def load_default_japanese_parser() -> Parser:

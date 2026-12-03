@@ -72,6 +72,20 @@ pub(crate) struct CodeUnitChange {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WriteOptions {
     pub checksum_mode: ChecksumMode,
+    /// Skip the per-file flush that batch writes make by default.
+    ///
+    /// By default a batch write (`create_batch`, `update_batch`, `upsert_batch`,
+    /// `update_where`) asks the file store for crash-durable renames. On Windows that
+    /// is one write-through rename per file, which waits for the disk each time and
+    /// costs several milliseconds a file; POSIX ignores the request and syncs the
+    /// directory once per batch. With `skip_flush`, the renames are plain, so the OS
+    /// writes them back on its own schedule (seconds). After a power loss or OS crash
+    /// in that window a unit file can be left empty or incomplete; a process crash
+    /// loses nothing. Set it only for bulk writes of data the caller can recompute.
+    ///
+    /// Defaults to `false`, so existing callers keep their behavior. It has no effect
+    /// on single-unit writes (`create`, `update`, `upsert`, `delete`).
+    pub skip_flush: bool,
 }
 
 /// Before-persist hook for registry write operations.
@@ -739,9 +753,10 @@ impl CodeUnitRegistry {
         &self,
         lock: &LockGuard,
         changes: &[CodeUnitChange],
+        durable: bool,
         result: &mut BatchResult,
     ) {
-        let outcomes = self.persist_units(lock, &Self::change_items(changes), true);
+        let outcomes = self.persist_units(lock, &Self::change_items(changes), durable);
         for (change, outcome) in changes.iter().zip(outcomes) {
             match outcome {
                 Ok(()) => result.success(change.id.clone()),
@@ -870,7 +885,8 @@ impl CodeUnitRegistry {
             .map(|c| c.id.clone())
             .collect();
 
-        self.persist_changes_batch(lock, &changes, &mut result);
+        let durable = !options.is_some_and(|o| o.skip_flush);
+        self.persist_changes_batch(lock, &changes, durable, &mut result);
         Ok(result)
     }
 

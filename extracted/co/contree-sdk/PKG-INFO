@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: contree-sdk
-Version: 0.5.3
+Version: 0.5.4
 Summary: SDK for ConTree container runtime with versioned filesystem state
 License: Apache-2.0
 License-File: LICENSE
@@ -13,7 +13,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.10
-Requires-Dist: contree-client[httpx]>=0.6.0
+Requires-Dist: contree-client>=0.6.0
 Requires-Dist: typing-extensions; python_version < '3.11'
 Provides-Extra: async
 Requires-Dist: aiosqlite>=0.20; extra == 'async'
@@ -21,6 +21,7 @@ Requires-Dist: contree-client[aiohttp]; extra == 'async'
 Provides-Extra: dev
 Requires-Dist: aiosqlite>=0.20; extra == 'dev'
 Requires-Dist: contree-client[aiohttp]; extra == 'dev'
+Requires-Dist: contree-client[httpx]; extra == 'dev'
 Requires-Dist: deepagents==0.7.10; (python_version >= '3.11') and extra == 'dev'
 Requires-Dist: dprint-py; extra == 'dev'
 Requires-Dist: langchain-tests>=1.1.9; (python_version >= '3.11') and extra == 'dev'
@@ -40,7 +41,10 @@ Provides-Extra: docs
 Requires-Dist: contree-docs; extra == 'docs'
 Provides-Extra: harbor
 Requires-Dist: aiosqlite>=0.20; (python_version >= '3.12') and extra == 'harbor'
+Requires-Dist: contree-client[httpx]; extra == 'harbor'
 Requires-Dist: harbor<0.23,>=0.22; (python_version >= '3.12') and extra == 'harbor'
+Provides-Extra: httpx
+Requires-Dist: contree-client[httpx]; extra == 'httpx'
 Provides-Extra: langchain
 Requires-Dist: deepagents==0.7.10; (python_version >= '3.11') and extra == 'langchain'
 Description-Content-Type: text/markdown
@@ -61,6 +65,10 @@ pip install -e .
 # Include async transport and SQLite support when needed:
 pip install -e ".[async]"
 ```
+
+The SDK and CLI select a synchronous transport from the installed client
+adapters. A clean base installation uses the standard library's `http.client`.
+Install `contree-sdk[httpx]` to add the HTTPX adapter.
 
 ## Use the command line
 

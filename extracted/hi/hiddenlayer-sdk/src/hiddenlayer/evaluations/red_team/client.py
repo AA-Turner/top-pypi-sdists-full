@@ -146,10 +146,10 @@ class RedTeamClient:
         )
         response = client.evaluations.red_team.list()
         for item in response:
-            yield item
+            print(item)
         # alternatively, you can paginate page-by-page
         for page in response.iter_pages():
-            yield page
+            print(page)
         """
         return self._raw_client.list(
             target_model=target_model,
@@ -193,6 +193,7 @@ class RedTeamClient:
 
         Start a new red team client workflow.
         Auto-triggers planning phase. Client should then poll /next-action.
+        Runs use Runtime Security v1.
 
         Parameters
         ----------
@@ -575,6 +576,7 @@ class RedTeamClient:
         [BETA] This endpoint is not GA or Production ready and is subject to changes at any time. Breaking changes may occur.
 
         Start a new simulated red team workflow with a built-in target model.
+        Runs use Runtime Security v1.
 
         Parameters
         ----------
@@ -870,11 +872,10 @@ class AsyncRedTeamClient:
         async def main() -> None:
             response = await client.evaluations.red_team.list()
             async for item in response:
-                yield item
-
+                print(item)
             # alternatively, you can paginate page-by-page
             async for page in response.iter_pages():
-                yield page
+                print(page)
 
 
         asyncio.run(main())
@@ -921,6 +922,7 @@ class AsyncRedTeamClient:
 
         Start a new red team client workflow.
         Auto-triggers planning phase. Client should then poll /next-action.
+        Runs use Runtime Security v1.
 
         Parameters
         ----------
@@ -1359,6 +1361,7 @@ class AsyncRedTeamClient:
         [BETA] This endpoint is not GA or Production ready and is subject to changes at any time. Breaking changes may occur.
 
         Start a new simulated red team workflow with a built-in target model.
+        Runs use Runtime Security v1.
 
         Parameters
         ----------

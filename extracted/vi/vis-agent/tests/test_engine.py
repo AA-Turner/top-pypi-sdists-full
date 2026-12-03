@@ -764,11 +764,8 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
                         "turn.cancelled",
                     }:
                         break
-            # User request: the team notes show each message, so a publication has no row.
-            assert sorted(operations.values()) == [
-                "council.get",
-                "council.threads",
-            ]
+            # User request: the UI shows the Council, so a Council call has no row.
+            assert operations == {}
             assert turn.wait(timeout=30)["status"] == "completed"
             assert (
                 bound.publish(
@@ -1086,7 +1083,7 @@ def test_real_gateway_watch_keeps_patch_before_close(
 
 
 async def _script_shell(api, call):
-    shell = await call(api.Shell, 'read word; printf "result:%s" "$word"', stdin="tty")
+    shell = await call(api.Bash, 'read word; printf "result:%s" "$word"', stdin="tty")
     try:
         await call(shell.type, "fixture\n")
         result = await call(shell.wait, timeout=10)
@@ -1096,7 +1093,7 @@ async def _script_shell(api, call):
         if await call(shell.poll) is None:
             await call(shell.stop)
 
-    shell = await call(api.Shell, "read word", stdin="tty")
+    shell = await call(api.Bash, "read word", stdin="tty")
     await call(shell.stop)
     async with asyncio.timeout(10):
         while (result := await call(shell.poll)) is None:

@@ -74,19 +74,19 @@ def sync_detailed(
 ) -> Response[Error | SiteVitals]:
     """Get a site's homepage Core Web Vitals.
 
-     The site's newest Core Web Vitals reading — LCP, CLS and INP for its **homepage**, with the "good /
-    needs improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's
-    vitals card and the free SEO Basics tile, both of which are sold as included on every plan and every
-    site. RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a
-    `404`, exactly like `getSite`.
+     The site's newest Core Web Vitals reading, CLS and INP for its **homepage**, with the "good / needs
+    improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's vitals
+    card and the free SEO Basics tile, both of which are sold as included on every plan and every site.
+    RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`,
+    exactly like `getSite`.
 
     **Homepage only, by design.** Every surface that sells this sells *homepage* Core Web Vitals.
     Measuring every URL of every site is a different product.
 
     **Collection is asynchronous.** Readings are taken off the request path by a scheduled collector and
     read back here — a live Lighthouse run would be a 20-second uncached external call on a tab that
-    mounts for every site (CLAUDE.md §2.16). Until a site has been measured, `available` is `false`,
-    every metric is `null` and every band is `unknown`.
+    mounts for every site. Until a site has been measured, `available` is `false`, every metric is
+    `null` and every band is `unknown`.
 
     **`source` must be rendered.** A `lab` reading is a synthetic Lighthouse run; a `field` reading is
     what real Chrome users experienced (Chrome UX Report) and is what Google ranks on. Field data does
@@ -95,7 +95,7 @@ def sync_detailed(
     what visitors experienced, so clients must label which one they are showing.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -124,19 +124,19 @@ def sync(
 ) -> Error | SiteVitals | None:
     """Get a site's homepage Core Web Vitals.
 
-     The site's newest Core Web Vitals reading — LCP, CLS and INP for its **homepage**, with the "good /
-    needs improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's
-    vitals card and the free SEO Basics tile, both of which are sold as included on every plan and every
-    site. RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a
-    `404`, exactly like `getSite`.
+     The site's newest Core Web Vitals reading, CLS and INP for its **homepage**, with the "good / needs
+    improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's vitals
+    card and the free SEO Basics tile, both of which are sold as included on every plan and every site.
+    RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`,
+    exactly like `getSite`.
 
     **Homepage only, by design.** Every surface that sells this sells *homepage* Core Web Vitals.
     Measuring every URL of every site is a different product.
 
     **Collection is asynchronous.** Readings are taken off the request path by a scheduled collector and
     read back here — a live Lighthouse run would be a 20-second uncached external call on a tab that
-    mounts for every site (CLAUDE.md §2.16). Until a site has been measured, `available` is `false`,
-    every metric is `null` and every band is `unknown`.
+    mounts for every site. Until a site has been measured, `available` is `false`, every metric is
+    `null` and every band is `unknown`.
 
     **`source` must be rendered.** A `lab` reading is a synthetic Lighthouse run; a `field` reading is
     what real Chrome users experienced (Chrome UX Report) and is what Google ranks on. Field data does
@@ -145,7 +145,7 @@ def sync(
     what visitors experienced, so clients must label which one they are showing.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -169,19 +169,19 @@ async def asyncio_detailed(
 ) -> Response[Error | SiteVitals]:
     """Get a site's homepage Core Web Vitals.
 
-     The site's newest Core Web Vitals reading — LCP, CLS and INP for its **homepage**, with the "good /
-    needs improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's
-    vitals card and the free SEO Basics tile, both of which are sold as included on every plan and every
-    site. RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a
-    `404`, exactly like `getSite`.
+     The site's newest Core Web Vitals reading, CLS and INP for its **homepage**, with the "good / needs
+    improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's vitals
+    card and the free SEO Basics tile, both of which are sold as included on every plan and every site.
+    RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`,
+    exactly like `getSite`.
 
     **Homepage only, by design.** Every surface that sells this sells *homepage* Core Web Vitals.
     Measuring every URL of every site is a different product.
 
     **Collection is asynchronous.** Readings are taken off the request path by a scheduled collector and
     read back here — a live Lighthouse run would be a 20-second uncached external call on a tab that
-    mounts for every site (CLAUDE.md §2.16). Until a site has been measured, `available` is `false`,
-    every metric is `null` and every band is `unknown`.
+    mounts for every site. Until a site has been measured, `available` is `false`, every metric is
+    `null` and every band is `unknown`.
 
     **`source` must be rendered.** A `lab` reading is a synthetic Lighthouse run; a `field` reading is
     what real Chrome users experienced (Chrome UX Report) and is what Google ranks on. Field data does
@@ -190,7 +190,7 @@ async def asyncio_detailed(
     what visitors experienced, so clients must label which one they are showing.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -217,19 +217,19 @@ async def asyncio(
 ) -> Error | SiteVitals | None:
     """Get a site's homepage Core Web Vitals.
 
-     The site's newest Core Web Vitals reading — LCP, CLS and INP for its **homepage**, with the "good /
-    needs improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's
-    vitals card and the free SEO Basics tile, both of which are sold as included on every plan and every
-    site. RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a
-    `404`, exactly like `getSite`.
+     The site's newest Core Web Vitals reading, CLS and INP for its **homepage**, with the "good / needs
+    improvement / poor" band for each and for the reading as a whole. Backs the Performance tab's vitals
+    card and the free SEO Basics tile, both of which are sold as included on every plan and every site.
+    RLS-scoped to a site the caller can view (`sites.view`); an out-of-scope or unknown id is a `404`,
+    exactly like `getSite`.
 
     **Homepage only, by design.** Every surface that sells this sells *homepage* Core Web Vitals.
     Measuring every URL of every site is a different product.
 
     **Collection is asynchronous.** Readings are taken off the request path by a scheduled collector and
     read back here — a live Lighthouse run would be a 20-second uncached external call on a tab that
-    mounts for every site (CLAUDE.md §2.16). Until a site has been measured, `available` is `false`,
-    every metric is `null` and every band is `unknown`.
+    mounts for every site. Until a site has been measured, `available` is `false`, every metric is
+    `null` and every band is `unknown`.
 
     **`source` must be rendered.** A `lab` reading is a synthetic Lighthouse run; a `field` reading is
     what real Chrome users experienced (Chrome UX Report) and is what Google ranks on. Field data does
@@ -238,7 +238,7 @@ async def asyncio(
     what visitors experienced, so clients must label which one they are showing.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

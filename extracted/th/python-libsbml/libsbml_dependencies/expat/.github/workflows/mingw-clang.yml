@@ -58,6 +58,11 @@ jobs:
             mingw_arch: x86_64
             wine_arch: win64
             wine_package: wine64 wine64-preloader
+          - name: wchar_t
+            cmake_args: -DEXPAT_CHAR_TYPE=wchar_t -DEXPAT_DTD=OFF -DEXPAT_GE=OFF
+            mingw_arch: x86_64
+            wine_arch: win64
+            wine_package: wine64 wine64-preloader
     runs-on: ubuntu-26.04
     container:
       # We use Debian trixie here because combination "Clang MinGW ASan Wine"
@@ -95,7 +100,7 @@ jobs:
         if [[ ${wine_packages} =~ :i386 ]]; then
             dpkg --add-architecture i386
         fi
-        apt-get update
+        timeout 10m apt-get update
         timeout 10m apt-get install --yes --no-install-recommends -V \
             ca-certificates \
             cmake \
@@ -110,8 +115,8 @@ jobs:
 
     - name: Install build dependencies (Clang-based MinGW toolchain)
       run: |-
-        version=20260908  # with LLVM/Clang 23.1.1
-        sha256sum=2258c745e3155870c80793f3e8c80b28fbde11b9ff73c4c78783635b3440b092
+        version=20261117  # with LLVM/Clang 23.1.6
+        sha256sum=e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701
 
         dirname="llvm-mingw-${version}-ucrt-ubuntu-22.04-x86_64"
         tarball="${dirname}.tar.xz"

@@ -69,7 +69,7 @@ def sync_detailed(
     Args:
         product (PluginSupportProduct): A product plugin support is offered for. Adding one is a
             registry entry in `engine/pluginsupport/products.py`, not a new endpoint.
-        entry_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        entry_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -107,7 +107,7 @@ def sync(
     Args:
         product (PluginSupportProduct): A product plugin support is offered for. Adding one is a
             registry entry in `engine/pluginsupport/products.py`, not a new endpoint.
-        entry_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        entry_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -140,7 +140,7 @@ async def asyncio_detailed(
     Args:
         product (PluginSupportProduct): A product plugin support is offered for. Adding one is a
             registry entry in `engine/pluginsupport/products.py`, not a new endpoint.
-        entry_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        entry_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -176,7 +176,7 @@ async def asyncio(
     Args:
         product (PluginSupportProduct): A product plugin support is offered for. Adding one is a
             registry entry in `engine/pluginsupport/products.py`, not a new endpoint.
-        entry_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        entry_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

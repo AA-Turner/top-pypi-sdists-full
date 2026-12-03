@@ -79,9 +79,13 @@ def sync_detailed(
 ) -> Response[ErrorResponse]:
     """GetWorkspaceRunLogs
 
-    Returns a finished job run's stored log as newline-delimited JSON (`application/x-ndjson`),
-    one log line object per line. Answers 404 while the run is still going, for a run that produced
-    no output, and for an unknown run. To follow a running job, use `log-stream`.
+    Returns a job run's stored log as newline-delimited JSON (`application/x-ndjson`), one log line
+    object per line. The log is served once it is complete, or once the run finished at least 30
+    seconds ago, whichever comes first. The `X-Log-Complete` response header says which: `false` means
+    lines may be missing or still arriving, so read the log again later for the rest.
+
+    Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
+    the log store is unavailable. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):
@@ -114,9 +118,13 @@ def sync(
 ) -> ErrorResponse | None:
     """GetWorkspaceRunLogs
 
-    Returns a finished job run's stored log as newline-delimited JSON (`application/x-ndjson`),
-    one log line object per line. Answers 404 while the run is still going, for a run that produced
-    no output, and for an unknown run. To follow a running job, use `log-stream`.
+    Returns a job run's stored log as newline-delimited JSON (`application/x-ndjson`), one log line
+    object per line. The log is served once it is complete, or once the run finished at least 30
+    seconds ago, whichever comes first. The `X-Log-Complete` response header says which: `false` means
+    lines may be missing or still arriving, so read the log again later for the rest.
+
+    Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
+    the log store is unavailable. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):
@@ -144,9 +152,13 @@ async def asyncio_detailed(
 ) -> Response[ErrorResponse]:
     """GetWorkspaceRunLogs
 
-    Returns a finished job run's stored log as newline-delimited JSON (`application/x-ndjson`),
-    one log line object per line. Answers 404 while the run is still going, for a run that produced
-    no output, and for an unknown run. To follow a running job, use `log-stream`.
+    Returns a job run's stored log as newline-delimited JSON (`application/x-ndjson`), one log line
+    object per line. The log is served once it is complete, or once the run finished at least 30
+    seconds ago, whichever comes first. The `X-Log-Complete` response header says which: `false` means
+    lines may be missing or still arriving, so read the log again later for the rest.
+
+    Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
+    the log store is unavailable. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):
@@ -177,9 +189,13 @@ async def asyncio(
 ) -> ErrorResponse | None:
     """GetWorkspaceRunLogs
 
-    Returns a finished job run's stored log as newline-delimited JSON (`application/x-ndjson`),
-    one log line object per line. Answers 404 while the run is still going, for a run that produced
-    no output, and for an unknown run. To follow a running job, use `log-stream`.
+    Returns a job run's stored log as newline-delimited JSON (`application/x-ndjson`), one log line
+    object per line. The log is served once it is complete, or once the run finished at least 30
+    seconds ago, whichever comes first. The `X-Log-Complete` response header says which: `false` means
+    lines may be missing or still arriving, so read the log again later for the rest.
+
+    Answers 404 before then, for a run that produced no output, and for an unknown run, and 503 while
+    the log store is unavailable. To follow a running job, use `log-stream`.
 
     Args:
         workspace_id (UUID):

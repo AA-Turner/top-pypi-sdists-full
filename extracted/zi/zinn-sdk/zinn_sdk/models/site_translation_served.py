@@ -15,8 +15,7 @@ T = TypeVar("T", bound="SiteTranslationServed")
 class SiteTranslationServed:
     """
     Attributes:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         state (SiteTranslationServedState): The Site Translation state; `disabled` when the site has none.
         served_locales (list[str]): The languages this site publishes, sorted. Empty means none — never "all".
     """

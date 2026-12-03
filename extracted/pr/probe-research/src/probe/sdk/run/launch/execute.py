@@ -146,6 +146,12 @@ class ExecuteMixin:
             # inherit an outer `probe exec`'s value.
             EXEC_FINALIZES_ENV: self.id if finalize else "",
         }
+        # A run token for another run (an outer `probe exec`'s, left in the shell) or anything that is not one
+        # never reaches this job: ssh would forward it beside this run's id (D19).
+        from ...settings.settings import RUN_TOKEN_ENV, run_token_run_id
+
+        if run_token_run_id(process_env.get(RUN_TOKEN_ENV)) != self.id:
+            process_env.pop(RUN_TOKEN_ENV, None)
         # Only an epoch this handle KNOWS travels. An inherited value names
         # some other run's generation, so it is removed rather than passed on.
         if self.write_epoch is not None:

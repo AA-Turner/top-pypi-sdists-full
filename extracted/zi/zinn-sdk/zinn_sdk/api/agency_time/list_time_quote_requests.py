@@ -83,7 +83,7 @@ def sync_detailed(
 
      Open requests (`new` or `quoted`), oldest first, capped at 200 with the true total beside them. Zinn
     Digital®'s own organisation only; requires `agency.time.manage` and the `quotes.manage` staff
-    permission the admin queue requires (docs/670 §2).
+    permission the admin queue requires.
 
     Args:
         org_id (UUID | Unset):
@@ -116,7 +116,7 @@ def sync(
 
      Open requests (`new` or `quoted`), oldest first, capped at 200 with the true total beside them. Zinn
     Digital®'s own organisation only; requires `agency.time.manage` and the `quotes.manage` staff
-    permission the admin queue requires (docs/670 §2).
+    permission the admin queue requires.
 
     Args:
         org_id (UUID | Unset):
@@ -144,7 +144,7 @@ async def asyncio_detailed(
 
      Open requests (`new` or `quoted`), oldest first, capped at 200 with the true total beside them. Zinn
     Digital®'s own organisation only; requires `agency.time.manage` and the `quotes.manage` staff
-    permission the admin queue requires (docs/670 §2).
+    permission the admin queue requires.
 
     Args:
         org_id (UUID | Unset):
@@ -175,7 +175,7 @@ async def asyncio(
 
      Open requests (`new` or `quoted`), oldest first, capped at 200 with the true total beside them. Zinn
     Digital®'s own organisation only; requires `agency.time.manage` and the `quotes.manage` staff
-    permission the admin queue requires (docs/670 §2).
+    permission the admin queue requires.
 
     Args:
         org_id (UUID | Unset):

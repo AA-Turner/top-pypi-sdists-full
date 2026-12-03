@@ -83,7 +83,7 @@ def sync_detailed(
     the campaign for `days`, resumed by its own Undo, and the account's real first-party sales are
     compared with their trend: `lift` (with the measured incrementality), `noLift`, or `inconclusive`
     with its `reason` (`tooFewSales`, `underpowered`, `noSignal`, `endedEarly`). Read from our own rows
-    — never a network call (docs/1006 §80).
+    — never a network call.
 
     Args:
         connection_id (UUID):
@@ -119,7 +119,7 @@ def sync(
     the campaign for `days`, resumed by its own Undo, and the account's real first-party sales are
     compared with their trend: `lift` (with the measured incrementality), `noLift`, or `inconclusive`
     with its `reason` (`tooFewSales`, `underpowered`, `noSignal`, `endedEarly`). Read from our own rows
-    — never a network call (docs/1006 §80).
+    — never a network call.
 
     Args:
         connection_id (UUID):
@@ -150,7 +150,7 @@ async def asyncio_detailed(
     the campaign for `days`, resumed by its own Undo, and the account's real first-party sales are
     compared with their trend: `lift` (with the measured incrementality), `noLift`, or `inconclusive`
     with its `reason` (`tooFewSales`, `underpowered`, `noSignal`, `endedEarly`). Read from our own rows
-    — never a network call (docs/1006 §80).
+    — never a network call.
 
     Args:
         connection_id (UUID):
@@ -184,7 +184,7 @@ async def asyncio(
     the campaign for `days`, resumed by its own Undo, and the account's real first-party sales are
     compared with their trend: `lift` (with the measured incrementality), `noLift`, or `inconclusive`
     with its `reason` (`tooFewSales`, `underpowered`, `noSignal`, `endedEarly`). Read from our own rows
-    — never a network call (docs/1006 §80).
+    — never a network call.
 
     Args:
         connection_id (UUID):

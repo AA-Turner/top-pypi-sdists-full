@@ -14,11 +14,10 @@ T = TypeVar("T", bound="PaymentOptionsCryptoUsdType0")
 
 @_attrs_define
 class PaymentOptionsCryptoUsdType0:
-    """`getOrderPaymentOptions` only (owner 2026-11-18: crypto is USD only at checkout, docs/311). `null` when crypto is
-    not offered for this order or the order is already USD. Otherwise either the EXACT USD quote a crypto payment would
-    charge (`available: true`), which the customer confirms by sending `total_minor` as
-    `payOrder.expected_usd_total_minor`, or `available: false` with why this order cannot be switched to USD (crypto
-    stays offered; the screen shows `message`).
+    """`getOrderPaymentOptions` only (owner 2026-11-18: crypto is USD only at checkout). `null` when crypto is not offered
+    for this order or the order is already USD. Otherwise either the EXACT USD quote a crypto payment would charge
+    (`available: true`), which the customer confirms by sending `total_minor` as `payOrder.expected_usd_total_minor`, or
+    `available: false` with why this order cannot be switched to USD (crypto stays offered; the screen shows `message`).
 
         Attributes:
             available (bool):

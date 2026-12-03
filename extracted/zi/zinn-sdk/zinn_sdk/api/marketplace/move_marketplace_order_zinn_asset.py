@@ -73,10 +73,10 @@ def sync_detailed(
 ) -> Response[Error | MoveMarketplaceOrderZinnAssetResponse200]:
     """Move the sold site or domain into the buyer's account again, after a refusal.
 
-     docs/714 §3. The move runs by itself when the sale is created; this runs it again once whatever it
-    named has been fixed. Either party may call it; it only ever moves the asset towards the buyer. A
-    refusal is a `200` with `outcome: refused` and the reason — the reason is also written onto the
-    order's checklist row, and an error status would roll that record back.
+     The move runs by itself when the sale is created; this runs it again once whatever it named has been
+    fixed. Either party may call it; it only ever moves the asset towards the buyer. A refusal is a
+    `200` with `outcome: refused` and the reason — the reason is also written onto the order's checklist
+    row, and an error status would roll that record back.
 
     Args:
         sale_id (UUID):
@@ -107,10 +107,10 @@ def sync(
 ) -> Error | MoveMarketplaceOrderZinnAssetResponse200 | None:
     """Move the sold site or domain into the buyer's account again, after a refusal.
 
-     docs/714 §3. The move runs by itself when the sale is created; this runs it again once whatever it
-    named has been fixed. Either party may call it; it only ever moves the asset towards the buyer. A
-    refusal is a `200` with `outcome: refused` and the reason — the reason is also written onto the
-    order's checklist row, and an error status would roll that record back.
+     The move runs by itself when the sale is created; this runs it again once whatever it named has been
+    fixed. Either party may call it; it only ever moves the asset towards the buyer. A refusal is a
+    `200` with `outcome: refused` and the reason — the reason is also written onto the order's checklist
+    row, and an error status would roll that record back.
 
     Args:
         sale_id (UUID):
@@ -136,10 +136,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MoveMarketplaceOrderZinnAssetResponse200]:
     """Move the sold site or domain into the buyer's account again, after a refusal.
 
-     docs/714 §3. The move runs by itself when the sale is created; this runs it again once whatever it
-    named has been fixed. Either party may call it; it only ever moves the asset towards the buyer. A
-    refusal is a `200` with `outcome: refused` and the reason — the reason is also written onto the
-    order's checklist row, and an error status would roll that record back.
+     The move runs by itself when the sale is created; this runs it again once whatever it named has been
+    fixed. Either party may call it; it only ever moves the asset towards the buyer. A refusal is a
+    `200` with `outcome: refused` and the reason — the reason is also written onto the order's checklist
+    row, and an error status would roll that record back.
 
     Args:
         sale_id (UUID):
@@ -168,10 +168,10 @@ async def asyncio(
 ) -> Error | MoveMarketplaceOrderZinnAssetResponse200 | None:
     """Move the sold site or domain into the buyer's account again, after a refusal.
 
-     docs/714 §3. The move runs by itself when the sale is created; this runs it again once whatever it
-    named has been fixed. Either party may call it; it only ever moves the asset towards the buyer. A
-    refusal is a `200` with `outcome: refused` and the reason — the reason is also written onto the
-    order's checklist row, and an error status would roll that record back.
+     The move runs by itself when the sale is created; this runs it again once whatever it named has been
+    fixed. Either party may call it; it only ever moves the asset towards the buyer. A refusal is a
+    `200` with `outcome: refused` and the reason — the reason is also written onto the order's checklist
+    row, and an error status would roll that record back.
 
     Args:
         sale_id (UUID):

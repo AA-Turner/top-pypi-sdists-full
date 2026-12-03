@@ -19,7 +19,7 @@ T = TypeVar("T", bound="AdsSeasonalPlanner")
 
 @_attrs_define
 class AdsSeasonalPlanner:
-    """The seasonal planner per country for one connection (za-N16, docs/1006 §81).
+    """The seasonal planner per country for one connection (za-N16).
 
     Attributes:
         connection_id (UUID):

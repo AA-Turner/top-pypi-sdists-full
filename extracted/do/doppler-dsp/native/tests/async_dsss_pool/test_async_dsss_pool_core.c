@@ -9,6 +9,7 @@
 #include "doppler/async_dsss_pool/async_dsss_pool_private.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_private.h"
 #include "doppler/awgn/awgn_core.h"
+#include "doppler/correlation/correlation_core.h"
 #include "doppler/doppler_channel/doppler_channel_core.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
 #include "dp_air_test.h"
@@ -238,6 +239,86 @@ _test_two_emitters_two_holders (void)
             && st[1].state == ASYNC_DSSS_RX_TRACKING);
   DP_CHECK (emitted[0] > 0 && emitted[1] > 0);
   DP_CHECK (emitted[2] == 0);
+  dp_async_dsss_pool_destroy (p);
+  free (x);
+  return 0;
+}
+
+/* The controller's seeding and its levers, read at every control step
+   (#3267, P19, P20). One push of a whole group is one control step. After
+   each:
+   - the receivers just seeded (idle before, holding now) are the lowest
+     indices of those that were idle, and their seed C/N0 falls with the
+     index: the picks go strongest first, into the idle receivers in index
+     order;
+   - the search's pick count is the receivers left idle (one when none
+     is: the search is not fed then).
+   The scene seeds both emitters in one step, so the order is exercised:
+   A is 3 dB over B. A receiver that refines through a whole group has no
+   symbols for that push (P39). Sabotage: seed the idle receivers from the
+   highest
+   index down -> red on the index rule; take the picks weakest first -> red
+   on the C/N0 order; set the pick count to the holders -> red; let a
+   refining receiver emit -> red on the refining row. */
+static int
+_test_seeds_go_strongest_first_in_index_order (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  size_t                      n;
+  float _Complex             *x = _two_emitters (code, &n);
+  dp_async_dsss_pool_state_t *p = _pool (code, 3, 0.0, 1);
+  DP_REQUIRE (p && x);
+  async_dsss_receiver_status_t was[3], now[3];
+  float _Complex buf[1];
+  for (size_t i = 0; i < 3; i++)
+    was[i] = dp_async_dsss_pool_status (p, i);
+  size_t most_in_a_step = 0;
+  int    lowest = 1, by_cn0 = 1, picks = 1, quiet = 1;
+  size_t refined_through = 0;
+  for (size_t pos = 0; pos + POOL_GROUP <= n; pos += POOL_GROUP)
+    {
+      (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+      size_t seeded = 0, idle = 0, idle_before = 0;
+      double last_cn0 = INFINITY;
+      for (size_t i = 0; i < 3; i++)
+        {
+          now[i]              = dp_async_dsss_pool_status (p, i);
+          const int was_idle  = was[i].state == ASYNC_DSSS_RX_IDLE;
+          const int now_holds = now[i].state == ASYNC_DSSS_RX_REFINING
+                                || now[i].state == ASYNC_DSSS_RX_TRACKING;
+          idle += now[i].state == ASYNC_DSSS_RX_IDLE;
+          if (was_idle && now_holds)
+            {
+              /* Every receiver idle before this one was seeded too. */
+              lowest &= seeded == idle_before;
+              by_cn0 &= now[i].cn0_dbhz_est <= last_cn0;
+              last_cn0 = now[i].cn0_dbhz_est;
+              seeded++;
+            }
+          idle_before += was_idle;
+        }
+      picks &= p->search->pick_want == (idle ? idle : 1);
+      /* A receiver refining at both ends of the group refined through it:
+         its symbols for this push are empty (#3267, P39). */
+      for (size_t i = 0; i < 3; i++)
+        if (was[i].state == ASYNC_DSSS_RX_REFINING
+            && now[i].state == ASYNC_DSSS_RX_REFINING)
+          {
+            refined_through++;
+            quiet &= dp_async_dsss_pool_symbols (p, i, buf, 1) == 0;
+          }
+      most_in_a_step = seeded > most_in_a_step ? seeded : most_in_a_step;
+      memcpy (was, now, sizeof was);
+    }
+  DP_REQUIRE_MSG (most_in_a_step >= 2,
+                  "the scene seeds two receivers in one step");
+  DP_CHECK_MSG (lowest, "seeds go to the lowest-index idle receivers");
+  DP_CHECK_MSG (by_cn0, "the stronger pick goes to the lower index");
+  DP_CHECK_MSG (picks, "the search's pick count is the receivers idle");
+  DP_REQUIRE_MSG (refined_through > 0,
+                  "a receiver refined through a whole group");
+  DP_CHECK_MSG (quiet, "a refining receiver's symbols are empty");
   dp_async_dsss_pool_destroy (p);
   free (x);
   return 0;
@@ -1109,6 +1190,354 @@ _test_lost_is_released (void)
   return 0;
 }
 
+/* A search false alarm 1.5 chips from a holder is released by its loss
+   release, by design (#3401). The search's noise crosses its gate at its
+   own Pfa (1e-3 a dwell), and a crossing can land anywhere, 1.5 chips from
+   a holder included. Two receivers on one emitter's stream (Gold-1023 at
+   the design point, 0 Hz, 50 dB-Hz): receiver 0 seeded on the emitter's
+   code phase, receiver 1 seeded 1.5 chips from it, where that false alarm
+   sat. Then, at every control step:
+   - the pool's key (dp_correlator_same_code_phase()) does not count the
+     seed as the emitter's holder: the duplicate pass never resets it;
+   - the seed never gets code lock: a chip's correlation is zero past one
+     chip, so its code loop has nothing to pull it in with;
+   - its loss release frees it: released_lost counts one, and it is idle
+     the step it is released, while receiver 0 still holds the emitter
+     with code lock.
+   Sabotage: widen DP_CORRELATOR_SAME_PHASE_CHIPS to 1.5 -> the key counts
+   the seed as a second holder, the duplicate pass resets it, and the loss
+   release never fires. */
+static int
+_test_false_alarm_seed_is_released_lost (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  const double    tsym = POOL_FS / POOL_RS;
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  dp_dsss_capture (code, 1023, POOL_SPC, POOL_FS, tsym, 0.0, 50.0, 600, 0, 21,
+                   &x, &n, &data);
+  dp_async_dsss_pool_state_t *p = _pool (code, 2, CI_CONFIRM_S, 1);
+  DP_REQUIRE (p != NULL);
+  const double seed_phase = 1.5;
+  DP_CHECK_MSG (!dp_correlator_same_code_phase (0.0, seed_phase, 1023.0),
+                "the key does not count a seed 1.5 chips away as the holder");
+  DP_REQUIRE (dp_async_dsss_receiver_seed (p->rx[0], 0.0, 0.0, 50.0) == DP_OK);
+  DP_REQUIRE (dp_async_dsss_receiver_seed (p->rx[1], seed_phase, 0.0, 50.0)
+              == DP_OK);
+  int    seed_locked = 0, released = 0, idle_at_release = 0;
+  int    holder_kept = 0;
+  size_t pos         = 0;
+  for (; pos < n && !released; pos += POOL_GROUP)
+    {
+      (void)dp_async_dsss_pool_push (
+          p, x + pos, n - pos < POOL_GROUP ? n - pos : POOL_GROUP);
+      const async_dsss_receiver_status_t s1 = dp_async_dsss_pool_status (p, 1);
+      seed_locked |= s1.code_locked;
+      released = p->released_lost > 0;
+      if (released)
+        {
+          const async_dsss_receiver_status_t s0
+              = dp_async_dsss_pool_status (p, 0);
+          idle_at_release = s1.state == ASYNC_DSSS_RX_IDLE;
+          holder_kept = s0.state == ASYNC_DSSS_RX_TRACKING && s0.code_locked;
+        }
+    }
+  DP_CHECK_MSG (p->released_duplicate == 0,
+                "the duplicate pass never counts the seed as the holder");
+  DP_CHECK_MSG (!seed_locked, "the seed never gets code lock");
+  DP_CHECK_MSG (released, "the seed's loss release frees it");
+  DP_CHECK (p->released_lost == 1);
+  DP_CHECK_MSG (idle_at_release, "the released seed is idle");
+  DP_CHECK_MSG (holder_kept, "the holder keeps the emitter with code lock");
+  dp_async_dsss_pool_destroy (p);
+  free (x);
+  free (data);
+  return 0;
+}
+
+/* The search stops while every receiver holds and a fresh one starts on
+   the period one is free, reset at its first period (#3267, P3); a
+   receiver the controller resets keeps reporting under the same names
+   (P42). Two receivers on the two-emitter stream, B leaving at CI_B_OFF,
+   pushed one group (one control step) at a time, telemetry attached:
+   - while both hold, the search is not fed: search_periods stands still;
+   - in the group after B's holder is released, the search is fed again,
+     a group's periods, and its correlator stands where a fresh search
+     does after one group: its position counts samples since its reset
+     (dp_correlator_position()), so a search resumed from where it
+     stopped reads its earlier count plus a group;
+   - the released receiver is still attached to the same context, and the
+     registry holds the same probes under the same names.
+   Sabotage: drop feed_group's reset of a restarted search -> red on the
+   position; feed the search while all hold -> red on search_periods;
+   detach a receiver in its reset -> red on the names. */
+static int
+_test_search_restarts_and_names_survive (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  size_t                      n;
+  float _Complex             *x     = _two_emitters_off (code, CI_B_OFF, &n);
+  dp_async_dsss_pool_state_t *p     = _pool (code, 2, CI_CONFIRM_S, 1);
+  dp_async_dsss_pool_state_t *fresh = _pool (code, 2, CI_CONFIRM_S, 1);
+  dp_tlm_t                   *t     = dp_tlm_create (1 << 12);
+  DP_REQUIRE (p && fresh && x && t);
+  DP_REQUIRE (dp_async_dsss_pool_set_telemetry (p, t, "p", 1) == DP_OK);
+  const uint32_t n_probes = t->n_probes;
+  /* A fresh search after one group: where a restarted one must stand. */
+  (void)dp_async_dsss_pool_push (fresh, x, POOL_GROUP);
+  const uint64_t fresh_pos  = dp_correlator_position (fresh->search->acq);
+  int            held_still = 1, restarted = 0, both_held = 0;
+  uint64_t       stop_pos = 0;
+  for (size_t pos = 0; pos + 2 * POOL_GROUP <= n && !restarted;
+       pos += POOL_GROUP)
+    {
+      const uint64_t periods  = p->search_periods;
+      const uint64_t released = p->released_lost;
+      const int      all_held = !p->searching && p->search_periods > 0;
+      (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+      if (all_held && p->released_lost == released && !p->searching)
+        held_still &= p->search_periods == periods;
+      if (!p->searching && !both_held)
+        {
+          both_held = 1;
+          stop_pos  = dp_correlator_position (p->search->acq);
+        }
+      if (p->released_lost > released)
+        {
+          /* The next group restarts the search. */
+          const uint64_t before = p->search_periods;
+          (void)dp_async_dsss_pool_push (p, x + pos + POOL_GROUP, POOL_GROUP);
+          DP_CHECK (p->searching);
+          DP_CHECK (p->search_periods
+                    == before + ASYNC_DSSS_POOL_PERIODS_PER_JOIN);
+          DP_REQUIRE_MSG (stop_pos > 0,
+                          "the search was fed before it stopped");
+          DP_CHECK_MSG (dp_correlator_position (p->search->acq) == fresh_pos,
+                        "a restarted search is reset at its first period");
+          restarted = 1;
+        }
+    }
+  DP_REQUIRE_MSG (both_held && restarted,
+                  "both held, then B's holder was released");
+  DP_CHECK_MSG (held_still,
+                "the search is not fed while every receiver holds");
+  DP_CHECK (p->rx[0]->tlm == t && p->rx[1]->tlm == t);
+  DP_CHECK_MSG (t->n_probes == n_probes, "no probe registered anew");
+  int found = 0;
+  for (uint32_t k = 0; k < t->n_probes; k++)
+    found += strcmp (t->probes[k].name, "p.r0.state") == 0
+             || strcmp (t->probes[k].name, "p.r1.state") == 0;
+  DP_CHECK_MSG (found == 2, "a reset receiver reports under its names");
+  dp_async_dsss_pool_destroy (p);
+  dp_async_dsss_pool_destroy (fresh);
+  dp_tlm_destroy (t);
+  free (x);
+  return 0;
+}
+
+/* With `reacquire`, a receiver whose emitter leaves releases itself: it
+   goes back to idle with the controller's lost count at 0, where without
+   it the controller releases it (#3267, P11). Two pools on the stream
+   where B leaves, the same arguments but `reacquire`; status() reads lost
+   in neither (P21), so what tells the two apart is who released the
+   receiver. Sabotage: let a reacquire receiver enter lost (its release
+   clock's reacquire branch) -> the controller releases it and the count
+   reads 1. */
+static int
+_test_reacquire_releases_itself (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  size_t          n;
+  float _Complex *x = _two_emitters_off (code, CI_B_OFF, &n);
+  DP_REQUIRE (x != NULL);
+  for (int reacquire = 0; reacquire < 2; reacquire++)
+    {
+      dp_async_dsss_pool_state_t *p = dp_async_dsss_pool_create (
+          code, 1023, 2, POOL_CR, POOL_RS, POOL_CR * (double)POOL_SPC, 2, 47.0,
+          1e-3, 0.9, 500.0, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0,
+          CI_CONFIRM_S, reacquire, 0.0, 0.0, 1, true);
+      DP_REQUIRE (p != NULL);
+      int    tracked[2] = { 0, 0 }, idle_rx = -1;
+      double seed_cn0[2] = { NAN, NAN };
+      size_t lost_read   = 0;
+      for (size_t pos = 0; pos + POOL_GROUP <= n; pos += POOL_GROUP)
+        {
+          (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+          for (size_t i = 0; i < 2; i++)
+            {
+              const async_dsss_receiver_status_t s
+                  = dp_async_dsss_pool_status (p, i);
+              lost_read += s.state == ASYNC_DSSS_RX_LOST;
+              if (tracked[i] && s.state == ASYNC_DSSS_RX_IDLE && idle_rx < 0)
+                idle_rx = (int)i;
+              if (s.state == ASYNC_DSSS_RX_TRACKING && !tracked[i])
+                {
+                  tracked[i]  = 1;
+                  seed_cn0[i] = s.cn0_dbhz_est;
+                }
+            }
+        }
+      DP_REQUIRE_MSG (idle_rx >= 0 && tracked[0] && tracked[1],
+                      "both held, then a holder went back to idle");
+      /* B, the one that leaves, is 3 dB under A: its holder has the lower
+         seed C/N0, and it is that one that goes idle. */
+      DP_CHECK_MSG (seed_cn0[idle_rx] < seed_cn0[1 - idle_rx],
+                    "the holder that goes idle is B's");
+      /* Released by neither of the controller's other rules. */
+      DP_CHECK (p->released_duplicate == 0 && p->released_ghost == 0);
+      DP_CHECK (lost_read == 0);
+      if (reacquire)
+        DP_CHECK_MSG (p->released_lost == 0,
+                      "a reacquire receiver releases itself");
+      else
+        DP_CHECK_MSG (p->released_lost >= 1,
+                      "without reacquire the controller releases it");
+      dp_async_dsss_pool_destroy (p);
+    }
+  free (x);
+  return 0;
+}
+
+/* A lock retuned through the borrow (dp_async_dsss_pool_receiver()) lasts
+   only as long as the chain it reached (#3267, P44). Two receivers on the
+   two emitters, one group a push:
+   - set on receiver 1 while it is idle, it never reaches the chain built
+     at its hand-over: that chain has the derived depth;
+   - set on receiver 0 while it tracks, its Dll takes it and keeps it over
+     the groups that follow;
+   - after receiver 0 is reset and seeded again on its own emitter, the
+     chain built at that hand-over has the derived depth again.
+   The retuned depth is one no derivation gives at this point (a prime
+   past the derived one). Sabotage: keep a retuned depth on the receiver
+   and apply it at every chain build -> red on the idle and reseed rows. */
+static int
+_test_borrowed_lock_lasts_one_chain (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  size_t                      n;
+  float _Complex             *x = _two_emitters (code, &n);
+  dp_async_dsss_pool_state_t *p = _pool (code, 2, 0.0, 1);
+  DP_REQUIRE (p && x);
+  dp_async_dsss_receiver_state_t *r0 = dp_async_dsss_pool_receiver (p, 0);
+  dp_async_dsss_receiver_state_t *r1 = dp_async_dsss_pool_receiver (p, 1);
+  DP_REQUIRE (r0 && r1 && dp_async_dsss_pool_receiver (p, 2) == NULL);
+  /* The derived depth, from a pool no retune has touched, run first. */
+  size_t derived = 0;
+  {
+    dp_async_dsss_pool_state_t *c = _pool (code, 2, 0.0, 1);
+    DP_REQUIRE (c != NULL);
+    for (size_t at = 0; at + POOL_GROUP <= n && !derived; at += POOL_GROUP)
+      {
+        (void)dp_async_dsss_pool_push (c, x + at, POOL_GROUP);
+        if (c->rx[0]->state == ASYNC_DSSS_RX_TRACKING)
+          derived = c->rx[0]->dll->n_looks;
+      }
+    dp_async_dsss_pool_destroy (c);
+  }
+  const size_t odd = 37; /* no derivation at this point gives a prime */
+  DP_REQUIRE_MSG (derived && derived != odd,
+                  "the retuned depth is not the derived one");
+  dp_async_dsss_receiver_configure_lock_raw (r1, 0.4, 0.2, odd, 0.1, 5, 3);
+  size_t pos = 0;
+  for (; pos + POOL_GROUP <= n; pos += POOL_GROUP)
+    {
+      (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+      if (r0->state == ASYNC_DSSS_RX_TRACKING
+          && r1->state == ASYNC_DSSS_RX_TRACKING)
+        break;
+    }
+  DP_REQUIRE_MSG (r0->state == ASYNC_DSSS_RX_TRACKING
+                      && r1->state == ASYNC_DSSS_RX_TRACKING,
+                  "both receivers track");
+  DP_CHECK_MSG (r1->dll->n_looks == derived,
+                "a lock set on an idle receiver never reaches its chain");
+  /* Set while tracking: taken, and kept. */
+  dp_async_dsss_receiver_configure_lock_raw (r0, 0.4, 0.2, odd, 0.1, 5, 3);
+  DP_CHECK (r0->dll->n_looks == odd);
+  for (size_t k = 0; k < 4 && pos + 2 * POOL_GROUP <= n; k++)
+    {
+      pos += POOL_GROUP;
+      (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+    }
+  DP_CHECK_MSG (r0->state == ASYNC_DSSS_RX_TRACKING && r0->dll->n_looks == odd,
+                "a lock set while tracking lasts while it tracks");
+  /* A fresh seed on the same emitter: the next hand-over's chain is the
+     derived one. */
+  const async_dsss_receiver_status_t s0 = dp_async_dsss_pool_status (p, 0);
+  dp_async_dsss_receiver_reset (r0);
+  DP_REQUIRE (dp_async_dsss_receiver_seed (r0, s0.chip_phase, s0.doppler_hz,
+                                           s0.cn0_dbhz_est)
+              == DP_OK);
+  for (pos += POOL_GROUP; pos + POOL_GROUP <= n; pos += POOL_GROUP)
+    {
+      (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+      if (r0->state == ASYNC_DSSS_RX_TRACKING)
+        break;
+    }
+  DP_REQUIRE_MSG (r0->state == ASYNC_DSSS_RX_TRACKING,
+                  "receiver 0 tracks again");
+  DP_CHECK_MSG (r0->dll->n_looks == derived,
+                "the next hand-over builds the derived lock");
+  dp_async_dsss_pool_destroy (p);
+  free (x);
+  return 0;
+}
+
+/* The controller's latency (#3267, P9): a release comes at most a group's
+   periods less one after the period that called for it. The receivers are
+   fed only when a group completes, and the controller runs at the end of
+   that same step, so the claim is that the step that ends the group a
+   receiver entered lost in releases it: after every push the receiver's
+   OWN state (not status(), which P21 already holds) never reads lost, and
+   it is released. The lost-release scene of _test_lost_is_released, a
+   group a push. Sabotage: release a lost receiver only once it has been
+   lost a whole group -> it is seen lost after a push, red here and
+   nowhere else. */
+static int
+_test_release_latency (void)
+{
+  const size_t    sf = 7, spc = 4, te = sf * spc;
+  const double    fs = 1.0e6 * (double)spc, sym_rate = 35714.29;
+  const double    cn0 = 70.0, confirm_s = 0.02;
+  const size_t    pre = sf * spc * 5 + 3, tail_n = (size_t)(0.25 * fs);
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  dp_dsss_capture (CODE7, sf, spc, fs, fs / sym_rate, 0.0, cn0, 400, pre, 7,
+                   &x, &n, &data);
+  float _Complex *off = calloc (tail_n, sizeof *off);
+  dp_dsss_add_awgn (off, tail_n, fs, cn0, 99u);
+  dp_async_dsss_pool_state_t *p = dp_async_dsss_pool_create (
+      CODE7, 7, 1, 1.0e6, sym_rate, 4.0 * 1.0e6, 2, cn0, 1e-2, 0.9, 500.0, 4,
+      8, 0, 0.5, 4, 14.0, 32, 8, false, 100000, 0.0, confirm_s, false, 0.0,
+      0.0, 1, true);
+  DP_REQUIRE (p && off);
+  DP_REQUIRE (dp_async_dsss_receiver_seed (p->rx[0], 0.0, 0.0, cn0) == DP_OK);
+  for (size_t pos = pre; pos + te <= n; pos += te)
+    (void)dp_async_dsss_pool_push (p, x + pos, te);
+  DP_REQUIRE (p->rx[0]->state == ASYNC_DSSS_RX_TRACKING);
+  const size_t g         = p->group;
+  int          seen_lost = 0;
+  for (size_t k = 0; (k + 1) * g <= tail_n && !p->released_lost; k++)
+    {
+      (void)dp_async_dsss_pool_push (p, off + k * g, g);
+      seen_lost |= p->rx[0]->state == ASYNC_DSSS_RX_LOST;
+    }
+  DP_REQUIRE_MSG (p->released_lost == 1, "the lost receiver was released");
+  DP_CHECK_MSG (!seen_lost, "the step that ends the group it entered lost "
+                            "in releases it");
+  dp_async_dsss_pool_destroy (p);
+  free (off);
+  free (x);
+  free (data);
+  return 0;
+}
+
 /* The thread count changes nothing but the cost: one worker and three
    give the same state, byte for byte, and the same symbols. The search
    spans +-5 kHz, several Doppler tiles, so on three workers it fans its
@@ -1398,6 +1827,127 @@ _test_reset_and_threads (void)
   return 0;
 }
 
+static void _ring (dp_async_dsss_pool_state_t *p, size_t r, double f0,
+                   double slope, double jit, size_t locked);
+
+/* The header's reset, restore and read-back edges (#3267, P31, P33, P37,
+   P38, P39):
+   - reset() zeroes the ghost history and its release count, not only the
+     clock and the duplicate and loss counts;
+   - set_state() refuses a carry of a whole group or more, and leaves the
+     pool as it was;
+   - status() past the pool is a zeroed record, not only its state;
+   - symbols_max_out() is 0 before the first push and after reset(), and
+     is the largest of the receivers' counts;
+   - a push replaces the symbols: the pool holds what its last push
+     emitted, which a copy restored from the state before that push
+     emits on the same samples (set_state clears them, and the resume is
+     bit-for-bit); reset() clears them.
+   Sabotage, one per claim: drop reset's released_ghost = 0, or its
+   hist_len memset -> red; drop set_state's carry check -> the forged blob
+   restores; give status' none record a nonzero field -> red; let push
+   append to n_sym -> the original holds more than the copy. */
+static int
+_test_reset_and_restore_edges (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  size_t                      n;
+  float _Complex             *x = _two_emitters (code, &n);
+  dp_async_dsss_pool_state_t *p = _pool (code, 3, 0.0, 1);
+  dp_async_dsss_pool_state_t *q = _pool (code, 3, 0.0, 1);
+  DP_REQUIRE (p && q && x && n > 4 * POOL_GROUP);
+  DP_CHECK_MSG (dp_async_dsss_pool_symbols_max_out (p) == 0,
+                "no symbols before the first push");
+
+  /* status() past the pool: every field but the state is zero. Field by
+     field, not memcmp: the record has padding after `state`, whose bytes
+     are unspecified. */
+  {
+    const async_dsss_receiver_status_t z = dp_async_dsss_pool_status (p, 3);
+    DP_CHECK_MSG (z.state == ASYNC_DSSS_POOL_NO_RECEIVER && z.doppler_hz == 0.0
+                      && z.chip_phase == 0.0 && z.code_rate == 0.0
+                      && z.cn0_dbhz_est == 0.0 && z.code_locked == 0
+                      && z.locked == 0 && z.lock_metric == 0.0
+                      && z.lock_threshold == 0.0 && z.car_last_error == 0.0
+                      && z.mpsk_last_error == 0.0 && z.state_samples == 0
+                      && z.both_down_samples == 0 && z.refused_hits == 0
+                      && z.carrier_lock_n_noncoh == 0,
+                  "status past the pool is a zeroed record");
+  }
+
+  /* A push replaces the symbols: q resumes from p's state before the
+     last push and emits on the same samples what p holds after it. */
+  const size_t first = n / 2 - (n / 2) % POOL_GROUP;
+  (void)dp_async_dsss_pool_push (p, x, first);
+  const size_t   bytes = dp_async_dsss_pool_state_bytes (p);
+  unsigned char *blob  = malloc (bytes);
+  DP_REQUIRE (blob != NULL);
+  dp_async_dsss_pool_get_state (p, blob);
+  DP_REQUIRE (dp_async_dsss_pool_set_state (q, blob) == DP_OK);
+  (void)dp_async_dsss_pool_push (p, x + first, POOL_GROUP);
+  (void)dp_async_dsss_pool_push (q, x + first, POOL_GROUP);
+  size_t most = 0;
+  for (size_t i = 0; i < 3; i++)
+    {
+      const size_t np = p->n_sym[i], nq = q->n_sym[i];
+      if (np != nq)
+        DP_TEST_ERR ("receiver %zu: %zu held against %zu emitted\n", i, np,
+                     nq);
+      DP_CHECK_MSG (np == nq, "a push replaces the symbols");
+      most = np > most ? np : most;
+    }
+  DP_REQUIRE_MSG (most > 0, "the scene emits symbols in the push");
+  DP_CHECK (dp_async_dsss_pool_symbols_max_out (p) == most);
+  /* Largest of: one receiver's count raised past the others reads back. */
+  p->n_sym[2] = most + 1;
+  DP_CHECK (dp_async_dsss_pool_symbols_max_out (p) == most + 1);
+  p->n_sym[2] = q->n_sym[2];
+
+  /* set_state() refuses a carry of a group or more, unchanged. The carry
+     length is the sixth field of the pool's extra, after the header. */
+  {
+    unsigned char *forged = malloc (bytes), *before = malloc (bytes),
+                  *after = malloc (bytes);
+    DP_REQUIRE (forged && before && after);
+    dp_async_dsss_pool_get_state (p, forged);
+    dp_async_dsss_pool_get_state (q, before);
+    const uint64_t group = (uint64_t)p->group;
+    memcpy (forged + sizeof (dp_state_hdr_t) + 5 * sizeof (uint64_t), &group,
+            sizeof group);
+    DP_CHECK_MSG (dp_async_dsss_pool_set_state (q, forged) == DP_ERR_INVALID,
+                  "a carry of a whole group is refused");
+    dp_async_dsss_pool_get_state (q, after);
+    DP_CHECK (memcmp (before, after, bytes) == 0);
+    free (forged);
+    free (before);
+    free (after);
+  }
+
+  /* reset() zeroes the ghost history and its count. */
+  _ring (p, 0, 100.0, 0.0, 0.0, 0);
+  _ring (p, 1, 1600.0, 0.0, 0.0, 0);
+  p->hist_pos       = 7;
+  p->released_ghost = 3;
+  dp_async_dsss_pool_reset (p);
+  DP_CHECK (p->released_ghost == 0 && p->hist_pos == 0);
+  for (size_t i = 0; i < 3; i++)
+    {
+      DP_CHECK_MSG (p->hist_len[i] == 0, "every ring emptied");
+      DP_CHECK (dp_async_dsss_pool_symbols (p, i, x, 1) == 0);
+    }
+  int zero = 1;
+  for (size_t c = 0; c < 3 * p->ghost_window; c++)
+    zero &= p->car_hist[c] == 0.0 && p->cl_hist[c] == 0;
+  DP_CHECK_MSG (zero, "every ring cell zeroed");
+  DP_CHECK (dp_async_dsss_pool_symbols_max_out (p) == 0);
+  free (blob);
+  dp_async_dsss_pool_destroy (p);
+  dp_async_dsss_pool_destroy (q);
+  free (x);
+  return 0;
+}
+
 /* Chunk invariance (dp_chunk_inv.h): the controller acts at group
    positions of the stream (ASYNC_DSSS_POOL_PERIODS_PER_JOIN code periods,
    on the grid counted from create), so how the stream is cut into pushes
@@ -1615,9 +2165,13 @@ _g415_pool (const uint8_t *code, double lost_s, bool refine)
   return dp_s415_pool_refine (code, G415_FC, 2, lost_s, 1, refine);
 }
 
+/* The ghost's seed C/N0 is A's plus ghost_db; NAN seeds it at the
+   sidelobe's own level, as the search would (every scene but the order
+   test's, which seeds it stronger than A). */
 static int
-_g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
-             double lost_s, double tmax_s, bool refine, _g415_t *out)
+_g415_scene_seeded (const uint8_t *code, uint32_t seed, double cn0, int k,
+                    double lost_s, double tmax_s, bool refine, double ghost_db,
+                    _g415_t *out)
 {
   const double f0 = 700.0;
   const long   r  = _autocorr (code, G415_SIDE);
@@ -1665,7 +2219,8 @@ _g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
               DP_REQUIRE (dp_async_dsss_receiver_seed (
                               p->rx[1],
                               fmod (s0.chip_phase + (double)side, 1023.0),
-                              f0 + k * lattice, cn0 + level)
+                              f0 + k * lattice,
+                              cn0 + (isnan (ghost_db) ? level : ghost_db))
                           == DP_OK);
               t_seed = t;
             }
@@ -1690,6 +2245,75 @@ _g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
   return 0;
 }
 
+static int
+_g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
+             double lost_s, double tmax_s, bool refine, _g415_t *out)
+{
+  return _g415_scene_seeded (code, seed, cn0, k, lost_s, tmax_s, refine, NAN,
+                             out);
+}
+
+/* The ghost rule's parent is the STRONGER holder by seed C/N0 (#3267, P14):
+   ghost_of() is order-blind, so only the controller's order says which of
+   a pair goes. The k = 2 scene of _test_ghost_is_released, the loss release
+   and the refine off, so only the ghost rule can release, with the ghost
+   seeded 10 dB OVER A instead of at its sidelobe's level: no holder is
+   stronger than it, so the ghost rule takes nothing, and it holds to the
+   scene's end. A itself is no ghost (its code lock is up), so it stays
+   too. The release at the sidelobe's level is _test_ghost_is_released.
+   Sabotage: drop the controller's strength comparison -> the ghost is
+   released anyway. */
+static int
+_test_ghost_parent_is_the_stronger (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  _g415_t z;
+  DP_REQUIRE (_g415_scene_seeded (code, 2, 60.0, 2, 0.0, 4.0, false, 10.0, &z)
+              == 0);
+  dp_async_dsss_pool_state_t *p = z.p;
+  DP_REQUIRE_MSG (z.tracked, "the ghost reached tracking");
+  DP_CHECK_MSG (p->released_ghost == 0,
+                "a ghost stronger than every holder is no one's ghost");
+  /* And by the ghost test itself it IS A's ghost (its code lock low, its
+     carrier a whole k of spacings off), so only the strength order kept
+     it. Read only while it is held: a released ghost's ring is empty. */
+  {
+    /* The ghost test's two halves against their limits, printed so a red
+       run says which one failed: receiver 1's code-lock count over the
+       window, and its carrier's mean offset from receiver 0's, the
+       distance of that from the nearest lattice step and its spread. */
+    const size_t w = p->ghost_window;
+    size_t       n = 0;
+    double       m = 0.0, v = 0.0;
+    for (size_t b = 0; b < w; b++)
+      {
+        n += p->cl_hist[w + b];
+        m += p->car_hist[w + b] - p->car_hist[b];
+      }
+    m /= (double)w;
+    const double k = (double)llround (m / p->lattice_hz);
+    for (size_t b = 0; b < w; b++)
+      {
+        const double e = p->car_hist[w + b] - p->car_hist[b] - m;
+        v += e * e;
+      }
+    printf ("ghost over A: code lock %zu of %zu (limit %.0f%%); carrier "
+            "%.1f Hz off, %.2f Hz from k = %.0f (limit %.1f), spread %.2f Hz "
+            "(limit %.1f)\n",
+            n, w, 100.0 * ASYNC_DSSS_POOL_GHOST_LOCK_FRAC, m,
+            fabs (m - k * p->lattice_hz), k, ASYNC_DSSS_POOL_GHOST_EPS_HZ,
+            sqrt (v / (double)w), ASYNC_DSSS_POOL_GHOST_STILL_HZ);
+  }
+  if (p->released_ghost == 0)
+    DP_REQUIRE_MSG (dp_async_dsss_pool_ghost_of (p, 0, 1) == 1,
+                    "by the ghost test, receiver 1 is receiver 0's ghost");
+  DP_CHECK (dp_async_dsss_pool_status (p, 0).state == ASYNC_DSSS_RX_TRACKING);
+  DP_CHECK (dp_async_dsss_pool_status (p, 1).state == ASYNC_DSSS_RX_TRACKING);
+  dp_async_dsss_pool_destroy (p);
+  return 0;
+}
+
 /* The ghost rule at 415.1 (§8): a sidelobe ghost two lattice steps off A's
    carrier, its code lock low, is released by the ghost rule (the loss
    release off, so nothing else can); A is kept, and the released
@@ -1704,11 +2328,11 @@ _g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
    over the validator (doppler#3263).
    Sabotage: drop the ghost pass -> the k = 2 ghost holds to the end; let
    the carrier test take k = 0 -> the 55 dB-Hz one leaves as a ghost; drop the
-   pool's reset of a lost receiver -> the 55 dB-Hz one is never freed. Not
-   pinned here: hist_clear on the ghost release. The search reseeds the
-   freed receiver in the same control step, and the next group's record
-   (not tracking) clears the ring first, so dropping it changes nothing
-   this scene can see. */
+   pool's reset of a lost receiver -> the 55 dB-Hz one is never freed. The
+   freed receiver reads idle after its release step: the search was not
+   fed while both held, so it has no pick to seed it with then. Whether a
+   later dwell seeds the ghost's cell again is a rate over the sidelobe
+   rule (doppler#3263), not pinned here. */
 static int
 _test_ghost_is_released (void)
 {
@@ -2042,24 +2666,196 @@ _test_the_ccsds415_pool_is_the_point (void)
   return 0;
 }
 
+/* Ccsds415Pool's refusals, in C (#3267, P29): each returns NULL with @p why
+   naming its own cause, and a NULL @p why is allowed. The cases are the
+   table's (a code that is not 1,023 chips, a carrier past either edge, a
+   negative lost_confirm_s), the receiver count out of 1 to MAX, and a
+   negative thread count. Each row's sentence is matched on a phrase only
+   its cause's sentence holds, so a refusal reporting another cause is red.
+   Sabotage: drop the threads < 0 check -> the -1 row builds a pool; swap
+   the receiver-count and thread sentences -> both rows red. */
+static int
+_test_the_ccsds415_pool_refuses_with_its_cause (void)
+{
+  uint8_t code[DP_CCSDS_415_SF];
+  dp_dsss_gold_1023 (code);
+  static const struct
+  {
+    size_t      code_len, n_rx;
+    double      fc, lost;
+    int         threads;
+    const char *phrase;
+  } rows[] = {
+    { 1022, 2, DP_CCSDS_415_FC_LO, 0.4, 1, "1,023 chips" },
+    { DP_CCSDS_415_SF, 2, 2.0e9, 0.4, 1, "below DP_CCSDS_415_RX_FC_MIN" },
+    { DP_CCSDS_415_SF, 2, 8.0e9, 0.4, 1, "above DP_CCSDS_415_RX_FC_MAX" },
+    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, -1.0, 1, "lost_confirm_s" },
+    { DP_CCSDS_415_SF, 0, DP_CCSDS_415_FC_LO, 0.4, 1, "n_receivers" },
+    { DP_CCSDS_415_SF, ASYNC_DSSS_POOL_MAX_RECEIVERS + 1, DP_CCSDS_415_FC_LO,
+      0.4, 1, "n_receivers" },
+    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, 0.4, -1, "threads" },
+  };
+  for (size_t k = 0; k < sizeof rows / sizeof rows[0]; k++)
+    {
+      const char                 *why = NULL;
+      dp_async_dsss_pool_state_t *p   = dp_async_dsss_pool_create_ccsds415 (
+          code, rows[k].code_len, rows[k].n_rx, rows[k].fc, rows[k].lost,
+          rows[k].threads, true, &why);
+      if (p || !why || !strstr (why, rows[k].phrase))
+        DP_TEST_ERR ("row %zu: %s\n", k, why ? why : "(why unset)");
+      DP_CHECK_MSG (p == NULL, "the pool view refuses");
+      DP_CHECK_MSG (why && strstr (why, rows[k].phrase),
+                    "the refusal names its own cause");
+      dp_async_dsss_pool_destroy (p);
+      DP_CHECK (dp_async_dsss_pool_create_ccsds415 (
+                    code, rows[k].code_len, rows[k].n_rx, rows[k].fc,
+                    rows[k].lost, rows[k].threads, true, NULL)
+                == NULL);
+    }
+  return 0;
+}
+
+/* A pool's receiver delivers what a lone receiver fed the same periods
+ * delivers, through a hand-over (#3398). One emitter, a one-receiver pool
+ * pushed a join group at a time (so its carry stays empty and every
+ * receiver call is one period on the grid). At the first push the pool's
+ * receiver ends refining, its blob is restored into a lone twin (another
+ * pool's receiver, the same configuration, driven directly); from there
+ * each push's periods are fed to the twin one call each, its out sized by
+ * dp_async_dsss_receiver_steps_max_out(), and the pool's row for that push
+ * must be the twin's symbols, symbol for symbol, across the refine ->
+ * track hand-over. Sabotage: rows sized below the receiver's bound (one
+ * symbol a call) -> a call refuses its period, and a Debug build aborts at
+ * the pool's consumed check. */
+static int
+_test_a_pool_row_is_a_lone_receivers_stream (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  const double    tsym = POOL_FS / POOL_RS;
+  float _Complex *x;
+  size_t          n;
+  double         *d;
+  dp_dsss_capture (code, 1023, POOL_SPC, POOL_FS, tsym, 200.0, 50.0, 400, 1000,
+                   21, &x, &n, &d);
+  dp_async_dsss_pool_state_t *p = _pool (code, 1, 0.0, 1);
+  dp_async_dsss_pool_state_t *q = _pool (code, 1, 0.0, 1);
+  DP_REQUIRE (p && q);
+  dp_async_dsss_receiver_state_t *twin = q->rx[0];
+  const size_t                    per  = p->period;
+  float _Complex row[4096], got[4096];
+  int    twinned = 0, handed_over = 0, same = 1;
+  size_t compared = 0;
+  for (size_t pos = 0; pos + POOL_GROUP <= n; pos += POOL_GROUP)
+    {
+      (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+      if (twinned)
+        {
+          size_t k = 0;
+          for (size_t j = 0; j < ASYNC_DSSS_POOL_PERIODS_PER_JOIN; j++)
+            {
+              const size_t cap
+                  = dp_async_dsss_receiver_steps_max_out (twin, per);
+              DP_REQUIRE (k + cap <= 4096);
+              k += dp_async_dsss_receiver_steps (twin, x + pos + j * per, per,
+                                                 got + k, cap);
+            }
+          const size_t m = dp_async_dsss_pool_symbols (p, 0, row, 4096);
+          same &= m == k && memcmp (row, got, k * sizeof *row) == 0;
+          compared += k;
+          handed_over |= twin->state == ASYNC_DSSS_RX_TRACKING;
+          if (!same)
+            break;
+        }
+      else if (p->rx[0]->state == ASYNC_DSSS_RX_REFINING)
+        {
+          const size_t sz   = dp_async_dsss_receiver_state_bytes (p->rx[0]);
+          uint8_t     *blob = malloc (sz);
+          DP_REQUIRE (blob && sz == dp_async_dsss_receiver_state_bytes (twin));
+          dp_async_dsss_receiver_get_state (p->rx[0], blob);
+          DP_REQUIRE (dp_async_dsss_receiver_set_state (twin, blob) == DP_OK);
+          free (blob);
+          twinned = 1;
+        }
+    }
+  DP_CHECK_MSG (twinned && handed_over && compared > 50,
+                "the twin was taken refining and handed over (the premise)");
+  DP_CHECK_MSG (same, "the pool's row is the lone receiver's stream");
+  dp_async_dsss_pool_destroy (p);
+  dp_async_dsss_pool_destroy (q);
+  free (x);
+  free (d);
+  return same ? 0 : 1;
+}
+
+/* A row covers every receiver's own bound, read at the push (#3405). A
+ * grid changed through the borrow (dp_async_dsss_pool_receiver(),
+ * configure_chain_raw()) resizes that receiver's store, the most one call
+ * of a code period can produce, so the push that follows must size each
+ * row from the largest store, not from the grid the pool was created on or
+ * from receiver 0's. Receiver 1 of two is put on a finer grid, its store
+ * past receiver 0's, then one group is pushed: every row holds the push's
+ * calls at receiver 1's store. (Whether each call took its period is
+ * not asked: both receivers are idle, so the bound is 0 and an idle
+ * receiver takes any period.) The
+ * production a call actually makes is a few symbols, far below any
+ * store, so no symbol count can show a short row (#3404's review ran rows
+ * of one symbol a call green): the row against the store is the
+ * observable, and it is red in every build type. Sabotage: cache the
+ * largest store at create -> the row is receiver 0's; read rx[0] alone ->
+ * the same. */
+static int
+_test_rows_follow_a_borrowed_grid (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  static float _Complex z[POOL_GROUP];
+  dp_async_dsss_pool_state_t *p = _pool (code, 2, 0.0, 1);
+  DP_REQUIRE (p != NULL);
+  dp_async_dsss_receiver_state_t *r0 = dp_async_dsss_pool_receiver (p, 0);
+  dp_async_dsss_receiver_state_t *r1 = dp_async_dsss_pool_receiver (p, 1);
+  DP_REQUIRE (r0 && r1);
+  const size_t before = r1->hold_cap;
+  DP_REQUIRE (dp_async_dsss_receiver_configure_chain_raw (r1, 8, 16, 8) == 0);
+  DP_REQUIRE_MSG (r1->hold_cap > before && r1->hold_cap > r0->hold_cap,
+                  "the finer grid grows receiver 1's store past receiver "
+                  "0's (the premise)");
+  (void)dp_async_dsss_pool_push (p, z, POOL_GROUP);
+  const size_t calls
+      = POOL_GROUP / p->period + 2 * ASYNC_DSSS_POOL_PERIODS_PER_JOIN;
+  DP_CHECK_MSG (p->sym_cap >= calls * r1->hold_cap,
+                "a row holds the push's calls at the largest store");
+  dp_async_dsss_pool_destroy (p);
+  return 0;
+}
+
 int
 main (void)
 {
   DP_CHECK (_test_create_domain () == 0);
   DP_CHECK (_test_the_ccsds415_pool_is_the_point () == 0);
+  DP_CHECK (_test_the_ccsds415_pool_refuses_with_its_cause () == 0);
   DP_CHECK (_test_refine_passes_through () == 0);
   DP_CHECK (_test_ghost_test_edges () == 0);
   DP_CHECK (_test_ghost_is_released () == 0);
+  DP_CHECK (_test_ghost_parent_is_the_stronger () == 0);
   DP_CHECK (_test_shipped_pool_frees_a_dropped_ghost () == 0);
   DP_CHECK (_test_ghost_needs_both_tests () == 0);
   DP_CHECK (_test_search_runs_once () == 0);
   DP_CHECK (_test_duplicates_keep_the_first () == 0);
   DP_CHECK (_test_duplicate_zone_is_one_chip_circular () == 0);
   DP_CHECK (_test_reset_and_threads () == 0);
+  DP_CHECK (_test_reset_and_restore_edges () == 0);
   DP_CHECK (_test_reset_clears_the_carry () == 0);
   DP_CHECK (_test_telemetry_one_producer () == 0);
   DP_CHECK (_test_lost_is_released () == 0);
+  DP_CHECK (_test_false_alarm_seed_is_released_lost () == 0);
+  DP_CHECK (_test_release_latency () == 0);
+  DP_CHECK (_test_search_restarts_and_names_survive () == 0);
+  DP_CHECK (_test_reacquire_releases_itself () == 0);
+  DP_CHECK (_test_borrowed_lock_lasts_one_chain () == 0);
   DP_CHECK (_test_two_emitters_two_holders () == 0);
+  DP_CHECK (_test_seeds_go_strongest_first_in_index_order () == 0);
   DP_CHECK (_test_fractional_period_phase (1.1) == 0);
   DP_CHECK (_test_fractional_period_phase (1.05) == 0);
   DP_CHECK (_test_zone_keeps_the_outcome () == 0);
@@ -2072,5 +2868,7 @@ main (void)
   DP_CHECK (_test_chunk_invariance () == 0);
   DP_CHECK (_test_refused_restore_changes_nothing () == 0);
   DP_CHECK (_test_nested_trace_version_refused () == 0);
+  DP_CHECK (_test_a_pool_row_is_a_lone_receivers_stream () == 0);
+  DP_CHECK (_test_rows_follow_a_borrowed_grid () == 0);
   DP_TEST_END ("test_async_dsss_pool_core");
 }

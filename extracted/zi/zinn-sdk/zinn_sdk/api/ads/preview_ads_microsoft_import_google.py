@@ -107,7 +107,7 @@ def sync_detailed(
     nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
     be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
-    total budget) is `noDailyBudget`, never `ready` (docs/1006 §103).
+    total budget) is `noDailyBudget`, never `ready`.
 
     Args:
         connection_id (UUID):
@@ -153,7 +153,7 @@ def sync(
     nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
     be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
-    total budget) is `noDailyBudget`, never `ready` (docs/1006 §103).
+    total budget) is `noDailyBudget`, never `ready`.
 
     Args:
         connection_id (UUID):
@@ -194,7 +194,7 @@ async def asyncio_detailed(
     nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
     be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
-    total budget) is `noDailyBudget`, never `ready` (docs/1006 §103).
+    total budget) is `noDailyBudget`, never `ready`.
 
     Args:
         connection_id (UUID):
@@ -238,7 +238,7 @@ async def asyncio(
     nothing. Each enabled Google campaign is listed: a Search campaign is `ready` or says why it cannot
     be copied, any other type (Performance Max, Display, Shopping, Video) is `notSearch`; a name already
     live in Microsoft or already imported is `alreadyThere`; a campaign with no daily budget (a Google
-    total budget) is `noDailyBudget`, never `ready` (docs/1006 §103).
+    total budget) is `noDailyBudget`, never `ready`.
 
     Args:
         connection_id (UUID):

@@ -3,8 +3,8 @@
 
 """The paused sessions `agent` lists, and how each is resumed.
 
-The rows from a store of files on this machine and a stubbed answer of the
-platform's record; each resumed where the session lives; nothing drawn when
+The rows from a local agent's files on this machine and a stubbed answer of
+the Operator's; each resumed where the session lives; nothing drawn when
 nobody is at the terminal; the platform's list failing said in a line and
 not fatal. The screen itself: test_agent_start_screen.
 """
@@ -25,37 +25,48 @@ from agent_runtimes.agent.paused import (
     paused_sessions,
     resume_plan,
 )
-from agent_runtimes.agents.session_store import FileSessionStore
+from agent_runtimes.sessions import LOCAL, SessionsCapability, local_store
+from agent_runtimes.sessions.agents import kept_agent_uid
+from agent_runtimes.tests.test_app_sessions import UIDS, uid
 
 NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
 
 
-def _kept(store: FileSessionStore, uid: str, agentspec_uid: str, state: str) -> None:
-    """A session in the files, as a runtime's recorder writes it."""
-    entries: List[Dict[str, Any]] = [
-        {
-            "kind": "session",
-            "summary": "A session started",
-            "payload": {
-                "agentspec": "chat-agent",
-                "state": "open",
-                "agent": "chat-agent",
-                "title": f"Title of {uid}",
-                "runs_on": {"kind": "runtime", "uid": "local"},
-            },
-        },
-        {
-            "kind": "turn",
-            "summary": "One",
-            "payload": {"asked": "One", "answered": "1"},
-        },
-    ]
-    if state != "open":
-        entries.append({"kind": state, "summary": state, "payload": {"state": state}})
-    asyncio.run(store.append(uid, entries, agentspec_uid=agentspec_uid, opened_by=""))
+def _kept(root: Path, name: str, agentspec_uid: str, state: str) -> None:
+    """A session in a local agent's files, as a runtime on this machine keeps it."""
+    spec = agentspec_uid.removeprefix("agent:")
+    agent_uid = kept_agent_uid(spec, root)
+    sessions = SessionsCapability(
+        agent_uid,
+        store=local_store(agent_uid, root),
+        locality=LOCAL,
+        agent_spec_id=spec,
+    )
+    asyncio.run(
+        sessions.open(scope="local", title=f"Title of {name}", session_uid=uid(name))
+    )
+    asyncio.run(
+        sessions.set_details(
+            uid(name),
+            state=state,
+            turns=1,
+            agent=spec,
+            kind="runtime-agent",
+            instance={"agentspec_uid": agentspec_uid},
+            runs_on={"kind": "runtime", "uid": "local"},
+        )
+    )
+
+
+def named(rows: List[Paused]) -> Dict[str, Paused]:
+    """The rows by the names the test gave their uids."""
+    names = {value: key for key, value in UIDS.items()}
+    return {names.get(row.uid, row.uid): row for row in rows}
 
 
 NAMES = {"decide": "Decide"}
+#: The agent the cloud sessions are of, on Datalayer.
+CLOUD_AGENT = uid("cloud-agent")
 
 
 def _cloud(token: str) -> Dict[str, Any]:
@@ -77,7 +88,8 @@ def _cloud(token: str) -> Dict[str, Any]:
 def _cloud_sessions() -> List[Dict[str, Any]]:
     return [
         {
-            "uid": "cloud-agent-1",
+            "uid": uid("cloud-agent-1"),
+            "agent_uid": CLOUD_AGENT,
             "agentspec_uid": "agent:marketer",
             "state": "paused",
             "agent": "marketer",
@@ -87,7 +99,8 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
             "turns": 4,
         },
         {
-            "uid": "cloud-app-1",
+            "uid": uid("cloud-app-1"),
+            "agent_uid": CLOUD_AGENT,
             "agentspec_uid": "app-1",
             "deployment_uid": "dep-1",
             "state": "paused",
@@ -97,7 +110,8 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
             "started_at": "2026-11-11T09:00:00+00:00",
         },
         {
-            "uid": "others-app-1",
+            "uid": uid("others-app-1"),
+            "agent_uid": CLOUD_AGENT,
             "agentspec_uid": "app-9",
             "deployment_uid": "dep-of-somebody-else",
             "state": "paused",
@@ -106,7 +120,8 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
             "started_at": "2026-11-11T06:00:00+00:00",
         },
         {
-            "uid": "preview-1",
+            "uid": uid("preview-1"),
+            "agent_uid": CLOUD_AGENT,
             "agentspec_uid": "decide",
             "state": "paused",
             "agent": "decide",
@@ -114,7 +129,8 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
             "started_at": "2026-11-11T08:00:00+00:00",
         },
         {
-            "uid": "seat-1",
+            "uid": uid("seat-1"),
+            "agent_uid": CLOUD_AGENT,
             "agentspec_uid": "team-coding-agents",
             "state": "paused",
             "agent": "coder",
@@ -123,7 +139,8 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
             "started_at": "2026-11-11T07:00:00+00:00",
         },
         {
-            "uid": "own-machine-1",
+            "uid": uid("own-machine-1"),
+            "agent_uid": CLOUD_AGENT,
             "agentspec_uid": "agent:chat-agent",
             "state": "paused",
             "agent": "chat-agent",
@@ -131,27 +148,32 @@ def _cloud_sessions() -> List[Dict[str, Any]]:
             "runs_on": {"kind": "runtime", "uid": "local"},
             "started_at": "2026-11-11T10:00:00+00:00",
         },
-        {"uid": "open-1", "agentspec_uid": "agent:x", "state": "open", "agent": "x"},
+        {
+            "uid": uid("open-1"),
+            "agent_uid": CLOUD_AGENT,
+            "agentspec_uid": "agent:x",
+            "state": "open",
+            "agent": "x",
+        },
     ]
 
 
 @pytest.fixture()
-def files(tmp_path: Path) -> FileSessionStore:
-    store = FileSessionStore(root=tmp_path / "sessions")
-    _kept(store, "local-paused-1", "agent:chat-agent", "paused")
-    _kept(store, "local-open-1", "agent:chat-agent", "open")
-    _kept(store, "local-ended-1", "agent:chat-agent", "ended")
-    return store
+def files(tmp_path: Path) -> Path:
+    root = tmp_path / "sessions"
+    _kept(root, "local-paused-1", "agent:chat-agent", "paused")
+    _kept(root, "local-open-1", "agent:chat-agent", "open")
+    return root
 
 
-def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) -> None:
+def test_the_rows_from_this_machine_and_from_datalayer(files: Path) -> None:
     said: List[str] = []
     rows = paused_sessions(
-        token="the-token", store=files, asker=_cloud, say=said.append, names=NAMES
+        token="the-token", root=files, asker=_cloud, say=said.append, names=NAMES
     )
     assert said == []
-    by_uid = {row.uid: row for row in rows}
-    # Paused ones only: an open and an ended one are not offered.
+    by_uid = named(rows)
+    # Paused ones only: an open one is not offered.
     assert set(by_uid) == {
         "local-paused-1",
         "cloud-agent-1",
@@ -162,27 +184,32 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
         "others-app-1",
     }
     assert by_uid["local-paused-1"] == Paused(
-        uid="local-paused-1",
+        uid=uid("local-paused-1"),
         kind="runtime-agent",
         agent="chat-agent",
         title="Title of local-paused-1",
         where="local",
-        store="file",
         started_at=by_uid["local-paused-1"].started_at,
+        agent_uid=kept_agent_uid("chat-agent", files),
         turns=1,
         agentspec_uid="agent:chat-agent",
         runs_on="runtime",
         runs_on_id="local",
+        locality="local",
     )
-    assert (by_uid["cloud-agent-1"].where, by_uid["cloud-agent-1"].store) == (
+    assert by_uid["local-paused-1"].session_address == (
+        f"{kept_agent_uid('chat-agent', files)}:{uid('local-paused-1')}"
+    )
+    assert (by_uid["cloud-agent-1"].where, by_uid["cloud-agent-1"].locality) == (
         "cloud",
-        "record",
-    )
-    # Kept in the account's record, whatever ran it last: it lives on Datalayer.
-    assert (by_uid["own-machine-1"].where, by_uid["own-machine-1"].store) == (
         "cloud",
-        "record",
     )
+    assert (
+        by_uid["cloud-agent-1"].session_address
+        == f"{CLOUD_AGENT}:{uid('cloud-agent-1')}"
+    )
+    # Held on Datalayer, whatever ran it last: it lives on Datalayer.
+    assert by_uid["own-machine-1"].where == "cloud"
     assert by_uid["cloud-agent-1"].resumable
     # A Preview of an agent — a catalogue's, with no deployment — is
     # resumed from the terminal, named as its agent.
@@ -196,7 +223,12 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
     # A session of one of the person's own deployments is resumed from the
     # terminal too, on Datalayer, where it lives; its address is kept.
     deployed = by_uid["cloud-app-1"]
-    assert (deployed.kind, deployed.resumable, deployed.agentspec_name, deployed.where) == (
+    assert (
+        deployed.kind,
+        deployed.resumable,
+        deployed.agentspec_name,
+        deployed.where,
+    ) == (
         "agent",
         True,
         "Exchange Desk",
@@ -204,7 +236,8 @@ def test_the_rows_from_this_machine_and_from_datalayer(files: FileSessionStore) 
     )
     assert deployed.deployment_uid == "dep-1"
     assert (
-        deployed.address == "https://datalayer.ai/agents/exchange-desk?thread=cloud-app-1"
+        deployed.address
+        == f"https://datalayer.ai/agents/exchange-desk?thread={uid('cloud-app-1')}"
     )
     # Somebody else's deployment is not: it says why.
     others = by_uid["others-app-1"]
@@ -229,11 +262,10 @@ def test_a_line_says_kind_agent_title_where_and_when() -> None:
         agent="marketer",
         title="The autumn campaign",
         where="cloud",
-        store="record",
         started_at="2026-11-11T09:00:00+00:00",
     )
     assert paused_line(row, NOW) == (
-        "Runtime agent session · marketer · “The autumn campaign” · u · started 3 hours ago"
+        "Agent session · marketer · “The autumn campaign” · u · started 3 hours ago"
     )
     here = Paused(
         "u",
@@ -241,7 +273,6 @@ def test_a_line_says_kind_agent_title_where_and_when() -> None:
         "crawler",
         "",
         "local",
-        "file",
         "",
         agentspec_uid="app-1",
         agentspec_name="Exchange Desk",
@@ -252,39 +283,43 @@ def test_a_line_says_kind_agent_title_where_and_when() -> None:
     )
 
 
-def test_not_signed_in_lists_this_machines_only(files: FileSessionStore) -> None:
+def test_not_signed_in_lists_this_machines_only(files: Path) -> None:
     def never(token: str) -> Dict[str, Any]:
         raise AssertionError("Nobody signed in: Datalayer is not asked.")
 
-    rows = paused_sessions(token="", store=files, asker=never, say=lambda line: None)
-    assert [row.uid for row in rows] == ["local-paused-1"]
+    rows = paused_sessions(token="", root=files, asker=never, say=lambda line: None)
+    assert [row.uid for row in rows] == [uid("local-paused-1")]
 
 
 def test_datalayer_failing_is_said_in_a_line_and_not_fatal(
-    files: FileSessionStore,
+    files: Path,
 ) -> None:
     def offline(token: str) -> Dict[str, Any]:
         raise OSError("Name or service not known")
 
     said: List[str] = []
     rows = paused_sessions(
-        token="the-token", store=files, asker=offline, say=said.append
+        token="the-token", root=files, asker=offline, say=said.append
     )
-    assert [row.uid for row in rows] == ["local-paused-1"]
+    assert [row.uid for row in rows] == [uid("local-paused-1")]
     assert said == [
         "Your sessions on Datalayer could not be listed (Name or service not known): going on without them."
     ]
 
 
-def test_each_session_is_resumed_where_it_lives(files: FileSessionStore) -> None:
+def test_each_session_is_resumed_where_it_lives(files: Path) -> None:
     rows = paused_sessions(
-        token="the-token", store=files, asker=_cloud, say=lambda _: None, names=NAMES
+        token="the-token", root=files, asker=_cloud, say=lambda _: None, names=NAMES
     )
-    by_uid = {row.uid: row for row in rows}
+    by_uid = named(rows)
 
     # A seat of a team run: its run is what is resumed.
     plan = resume_plan(by_uid["seat-1"])
-    assert (plan.team_run, plan.agentspec_uid, plan.uid) == ("exec_400b", "", "seat-1")
+    assert (plan.team_run, plan.agentspec_uid, plan.uid) == (
+        "exec_400b",
+        "",
+        uid("seat-1"),
+    )
 
     # A deployment's session is resumed on a runtime launched for it.
     plan = resume_plan(by_uid["cloud-app-1"])
@@ -292,28 +327,31 @@ def test_each_session_is_resumed_where_it_lives(files: FileSessionStore) -> None
 
     # An agent's Preview is resumed by starting its agent.
     plan = resume_plan(by_uid["preview-1"])
-    assert (plan.uid, plan.agentspec_uid, plan.cloud) == ("preview-1", "decide", True)
+    assert (plan.uid, plan.agentspec_uid, plan.cloud) == (
+        uid("preview-1"),
+        "decide",
+        True,
+    )
     assert plan.deployment == ""
 
     # A cloud one is resumed on Datalayer, a local one on this machine,
     # each with its agent, nobody asked where.
     plan = resume_plan(by_uid["cloud-agent-1"])
-    assert (plan.uid, plan.agent, plan.cloud, plan.session_store) == (
-        "cloud-agent-1",
+    assert (plan.uid, plan.agent, plan.cloud, plan.address) == (
+        uid("cloud-agent-1"),
         "marketer",
         True,
-        "",
+        f"{CLOUD_AGENT}:{uid('cloud-agent-1')}",
     )
     assert plan.agentspec_uid == ""
     plan = resume_plan(by_uid["local-paused-1"])
-    # Kept in files: its server reads the files, signed in or not.
-    assert (plan.agent, plan.cloud, plan.session_store) == (
+    # Kept in its agent's files: resumed on this machine, signed in or not.
+    assert (plan.agent, plan.cloud, plan.address) == (
         "chat-agent",
         False,
-        "file",
+        by_uid["local-paused-1"].session_address,
     )
-    kept_on_datalayer = resume_plan(by_uid["own-machine-1"])
-    assert (kept_on_datalayer.cloud, kept_on_datalayer.session_store) == (True, "")
+    assert resume_plan(by_uid["own-machine-1"]).cloud is True
 
 
 def test_a_run_nobody_is_at_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -398,7 +436,9 @@ def test_an_application_picked_is_started_and_resumed() -> None:
     assert "if plan.agentspec_uid:" in wiring
     assert "resume_agent_session(" in wiring
     source = P(apps.__file__).read_text()
-    assert "configure_on(base_url, document, agentspec_uid=studio_uid or None)" in source
+    assert (
+        "configure_on(base_url, document, agentspec_uid=studio_uid or None)" in source
+    )
     assert "resume=session_uid," in source
     assert "session_agui_url(base_url, agent_name)" in source
     assert "deployment_uid=plan.deployment," in wiring
@@ -434,7 +474,10 @@ def test_an_application_kept_on_datalayer_is_configured_under_its_uid(
         "agentspec_uid": "01M4APP",
     }
     assert "agentspec_uid" not in sent[1]
-    assert ConfigureAppRequest(agentspec={}, agentspec_uid="01M4APP").agentspec_uid == "01M4APP"
+    assert (
+        ConfigureAppRequest(agentspec={}, agentspec_uid="01M4APP").agentspec_uid
+        == "01M4APP"
+    )
     assert ConfigureAppRequest(agentspec={}).agentspec_uid is None
 
 
@@ -457,7 +500,11 @@ def test_a_deployment_of_the_persons_is_read_to_start_its_agent_again() -> None:
             self.kept = kept
 
         def list(self) -> List[Deployment]:
-            return [Deployment(uid="dep-1", agentspec_uid="01M4APP", version=3, slug="notes")]
+            return [
+                Deployment(
+                    uid="dep-1", agentspec_uid="01M4APP", version=3, slug="notes"
+                )
+            ]
 
         def item(self, uid: str) -> Any:
             assert uid == "01M4APP"
@@ -480,7 +527,7 @@ def test_a_seat_whose_run_is_not_named_is_drawn_with_why() -> None:
     rows = paused.paused_of(
         [
             {
-                "uid": "seat-2",
+                "uid": uid("seat-2"),
                 "agentspec_uid": "team-coding-agents",
                 "state": "paused",
                 "agent": "coder",
@@ -488,7 +535,7 @@ def test_a_seat_whose_run_is_not_named_is_drawn_with_why() -> None:
                 "started_at": "2026-11-11T07:00:00+00:00",
             }
         ],
-        paused.RECORD,
+        paused.ON_DATALAYER,
         None,
         {},
     )

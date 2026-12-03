@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP
 from io import BytesIO
 from math import ceil, isclose
 from pathlib import Path
@@ -6,7 +7,6 @@ from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple, Uni
 
 import numpy as np
 import torch
-from _decimal import ROUND_HALF_UP
 
 from lhotse.audio.backend import get_current_audio_backend, info, save_audio
 from lhotse.audio.source import AudioSource
@@ -222,9 +222,7 @@ class Recording:
         recording_id = (
             path.stem
             if recording_id is None
-            else recording_id(path)
-            if callable(recording_id)
-            else recording_id
+            else recording_id(path) if callable(recording_id) else recording_id
         )
         audio_info = info(
             path,
@@ -679,6 +677,16 @@ class Recording:
     def with_path_prefix(self, path: Pathlike) -> "Recording":
         return fastcopy(self, sources=[s.with_path_prefix(path) for s in self.sources])
 
+    def copy_with(self, **kwargs) -> "Recording":
+        """
+        Return a copy of this recording with the selected fields overwritten.
+
+        This is a convenience wrapper around :func:`lhotse.utils.fastcopy`, e.g.::
+
+            >>> recording2 = recording.copy_with(id="new-id")
+        """
+        return fastcopy(self, **kwargs)
+
     def with_video_resolution(self, width: int, height: int) -> "Recording":
         return fastcopy(
             self,
@@ -883,6 +891,8 @@ class Recording:
                 early_only=early_only,
                 rir_channels=rir_channels if rir_channels is not None else [0],
                 rir_generator=rir_generator,
+                # This transform belongs to this recording only: the same audio on every load.
+                reset_rir_generator=rir_generator is not None,
             )
         )
         return fastcopy(

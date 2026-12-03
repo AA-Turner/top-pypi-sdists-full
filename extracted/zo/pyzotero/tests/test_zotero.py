@@ -5,19 +5,16 @@ This file is part of Pyzotero.
 """
 # ruff: noqa: N802
 
-import datetime
 import gc
 import json
 import os
+import tempfile
 import time
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx2
-import pytz
-import whenever
-from dateutil import parser
 
 from pyzotero._utils import MAX_RETRY_ATTEMPTS
 
@@ -52,7 +49,6 @@ class ZoteroTests(unittest.TestCase):
         self.collection_tags = self.get_doc("collection_tags.json")
         self.citation_doc = self.get_doc("citation_doc.xml")
         # self.biblio_doc = self.get_doc('bib_doc.xml')
-        self.attachments_doc = self.get_doc("attachments_doc.json")
         self.tags_doc = self.get_doc("tags_doc.json")
         self.groups_doc = self.get_doc("groups_doc.json")
         self.item_templt = self.get_doc("item_template.json")
@@ -109,20 +105,6 @@ class ZoteroTests(unittest.TestCase):
             parse_qs(urlencode(zot.url_params or {}, doseq=True)),
         )
 
-    def testLocale(self):
-        """Should correctly add locale to request because it's an initial request"""
-        mock = MockClient()
-        mock.register(
-            "GET",
-            "https://api.zotero.org/users/myuserID/items",
-            content_type="application/json",
-            body=self.item_doc,
-        )
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-        _ = zot.items()
-        req = zot.request
-        self.assertIn("locale=en-US", str(req.url))
-
     def testLocalePreservedWithMethodParams(self):
         """Should preserve locale when methods provide their own parameters"""
         mock = MockClient()
@@ -163,25 +145,8 @@ class ZoteroTests(unittest.TestCase):
             parse_qs(urlencode(zot.url_params or {}, doseq=True)),
         )
 
-    # @httpretty.activate
-    # def testBuildQuery(self):
-    #     """ Check that spaces etc. are being correctly URL-encoded and added
-    #         to the URL parameters
-    #     """
-    #     orig = 'https://api.zotero.org/users/myuserID/tags/hi%20there/items?start=10&format=json'
-    #     zot = z.Zotero('myuserID', 'user', 'myuserkey')
-    #     zot.add_parameters(start=10)
-    #     query_string = '/users/{u}/tags/hi there/items'
-    #     query = zot._build_query(query_string)
-    #     self.assertEqual(
-    #         sorted(parse_qs(orig).items()),
-    #         sorted(parse_qs(query).items()))
-
     def testParseItemJSONDoc(self):
-        """Should successfully return a list of item dicts, key should match
-        input doc's zapi:key value, and author should have been correctly
-        parsed out of the XHTML payload
-        """
+        """items() returns the parsed JSON body"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -197,9 +162,6 @@ class ZoteroTests(unittest.TestCase):
             items_data["data"]["creators"][0]["name"],
         )
         self.assertEqual("book", items_data["data"]["itemType"])
-        test_dt = parser.parse("2011-01-13T03:37:29Z")
-        incoming_dt = parser.parse(items_data["data"]["dateModified"])
-        self.assertEqual(test_dt, incoming_dt)
 
     def testBackoff(self):
         """Test that backoffs are correctly processed"""
@@ -213,11 +175,12 @@ class ZoteroTests(unittest.TestCase):
             headers={"backoff": 0.2},
         )
         zot.items()
-        # backoff_until should be in the future
         self.assertGreater(zot.backoff_until, time.time())
-        time.sleep(0.3)
-        # backoff_until should now be in the past
-        self.assertLess(zot.backoff_until, time.time())
+        with patch("pyzotero._client.time.sleep") as sleep:
+            zot.items()
+        sleep.assert_called_once()
+        self.assertGreater(sleep.call_args.args[0], 0)
+        self.assertLessEqual(sleep.call_args.args[0], 0.2)
 
     def testGetItemFile(self):
         """
@@ -233,19 +196,6 @@ class ZoteroTests(unittest.TestCase):
         )
         items_data = zot.file("myitemid")
         self.assertEqual(b"One very strange PDF\n", items_data)
-
-    def testParseAttachmentsJSONDoc(self):
-        """Ensure that attachments are being correctly parsed"""
-        mock = MockClient()
-        zot = z.Zotero("myuserid", "user", "myuserkey", client=mock.client)
-        mock.register(
-            "GET",
-            "https://api.zotero.org/users/myuserid/items",
-            content_type="application/json",
-            body=self.attachments_doc,
-        )
-        attachments_data = zot.items()
-        self.assertEqual("1641 Depositions", attachments_data["data"]["title"])
 
     def testParseKeysResponse(self):
         """Check that parsing plain keys returned by format = keys works"""
@@ -272,9 +222,9 @@ class ZoteroTests(unittest.TestCase):
             body=self.item_versions,
         )
         iversions = zot.item_versions()
-        self.assertEqual(iversions["RRK27C5F"], 4000)
-        self.assertEqual(iversions["EAWCSKSF"], 4087)
-        self.assertEqual(len(iversions), 2)
+        self.assertEqual(iversions, {"RRK27C5F": 4000, "EAWCSKSF": 4087})
+        # A version list is complete: no default page limit is sent.
+        self.assertNotIn("limit", mock.last_request().querystring)
 
     def testParseCollectionVersionsResponse(self):
         """Check that parsing version dict returned by format = versions works"""
@@ -287,9 +237,9 @@ class ZoteroTests(unittest.TestCase):
             body=self.collection_versions,
         )
         iversions = zot.collection_versions()
-        self.assertEqual(iversions["RRK27C5F"], 4000)
-        self.assertEqual(iversions["EAWCSKSF"], 4087)
-        self.assertEqual(len(iversions), 2)
+        self.assertEqual(iversions, {"RRK27C5F": 4000, "EAWCSKSF": 4087})
+        # A version list is complete: no default page limit is sent.
+        self.assertNotIn("limit", mock.last_request().querystring)
 
     def testParseChildItems(self):
         """Try and parse child items"""
@@ -316,24 +266,7 @@ class ZoteroTests(unittest.TestCase):
             body=self.citation_doc,
         )
         cit = zot.item("GW8V2CK7", content="citation", style="chicago-author-date")
-        self.assertEqual(cit[0], "<span>(Ans\\xe6lm and Tka\\u010dik 2014)</span>")
-
-    # @httpretty.activate
-    # def testParseItemAtomBibDoc(self):
-    #     """ Should match a DIV with class = csl-entry
-    #     """
-    #     zot = z.Zotero('myuserID', 'user', 'myuserkey')
-    #     zot.url_params = 'content=bib'
-    #     HTTPretty.register_uri(
-    #         HTTPretty.GET,
-    #         'https://api.zotero.org/users/myuserID/items?content=bib&format=atom',
-    #         content_type='application/atom+xml',
-    #         body=self.biblio_doc)
-    #     items_data = zot.items()
-    #     self.assertEqual(
-    #         items_data[0],
-    #         u'<div class="csl-entry">Robert A. Caro. \u201cThe Power Broker\u202f: Robert Moses and the Fall of New York,\u201d 1974.</div>'
-    #         )
+        self.assertEqual(cit[0], "<span>(Ansælm and Tkačik 2014)</span>")
 
     def testParseCollectionJSONDoc(self):
         """Should successfully return a single collection dict,
@@ -368,10 +301,7 @@ class ZoteroTests(unittest.TestCase):
             self.assertTrue(item in ["apple", "banana", "cherry"])
 
     def testParseCollectionsJSONDoc(self):
-        """Should successfully return a list of collection dicts, key should
-        match input doc's zapi:key value, and 'title' value should match
-        input doc's title value
-        """
+        """collections() returns the parsed list of collections"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -393,11 +323,11 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
             body=self.tags_doc,
         )
-        tags_data = zot.tags()
+        tags_data = zot.tags(limit=1)
         self.assertEqual("Community / Economic Development", tags_data[0])
 
     def testUrlBuild(self):
-        """Ensure that URL parameters are successfully encoded by the http library"""
+        """A request carries the locale and format defaults with the caller's limit"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -429,7 +359,7 @@ class ZoteroTests(unittest.TestCase):
                 "Link": '<https://api.zotero.org/users/436/items/top?limit=1&start=1>; rel="next", <https://api.zotero.org/users/436/items/top?limit=1&start=2319>; rel="last", <https://www.zotero.org/users/436/items/top>; rel="alternate"'
             },
         )
-        zot.tags()
+        zot.tags(limit=1)
         assert zot.links is not None
         self.assertEqual(zot.links["next"], "/users/436/items/top?limit=1&start=1")
         self.assertEqual(zot.links["last"], "/users/436/items/top?limit=1&start=2319")
@@ -458,10 +388,7 @@ class ZoteroTests(unittest.TestCase):
         self.assertNotIn("format=", zot.links["self"])
 
     def testParseGroupsJSONDoc(self):
-        """Should successfully return a list of group dicts, ID should match
-        input doc's zapi:key value, and 'total_items' value should match
-        input doc's zapi:numItems value
-        """
+        """groups() returns the parsed list of groups"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -474,12 +401,10 @@ class ZoteroTests(unittest.TestCase):
         self.assertEqual("smart_cities", groups_data[0]["data"]["name"])
 
     def testParamsReset(self):
-        """Should preserve existing URL parameters when add_parameters is called multiple times"""
+        """A second add_parameters call replaces start and resets limit to the default"""
         zot = z.Zotero("myuserID", "user", "myuserkey")
         zot.add_parameters(start=5, limit=10)
-        zot._build_query("/whatever")
         zot.add_parameters(start=2)
-        # Should get default limit=100 since no limit specified in second call
         self.assertEqual(
             parse_qs(f"start=2&format=json&limit={DEFAULT_ITEM_LIMIT}"),
             parse_qs(urlencode(zot.url_params or {}, doseq=True)),
@@ -510,20 +435,6 @@ class ZoteroTests(unittest.TestCase):
             status=403,
         )
         with self.assertRaises(z.ze.UserNotAuthorisedError):
-            zot.items()
-
-    def testTimeout(self):
-        """Ensure that an error is properly raised for 503"""
-        mock = MockClient()
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-        mock.register(
-            "GET",
-            "https://api.zotero.org/users/myuserID/items",
-            content_type="application/json",
-            body=self.items_doc,
-            status=503,
-        )
-        with self.assertRaises(z.ze.HTTPError):
             zot.items()
 
     def testResponseUnsupported(self):
@@ -568,8 +479,8 @@ class ZoteroTests(unittest.TestCase):
         with self.assertRaises(z.ze.HTTPError):
             zot.items()
 
-    def testGetItems(self):
-        """Ensure that we can retrieve a list of all items"""
+    def testGetItemTypes(self):
+        """item_types() returns the parsed list of item types"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
         mock.register(
@@ -580,19 +491,6 @@ class ZoteroTests(unittest.TestCase):
         )
         resp = zot.item_types()
         self.assertEqual(resp[0]["itemType"], "artwork")
-
-    def testGetTemplate(self):
-        """Ensure that item templates are retrieved and converted into dicts"""
-        mock = MockClient()
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-        mock.register(
-            "GET",
-            "https://api.zotero.org/items/new?itemType=book",
-            content_type="application/json",
-            body=self.item_templt,
-        )
-        t = zot.item_template("book")
-        self.assertEqual("book", t["itemType"])
 
     def testTemplateParamsDontLeak(self):
         """item_template()'s parameters must not leak into later requests (#356)
@@ -641,26 +539,8 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
             body=self.item_doc,
         )
-        items = zot.items()
-        self.assertEqual(len(items), 6)  # this isn't a very good assertion
-
-    # @httpretty.activate
-    # def testUpdateItem(self):
-    #     """ Test that we can update an item
-    #         This test is a kludge; it only tests that the mechanism for
-    #         internal key removal is OK, and that we haven't made any silly
-    #         list/dict comprehension or genexpr errors
-    #     """
-    #     import json
-    #     # first, retrieve an item
-    #     zot = z.Zotero('myuserID', 'user', 'myuserkey')
-    #     HTTPretty.register_uri(
-    #         HTTPretty.GET,
-    #         'https://api.zotero.org/users/myuserID/items',
-    #         body=self.items_doc)
-    #     items_data = zot.items()
-    #     items_data['title'] = 'flibble'
-    #     json.dumps(*zot._cleanup(items_data))
+        zot.items()
+        self.assertNotIn("Authorization", mock.last_request().headers)
 
     def testCollectionCreation(self):
         """Tests creation of a new collection"""
@@ -675,7 +555,7 @@ class ZoteroTests(unittest.TestCase):
         )
         # now let's test something
         resp = zot.create_collections([{"name": "foo", "key": "ABC123"}])
-        self.assertTrue("ABC123", resp["success"]["0"])
+        self.assertEqual(resp["success"]["0"], "ABC123")
         request = mock.last_request()
         self.assertFalse("If-Unmodified-Since-Version" in request.headers)
         self.assertEqual(request.headers["Content-Type"], "application/json")
@@ -840,13 +720,9 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
             status=200,
         )
+        mock.client.timeout = httpx2.Timeout(17.0)
         zot.create_items([{"key": "ABC123"}])
-        request = mock.last_request()
-        # No per-call override: the read timeout should be whatever the
-        # underlying httpx2.Client was configured with (httpx2 default for
-        # the MockClient in tests, DEFAULT_TIMEOUT for the real client).
-        timeout_ext = request.extensions.get("timeout")
-        self.assertIsNotNone(timeout_ext)
+        self.assertEqual(mock.last_request().extensions["timeout"]["read"], 17.0)
 
     def testItemUpdate(self):
         """Tests item update using update_item"""
@@ -1157,68 +1033,6 @@ class ZoteroTests(unittest.TestCase):
         self.assertEqual(query_params["itemKey"][0], "ITEM1,ITEM2")
 
         self.assertTrue(resp)
-
-    def testFileUpload(self):
-        """Tests file upload process with attachments"""
-        mock = MockClient()
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Create a temporary file for testing
-        temp_file_path = os.path.join(self.cwd, "api_responses", "test_upload_file.txt")
-        with open(temp_file_path, "w") as f:
-            f.write("Test file content for upload")
-
-        # Mock Step 0: Create preliminary item registration
-        prelim_response = {"success": {"0": "ITEMKEY123"}}
-        mock.register(
-            "POST",
-            "https://api.zotero.org/users/myuserID/items",
-            content_type="application/json",
-            body=json.dumps(prelim_response),
-            status=200,
-        )
-
-        # Create the upload payload
-        payload = [
-            {
-                "filename": "test_upload_file.txt",
-                "title": "Test File",
-                "linkMode": "imported_file",
-            }
-        ]
-
-        # Create mock auth data to be returned by _get_auth
-        mock_auth_data = {
-            "url": "https://uploads.zotero.org/",
-            "params": {
-                "key": "abcdef1234567890",
-                "prefix": "prefix",
-                "suffix": "suffix",
-            },
-            "uploadKey": "upload_key_123",
-        }
-
-        # Patch the necessary methods to avoid HTTP calls and file system checks
-        with (
-            patch.object(z.Zupload, "_verify", return_value=None),
-            patch.object(z.Zupload, "_get_auth", return_value=mock_auth_data),
-            patch.object(z.Zupload, "_upload_file", return_value=None),
-        ):
-            # Create the upload object and initiate upload
-            upload = z.Zupload(
-                zot, payload, basedir=os.path.join(self.cwd, "api_responses")
-            )
-            result = upload.upload()
-
-            # Verify the result structure
-            self.assertIn("success", result)
-            self.assertIn("failure", result)
-            self.assertIn("unchanged", result)
-            self.assertEqual(len(result["success"]), 1)
-            self.assertEqual(result["success"][0]["key"], "ITEMKEY123")
-
-        # Clean up
-        os.remove(temp_file_path)
 
     def testFileUploadExists(self):
         """Tests file upload process when the file already exists on the server"""
@@ -1898,50 +1712,45 @@ class ZoteroTests(unittest.TestCase):
         # Clean up
         os.remove(temp_file_path)
 
-    def testAttachmentSimpleWithParent(self):
-        """Test attachment_simple method with a parent ID"""
+    def _upload_with_parent(self, call):
+        """Run an attachment call whose file the server has, and return the
+        step-0 payload and the result"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Create a temporary test file
-        temp_file_path = os.path.join(self.cwd, "api_responses", "test_attachment.txt")
-        with open(temp_file_path, "w") as f:
-            f.write("Test attachment content")
-
-        # Mock the item template response
         mock.register(
             "GET",
             "https://api.zotero.org/items/new?itemType=attachment&linkMode=imported_file",
-            content_type="application/json",
             body=json.dumps({"itemType": "attachment", "linkMode": "imported_file"}),
         )
+        mock.register(
+            "POST",
+            "https://api.zotero.org/users/myuserID/items",
+            body=json.dumps({"success": {"0": "ITEMKEY123"}}),
+        )
+        mock.register(
+            "POST",
+            "https://api.zotero.org/users/myuserID/items/ITEMKEY123/file",
+            body=json.dumps({"exists": 1}),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "test_attachment.txt")
+            with open(path, "w") as f:
+                f.write("Test attachment content")
+            result = call(zot, path)
+        (created,) = [
+            r.json() for r in mock.requests if r.url.endswith("/users/myuserID/items")
+        ]
+        return created, result
 
-        # Patch the _attachment method to verify it's called correctly
-        with patch.object(z.Zotero, "_attachment") as mock_attachment:
-            # Set up the mock return value
-            mock_attachment.return_value = {"success": [{"key": "ITEMKEY123"}]}
-
-            # Test attachment_simple with a parent ID
-            result = zot.attachment_simple([temp_file_path], parentid="PARENT123")
-
-            # Verify the result structure matches the mock return value
-            self.assertEqual(result, {"success": [{"key": "ITEMKEY123"}]})
-
-            # Check that _attachment was called with the parent ID
-            mock_attachment.assert_called_once()
-            args = mock_attachment.call_args[0]
-            # First argument is the templates list, second is parent ID
-            self.assertEqual(len(args), 2)
-            self.assertEqual(args[1], "PARENT123")
-
-            # Verify the template was correctly set up
-            templates = args[0]
-            self.assertEqual(len(templates), 1)
-            self.assertEqual(templates[0]["title"], "test_attachment.txt")
-            self.assertEqual(templates[0]["filename"], temp_file_path)
-
-        # Clean up
-        os.remove(temp_file_path)
+    def testAttachmentSimpleWithParent(self):
+        """attachment_simple() creates the attachment under the parent"""
+        created, result = self._upload_with_parent(
+            lambda zot, path: zot.attachment_simple([path], parentid="PARENT123")
+        )
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0]["parentItem"], "PARENT123")
+        self.assertEqual(created[0]["title"], "test_attachment.txt")
+        self.assertEqual(result["unchanged"][0]["key"], "ITEMKEY123")
 
     def testAttachmentBoth(self):
         """Test attachment_both method with custom title and filename"""
@@ -2004,51 +1813,16 @@ class ZoteroTests(unittest.TestCase):
         os.remove(temp_file_path)
 
     def testAttachmentBothWithParent(self):
-        """Test attachment_both method with a parent ID"""
-        mock = MockClient()
-        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Create a temporary test file
-        temp_file_path = os.path.join(self.cwd, "api_responses", "test_attachment.txt")
-        with open(temp_file_path, "w") as f:
-            f.write("Test attachment content")
-
-        # Mock the item template response
-        mock.register(
-            "GET",
-            "https://api.zotero.org/items/new?itemType=attachment&linkMode=imported_file",
-            content_type="application/json",
-            body=json.dumps({"itemType": "attachment", "linkMode": "imported_file"}),
+        """attachment_both() creates the titled attachment under the parent"""
+        created, result = self._upload_with_parent(
+            lambda zot, path: zot.attachment_both(
+                [("Custom Attachment Title", path)], parentid="PARENT123"
+            )
         )
-
-        # Patch the _attachment method to verify it's called correctly
-        with patch.object(z.Zotero, "_attachment") as mock_attachment:
-            # Set up the mock return value
-            mock_attachment.return_value = {"success": [{"key": "ITEMKEY123"}]}
-
-            # Test attachment_both with a parent ID
-            custom_title = "Custom Attachment Title"
-            files = [(custom_title, temp_file_path)]
-            result = zot.attachment_both(files, parentid="PARENT123")
-
-            # Verify the result structure matches the mock return value
-            self.assertEqual(result, {"success": [{"key": "ITEMKEY123"}]})
-
-            # Check that _attachment was called with the parent ID
-            mock_attachment.assert_called_once()
-            args = mock_attachment.call_args[0]
-            # First argument is the templates list, second is parent ID
-            self.assertEqual(len(args), 2)
-            self.assertEqual(args[1], "PARENT123")
-
-            # Verify the template was correctly set up
-            templates = args[0]
-            self.assertEqual(len(templates), 1)
-            self.assertEqual(templates[0]["title"], custom_title)
-            self.assertEqual(templates[0]["filename"], temp_file_path)
-
-        # Clean up
-        os.remove(temp_file_path)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0]["parentItem"], "PARENT123")
+        self.assertEqual(created[0]["title"], "Custom Attachment Title")
+        self.assertEqual(result["unchanged"][0]["key"], "ITEMKEY123")
 
     def testAttachmentPathIsRetainedForLocalOperations(self):
         """The prelim payload carries the basename, local steps get the path (#341)"""
@@ -2126,61 +1900,66 @@ class ZoteroTests(unittest.TestCase):
         self.assertEqual(result["failure"][0]["error"], rejection)
         self.assertEqual(result["success"], [])
 
-    def tearDown(self):
-        """Tear stuff down"""
-        pass
+    def _later(self, seconds):
+        """Return a time.monotonic replacement that runs SECONDS ahead."""
+        real = time.monotonic
+        return lambda: real() + seconds
 
-    def test_updated_template_comparison(self):
-        """Test that ONE_HOUR is properly used for template freshness check"""
+    def test_cached_template_is_an_independent_copy(self):
+        """A fresh template comes from the cache, and changes do not reach it"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
-
-        # Test that ONE_HOUR constant matches code expectation
-        self.assertEqual(z.ONE_HOUR, 3600)
-
-        # Use a simplified approach to test checking template freshness
-        zot.templates = {}
-
-        # Create a template
-        template_name = "test_template"
         mock.register(
             "GET",
-            "https://api.zotero.org/users/myuserID/items/new",
-            body=json.dumps({"success": True}),
-            content_type="application/json",
+            "https://api.zotero.org/items/new?itemType=book",
+            body=self.item_templt,
         )
+        first = zot.item_template("book")
+        first["title"] = "changed"
+        second = zot.item_template("book")
+        self.assertEqual(len(mock.requests), 1)
+        self.assertEqual(second["title"], "")
 
-        # The _cache method should create a template with a timestamp
-        zot._cache(MagicMock(json=lambda: {"data": "test"}), template_name)
-
-        # Verify template was created with a timestamp
-        self.assertIn(template_name, zot.templates)
-        self.assertIn("updated", zot.templates[template_name])
-
-    def test_template_cache_creation(self):
-        """Test template caching in the _cache method"""
+    def test_expired_item_template_is_fetched_again(self):
+        """An item template older than one hour is fetched with its item type"""
         mock = MockClient()
         zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
+        mock.register(
+            "GET",
+            "https://api.zotero.org/items/new?itemType=book",
+            body=self.item_templt,
+        )
+        zot.item_template("book")
+        newer = json.loads(self.item_templt)
+        newer["title"] = "newer"
+        mock.register(
+            "GET",
+            "https://api.zotero.org/items/new?itemType=book",
+            body=json.dumps(newer),
+        )
+        with patch("time.monotonic", self._later(z.ONE_HOUR + 1)):
+            result = zot.item_template("book")
+        self.assertEqual(len(mock.requests), 2)
+        self.assertEqual(mock.requests[1].querystring["itemType"], ["book"])
+        self.assertEqual(result["title"], "newer")
 
-        # Create a mock response to cache
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"test": "data"}
-
-        # Call the _cache method
-        template_name = "test_key"
-        result = zot._cache(mock_response, template_name)
-
-        # Verify the template was stored correctly
-        self.assertIn(template_name, zot.templates)
-        self.assertEqual(zot.templates[template_name]["tmplt"], {"test": "data"})
-        self.assertIn("updated", zot.templates[template_name])
-
-        # Verify the return value is a deep copy
-        self.assertEqual(result, {"test": "data"})
-
-        # Modify the returned data and check it doesn't affect the cached template
-        result["modified"] = True
-        self.assertNotIn("modified", zot.templates[template_name]["tmplt"])
+    def test_expired_type_list_is_fetched_again(self):
+        """A cached type list older than one hour is fetched again"""
+        mock = MockClient()
+        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
+        mock.register("GET", "https://api.zotero.org/itemTypes", body=self.item_types)
+        zot.item_types()
+        zot.item_types()
+        self.assertEqual(len(mock.requests), 1)
+        mock.register(
+            "GET",
+            "https://api.zotero.org/itemTypes",
+            body=json.dumps([{"itemType": "newer", "localized": "Newer"}]),
+        )
+        with patch("time.monotonic", self._later(z.ONE_HOUR + 1)):
+            result = zot.item_types()
+        self.assertEqual(len(mock.requests), 2)
+        self.assertEqual(result[0]["itemType"], "newer")
 
     def test_striplocal_local_mode(self):
         """Test _striplocal method in local mode"""
@@ -2319,11 +2098,6 @@ class ZoteroTests(unittest.TestCase):
             content_type="application/json",
         )
 
-        # Set up a mock for the request attribute
-        zot.request = MagicMock()
-        zot.request.headers = {}
-
-        # Test the new_fulltext method
         result = zot.new_fulltext(since=5)
 
         # Verify the result
@@ -2417,55 +2191,28 @@ class ZoteroTests(unittest.TestCase):
         self.assertIsNone(zot.follow())
 
     def test_makeiter(self):
-        """Test the makeiter method that wraps iterfollow"""
+        """makeiter() fetches the first page again, then every later page"""
+        mock = MockClient()
+        zot = z.Zotero("myuserID", "user", "myuserkey", client=mock.client)
+        url = "https://api.zotero.org/users/myuserID/items/top"
+        mock.register(
+            "GET",
+            url,
+            body=json.dumps([{"key": "ITEM1"}]),
+            headers={"Link": f'<{url}?limit=1&start=1>; rel="next"'},
+        )
+        mock.register("GET", f"{url}?start=1", body=json.dumps([{"key": "ITEM2"}]))
+        zot.top(limit=1)
+        pages = list(zot.makeiter(zot.top))
+        self.assertEqual(pages, [[{"key": "ITEM1"}], [{"key": "ITEM2"}]])
+        self.assertEqual(len(mock.requests), 3)
+        for request in mock.requests:
+            self.assertEqual(request.querystring["limit"], ["1"])
+
+    def test_makeiter_needs_a_previous_paginated_call(self):
         zot = z.Zotero("myuserID", "user", "myuserkey")
-
-        # Create a mock method that returns items
-        # This is a better approach than trying to test the generator directly
-        mock_items = [{"key": "ITEM1"}, {"key": "ITEM2"}]
-
-        with patch.object(zot, "iterfollow") as mock_iterfollow:
-            # Set up the mock to return our test items
-            mock_iterfollow.return_value = iter([mock_items])
-
-            # Test makeiter which wraps the iterfollow generator
-            # Set links manually since we're not actually calling the API
-            zot.links = {"self": "/test", "next": "/test?start=5"}
-
-            # This should call iterfollow internally
-            result = zot.makeiter(lambda: None)
-
-            # Verify makeiter sets the 'next' link to the 'self' link
-            assert zot.links is not None
-            self.assertEqual(zot.links["next"], zot.links["self"])
-
-            # Verify makeiter returns an iterable
-            self.assertTrue(hasattr(result, "__iter__"))
-
-            # Verify the mock was called
-            mock_iterfollow.assert_called_once()
-
-    def test_makeiter_preserves_limit_parameter(self):
-        """Test that makeiter preserves the limit parameter in the self link"""
-        zot = z.Zotero("myuserID", "user", "myuserkey")
-
-        # Simulate a self link with multiple parameters including limit
-        # This mimics what _extract_links() creates
-        test_self_link = "/users/myuserID/items/top?limit=1&locale=en-US"
-        zot.links = {
-            "self": test_self_link,
-            "next": "/users/myuserID/items/top?start=1",
-        }
-
-        # Call makeiter (with a dummy function since we're testing link manipulation)
-        with patch.object(zot, "iterfollow"):
-            zot.makeiter(lambda: None)
-
-        # Verify that the 'next' link was set to 'self' and still contains limit parameter
-        assert zot.links is not None
-        self.assertEqual(zot.links["next"], test_self_link)
-        self.assertIn("limit=1", zot.links["next"])
-        self.assertIn("locale=en-US", zot.links["next"])
+        with self.assertRaises(RuntimeError):
+            zot.makeiter(zot.top)
 
     def test_publications_user(self):
         """Test the publications method for user libraries"""
@@ -2493,45 +2240,6 @@ class ZoteroTests(unittest.TestCase):
         # Publications API endpoint doesn't exist for groups
         with self.assertRaises(z.ze.CallDoesNotExistError):
             zot.publications()
-
-    def test_timezone_behavior_pytz_vs_whenever(self):
-        """Test that whenever implementation produces equivalent timezone behavior to pytz"""
-
-        # Test the old pytz behavior (what we were doing before)
-        old_dt = datetime.datetime.now(datetime.timezone.utc).replace(
-            tzinfo=pytz.timezone("GMT")
-        )
-
-        # Test the current whenever behavior
-        current_dt = whenever.ZonedDateTime.now("GMT").to_stdlib()
-
-        # Assert that both produce GMT timezone
-        assert old_dt.tzinfo is not None
-        assert current_dt.tzinfo is not None
-        self.assertEqual(getattr(old_dt.tzinfo, "zone", None), "GMT")
-        self.assertEqual(current_dt.tzinfo.tzname(None), "GMT")
-
-        # Assert that timezone names are equivalent
-        self.assertEqual(
-            getattr(old_dt.tzinfo, "zone", None), current_dt.tzinfo.tzname(None)
-        )
-
-    def test_timezone_behavior_instant_vs_zoned(self):
-        """Test that ZonedDateTime produces correct GMT while Instant produces UTC"""
-        # Test Instant behavior (should be UTC)
-        instant_dt = whenever.Instant.now().to_stdlib()
-
-        # Test ZonedDateTime behavior (should be GMT)
-        zoned_dt = whenever.ZonedDateTime.now("GMT").to_stdlib()
-
-        # Assert timezone differences
-        self.assertEqual(instant_dt.tzinfo.tzname(None), "UTC")
-        self.assertEqual(zoned_dt.tzinfo.tzname(None), "GMT")
-
-        # Assert they are different timezone implementations
-        self.assertNotEqual(
-            instant_dt.tzinfo.tzname(None), zoned_dt.tzinfo.tzname(None)
-        )
 
 
 if __name__ == "__main__":

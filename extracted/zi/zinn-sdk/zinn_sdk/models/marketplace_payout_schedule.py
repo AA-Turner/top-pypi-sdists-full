@@ -22,7 +22,7 @@ class MarketplacePayoutSchedule:
     Attributes:
         next_run_at (datetime.datetime): The next automatic payout run — Fridays 10:00 UTC.
         minimum_minor (int): Below this a balance rolls over to the next run (US$50).
-        currency (str): ISO 4217 currency code (money is minor units + this code — CLAUDE.md §2.8). Example: USD.
+        currency (str): ISO 4217 currency code (money is minor units + this code). Example: USD.
         instant (MarketplacePayoutScheduleInstantType0 | None | Unset): The instant tier, evaluated live — `null` when
             the caller is not a seller. Eligible sellers (20+ completed orders, no refund, dispute or chargeback in 90 days)
             are paid when a sale completes instead of on Friday.

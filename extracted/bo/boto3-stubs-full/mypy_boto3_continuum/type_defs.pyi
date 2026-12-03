@@ -24,8 +24,12 @@ from typing import Any, Union
 from .literals import (
     ArtifactHttpMethodType,
     CollectorStatusType,
+    DecisionReasonType,
+    DeliveredChangeRequestStateType,
     DeliveryReasonType,
     DeliveryStatusType,
+    EnforcementModeType,
+    ExceptionStatusType,
     ExploitabilityVerdictType,
     ExploitEffectType,
     FindingBlockingReasonType,
@@ -37,8 +41,10 @@ from .literals import (
     FindingTypeType,
     FindingVerdictType,
     FlowVerdictValueType,
+    FocusModeType,
     GitLabTargetTypeType,
     GitLabTokenRotationType,
+    InspectorSeverityType,
     IntegrationTypeType,
     IssueArtifactTypeType,
     IssueEvidenceAvailabilityType,
@@ -47,8 +53,12 @@ from .literals import (
     IssueSeverityType,
     IssueStatusReasonType,
     IssueStatusType,
+    NotPursuedReasonType,
+    OperatorType,
+    PackageActionType,
     PatchCreationPolicyType,
     PatchFormatType,
+    PolicyEnforcementModeType,
     ScanFailureStageType,
     ScanOriginType,
     ScanStatusType,
@@ -60,8 +70,13 @@ from .literals import (
     SignalDimensionType,
     SignalStrengthType,
     SignalTargetValueType,
+    SignalType,
+    SupplyChainPolicyTypeType,
     ValidationConfidenceTierType,
+    ValidationProofResultChangeType,
     ValidationTerminalStatusType,
+    VulnerabilityAnalysisStateType,
+    VulnerabilitySeverityType,
 )
 
 if sys.version_info >= (3, 12):
@@ -80,6 +95,10 @@ __all__ = (
     "CodeScanSummaryTypeDef",
     "CollectorDetailsTypeDef",
     "CollectorSummaryTypeDef",
+    "ConditionOutputTypeDef",
+    "ConditionTypeDef",
+    "ConditionValueOutputTypeDef",
+    "ConditionValueTypeDef",
     "CreateCodeConfigurationTypeDef",
     "CreateCodeFindingInputTypeDef",
     "CreateCodeFindingOutputTypeDef",
@@ -92,9 +111,21 @@ __all__ = (
     "CreateEnvironmentOutputTypeDef",
     "CreateIntegrationInputTypeDef",
     "CreateIntegrationOutputTypeDef",
+    "CreatePackageDecisionRequestTypeDef",
+    "CreatePackageDecisionResponseTypeDef",
+    "CreateSupplyChainPolicyExceptionRequestTypeDef",
+    "CreateSupplyChainPolicyExceptionResponseTypeDef",
+    "CreateSupplyChainPolicyRequestTypeDef",
+    "CreateSupplyChainPolicyResponseTypeDef",
+    "DecisionEvidenceTypeDef",
     "DeleteCollectorInputTypeDef",
     "DeleteEnvironmentInputTypeDef",
     "DeleteIntegrationInputTypeDef",
+    "DeleteSupplyChainPolicyExceptionRequestTypeDef",
+    "DeleteSupplyChainPolicyRequestTypeDef",
+    "DeliveredChangeRequestTypeDef",
+    "DenyWhenOutputTypeDef",
+    "DenyWhenTypeDef",
     "DestinationTargetTypeDef",
     "DisassociateCollectorInputTypeDef",
     "EmptyResponseMetadataTypeDef",
@@ -136,18 +167,30 @@ __all__ = (
     "GetEnvironmentOutputTypeDef",
     "GetIntegrationInputTypeDef",
     "GetIntegrationOutputTypeDef",
+    "GetPackageDecisionRequestTypeDef",
+    "GetPackageDecisionResponseTypeDef",
     "GetResourcePolicyInputTypeDef",
     "GetResourcePolicyOutputTypeDef",
+    "GetSupplyChainManagedPolicyRequestTypeDef",
+    "GetSupplyChainManagedPolicyResponseTypeDef",
+    "GetSupplyChainPolicyExceptionRequestTypeDef",
+    "GetSupplyChainPolicyExceptionResponseTypeDef",
+    "GetSupplyChainPolicyRequestTypeDef",
+    "GetSupplyChainPolicyResponseTypeDef",
+    "GetVulnerabilityRequestTypeDef",
+    "GetVulnerabilityResponseTypeDef",
     "GitHubAuthorizationConfigurationTypeDef",
     "GitHubConfigurationTypeDef",
     "GitHubDetailsTypeDef",
     "GitHubTargetTypeDef",
     "GitLabConfigurationTypeDef",
     "GitLabDetailsTypeDef",
+    "GitLabTargetTypeDef",
     "IntegrationSummaryTypeDef",
     "IssueArtifactBodyTypeDef",
     "IssueArtifactItemTypeDef",
     "IssueArtifactProducerSummaryTypeDef",
+    "IssueBudgetTypeDef",
     "IssuePatchDeliveryTypeDef",
     "IssueSummaryTypeDef",
     "KubernetesClusterRoleConfigurationTypeDef",
@@ -171,16 +214,39 @@ __all__ = (
     "ListCodeScansInputTypeDef",
     "ListCodeScansOutputTypeDef",
     "ListCollectorsOutputTypeDef",
+    "ListDecisionEvidenceRequestPaginateTypeDef",
+    "ListDecisionEvidenceRequestTypeDef",
+    "ListDecisionEvidenceResponseTypeDef",
     "ListEnvironmentsInputPaginateTypeDef",
     "ListEnvironmentsInputTypeDef",
     "ListEnvironmentsOutputTypeDef",
     "ListIntegrationsInputPaginateTypeDef",
     "ListIntegrationsInputTypeDef",
     "ListIntegrationsOutputTypeDef",
+    "ListPackageDecisionsRequestPaginateTypeDef",
+    "ListPackageDecisionsRequestTypeDef",
+    "ListPackageDecisionsResponseTypeDef",
+    "ListSupplyChainPoliciesRequestPaginateTypeDef",
+    "ListSupplyChainPoliciesRequestTypeDef",
+    "ListSupplyChainPoliciesResponseTypeDef",
+    "ListSupplyChainPolicyExceptionsRequestPaginateTypeDef",
+    "ListSupplyChainPolicyExceptionsRequestTypeDef",
+    "ListSupplyChainPolicyExceptionsResponseTypeDef",
+    "ListTagsForResourceInputTypeDef",
+    "ListTagsForResourceOutputTypeDef",
+    "ManagedPolicySummaryTypeDef",
+    "MandatoryBaselineEvidenceTypeDef",
+    "PackageDecisionSummaryTypeDef",
+    "PackageIdentityTypeDef",
     "PaginatorConfigTypeDef",
     "PatchBodyTypeDef",
     "PatchDeliveryTypeDef",
     "PerFindingResultTypeDef",
+    "PolicyExceptionEvidenceTypeDef",
+    "PolicyExceptionSummaryTypeDef",
+    "PolicyListEntryTypeDef",
+    "PolicyRuleMatchEvidenceTypeDef",
+    "PolicySummaryTypeDef",
     "PrevalidationSignalTypeDef",
     "PrevalidationSignalsBodyTypeDef",
     "ProviderConfigurationTypeDef",
@@ -190,6 +256,8 @@ __all__ = (
     "ReasoningStepTypeDef",
     "RemediationProposalBodyTypeDef",
     "ResponseMetadataTypeDef",
+    "RuleOutputTypeDef",
+    "RuleTypeDef",
     "S3ConfigurationTypeDef",
     "S3DetailsTypeDef",
     "S3TargetTypeDef",
@@ -205,6 +273,15 @@ __all__ = (
     "SignalTargetValueDimensionTypeDef",
     "StartIntegrationAuthorizationInputTypeDef",
     "StartIntegrationAuthorizationOutputTypeDef",
+    "SupplyChainPolicyExceptionOutputTypeDef",
+    "SupplyChainPolicyExceptionTypeDef",
+    "SupplyChainPolicyExceptionUnionTypeDef",
+    "SupplyChainPolicyOutputTypeDef",
+    "SupplyChainPolicyTypeDef",
+    "SupplyChainPolicyUnionTypeDef",
+    "TagResourceInputTypeDef",
+    "TimestampTypeDef",
+    "UntagResourceInputTypeDef",
     "UpdateCodeConfigurationTypeDef",
     "UpdateCollectorInputTypeDef",
     "UpdateCollectorOutputTypeDef",
@@ -215,13 +292,20 @@ __all__ = (
     "UpdateIntegrationOutputTypeDef",
     "UpdateProviderConfigurationTypeDef",
     "UpdateS3ConfigurationTypeDef",
+    "UpdateSupplyChainPolicyExceptionRequestTypeDef",
+    "UpdateSupplyChainPolicyExceptionResponseTypeDef",
+    "UpdateSupplyChainPolicyRequestTypeDef",
+    "UpdateSupplyChainPolicyResponseTypeDef",
     "ValidationEvidenceBodyTypeDef",
     "ValidationExecutedProofTypeDef",
     "ValidationExploitArtifactTypeDef",
     "ValidationProofCodeTypeDef",
     "ValidationProofMaterialTypeDef",
     "ValidationProofOutputTypeDef",
+    "ValidationProofResultMaterialTypeDef",
+    "ValidationProofSettingTypeDef",
     "ValidationSourceAnalysisTypeDef",
+    "ValidationSourceReferenceTypeDef",
     "WaiterConfigTypeDef",
 )
 
@@ -287,6 +371,12 @@ CollectorSummaryTypeDef = TypedDict(
     },
 )
 
+class PackageIdentityTypeDef(TypedDict):
+    ecosystem: str
+    name: str
+    version: NotRequired[str]
+    versionRange: NotRequired[str]
+
 class CreateCodeFindingInputTypeDef(TypedDict):
     environmentId: str
     ocsfDocument: Mapping[str, Any]
@@ -300,6 +390,24 @@ class KubernetesClusterRoleConfigurationTypeDef(TypedDict):
     roleArn: str
     externalId: NotRequired[str]
 
+class CreatePackageDecisionRequestTypeDef(TypedDict):
+    purl: str
+    clientToken: NotRequired[str]
+
+class MandatoryBaselineEvidenceTypeDef(TypedDict):
+    baselineArn: str
+    vulnerabilityIds: NotRequired[list[str]]
+
+class PolicyExceptionEvidenceTypeDef(TypedDict):
+    exceptionArn: str
+    policyArn: str
+    ruleIds: list[str]
+
+class PolicyRuleMatchEvidenceTypeDef(TypedDict):
+    policyArn: str
+    ruleId: str
+    enforcementMode: EnforcementModeType
+
 class DeleteCollectorInputTypeDef(TypedDict):
     collectorId: str
 
@@ -309,10 +417,35 @@ class DeleteEnvironmentInputTypeDef(TypedDict):
 class DeleteIntegrationInputTypeDef(TypedDict):
     integrationId: str
 
+DeleteSupplyChainPolicyExceptionRequestTypeDef = TypedDict(
+    "DeleteSupplyChainPolicyExceptionRequestTypeDef",
+    {
+        "id": str,
+    },
+)
+DeleteSupplyChainPolicyRequestTypeDef = TypedDict(
+    "DeleteSupplyChainPolicyRequestTypeDef",
+    {
+        "id": str,
+    },
+)
+
+class DeliveredChangeRequestTypeDef(TypedDict):
+    state: DeliveredChangeRequestStateType
+    checkedAt: datetime
+    mergedAt: NotRequired[datetime]
+    closedAt: NotRequired[datetime]
+
 class GitHubTargetTypeDef(TypedDict):
     owner: str
     repository: str
     pullRequestNumber: NotRequired[int]
+    headSha: NotRequired[str]
+
+class GitLabTargetTypeDef(TypedDict):
+    projectPath: str
+    mergeRequestNumber: NotRequired[int]
+    mergeRequestUri: NotRequired[str]
     headSha: NotRequired[str]
 
 class S3TargetTypeDef(TypedDict):
@@ -326,6 +459,9 @@ class DisassociateCollectorInputTypeDef(TypedDict):
 
 class EnvironmentNetworkConfigurationOutputTypeDef(TypedDict):
     allowedDomains: NotRequired[list[str]]
+
+class IssueBudgetTypeDef(TypedDict):
+    maxIssuesPerScan: int
 
 class EnvironmentListEntryTypeDef(TypedDict):
     environmentId: str
@@ -395,6 +531,7 @@ FindingSummaryTypeDef = TypedDict(
         "completedAt": NotRequired[datetime],
         "category": NotRequired[str],
         "filePath": NotRequired[str],
+        "notPursuedReason": NotRequired[NotPursuedReasonType],
     },
 )
 
@@ -426,6 +563,7 @@ class IssuePatchDeliveryTypeDef(TypedDict):
     succeededCount: int
     failedCount: int
     failureReasons: NotRequired[list[DeliveryReasonType]]
+    skippedReasons: NotRequired[list[DeliveryReasonType]]
 
 class GetCodeScanInputTypeDef(TypedDict):
     environmentId: str
@@ -449,8 +587,33 @@ class GetEnvironmentInputTypeDef(TypedDict):
 class GetIntegrationInputTypeDef(TypedDict):
     integrationId: str
 
+class GetPackageDecisionRequestTypeDef(TypedDict):
+    decisionId: str
+
 class GetResourcePolicyInputTypeDef(TypedDict):
     arn: str
+
+GetSupplyChainManagedPolicyRequestTypeDef = TypedDict(
+    "GetSupplyChainManagedPolicyRequestTypeDef",
+    {
+        "id": str,
+    },
+)
+GetSupplyChainPolicyExceptionRequestTypeDef = TypedDict(
+    "GetSupplyChainPolicyExceptionRequestTypeDef",
+    {
+        "id": str,
+    },
+)
+GetSupplyChainPolicyRequestTypeDef = TypedDict(
+    "GetSupplyChainPolicyRequestTypeDef",
+    {
+        "id": str,
+    },
+)
+
+class GetVulnerabilityRequestTypeDef(TypedDict):
+    vulnerabilityId: str
 
 class GitHubAuthorizationConfigurationTypeDef(TypedDict):
     authorizationCode: str
@@ -534,6 +697,11 @@ class ListCodeScansInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
 
+class ListDecisionEvidenceRequestTypeDef(TypedDict):
+    decisionId: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
 class ListEnvironmentsInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
@@ -541,6 +709,56 @@ class ListEnvironmentsInputTypeDef(TypedDict):
 class ListIntegrationsInputTypeDef(TypedDict):
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+
+TimestampTypeDef = Union[datetime, str]
+
+class PackageDecisionSummaryTypeDef(TypedDict):
+    decisionId: str
+    evaluatedAt: datetime
+    completedAt: datetime
+    canonicalPurl: str
+    evaluatedAction: PackageActionType
+    enforcementAction: PackageActionType
+    enforcementMode: EnforcementModeType
+    reason: DecisionReasonType
+
+class ListSupplyChainPoliciesRequestTypeDef(TypedDict):
+    policyType: NotRequired[SupplyChainPolicyTypeType]
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+class ListSupplyChainPolicyExceptionsRequestTypeDef(TypedDict):
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+PolicyExceptionSummaryTypeDef = TypedDict(
+    "PolicyExceptionSummaryTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "name": str,
+        "policyArn": str,
+        "ruleIds": list[str],
+        "status": ExceptionStatusType,
+        "expiresAt": datetime,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+    },
+)
+
+class ListTagsForResourceInputTypeDef(TypedDict):
+    resourceArn: str
+
+ManagedPolicySummaryTypeDef = TypedDict(
+    "ManagedPolicySummaryTypeDef",
+    {
+        "id": str,
+        "policyType": SupplyChainPolicyTypeType,
+        "arn": str,
+        "managedBy": str,
+        "name": str,
+    },
+)
 
 class ReasoningStepTypeDef(TypedDict):
     step: int
@@ -556,6 +774,18 @@ class ValidationExploitArtifactTypeDef(TypedDict):
     headers: NotRequired[dict[str, str]]
     responseStatus: NotRequired[int]
     responseSnippet: NotRequired[str]
+
+PolicySummaryTypeDef = TypedDict(
+    "PolicySummaryTypeDef",
+    {
+        "id": str,
+        "policyType": SupplyChainPolicyTypeType,
+        "arn": str,
+        "name": str,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+    },
+)
 
 class SignalComputationTypeDef(TypedDict):
     likelihoodBand: NotRequired[SignalBandType]
@@ -622,19 +852,42 @@ class StartIntegrationAuthorizationInputTypeDef(TypedDict):
     providerType: Literal["GITHUB"]
     name: NotRequired[str]
 
+class TagResourceInputTypeDef(TypedDict):
+    resourceArn: str
+    tags: Mapping[str, str]
+
+class UntagResourceInputTypeDef(TypedDict):
+    resourceArn: str
+    tagKeys: Sequence[str]
+
 class UpdateS3ConfigurationTypeDef(TypedDict):
     roleArn: str
     externalId: NotRequired[str]
 
-class ValidationSourceAnalysisTypeDef(TypedDict):
-    summary: str
-    inferredEffect: NotRequired[ExploitEffectType]
-
 class ValidationProofOutputTypeDef(TypedDict):
     consoleOutput: str
 
+class ValidationProofResultMaterialTypeDef(TypedDict):
+    path: str
+    change: ValidationProofResultChangeType
+    before: NotRequired[str]
+    after: NotRequired[str]
+
+class ValidationProofSettingTypeDef(TypedDict):
+    testBoundary: str
+    conditions: list[str]
+    substitutions: list[str]
+
 class ValidationProofMaterialTypeDef(TypedDict):
     content: str
+    path: NotRequired[str]
+
+class ValidationSourceReferenceTypeDef(TypedDict):
+    nodeId: str
+    path: str
+    startLine: int
+    excerpt: str
+    endLine: NotRequired[int]
 
 class AssociateCollectorOutputTypeDef(TypedDict):
     environmentId: str
@@ -673,6 +926,17 @@ class CreateIntegrationOutputTypeDef(TypedDict):
     integrationId: str
     integrationArn: str
     createdAt: datetime
+    kmsKeyId: str
+    tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreatePackageDecisionResponseTypeDef(TypedDict):
+    decisionId: str
+    canonicalPurl: str
+    evaluatedAction: PackageActionType
+    enforcementAction: PackageActionType
+    enforcementMode: EnforcementModeType
+    reason: DecisionReasonType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class EmptyResponseMetadataTypeDef(TypedDict):
@@ -693,16 +957,45 @@ GetCollectorOutputTypeDef = TypedDict(
     },
 )
 
+class GetPackageDecisionResponseTypeDef(TypedDict):
+    decisionId: str
+    evaluatedAt: datetime
+    completedAt: datetime
+    canonicalPurl: str
+    evaluatedAction: PackageActionType
+    enforcementAction: PackageActionType
+    enforcementMode: EnforcementModeType
+    reason: DecisionReasonType
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class GetResourcePolicyOutputTypeDef(TypedDict):
     arn: str
     policy: str
     revisionId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+GetVulnerabilityResponseTypeDef = TypedDict(
+    "GetVulnerabilityResponseTypeDef",
+    {
+        "id": str,
+        "malicious": bool,
+        "severity": VulnerabilitySeverityType,
+        "analysisState": VulnerabilityAnalysisStateType,
+        "description": str,
+        "cwes": list[int],
+        "advisoryUrls": list[str],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+
 class ListAssociatedCollectorsOutputTypeDef(TypedDict):
     associatedCollectors: list[AssociatedCollectorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+class ListTagsForResourceOutputTypeDef(TypedDict):
+    tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class PutResourcePolicyOutputTypeDef(TypedDict):
     arn: str
@@ -754,6 +1047,26 @@ class ListCollectorsOutputTypeDef(TypedDict):
     items: list[CollectorSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class ConditionValueOutputTypeDef(TypedDict):
+    packageIdentity: NotRequired[PackageIdentityTypeDef]
+    severity: NotRequired[InspectorSeverityType]
+    stringValue: NotRequired[str]
+    stringSet: NotRequired[list[str]]
+
+class ConditionValueTypeDef(TypedDict):
+    packageIdentity: NotRequired[PackageIdentityTypeDef]
+    severity: NotRequired[InspectorSeverityType]
+    stringValue: NotRequired[str]
+    stringSet: NotRequired[Sequence[str]]
+
+class SupplyChainPolicyExceptionOutputTypeDef(TypedDict):
+    name: str
+    policyArn: str
+    ruleIds: list[str]
+    package: PackageIdentityTypeDef
+    justification: str
+    expiresAt: datetime
+
 CreateCollectorInputTypeDef = TypedDict(
     "CreateCollectorInputTypeDef",
     {
@@ -770,14 +1083,22 @@ KubernetesClusterRoleUpdateTypeDef = TypedDict(
     },
 )
 
+class DecisionEvidenceTypeDef(TypedDict):
+    mandatoryBaseline: NotRequired[MandatoryBaselineEvidenceTypeDef]
+    policyRuleMatch: NotRequired[PolicyRuleMatchEvidenceTypeDef]
+    policyException: NotRequired[PolicyExceptionEvidenceTypeDef]
+
 class DestinationTargetTypeDef(TypedDict):
     s3: NotRequired[S3TargetTypeDef]
     github: NotRequired[GitHubTargetTypeDef]
+    gitlab: NotRequired[GitLabTargetTypeDef]
 
 class EnvironmentConfigurationOutputTypeDef(TypedDict):
     network: NotRequired[EnvironmentNetworkConfigurationOutputTypeDef]
     scanFrequency: NotRequired[str]
     patchCreationPolicy: NotRequired[PatchCreationPolicyType]
+    focusMode: NotRequired[FocusModeType]
+    issueBudget: NotRequired[IssueBudgetTypeDef]
 
 class ListEnvironmentsOutputTypeDef(TypedDict):
     items: list[EnvironmentListEntryTypeDef]
@@ -911,11 +1232,51 @@ class ListCodeScansInputPaginateTypeDef(TypedDict):
     environmentId: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
+class ListDecisionEvidenceRequestPaginateTypeDef(TypedDict):
+    decisionId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 class ListEnvironmentsInputPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListIntegrationsInputPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListSupplyChainPoliciesRequestPaginateTypeDef(TypedDict):
+    policyType: NotRequired[SupplyChainPolicyTypeType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListSupplyChainPolicyExceptionsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListPackageDecisionsRequestPaginateTypeDef(TypedDict):
+    completedAfter: NotRequired[TimestampTypeDef]
+    completedBefore: NotRequired[TimestampTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListPackageDecisionsRequestTypeDef(TypedDict):
+    completedAfter: NotRequired[TimestampTypeDef]
+    completedBefore: NotRequired[TimestampTypeDef]
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+class SupplyChainPolicyExceptionTypeDef(TypedDict):
+    name: str
+    policyArn: str
+    ruleIds: Sequence[str]
+    package: PackageIdentityTypeDef
+    justification: str
+    expiresAt: TimestampTypeDef
+
+class ListPackageDecisionsResponseTypeDef(TypedDict):
+    decisions: list[PackageDecisionSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+class ListSupplyChainPolicyExceptionsResponseTypeDef(TypedDict):
+    exceptions: list[PolicyExceptionSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 class PerFindingResultTypeDef(TypedDict):
     findingId: str
@@ -924,6 +1285,10 @@ class PerFindingResultTypeDef(TypedDict):
     flowVerdicts: NotRequired[list[FlowVerdictTypeDef]]
     reasoningChain: NotRequired[list[ReasoningStepTypeDef]]
     exploitArtifact: NotRequired[ValidationExploitArtifactTypeDef]
+
+class PolicyListEntryTypeDef(TypedDict):
+    policy: NotRequired[PolicySummaryTypeDef]
+    managedPolicy: NotRequired[ManagedPolicySummaryTypeDef]
 
 class ProviderDetailsTypeDef(TypedDict):
     github: NotRequired[GitHubDetailsTypeDef]
@@ -946,21 +1311,92 @@ class UpdateProviderConfigurationTypeDef(TypedDict):
 
 class ValidationProofCodeTypeDef(TypedDict):
     proofCode: list[ValidationProofMaterialTypeDef]
+    command: NotRequired[str]
+    workingDirectory: NotRequired[str]
+
+class ValidationSourceAnalysisTypeDef(TypedDict):
+    summary: str
+    inferredEffect: NotRequired[ExploitEffectType]
+    diagram: NotRequired[str]
+    references: NotRequired[list[ValidationSourceReferenceTypeDef]]
+
+ConditionOutputTypeDef = TypedDict(
+    "ConditionOutputTypeDef",
+    {
+        "signal": SignalType,
+        "operator": OperatorType,
+        "value": NotRequired[ConditionValueOutputTypeDef],
+    },
+)
+ConditionTypeDef = TypedDict(
+    "ConditionTypeDef",
+    {
+        "signal": SignalType,
+        "operator": OperatorType,
+        "value": NotRequired[ConditionValueTypeDef],
+    },
+)
+CreateSupplyChainPolicyExceptionResponseTypeDef = TypedDict(
+    "CreateSupplyChainPolicyExceptionResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "exception": SupplyChainPolicyExceptionOutputTypeDef,
+        "status": ExceptionStatusType,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "tags": dict[str, str],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+GetSupplyChainPolicyExceptionResponseTypeDef = TypedDict(
+    "GetSupplyChainPolicyExceptionResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "exception": SupplyChainPolicyExceptionOutputTypeDef,
+        "status": ExceptionStatusType,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "tags": dict[str, str],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+UpdateSupplyChainPolicyExceptionResponseTypeDef = TypedDict(
+    "UpdateSupplyChainPolicyExceptionResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "exception": SupplyChainPolicyExceptionOutputTypeDef,
+        "status": ExceptionStatusType,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
 
 class UpdateCollectorInputTypeDef(TypedDict):
     collectorId: str
     name: NotRequired[str]
     kubernetesClusterRole: NotRequired[KubernetesClusterRoleUpdateTypeDef]
 
+class ListDecisionEvidenceResponseTypeDef(TypedDict):
+    evidence: list[DecisionEvidenceTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
 class PatchDeliveryTypeDef(TypedDict):
     status: DeliveryStatusType
     updatedAt: datetime
     target: NotRequired[DestinationTargetTypeDef]
+    changeRequest: NotRequired[DeliveredChangeRequestTypeDef]
 
 class EnvironmentConfigurationTypeDef(TypedDict):
     network: NotRequired[EnvironmentNetworkConfigurationUnionTypeDef]
     scanFrequency: NotRequired[str]
     patchCreationPolicy: NotRequired[PatchCreationPolicyType]
+    focusMode: NotRequired[FocusModeType]
+    issueBudget: NotRequired[IssueBudgetTypeDef]
 
 class CodeConfigurationDetailsTypeDef(TypedDict):
     collectorDetails: NotRequired[CollectorDetailsTypeDef]
@@ -1024,6 +1460,7 @@ GetCodeFindingOutputTypeDef = TypedDict(
         "duplicateOfIssueId": str,
         "createdIssueId": str,
         "completedAt": datetime,
+        "notPursuedReason": NotPursuedReasonType,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -1038,6 +1475,15 @@ class ProviderConfigurationTypeDef(TypedDict):
     gitlab: NotRequired[GitLabConfigurationTypeDef]
     s3: NotRequired[S3ConfigurationTypeDef]
 
+SupplyChainPolicyExceptionUnionTypeDef = Union[
+    SupplyChainPolicyExceptionTypeDef, SupplyChainPolicyExceptionOutputTypeDef
+]
+
+class ListSupplyChainPoliciesResponseTypeDef(TypedDict):
+    policies: list[PolicyListEntryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
 class GetIntegrationOutputTypeDef(TypedDict):
     integrationId: str
     integrationArn: str
@@ -1046,6 +1492,8 @@ class GetIntegrationOutputTypeDef(TypedDict):
     providerDetails: ProviderDetailsTypeDef
     createdAt: datetime
     updatedAt: datetime
+    kmsKeyId: str
+    tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class IntegrationSummaryTypeDef(TypedDict):
@@ -1056,6 +1504,7 @@ class IntegrationSummaryTypeDef(TypedDict):
     providerDetails: ProviderDetailsTypeDef
     createdAt: datetime
     updatedAt: datetime
+    kmsKeyId: NotRequired[str]
 
 class UpdateIntegrationOutputTypeDef(TypedDict):
     integrationId: str
@@ -1089,6 +1538,14 @@ class ValidationExecutedProofTypeDef(TypedDict):
     code: ValidationProofCodeTypeDef
     output: NotRequired[ValidationProofOutputTypeDef]
     observedEffect: NotRequired[ExploitEffectType]
+    setting: NotRequired[ValidationProofSettingTypeDef]
+    resultMaterials: NotRequired[list[ValidationProofResultMaterialTypeDef]]
+
+class DenyWhenOutputTypeDef(TypedDict):
+    allOf: list[ConditionOutputTypeDef]
+
+class DenyWhenTypeDef(TypedDict):
+    allOf: Sequence[ConditionTypeDef]
 
 PatchBodyTypeDef = TypedDict(
     "PatchBodyTypeDef",
@@ -1112,6 +1569,21 @@ class CreateIntegrationInputTypeDef(TypedDict):
     name: str
     providerConfiguration: ProviderConfigurationTypeDef
     clientToken: NotRequired[str]
+    kmsKeyId: NotRequired[str]
+    tags: NotRequired[Mapping[str, str]]
+
+class CreateSupplyChainPolicyExceptionRequestTypeDef(TypedDict):
+    exception: SupplyChainPolicyExceptionUnionTypeDef
+    tags: NotRequired[Mapping[str, str]]
+    clientToken: NotRequired[str]
+
+UpdateSupplyChainPolicyExceptionRequestTypeDef = TypedDict(
+    "UpdateSupplyChainPolicyExceptionRequestTypeDef",
+    {
+        "id": str,
+        "exception": SupplyChainPolicyExceptionUnionTypeDef,
+    },
+)
 
 class ListIntegrationsOutputTypeDef(TypedDict):
     items: list[IntegrationSummaryTypeDef]
@@ -1131,6 +1603,16 @@ class ValidationEvidenceBodyTypeDef(TypedDict):
     executedProof: NotRequired[ValidationExecutedProofTypeDef]
     sourceAnalysis: NotRequired[ValidationSourceAnalysisTypeDef]
     perFindingResults: NotRequired[list[PerFindingResultTypeDef]]
+
+class RuleOutputTypeDef(TypedDict):
+    ruleId: str
+    enforcementMode: PolicyEnforcementModeType
+    denyWhen: DenyWhenOutputTypeDef
+
+class RuleTypeDef(TypedDict):
+    ruleId: str
+    enforcementMode: PolicyEnforcementModeType
+    denyWhen: DenyWhenTypeDef
 
 class CreateCodeConfigurationTypeDef(TypedDict):
     sourceConfiguration: NotRequired[EnvironmentSourceConfigurationUnionTypeDef]
@@ -1170,6 +1652,16 @@ class IssueArtifactBodyTypeDef(TypedDict):
     patch: NotRequired[PatchBodyTypeDef]
     raw: NotRequired[str]
 
+class SupplyChainPolicyOutputTypeDef(TypedDict):
+    name: str
+    rules: list[RuleOutputTypeDef]
+    description: NotRequired[str]
+
+class SupplyChainPolicyTypeDef(TypedDict):
+    name: str
+    rules: Sequence[RuleTypeDef]
+    description: NotRequired[str]
+
 class CreateEnvironmentConfigurationTypeDef(TypedDict):
     codeConfiguration: NotRequired[CreateCodeConfigurationTypeDef]
 
@@ -1186,6 +1678,53 @@ class GetCodeIssueArtifactOutputTypeDef(TypedDict):
     createdAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
+CreateSupplyChainPolicyResponseTypeDef = TypedDict(
+    "CreateSupplyChainPolicyResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "policy": SupplyChainPolicyOutputTypeDef,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "tags": dict[str, str],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+GetSupplyChainManagedPolicyResponseTypeDef = TypedDict(
+    "GetSupplyChainManagedPolicyResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "managedBy": str,
+        "policy": SupplyChainPolicyOutputTypeDef,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+GetSupplyChainPolicyResponseTypeDef = TypedDict(
+    "GetSupplyChainPolicyResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "policy": SupplyChainPolicyOutputTypeDef,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "tags": dict[str, str],
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+UpdateSupplyChainPolicyResponseTypeDef = TypedDict(
+    "UpdateSupplyChainPolicyResponseTypeDef",
+    {
+        "id": str,
+        "arn": str,
+        "policy": SupplyChainPolicyOutputTypeDef,
+        "createdAt": datetime,
+        "updatedAt": datetime,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+SupplyChainPolicyUnionTypeDef = Union[SupplyChainPolicyTypeDef, SupplyChainPolicyOutputTypeDef]
+
 class CreateEnvironmentInputTypeDef(TypedDict):
     name: str
     configuration: NotRequired[CreateEnvironmentConfigurationTypeDef]
@@ -1194,3 +1733,16 @@ class UpdateEnvironmentInputTypeDef(TypedDict):
     environmentId: str
     name: NotRequired[str]
     configuration: NotRequired[UpdateEnvironmentConfigurationTypeDef]
+
+class CreateSupplyChainPolicyRequestTypeDef(TypedDict):
+    policy: SupplyChainPolicyUnionTypeDef
+    tags: NotRequired[Mapping[str, str]]
+    clientToken: NotRequired[str]
+
+UpdateSupplyChainPolicyRequestTypeDef = TypedDict(
+    "UpdateSupplyChainPolicyRequestTypeDef",
+    {
+        "id": str,
+        "policy": SupplyChainPolicyUnionTypeDef,
+    },
+)

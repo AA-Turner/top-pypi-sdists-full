@@ -17,8 +17,7 @@ T = TypeVar("T", bound="GetAdsMatchingPageResponse200")
 class GetAdsMatchingPageResponse200:
     """
     Attributes:
-        data (AdsMatchingPage): One matching landing page for one ad group on a site hosted with us (za-N6, docs/1006
-            §94).
+        data (AdsMatchingPage): One matching landing page for one ad group on a site hosted with us (za-N6).
     """
 
     data: AdsMatchingPage

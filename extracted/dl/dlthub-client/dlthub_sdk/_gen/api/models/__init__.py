@@ -68,6 +68,8 @@ from .pipeline_run_status import PipelineRunStatus
 from .pipeline_run_summary_response import PipelineRunSummaryResponse
 from .principal_kind import PrincipalKind
 from .recent_job_run_response import RecentJobRunResponse
+from .retry_policy_response import RetryPolicyResponse
+from .run_exit_reason import RunExitReason
 from .run_mode import RunMode
 from .run_provider import RunProvider
 from .run_status import RunStatus
@@ -177,6 +179,8 @@ __all__ = (
     "PipelineRunSummaryResponse",
     "PrincipalKind",
     "RecentJobRunResponse",
+    "RetryPolicyResponse",
+    "RunExitReason",
     "RunMode",
     "RunProvider",
     "RunStatus",

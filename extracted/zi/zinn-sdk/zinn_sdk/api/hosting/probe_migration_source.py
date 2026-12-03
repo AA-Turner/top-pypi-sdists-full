@@ -122,7 +122,7 @@ def sync_detailed(
     the control panel accepted the login but SSH and FTP both refused it (the password is right; SSH or
     FTP access is off for the account). When only SSH refuses (or the login has no shell and no SFTP),
     files move over FTP and the database is read through the same one-time PHP helper an `ftp` source
-    uses (docs/1296), deleted straight after and verified gone over FTP; when the helper cannot read it,
+    uses, deleted straight after and verified gone over FTP; when the helper cannot read it,
     `unavailable` names the helper's reason. What does not fit in this request (the walk, the helper) is
     deferred to the job and the preview says `truncated`.
 
@@ -136,7 +136,7 @@ def sync_detailed(
     422 (with the same codes) this call used to return.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MigrationCredentials): Where to pull from, and how to sign in. ⛔⛔ **These are live
             credentials for a third party's production server.** They are written straight to the
@@ -196,7 +196,7 @@ def sync(
     the control panel accepted the login but SSH and FTP both refused it (the password is right; SSH or
     FTP access is off for the account). When only SSH refuses (or the login has no shell and no SFTP),
     files move over FTP and the database is read through the same one-time PHP helper an `ftp` source
-    uses (docs/1296), deleted straight after and verified gone over FTP; when the helper cannot read it,
+    uses, deleted straight after and verified gone over FTP; when the helper cannot read it,
     `unavailable` names the helper's reason. What does not fit in this request (the walk, the helper) is
     deferred to the job and the preview says `truncated`.
 
@@ -210,7 +210,7 @@ def sync(
     422 (with the same codes) this call used to return.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MigrationCredentials): Where to pull from, and how to sign in. ⛔⛔ **These are live
             credentials for a third party's production server.** They are written straight to the
@@ -265,7 +265,7 @@ async def asyncio_detailed(
     the control panel accepted the login but SSH and FTP both refused it (the password is right; SSH or
     FTP access is off for the account). When only SSH refuses (or the login has no shell and no SFTP),
     files move over FTP and the database is read through the same one-time PHP helper an `ftp` source
-    uses (docs/1296), deleted straight after and verified gone over FTP; when the helper cannot read it,
+    uses, deleted straight after and verified gone over FTP; when the helper cannot read it,
     `unavailable` names the helper's reason. What does not fit in this request (the walk, the helper) is
     deferred to the job and the preview says `truncated`.
 
@@ -279,7 +279,7 @@ async def asyncio_detailed(
     422 (with the same codes) this call used to return.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MigrationCredentials): Where to pull from, and how to sign in. ⛔⛔ **These are live
             credentials for a third party's production server.** They are written straight to the
@@ -337,7 +337,7 @@ async def asyncio(
     the control panel accepted the login but SSH and FTP both refused it (the password is right; SSH or
     FTP access is off for the account). When only SSH refuses (or the login has no shell and no SFTP),
     files move over FTP and the database is read through the same one-time PHP helper an `ftp` source
-    uses (docs/1296), deleted straight after and verified gone over FTP; when the helper cannot read it,
+    uses, deleted straight after and verified gone over FTP; when the helper cannot read it,
     `unavailable` names the helper's reason. What does not fit in this request (the walk, the helper) is
     deferred to the job and the preview says `truncated`.
 
@@ -351,7 +351,7 @@ async def asyncio(
     422 (with the same codes) this call used to return.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MigrationCredentials): Where to pull from, and how to sign in. ⛔⛔ **These are live
             credentials for a third party's production server.** They are written straight to the

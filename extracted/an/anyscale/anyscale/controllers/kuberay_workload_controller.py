@@ -11,7 +11,7 @@ from anyscale.controllers.base_controller import BaseController
 
 
 class KuberayWorkloadController(BaseController):
-    """Submits KubeRay workloads (RayJob CRs) to the platform via /create."""
+    """Submits KubeRay workloads (RayJob, RayCluster and RayService CRs) via /create."""
 
     def __init__(
         self,

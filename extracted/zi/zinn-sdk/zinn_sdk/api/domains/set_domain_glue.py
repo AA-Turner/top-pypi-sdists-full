@@ -104,7 +104,7 @@ def sync_detailed(
     record as READ BACK from the registry. Audit-logged (`domain.glue.set`).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GlueRecord): A nameserver host inside the domain and the address(es) the registry
             holds for it.
@@ -143,7 +143,7 @@ def sync(
     record as READ BACK from the registry. Audit-logged (`domain.glue.set`).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GlueRecord): A nameserver host inside the domain and the address(es) the registry
             holds for it.
@@ -177,7 +177,7 @@ async def asyncio_detailed(
     record as READ BACK from the registry. Audit-logged (`domain.glue.set`).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GlueRecord): A nameserver host inside the domain and the address(es) the registry
             holds for it.
@@ -214,7 +214,7 @@ async def asyncio(
     record as READ BACK from the registry. Audit-logged (`domain.glue.set`).
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (GlueRecord): A nameserver host inside the domain and the address(es) the registry
             holds for it.

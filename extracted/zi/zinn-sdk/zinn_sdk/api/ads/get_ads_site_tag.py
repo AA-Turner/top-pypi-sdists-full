@@ -69,7 +69,7 @@ def sync_detailed(
 ) -> Response[AdsSiteTag | Error]:
     """One site tag with its install code.
 
-     Gated on `ads.view` (docs/1006 §84). Another organisation's tag is a `404`.
+     Gated on `ads.view`. Another organisation's tag is a `404`.
 
     Args:
         tag_id (UUID):
@@ -100,7 +100,7 @@ def sync(
 ) -> AdsSiteTag | Error | None:
     """One site tag with its install code.
 
-     Gated on `ads.view` (docs/1006 §84). Another organisation's tag is a `404`.
+     Gated on `ads.view`. Another organisation's tag is a `404`.
 
     Args:
         tag_id (UUID):
@@ -126,7 +126,7 @@ async def asyncio_detailed(
 ) -> Response[AdsSiteTag | Error]:
     """One site tag with its install code.
 
-     Gated on `ads.view` (docs/1006 §84). Another organisation's tag is a `404`.
+     Gated on `ads.view`. Another organisation's tag is a `404`.
 
     Args:
         tag_id (UUID):
@@ -155,7 +155,7 @@ async def asyncio(
 ) -> AdsSiteTag | Error | None:
     """One site tag with its install code.
 
-     Gated on `ads.view` (docs/1006 §84). Another organisation's tag is a `404`.
+     Gated on `ads.view`. Another organisation's tag is a `404`.
 
     Args:
         tag_id (UUID):

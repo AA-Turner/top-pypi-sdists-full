@@ -405,7 +405,7 @@ class UnloadModelRequest(_message.Message):
     def __init__(self, model_id: _Optional[str] = ..., seq_id: _Optional[int] = ...) -> None: ...
 
 class ForwardBackwardInput(_message.Message):
-    __slots__ = ("data", "loss_fn", "loss_fn_config", "gradient_accumulation", "init_gradients", "compute_expert_flip_metric", "force_routing_replay", "resolved_images")
+    __slots__ = ("data", "loss_fn", "loss_fn_config", "gradient_accumulation", "init_gradients", "compute_expert_flip_metric", "force_routing_replay", "resolved_images", "routing_replay_fallback", "allow_routing_fallback", "routing_chunks")
     class LossFnConfigEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -420,6 +420,13 @@ class ForwardBackwardInput(_message.Message):
         key: str
         value: bytes
         def __init__(self, key: _Optional[str] = ..., value: _Optional[bytes] = ...) -> None: ...
+    class RoutingChunksEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: int
+        value: RoutingChunkList
+        def __init__(self, key: _Optional[int] = ..., value: _Optional[_Union[RoutingChunkList, _Mapping]] = ...) -> None: ...
     DATA_FIELD_NUMBER: _ClassVar[int]
     LOSS_FN_FIELD_NUMBER: _ClassVar[int]
     LOSS_FN_CONFIG_FIELD_NUMBER: _ClassVar[int]
@@ -428,6 +435,9 @@ class ForwardBackwardInput(_message.Message):
     COMPUTE_EXPERT_FLIP_METRIC_FIELD_NUMBER: _ClassVar[int]
     FORCE_ROUTING_REPLAY_FIELD_NUMBER: _ClassVar[int]
     RESOLVED_IMAGES_FIELD_NUMBER: _ClassVar[int]
+    ROUTING_REPLAY_FALLBACK_FIELD_NUMBER: _ClassVar[int]
+    ALLOW_ROUTING_FALLBACK_FIELD_NUMBER: _ClassVar[int]
+    ROUTING_CHUNKS_FIELD_NUMBER: _ClassVar[int]
     data: _containers.RepeatedCompositeFieldContainer[Datum]
     loss_fn: str
     loss_fn_config: _containers.ScalarMap[str, float]
@@ -436,7 +446,24 @@ class ForwardBackwardInput(_message.Message):
     compute_expert_flip_metric: bool
     force_routing_replay: str
     resolved_images: _containers.ScalarMap[str, bytes]
-    def __init__(self, data: _Optional[_Iterable[_Union[Datum, _Mapping]]] = ..., loss_fn: _Optional[str] = ..., loss_fn_config: _Optional[_Mapping[str, float]] = ..., gradient_accumulation: bool = ..., init_gradients: bool = ..., compute_expert_flip_metric: bool = ..., force_routing_replay: _Optional[str] = ..., resolved_images: _Optional[_Mapping[str, bytes]] = ...) -> None: ...
+    routing_replay_fallback: RoutingReplayFallback
+    allow_routing_fallback: bool
+    routing_chunks: _containers.MessageMap[int, RoutingChunkList]
+    def __init__(self, data: _Optional[_Iterable[_Union[Datum, _Mapping]]] = ..., loss_fn: _Optional[str] = ..., loss_fn_config: _Optional[_Mapping[str, float]] = ..., gradient_accumulation: bool = ..., init_gradients: bool = ..., compute_expert_flip_metric: bool = ..., force_routing_replay: _Optional[str] = ..., resolved_images: _Optional[_Mapping[str, bytes]] = ..., routing_replay_fallback: _Optional[_Union[RoutingReplayFallback, _Mapping]] = ..., allow_routing_fallback: bool = ..., routing_chunks: _Optional[_Mapping[int, RoutingChunkList]] = ...) -> None: ...
+
+class RoutingChunkList(_message.Message):
+    __slots__ = ("handles",)
+    HANDLES_FIELD_NUMBER: _ClassVar[int]
+    handles: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, handles: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class RoutingReplayFallback(_message.Message):
+    __slots__ = ("force_routing_replay", "compute_expert_flip_metric")
+    FORCE_ROUTING_REPLAY_FIELD_NUMBER: _ClassVar[int]
+    COMPUTE_EXPERT_FLIP_METRIC_FIELD_NUMBER: _ClassVar[int]
+    force_routing_replay: str
+    compute_expert_flip_metric: bool
+    def __init__(self, force_routing_replay: _Optional[str] = ..., compute_expert_flip_metric: bool = ...) -> None: ...
 
 class ForwardRequest(_message.Message):
     __slots__ = ("model_id", "seq_id", "forward_input", "expected_policy_id")
@@ -511,16 +538,18 @@ class OptimStepRequest(_message.Message):
     def __init__(self, model_id: _Optional[str] = ..., seq_id: _Optional[int] = ..., adam_params: _Optional[_Union[AdamParams, _Mapping]] = ..., expected_policy_id: _Optional[str] = ..., idempotency_key: _Optional[str] = ...) -> None: ...
 
 class LoadWeightsRequest(_message.Message):
-    __slots__ = ("model_id", "seq_id", "path", "optimizer")
+    __slots__ = ("model_id", "seq_id", "path", "optimizer", "drop_untrainable_modules")
     MODEL_ID_FIELD_NUMBER: _ClassVar[int]
     SEQ_ID_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     OPTIMIZER_FIELD_NUMBER: _ClassVar[int]
+    DROP_UNTRAINABLE_MODULES_FIELD_NUMBER: _ClassVar[int]
     model_id: str
     seq_id: int
     path: str
     optimizer: bool
-    def __init__(self, model_id: _Optional[str] = ..., seq_id: _Optional[int] = ..., path: _Optional[str] = ..., optimizer: bool = ...) -> None: ...
+    drop_untrainable_modules: bool
+    def __init__(self, model_id: _Optional[str] = ..., seq_id: _Optional[int] = ..., path: _Optional[str] = ..., optimizer: bool = ..., drop_untrainable_modules: bool = ...) -> None: ...
 
 class SaveWeightsRequest(_message.Message):
     __slots__ = ("model_id", "seq_id", "path", "mode", "ttl_seconds", "immutable", "expected_policy_id", "durable")
@@ -660,14 +689,115 @@ class OptimStepResponse(_message.Message):
     def __init__(self, type: _Optional[str] = ..., metrics: _Optional[_Mapping[str, float]] = ..., policy_version: _Optional[_Union[PolicyVersion, _Mapping]] = ...) -> None: ...
 
 class LoadWeightsResponse(_message.Message):
-    __slots__ = ("type", "path", "policy_version")
+    __slots__ = ("type", "path", "policy_version", "import_report")
     TYPE_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     POLICY_VERSION_FIELD_NUMBER: _ClassVar[int]
+    IMPORT_REPORT_FIELD_NUMBER: _ClassVar[int]
     type: str
     path: str
     policy_version: PolicyVersion
-    def __init__(self, type: _Optional[str] = ..., path: _Optional[str] = ..., policy_version: _Optional[_Union[PolicyVersion, _Mapping]] = ...) -> None: ...
+    import_report: LoadWeightsImportReport
+    def __init__(self, type: _Optional[str] = ..., path: _Optional[str] = ..., policy_version: _Optional[_Union[PolicyVersion, _Mapping]] = ..., import_report: _Optional[_Union[LoadWeightsImportReport, _Mapping]] = ...) -> None: ...
+
+class LoadWeightsImportReport(_message.Message):
+    __slots__ = ("covered_modules", "newly_trained_modules", "dropped_modules")
+    COVERED_MODULES_FIELD_NUMBER: _ClassVar[int]
+    NEWLY_TRAINED_MODULES_FIELD_NUMBER: _ClassVar[int]
+    DROPPED_MODULES_FIELD_NUMBER: _ClassVar[int]
+    covered_modules: int
+    newly_trained_modules: int
+    dropped_modules: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, covered_modules: _Optional[int] = ..., newly_trained_modules: _Optional[int] = ..., dropped_modules: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ImportFileManifest(_message.Message):
+    __slots__ = ("size_bytes", "crc32c", "sha256")
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    CRC32C_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    size_bytes: int
+    crc32c: int
+    sha256: str
+    def __init__(self, size_bytes: _Optional[int] = ..., crc32c: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
+
+class SignedUpload(_message.Message):
+    __slots__ = ("url", "headers")
+    class HeadersEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    URL_FIELD_NUMBER: _ClassVar[int]
+    HEADERS_FIELD_NUMBER: _ClassVar[int]
+    url: str
+    headers: _containers.ScalarMap[str, str]
+    def __init__(self, url: _Optional[str] = ..., headers: _Optional[_Mapping[str, str]] = ...) -> None: ...
+
+class CreateCheckpointImportRequest(_message.Message):
+    __slots__ = ("model_id", "name", "config", "weights", "ttl_seconds", "idempotency_key")
+    MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_FIELD_NUMBER: _ClassVar[int]
+    WEIGHTS_FIELD_NUMBER: _ClassVar[int]
+    TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
+    model_id: str
+    name: str
+    config: ImportFileManifest
+    weights: ImportFileManifest
+    ttl_seconds: int
+    idempotency_key: str
+    def __init__(self, model_id: _Optional[str] = ..., name: _Optional[str] = ..., config: _Optional[_Union[ImportFileManifest, _Mapping]] = ..., weights: _Optional[_Union[ImportFileManifest, _Mapping]] = ..., ttl_seconds: _Optional[int] = ..., idempotency_key: _Optional[str] = ...) -> None: ...
+
+class CreateCheckpointImportResponse(_message.Message):
+    __slots__ = ("import_id", "config_upload", "weights_upload", "expires_at")
+    IMPORT_ID_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_UPLOAD_FIELD_NUMBER: _ClassVar[int]
+    WEIGHTS_UPLOAD_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    import_id: str
+    config_upload: SignedUpload
+    weights_upload: SignedUpload
+    expires_at: _timestamp_pb2.Timestamp
+    def __init__(self, import_id: _Optional[str] = ..., config_upload: _Optional[_Union[SignedUpload, _Mapping]] = ..., weights_upload: _Optional[_Union[SignedUpload, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class CommitCheckpointImportRequest(_message.Message):
+    __slots__ = ("import_id",)
+    IMPORT_ID_FIELD_NUMBER: _ClassVar[int]
+    import_id: str
+    def __init__(self, import_id: _Optional[str] = ...) -> None: ...
+
+class ImportSummary(_message.Message):
+    __slots__ = ("rank", "alpha", "tensor_count", "size_bytes")
+    RANK_FIELD_NUMBER: _ClassVar[int]
+    ALPHA_FIELD_NUMBER: _ClassVar[int]
+    TENSOR_COUNT_FIELD_NUMBER: _ClassVar[int]
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    rank: int
+    alpha: float
+    tensor_count: int
+    size_bytes: int
+    def __init__(self, rank: _Optional[int] = ..., alpha: _Optional[float] = ..., tensor_count: _Optional[int] = ..., size_bytes: _Optional[int] = ...) -> None: ...
+
+class CommitCheckpointImportResponse(_message.Message):
+    __slots__ = ("checkpoint", "summary")
+    CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    checkpoint: Checkpoint
+    summary: ImportSummary
+    def __init__(self, checkpoint: _Optional[_Union[Checkpoint, _Mapping]] = ..., summary: _Optional[_Union[ImportSummary, _Mapping]] = ...) -> None: ...
+
+class AbortCheckpointImportRequest(_message.Message):
+    __slots__ = ("import_id",)
+    IMPORT_ID_FIELD_NUMBER: _ClassVar[int]
+    import_id: str
+    def __init__(self, import_id: _Optional[str] = ...) -> None: ...
+
+class AbortCheckpointImportResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class SaveWeightsResponse(_message.Message):
     __slots__ = ("type", "path", "policy_version")
@@ -738,7 +868,7 @@ class ImageInput(_message.Message):
     def __init__(self, data: _Optional[bytes] = ..., image_handle: _Optional[str] = ...) -> None: ...
 
 class InferencePrompt(_message.Message):
-    __slots__ = ("prompt", "max_tokens", "temperature", "top_p", "top_k", "stop", "seed", "logprobs", "return_prompt_logprobs", "images", "return_expert_routing", "input_ids", "image_inputs", "resolved_image_handles", "return_prompt_token_ids", "kv_cache_namespace", "kv_cache_policy", "top_logprobs_format", "return_sampling_log_mass")
+    __slots__ = ("prompt", "max_tokens", "temperature", "top_p", "top_k", "stop", "seed", "logprobs", "return_prompt_logprobs", "images", "return_expert_routing", "input_ids", "image_inputs", "resolved_image_handles", "return_prompt_token_ids", "kv_cache_namespace", "kv_cache_policy", "top_logprobs_format", "return_sampling_log_mass", "routing_chunk")
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MAX_TOKENS_FIELD_NUMBER: _ClassVar[int]
     TEMPERATURE_FIELD_NUMBER: _ClassVar[int]
@@ -758,6 +888,7 @@ class InferencePrompt(_message.Message):
     KV_CACHE_POLICY_FIELD_NUMBER: _ClassVar[int]
     TOP_LOGPROBS_FORMAT_FIELD_NUMBER: _ClassVar[int]
     RETURN_SAMPLING_LOG_MASS_FIELD_NUMBER: _ClassVar[int]
+    ROUTING_CHUNK_FIELD_NUMBER: _ClassVar[int]
     prompt: str
     max_tokens: int
     temperature: float
@@ -777,7 +908,14 @@ class InferencePrompt(_message.Message):
     kv_cache_policy: KvCachePolicy
     top_logprobs_format: int
     return_sampling_log_mass: bool
-    def __init__(self, prompt: _Optional[str] = ..., max_tokens: _Optional[int] = ..., temperature: _Optional[float] = ..., top_p: _Optional[float] = ..., top_k: _Optional[int] = ..., stop: _Optional[_Iterable[str]] = ..., seed: _Optional[int] = ..., logprobs: _Optional[int] = ..., return_prompt_logprobs: bool = ..., images: _Optional[_Iterable[bytes]] = ..., return_expert_routing: bool = ..., input_ids: _Optional[_Iterable[int]] = ..., image_inputs: _Optional[_Iterable[_Union[ImageInput, _Mapping]]] = ..., resolved_image_handles: _Optional[_Iterable[str]] = ..., return_prompt_token_ids: bool = ..., kv_cache_namespace: _Optional[str] = ..., kv_cache_policy: _Optional[_Union[KvCachePolicy, _Mapping]] = ..., top_logprobs_format: _Optional[int] = ..., return_sampling_log_mass: bool = ...) -> None: ...
+    routing_chunk: RoutingChunk
+    def __init__(self, prompt: _Optional[str] = ..., max_tokens: _Optional[int] = ..., temperature: _Optional[float] = ..., top_p: _Optional[float] = ..., top_k: _Optional[int] = ..., stop: _Optional[_Iterable[str]] = ..., seed: _Optional[int] = ..., logprobs: _Optional[int] = ..., return_prompt_logprobs: bool = ..., images: _Optional[_Iterable[bytes]] = ..., return_expert_routing: bool = ..., input_ids: _Optional[_Iterable[int]] = ..., image_inputs: _Optional[_Iterable[_Union[ImageInput, _Mapping]]] = ..., resolved_image_handles: _Optional[_Iterable[str]] = ..., return_prompt_token_ids: bool = ..., kv_cache_namespace: _Optional[str] = ..., kv_cache_policy: _Optional[_Union[KvCachePolicy, _Mapping]] = ..., top_logprobs_format: _Optional[int] = ..., return_sampling_log_mass: bool = ..., routing_chunk: _Optional[_Union[RoutingChunk, _Mapping]] = ...) -> None: ...
+
+class RoutingChunk(_message.Message):
+    __slots__ = ("start",)
+    START_FIELD_NUMBER: _ClassVar[int]
+    start: int
+    def __init__(self, start: _Optional[int] = ...) -> None: ...
 
 class SampleFromTrainingRequest(_message.Message):
     __slots__ = ("model_id", "prompts", "metrics_type")
@@ -865,7 +1003,7 @@ class InferenceResult(_message.Message):
     def __init__(self, text: _Optional[str] = ..., token_logprobs: _Optional[_Iterable[float]] = ..., tokens: _Optional[_Iterable[str]] = ..., prompt_token_logprobs: _Optional[_Iterable[float]] = ..., token_ids: _Optional[_Iterable[int]] = ..., prompt_token_ids: _Optional[_Iterable[int]] = ..., top_logprobs: _Optional[_Union[_top_logprobs_pb2.TopLogprobs, _Mapping]] = ..., prompt_top_logprobs: _Optional[_Union[_top_logprobs_pb2.TopLogprobs, _Mapping]] = ..., expert_routing: _Optional[_Union[ExpertRouting, _Mapping]] = ..., metrics: _Optional[_Mapping[str, float]] = ..., policy_version: _Optional[_Union[PolicyVersion, _Mapping]] = ..., retained_kv: bool = ..., cached_prompt_tokens: _Optional[int] = ..., prompt_tokens: _Optional[int] = ..., kv_cache_policy_version: _Optional[_Union[PolicyVersion, _Mapping]] = ..., policy_spans: _Optional[_Iterable[_Union[PolicySpan, _Mapping]]] = ..., sampling_log_masses: _Optional[_Iterable[float]] = ...) -> None: ...
 
 class ExpertRouting(_message.Message):
-    __slots__ = ("num_tokens", "num_decoder_layers", "top_k", "layer_indices", "topk_ids", "topk_weights", "routing_handle")
+    __slots__ = ("num_tokens", "num_decoder_layers", "top_k", "layer_indices", "topk_ids", "topk_weights", "routing_handle", "chunk_start", "cached_rows")
     NUM_TOKENS_FIELD_NUMBER: _ClassVar[int]
     NUM_DECODER_LAYERS_FIELD_NUMBER: _ClassVar[int]
     TOP_K_FIELD_NUMBER: _ClassVar[int]
@@ -873,6 +1011,8 @@ class ExpertRouting(_message.Message):
     TOPK_IDS_FIELD_NUMBER: _ClassVar[int]
     TOPK_WEIGHTS_FIELD_NUMBER: _ClassVar[int]
     ROUTING_HANDLE_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_START_FIELD_NUMBER: _ClassVar[int]
+    CACHED_ROWS_FIELD_NUMBER: _ClassVar[int]
     num_tokens: int
     num_decoder_layers: int
     top_k: int
@@ -880,7 +1020,9 @@ class ExpertRouting(_message.Message):
     topk_ids: bytes
     topk_weights: bytes
     routing_handle: str
-    def __init__(self, num_tokens: _Optional[int] = ..., num_decoder_layers: _Optional[int] = ..., top_k: _Optional[int] = ..., layer_indices: _Optional[_Iterable[int]] = ..., topk_ids: _Optional[bytes] = ..., topk_weights: _Optional[bytes] = ..., routing_handle: _Optional[str] = ...) -> None: ...
+    chunk_start: int
+    cached_rows: int
+    def __init__(self, num_tokens: _Optional[int] = ..., num_decoder_layers: _Optional[int] = ..., top_k: _Optional[int] = ..., layer_indices: _Optional[_Iterable[int]] = ..., topk_ids: _Optional[bytes] = ..., topk_weights: _Optional[bytes] = ..., routing_handle: _Optional[str] = ..., chunk_start: _Optional[int] = ..., cached_rows: _Optional[int] = ...) -> None: ...
 
 class InferenceResponse(_message.Message):
     __slots__ = ("results", "usage", "metrics")
@@ -1002,3 +1144,79 @@ class SamplingRetrievalError(_message.Message):
     code: int
     message: str
     def __init__(self, code: _Optional[int] = ..., message: _Optional[str] = ...) -> None: ...
+
+class SamplingSubscriptionRequest(_message.Message):
+    __slots__ = ("open", "watch", "forget", "credit")
+    OPEN_FIELD_NUMBER: _ClassVar[int]
+    WATCH_FIELD_NUMBER: _ClassVar[int]
+    FORGET_FIELD_NUMBER: _ClassVar[int]
+    CREDIT_FIELD_NUMBER: _ClassVar[int]
+    open: SamplingSubscriptionOpen
+    watch: SamplingHandles
+    forget: SamplingHandles
+    credit: SamplingCredit
+    def __init__(self, open: _Optional[_Union[SamplingSubscriptionOpen, _Mapping]] = ..., watch: _Optional[_Union[SamplingHandles, _Mapping]] = ..., forget: _Optional[_Union[SamplingHandles, _Mapping]] = ..., credit: _Optional[_Union[SamplingCredit, _Mapping]] = ...) -> None: ...
+
+class SamplingSubscriptionOpen(_message.Message):
+    __slots__ = ("model_id", "credit_bytes", "max_duration_seconds")
+    MODEL_ID_FIELD_NUMBER: _ClassVar[int]
+    CREDIT_BYTES_FIELD_NUMBER: _ClassVar[int]
+    MAX_DURATION_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    model_id: str
+    credit_bytes: int
+    max_duration_seconds: int
+    def __init__(self, model_id: _Optional[str] = ..., credit_bytes: _Optional[int] = ..., max_duration_seconds: _Optional[int] = ...) -> None: ...
+
+class SamplingHandles(_message.Message):
+    __slots__ = ("request_ids",)
+    REQUEST_IDS_FIELD_NUMBER: _ClassVar[int]
+    request_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, request_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SamplingCredit(_message.Message):
+    __slots__ = ("bytes", "delivered")
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_FIELD_NUMBER: _ClassVar[int]
+    bytes: int
+    delivered: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, bytes: _Optional[int] = ..., delivered: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SamplingSubscriptionResponse(_message.Message):
+    __slots__ = ("result", "credit", "heartbeat", "start", "too_large", "queued_ms")
+    RESULT_FIELD_NUMBER: _ClassVar[int]
+    CREDIT_FIELD_NUMBER: _ClassVar[int]
+    HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
+    TOO_LARGE_FIELD_NUMBER: _ClassVar[int]
+    QUEUED_MS_FIELD_NUMBER: _ClassVar[int]
+    result: SamplingResult
+    credit: SamplingCreditReport
+    heartbeat: SamplingSubscriptionHeartbeat
+    start: SamplingResultStart
+    too_large: SamplingResultStart
+    queued_ms: int
+    def __init__(self, result: _Optional[_Union[SamplingResult, _Mapping]] = ..., credit: _Optional[_Union[SamplingCreditReport, _Mapping]] = ..., heartbeat: _Optional[_Union[SamplingSubscriptionHeartbeat, _Mapping]] = ..., start: _Optional[_Union[SamplingResultStart, _Mapping]] = ..., too_large: _Optional[_Union[SamplingResultStart, _Mapping]] = ..., queued_ms: _Optional[int] = ...) -> None: ...
+
+class SamplingCreditReport(_message.Message):
+    __slots__ = ("released_bytes", "needed_bytes")
+    RELEASED_BYTES_FIELD_NUMBER: _ClassVar[int]
+    NEEDED_BYTES_FIELD_NUMBER: _ClassVar[int]
+    released_bytes: int
+    needed_bytes: int
+    def __init__(self, released_bytes: _Optional[int] = ..., needed_bytes: _Optional[int] = ...) -> None: ...
+
+class SamplingSubscriptionHeartbeat(_message.Message):
+    __slots__ = ("watched", "staged")
+    WATCHED_FIELD_NUMBER: _ClassVar[int]
+    STAGED_FIELD_NUMBER: _ClassVar[int]
+    watched: int
+    staged: int
+    def __init__(self, watched: _Optional[int] = ..., staged: _Optional[int] = ...) -> None: ...
+
+class SamplingResultStart(_message.Message):
+    __slots__ = ("request_id", "bytes")
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    bytes: int
+    def __init__(self, request_id: _Optional[str] = ..., bytes: _Optional[int] = ...) -> None: ...

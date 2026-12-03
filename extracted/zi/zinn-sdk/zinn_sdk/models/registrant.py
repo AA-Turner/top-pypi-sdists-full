@@ -13,9 +13,8 @@ T = TypeVar("T", bound="Registrant")
 
 @_attrs_define
 class Registrant:
-    """Who a domain is registered to — the ICANN registrant (docs/803). Validated as a registrar would: every field except
-    `org_name` and `state` is required, `country` is ISO 3166-1 alpha-2, and `phone` must be international with its
-    country code.
+    """Who a domain is registered to — the ICANN registrant. Validated as a registrar would: every field except `org_name`
+    and `state` is required, `country` is ISO 3166-1 alpha-2, and `phone` must be international with its country code.
 
         Attributes:
             first (str):

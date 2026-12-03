@@ -1,7 +1,9 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.principal_access_items_item_reasons_item import PrincipalAccessItemsItemReasonsItem
@@ -18,12 +20,14 @@ class PrincipalAccessItemsItem:
         path (str):
         write (bool):
         reasons (List['PrincipalAccessItemsItemReasonsItem']):
+        blocked (Union[Unset, str]): why the caller cannot change the principal's own grant; set only where there is one
     """
 
     kind: str
     path: str
     write: bool
     reasons: List["PrincipalAccessItemsItemReasonsItem"]
+    blocked: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -36,6 +40,8 @@ class PrincipalAccessItemsItem:
 
             reasons.append(reasons_item)
 
+        blocked = self.blocked
+
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -46,6 +52,8 @@ class PrincipalAccessItemsItem:
                 "reasons": reasons,
             }
         )
+        if blocked is not UNSET:
+            field_dict["blocked"] = blocked
 
         return field_dict
 
@@ -67,11 +75,14 @@ class PrincipalAccessItemsItem:
 
             reasons.append(reasons_item)
 
+        blocked = d.pop("blocked", UNSET)
+
         principal_access_items_item = cls(
             kind=kind,
             path=path,
             write=write,
             reasons=reasons,
+            blocked=blocked,
         )
 
         principal_access_items_item.additional_properties = d

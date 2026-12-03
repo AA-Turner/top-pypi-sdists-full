@@ -12,6 +12,7 @@ import threading
 import urllib.request
 import urllib.error
 import urllib.parse
+import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, Dict, Any, Tuple, List, Sequence
 from tokensafe.license_manager import LicenseManager
@@ -31,6 +32,16 @@ class TeamCache:
     # every prompt on the hot path.
     _miss_cache: Dict[Tuple[str, str, str], float] = {}
     _MISS_TTL_SEC: float = 60.0
+    # Values pulled by prefetch(): a later get() for the same key answers
+    # locally instead of paying another round-trip.
+    _prefetch_cache: Dict[Tuple[str, str, str], Tuple[float, str]] = {}
+    _PREFETCH_TTL_SEC: float = 60.0
+    # Client-side traffic counters for the team dashboard (audit §7.8): only
+    # the client knows hit/miss and how long a lookup actually took.
+    _metrics: Dict[str, Dict[str, float]] = {}
+    _metrics_lock = threading.Lock()
+    _metrics_reported_at: float = 0.0
+    _METRICS_MIN_INTERVAL_SEC: float = 300.0
 
     ALLOWED_CACHE_TYPES = frozenset({
         "PROMPT", "PROMPT_TMPL", "SKELETON", "ARCH_INDEX",
@@ -85,13 +96,80 @@ class TeamCache:
     # global: a distilled prompt is useful across projects.
     REPO_SCOPED_TYPES = frozenset({"SKELETON", "ARCH_INDEX", "TEAM_MISTAKE"})
 
+    _repo_scope_cache: Dict[str, str] = {}
+
+    @classmethod
+    def _git(cls, *args: str) -> str:
+        try:
+            out = subprocess.run(
+                ["git", *args], capture_output=True, text=True, timeout=2.0, cwd=os.getcwd(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if out.returncode != 0:
+            return ""
+        return out.stdout.strip()
+
+    @staticmethod
+    def _normalize_remote(url: str) -> str:
+        """Normalises a git remote so every clone of a repo shares one namespace."""
+        url = (url or "").strip()
+        if not url:
+            return ""
+        # scp-like git@host:org/repo -> ssh://git@host/org/repo
+        if "://" not in url and ":" in url and not url.startswith("/"):
+            user_host, path = url.split(":", 1)
+            if "@" in user_host or "." in user_host.split("@")[-1]:
+                url = "ssh://%s/%s" % (user_host, path)
+        parsed = urllib.parse.urlsplit(url)
+        if not parsed.scheme:
+            return url.rstrip("/")
+        host = (parsed.hostname or "").lower()
+        path = parsed.path.rstrip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        if parsed.port:
+            host = "%s:%d" % (host, parsed.port)
+        # Scheme is deliberately dropped: an ssh checkout and an https checkout
+        # of the same repository must land in the same namespace.
+        return "%s%s" % (host, path)
+
+    @classmethod
+    def _repo_identity(cls) -> str:
+        """Remote URL + default branch: the namespace is stable across machines.
+
+        A cwd hash made every clone and every second workstation a separate
+        namespace, so a team never shared skeletons for the same repository.
+        """
+        root = cls._git("rev-parse", "--show-toplevel")
+        if not root:
+            try:
+                root = os.path.realpath(os.getcwd())
+            except OSError:
+                return ""
+        remote = cls._normalize_remote(cls._git("config", "--get", "remote.origin.url"))
+        branch = cls._git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+        if branch.startswith("origin/"):
+            branch = branch[len("origin/"):]
+        if not branch:
+            branch = cls._git("rev-parse", "--abbrev-ref", "HEAD")
+        if remote:
+            return "%s#%s" % (remote, branch or "HEAD")
+        # Local-only repository: the path is the only stable identity.
+        return "local:%s" % root
+
     @classmethod
     def _repo_scope(cls) -> str:
-        try:
-            root = os.path.realpath(os.getcwd())
-        except OSError:
-            return ""
-        return hashlib.sha256(root.encode("utf-8", "ignore")).hexdigest()[:16]
+        cwd = os.getcwd()
+        cached = cls._repo_scope_cache.get(cwd)
+        if cached is not None:
+            return cached
+        identity = cls._repo_identity()
+        scope = hashlib.sha256(identity.encode("utf-8", "ignore")).hexdigest()[:16] if identity else ""
+        if len(cls._repo_scope_cache) > 64:
+            cls._repo_scope_cache.clear()
+        cls._repo_scope_cache[cwd] = scope
+        return scope
 
     @classmethod
     def scoped_key(cls, cache_type: str, key_text: str) -> str:
@@ -135,6 +213,12 @@ class TeamCache:
         h = cls.hash_key(cls.scoped_key(norm_type, key_text))
         miss_key = (norm_type, h, lic_key or "")
         now = time.time()
+        prefetched = cls._prefetch_cache.get(miss_key)
+        if prefetched is not None:
+            expires_at, value = prefetched
+            if expires_at > now:
+                return value
+            cls._prefetch_cache.pop(miss_key, None)
         if cls._miss_cache.get(miss_key, 0.0) > now:
             return None
         endpoint = f"{cloud_url}/api/team/cache?type={urllib.parse.quote(norm_type)}&hash={h}"
@@ -148,15 +232,19 @@ class TeamCache:
         )
 
         eff_timeout = cls.DEFAULT_TIMEOUT if timeout is None else max(0.05, float(timeout))
+        started = time.monotonic()
         try:
             with urllib.request.urlopen(req, timeout=eff_timeout, context=shared_ssl_context()) as resp:
                 if resp.status == 200:
                     data = json.loads(resp.read(1_048_576).decode("utf-8"))
                     val = data.get("value") or data.get("cached_value")
                     cls._clear_cooldown(cloud_url)
+                    elapsed_ms = (time.monotonic() - started) * 1000.0
                     if data.get("hit") and val:
                         cls._miss_cache.pop(miss_key, None)
+                        cls._record_metric(norm_type, True, elapsed_ms, len(str(val).encode("utf-8")))
                         return val
+                    cls._record_metric(norm_type, False, elapsed_ms, 0)
                     if len(cls._miss_cache) > 512:
                         cls._miss_cache.clear()
                     cls._miss_cache[miss_key] = now + cls._MISS_TTL_SEC
@@ -201,6 +289,11 @@ class TeamCache:
             remaining = max(0.05, deadline - time.monotonic())
             return item, cls.get(item[0], item[1], timeout=remaining, lic_key=lic_key)
 
+        if len(lookups) > 1 and not cls._is_in_cooldown(cls._get_cloud_url()):
+            batched = cls._prefetch_impl(lookups, timeout=eff_timeout, lic_key=lic_key)
+            if batched is not None:
+                return batched
+
         with ThreadPoolExecutor(max_workers=min(4, len(lookups))) as pool:
             futures = [pool.submit(_fetch, item) for item in lookups]
             try:
@@ -214,6 +307,221 @@ class TeamCache:
                 # Deadline reached: whatever answered stays, the rest are misses.
                 pass
         return results
+
+    @classmethod
+    def _record_metric(cls, cache_type: str, hit: bool, latency_ms: float, byte_count: int) -> None:
+        norm_type = (cache_type or "").strip().upper()
+        if not norm_type:
+            return
+        with cls._metrics_lock:
+            row = cls._metrics.setdefault(norm_type, {
+                "gets": 0, "hits": 0, "misses": 0, "bytes": 0,
+                "latency_ms_total": 0.0, "latency_ms_max": 0.0,
+            })
+            row["gets"] += 1
+            if hit:
+                row["hits"] += 1
+                row["bytes"] += max(0, int(byte_count))
+            else:
+                row["misses"] += 1
+            if latency_ms > 0:
+                row["latency_ms_total"] += latency_ms
+                row["latency_ms_max"] = max(row["latency_ms_max"], latency_ms)
+
+    @classmethod
+    def metrics_snapshot(cls) -> Dict[str, Dict[str, float]]:
+        with cls._metrics_lock:
+            return {name: dict(row) for name, row in cls._metrics.items()}
+
+    @classmethod
+    def report_metrics(cls, force: bool = False, timeout: Optional[float] = None,
+                       lic_key: Optional[str] = None) -> bool:
+        """Posts accumulated per-type counters to the cloud (dashboard §7.8)."""
+        now = time.time()
+        if not force and now - cls._metrics_reported_at < cls._METRICS_MIN_INTERVAL_SEC:
+            return False
+        with cls._metrics_lock:
+            snapshot = {name: dict(row) for name, row in cls._metrics.items()}
+        if not snapshot:
+            cls._metrics_reported_at = now
+            return False
+        if not lic_key:
+            is_team, resolved_key = cls._is_team_tier()
+            if not is_team:
+                return False
+            lic_key = resolved_key
+        cloud_url = cls._get_cloud_url()
+        if cls._is_in_cooldown(cloud_url):
+            return False
+        samples = []
+        for cache_type, row in snapshot.items():
+            samples.append({
+                "type": cache_type,
+                "gets": int(row.get("gets", 0)),
+                "hits": int(row.get("hits", 0)),
+                "misses": int(row.get("misses", 0)),
+                "bytes": int(row.get("bytes", 0)),
+                "latency_ms_total": int(row.get("latency_ms_total", 0)),
+                "latency_ms_max": int(row.get("latency_ms_max", 0)),
+            })
+        req = urllib.request.Request(
+            f"{cloud_url}/api/team/cache/metrics",
+            data=json.dumps({"samples": samples}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {lic_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "TokenSafe-TeamCache/1.0",
+            },
+        )
+        eff_timeout = cls.DEFAULT_TIMEOUT if timeout is None else max(0.05, float(timeout))
+        try:
+            with urllib.request.urlopen(req, timeout=eff_timeout, context=shared_ssl_context()) as resp:
+                if resp.status != 200:
+                    return False
+        except urllib.error.HTTPError as he:
+            if he.code in (401, 403) or he.code >= 500:
+                cls._trip_cooldown(cloud_url)
+            return False
+        except Exception:
+            return False
+        # Subtract exactly what was sent: a concurrent get() may have added to
+        # the counters while the request was in flight.
+        with cls._metrics_lock:
+            for cache_type, row in snapshot.items():
+                current = cls._metrics.get(cache_type)
+                if current is None:
+                    continue
+                for key in ("gets", "hits", "misses", "bytes"):
+                    current[key] = max(0, current[key] - row[key])
+                for key in ("latency_ms_total", "latency_ms_max"):
+                    current[key] = max(0.0, current[key] - row[key])
+                if not current["gets"] and not current["bytes"]:
+                    cls._metrics.pop(cache_type, None)
+        cls._metrics_reported_at = now
+        return True
+
+    @classmethod
+    def team_dashboard(cls, timeout: Optional[float] = None) -> Dict[str, Any]:
+        """Returns /api/team/cache/stats for the panel, or an offline marker."""
+        is_team, lic_key = cls._is_team_tier()
+        if not is_team:
+            return {"available": False, "reason": "team license required"}
+        cloud_url = cls._get_cloud_url()
+        if cls._is_in_cooldown(cloud_url):
+            return {"available": False, "reason": "cloud unreachable (cooldown)"}
+        req = urllib.request.Request(
+            f"{cloud_url}/api/team/cache/stats",
+            headers={"Authorization": f"Bearer {lic_key}", "User-Agent": "TokenSafe-TeamCache/1.0"},
+        )
+        eff_timeout = max(1.0, float(timeout if timeout is not None else cls.DEFAULT_TIMEOUT))
+        try:
+            with urllib.request.urlopen(req, timeout=eff_timeout, context=shared_ssl_context()) as resp:
+                if resp.status != 200:
+                    return {"available": False, "reason": f"HTTP {resp.status}"}
+                data = json.loads(resp.read(1_048_576).decode("utf-8"))
+        except Exception as exc:
+            return {"available": False, "reason": str(exc)[:160]}
+        if not isinstance(data, dict):
+            return {"available": False, "reason": "unexpected response"}
+        data["available"] = True
+        return data
+
+    @classmethod
+    def _prefetch_impl(
+        cls,
+        lookups: Sequence[Tuple[str, str]],
+        timeout: Optional[float] = None,
+        lic_key: Optional[str] = None,
+    ) -> Optional[Dict[Tuple[str, str], Optional[str]]]:
+        """One batch lookup for up to 20 keys.
+
+        Returns None when the server cannot answer the batch endpoint (an older
+        cloud without /api/team/cache/lookup, or a transport failure): the
+        caller falls back to per-key requests under its own budget.
+        """
+        results: Dict[Tuple[str, str], Optional[str]] = {item: None for item in lookups}
+        if not lookups:
+            return results
+        cloud_url = cls._get_cloud_url()
+
+        wire = []
+        wanted: List[Tuple[Tuple[str, str], str, str]] = []
+        for cache_type, key_text in lookups[:20]:
+            norm_type = (cache_type or "").strip().upper()
+            if norm_type not in cls.ALLOWED_CACHE_TYPES or not key_text:
+                continue
+            h = cls.hash_key(cls.scoped_key(norm_type, key_text))
+            wire.append({"type": norm_type, "hash": h})
+            wanted.append(((cache_type, key_text), norm_type, h))
+        if not wire:
+            return results
+
+        req = urllib.request.Request(
+            f"{cloud_url}/api/team/cache/lookup",
+            data=json.dumps({"lookups": wire}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {lic_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "TokenSafe-TeamCache/1.0",
+            },
+        )
+        eff_timeout = cls.DEFAULT_TIMEOUT if timeout is None else max(0.05, float(timeout))
+        started = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=eff_timeout, context=shared_ssl_context()) as resp:
+                if resp.status != 200:
+                    return None
+                data = json.loads(resp.read(1_048_576).decode("utf-8"))
+        except urllib.error.HTTPError as he:
+            if he.code in (404, 405):
+                # Old cloud without the batch endpoint: per-key requests still work.
+                return None
+            if he.code in (401, 403) or he.code >= 500:
+                cls._trip_cooldown(cloud_url)
+            return None
+        except Exception:
+            cls._trip_cooldown(cloud_url)
+            return None
+
+        cls._clear_cooldown(cloud_url)
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            return None
+        now = time.time()
+        expires_at = now + cls._PREFETCH_TTL_SEC
+        if len(cls._prefetch_cache) > 256:
+            cls._prefetch_cache.clear()
+        per_key_ms = (time.monotonic() - started) * 1000.0 / max(1, len(wire))
+        for (original, norm_type, h), entry in zip(wanted, entries):
+            if not isinstance(entry, dict) or not entry.get("hit"):
+                cls._record_metric(norm_type, False, per_key_ms, 0)
+                continue
+            value = entry.get("value") or entry.get("cached_value")
+            if not isinstance(value, str) or not value:
+                cls._record_metric(norm_type, False, per_key_ms, 0)
+                continue
+            cls._record_metric(norm_type, True, per_key_ms, len(value.encode("utf-8")))
+            cls._prefetch_cache[(norm_type, h, lic_key or "")] = (expires_at, value)
+            results[original] = value
+        return results
+
+    @classmethod
+    def prefetch(
+        cls,
+        lookups: Sequence[Tuple[str, str]],
+        timeout: Optional[float] = None,
+        lic_key: Optional[str] = None,
+    ) -> Dict[Tuple[str, str], Optional[str]]:
+        """Bulk-prefetches cache entries; hits are also cached locally for get()."""
+        if not lic_key:
+            is_team, resolved_key = cls._is_team_tier()
+            if not is_team:
+                return {item: None for item in lookups}
+            lic_key = resolved_key
+        batched = cls._prefetch_impl(lookups, timeout=timeout, lic_key=lic_key)
+        if batched is not None:
+            return batched
+        return {item: None for item in lookups}
 
     @classmethod
     def put(
@@ -242,6 +550,13 @@ class TeamCache:
         norm_type = cache_type.strip().upper()
         if norm_type not in cls.ALLOWED_CACHE_TYPES:
             return
+        # Team policy (audit §7.7): a repo may restrict which types it shares.
+        try:
+            from tokensafe.team_policy import TeamPolicy
+            if not TeamPolicy.is_sync_allowed(norm_type):
+                return
+        except Exception:
+            pass
 
         # Hard bounded payload (256 KiB of UTF-8, not 256k characters: the server
         # counts bytes and a non-ASCII value used to pass here and 413 there).
@@ -262,14 +577,34 @@ class TeamCache:
 
         h = cls.hash_key(cls.scoped_key(norm_type, key_text))
 
+        payload = {
+            "type": norm_type,
+            "hash": h,
+            "value": safe_value,
+            "tokens_saved": max(0, int(tokens_saved or 0)),
+        }
+        # Durable outbox first: one long-lived flusher batches many puts into a
+        # single request instead of opening a connection per put.
+        try:
+            from tokensafe.team_outbox import enqueue, ensure_flusher
+            if enqueue(payload):
+                ensure_flusher()
+                return
+        except Exception:
+            pass
+
         def _worker():
-            payload = {
-                "type": norm_type,
-                "hash": h,
-                "value": safe_value,
-                "tokens_saved": max(0, int(tokens_saved or 0)),
-                "license_key": lic_key
-            }
+            payload = dict(payload)
+            payload["license_key"] = lic_key
+            # Ed25519 provenance: the server verifies the signature against the
+            # public key this member registered, so a shared entry says who
+            # wrote it. Unsigned fallback keeps older clouds working.
+            try:
+                from tokensafe.team_signing import TeamSigning
+                payload.update(TeamSigning.sign_entry(
+                    cloud_url, lic_key, norm_type, h, safe_value, payload["tokens_saved"]))
+            except Exception:
+                pass
             endpoint = f"{cloud_url}/api/team/cache"
             req = urllib.request.Request(
                 endpoint,

@@ -23,8 +23,7 @@ class StoreConnectStatus:
         site_host (str):
         site_url (str):
         integrations (list[str]):
-        languages (list[str]): The languages the store sells in, default first (docs/1297 §12.2): the template languages
-            on offer.
+        languages (list[str]): The languages the store sells in, default first: the template languages on offer.
         plugin_version (str):
         wp_version (str):
         token_hint (str): The token's last four characters.
@@ -35,7 +34,7 @@ class StoreConnectStatus:
         whatsapp_number (None | str): The store's OWN WhatsApp number (E.164), connected through Embedded Signup, for
             the plugin's "message us on WhatsApp" button and the PBS `zinn_ou.whatsapp_link` source. Never the Zinn®
             platform's own number. `null` = no number connected; the plugin hides the button instead of showing a broken
-            link (docs/1297 §15.1).
+            link.
     """
 
     id: UUID

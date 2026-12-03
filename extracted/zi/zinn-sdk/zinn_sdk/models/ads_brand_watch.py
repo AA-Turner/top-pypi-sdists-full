@@ -16,13 +16,12 @@ T = TypeVar("T", bound="AdsBrandWatch")
 
 @_attrs_define
 class AdsBrandWatch:
-    """za-N9 (docs/1006 §80) — a connection's competitor watch: its settings, and the competitors seen bidding on its brand
-    terms.
+    """za-N9 — a connection's competitor watch: its settings, and the competitors seen bidding on its brand terms.
 
-        Attributes:
-            settings (AdsBrandWatchSettings):
-            bidders (list[AdsBrandBidder]):
-            new (int): Alerts not yet marked seen.
+    Attributes:
+        settings (AdsBrandWatchSettings):
+        bidders (list[AdsBrandBidder]):
+        new (int): Alerts not yet marked seen.
     """
 
     settings: AdsBrandWatchSettings

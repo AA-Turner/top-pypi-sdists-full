@@ -740,7 +740,14 @@ INDEX_VERSION = 17
 #   Comments and strings are removed before matching, so an indented
 #   `import` line inside one is not. `files.imports` changes on UNCHANGED
 #   content (the generation-25 shape).
-PARSER_GENERATION = 38
+# 39 (L-383): a plain Scala import `import a.b.C` records C as its name
+#   (it recorded none), and every comma-joined clause of one import line
+#   is an edge (`import a.b.C, c.d.E` recorded only the first).
+#   `files.imports` changes on UNCHANGED content (the generation-25 shape).
+# 40: parameter counts include later parameters after nested parentheses in
+#   tuple defaults and callback types. Stored metrics change on unchanged
+#   content, so indexes and parse caches must use the new generation.
+PARSER_GENERATION = 40
 
 
 @dataclass(frozen=True)

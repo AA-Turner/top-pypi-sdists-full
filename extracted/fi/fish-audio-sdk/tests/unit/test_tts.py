@@ -1,5 +1,6 @@
 """Tests for TTS namespace client."""
 
+import typing
 from unittest.mock import AsyncMock, Mock
 
 import ormsgpack
@@ -8,6 +9,7 @@ import pytest
 from fishaudio.core import AsyncClientWrapper, ClientWrapper, RequestOptions
 from fishaudio.resources.tts import AsyncTTSClient, TTSClient
 from fishaudio.types import Prosody, ReferenceAudio, TTSConfig
+from fishaudio.types.shared import Model
 
 
 @pytest.fixture
@@ -63,7 +65,7 @@ class TestTTSClient:
 
         # Check headers
         assert call_args[1]["headers"]["Content-Type"] == "application/msgpack"
-        assert call_args[1]["headers"]["model"] == "s2.1-pro"  # default model
+        assert call_args[1]["headers"]["model"] == "s3-pro"  # default model
 
         # Check payload was msgpack encoded
         assert "content" in call_args[1]
@@ -85,19 +87,26 @@ class TestTTSClient:
         # Verify request was made correctly
         mock_client_wrapper.request.assert_called_once()
         call_args = mock_client_wrapper.request.call_args
-        assert call_args[1]["headers"]["model"] == "s2.1-pro"
+        assert call_args[1]["headers"]["model"] == "s3-pro"
 
-    def test_convert_with_free_model(self, tts_client, mock_client_wrapper):
-        """Test the free s2.1-pro-free model is sent as the model header."""
+    def test_model_type_names_the_free_tier(self):
+        """The Model type names s3-pro-free and keeps its earlier name."""
+        names = typing.get_args(Model)
+        assert "s3-pro-free" in names
+        assert "s2.1-pro-free" in names
+
+    @pytest.mark.parametrize("model", ["s3-pro-free", "s2.1-pro-free"])
+    def test_convert_with_free_model(self, tts_client, mock_client_wrapper, model):
+        """Test the free model (and its earlier name) is sent unchanged."""
         mock_response = Mock()
         mock_response.iter_bytes.return_value = iter([b"audio"])
         mock_client_wrapper.request.return_value = mock_response
 
-        audio = tts_client.convert(text="Hello world", model="s2.1-pro-free")
+        audio = tts_client.convert(text="Hello world", model=model)
 
         assert audio == b"audio"
         call_args = mock_client_wrapper.request.call_args
-        assert call_args[1]["headers"]["model"] == "s2.1-pro-free"
+        assert call_args[1]["headers"]["model"] == model
 
     def test_convert_with_drama_3(self, tts_client, mock_client_wrapper):
         """Test the drama-3 model is sent as the model header."""
@@ -110,6 +119,18 @@ class TestTTSClient:
         assert audio == b"audio"
         call_args = mock_client_wrapper.request.call_args
         assert call_args[1]["headers"]["model"] == "drama-3"
+
+    def test_convert_with_s3_pro(self, tts_client, mock_client_wrapper):
+        """Test the s3-pro model is sent as the model header."""
+        mock_response = Mock()
+        mock_response.iter_bytes.return_value = iter([b"audio"])
+        mock_client_wrapper.request.return_value = mock_response
+
+        audio = tts_client.convert(text="Hello world", model="s3-pro")
+
+        assert audio == b"audio"
+        call_args = mock_client_wrapper.request.call_args
+        assert call_args[1]["headers"]["model"] == "s3-pro"
 
     def test_convert_with_reference_id(self, tts_client, mock_client_wrapper):
         """Test TTS with reference voice ID."""
@@ -215,6 +236,7 @@ class TestTTSClient:
         assert len(payload["references"]) == 1
         assert payload["references"][0]["text"] == "Param"
 
+    @pytest.mark.filterwarnings("ignore::FutureWarning")
     def test_convert_with_different_backend(self, tts_client, mock_client_wrapper):
         """Test TTS with different backend/model."""
         mock_response = Mock()
@@ -338,10 +360,8 @@ class TestTTSClient:
         # Get iterator
         audio_stream = tts_client.stream(text="Hello")
 
-        # Consume one chunk at a time
-        result = []
-        for chunk in audio_stream:
-            result.append(chunk)
+        # Consume through iteration
+        result = list(audio_stream)
 
         # Empty chunk should be filtered out
         assert result == [b"chunk1", b"chunk2", b"chunk3"]
@@ -394,6 +414,21 @@ class TestTTSClient:
         call_args = mock_client_wrapper.request.call_args
         payload = ormsgpack.unpackb(call_args[1]["content"])
         assert payload["latency"] == "normal"
+
+    def test_convert_with_low_latency(self, tts_client, mock_client_wrapper):
+        """latency="low", as a parameter or in the config, is sent as "low"."""
+        mock_response = Mock()
+        mock_response.iter_bytes.return_value = iter([b"audio"])
+        mock_client_wrapper.request.return_value = mock_response
+
+        tts_client.convert(text="Hello", latency="low")
+        payload = ormsgpack.unpackb(mock_client_wrapper.request.call_args[1]["content"])
+        assert payload["latency"] == "low"
+
+        mock_response.iter_bytes.return_value = iter([b"audio"])
+        tts_client.convert(text="Hello", config=TTSConfig(latency="low"))
+        payload = ormsgpack.unpackb(mock_client_wrapper.request.call_args[1]["content"])
+        assert payload["latency"] == "low"
 
     def test_convert_with_speed_parameter(self, tts_client, mock_client_wrapper):
         """Test TTS with speed as direct parameter."""
@@ -537,7 +572,7 @@ class TestAsyncTTSClient:
 
         assert call_args[0][0] == "POST"
         assert call_args[0][1] == "/v1/tts"
-        assert call_args[1]["headers"]["model"] == "s2.1-pro"
+        assert call_args[1]["headers"]["model"] == "s3-pro"
 
     @pytest.mark.asyncio
     async def test_convert_basic(self, async_tts_client, async_mock_client_wrapper):
@@ -563,7 +598,7 @@ class TestAsyncTTSClient:
         # Verify request was made
         async_mock_client_wrapper.request.assert_called_once()
         call_args = async_mock_client_wrapper.request.call_args
-        assert call_args[1]["headers"]["model"] == "s2.1-pro"
+        assert call_args[1]["headers"]["model"] == "s3-pro"
 
     @pytest.mark.asyncio
     async def test_convert_with_reference_id(

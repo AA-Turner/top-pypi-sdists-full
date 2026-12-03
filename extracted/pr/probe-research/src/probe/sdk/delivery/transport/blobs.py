@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import functools
 import hashlib
+import json
 import os
 import time
 from typing import Any
@@ -58,14 +59,119 @@ def _build_file_extension(fh: Any, size: int) -> dict:
         return {}
 
 
+#: An API download link carries its credential in the PATH (`/v1/downloads/<token>`), not the query.
+_API_DOWNLOAD_PATH = "/v1/downloads/"
+
+
 def _blob_label(url: str) -> str:
     """A presigned URL reduced to host + path: the query carries the signature and never
-    enters the buffer; a reader needs which store, which object."""
+    enters the buffer; a reader needs which store, which object. An API download link keeps
+    only its route: its token is the credential."""
     try:
         parts = urlsplit(url)
+        if parts.path.startswith(_API_DOWNLOAD_PATH):
+            return f"{parts.netloc}{_API_DOWNLOAD_PATH}<link>"
         return f"{parts.netloc}{parts.path}"
     except Exception:
         return "<blob>"
+
+
+#: A keyed grant's SSE-C headers (research-os T13 step 4): sent verbatim on the PUT, but their values never
+#: reach an error message, the transfer ring buffer or a log. Matched by name, whatever the server sends.
+KEY_HEADER_PREFIX = "x-amz-server-side-encryption-customer-"
+REDACTED = "[redacted]"
+
+
+def _get_key_values(headers: Mapping[str, str] | None) -> list[str]:
+    """The values of ``headers`` that are key material (`KEY_HEADER_PREFIX`), longest first."""
+    values = [
+        str(value)
+        for name, value in (headers or {}).items()
+        if str(name).lower().startswith(KEY_HEADER_PREFIX) and value and str(value) != "AES256"
+    ]
+    return sorted(values, key=len, reverse=True)
+
+
+def redact_key_values(text: str, values: list[str]) -> str:
+    """``text`` with every key value replaced by `REDACTED` (also as JSON escapes its ``/``)."""
+    for value in values:
+        text = text.replace(value, REDACTED).replace(value.replace("/", "\\/"), REDACTED)
+    return text
+
+
+def _redact_tree(value: Any, values: list[str]) -> Any:
+    """``value`` (a decoded JSON answer or an error's detail) with every string in it redacted."""
+    if isinstance(value, str):
+        return redact_key_values(value, values)
+    if isinstance(value, dict):
+        return {_redact_tree(name, values): _redact_tree(item, values) for name, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_redact_tree(item, values) for item in value)
+    return value
+
+
+_NOT_JSON = object()
+
+
+def _redact_key_response(response: httpx.Response, headers: Mapping[str, str] | None) -> httpx.Response:
+    """``response`` with every key value cut out of its body BEFORE it is parsed into an error or cut to an
+    excerpt (a cut can split a value, which no later redaction would then find). A JSON answer is redacted
+    decoded, so no escape form of a value (``\\u003d``, ``\\/``) survives to be decoded back by the parser."""
+    values = _get_key_values(headers)
+    if not values:
+        return response
+    body = redact_key_values(response.text, values)
+    try:
+        decoded = json.loads(body)
+    except (ValueError, RecursionError):
+        decoded = _NOT_JSON  # the text redaction above is the whole answer
+    if decoded is not _NOT_JSON:
+        try:
+            body = json.dumps(_redact_tree(decoded, values))
+        except Exception:
+            # JSON this walk cannot redact (too deep): the parser would still decode its escapes, so none of it
+            # is kept.
+            body = json.dumps({"detail": REDACTED})
+    kept = {
+        name: value
+        for name, value in response.headers.items()
+        if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+    }
+    return httpx.Response(response.status_code, headers=kept, content=body.encode(), request=response.request)
+
+
+def _redact_exception(exc: BaseException, values: list[str]) -> None:
+    """Cut key values out of ``exc``, its detail and every exception it chains to, in place."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        current.args = tuple(
+            redact_key_values(arg, values) if isinstance(arg, str) else arg for arg in current.args
+        )
+        if getattr(current, "detail", None) is not None:
+            try:
+                current.detail = _redact_tree(current.detail, values)  # type: ignore[attr-defined]
+            except Exception:
+                current.detail = REDACTED  # type: ignore[attr-defined]  # one it cannot walk is dropped whole
+        current = current.__cause__ or current.__context__
+
+
+def _redact_key_headers_in_errors(put):
+    """A presigned PUT whose ``headers`` carry a key: any exception it raises leaves with the key cut out."""
+
+    @functools.wraps(put)
+    def run_redacted(self, *args, **kwargs):
+        values = _get_key_values(kwargs.get("headers"))
+        if not values:
+            return put(self, *args, **kwargs)
+        try:
+            return put(self, *args, **kwargs)
+        except BaseException as exc:
+            _redact_exception(exc, values)
+            raise
+
+    return run_redacted
 
 
 def _instrumented(verb: str):
@@ -101,6 +207,7 @@ class BlobsMixin:
     """Part of Transport: its methods run with `self` the Transport; fold_parts() copies them into Transport."""
 
     @_instrumented("PUT")
+    @_redact_key_headers_in_errors
     def put_url(
         self,
         url: str,
@@ -143,11 +250,12 @@ class BlobsMixin:
             ):
                 continue
             if resp.status_code >= 400:
-                raise _presigned_put_error(resp, url)
+                raise _presigned_put_error(_redact_key_response(resp, headers), url)
             _warn_upload_inspection(resp)
             return
 
     @freeze_upload
+    @_redact_key_headers_in_errors
     def put_file(
         self,
         url: str,
@@ -191,11 +299,12 @@ class BlobsMixin:
             ):
                 continue
             if resp.status_code >= 400:
-                raise _presigned_put_error(resp, url)
+                raise _presigned_put_error(_redact_key_response(resp, headers), url)
             _warn_upload_inspection(resp)
             return
 
     @_instrumented("PUT")
+    @_redact_key_headers_in_errors
     def put_part(
         self,
         url: str,
@@ -203,13 +312,15 @@ class BlobsMixin:
         *,
         offset: int,
         length: int,
+        headers: Mapping[str, str] | None = None,
         chunk_size: int = 1 << 20,
     ) -> str | None:
         """PUT bytes ``[offset, offset + length)`` of ``path`` to a presigned multipart PART URL (plan
         (g)); returns the store's ETag. The one byte path with no local credential gate, on purpose: a
         part of an artifact past the 64 MiB inspection limit cannot be redacted without breaking its
-        sha256 (DESIGN.md). Streams, re-opening the file every attempt like `put_file`."""
-        headers = {"Content-Length": str(length)}
+        sha256 (DESIGN.md). Streams, re-opening the file every attempt like `put_file`. ``headers``: the
+        grant's `upload_headers`, sent verbatim (a keyed upload's key: R2 refuses the part without them)."""
+        headers = {**(headers or {}), "Content-Length": str(length)}
         attempt = 0
         while True:
             attempt += 1
@@ -239,11 +350,12 @@ class BlobsMixin:
             if resp.status_code >= 400:
                 # #2075: a 401/403 refuses this part's signed URL, never the login (none is
                 # sent): `UploadRefused`, not an auth block.
-                raise _presigned_put_error(resp, url)
+                raise _presigned_put_error(_redact_key_response(resp, headers), url)
             return resp.headers.get("etag")
 
     @_instrumented("PUT")
     @freeze_stream
+    @_redact_key_headers_in_errors
     def put_fileobj(
         self,
         url: str,
@@ -289,7 +401,7 @@ class BlobsMixin:
             ):
                 continue
             if resp.status_code >= 400:
-                raise _presigned_put_error(resp, url)
+                raise _presigned_put_error(_redact_key_response(resp, headers), url)
             _warn_upload_inspection(resp)
             return
 

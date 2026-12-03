@@ -54,7 +54,7 @@ def test_it_is_the_app_lovia_web_serves(
         # Every permission mode, follow-ups on: what `lovia web` gives.
         assert info["workspace_modes"]["modes"] == ["readonly", "coding", "trusted"]
         assert info["features"]["followups"] is True
-        assert c.app.state.deps.max_turns_for("lovia") == 200
+        assert c.app.state.deps.max_turns_for("lovia") == 500
 
 
 def test_the_switches_are_the_command_lines(
@@ -134,7 +134,7 @@ async def test_the_assistant_can_fork_itself(
     agent = app.state.deps.agents["lovia"]
     (subagents,) = [p for p in agent.plugins if isinstance(p, Subagents)]
     # Fresh spawns still get the one stripped child; a fork is the assistant.
-    assert subagents.fork and [a.name for a in subagents.agents] == ["lovia.sub"]
+    assert subagents.allow_fork and [a.name for a in subagents.agents] == ["lovia.sub"]
     ctx: RunContext[Any] = RunContext(deps=None, entries=[], agent=agent)
     spawn = next(
         t for t in (await subagents.setup(ctx)).tools if t.name == "spawn_subagent"

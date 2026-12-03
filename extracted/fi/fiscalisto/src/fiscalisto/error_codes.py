@@ -50,6 +50,18 @@ class ErrorCode:
     API_VERSION_INVALID: Final = "api_version_invalid"
     """No existe esa versión de la API (en Fiscalisto-Version o api_version). El mensaje dice cuáles hay; vea Versiones."""
 
+    APPROVAL_NEEDS_CONFIRMATION: Final = "approval_needs_confirmation"
+    """Timbrar la factura aprobada pide confirmar un aviso (posible duplicado, cliente en la lista 69-B…). warnings trae cada uno con su key: si está de acuerdo, repita la solicitud con esas claves en acknowledged. No se aprobó ni timbró nada."""
+
+    APPROVAL_NOT_ALLOWED: Final = "approval_not_allowed"
+    """Esta llave no puede resolver el paso de aprobación que espera (una factura, una cancelación o una factura de proveedor): el paso nombra a personas que lo aprueban en la app, o ya aprobó otro paso y la empresa pide que cada paso lo apruebe alguien distinto. message dice cuál."""
+
+    APPROVAL_NOT_PENDING: Final = "approval_not_pending"
+    """La solicitud de aprobación ya no espera: se aprobó, se rechazó, se retiró o el borrador cambió. GET /v1/approval_requests/{id} dice cómo quedó."""
+
+    APPROVAL_REQUIRED: Final = "approval_required"
+    """La factura necesita la aprobación de un administrador (Equipo › Aprobaciones), así que no puede timbrarse sola: decídalo en la app o deje que se proponga (apply propose)."""
+
     ASSET_ALREADY_DISPOSED: Final = "asset_already_disposed"
     """El activo fijo ya se vendió o se dio de baja: deshaga esa baja con DELETE /v1/accounting/fixed_assets/{id}/disposal si fue un error."""
 
@@ -77,6 +89,9 @@ class ErrorCode:
     BATCH_INVALID: Final = "batch_invalid"
     """Una factura del lote no pasa la revisión; param dice cuál (invoices.3.items.0.unit_price). Ninguna del lote se timbró."""
 
+    BATCH_NOT_RETRYABLE: Final = "batch_not_retryable"
+    """El lote se está timbrando todavía, o no le quedan facturas fallidas ni borradores por timbrar. message dice cuál."""
+
     BODY_TOO_LARGE: Final = "body_too_large"
     """El cuerpo pasa de 10 MB. Divida el trabajo en varios lotes."""
 
@@ -89,8 +104,14 @@ class ErrorCode:
     CALCULATION_MODE_AMBIGUOUS: Final = "calculation_mode_ambiguous"
     """Mezcló las dos formas de emitir un recibo de nómina: POST /v1/payroll_receipts calcula el recibo con los datos del empleado (emp_…); POST /v1/payroll_receipts/external timbra los importes que calculó su sistema. Use el endpoint que corresponde."""
 
+    CANCELLATION_ANSWER_FAILED: Final = "cancellation_answer_failed"
+    """No se pudo responder la solicitud de cancelación: falta el CSD (o la e.firma, si otro PAC timbró el CFDI) del RFC receptor en Fiscalisto, el SAT no la tiene lista todavía o no aceptó la respuesta. message dice cuál y qué hacer. No se respondió nada."""
+
     CANCELLATION_FAILED: Final = "cancellation_failed"
     """El SAT no aceptó la solicitud de cancelación; message dice por qué."""
+
+    CANCELLATION_REQUEST_NOT_PENDING: Final = "cancellation_request_not_pending"
+    """La solicitud de cancelación ya no espera respuesta: se respondió (aquí, en la app o en el portal del SAT), venció o el proveedor la retiró. GET /v1/cancellation_requests/{id} dice cómo quedó."""
 
     CANCELLATION_TOO_EARLY: Final = "cancellation_too_early"
     """El SAT todavía no registra el comprobante: tarda unos minutos después de timbrarlo (en pruebas, hasta 5). No se canceló ni costó nada: repita la misma solicitud después de Retry-After."""
@@ -103,6 +124,9 @@ class ErrorCode:
 
     CERTIFICATE_REQUIRED: Final = "certificate_required"
     """Suba primero el CSD del emisor; después firme el contrato con su e.firma."""
+
+    COLLECTION_INVALID: Final = "collection_invalid"
+    """La cobranza automática no se pudo guardar: los avisos, los correos de copia o respuesta o sus textos no son válidos. El mensaje dice cuál."""
 
     CONNECTION_FAILED: Final = "connection_failed"
     """No se pudo conectar con la API (connection_error)."""
@@ -188,6 +212,36 @@ class ErrorCode:
     IDEMPOTENCY_KEY_REUSED: Final = "idempotency_key_reused"
     """Esa Idempotency-Key ya se usó en las últimas 24 horas con otra solicitud (otra ruta u otro cuerpo). Use una nueva para cada operación distinta."""
 
+    IDSE_AUTH_FAILED: Final = "idse_auth_failed"
+    """El IDSE del IMSS rechazó la e.firma configurada (certificado vencido, revocado o sin permisos en el portal del IMSS)."""
+
+    IDSE_BUSY: Final = "idse_busy"
+    """Ya hay un envío, prueba o revisión usando esta conexión o la misma e.firma ante el IDSE (409). Espere un minuto y reintente."""
+
+    IDSE_CONFLICT: Final = "idse_conflict"
+    """No se puede cambiar o desconectar el IDSE mientras hay una operación en curso o envíos esperando confirmación del IMSS (409)."""
+
+    IDSE_CONNECTION_ERROR: Final = "idse_connection_error"
+    """No se pudo guardar o usar la conexión con el IDSE (falta la e.firma del emisor, el representante legal no es persona física o el certificado está vencido). El mensaje dice por qué."""
+
+    IDSE_NOT_CONNECTED: Final = "idse_not_connected"
+    """El emisor no tiene una conexión configurada con el IDSE. Conéctelo primero con POST /v1/issuers/{id}/idse."""
+
+    IDSE_SEND_DISABLED: Final = "idse_send_disabled"
+    """La conexión con el IDSE tiene send_enabled: false (solo lectura). Actívelo con POST /v1/issuers/{id}/idse para enviar movimientos."""
+
+    IDSE_TOO_SOON: Final = "idse_too_soon"
+    """La conexión con el IDSE se probó o revisó hace poco. Espere los segundos que indica Retry-After antes de repetir."""
+
+    IDSE_UNAVAILABLE: Final = "idse_unavailable"
+    """El portal IDSE del IMSS no contestó o cortó la sesión (502). Los timbres de movimientos que no llegaron a enviarse se devuelven al saldo."""
+
+    INPC_ADJUSTMENT_DECIDED: Final = "inpc_adjustment_decided"
+    """Ese ajuste por INPC ya se decidió (aceptado o con el precio mantenido) o ya no está por decidir. Vea los abiertos en GET /v1/inpc_adjustments."""
+
+    INPC_INVALID: Final = "inpc_invalid"
+    """La actualización por INPC no se pudo guardar o aplicar: el mes, el INPC base, el tope y el mínimo, o el factor no son válidos, o falta el INPC (mande factor). El mensaje dice cuál."""
+
     INSUFFICIENT_BALANCE: Final = "insufficient_balance"
     """La cuenta no tiene timbres de producción: para timbrar, revisar RFC en las listas, consultar constancias, pedir descargas o traer declaraciones, opinión o buzón del SAT. Compre un paquete en Desarrolladores › Timbres y pagos. En pruebas nunca pasa. Para enterarse antes, escuche balance.low o active la recarga automática."""
 
@@ -218,11 +272,20 @@ class ErrorCode:
     INVOICE_NOT_DRAFT: Final = "invoice_not_draft"
     """La factura ya está timbrada: no se edita con su cuerpo completo, no se borra (se cancela o se sustituye) y no hay nada que timbrar."""
 
+    INVOICE_NOT_DUPLICABLE: Final = "invoice_not_duplicable"
+    """Solo se duplica una factura de ingreso timbrada con sus conceptos: los complementos de pago, las notas de crédito y los recibos de nómina no."""
+
     INVOICE_NOT_MARKABLE: Final = "invoice_not_markable"
     """Solo una factura de ingreso PUE vigente se marca pagada o por cobrar; una PPD se paga con su complemento de pago (type P)."""
 
+    INVOICE_NOT_QUEUED: Final = "invoice_not_queued"
+    """La factura no está en cola: solo se reintenta o descarta una que espera al PAC (GET /v1/stamp_queue). Una que ya se timbró o se descartó no vuelve a la cola."""
+
     INVOICE_NOT_STAMPED: Final = "invoice_not_stamped"
     """La acción es para facturas timbradas (enviar, cancelar, sustituir)."""
+
+    INVOICE_NOT_VALID: Final = "invoice_not_valid"
+    """La factura no está timbrada y vigente (es un borrador, se canceló o el PAC la rechazó): no se comparte ni se sustituye."""
 
     INVOICE_REJECTED: Final = "invoice_rejected"
     """El PAC o el SAT no la aceptaron. sat_code trae su código (CFDI40xxx), message qué corregir y doc_url su explicación en [Rechazos del SAT](/docs/api/rechazos-del-sat). La factura queda como rejected; no se usó ningún timbre."""
@@ -284,6 +347,24 @@ class ErrorCode:
     MONTHLY_ALLOWANCE: Final = "monthly_allowance"
     """En el plan Gratis, la API ya hizo sus solicitudes de producción de los últimos 30 días: 10,000 más 500 por cada timbre que usó. Con un plan de paga son 100,000 más 500 por timbre, y al pasarlas la API solo va más despacio (10 solicitudes cada 10 segundos, rate_limit). Use webhooks en vez de consultar seguido; para más, escriba a soporte@fiscalisto.com."""
 
+    MOVEMENT_ALREADY_REPORTED: Final = "movement_already_reported"
+    """El movimiento del IMSS ya fue presentado y no puede enviarse de nuevo."""
+
+    MOVEMENT_ALREADY_SUBMITTED: Final = "movement_already_submitted"
+    """El movimiento ya pertenece a un envío al IDSE en curso; espere su lote o libere el envío si no llegó al IMSS."""
+
+    MOVEMENT_INVALID: Final = "movement_invalid"
+    """El movimiento tiene datos faltantes o inválidos que el IMSS rechazaría (NSS, CURP, salario o fecha). Corríjalo antes de enviarlo."""
+
+    NUMBERING_INVALID: Final = "numbering_invalid"
+    """La serie o el folio no se pueden: la serie no cumple el patrón del SAT, el folio no es mayor que el último emitido en la serie, o la serie ya es la predeterminada de otro tipo. message dice cuál."""
+
+    ONLINE_PAYMENT_INVALID: Final = "online_payment_invalid"
+    """Las reglas o el cobro en línea no se pudieron guardar (un monto mínimo mayor que el máximo, una factura cancelada…). El mensaje dice qué."""
+
+    ORG_CHART_INVALID: Final = "org_chart_invalid"
+    """El organigrama no lo permite: el mensaje dice por qué (un jefe que le reporta a esa persona, un área dentro de sí misma, un nombre repetido)."""
+
     PARAMETER_INVALID: Final = "parameter_invalid"
     """Un campo tiene un valor que no se acepta (formato, catálogo del SAT, rango). param dice cuál y message cómo corregirlo."""
 
@@ -329,6 +410,9 @@ class ErrorCode:
     PDF_UNAVAILABLE: Final = "pdf_unavailable"
     """No se pudo dibujar el PDF de ese CFDI (su XML trae algo que el generador no lee). Descargue el XML: es el documento válido ante el SAT."""
 
+    PENDING_ITEM_NOT_DISMISSIBLE: Final = "pending_item_not_dismissible"
+    """Ese pendiente no se esconde: se resuelve (timbrarlo, decidirlo o contestarle al cliente)."""
+
     PERIOD_CLOSED: Final = "period_closed"
     """Ese mes de la contabilidad está cerrado: no se registra, corrige ni borra nada con fecha en él. Reábralo con POST /v1/accounting/closed_period si hay que corregirlo."""
 
@@ -367,6 +451,9 @@ class ErrorCode:
 
     REGIME_NOT_APPLICABLE: Final = "regime_not_applicable"
     """Ese emisor no presenta la declaración anual de persona moral del régimen general: es persona física, RESICO, no lucrativa o tiene otro régimen de ISR en Impuestos."""
+
+    REMINDER_NOT_PENDING: Final = "reminder_not_pending"
+    """Ese recordatorio ya no está pendiente para mandarse por WhatsApp: ya se mandó, le pagaron o cambió la ficha del cliente. Vuelva a leer GET /v1/collection_reminders."""
 
     REQUEST_IN_PROGRESS: Final = "request_in_progress"
     """Otra solicitud con la misma Idempotency-Key sigue en proceso, otra solicitud está cambiando el mismo objeto (dos actualizaciones del mismo cliente a la vez esperan su turno hasta 15 segundos), u otro comprobante que se timbra a la vez no terminó en unos segundos (otro recibo de nómina del mismo empleado, otro pago de la misma factura) (409, con Retry-After). Repítala en un momento con la misma llave: contestará lo mismo."""
@@ -512,6 +599,10 @@ ErrorCodeValue = Literal[
     "api_key_revoked",
     "api_keys_permission_required",
     "api_version_invalid",
+    "approval_needs_confirmation",
+    "approval_not_allowed",
+    "approval_not_pending",
+    "approval_required",
     "asset_already_disposed",
     "asset_from_cfdi",
     "asset_not_disposed",
@@ -521,15 +612,19 @@ ErrorCodeValue = Literal[
     "bank_movement_posted",
     "bank_transaction_invalid",
     "batch_invalid",
+    "batch_not_retryable",
     "body_too_large",
     "branch_has_invoices",
     "browser_not_supported",
     "calculation_mode_ambiguous",
+    "cancellation_answer_failed",
     "cancellation_failed",
+    "cancellation_request_not_pending",
     "cancellation_too_early",
     "catalog_unavailable",
     "certificate_invalid",
     "certificate_required",
+    "collection_invalid",
     "connection_failed",
     "cost_center_exists",
     "cost_center_limit",
@@ -558,6 +653,16 @@ ErrorCodeValue = Literal[
     "idempotency_key_invalid",
     "idempotency_key_missing",
     "idempotency_key_reused",
+    "idse_auth_failed",
+    "idse_busy",
+    "idse_conflict",
+    "idse_connection_error",
+    "idse_not_connected",
+    "idse_send_disabled",
+    "idse_too_soon",
+    "idse_unavailable",
+    "inpc_adjustment_decided",
+    "inpc_invalid",
     "insufficient_balance",
     "internal_error",
     "invalid_api_key",
@@ -568,8 +673,11 @@ ErrorCodeValue = Literal[
     "invoice_is_draft",
     "invoice_not_canceled",
     "invoice_not_draft",
+    "invoice_not_duplicable",
     "invoice_not_markable",
+    "invoice_not_queued",
     "invoice_not_stamped",
+    "invoice_not_valid",
     "invoice_rejected",
     "ip_not_allowed",
     "issuer_archived",
@@ -590,6 +698,12 @@ ErrorCodeValue = Literal[
     "method_not_allowed",
     "missing_api_key",
     "monthly_allowance",
+    "movement_already_reported",
+    "movement_already_submitted",
+    "movement_invalid",
+    "numbering_invalid",
+    "online_payment_invalid",
+    "org_chart_invalid",
     "parameter_invalid",
     "parameter_missing",
     "parameter_unknown",
@@ -605,6 +719,7 @@ ErrorCodeValue = Literal[
     "payroll_receipt_exists",
     "payroll_replacement_invalid",
     "pdf_unavailable",
+    "pending_item_not_dismissible",
     "period_closed",
     "purchase_receipt_invalid",
     "quote_customer_missing",
@@ -618,6 +733,7 @@ ErrorCodeValue = Literal[
     "recurring_not_due",
     "recurring_paused",
     "regime_not_applicable",
+    "reminder_not_pending",
     "request_in_progress",
     "resource_missing",
     "retention_invalid",

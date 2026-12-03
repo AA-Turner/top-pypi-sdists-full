@@ -79,9 +79,9 @@ def sync_detailed(
     answering, and a question that vanishes is worse than one marked withdrawn.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -116,9 +116,9 @@ def sync(
     answering, and a question that vanishes is worse than one marked withdrawn.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -148,9 +148,9 @@ async def asyncio_detailed(
     answering, and a question that vanishes is worse than one marked withdrawn.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -183,9 +183,9 @@ async def asyncio(
     answering, and a question that vanishes is worse than one marked withdrawn.
 
     Args:
-        board_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        board_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        question_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        question_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:

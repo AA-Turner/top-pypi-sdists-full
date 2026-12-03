@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class WorkspaceMembershipRole(str, Enum):
+class WorkspaceMembershipRole(StrEnum):
     DEVELOPER = "developer"
     OWNER = "owner"
     VIEWER = "viewer"

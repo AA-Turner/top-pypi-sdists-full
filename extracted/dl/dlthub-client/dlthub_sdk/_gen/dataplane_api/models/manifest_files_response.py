@@ -46,7 +46,9 @@ class ManifestFilesResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.manifest_file_response import ManifestFileResponse
+        from ..models.manifest_file_response import (
+            ManifestFileResponse,  # noqa: PLC0415
+        )
 
         d = dict(src_dict)
         engine_version = d.pop("engine_version")

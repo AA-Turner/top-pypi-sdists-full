@@ -17,12 +17,11 @@ T = TypeVar("T", bound="PartnerCapabilitiesHostingOrdersResourceBoosts")
 
 @_attrs_define
 class PartnerCapabilitiesHostingOrdersResourceBoosts:
-    """The performance-boost contract (`docs/866` §3). `codes` are the add-on codes to order — with the plan on
-    `createPartnerHostingOrder` (the boost applies to the site that order creates, so `site` is required) or later on
-    `createPartnerAddonOrder`. One level per order; a higher level replaces a lower one and credits the lower one's
-    unused days as account credit; removal (`cancelPartnerBoost`) is effective at the end of the paid month with no
-    refund; a trialing subscription is refused. `site_resources` and `cancel` say whether those routes are served,
-    derived from the mounted routes.
+    """The performance-boost contract. `codes` are the add-on codes to order — with the plan on `createPartnerHostingOrder`
+    (the boost applies to the site that order creates, so `site` is required) or later on `createPartnerAddonOrder`. One
+    level per order; a higher level replaces a lower one and credits the lower one's unused days as account credit;
+    removal (`cancelPartnerBoost`) is effective at the end of the paid month with no refund; a trialing subscription is
+    refused. `site_resources` and `cancel` say whether those routes are served, derived from the mounted routes.
 
         Attributes:
             version (int):

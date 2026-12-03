@@ -25,10 +25,10 @@ class MarketplacePackagesUpdatePackagesItem:
         currency (str | Unset):
         delivery_days (int | Unset):
         revisions_included (int | Unset):
-        billing_mode (MarketplaceBillingMode | Unset): How an offer is charged (docs/82 §2a). A property of the OFFER,
-            chosen by the seller from what the listing type permits — a $200 one-off audit and $150/month of link building
-            sit side by side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds
-            the permitted set.
+        billing_mode (MarketplaceBillingMode | Unset): How an offer is charged. A property of the OFFER, chosen by the
+            seller from what the listing type permits — a $200 one-off audit and $150/month of link building sit side by
+            side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds the permitted
+            set.
         billing_interval (MarketplacePackagesUpdatePackagesItemBillingInterval | Unset):
     """
 

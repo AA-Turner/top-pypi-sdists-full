@@ -12,8 +12,8 @@ T = TypeVar("T", bound="Entitlements")
 @_attrs_define
 class Entitlements:
     """The effective grants for a plan — feature flags (`bool`), quotas (`int`) and tier codes (`string`), keyed by the
-    entitlement catalogue codes (docs/18). A free-form map by design: the key set is the entitlement catalogue, which
-    versions independently of this API.
+    entitlement catalogue codes. A free-form map by design: the key set is the entitlement catalogue, which versions
+    independently of this API.
 
     A quota value of `-1` is the canonical **unlimited** sentinel (no cap) — never the string `"unlimited"`; consumers
     treat any negative quota as unbounded. Trial-eligible plans also carry a derived `trial_days` quota (the plan's free

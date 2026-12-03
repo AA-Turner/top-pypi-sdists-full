@@ -10,6 +10,7 @@ class ResourcesApiMock:
         self.mock_list_resource_groups = MagicMock()
         self.mock_list_resource_guid_mapping = MagicMock()
         self.mock_list_resources = MagicMock()
+        self.mock_patch_resource = MagicMock()
         self.mock_reconcile_default_policy = MagicMock()
         self.mock_replace_resource = MagicMock()
 
@@ -54,6 +55,12 @@ class ResourcesApiMock:
         This method mocks the original api ResourcesApi.list_resources with MagicMock.
         """
         return self.mock_list_resources(self, *args, **kwargs)
+
+    def patch_resource(self, *args, **kwargs):
+        """
+        This method mocks the original api ResourcesApi.patch_resource with MagicMock.
+        """
+        return self.mock_patch_resource(self, *args, **kwargs)
 
     def reconcile_default_policy(self, *args, **kwargs):
         """

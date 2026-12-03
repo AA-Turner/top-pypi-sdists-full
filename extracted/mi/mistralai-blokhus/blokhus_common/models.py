@@ -8,7 +8,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from importlib.resources import files
-from typing import TYPE_CHECKING, Annotated, Literal, Self, TypedDict, Unpack
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Annotated, Literal, Self, TypedDict, Unpack, get_args
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -20,8 +21,8 @@ from pydantic import (
     Field,
     GetJsonSchemaHandler,
     IPvAnyAddress,
+    JsonValue,
     NonNegativeInt,
-    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -39,12 +40,11 @@ from blokhus_common.secrets import (
     _exact_host,
     bindable_registry_host,
     image_registry_secret,
-    inline_value,
     secret_env_name,
     split_environment,
     validate_secret_bindings,
 )
-from blokhus_common.wire import LegacyName, WireModel
+from blokhus_common.wire import WireModel
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _DOMAIN_LABEL = re.compile(f"^{_LABEL}$")
@@ -54,7 +54,6 @@ HOST_ALIAS_PATTERN = rf"^{_HOST_LABEL}(?:\.{_HOST_LABEL})*$"
 MAX_HOST_ALIASES = 16
 MAX_NETWORK_PREFIXES = 16
 MAX_NETWORK_GROUPS = 8
-# Every network group's member addresses, unless the API configures another range.
 NETWORK_MEMBER_RANGE = "10.250.0.0/16"
 _UNROUTED_NETWORKS = tuple(
     ipaddress.IPv4Network(network)
@@ -65,30 +64,30 @@ _UNROUTED_NETWORKS = tuple(
         "172.16.0.0/16",
         "224.0.0.0/4",
         NETWORK_MEMBER_RANGE,
-        # The tailnet, and the node's tailnet and Docker mirror VIPs: a member's
-        # prefix would capture its peers' traffic to them.
+        # WARNING: A member's prefix over these captures its peers' traffic.
         "100.64.0.0/10",
         "192.0.2.0/24",
     )
 )
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+_TAG_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
+CHECKPOINT_TAG_PATTERN = f"^{_TAG_NAME}$"
+MAX_CHECKPOINT_TAG_LENGTH = 128
+CHECKPOINT_TAG_PREFIX = "tag:"
 
 MAX_SANDBOX_BATCH_SIZE = 256
 MAX_SIDECARS = 16
 MAX_SANDBOX_GPUS = 8
 MAX_VOLUME_MOUNTS = 16
-# Each image volume is one more drive and one more Nydus device on the node.
 MAX_IMAGE_VOLUMES = 4
 MAX_IMAGE_VOLUME_PATH_BYTES = 128
 VOLUME_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
-# vibeFS's id of a volume, which is also a volume name.
+PROJECT_NAME_PATTERN = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
 VOLUME_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-# A ref is one path segment of the vibeFS data plane, which suffixes it with ":".
 VOLUME_REF_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 _RESERVED_MOUNT_ROOTS = ("/dev", "/proc", "/sys")
-# The one reserved path a memory volume may take: its VM's shared memory.
+_PLATFORM_ROOT_PREFIX = "/.blokhus"
 SHM_PATH = "/dev/shm"
-# A stored reference to an inline volume source value, which the API generates.
 INLINE_REFERENCE = re.compile(r"^blokhus:[0-9a-f]{32}$")
 MAX_VOLUME_CA_BUNDLE_BYTES = 512 * 1024
 type GuestErrorReason = Literal[
@@ -98,6 +97,7 @@ type GuestErrorReason = Literal[
     "upload_body_idle",
     "disk_full",
     "upload_too_large",
+    "upload_id_unsupported",
     "command_not_found",
     "command_conflict",
     "command_expired",
@@ -113,8 +113,27 @@ type GuestErrorReason = Literal[
     "guest_health_timeout",
     "checkpoint_runtime_unavailable",
     "image_registry_rate_limited",
+    "api_shutting_down",
+    "guest_unresponsive",
+    "image_not_found",
+    "image_credentials_required",
+    "image_volumes_disabled",
+    "api_unavailable",
+    "gpu_host_fault",
+    "resume_failed",
+    "held_queue_full",
 ]
-# Longer commands run from a guest memfd rather than argv; this bounds the request.
+GUEST_ERROR_REASONS: frozenset[str] = frozenset(get_args(GuestErrorReason.__value__))
+
+
+def read_guest_error_reason(value: JsonValue) -> JsonValue:
+    match value:
+        case str() if value not in GUEST_ERROR_REASONS:
+            return None
+        case _:
+            return value
+
+
 MAX_COMMAND_BYTES = 10 * 1024 * 1024
 type SandboxEnvironment = dict[str, str]
 type SidecarEnvironment = dict[str, str | EnvSecret]
@@ -125,11 +144,8 @@ type SandboxMetadata = Annotated[
     ],
     Field(max_length=100),
 ]
-# Batch deletion must name at least one pair; it never matches every sandbox.
 type SandboxMetadataSelector = Annotated[SandboxMetadata, Field(min_length=1)]
-# A DNS label that resolves to the sidecar in the sandbox and every sidecar.
 type SidecarName = Annotated[str, Field(pattern=SIDECAR_NAME_PATTERN)]
-# One VM of a sandbox: "" is the sandbox VM, a sidecar name one of its sidecars.
 type MemberName = Annotated[str, Field(pattern=f"^(?:{_LABEL})?$")]
 type Port = Annotated[int, Field(ge=1, le=65_535)]
 type SandboxUser = Annotated[
@@ -165,7 +181,6 @@ type After = Annotated[
     ),
 ]
 _HostName = Annotated[str, Field(pattern=HOST_ALIAS_PATTERN, max_length=253)]
-# More names that every VM of the sandbox resolves to one VM.
 type HostAliases = Annotated[list[_HostName], Field(max_length=MAX_HOST_ALIASES)]
 
 
@@ -173,6 +188,17 @@ def _unscoped(ip: IPvAnyAddress) -> IPvAnyAddress:
     if isinstance(ip, ipaddress.IPv6Address) and ip.scope_id is not None:
         raise ValueError(f"host alias IP {ip} must not have a zone ID")
     return ip
+
+
+type TrustedCaUrls = Annotated[
+    list[Annotated[str, Field(pattern=r"^http://[^/?#\s]+(/\S*)?$", max_length=2048)]],
+    Field(
+        max_length=MAX_SIDECARS,
+        description="Plain-HTTP URLs of PEM CA certificates, typically served by a "
+        "sidecar, that the sandbox VM and its containers trust. The VM fetches them "
+        "when it starts, retrying for up to 30 seconds.",
+    ),
+]
 
 
 class HostAlias(WireModel):
@@ -208,14 +234,12 @@ def _disjoint_prefixes(values: list[str]) -> list[str]:
     return values
 
 
-def _distinct_groups(values: list[str]) -> list[str]:
+def _distinct(values: list[str]) -> list[str]:
     if len(set(values)) != len(values):
-        raise ValueError(f"network groups {values} repeat a name")
+        raise ValueError(f"{values} repeat a name")
     return sorted(values)
 
 
-# A DNS label; sandboxes that name the same group reach each other. Names are
-# global, not scoped to a caller.
 type NetworkGroupName = Annotated[str, Field(pattern=SIDECAR_NAME_PATTERN)]
 type NetworkGroups = Annotated[
     list[NetworkGroupName],
@@ -225,9 +249,56 @@ type NetworkGroups = Annotated[
         description="Unique group names.",
         json_schema_extra={"uniqueItems": True},
     ),
-    AfterValidator(_distinct_groups),
+    AfterValidator(_distinct),
 ]
-# IPv4 CIDRs the group routes to this sandbox, such as its pod CIDR.
+type Regions = Annotated[
+    list[Annotated[str, Field(pattern=SIDECAR_NAME_PATTERN)]],
+    Field(
+        min_length=1,
+        max_length=16,
+        description=(
+            "Blokhus cluster IDs the sandbox may run in, for its whole life; unset "
+            "places it in any cluster that takes automatic placement."
+        ),
+        json_schema_extra={"uniqueItems": True},
+    ),
+    AfterValidator(_distinct),
+]
+type Architecture = Annotated[
+    Literal["amd64", "arm64"],
+    Field(
+        description=(
+            "The CPU architecture, as Kubernetes' kubernetes.io/arch, of the hosts "
+            "the sandbox and its copies run on; unset takes the server's default."
+        )
+    ),
+]
+type QosClass = Annotated[
+    Literal["shared", "dedicated"],
+    Field(
+        description=(
+            "The hosts the sandbox and its copies run on and how it shares their "
+            "CPUs. dedicated runs it only on hosts that run nothing but dedicated "
+            "sandboxes, each vCPU on a whole physical core of its own, with CPU and "
+            "memory requests equal to their limits and never overcommitted. A last "
+            "resort, only for work that needs precise CPU timings: capacity is small "
+            "and starts wait while it is full. Unset is shared."
+        )
+    ),
+]
+type GuestKernel = Annotated[
+    Literal["latest", "latest_tracing"],
+    Field(
+        description=(
+            "The guest kernel the VM boots. latest is Blokhus's current guest kernel "
+            "and moves with releases. latest_tracing is the same kernel with tracefs, "
+            "kprobes, kretprobes, tracepoints and BPF tracing with BTF (no "
+            "fentry/fexit, no uprobes); it costs every VM booting it 12.8 MB of "
+            "available RAM, 234 ms of boot, and 2.7% on fork, 2.5% on pipes and 5.6% "
+            "on syscalls. Forks, resumes and copies keep the kernel."
+        )
+    ),
+]
 type NetworkPrefixes = Annotated[
     list[Annotated[str, AfterValidator(_network_prefix)]],
     Field(max_length=MAX_NETWORK_PREFIXES),
@@ -273,12 +344,13 @@ class SandboxFailureReason(StrEnum):
     CAPACITY_UNAVAILABLE = "capacity_unavailable"
     CHECKPOINT_UNRESTORABLE = "checkpoint_unrestorable"
     VOLUME_SOURCE_UNAUTHORIZED = "volume_source_unauthorized"
-    # Not the GuestErrorReason values: Go would prefix that enum's constants.
     RESTORE_TIMED_OUT = "restore_timed_out"
     GUEST_HEALTH_TIMED_OUT = "guest_health_timed_out"
     SECRET_NOT_FOUND = "secret_not_found"
     SECRET_INVALID = "secret_invalid"
     OOM_KILLED = "oom_killed"
+    GUEST_EXITED = "guest_exited"
+    SIDECAR_EXITED = "sidecar_exited"
 
     @classmethod
     def read(cls, value: str) -> "SandboxFailureReason":
@@ -303,6 +375,8 @@ class SandboxFailureReason(StrEnum):
             "exist.",
             self.SECRET_INVALID: "A bound workspace secret's value is invalid.",
             self.OOM_KILLED: "The sandbox ran out of memory and its VM stopped.",
+            self.GUEST_EXITED: "The sandbox's guest powered off and its VM stopped.",
+            self.SIDECAR_EXITED: "A sidecar's service exited; the sandbox still runs.",
         }[self]
 
     def describe(self, cause: str | None) -> str:
@@ -327,14 +401,79 @@ class SandboxFailureReason(StrEnum):
             self.OOM_KILLED: "Raise resources.memory_limit or use less memory; tmpfs "
             "and /dev/shm count against the limit. Then delete the sandbox and create "
             "a new one.",
+            self.GUEST_EXITED: "Don't power off the guest; delete the sandbox and "
+            "create a new one.",
+            self.SIDECAR_EXITED: "Check the sidecar's logs, then delete the sandbox "
+            "and create a new one.",
         }[self]
         return f"{(cause or self.message).rstrip('.')}. {next_step}"
 
 
+class SandboxLostReason(StrEnum):
+    HOST_FAILED = "host_failed"
+    HOST_REBOOTED = "host_rebooted"
+    HOST_DISK_FAILED = "host_disk_failed"
+    HOST_UNREACHABLE = "host_unreachable"
+    HOST_RESET = "host_reset"
+    HOST_RECLAIMED = "host_reclaimed"
+    RUNTIME_LOST = "runtime_lost"
+    ROOTFS_LOST = "rootfs_lost"
+    RUNTIME_UNMANAGED = "runtime_unmanaged"
+    CHECKPOINT_LOST = "checkpoint_lost"
+
+    @classmethod
+    def read(cls, value: str) -> "SandboxLostReason":
+        return cls(value) if value in cls else cls.HOST_FAILED
+
+    def describe(self, restore_checkpoint_id: str | None) -> str:
+        what = {
+            self.HOST_FAILED: "the sandbox's host failed",
+            self.HOST_REBOOTED: "the sandbox's host rebooted unexpectedly",
+            self.HOST_DISK_FAILED: "the sandbox's host lost its local disk",
+            self.HOST_UNREACHABLE: "the sandbox's host stopped responding or was "
+            "removed",
+            self.HOST_RESET: "the sandbox's host lost its node state",
+            self.HOST_RECLAIMED: "the sandbox's GPU host was reclaimed by a "
+            "higher-priority owner",
+            self.RUNTIME_LOST: "the sandbox's VM stopped running on its host",
+            self.ROOTFS_LOST: "the server of the sandbox's root filesystem image "
+            "died on its host",
+            self.RUNTIME_UNMANAGED: "its host's current software cannot manage it",
+            self.CHECKPOINT_LOST: "the sandbox's checkpoint was lost with its host",
+        }[self]
+        hint = (
+            "Recreate it."
+            if restore_checkpoint_id is None
+            else f"Recreate it, or restore it from checkpoint {restore_checkpoint_id}."
+        )
+        return (
+            f"Sandbox lost: {what}. This is a Blokhus platform fault, and the "
+            f"sandbox's state is lost. {hint}"
+        )
+
+
+type FailureCause = Literal["platform"]
+
+
+def read_failure_cause(value: str | None) -> FailureCause | None:
+    return "platform" if value == "platform" else None
+
+
 class SandboxCondition(BaseModel):
-    type: Literal["Failed"]
+    type: Literal["Failed", "SidecarExited"]
     reason: SandboxFailureReason
     message: str
+    cause: FailureCause | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    lost_reason: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    restore_checkpoint_id: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    _read_cause = field_validator("cause", mode="before")(read_failure_cause)
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -343,11 +482,17 @@ class SandboxCondition(BaseModel):
 
 
 class CreateSandboxResponse(WireModel):
+    legacy_names = MappingProxyType({
+        "sandbox_id": "sandboxId",
+        "endpoint_url": "endpointURL",
+        "created_at": "createdAt",
+    })
+
     model_config = ConfigDict(extra="ignore")
-    sandbox_id: Annotated[str, LegacyName("sandboxId")] = Field(min_length=1)
-    endpoint_url: Annotated[str | None, LegacyName("endpointURL")]
+    sandbox_id: str = Field(min_length=1)
+    endpoint_url: str | None
     phase: SandboxPhase
-    created_at: Annotated[str, LegacyName("createdAt")] = Field(min_length=1)
+    created_at: str = Field(min_length=1)
 
 
 class CreateSandboxBatchItemResponse(CreateSandboxResponse):
@@ -358,24 +503,73 @@ class CreateSandboxBatchResponse(BaseModel):
     sandboxes: list[CreateSandboxBatchItemResponse] = Field(default_factory=list)
 
 
-class CheckpointStatus(WireModel):
+type CudaState = Literal["preserved", "discarded"]
+"""A GPU checkpoint's CUDA state. "discarded": the pause killed every process holding
+a GPU device; the other processes resume, the CUDA ones do not."""
+
+
+class TerminatedProcess(WireModel):
+    """A process a `discard_cuda_state` pause killed. `pid` is in the sandbox's PID
+    namespace; `command` is its command line, at most 256 bytes."""
+
     model_config = ConfigDict(extra="ignore")
-    checkpoint_id: Annotated[str, LegacyName("checkpointId")]
+    pid: int
+    command: str
+
+
+type CheckpointStorage = Literal["remote", "local"]
+
+
+class CheckpointStatus(WireModel):
+    legacy_names = MappingProxyType({
+        "checkpoint_id": "checkpointId",
+        "source_sandbox_id": "sourceSandboxId",
+        "parent_checkpoint_id": "parentCheckpointId",
+        "size_bytes": "sizeBytes",
+        "captured_at": "capturedAt",
+        "durable_at": "durableAt",
+        "available_replicas": "availableReplicas",
+        "desired_replicas": "desiredReplicas",
+        "deletion_started_at": "deletionStartedAt",
+    })
+
+    model_config = ConfigDict(extra="ignore")
+    checkpoint_id: str
     state: CheckpointLifecycleState
-    source_sandbox_id: Annotated[str, LegacyName("sourceSandboxId")]
+    source_sandbox_id: str
     metadata: SandboxMetadata = Field(default_factory=dict)
-    parent_checkpoint_id: Annotated[str | None, LegacyName("parentCheckpointId")]
-    size_bytes: Annotated[int, LegacyName("sizeBytes")]
-    captured_at: Annotated[str, LegacyName("capturedAt")]
-    durable_at: Annotated[str | None, LegacyName("durableAt")]
-    available_replicas: Annotated[int, LegacyName("availableReplicas")]
-    desired_replicas: Annotated[int, LegacyName("desiredReplicas")]
-    deletion_started_at: Annotated[str | None, LegacyName("deletionStartedAt")]
+    parent_checkpoint_id: str | None
+    size_bytes: int
+    captured_at: str
+    durable_at: str | None
+    available_replicas: int
+    desired_replicas: int
+    deletion_started_at: str | None
     kind: CheckpointKind = CheckpointKind.FULL
+    cuda_state: CudaState | None = None
+    """GPU checkpoints only."""
+    terminated_processes: list[TerminatedProcess] = Field(default_factory=list)
+    """The processes a "discarded" pause killed, at most 64."""
+    storage: CheckpointStorage = "remote"
+    """"local" while the checkpoint stays on its node: asked for, or kept there by its
+    sidecars or GPU state."""
+    node_bound_reason: str | None = None
+    """Why the checkpoint resumes only on its node, even once it is durable."""
+    project: str | None = None
+    """The project of the checkpoint's source sandbox; `None` for a personal one."""
+
+
+class _CheckpointCursor(BaseModel):
+    captured_at: AwareDatetime
+    checkpoint_id: str = Field(min_length=1, max_length=256)
+
+
+type CheckpointListCursor = _CheckpointCursor
 
 
 class CheckpointListResponse(BaseModel):
     checkpoints: list[CheckpointStatus] = Field(default_factory=list)
+    next_cursor: CheckpointListCursor | None = None
 
 
 class CheckpointExportFormat(StrEnum):
@@ -475,10 +669,11 @@ def _normalize_ipv4_network(value: str) -> str:
     return str(network)
 
 
-# Cores or millicores, such as "4" or "500m".
-type CpuQuantity = Annotated[str, Field(pattern=r"^\d+(?:\.\d+)?m?$")]
-# Bytes, or decimal and binary megabytes and gigabytes, such as "512Mi" or "2G".
-type ByteQuantity = Annotated[str, Field(pattern=r"^\d+(?:\.\d+)?(?:Gi|Mi|G|M)?$")]
+_QUANTITY_PATTERN = (
+    r"^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+|[KMGTPE]i|[numkMGTPE])?$"
+)
+type CpuQuantity = Annotated[str, Field(pattern=_QUANTITY_PATTERN)]
+type ByteQuantity = Annotated[str, Field(pattern=_QUANTITY_PATTERN)]
 
 
 class SandboxResources(WireModel):
@@ -494,18 +689,17 @@ class SandboxResources(WireModel):
     disk_limit: ByteQuantity | None = None
     gpu_count: int | None = Field(
         default=None,
-        ge=1,
+        ge=0,
         le=MAX_SANDBOX_GPUS,
         strict=True,
         exclude_if=lambda v: v is None,
     )
+    """Whole GPUs the sandbox owns. 0 places it on a GPU host without one: its `gpu`
+    commands wait for a GPU from the host's queue."""
     gpu_type: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=64,
-        description="Accelerator type; the API accepts only h100, the default.",
-        exclude_if=lambda v: v is None,
+        default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None
     )
+    """Accelerator type: h100, the default, gb300, l40, or b200."""
 
     @model_validator(mode="after")
     def validate_gpu_type(self) -> Self:
@@ -514,7 +708,6 @@ class SandboxResources(WireModel):
         return self
 
 
-# Sub-millisecond periods would truncate to 0 ms on the wire.
 type _ProbePeriod = Annotated[float, Field(ge=0.001, le=3600)]
 type _ProbeThreshold = Annotated[int, Field(ge=1, le=1000)]
 
@@ -589,7 +782,7 @@ type ReadinessProbe = Annotated[
 
 
 class VolumeMountError(ValueError):
-    """An invalid mount; its message names the mount, never other request values."""
+    pass
 
 
 class VolumeRef(BaseModel):
@@ -603,20 +796,14 @@ class Volume(BaseModel):
     counted for this response."""
 
     name: str
-    # vibeFS's id, which `VolumeMount.volume_id` takes.
     id: str | None = None
     refs: list[str]
     created_at: str | None = None
-    # The last commit on any ref.
     updated_at: str | None = None
-    # Summed over refs; forked refs share storage, so this can exceed stored bytes.
     size_bytes: int | None = None
-    # When the last ref expires, and vibeFS deletes the volume with it.
     expires_at: str | None = None
-    # Sandboxes not yet deleted, paused ones included, that mount the volume.
     mounted_by: int | None = None
     labels: dict[str, str] | None = None
-    # Each ref of `refs`, in its order.
     ref_details: list[VolumeRef] | None = None
 
 
@@ -632,6 +819,16 @@ def _mount_path(path: str) -> str:
         )
     if path != SHM_PATH:
         _unreserved(path)
+    return path
+
+
+def _guest_mount_path(path: str) -> str:
+    _mount_path(path)
+    if path.startswith(_PLATFORM_ROOT_PREFIX):
+        raise VolumeMountError(
+            f"mount path {path!r} is a platform path: "
+            f"{_PLATFORM_ROOT_PREFIX}* names at the root are reserved"
+        )
     return path
 
 
@@ -710,7 +907,6 @@ def _ca_bundle(value: str) -> str:
     return value
 
 
-# Plain aliases, so OpenAPI inlines them.
 _TokenValue = Annotated[str, Field(min_length=1, max_length=8192, pattern=r"^[!-~]+$")]
 _ProxyValue = Annotated[str, Field(max_length=4096), AfterValidator(_proxy_url)]
 
@@ -727,12 +923,10 @@ class VolumeSource(WireModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
-    # The vibeFS API base, such as https://api.mistral.ai/v1/fs.
     url: Annotated[str, AfterValidator(_upstream_url)] = Field(max_length=2048)
     token: SecretReference | None = None
     token_value: _TokenValue | None = Field(default=None, repr=False)
     proxy: SecretReference | None = None
-    # May embed credentials, such as https://user:password@proxy:3128.
     proxy_value: _ProxyValue | None = Field(default=None, repr=False)
     ca_bundle: Annotated[str, AfterValidator(_ca_bundle)] | None = None
 
@@ -802,21 +996,39 @@ class VolumeMount(WireModel):
     directories are setgid, and regular files lose their setuid and setgid bits.
     The group is the user's in the image's /etc/passwd, or the `USER:GROUP` one; a
     numeric user without an entry there and without a group gets none.
+    With `sub_path`, an absolute directory of the image read without following
+    symlinks, it mounts that directory instead, as a Kubernetes `subPath`.
     The create's registry secrets don't apply to its pull. Mounted last, it hides
     what boot put at its path, such as the platform's tools at /opt/tools.
+
+    `type="checkpoint"` starts `path` with the files the sandbox of `checkpoint_id`
+    wrote under `sub_path`, `path` by default, over the image's: the VM boots the
+    checkpoint's disk with only those files kept, so they are ordinary writable files
+    of its root, not a separate filesystem. Files the checkpoint's image shipped there
+    are not carried over, and `sub_path` is read without following symlinks. A VM's
+    checkpoint volumes all name one checkpoint, and it keeps that checkpoint's disk
+    limit. It takes no `volume`, `ref`, `read_only`,
+    `source` or `image`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    type: Literal["vibefs", "empty_dir", "memory", "image"] = Field(
+    type: Literal[
+        "vibefs", "empty_dir", "memory", "image", "checkpoint", "host_path"
+    ] = Field(
         default="vibefs",
         exclude_if=_is_vibefs,
-        # Keeps the Go SDK's constant names: "image" is also a registry scope.
         json_schema_extra={
-            "x-enum-varnames": ["Vibefs", "EmptyDir", "Memory", "ImageVolume"]
+            "x-enum-varnames": [
+                "Vibefs",
+                "EmptyDir",
+                "Memory",
+                "ImageVolume",
+                "CheckpointVolume",
+                "HostPathVolume",
+            ]
         },
     )
-    # Required for vibeFS and empty_dir; the Go SDK keeps it a plain string.
     volume: Annotated[str, BeforeValidator(_volume_name)] = Field(
         default="",
         pattern=VOLUME_NAME_PATTERN,
@@ -826,16 +1038,29 @@ class VolumeMount(WireModel):
     volume_id: str | None = Field(
         default=None, pattern=VOLUME_ID_PATTERN, exclude_if=lambda v: v is None
     )
-    path: Annotated[str, AfterValidator(_mount_path)] = Field(max_length=1024)
+    path: Annotated[str, AfterValidator(_guest_mount_path)] = Field(max_length=1024)
     ref: str = Field(default="main", pattern=VOLUME_REF_PATTERN)
     read_only: bool = False
-    # Write-only: sandbox status omits it.
     source: VolumeSource | None = None
-    # Memory volumes only.
     size_limit: ByteQuantity | None = None
-    # Image volumes only.
     image: str | None = Field(
         default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None
+    )
+    checkpoint_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=_SNAPSHOT_ID.pattern,
+        exclude_if=lambda v: v is None,
+    )
+    sub_path: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    host_path: str | None = Field(
+        default=None, max_length=1024, exclude_if=lambda v: v is None
+    )
+    group: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9._][A-Za-z0-9._-]{0,31}$",
+        exclude_if=lambda v: v is None,
     )
 
     if TYPE_CHECKING:
@@ -843,7 +1068,9 @@ class VolumeMount(WireModel):
         def __init__(
             self,
             *,
-            type: Literal["vibefs", "empty_dir", "memory", "image"] = "vibefs",
+            type: Literal[
+                "vibefs", "empty_dir", "memory", "image", "checkpoint", "host_path"
+            ] = "vibefs",
             volume: str | Volume = "",
             volume_id: str | None = None,
             path: str,
@@ -852,12 +1079,28 @@ class VolumeMount(WireModel):
             source: VolumeSource | None = None,
             size_limit: str | None = None,
             image: str | None = None,
+            checkpoint_id: str | None = None,
+            sub_path: str | None = None,
+            host_path: str | None = None,
+            group: str | None = None,
         ) -> None: ...
 
     @model_validator(mode="after")
-    def validate_type(self) -> Self:
+    def validate_type_fields(self) -> Self:
         if self.image is not None and self.type != "image":
             raise VolumeMountError("only image volumes take an image")
+        if self.type != "host_path" and (
+            self.host_path is not None or self.group is not None
+        ):
+            raise VolumeMountError("only host_path volumes take a host_path or group")
+        if self.type != "checkpoint" and self.checkpoint_id is not None:
+            raise VolumeMountError("only checkpoint volumes take a checkpoint_id")
+        if self.type not in ("checkpoint", "image") and self.sub_path is not None:
+            raise VolumeMountError("only checkpoint and image volumes take a sub_path")
+        return self
+
+    @model_validator(mode="after")
+    def validate_type(self) -> Self:
         match self.type:
             case "vibefs":
                 _volume_or_id(self)
@@ -898,6 +1141,10 @@ class VolumeMount(WireModel):
                 _image_volume(self)
                 if "read_only" not in self.model_fields_set:
                     object.__setattr__(self, "read_only", True)
+            case "checkpoint":
+                _checkpoint_volume(self)
+            case "host_path":
+                _host_path_volume(self)
         return self
 
 
@@ -915,6 +1162,61 @@ def _volume_or_id(mount: "VolumeMount") -> None:
 def _image_volume(mount: "VolumeMount") -> None:
     if mount.image is None:
         raise VolumeMountError(f"image volume at {mount.path!r} needs an image")
+    _takes_no_volume(mount, "image volume")
+    _boot_path("image volume", mount.path)
+    _sub_path("image volume", mount.sub_path)
+
+
+def _checkpoint_volume(mount: "VolumeMount") -> None:
+    if mount.checkpoint_id is None:
+        raise VolumeMountError(
+            f"checkpoint volume at {mount.path!r} needs a checkpoint_id"
+        )
+    set_fields = {
+        "volume": bool(mount.volume),
+        "volume_id": mount.volume_id is not None,
+        "ref": mount.ref != "main",
+        "read_only": mount.read_only,
+        "source": mount.source is not None,
+        "size_limit": mount.size_limit is not None,
+    }
+    if fields := [name for name, set_ in set_fields.items() if set_]:
+        raise VolumeMountError(
+            f"checkpoint volume at {mount.path!r} takes no {', '.join(fields)}"
+        )
+    _boot_path("checkpoint volume", mount.path)
+    _sub_path("checkpoint volume", mount.sub_path)
+
+
+def _sub_path(kind: str, sub_path: str | None) -> None:
+    if sub_path is not None:
+        if posixpath.normpath(sub_path) != sub_path:
+            raise VolumeMountError(f"{kind} sub_path {sub_path!r} must be normalized")
+        _boot_path(f"{kind} sub_path", sub_path)
+
+
+def _boot_path(kind: str, path: str) -> None:
+    if len(path) > MAX_IMAGE_VOLUME_PATH_BYTES or not re.fullmatch(
+        r"(/[A-Za-z0-9._-]+)+", path
+    ):
+        raise VolumeMountError(
+            f"{kind} {path!r} must be at most "
+            f"{MAX_IMAGE_VOLUME_PATH_BYTES} bytes of [A-Za-z0-9._-/]"
+        )
+    _unreserved(path)
+    if path == "/run" or path.startswith("/run/"):
+        raise VolumeMountError(f"{kind} {path!r} is under /run")
+
+
+def _host_path_volume(mount: "VolumeMount") -> None:
+    if mount.host_path is None or "\0" in mount.host_path:
+        raise VolumeMountError(f"host_path volume at {mount.path!r} needs a host_path")
+    _mount_path(mount.host_path)
+    _takes_no_volume(mount, "host_path volume")
+    _unreserved(mount.path)
+
+
+def _takes_no_volume(mount: "VolumeMount", kind: str) -> None:
     set_fields = {
         "volume": bool(mount.volume),
         "volume_id": mount.volume_id is not None,
@@ -923,25 +1225,12 @@ def _image_volume(mount: "VolumeMount") -> None:
         "size_limit": mount.size_limit is not None,
     }
     if fields := [name for name, set_ in set_fields.items() if set_]:
-        raise VolumeMountError(
-            f"image volume at {mount.path!r} takes no {', '.join(fields)}"
-        )
-    # The guest's kernel command line carries the path.
-    if len(mount.path) > MAX_IMAGE_VOLUME_PATH_BYTES or not re.fullmatch(
-        r"(/[A-Za-z0-9_][A-Za-z0-9._-]*)+", mount.path
-    ):
-        raise VolumeMountError(
-            f"image volume path {mount.path!r} must be at most "
-            f"{MAX_IMAGE_VOLUME_PATH_BYTES} bytes of [A-Za-z0-9._-/]"
-        )
-    _unreserved(mount.path)
-    # The agent and the hosts file live under /run, which boot leaves in place.
-    if mount.path == "/run" or mount.path.startswith("/run/"):
-        raise VolumeMountError(f"image volume at {mount.path!r} is under /run")
+        raise VolumeMountError(f"{kind} at {mount.path!r} takes no {', '.join(fields)}")
 
 
 def _positive(quantity: str) -> bool:
-    return any(digit in "123456789" for digit in quantity)
+    number = re.split(r"[^+.\d]", quantity, maxsplit=1)[0]
+    return any(digit in "123456789" for digit in number)
 
 
 def vibefs_mounts(mounts: Iterable[VolumeMount] | None) -> list[VolumeMount]:
@@ -960,9 +1249,18 @@ def image_mounts(mounts: Iterable[VolumeMount] | None) -> list[VolumeMount]:
     return [mount for mount in mounts or () if mount.type == "image"]
 
 
+def checkpoint_mounts(mounts: Iterable[VolumeMount] | None) -> list[VolumeMount]:
+    return [mount for mount in mounts or () if mount.type == "checkpoint"]
+
+
+def host_path_mounts(mounts: Iterable[VolumeMount] | None) -> list[VolumeMount]:
+    return [mount for mount in mounts or () if mount.type == "host_path"]
+
+
 def _volume_mounts(mounts: list[VolumeMount]) -> list[VolumeMount]:
     if len(image_mounts(mounts)) > MAX_IMAGE_VOLUMES:
         raise VolumeMountError(f"a VM mounts at most {MAX_IMAGE_VOLUMES} images")
+    _checkpoint_mounts(checkpoint_mounts(mounts))
     for parent, child in itertools.permutations(mounts, 2):
         if child.path == parent.path:
             raise VolumeMountError(f"two volume mounts share the path {child.path!r}")
@@ -982,12 +1280,19 @@ def _nestable(parent: VolumeMount, child: VolumeMount) -> None:
             f"{child.type} mount {child.path!r} can't be under the memory volume "
             f"{parent.path!r}: memory volumes mount last, over what is under them"
         )
-    if child.type == "memory" and parent.type in ("vibefs", "empty_dir"):
+    if child.type == "memory" and parent.type in ("vibefs", "empty_dir", "host_path"):
         raise VolumeMountError(
             f"memory volume {child.path!r} can't be under the {parent.type} mount "
             f"{parent.path!r}: a restart of the vibeFS daemon would unmount it"
         )
+    if child.type == "checkpoint":
+        raise VolumeMountError(
+            f"checkpoint volume {child.path!r} can't be under the {parent.type} mount "
+            f"{parent.path!r}: its files are on the root disk, under the mount"
+        )
     if child.type != "image":
+        return
+    if parent.type == "checkpoint":
         return
     if parent.type != "image":
         raise VolumeMountError(
@@ -1006,6 +1311,25 @@ def _nestable(parent: VolumeMount, child: VolumeMount) -> None:
         )
 
 
+def _checkpoint_mounts(mounts: list[VolumeMount]) -> None:
+    if len(mounts) > MAX_IMAGE_VOLUMES:
+        raise VolumeMountError(
+            f"a VM mounts at most {MAX_IMAGE_VOLUMES} checkpoint volumes"
+        )
+    if len({mount.checkpoint_id for mount in mounts}) > 1:
+        raise VolumeMountError("a VM's checkpoint volumes all name one checkpoint")
+    if sum(len(mount.path) + len(mount.sub_path or "") for mount in mounts) > 256:
+        raise VolumeMountError(
+            "a VM's checkpoint volume paths and sub_paths take at most 256 bytes"
+        )
+    sub_paths = [mount.sub_path or mount.path for mount in mounts]
+    for path, other in itertools.permutations(sub_paths, 2):
+        if path == other or _nested(path, other):
+            raise VolumeMountError(
+                f"checkpoint volume sub_paths {other!r} and {path!r} overlap"
+            )
+
+
 def parents_first(mounts: Sequence[VolumeMount]) -> list[VolumeMount]:
     return sorted(
         mounts,
@@ -1014,8 +1338,6 @@ def parents_first(mounts: Sequence[VolumeMount]) -> list[VolumeMount]:
 
 
 def _unambiguous_sources(mounts: Sequence[VolumeMount]) -> None:
-    """A VM's gateway routes its requests by volume and ref only, so every mount of one
-    volume ref in a VM must name the same source, or none."""
     sources: dict[tuple[str, str], VolumeSource | None] = {}
     for mount in mounts:
         key = (mount.volume, mount.ref)
@@ -1036,37 +1358,32 @@ type VolumeMounts = Annotated[
 class MemberState(WireModel):
     """One VM's live state; without a probe it is ready and healthy once it runs."""
 
-    ready: bool = Field(description="The readiness probe passed once.")
-    healthy: bool = Field(
-        description="The latest probe verdict under its failure threshold."
-    )
-    exit_code: Annotated[int | None, LegacyName("exitCode")] = Field(
-        default=None,
-        description="Set once a sidecar's service exits; -1 when the sidecar VM "
-        "was lost. The sandbox VM runs no service.",
-        exclude_if=lambda value: value is None,
-    )
-    error: str | None = Field(
-        default=None,
-        description="Why the VM became ready without a guarantee, such as other VMs "
-        "that can't yet reach its ports at localhost, or why a lost sidecar VM "
-        "stopped, such as running out of memory.",
-        exclude_if=lambda value: value is None,
-    )
+    legacy_names = MappingProxyType({"exit_code": "exitCode"})
+
+    ready: bool
+    """The readiness probe passed once."""
+    healthy: bool
+    """The latest probe verdict under its failure threshold."""
+    exit_code: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Set once a sidecar's service exits; -1 when the sidecar VM was lost. The sandbox
+    VM runs no service."""
+    error: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Why the VM became ready without a guarantee, such as other VMs that can't yet
+    reach its ports at localhost, or why a lost sidecar VM stopped, such as running
+    out of memory."""
 
 
 class SidecarStatus(WireModel):
     """A sidecar's stored spec; `/ready` reports its live state."""
 
+    legacy_names = MappingProxyType({"readiness_probe": "readinessProbe"})
+
     image: str
-    # Stored specs omit unset optional fields.
     entrypoint: list[str] | None = None
     command: list[str] | None = None
     ports: list[int]
     resources: SandboxResources
-    readiness_probe: Annotated[ReadinessProbe | None, LegacyName("readinessProbe")] = (
-        None
-    )
+    readiness_probe: ReadinessProbe | None = None
     docker: bool = False
     cgroup_delegation: bool = False
     secrets: list[SecretBinding] = Field(default_factory=list)
@@ -1076,26 +1393,18 @@ class SidecarStatus(WireModel):
 class SandboxReadiness(BaseModel):
     """Live probe and service state; nothing is known before the sandbox runs."""
 
-    ready: bool = Field(description="The sandbox and every sidecar are ready.")
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    ready: bool
+    """The sandbox and every sidecar are ready."""
     health: MemberState
     sidecars: dict[str, MemberState] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
 class VmMemoryCharge:
-    """Host memory each VM costs beyond its request.
-
-    The node-agent's default too; each node publishes the charge it admits with in its
-    capacity snapshots, and API placement charges that node the same.
-    """
-
-    # Restored idle guests keep ~22 MiB private (THP rounding included); workload
-    # memory, page cache included, counts against the workload's limit in the guest.
     guest_base_mib: int
-    # Firecracker's private memory outside guest RAM, slot kernel memory and page
-    # tables: p99 81 MiB per VM under the chaos mix.
     vmm_mib: int
-    # x86 guests spend 64 bytes of struct page per 4 KiB page of hotplugged RAM.
     metadata_divisor: int
 
     def charge_mib(self, memory_limit_mib: int) -> int:
@@ -1126,7 +1435,6 @@ def _domains(values: list[str]) -> list[str]:
 
 
 def _blocked_domains(values: list[str]) -> list[str]:
-    # A blocked name also blocks its subdomains.
     return _domains([value.strip().lower().removeprefix("*.") for value in values])
 
 
@@ -1159,10 +1467,42 @@ MAX_CHECKPOINT_TTL_SECONDS = 7 * 24 * 3600
 type CheckpointTtlSeconds = Annotated[
     int, Field(ge=1, le=MAX_CHECKPOINT_TTL_SECONDS, strict=True)
 ]
-# Seconds without guest activity before the sandbox pauses; 0 never.
 type PauseAfterIdleSeconds = Annotated[
     int, Field(ge=0, le=MAX_TTL_SECONDS, strict=True)
 ]
+
+
+class SetCheckpointTagRequest(WireModel):
+    """With `expected_checkpoint_id`, moves the tag only from that checkpoint. A tag
+    already at `checkpoint_id` is renewed either way, so a resent move succeeds."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    checkpoint_id: str = Field(
+        min_length=1, max_length=128, pattern=_SNAPSHOT_ID.pattern
+    )
+    expected_checkpoint_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=_SNAPSHOT_ID.pattern
+    )
+    ttl_seconds: CheckpointTtlSeconds = MAX_CHECKPOINT_TTL_SECONDS
+
+
+class CheckpointTag(BaseModel):
+    """`metadata` is the tagged checkpoint's, and `cluster` the cluster it was taken
+    in, where a copy of it restores without a download from another cluster."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    checkpoint_id: str
+    expires_at: str
+    metadata: SandboxMetadata
+    cluster: str | None = None
+
+
+class CheckpointTagListResponse(BaseModel):
+    tags: list[CheckpointTag]
+    next_cursor: str | None = None
 
 
 class _NetworkPolicyRequest(WireModel):
@@ -1210,7 +1550,6 @@ def _validate_registry_secrets(
     owner: str,
     volumes: Sequence[VolumeMount] | None,
 ) -> None:
-    """Registry secrets authenticate Docker pulls, so they need a Docker VM."""
     for binding in secrets:
         for path in binding.config_paths if binding.type == "docker_registry" else ():
             for mount in volumes or ():
@@ -1234,16 +1573,15 @@ def _validate_registry_secrets(
 class Sidecar(_NetworkPolicyRequest):
     """A service VM beside the sandbox, reachable by name and alias on every port.
 
-    The VM runs ``entrypoint``, else the image ENTRYPOINT, followed by
-    ``command``, else by the image CMD unless ``entrypoint`` is set, as the
-    image USER; this matches ``docker run --entrypoint`` and a Kubernetes
-    ``command`` without ``args``. Secrets apply to this sidecar only. A sidecar
-    that sets neither ``block_network`` nor an ``outbound_*`` list inherits the
+    The VM runs `entrypoint`, else the image ENTRYPOINT, followed by
+    `command`, else by the image CMD unless `entrypoint` is set, as the
+    image USER; this matches `docker run --entrypoint` and a Kubernetes
+    `command` without `args`. Secrets apply to this sidecar only. A sidecar
+    that sets neither `block_network` nor an `outbound_*` list inherits the
     sandbox's network policy; other unset fields use server defaults.
     """
 
     image: str = Field(min_length=1, max_length=512)
-    # An empty entrypoint clears the image's.
     entrypoint: list[str] | None = Field(default=None, max_length=256)
     command: list[str] | None = Field(default=None, min_length=1)
     env: SidecarEnvironment = Field(default_factory=dict)
@@ -1252,25 +1590,28 @@ class Sidecar(_NetworkPolicyRequest):
     readiness_probe: ReadinessProbe | None = None
     docker: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     kvm: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
-    # Commands get a writable cgroup namespace and keep CAP_SYS_ADMIN.
+    kernel: GuestKernel = Field(
+        default="latest", exclude_if=lambda value: value == "latest"
+    )
     cgroup_delegation: bool = Field(
         default=False, strict=True, exclude_if=lambda value: not value
     )
-    # False drops the platform's /opt/tools from a VM that mounts no images.
     platform_tools: bool = Field(
         default=True, strict=True, exclude_if=lambda value: value
     )
     secrets: SecretBindings = Field(default_factory=list)
     volumes: VolumeMounts | None = None
     aliases: HostAliases | None = None
-    exits: bool = Field(
-        default=False,
-        strict=True,
-        exclude_if=lambda value: not value,
-        description="Runs once to completion. A non-zero exit fails the create; "
-        "resumes, forks and copies don't run it again.",
-    )
+    exits: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    """Runs once to completion. A non-zero exit fails the create; resumes, forks and
+    copies don't run it again."""
     after: After = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def validate_checkpoint_volumes(self) -> Self:
+        if checkpoint_mounts(self.volumes):
+            raise VolumeMountError("sidecars take no checkpoint volumes")
+        return self
 
     @model_validator(mode="after")
     def validate_exits(self) -> Self:
@@ -1301,69 +1642,14 @@ class Sidecar(_NetworkPolicyRequest):
         return self
 
 
-MAX_SETUP_FILES = 4096
-MAX_SETUP_FILE_BYTES = 8 * 1024 * 1024
-MAX_SETUP_TIMEOUT_SECONDS = 3600
-
-
-class SetupFile(WireModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
-    )
-
-    path: str = Field(min_length=2, max_length=4096, pattern=r"^/")
-    # Base64 on the wire, standard or URL-safe.
-    content: Annotated[bytes, WithJsonSchema({"type": "string", "format": "byte"})]
-    mode: int = Field(default=0o644, ge=0, le=0o7777)
-
-
-class SandboxSetup(WireModel):
-    """A deterministic setup that runs once per key, then restores from its snapshot.
-
-    The key covers the resolved image, resources, Docker/KVM, `script`, `env` and
-    the files; the setup runs as the image USER. The network policy, env, secrets,
-    user, metadata and TTL of each create always come from that create, never from
-    the snapshot.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-
-    script: str = Field(min_length=1, max_length=MAX_COMMAND_BYTES)
-    files: list[SetupFile] = Field(default_factory=list, max_length=MAX_SETUP_FILES)
-    env: SandboxEnvironment = Field(default_factory=dict)
-    timeout_seconds: int = Field(default=900, ge=1, le=MAX_SETUP_TIMEOUT_SECONDS)
-
-    @model_validator(mode="after")
-    def validate_files(self) -> Self:
-        size = sum(len(file.content) for file in self.files)
-        if size > MAX_SETUP_FILE_BYTES:
-            raise ValueError(
-                f"setup files total {size} bytes; the limit is {MAX_SETUP_FILE_BYTES}"
-            )
-        paths = [posixpath.normpath(file.path) for file in self.files]
-        if len(set(paths)) != len(paths):
-            raise ValueError("setup file paths must be unique")
-        return self
-
-
-class SetupState(StrEnum):
-    RUNNING = "running"
-    SEEDED = "seeded"
-    RESTORED = "restored"
-    FAILED = "failed"
-
-
-class SandboxSetupStatus(WireModel):
-    key: str
-    state: SetupState
-    error: str | None = None
-
-
 class CreateSandboxRequest(_NetworkPolicyRequest):
     image: str | None = Field(default=None, min_length=1, max_length=512)
     resources: SandboxResources | None = None
     docker: bool = Field(default=False, strict=True)
     kvm: bool = Field(default=False, strict=True)
+    kernel: GuestKernel = Field(
+        default="latest", exclude_if=lambda value: value == "latest"
+    )
     env: SandboxEnvironment = Field(default_factory=dict)
     metadata: SandboxMetadata = Field(default_factory=dict)
     sidecars: dict[SidecarName, Sidecar] = Field(
@@ -1371,13 +1657,10 @@ class CreateSandboxRequest(_NetworkPolicyRequest):
     )
     readiness_probe: ReadinessProbe | None = None
     after: After = Field(default_factory=dict, exclude_if=lambda value: not value)
-    # Commands may mount FUSE filesystems through the guest agent.
     fuse: bool = Field(default=False, strict=True)
-    # Commands get a writable cgroup namespace and keep CAP_SYS_ADMIN.
     cgroup_delegation: bool = Field(
         default=False, strict=True, exclude_if=lambda value: not value
     )
-    # False drops the platform's /opt/tools from a VM that mounts no images.
     platform_tools: bool = Field(
         default=True, strict=True, exclude_if=lambda value: value
     )
@@ -1385,18 +1668,36 @@ class CreateSandboxRequest(_NetworkPolicyRequest):
     ttl_seconds: TtlSeconds | None = None
     pause_after_idle_s: PauseAfterIdleSeconds | None = None
     volumes: VolumeMounts | None = None
-    setup: SandboxSetup | None = None
     user: SandboxUser | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     aliases: HostAliases | None = None
     host_aliases: list[HostAlias] | None = None
+    trusted_ca_urls: TrustedCaUrls = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     network_groups: NetworkGroups | None = None
+    project: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda value: value is None,
+    )
+    """The project to create the sandbox in, available after the control-plane
+    switch; `None` creates it in the caller's personal project."""
     network_prefixes: NetworkPrefixes | None = None
+    regions: Regions | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    architecture: Architecture | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    qos_class: QosClass | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_names(self) -> Self:
-        """Every VM's hosts file maps each sidecar name and alias to one VM."""
         names = [
             *(self.aliases or ()),
             *(
@@ -1414,15 +1715,11 @@ class CreateSandboxRequest(_NetworkPolicyRequest):
 
     @model_validator(mode="after")
     def validate_secrets(self) -> Self:
-        vibefs = vibefs_mounts(self.volumes) + empty_dir_mounts(self.volumes)
-        if self.setup is not None and (
-            self.sidecars or vibefs or self.fuse or self.network_groups
-        ):
-            raise ValueError(
-                "setup supports no sidecars, volumes, fuse or network_groups"
-            )
-        if self.setup is not None and any(map(inline_value, self.secrets)):
-            raise SecretBindingError("setup supports no inline secret values")
+        vibefs = [
+            m
+            for m in self.volumes or ()
+            if m.type in ("vibefs", "empty_dir", "host_path")
+        ]
         _check_network_prefixes(self.network_groups, self.network_prefixes)
         if self.fuse and vibefs:
             raise ValueError("fuse and volumes cannot be combined on one sandbox yet")
@@ -1466,7 +1763,6 @@ class CreateSandboxRequest(_NetworkPolicyRequest):
 
     @model_validator(mode="after")
     def validate_source_values(self) -> Self:
-        """A sandbox keeps one value per volume ref and field, for every VM."""
         sidecar_mounts = (m for s in self.sidecars.values() for m in s.volumes or ())
         values: dict[tuple[str, str, str], str] = {}
         for mount in (*(self.volumes or ()), *sidecar_mounts):
@@ -1495,9 +1791,20 @@ class _BatchRequest(_NetworkPolicyRequest):
         default=None, exclude_if=lambda value: value is None
     )
     pause_after_idle_s: PauseAfterIdleSeconds | None = None
-    # Every child joins the groups; only a single child takes prefixes.
     network_groups: NetworkGroups | None = None
     network_prefixes: NetworkPrefixes | None = None
+    regions: Regions | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    project: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda value: value is None,
+    )
+    """The project to create the sandboxes in, available after the control-plane
+    switch; `None` is the snapshot source's project, or the caller's personal
+    project for an image."""
 
     @model_validator(mode="after")
     def validate_secrets(self) -> Self:
@@ -1512,14 +1819,35 @@ class CreateImageBatchRequest(_BatchRequest):
     """Create a bounded fan-out from an image; every child gets the same mounts."""
 
     image: str | None = Field(default=None, min_length=1, max_length=512)
+    architecture: Architecture | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    qos_class: QosClass | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     resources: SandboxResources | None = None
     docker: bool | None = Field(default=None, strict=True)
     kvm: bool | None = Field(default=None, strict=True)
+    kernel: GuestKernel = Field(
+        default="latest", exclude_if=lambda value: value == "latest"
+    )
     volumes: VolumeMounts | None = None
-    # False drops the platform's /opt/tools from a VM that mounts no images.
     platform_tools: bool = Field(
         default=True, strict=True, exclude_if=lambda value: value
     )
+    gang: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    """Start every child on a whole GPU host of its own, or none of them; join them in
+    one network group; delete them all once one fails or is deleted. Child `i` gets
+    `NODE_RANK=i`, `NNODES`, `MASTER_ADDR` (child 0's network group address) and
+    `MASTER_PORT`."""
+
+    @model_validator(mode="after")
+    def validate_gang(self) -> Self:
+        if not self.gang:
+            return self
+        if self.count < 2 or self.resources is None or not self.resources.gpu_count:
+            raise ValueError("gang needs count of at least 2 and resources.gpu_count")
+        return self
 
     @model_validator(mode="after")
     def validate_registry_secrets(self) -> Self:
@@ -1537,15 +1865,17 @@ class CreateSnapshotBatchRequest(_BatchRequest):
     """Create a bounded fan-out from a durable snapshot; it fixes the resources unless
     the copies boot from its disk alone."""
 
-    snapshot_id: str = Field(min_length=1, max_length=128, pattern=_SNAPSHOT_ID.pattern)
-    # Fresh inline source values for the snapshot's mounts; others keep its own.
+    snapshot_id: str = Field(
+        min_length=1,
+        max_length=len(CHECKPOINT_TAG_PREFIX) + MAX_CHECKPOINT_TAG_LENGTH,
+        pattern=f"^(?:[A-Za-z0-9_-]+|{CHECKPOINT_TAG_PREFIX}{_TAG_NAME})$",
+    )
+    """A checkpoint ID, or `tag:<name>` for the checkpoint that the caller's tag points
+    to when the request arrives."""
     volume_credentials: list[UpdateVolumeCredentialsRequest] = Field(
         default_factory=list, max_length=MAX_VOLUME_MOUNTS
     )
-    # False boots new VMs from the snapshot's files, without its memory or processes;
-    # unset restores memory if the snapshot has it (a "full" one, not a "disk" one).
     restore_memory: bool | None = Field(default=None, strict=True)
-    # Only for copies without memory; unset fields and the disk keep the snapshot's.
     resources: SandboxResources | None = None
 
     @model_validator(mode="after")
@@ -1563,16 +1893,13 @@ class CreateSnapshotBatchRequest(_BatchRequest):
         return self
 
 
-# The body's fields select the source: `snapshot_id` or an image.
 CreateSandboxBatchRequest = CreateImageBatchRequest | CreateSnapshotBatchRequest
 
 
 class SnapshotSandboxRequest(WireModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # "disk" saves the files alone while the sandbox keeps running.
     kind: Literal["disk"] = "disk"
-    # Merged over the sandbox's metadata on the checkpoint.
     metadata: SandboxMetadata = Field(default_factory=dict)
     ttl_seconds: CheckpointTtlSeconds | None = None
 
@@ -1581,6 +1908,40 @@ class PauseSandboxRequest(WireModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     ttl_seconds: CheckpointTtlSeconds | None = None
+    storage: CheckpointStorage = "remote"
+    discard_cuda_state: bool = False
+    """GPU sandboxes only. CUDA processes are killed; non-CUDA processes resume. The
+    checkpoint saves no device memory."""
+
+
+class ResumeSandboxRequest(WireModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    secrets: SecretBindings = Field(default_factory=list)
+    """Each replaces the paused sandbox's binding with the same `env` or registry
+    `host`, keeping its placeholder, or adds one; the sandbox keeps its others."""
+
+    @model_validator(mode="after")
+    def validate_registry_secrets(self) -> Self:
+        if any(
+            binding.type == "docker_registry" and binding.scope != "docker"
+            for binding in self.secrets
+        ):
+            raise SecretBindingError(
+                "a resume keeps its image; registry secrets need scope='docker'"
+            )
+        return self
+
+
+class ResumeSandboxResponse(WireModel):
+    """The answer to a resume with `secrets`; APIs that predate them answer without
+    a body, having ignored the secrets."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    rebound: list[str] = Field(min_length=1)
+    """Keys of the stored bindings: `env:NAME`, `registry:HOST`, `git_signing`, or
+    `workload_identity:CLOUD`."""
 
 
 class SnapshotSandboxResponse(WireModel):
@@ -1611,56 +1972,67 @@ MAX_EXEC_SEQUENCE_TIMEOUT_MS = 86_400_000
 
 
 class SandboxNetwork(WireModel):
-    groups: list[str] = Field(
-        description="Unique, sorted by name.", json_schema_extra={"uniqueItems": True}
-    )
-    # Stable for the sandbox's life, across pauses and moves.
+    groups: list[str] = Field(json_schema_extra={"uniqueItems": True})
+    """Unique, sorted by name."""
     address: str
     prefixes: list[str] = Field(default_factory=list)
-    # The guest's MTU on routes into the group; set once the group is placed.
     mtu: int | None = None
-    error: str | None = Field(
-        default=None, description="Members whose hosts don't route to this sandbox yet."
-    )
+    error: str | None = None
+    """Members whose hosts don't route to this sandbox yet."""
 
 
 class SandboxStatus(WireModel):
-    sandbox_id: Annotated[str, LegacyName("sandboxId")]
-    endpoint_url: Annotated[str | None, LegacyName("endpointURL")] = None
+    legacy_names = MappingProxyType({
+        "sandbox_id": "sandboxId",
+        "endpoint_url": "endpointURL",
+        "created_at": "createdAt",
+        "readiness_probe": "readinessProbe",
+        "snapshot_id": "snapshotId",
+    })
+
+    sandbox_id: str
+    endpoint_url: str | None = None
     metadata: SandboxMetadata = Field(default_factory=dict)
     phase: SandboxPhase
     node: str | None
-    created_at: Annotated[str | None, LegacyName("createdAt")] = None
+    created_at: str | None = None
     image: str | None = None
     resources: SandboxResources
     docker: bool = False
     kvm: bool = False
+    kernel: GuestKernel = "latest"
     secrets: list[SecretBinding] = Field(default_factory=list)
-    readiness_probe: Annotated[ReadinessProbe | None, LegacyName("readinessProbe")] = (
-        None
-    )
+    readiness_probe: ReadinessProbe | None = None
     fuse: bool = False
     cgroup_delegation: bool = False
     sidecars: dict[str, SidecarStatus] = Field(default_factory=dict)
     slot: int | None = None
-    snapshot_id: Annotated[str | None, LegacyName("snapshotId")] = None
+    snapshot_id: str | None = None
     conditions: list[SandboxCondition] = Field(default_factory=list)
     expires_at: str | None = None
-    # Set until the sandbox first runs and its `expires_at` clock starts.
     pending_ttl_seconds: int | None = None
-    # Why an unassigned Pending sandbox has not started, such as no node with room.
     pending_reason: str | None = None
     deleted_at: str | None = None
     created_by: str | None = None
     origin: str | None = None
     pause_after_idle_s: int | None = None
     volumes: list[VolumeMount] = Field(default_factory=list)
-    setup: SandboxSetupStatus | None = None
     user: str | None = None
     network: SandboxNetwork | None = None
+    cuda_state: CudaState | None = None
+    """The CUDA state of the checkpoint the sandbox last paused to or was restored
+    from."""
+    node_bound_reason: str | None = None
+    """Why a paused sandbox resumes only on its node, whatever its pause's storage:
+    its checkpoint stays there and is lost with the node."""
+    qos_class: QosClass = "shared"
+    project: str | None = None
+    """`None` for a personal sandbox."""
+    resume_failure: str | None = None
+    """Why the last resume failed, a platform fault. The sandbox stays paused on its
+    checkpoint; resuming it again clears this."""
 
 
-# Seconds until vibeFS deletes the ref, even while it is mounted.
 type VolumeTtlSeconds = Annotated[int, Field(ge=1, le=MAX_TTL_SECONDS, strict=True)]
 
 
@@ -1702,11 +2074,8 @@ type VolumeSort = Literal["name", "size_bytes", "updated_at", "created_at"]
 
 class VolumeListResponse(BaseModel):
     volumes: list[Volume]
-    # The `cursor` of the next page; `None` on the last page.
     next_cursor: str | None = None
-    # Volumes matching the filter, across pages; `None` with a label filter.
     total: int | None = None
-    # Known sizes of matching volumes, summed; `None` with a label filter.
     total_size_bytes: int | None = None
 
 
@@ -1731,19 +2100,75 @@ class QuotaUsage(BaseModel):
     disk_gib_hours: float
 
 
+class Caller(BaseModel):
+    subject: str
+    kind: Literal["user", "service"]
+    organization: str | None = None
+    """`org:<id>` for Mistral Cloud callers, `mistral` for Mistral's own; `None` from
+    an API older than projects."""
+    groups: list[str] = Field(default_factory=list)
+    """The groups that `group:` project members match."""
+
+
+type ProjectRole = Literal["viewer", "user", "editor", "owner"]
+"""Each role includes the ones before it."""
+
+
+class Project(WireModel):
+    project_id: str
+    organization: str
+    """`mistral` or `org:<id>`, as `Caller.organization`."""
+    name: str
+    created_by: str | None
+    created_at: str
+    role: ProjectRole | None
+    """The caller's effective role."""
+
+
+class ProjectListResponse(BaseModel):
+    projects: list[Project]
+
+
+class CreateProjectRequest(WireModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(max_length=63, pattern=PROJECT_NAME_PATTERN)
+    """Unique in the caller's organization."""
+
+
+class UpdateProjectRequest(CreateProjectRequest):
+    pass
+
+
+class ProjectBinding(WireModel):
+    member: str
+    """A subject, `group:<name>` for a group, or `*` for every human user of the
+    project's organization."""
+    role: ProjectRole
+    updated_by: str | None
+    updated_at: str
+
+
+class ProjectBindingListResponse(BaseModel):
+    bindings: list[ProjectBinding]
+
+
+class PutProjectBindingRequest(WireModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    member: str = Field(min_length=1)
+    role: ProjectRole
+
+
 class PrincipalQuota(BaseModel):
     principal: str
     quota: QuotaLimits
-    # False when `quota` is the configured default.
     custom: bool
     updated_by: str | None = None
     updated_at: str | None = None
-    # Over `quota.window_seconds`, in whole hours; `None` without ClickHouse.
     usage: QuotaUsage | None = None
 
 
-# `utilization` is a principal's highest share of any limit; usage columns sort by
-# usage, `edited` by when the principal's own quota was last set.
 type QuotaSort = Literal[
     "utilization",
     "principal",
@@ -1756,11 +2181,8 @@ type QuotaSort = Literal[
 
 
 class QuotaUsagePoint(BaseModel):
-    # Unix seconds of the hour's start.
     at: int
-    # Reserved during this hour.
     hourly: QuotaUsage
-    # Reserved over the quota's window ending with this hour.
     window: QuotaUsage
 
 
@@ -1773,15 +2195,14 @@ class PrincipalUsageHistory(BaseModel):
 class PrincipalQuotaListResponse(BaseModel):
     default: QuotaLimits
     quotas: list[PrincipalQuota]
-    # Creates over quota are refused; otherwise only counted and logged.
     enforced: bool = False
 
 
 class _Cursor(WireModel):
+    legacy_names = MappingProxyType({"sandbox_id": "sandboxId"})
+
     direction: SortDirection
-    sandbox_id: Annotated[str, LegacyName("sandboxId")] = Field(
-        min_length=1, max_length=128
-    )
+    sandbox_id: str = Field(min_length=1, max_length=128)
 
 
 class _TextCursor(_Cursor):
@@ -1811,30 +2232,40 @@ type SandboxListCursor = Annotated[
 
 
 class SandboxListResponse(WireModel):
+    legacy_names = MappingProxyType({"next_cursor": "nextCursor"})
+
     sandboxes: list[SandboxStatus] = Field(default_factory=list)
-    next_cursor: Annotated[SandboxListCursor | None, LegacyName("nextCursor")] = None
+    next_cursor: SandboxListCursor | None = None
 
 
 class DeleteSandboxBatchRequest(WireModel):
     model_config = ConfigDict(extra="forbid")
 
-    # User labels: an open map by design.
     metadata: SandboxMetadataSelector
 
 
 class DeleteSandboxBatchResponse(BaseModel):
-    count: int = Field(description="Number of newly accepted sandbox deletions.")
-    complete: bool = Field(
-        description="False when the deadline left matching sandboxes; the "
-        "reconciler accepts their deletion without another request."
-    )
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    count: int
+    """Number of newly accepted sandbox deletions."""
+    complete: bool
+    """False when the deadline left matching sandboxes; the reconciler accepts their
+    deletion without another request."""
 
 
 class SandboxOverviewNodeResponse(WireModel):
-    node_id: Annotated[str, LegacyName("nodeId")]
-    sandbox_count: Annotated[int, LegacyName("sandboxCount")]
-    cpu_millis: Annotated[int, LegacyName("cpuMillis")]
-    memory_mib: Annotated[int, LegacyName("memoryMiB")]
+    legacy_names = MappingProxyType({
+        "node_id": "nodeId",
+        "sandbox_count": "sandboxCount",
+        "cpu_millis": "cpuMillis",
+        "memory_mib": "memoryMiB",
+    })
+
+    node_id: str
+    sandbox_count: int
+    cpu_millis: int
+    memory_mib: int
 
 
 class SandboxOverviewPendingStarts(BaseModel):
@@ -1845,16 +2276,21 @@ class SandboxOverviewPendingStarts(BaseModel):
 
 
 class SandboxOverviewResponse(WireModel):
-    phase_counts: Annotated[dict[SandboxPhase, int], LegacyName("phaseCounts")]
-    checkpoint_count: Annotated[int, LegacyName("checkpointCount")]
-    cpu_millis: Annotated[int, LegacyName("cpuMillis")]
-    memory_mib: Annotated[int, LegacyName("memoryMiB")]
+    legacy_names = MappingProxyType({
+        "phase_counts": "phaseCounts",
+        "checkpoint_count": "checkpointCount",
+        "cpu_millis": "cpuMillis",
+        "memory_mib": "memoryMiB",
+    })
+
+    phase_counts: dict[SandboxPhase, int]
+    checkpoint_count: int
+    cpu_millis: int
+    memory_mib: int
     nodes: list[SandboxOverviewNodeResponse]
     pending_starts: SandboxOverviewPendingStarts | None = None
 
 
-# Seconds from creation to the first READY of the sandboxes created in the span
-# whose first start was in the tier.
 class SandboxStatsTti(BaseModel):
     p50_seconds: float
     p95_seconds: float
@@ -1862,7 +2298,6 @@ class SandboxStatsTti(BaseModel):
     count: int
 
 
-# cold: the node built the image's factory for the first start; None without any.
 class SandboxStatsTtiTiers(BaseModel):
     tti_hot: SandboxStatsTti | None
     tti_cold: SandboxStatsTti | None
@@ -1883,25 +2318,73 @@ class SandboxStatsCount(BaseModel):
 class SandboxStatsTotals(SandboxStatsTtiTiers):
     created: int
     terminated: int
-    # Of sandboxes created in the window, like the top lists.
     failed: int
 
 
 class SandboxStatsResponse(SandboxStatsTotals):
     bucket_seconds: int
-    # Complete buckets only; the totals also count the current one.
     buckets: list[SandboxStatsBucket]
-    # The equally long window just before.
-    previous: SandboxStatsTotals
+    previous: SandboxStatsTotals | None
     failures: list[SandboxStatsCount]
     images: list[SandboxStatsCount]
     principals: list[SandboxStatsCount]
     created_via: list[SandboxStatsCount]
 
 
-# Sandbox events per second in [since, until), Unix seconds. Each row is
-# [t, kind, origin, cluster, cause, n]; its middle four index `kinds`, `origins`,
-# `clusters` and `causes`. Cluster "" is not placed yet.
+type SandboxEventCategory = Literal["lifecycle", "command", "file", "access"]
+
+
+class SandboxEvent(BaseModel):
+    """One thing that happened to or in a sandbox. Fields its kind doesn't set are
+    null; `details` holds the rest, such as a command's text, cwd and exit code."""
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    time: AwareDatetime
+    kind: str
+    """`created`, `ready`, `paused`, `command`, `file_uploaded`, `terminal_opened`...;
+    new kinds can appear."""
+    category: str
+    """lifecycle, command, file or access; new categories can appear."""
+    state: str | None = None
+    cause: str | None = None
+    """By kind: `failed`, the failure reason; `requeued`, the node's refusal kind;
+    `ttl_set`, user, cleared, started (the create's TTL armed at its first ready),
+    activity (30 minutes out) or terminal (24 hours out); `pausing`, idle;
+    `paused`, restore_failed; `resuming`, the sandbox route whose call woke it
+    (commands, files, terminals, resume...), empty when no route did;
+    `ready`, pause_aborted; `stopping`, user, ttl, batch,
+    void or reclaim (a higher-priority owner took its GPU host); `terminated`, as
+    `stopping` or node_retired; `node_lost`, checkpoint_lost."""
+    actor: str | None = None
+    """Who made the request: the user ID it was made as; null for the platform."""
+    client: str | None = None
+    """python, go, typescript, mcp, ui or http."""
+    subject: str | None = None
+    """What it acted on: a command ID ('' for exec), path, PID, terminal session ID,
+    guest port or checkpoint ID."""
+    outcome: str | None = None
+    """ok, error (nonzero exit), oom, cancelled, timeout, failed or rejected (a 4xx the
+    request caused, such as a missing file); null while unknown."""
+    duration_ms: int | None = None
+    bytes: int | None = None
+    expires_at: AwareDatetime | None = None
+    """The TTL deadline after this event, when the event knows it."""
+    details: dict[str, JsonValue] = Field(default_factory=dict)
+    """By kind: the first `ready`, its start tier and path; `requeued`, the refusing
+    node, its error and the room it reported; `ttl_set` by a user, `ttl_seconds`;
+    `command`, its text with likely secrets masked, cwd, user and sidecar;
+    `command_finished`, `exit_code`; `terminal_opened`, `resumed` for a reattach."""
+
+
+class SandboxEventPage(BaseModel):
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    events: list[SandboxEvent]
+    next_cursor: str | None
+    """Pass it back as `before` for older events; null when there are no more."""
+
+
 class SandboxFlowResponse(BaseModel):
     since: int
     until: int
@@ -1919,50 +2402,52 @@ class SandboxFlowResponse(BaseModel):
     fleet_latency_window: list[list[int]] = Field(default_factory=list)
 
 
-class NodeCapacityResponse(WireModel):
-    node_id: Annotated[str, LegacyName("nodeId")]
-    cluster_id: Annotated[str, LegacyName("clusterId")]
-    node_session_id: Annotated[str, LegacyName("nodeSessionId")]
-    available_cpu_millis: Annotated[int, LegacyName("availableCpuMillis")]
-    available_memory_mib: Annotated[int, LegacyName("availableMemoryMiB")]
-    available_disk_mib: Annotated[int, LegacyName("availableDiskMiB")]
-    available_slots: Annotated[int, LegacyName("availableSlots")]
-    starts_in_flight: Annotated[int, LegacyName("startsInFlight")]
-    starts_queued: Annotated[int, LegacyName("startsQueued")]
-    draining: bool
-    cordoned: bool = False
+class NodeResponse(BaseModel):
+    node_id: str
+    cluster_id: str
+    node_session_id: str
+    runtime_profile: str
+    kubernetes_node_name: str
+    kubernetes_cluster: str | None = None
+    last_registered_at: AwareDatetime
+    total_gpus: int | None = None
+    available_gpus: int | None = None
 
 
-class NodeCapacityListResponse(BaseModel):
-    nodes: list[NodeCapacityResponse]
+class NodeListResponse(BaseModel):
+    nodes: list[NodeResponse]
 
 
 class SandboxExecCommand(WireModel):
+    legacy_names = MappingProxyType({"timeout_ms": "timeoutMs"})
+
     model_config = ConfigDict(extra="forbid")
 
     cmd: str
-    timeout_ms: Annotated[int | None, LegacyName("timeoutMs")] = Field(
-        default=None, gt=0, le=MAX_EXEC_SEQUENCE_TIMEOUT_MS
-    )
+    timeout_ms: int | None = Field(default=None, gt=0, le=MAX_EXEC_SEQUENCE_TIMEOUT_MS)
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
-    # Runs as this user instead of the image USER, as `docker exec --user`.
     user: str | None = Field(
         default=None, min_length=1, exclude_if=lambda value: value is None
     )
 
 
 class ExecResult(WireModel):
+    legacy_names = MappingProxyType({
+        "exit_code": "exitCode",
+        "stdout_lost_bytes": "stdoutLostBytes",
+        "stderr_lost_bytes": "stderrLostBytes",
+        "oom_killed": "oomKilled",
+    })
+
     stdout: str = ""
     stderr: str = ""
-    exit_code: Annotated[int, LegacyName("exitCode")] = 0
-    stdout_lost_bytes: Annotated[int, LegacyName("stdoutLostBytes")] = 0
-    stderr_lost_bytes: Annotated[int, LegacyName("stderrLostBytes")] = 0
-    oom_killed: Annotated[bool, LegacyName("oomKilled")] = Field(
-        default=False,
-        description="The kernel's OOM killer killed the command's own process. "
-        "A kill of a process that the command started might not be reported.",
-    )
+    exit_code: int = 0
+    stdout_lost_bytes: int = 0
+    stderr_lost_bytes: int = 0
+    oom_killed: bool = False
+    """The kernel's OOM killer killed the command's own process. A kill of a process
+    that the command started might not be reported."""
 
 
 class SandboxProcessSignalRequest(WireModel):
@@ -1993,25 +2478,27 @@ class Ok(BaseModel):
 
 
 class FileWrite(BaseModel):
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     ok: Literal[True] = True
     bytes: int
-    user: str | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-        description="The user the file was written as; absent when it was written "
-        "as the image USER.",
-    )
+    user: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The user the file was written as; absent when it was written as the image
+    USER."""
 
 
 class FileContent(BaseModel):
     """A byte range of a file, as text."""
 
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
     path: str
-    encoding: Literal["utf-8", "base64"] = Field(
-        description="`base64` if the content is not valid UTF-8."
-    )
+    encoding: Literal["utf-8", "base64"]
+    """`base64` if the content is not valid UTF-8."""
     content: str
     offset: int
-    next_offset: int = Field(description="Use as `offset` to read more.")
-    eof: bool = Field(description="`content` includes the end of the file.")
+    next_offset: int
+    """Use as `offset` to read more."""
+    eof: bool
+    """`content` includes the end of the file."""
     size_bytes: int | None

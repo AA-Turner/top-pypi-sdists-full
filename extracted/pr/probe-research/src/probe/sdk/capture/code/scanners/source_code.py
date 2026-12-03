@@ -25,9 +25,21 @@ _SOURCE_SUFFIXES = (
 #: The shared rules, picked once: every rule with decoding, or the quick check past FULL_SCAN_MAX_BYTES.
 _FULL_SCANNER = get_scanner(ScanDepth.FULL)
 _QUICK_SCANNER = get_scanner(ScanDepth.QUICK)
-#: What a source file gets instead (T51 R1-B): every rule read `name = <expr>` code as a key
-#: (14 of 2,117 files in agent/src withheld, 3.9 s); the vendor shapes never do (0.45 s).
+#: The vendor shapes alone: the output sweep (T51 R2-A).
 _VENDOR_SCANNER = get_scanner(ScanDepth.VENDOR)
+#: Words after a credential word that make the KEY name something else (#2000): a header's name,
+#: a namespace, an env var's name, a count. Only when the value names that word too
+#: (`CREDENTIAL_NAMESPACE = "credential-v1"`); `API_KEY_HEADER = "<hex>"` still counts.
+_NOT_SECRET_SUFFIX = re.compile(
+    r"(?i)(?P<word>secret|passw(?:or)?d|pwd|token|credential|key)s?[_\-]?"
+    r"(?:namespace|header|name|names|usage|findings|count|type|kind|env|var|field|label|hint|prefix)$"
+)
+#: A quoted type annotation, not a value: `token: "str | None" = None` (every word a `_TYPE_NAMES` one).
+_TYPE_EXPRESSION = re.compile(r"[\w.\s|,\[\]]+")
+#: `scheme://user:password@`, both parts: a password equal to its user is a dev default (`postgres:postgres@`).
+_URI_USERINFO = re.compile(r"://(?P<user>[^/@\s:]+):(?P<pw>[^/@\s]+)@")
+_HEADER_RULES = frozenset({"bearer-token", "basic-auth"})
+_INTERPOLATION = re.compile(r"\{[^{}]*\}")
 _KEY_NAME_RULE = "anchored-secret"
 #: A field name that marks its value as a credential, matched anywhere in the
 #: KEY of a `key = value` / `key: value` pair (camelCase included). The scanner
@@ -100,7 +112,8 @@ def _check_deadline(deadline: float | None) -> None:
 def _is_placeholder(first: str) -> bool:
     """A template slot, with or without the punctuation that closes it
     (`{counter}`, `{counter}}`, `$2::uuid"`)."""
-    for candidate in (first, first.rstrip(_TRAILING), first.rstrip(_TRAILING) + "}"):
+    # `$2::text[]` is an SQL bind slot with its array type.
+    for candidate in (first, first.rstrip(_TRAILING), first.rstrip(_TRAILING) + "}", first.rstrip(_TRAILING + "[")):
         if _PLACEHOLDER.fullmatch(candidate.strip("\"'`")):
             return True
     return False
@@ -116,7 +129,8 @@ def _code_shaped(first: str, text: str, uses: Any = None) -> bool:
     counts every word once instead of searching the file once per hit)."""
     if first == "#":
         return True
-    word = first.rstrip(_TRAILING)
+    # A parenthesised expression is read by its first word: `(env.get(NAME) or "")` is code.
+    word = (first.lstrip("(") or first).rstrip(_TRAILING)
     if not word:
         return True
     if word in _TYPE_NAMES or _NAME_ATTR.fullmatch(word) or _CALL_OR_INDEX.match(word):
@@ -163,13 +177,58 @@ def _anchored_verdict(text: str, f: Any, source: bool, uses: Any = None) -> tupl
         if key.lower() != "default" or not _ANCHOR_WORD.search(before[: tail.start()]):
             return False, None  # the separator belongs to another key (`help=`, `noqa:`)
     first = _FIRST_WORD.match(text, f.start, line_end).group(1)
+    if source and _is_label(text, f.start, line_end, key, first):
+        return False, None  # the key names something else: `CREDENTIAL_NAMESPACE = "credential-v1"`
     if _is_placeholder(first):
         return False, None
     if f.start > 0 and text[f.start - 1] in "\"'":
+        if source and tail.group("sep") == ":" and _is_type_annotation(text, f.start, line_end):
+            return False, key  # `password: "str" = "..."`: the caller reads the literal after it
         return True, None  # a quoted literal is never code
     if source and _code_shaped(first, text, uses):
         return False, key
     return True, None
+
+
+def _get_value(text: str, start: int, line_end: int, first: str) -> str:
+    """The value at ``start``: a quoted literal up to its closing quote, else its first word."""
+    if start > 0 and text[start - 1] in "\"'":
+        close = text.find(text[start - 1], start, line_end)
+        return text[start:close] if close >= 0 else ""
+    return first
+
+
+def _is_label(text: str, start: int, line_end: int, key: str, first: str) -> bool:
+    """A key like `CREDENTIAL_NAMESPACE` whose value names its credential word again (`"credential-v1"`)."""
+    suffix = _NOT_SECRET_SUFFIX.search(key)
+    return bool(suffix) and suffix.group("word").lower() in _get_value(text, start, line_end, first).lower()
+
+
+def _is_type_annotation(text: str, start: int, line_end: int) -> bool:
+    """Whether the quoted literal opening at ``start`` is a type (`"str | None"`), not a value."""
+    literal = _get_value(text, start, line_end, "")
+    words = _WORD_RUN.findall(literal)
+    return bool(words) and _TYPE_EXPRESSION.fullmatch(literal) is not None and all(w in _TYPE_NAMES for w in words)
+
+
+def _is_code_example(text: str, finding: Any) -> bool:
+    """In source files, a shape a docstring shows rather than holds (#2000): an Authorization
+    header cut short (`Bearer probe_node_...`) or running onto the next line; a URI whose password
+    is its user on a local host (`postgres:postgres@localhost`, `app:app@db`); an env default that
+    is an f-string template (`os.environ.get(K) or f"a-{uuid4().hex}"`). The caller still reads a
+    dropped span for vendor shapes."""
+    span = text[finding.start:finding.end]
+    if finding.rule in _HEADER_RULES:
+        return "\n" in span or span.endswith("...") or text.startswith("\u2026", finding.end)
+    if finding.rule == "credential-uri":
+        userinfo = _URI_USERINFO.search(span)
+        host = text[finding.end:finding.end + 256].split("/", 1)[0].split(":", 1)[0]
+        is_local = "." not in host or host.startswith("127.")
+        return bool(userinfo and userinfo.group("user") == userinfo.group("pw") and is_local)
+    if finding.rule == "env-default":
+        literal = _INTERPOLATION.sub("", span)  # what is left of the f-string once its slots are out
+        return text[max(0, finding.start - 2):finding.start].lower() in ('f"', "f'") and len(literal) < 8
+    return False
 
 
 def _vendor_rules(text: str) -> set[str]:
@@ -222,6 +281,10 @@ def _counted_rules(text: str, findings: list, source: bool, deadline: float | No
         _check_deadline(deadline)
         if _placeholder_uri(text, f):
             continue
+        if source and _is_code_example(text, f):
+            # The scanner keeps one name for overlapping hits: a vendor token inside stays caught.
+            rules |= {g.rule for g in _VENDOR_SCANNER.scan(text[f.start:f.end])}
+            continue
         if f.rule != _KEY_NAME_RULE:
             rules.add(f.rule)
             continue
@@ -242,7 +305,7 @@ def _counted_rules(text: str, findings: list, source: bool, deadline: float | No
             line_end = _line_end(text, f.start)
             quoted = text.find('"', f.start, line_end) >= 0 or text.find("'", f.start, line_end) >= 0
             default = _DEFAULT_LITERAL.search(text, f.start, line_end) if quoted else None
-            if default:
+            if default and not _is_placeholder(default.group("lit")):
                 synthetic = f'{key} = "{default.group("lit")}"'
                 rules |= {g.rule for g in _FULL_SCANNER.scan(synthetic) if not _placeholder_uri(synthetic, g)}
     return rules
@@ -334,7 +397,7 @@ def find_vendor_shapes(raw: bytes | bytearray, codec: str | None = None) -> set[
 
 
 def credential_rules(
-    raw: bytes | bytearray, name: str, *, deadline: float | None = None, is_vendor_only: bool = False
+    raw: bytes | bytearray, name: str, *, deadline: float | None = None
 ) -> tuple[str, ...]:
     """Rule names (never a matched value) of the credentials in ``raw``; empty
     when it looks clean. ``name`` is the file's basename. Past ``deadline`` (a
@@ -354,17 +417,13 @@ def credential_rules(
     are opened separately (``_archive_rules``); a notebook's code cells are read
     again, JSON-decoded, as Python source (``_notebook_rules``).
 
-    A source file (and any file when ``is_vendor_only``: the snapshot's time is spent)
-    gets only the vendor-shaped rules (``find_vendor_shapes``): a key with no maker's
-    shape typed into code is a known miss (T51 R1-B).
+    A source file gets every rule too, read as code (``_counted_rules``, #2000).
 
     A scanner failure is a finding: a file that could not be checked does not
     ship.
     """
     lowered = name.lower()
     code = lowered.endswith(_SOURCE_SUFFIXES)
-    if code or is_vendor_only:
-        return tuple(sorted(find_vendor_shapes(raw)))
     rules: set[str] = set()
     try:
         for text, is_text in _text_views(raw):
@@ -388,10 +447,10 @@ def _chunk_rules(
 ) -> set[str]:
     """One window of a big file: the quick check over a latin-1 view (length-
     preserving, so lowering it is cheap; every rule's shape is ASCII), plus a
-    UTF-16 view when the file is UTF-16 (windows stay on even byte offsets). A
-    source file's window (or any, ``is_vendor_only``) gets the vendor-shaped rules only."""
+    UTF-16 view when the file is UTF-16 (windows stay on even byte offsets), read
+    as code in a source file. ``is_vendor_only`` (the output sweep): the vendor-shaped rules only."""
     code = name.lower().endswith(_SOURCE_SUFFIXES)
-    if code or is_vendor_only:
+    if is_vendor_only:
         return find_vendor_shapes(chunk, codec)
     views = [(chunk.decode("latin-1"), code)]
     if codec:

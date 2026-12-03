@@ -15,6 +15,7 @@ class ListCheckRuleRequest(DaraModel):
         effect_status: str = None,
         lang: str = None,
         page_size: int = None,
+        resource_directory_account_id: int = None,
         rule_type: str = None,
         scope_type: str = None,
         task_sources: List[str] = None,
@@ -27,21 +28,22 @@ class ListCheckRuleRequest(DaraModel):
         self.check_name = check_name
         # The page number of the current page returned for a paging query.
         self.current_page = current_page
-        # Filters check rules by the effective status of the whitelist rule. Valid values: PERMANENT (Permanent), NOT_STARTED (Not started), EFFECTIVE (Effective), and EXPIRED (Expired). If you do not specify this parameter, rules in all effective statuses are returned. The server determines the status based on the current time and includes it in the pagination count.
+        # The effective status of the whitelist.
         self.effect_status = effect_status
         # The language of the request and response. Default value: **zh**. Valid values:
         # 
-        # - zh: Chinese.
-        # - en: English.
+        # - zh: Chinese
+        # - en: English
         self.lang = lang
-        # The number of check items to return on each page in a paging query. Default value: **20**, which indicates that 20 check items are displayed on each page.
+        # The number of check items to return on each page for a paging query. Default value: **20**.
         self.page_size = page_size
+        self.resource_directory_account_id = resource_directory_account_id
         # The rule type. Default value: **WHITE**. Valid values:
-        # - **WHITE**: Whitelist.
+        # - **WHITE**: whitelist
         self.rule_type = rule_type
         # The effective scope of the rule. Valid values:
-        # - **INSTNACE**: Instance.
-        # - **ITEM**: Check item.
+        # - **INSTNACE**: instance
+        # - **ITEM**: check item
         self.scope_type = scope_type
         # The list of task sources.
         self.task_sources = task_sources
@@ -71,6 +73,9 @@ class ListCheckRuleRequest(DaraModel):
 
         if self.page_size is not None:
             result['PageSize'] = self.page_size
+
+        if self.resource_directory_account_id is not None:
+            result['ResourceDirectoryAccountId'] = self.resource_directory_account_id
 
         if self.rule_type is not None:
             result['RuleType'] = self.rule_type
@@ -102,6 +107,9 @@ class ListCheckRuleRequest(DaraModel):
 
         if m.get('PageSize') is not None:
             self.page_size = m.get('PageSize')
+
+        if m.get('ResourceDirectoryAccountId') is not None:
+            self.resource_directory_account_id = m.get('ResourceDirectoryAccountId')
 
         if m.get('RuleType') is not None:
             self.rule_type = m.get('RuleType')

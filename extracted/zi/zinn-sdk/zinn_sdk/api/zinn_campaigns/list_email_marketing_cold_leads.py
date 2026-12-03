@@ -94,14 +94,14 @@ def sync_detailed(
 ) -> Response[EmailMarketingColdLeadPage | Error]:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
-     Gated on `email_marketing.view`. Every lead passed the import checks (`docs/1052` §11.4): a valid
-    address whose domain receives mail, a country whose rule allows it, a business address where the
-    rule is business-only, and not on the organisation's suppression list. Follow `next_after` to read
-    every lead; `limit` is a page size, never a cap.
+     Gated on `email_marketing.view`. Every lead passed the import checks: a valid address whose domain
+    receives mail, a country whose rule allows it, a business address where the rule is business-only,
+    and not on the organisation's suppression list. Follow `next_after` to read every lead; `limit` is a
+    page size, never a cap.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
@@ -138,14 +138,14 @@ def sync(
 ) -> EmailMarketingColdLeadPage | Error | None:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
-     Gated on `email_marketing.view`. Every lead passed the import checks (`docs/1052` §11.4): a valid
-    address whose domain receives mail, a country whose rule allows it, a business address where the
-    rule is business-only, and not on the organisation's suppression list. Follow `next_after` to read
-    every lead; `limit` is a page size, never a cap.
+     Gated on `email_marketing.view`. Every lead passed the import checks: a valid address whose domain
+    receives mail, a country whose rule allows it, a business address where the rule is business-only,
+    and not on the organisation's suppression list. Follow `next_after` to read every lead; `limit` is a
+    page size, never a cap.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
@@ -177,14 +177,14 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingColdLeadPage | Error]:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
-     Gated on `email_marketing.view`. Every lead passed the import checks (`docs/1052` §11.4): a valid
-    address whose domain receives mail, a country whose rule allows it, a business address where the
-    rule is business-only, and not on the organisation's suppression list. Follow `next_after` to read
-    every lead; `limit` is a page size, never a cap.
+     Gated on `email_marketing.view`. Every lead passed the import checks: a valid address whose domain
+    receives mail, a country whose rule allows it, a business address where the rule is business-only,
+    and not on the organisation's suppression list. Follow `next_after` to read every lead; `limit` is a
+    page size, never a cap.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):
@@ -219,14 +219,14 @@ async def asyncio(
 ) -> EmailMarketingColdLeadPage | Error | None:
     """The organisation's Cold Outreach leads, one keyset page at a time.
 
-     Gated on `email_marketing.view`. Every lead passed the import checks (`docs/1052` §11.4): a valid
-    address whose domain receives mail, a country whose rule allows it, a business address where the
-    rule is business-only, and not on the organisation's suppression list. Follow `next_after` to read
-    every lead; `limit` is a page size, never a cap.
+     Gated on `email_marketing.view`. Every lead passed the import checks: a valid address whose domain
+    receives mail, a country whose rule allows it, a business address where the rule is business-only,
+    and not on the organisation's suppression list. Follow `next_after` to read every lead; `limit` is a
+    page size, never a cap.
 
     Args:
-        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8).
-            Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
         after (UUID | Unset):
         limit (int | Unset):  Default: 50.
         import_id (UUID | Unset):

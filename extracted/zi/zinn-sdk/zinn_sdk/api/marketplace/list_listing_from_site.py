@@ -77,10 +77,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Sell a site hosted with Zinn® — a draft listing, filled in from the site.
 
-     docs/714 §3. Creates (or returns the open) draft `website` listing pointed at the site, with the
-    domain filled in, our own server-log traffic and uptime measured onto it, and the platform's
-    checklist rows added. When it sells, the site, its files, database, DNS, mail, remaining paid term
-    and registered domain move into the buyer's account automatically.
+     Creates (or returns the open) draft `website` listing pointed at the site, with the domain filled
+    in, our own server-log traffic and uptime measured onto it, and the platform's checklist rows added.
+    When it sells, the site, its files, database, DNS, mail, remaining paid term and registered domain
+    move into the buyer's account automatically.
 
     Needs `sites.transfer` on the site's organization AND an approved Zinner® account. Refused at
     listing time for anything that would make the sale undeliverable — a site that is not active or has
@@ -115,10 +115,10 @@ def sync(
 ) -> Error | MarketplaceListing | None:
     """Sell a site hosted with Zinn® — a draft listing, filled in from the site.
 
-     docs/714 §3. Creates (or returns the open) draft `website` listing pointed at the site, with the
-    domain filled in, our own server-log traffic and uptime measured onto it, and the platform's
-    checklist rows added. When it sells, the site, its files, database, DNS, mail, remaining paid term
-    and registered domain move into the buyer's account automatically.
+     Creates (or returns the open) draft `website` listing pointed at the site, with the domain filled
+    in, our own server-log traffic and uptime measured onto it, and the platform's checklist rows added.
+    When it sells, the site, its files, database, DNS, mail, remaining paid term and registered domain
+    move into the buyer's account automatically.
 
     Needs `sites.transfer` on the site's organization AND an approved Zinner® account. Refused at
     listing time for anything that would make the sale undeliverable — a site that is not active or has
@@ -148,10 +148,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceListing]:
     """Sell a site hosted with Zinn® — a draft listing, filled in from the site.
 
-     docs/714 §3. Creates (or returns the open) draft `website` listing pointed at the site, with the
-    domain filled in, our own server-log traffic and uptime measured onto it, and the platform's
-    checklist rows added. When it sells, the site, its files, database, DNS, mail, remaining paid term
-    and registered domain move into the buyer's account automatically.
+     Creates (or returns the open) draft `website` listing pointed at the site, with the domain filled
+    in, our own server-log traffic and uptime measured onto it, and the platform's checklist rows added.
+    When it sells, the site, its files, database, DNS, mail, remaining paid term and registered domain
+    move into the buyer's account automatically.
 
     Needs `sites.transfer` on the site's organization AND an approved Zinner® account. Refused at
     listing time for anything that would make the sale undeliverable — a site that is not active or has
@@ -184,10 +184,10 @@ async def asyncio(
 ) -> Error | MarketplaceListing | None:
     """Sell a site hosted with Zinn® — a draft listing, filled in from the site.
 
-     docs/714 §3. Creates (or returns the open) draft `website` listing pointed at the site, with the
-    domain filled in, our own server-log traffic and uptime measured onto it, and the platform's
-    checklist rows added. When it sells, the site, its files, database, DNS, mail, remaining paid term
-    and registered domain move into the buyer's account automatically.
+     Creates (or returns the open) draft `website` listing pointed at the site, with the domain filled
+    in, our own server-log traffic and uptime measured onto it, and the platform's checklist rows added.
+    When it sells, the site, its files, database, DNS, mail, remaining paid term and registered domain
+    move into the buyer's account automatically.
 
     Needs `sites.transfer` on the site's organization AND an approved Zinner® account. Refused at
     listing time for anything that would make the sale undeliverable — a site that is not active or has

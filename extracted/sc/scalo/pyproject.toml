@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "scalo"
-version = "2.32.15"
+version = "2.32.16"
 description = "The runtime layer for Python control-plane services: config, logging, metrics, health, secrets and a service CLI."
 readme = "docs/pypi.md"
 requires-python = ">=3.14"
@@ -13,7 +13,9 @@ classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Operating System :: OS Independent",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Topic :: Software Development :: Libraries :: Application Frameworks",
     "Topic :: System :: Monitoring",
     "Topic :: System :: Logging",
@@ -49,7 +51,7 @@ dependencies = [
     "dulwich>=1.2.15",
     "anyio>=4.14.2",
     "asyncer>=0.0.17",
-    "grippo>=0.1.1,<0.2",
+    "grippo>=0.2.2,<0.3",
 ]
 license = "Apache-2.0"
 license-files = [
@@ -369,17 +371,17 @@ ignore_missing_imports = true
 
 [tool.hatch.build.targets.sdist]
 exclude = [
-    "/GEMINI.md",
-    "/.claude",
-    "/.gemini",
-    "/.github/copilot-instructions.md",
-    "/.windsurf",
-    "/hyperi-ai",
     "/CLAUDE.md",
-    "/CURSOR.md",
+    "/hyperi-ai",
+    "/.claude",
+    "/.github/copilot-instructions.md",
+    "/STATE.md",
     "/.cursor",
     "/ci",
-    "/STATE.md",
+    "/CURSOR.md",
+    "/GEMINI.md",
+    "/.windsurf",
+    "/.gemini",
 ]
 
 [dependency-groups]

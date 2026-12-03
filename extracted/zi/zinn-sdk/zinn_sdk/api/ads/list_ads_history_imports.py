@@ -91,9 +91,9 @@ def sync_detailed(
 ) -> Response[Error | ListAdsHistoryImportsResponse200]:
     """The Recommended history-import thresholds and this ad account's history imports.
 
-     Gated on `ads.view` (za-159, docs/1006 §80). `recommended` is the default threshold set (the
-    settings card's "Reset to Recommended"); `imports` lists this connection's imports, newest first,
-    each with its evidence and the starting values it seeded.
+     Gated on `ads.view`. `recommended` is the default threshold set (the settings card's "Reset to
+    Recommended"); `imports` lists this connection's imports, newest first, each with its evidence and
+    the starting values it seeded.
 
     Args:
         connection_id (UUID):
@@ -127,9 +127,9 @@ def sync(
 ) -> Error | ListAdsHistoryImportsResponse200 | None:
     """The Recommended history-import thresholds and this ad account's history imports.
 
-     Gated on `ads.view` (za-159, docs/1006 §80). `recommended` is the default threshold set (the
-    settings card's "Reset to Recommended"); `imports` lists this connection's imports, newest first,
-    each with its evidence and the starting values it seeded.
+     Gated on `ads.view`. `recommended` is the default threshold set (the settings card's "Reset to
+    Recommended"); `imports` lists this connection's imports, newest first, each with its evidence and
+    the starting values it seeded.
 
     Args:
         connection_id (UUID):
@@ -158,9 +158,9 @@ async def asyncio_detailed(
 ) -> Response[Error | ListAdsHistoryImportsResponse200]:
     """The Recommended history-import thresholds and this ad account's history imports.
 
-     Gated on `ads.view` (za-159, docs/1006 §80). `recommended` is the default threshold set (the
-    settings card's "Reset to Recommended"); `imports` lists this connection's imports, newest first,
-    each with its evidence and the starting values it seeded.
+     Gated on `ads.view`. `recommended` is the default threshold set (the settings card's "Reset to
+    Recommended"); `imports` lists this connection's imports, newest first, each with its evidence and
+    the starting values it seeded.
 
     Args:
         connection_id (UUID):
@@ -192,9 +192,9 @@ async def asyncio(
 ) -> Error | ListAdsHistoryImportsResponse200 | None:
     """The Recommended history-import thresholds and this ad account's history imports.
 
-     Gated on `ads.view` (za-159, docs/1006 §80). `recommended` is the default threshold set (the
-    settings card's "Reset to Recommended"); `imports` lists this connection's imports, newest first,
-    each with its evidence and the starting values it seeded.
+     Gated on `ads.view`. `recommended` is the default threshold set (the settings card's "Reset to
+    Recommended"); `imports` lists this connection's imports, newest first, each with its evidence and
+    the starting values it seeded.
 
     Args:
         connection_id (UUID):

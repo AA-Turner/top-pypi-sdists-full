@@ -5,6 +5,7 @@ https://arxiv.org/abs/2106.06909
 
 This paper introduces GigaSpeech, an evolving, multi-domain English speech recognition corpus with 10,000 hours of high quality labeled audio suitable for supervised training, and 40,000 hours of total audio suitable for semi-supervised and unsupervised training. Around 40,000 hours of transcribed audio is first collected from audiobooks, podcasts and YouTube, covering both read and spontaneous speaking styles, and a variety of topics, such as arts, science, sports, etc. A new forced alignment and segmentation pipeline is proposed to create sentence segments suitable for speech recognition training, and to filter out segments with low-quality transcription. For system training, GigaSpeech provides five subsets of different sizes, 10h, 250h, 1000h, 2500h, and 10000h. For our 10,000-hour XL training subset, we cap the word error rate at 4% during the filtering/validation stage, and for all our other smaller training subsets, we cap it at 0%. The DEV and TEST evaluation sets, on the other hand, are re-processed by professional human transcribers to ensure high transcription quality. Baseline systems are provided for popular speech recognition toolkits, namely Athena, ESPnet, Kaldi and Pika.
 """
+
 import logging
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -57,10 +58,21 @@ def download_gigaspeech(
 
 def prepare_gigaspeech(
     corpus_dir: Pathlike,
-    output_dir: Optional[Pathlike],
+    output_dir: Optional[Pathlike] = None,
     dataset_parts: Union[str, Sequence[str]] = "auto",
     num_jobs: int = 1,
-) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet]]]:
+) -> Dict[str, Dict[str, Union[RecordingSet, SupervisionSet, CutSet]]]:
+    """
+    Prepare manifests for GigaSpeech. With ``output_dir`` the manifests are streamed to disk
+    and returned lazily; without it, eager manifests are returned.
+
+    :param corpus_dir: Path to the GigaSpeech corpus root.
+    :param output_dir: Optional directory where the manifests are written.
+    :param dataset_parts: ``"auto"`` (XL, DEV, TEST), a part name, or a list of part names.
+    :param num_jobs: Number of parallel processes used for parsing.
+    :return: A dict whose key is the dataset part, and the value is a dict with the keys
+        ``'recordings'``, ``'supervisions'``, and ``'cuts'`` (one cut per recording).
+    """
     if is_module_available("speechcolab"):
         from speechcolab.datasets.gigaspeech import GigaSpeech
     else:
@@ -74,15 +86,19 @@ def prepare_gigaspeech(
     corpus_dir = Path(corpus_dir)
     gigaspeech = GigaSpeech(corpus_dir)
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    if output_dir is not None:
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
     # Maybe some manifests already exist: we can read them and save a bit of preparation time.
-    manifests = read_manifests_if_cached(
-        dataset_parts=dataset_parts,
-        output_dir=output_dir,
-        prefix="gigaspeech",
-        suffix="jsonl.gz",
-        lazy=True,
+    manifests = (
+        read_manifests_if_cached(
+            dataset_parts=subsets,
+            output_dir=output_dir,
+            prefix="gigaspeech",
+            suffix="jsonl.gz",
+            lazy=True,
+        )
+        or {}
     )
 
     for part in subsets:
@@ -93,13 +109,7 @@ def prepare_gigaspeech(
             logging.info(f"GigaSpeech subset: {part} already prepared - skipping.")
             continue
 
-        with RecordingSet.open_writer(
-            output_dir / f"gigaspeech_recordings_{part}.jsonl.gz"
-        ) as rec_writer, SupervisionSet.open_writer(
-            output_dir / f"gigaspeech_supervisions_{part}.jsonl.gz"
-        ) as sup_writer, CutSet.open_writer(
-            output_dir / f"gigaspeech_cuts_{part}.jsonl.gz"
-        ) as cut_writer:
+        def audios():
             for recording, segments in tqdm(
                 parallel_map(
                     parse_utterance,
@@ -117,16 +127,40 @@ def prepare_gigaspeech(
                 validate_recordings_and_supervisions(
                     recordings=recordings, supervisions=segments
                 )
-                # Create the cut since most users will need it anyway.
-                # There will be exactly one cut since there's exactly one recording.
-                cuts = CutSet.from_manifests(
-                    recordings=recordings, supervisions=segments
-                )
-                # Write the manifests
-                rec_writer.write(recordings[0])
+                # There is exactly one cut since there's exactly one recording.
+                cut = recordings[0].to_cut()
+                cut.supervisions = list(segments)
+                yield recordings[0], list(segments), cut
+
+        if output_dir is None:
+            rec_list, sup_list, cut_list = [], [], []
+            for recording, segments, cut in audios():
+                rec_list.append(recording)
+                sup_list.extend(segments)
+                cut_list.append(cut)
+            manifests[part] = {
+                "recordings": RecordingSet.from_recordings(rec_list),
+                "supervisions": SupervisionSet.from_segments(sup_list),
+                "cuts": CutSet.from_cuts(cut_list),
+            }
+            continue
+
+        with (
+            RecordingSet.open_writer(
+                output_dir / f"gigaspeech_recordings_{part}.jsonl.gz"
+            ) as rec_writer,
+            SupervisionSet.open_writer(
+                output_dir / f"gigaspeech_supervisions_{part}.jsonl.gz"
+            ) as sup_writer,
+            CutSet.open_writer(
+                output_dir / f"gigaspeech_cuts_{part}.jsonl.gz"
+            ) as cut_writer,
+        ):
+            for recording, segments, cut in audios():
+                rec_writer.write(recording)
                 for s in segments:
                     sup_writer.write(s)
-                cut_writer.write(cuts[0])
+                cut_writer.write(cut)
 
         manifests[part] = {
             "recordings": RecordingSet.from_jsonl_lazy(rec_writer.path),

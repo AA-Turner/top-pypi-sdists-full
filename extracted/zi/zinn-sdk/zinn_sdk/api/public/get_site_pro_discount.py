@@ -89,7 +89,7 @@ def sync_detailed(
     unauthenticated, stale, unknown or deleted is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProDiscountRequest):
 
@@ -132,7 +132,7 @@ def sync(
     unauthenticated, stale, unknown or deleted is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProDiscountRequest):
 
@@ -170,7 +170,7 @@ async def asyncio_detailed(
     unauthenticated, stale, unknown or deleted is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProDiscountRequest):
 
@@ -211,7 +211,7 @@ async def asyncio(
     unauthenticated, stale, unknown or deleted is a `404`.
 
     Args:
-        site_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (SiteProDiscountRequest):
 

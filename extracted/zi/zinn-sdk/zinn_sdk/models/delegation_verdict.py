@@ -22,7 +22,7 @@ class DelegationVerdict:
                 points elsewhere or nowhere. `unknown` = we could not find out. ⛔ `unknown` is not `not_delegated`, and
                 `propagating` is not a failure.
             expected (list[str]): The pair to set, resolved **per domain** from the zone's own nameservers where the
-                provider assigns them — never a platform constant (D1034).
+                provider assigns them — never a platform constant.
             observed (list[str]): Where it points right now — public DNS where that answered, the registry's record
                 otherwise. Empty means the reading was positive and there was nothing there, not that the reading failed.
             recheck_after_seconds (int | None): Roughly how long to wait before pressing again, or `null` when there is

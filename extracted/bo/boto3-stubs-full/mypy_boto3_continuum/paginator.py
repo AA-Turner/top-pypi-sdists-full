@@ -18,8 +18,12 @@ Usage::
         ListCodeIssueArtifactsPaginator,
         ListCodeIssuesPaginator,
         ListCodeScansPaginator,
+        ListDecisionEvidencePaginator,
         ListEnvironmentsPaginator,
         ListIntegrationsPaginator,
+        ListPackageDecisionsPaginator,
+        ListSupplyChainPoliciesPaginator,
+        ListSupplyChainPolicyExceptionsPaginator,
     )
 
     session = Session()
@@ -31,8 +35,12 @@ Usage::
     list_code_issue_artifacts_paginator: ListCodeIssueArtifactsPaginator = client.get_paginator("list_code_issue_artifacts")
     list_code_issues_paginator: ListCodeIssuesPaginator = client.get_paginator("list_code_issues")
     list_code_scans_paginator: ListCodeScansPaginator = client.get_paginator("list_code_scans")
+    list_decision_evidence_paginator: ListDecisionEvidencePaginator = client.get_paginator("list_decision_evidence")
     list_environments_paginator: ListEnvironmentsPaginator = client.get_paginator("list_environments")
     list_integrations_paginator: ListIntegrationsPaginator = client.get_paginator("list_integrations")
+    list_package_decisions_paginator: ListPackageDecisionsPaginator = client.get_paginator("list_package_decisions")
+    list_supply_chain_policies_paginator: ListSupplyChainPoliciesPaginator = client.get_paginator("list_supply_chain_policies")
+    list_supply_chain_policy_exceptions_paginator: ListSupplyChainPolicyExceptionsPaginator = client.get_paginator("list_supply_chain_policy_exceptions")
     ```
 """
 
@@ -56,10 +64,18 @@ from .type_defs import (
     ListCodeIssuesOutputTypeDef,
     ListCodeScansInputPaginateTypeDef,
     ListCodeScansOutputTypeDef,
+    ListDecisionEvidenceRequestPaginateTypeDef,
+    ListDecisionEvidenceResponseTypeDef,
     ListEnvironmentsInputPaginateTypeDef,
     ListEnvironmentsOutputTypeDef,
     ListIntegrationsInputPaginateTypeDef,
     ListIntegrationsOutputTypeDef,
+    ListPackageDecisionsRequestPaginateTypeDef,
+    ListPackageDecisionsResponseTypeDef,
+    ListSupplyChainPoliciesRequestPaginateTypeDef,
+    ListSupplyChainPoliciesResponseTypeDef,
+    ListSupplyChainPolicyExceptionsRequestPaginateTypeDef,
+    ListSupplyChainPolicyExceptionsResponseTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -75,8 +91,12 @@ __all__ = (
     "ListCodeIssueArtifactsPaginator",
     "ListCodeIssuesPaginator",
     "ListCodeScansPaginator",
+    "ListDecisionEvidencePaginator",
     "ListEnvironmentsPaginator",
     "ListIntegrationsPaginator",
+    "ListPackageDecisionsPaginator",
+    "ListSupplyChainPoliciesPaginator",
+    "ListSupplyChainPolicyExceptionsPaginator",
 )
 
 
@@ -207,6 +227,27 @@ class ListCodeScansPaginator(_ListCodeScansPaginatorBase):
 
 
 if TYPE_CHECKING:
+    _ListDecisionEvidencePaginatorBase = Paginator[ListDecisionEvidenceResponseTypeDef]
+else:
+    _ListDecisionEvidencePaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListDecisionEvidencePaginator(_ListDecisionEvidencePaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListDecisionEvidence.html#Continuum.Paginator.ListDecisionEvidence)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listdecisionevidencepaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListDecisionEvidenceRequestPaginateTypeDef]
+    ) -> PageIterator[ListDecisionEvidenceResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListDecisionEvidence.html#Continuum.Paginator.ListDecisionEvidence.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listdecisionevidencepaginator)
+        """
+
+
+if TYPE_CHECKING:
     _ListEnvironmentsPaginatorBase = Paginator[ListEnvironmentsOutputTypeDef]
 else:
     _ListEnvironmentsPaginatorBase = Paginator  # type: ignore[assignment]
@@ -245,4 +286,69 @@ class ListIntegrationsPaginator(_ListIntegrationsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListIntegrations.html#Continuum.Paginator.ListIntegrations.paginate)
         [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listintegrationspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListPackageDecisionsPaginatorBase = Paginator[ListPackageDecisionsResponseTypeDef]
+else:
+    _ListPackageDecisionsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListPackageDecisionsPaginator(_ListPackageDecisionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListPackageDecisions.html#Continuum.Paginator.ListPackageDecisions)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listpackagedecisionspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListPackageDecisionsRequestPaginateTypeDef]
+    ) -> PageIterator[ListPackageDecisionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListPackageDecisions.html#Continuum.Paginator.ListPackageDecisions.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listpackagedecisionspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListSupplyChainPoliciesPaginatorBase = Paginator[ListSupplyChainPoliciesResponseTypeDef]
+else:
+    _ListSupplyChainPoliciesPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListSupplyChainPoliciesPaginator(_ListSupplyChainPoliciesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListSupplyChainPolicies.html#Continuum.Paginator.ListSupplyChainPolicies)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listsupplychainpoliciespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSupplyChainPoliciesRequestPaginateTypeDef]
+    ) -> PageIterator[ListSupplyChainPoliciesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListSupplyChainPolicies.html#Continuum.Paginator.ListSupplyChainPolicies.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listsupplychainpoliciespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListSupplyChainPolicyExceptionsPaginatorBase = Paginator[
+        ListSupplyChainPolicyExceptionsResponseTypeDef
+    ]
+else:
+    _ListSupplyChainPolicyExceptionsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListSupplyChainPolicyExceptionsPaginator(_ListSupplyChainPolicyExceptionsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListSupplyChainPolicyExceptions.html#Continuum.Paginator.ListSupplyChainPolicyExceptions)
+    [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listsupplychainpolicyexceptionspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSupplyChainPolicyExceptionsRequestPaginateTypeDef]
+    ) -> PageIterator[ListSupplyChainPolicyExceptionsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/paginator/ListSupplyChainPolicyExceptions.html#Continuum.Paginator.ListSupplyChainPolicyExceptions.paginate)
+        [Show boto3-stubs-full documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_continuum/paginators/#listsupplychainpolicyexceptionspaginator)
         """

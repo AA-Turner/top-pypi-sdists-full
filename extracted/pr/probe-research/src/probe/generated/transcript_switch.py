@@ -34,7 +34,9 @@ class TranscriptState(_StrEnum):
 
 
 class SwitchedBy(_StrEnum):
-    """Who turned transcripts off: a person at a terminal, a coding agent (no terminal), the Probe app."""
+    """Who turned transcripts off: a person at a terminal, a coding agent (no terminal), an old desktop app
+    (`app`, still readable on stored rows).
+    """
 
     PERSON = "person"
     AGENT = "agent"

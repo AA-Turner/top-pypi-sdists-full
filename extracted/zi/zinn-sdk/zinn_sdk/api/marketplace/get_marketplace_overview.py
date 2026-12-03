@@ -63,9 +63,9 @@ def sync_detailed(
 ) -> Response[MarketplaceOverview]:
     """The marketplace hub — every vertical, the latest Zinn®s, what recently sold.
 
-     docs/83 §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent
-    branch: these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time
-    visitor ever sees.
+     §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent branch:
+    these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time visitor ever
+    sees.
 
     Each vertical declares its own `storefront_layout`, which is what makes *"layouts suited to what is
     sold"* (owner, 2026-08-08) a row an operator can change rather than a map compiled into the frontend
@@ -107,9 +107,9 @@ def sync(
 ) -> MarketplaceOverview | None:
     """The marketplace hub — every vertical, the latest Zinn®s, what recently sold.
 
-     docs/83 §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent
-    branch: these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time
-    visitor ever sees.
+     §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent branch:
+    these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time visitor ever
+    sees.
 
     Each vertical declares its own `storefront_layout`, which is what makes *"layouts suited to what is
     sold"* (owner, 2026-08-08) a row an operator can change rather than a map compiled into the frontend
@@ -146,9 +146,9 @@ async def asyncio_detailed(
 ) -> Response[MarketplaceOverview]:
     """The marketplace hub — every vertical, the latest Zinn®s, what recently sold.
 
-     docs/83 §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent
-    branch: these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time
-    visitor ever sees.
+     §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent branch:
+    these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time visitor ever
+    sees.
 
     Each vertical declares its own `storefront_layout`, which is what makes *"layouts suited to what is
     sold"* (owner, 2026-08-08) a row an operator can change rather than a map compiled into the frontend
@@ -188,9 +188,9 @@ async def asyncio(
 ) -> MarketplaceOverview | None:
     """The marketplace hub — every vertical, the latest Zinn®s, what recently sold.
 
-     docs/83 §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent
-    branch: these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time
-    visitor ever sees.
+     §6's hub, and the front door of the storefront. Anonymous, single-variant, no user-agent branch:
+    these pages exist to rank, and a hub behind auth is a hub no crawler and no first-time visitor ever
+    sees.
 
     Each vertical declares its own `storefront_layout`, which is what makes *"layouts suited to what is
     sold"* (owner, 2026-08-08) a row an operator can change rather than a map compiled into the frontend

@@ -103,7 +103,7 @@ def sync_detailed(
     This never calls a provider, so it is free to render and poll.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind | Unset): Which product an audit belongs to. `ai_visibility` —
             do the answer engines cite this site, and is it fit to be cited at all. `reputation` —
@@ -173,7 +173,7 @@ def sync(
     This never calls a provider, so it is free to render and poll.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind | Unset): Which product an audit belongs to. `ai_visibility` —
             do the answer engines cite this site, and is it fit to be cited at all. `reputation` —
@@ -238,7 +238,7 @@ async def asyncio_detailed(
     This never calls a provider, so it is free to render and poll.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind | Unset): Which product an audit belongs to. `ai_visibility` —
             do the answer engines cite this site, and is it fit to be cited at all. `reputation` —
@@ -306,7 +306,7 @@ async def asyncio(
     This never calls a provider, so it is free to render and poll.
 
     Args:
-        target_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        target_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (VisibilityAuditKind | Unset): Which product an audit belongs to. `ai_visibility` —
             do the answer engines cite this site, and is it fit to be cited at all. `reputation` —

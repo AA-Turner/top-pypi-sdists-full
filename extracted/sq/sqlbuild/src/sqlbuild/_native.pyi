@@ -1282,6 +1282,7 @@ class PlannerRuntime:
     on_progress: Callable[[str], None] | None
     invocation_time: datetime
     node_results_location: tuple[str | None, str | None] | None
+    own_tables_location: tuple[str | None, str | None] | None
     def __init__(
         self,
         *,
@@ -1293,6 +1294,7 @@ class PlannerRuntime:
         on_progress: Callable[[str], None] | None = ...,
         invocation_time: datetime = ...,
         node_results_location: tuple[str | None, str | None] | None = ...,
+        own_tables_location: tuple[str | None, str | None] | None = ...,
     ) -> None: ...
 
 class PlannerScopeResolution:
@@ -4747,6 +4749,7 @@ def digest_files(paths: list[str]) -> list[str | None]: ...
 def normalize_type(
     type_sql: str, dialect: str
 ) -> tuple[tuple[str, str, str | None, str | None, str | None], str | None]: ...
+def same_listed_column_type(dialect: str | None, declared: str, listed: str) -> bool: ...
 def infer_first_arg_nullability(
     args: Sequence[InferredNullability | str],
 ) -> InferredNullability: ...
@@ -5847,6 +5850,7 @@ def build_execution_plan(
     project_config: ProjectConfig | None = None,
     local_config: LocalConfig | None = None,
     node_results_location: tuple[str | None, str | None] | None = None,
+    own_tables_location: tuple[str | None, str | None] | None = None,
 ) -> PlanOutput: ...
 
 class SqlTestPlanning:

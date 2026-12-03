@@ -72,7 +72,7 @@ def sync_detailed(
     Identity check at the first payout and the sanctions-list check have passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
-    the payout statement doubles as their invoice to us (docs/82 §8).
+    the payout statement doubles as their invoice to us.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -103,7 +103,7 @@ def sync(
     Identity check at the first payout and the sanctions-list check have passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
-    the payout statement doubles as their invoice to us (docs/82 §8).
+    the payout statement doubles as their invoice to us.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,7 +130,7 @@ async def asyncio_detailed(
     Identity check at the first payout and the sanctions-list check have passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
-    the payout statement doubles as their invoice to us (docs/82 §8).
+    the payout statement doubles as their invoice to us.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,7 +159,7 @@ async def asyncio(
     Identity check at the first payout and the sanctions-list check have passed.
 
     Submitting also requires the self-billing agreement: we buy from the seller net and self-bill, so
-    the payout statement doubles as their invoice to us (docs/82 §8).
+    the payout statement doubles as their invoice to us.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

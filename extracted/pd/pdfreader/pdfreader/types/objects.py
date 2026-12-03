@@ -1,5 +1,39 @@
 from ..pillow import PILImageMixin
-from .native import Stream, Dictionary, Array
+from .native import IndirectObject, IndirectReference, Stream, Dictionary, Array
+
+
+def _retain_resolved_children(doc, source=None, resolved=None):
+    if getattr(doc, '_cache_resolved_children', True):
+        limits = getattr(doc, 'cache_limits', None)
+        return limits is None or limits.pages is None \
+            or not isinstance(resolved, Page)
+    limits = getattr(doc, 'cache_limits', None)
+    return limits is not None and limits.pages is not None \
+        and isinstance(resolved, PageTreeNode) \
+        and not isinstance(source, IndirectReference)
+
+
+def clear_resolved_object_caches(obj, visited=None):
+    """Clear wrapper-local resolved children without resolving new values."""
+    if visited is None:
+        visited = set()
+    identity = id(obj)
+    if identity in visited:
+        return
+    visited.add(identity)
+
+    if isinstance(obj, (StreamBasedObject, DictBasedObject)):
+        cached = list(obj._cache.values())
+        obj._cache.clear()
+        for child in cached:
+            clear_resolved_object_caches(child, visited)
+    elif isinstance(obj, ArrayBasedObject):
+        for index in range(len(obj)):
+            child = super(ArrayBasedObject, obj).__getitem__(index)
+            clear_resolved_object_caches(child, visited)
+            source = getattr(child, '_array_source_reference', None)
+            if source is not None:
+                super(ArrayBasedObject, obj).__setitem__(index, source)
 
 
 class StartXRef(object):
@@ -47,28 +81,157 @@ class StreamBasedObject(Stream):
 
     @classmethod
     def from_stream(cls, other):
-        obj = super(StreamBasedObject, StreamBasedObject).from_stream(other)
-        obj.doc = other.doc
+        return cls(other.doc, other)
 
     def __getattr__(self, item):
         if item in self._cache:
             return self._cache[item]
-        obj = super(StreamBasedObject, self).__getattr__(item)
-        obj = self.doc.build(obj, lazy=True)
-        self._cache[item] = obj
-        return self._cache[item]
+        source = super(StreamBasedObject, self).__getattr__(item)
+        obj = self.doc.build(source, lazy=True)
+        if _retain_resolved_children(self.doc, source, obj):
+            self._cache[item] = obj
+        return obj
 
 
 class ArrayBasedObject(Array):
-    """ Array-based object.
-        Automatically resolves indirect references on items access """
+    """Array-based object that resolves nested PDF objects on access.
+
+    It remains a ``list`` subclass. Indexing, slicing, iteration, containment,
+    equality, and mutating list methods expose resolved values while untouched
+    entries remain lazy.
+    """
 
     def __init__(self, doc, lst):
         self.doc = doc
-        # ToDo: this must be lazier thing.
-        # Need to build objects only on access attempt only. For example: a.index, a[i], a[1:2] etc.
-        lst = [self.doc.build(obj, lazy=True) for obj in lst]
         super(ArrayBasedObject, self).__init__(lst)
+
+    @staticmethod
+    def _needs_build(obj):
+        return isinstance(obj, (IndirectObject, IndirectReference, Stream)) \
+            or type(obj) in (Array, Dictionary)
+
+    def _item(self, index):
+        obj = super(ArrayBasedObject, self).__getitem__(index)
+        if self._needs_build(obj):
+            source = obj
+            obj = self.doc.build(obj, lazy=True)
+            if _retain_resolved_children(self.doc, source, obj):
+                if isinstance(source, IndirectReference) \
+                        and hasattr(obj, 'doc'):
+                    obj._array_source_reference = source
+                super(ArrayBasedObject, self).__setitem__(index, obj)
+        return obj
+
+    def __getitem__(self, item):
+        if isinstance(item, slice):
+            return [self._item(index) for index in range(*item.indices(len(self)))]
+        return self._item(item)
+
+    def __iter__(self):
+        index = 0
+        while index < len(self):
+            yield self._item(index)
+            index += 1
+
+    def _resolved(self):
+        return list(self)
+
+    def __reversed__(self):
+        return self._reverse_iterator(len(self) - 1)
+
+    def _reverse_iterator(self, index):
+        while index >= 0:
+            if index >= len(self):
+                return
+            yield self._item(index)
+            index -= 1
+
+    def __add__(self, other):
+        if isinstance(other, ArrayBasedObject):
+            other = other._resolved()
+        return self._resolved() + other
+
+    def __radd__(self, other):
+        return other + self._resolved()
+
+    def __mul__(self, count):
+        return self._resolved() * count
+
+    def __rmul__(self, count):
+        return count * self._resolved()
+
+    def __contains__(self, item):
+        return any(obj == item for obj in self)
+
+    def __eq__(self, other):
+        if not isinstance(other, list):
+            return NotImplemented
+        return self._resolved() == list(other)
+
+    def __ne__(self, other):
+        result = self.__eq__(other)
+        if result is NotImplemented:
+            return NotImplemented
+        return not result
+
+    def __lt__(self, other):
+        if not isinstance(other, list):
+            return NotImplemented
+        return self._resolved() < list(other)
+
+    def __le__(self, other):
+        if not isinstance(other, list):
+            return NotImplemented
+        return self._resolved() <= list(other)
+
+    def __gt__(self, other):
+        if not isinstance(other, list):
+            return NotImplemented
+        return self._resolved() > list(other)
+
+    def __ge__(self, other):
+        if not isinstance(other, list):
+            return NotImplemented
+        return self._resolved() >= list(other)
+
+    def __repr__(self):
+        self._resolved()
+        return super(ArrayBasedObject, self).__repr__()
+
+    def count(self, item):
+        return sum(obj == item for obj in self)
+
+    def index(self, item, start=0, stop=None):
+        if stop is None:
+            stop = len(self)
+        for index in range(*slice(start, stop).indices(len(self))):
+            if self._item(index) == item:
+                return index
+        raise ValueError("{} is not in list".format(repr(item)))
+
+    def pop(self, index=-1):
+        if not self:
+            raise IndexError("pop from empty list")
+        obj = self._item(index)
+        super(ArrayBasedObject, self).__delitem__(index)
+        return obj
+
+    def remove(self, item):
+        del self[self.index(item)]
+
+    def extend(self, values):
+        super(ArrayBasedObject, self).extend(list(values))
+
+    def __iadd__(self, values):
+        self.extend(values)
+        return self
+
+    def copy(self):
+        return self._resolved()
+
+    def sort(self, *args, **kwargs):
+        self._resolved()
+        return super(ArrayBasedObject, self).sort(*args, **kwargs)
 
 
 class DictBasedObject(Dictionary):
@@ -86,14 +249,24 @@ class DictBasedObject(Dictionary):
     def __getitem__(self, item):
         if item in self._cache:
             return self._cache[item]
-        obj = super(DictBasedObject, self).__getitem__(item)
-        obj = self.doc.build(obj, lazy=True)
-        self._cache[item] = obj
-        return self._cache[item]
+        source = super(DictBasedObject, self).__getitem__(item)
+        obj = self.doc.build(source, lazy=True)
+        if _retain_resolved_children(self.doc, source, obj):
+            self._cache[item] = obj
+        return obj
+
+    def __setitem__(self, item, value):
+        self._cache.pop(item, None)
+        super(DictBasedObject, self).__setitem__(item, value)
 
     def __delitem__(self, item): # real signature unknown
         """ Delete self[key]. """
-        del self._cache[item]
+        self._cache.pop(item, None)
+        super(DictBasedObject, self).__delitem__(item)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
 
     def get(self, item, default=None):
         try:
@@ -113,12 +286,19 @@ class DictBasedObject(Dictionary):
     def items(self):
         return [(k, self[k]) for k in super(DictBasedObject, self).keys()]
 
-    def pop(self, i, **kwargs):
+    def clear(self):
+        self._cache.clear()
+        super(DictBasedObject, self).clear()
+
+    def pop(self, i, *args):
+        if len(args) > 1:
+            return super(DictBasedObject, self).pop(i, *args)
         if i in self:
             res = self[i]
+            self._cache.pop(i, None)
             _ = super(DictBasedObject, self).pop(i)
         else:
-            res = super(DictBasedObject, self).pop(i, **kwargs)
+            res = super(DictBasedObject, self).pop(i, *args)
         return res
 
     def popitem(self):
@@ -127,8 +307,20 @@ class DictBasedObject(Dictionary):
         k = next(iter(super(DictBasedObject, self).keys()))
         return k, self.pop(k)
 
+    def setdefault(self, item, default=None):
+        if item not in self:
+            self[item] = default
+        return self[item]
+
+    def update(self, *args, **kwargs):
+        for item, value in dict(*args, **kwargs).items():
+            self[item] = value
+
 
 def obj_factory(doc, obj):
+    if isinstance(obj, (StreamBasedObject, ArrayBasedObject, DictBasedObject)):
+        return obj
+
     klass = None
     if isinstance(obj, Stream):
         if obj.Type == 'XObject':

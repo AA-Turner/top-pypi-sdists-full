@@ -69,11 +69,11 @@ def sync_detailed(
     """List the current FX rates vs the USD base.
 
      The current stored exchange rates (each currency vs the USD base) the platform uses to derive per-
-    currency prices, refreshed on a schedule (docs/29 §1-2). The frontend `CurrencySwitcher` and the
-    admin helper lines (docs/29 §5) read these. **Public** reference data — no auth, no tenant scope.
-    `rate_vs_usd` is a **string** decimal, never a JSON float, so no floating-point value ever
-    represents the rate a price was derived from (§2.8). Empty until the first refresh runs (prices fall
-    back to USD, never an error). Cacheable exactly like `listCatalogPlans`.
+    currency prices, refreshed on a schedule (§1-2). The frontend `CurrencySwitcher` and the admin
+    helper lines read these. **Public** reference data — no auth, no tenant scope. `rate_vs_usd` is a
+    **string** decimal, never a JSON float, so no floating-point value ever represents the rate a price
+    was derived from (§2.8). Empty until the first refresh runs (prices fall back to USD, never an
+    error). Cacheable exactly like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -105,11 +105,11 @@ def sync(
     """List the current FX rates vs the USD base.
 
      The current stored exchange rates (each currency vs the USD base) the platform uses to derive per-
-    currency prices, refreshed on a schedule (docs/29 §1-2). The frontend `CurrencySwitcher` and the
-    admin helper lines (docs/29 §5) read these. **Public** reference data — no auth, no tenant scope.
-    `rate_vs_usd` is a **string** decimal, never a JSON float, so no floating-point value ever
-    represents the rate a price was derived from (§2.8). Empty until the first refresh runs (prices fall
-    back to USD, never an error). Cacheable exactly like `listCatalogPlans`.
+    currency prices, refreshed on a schedule (§1-2). The frontend `CurrencySwitcher` and the admin
+    helper lines read these. **Public** reference data — no auth, no tenant scope. `rate_vs_usd` is a
+    **string** decimal, never a JSON float, so no floating-point value ever represents the rate a price
+    was derived from (§2.8). Empty until the first refresh runs (prices fall back to USD, never an
+    error). Cacheable exactly like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -136,11 +136,11 @@ async def asyncio_detailed(
     """List the current FX rates vs the USD base.
 
      The current stored exchange rates (each currency vs the USD base) the platform uses to derive per-
-    currency prices, refreshed on a schedule (docs/29 §1-2). The frontend `CurrencySwitcher` and the
-    admin helper lines (docs/29 §5) read these. **Public** reference data — no auth, no tenant scope.
-    `rate_vs_usd` is a **string** decimal, never a JSON float, so no floating-point value ever
-    represents the rate a price was derived from (§2.8). Empty until the first refresh runs (prices fall
-    back to USD, never an error). Cacheable exactly like `listCatalogPlans`.
+    currency prices, refreshed on a schedule (§1-2). The frontend `CurrencySwitcher` and the admin
+    helper lines read these. **Public** reference data — no auth, no tenant scope. `rate_vs_usd` is a
+    **string** decimal, never a JSON float, so no floating-point value ever represents the rate a price
+    was derived from (§2.8). Empty until the first refresh runs (prices fall back to USD, never an
+    error). Cacheable exactly like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):
@@ -170,11 +170,11 @@ async def asyncio(
     """List the current FX rates vs the USD base.
 
      The current stored exchange rates (each currency vs the USD base) the platform uses to derive per-
-    currency prices, refreshed on a schedule (docs/29 §1-2). The frontend `CurrencySwitcher` and the
-    admin helper lines (docs/29 §5) read these. **Public** reference data — no auth, no tenant scope.
-    `rate_vs_usd` is a **string** decimal, never a JSON float, so no floating-point value ever
-    represents the rate a price was derived from (§2.8). Empty until the first refresh runs (prices fall
-    back to USD, never an error). Cacheable exactly like `listCatalogPlans`.
+    currency prices, refreshed on a schedule (§1-2). The frontend `CurrencySwitcher` and the admin
+    helper lines read these. **Public** reference data — no auth, no tenant scope. `rate_vs_usd` is a
+    **string** decimal, never a JSON float, so no floating-point value ever represents the rate a price
+    was derived from (§2.8). Empty until the first refresh runs (prices fall back to USD, never an
+    error). Cacheable exactly like `listCatalogPlans`.
 
     Args:
         if_none_match (str | Unset):

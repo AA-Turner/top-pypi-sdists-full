@@ -17,7 +17,7 @@ _SOL_LOCAL = 0
 _LOCAL_PEERPID = 2
 #: The hosted Probe API (`probe.sdk.settings.settings.DEFAULT_BASE_URL`), which every
 #: install may reach whatever its config says.
-DEFAULT_BASE_URL = "https://api.research.prbe.ai"
+DEFAULT_BASE_URL = "https://api.prbe.ai"
 #: A CLI config larger than this is not read (it is never this big).
 MAX_CONFIG_BYTES = 1024 * 1024
 
@@ -191,8 +191,11 @@ def get_known_endpoints(env: dict) -> set:
     """The endpoints the stored token may go to: the CURRENT context's base URL in the CLI
     config the child reads (a v1 flat file's own), else the hosted API. Only that context's
     token follows `PROBE_BASE_URL` (`probe.sdk.settings.settings.resolve` -> `load_context`), so
-    another context's address would receive a token signed in somewhere else."""
-    hosted = {normalize_url(DEFAULT_BASE_URL)}
+    another context's address would receive a token signed in somewhere else. The hosted API
+    counts under every name (`settings.hosted`): a key stored for one is good at all of them."""
+    from probe.sdk.settings.hosted import HOSTED_API_URLS, is_hosted_api
+
+    hosted = {normalize_url(url) for url in HOSTED_API_URLS}
     try:
         data = json.loads(read_config(get_config_path(env)))
     except (OSError, ValueError):
@@ -206,7 +209,7 @@ def get_known_endpoints(env: dict) -> set:
         row = data  # v1: one flat context
     url = row.get("base_url") if isinstance(row, dict) else None
     if isinstance(url, str) and url.strip():
-        return {normalize_url(url)}
+        return hosted | {normalize_url(url)} if is_hosted_api(url) else {normalize_url(url)}
     return hosted
 
 

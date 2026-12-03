@@ -11,8 +11,6 @@ T = TypeVar("T", bound="TRequireSpecInstance")
 
 @_attrs_define
 class TRequireSpecInstance:
-    """ """
-
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

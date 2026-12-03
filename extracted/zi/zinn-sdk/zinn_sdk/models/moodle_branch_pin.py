@@ -12,9 +12,9 @@ T = TypeVar("T", bound="MoodleBranchPin")
 
 @_attrs_define
 class MoodleBranchPin:
-    """Whether the site stays on its installed Moodle branch (docs/1160 §10). Following new major versions is the default;
-    a site is kept on its branch automatically while a plugin would break on the newest major (`source` `plugins`,
-    `held_by` names them) or when the customer chose so. A pinned site still gets its branch's own weekly builds.
+    """Whether the site stays on its installed Moodle branch. Following new major versions is the default; a site is kept
+    on its branch automatically while a plugin would break on the newest major (`source` `plugins`, `held_by` names
+    them) or when the customer chose so. A pinned site still gets its branch's own weekly builds.
 
         Attributes:
             pinned (bool):

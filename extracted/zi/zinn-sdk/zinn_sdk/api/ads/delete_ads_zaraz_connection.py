@@ -90,8 +90,8 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Disconnect a Cloudflare zone (the stored token is deleted from Vault).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the
-    zone is changed. A Vault failure refuses with `vaultUnavailable` and keeps the row.
+     Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the zone is changed. A Vault
+    failure refuses with `vaultUnavailable` and keeps the row.
 
     Args:
         connection_id (UUID):
@@ -125,8 +125,8 @@ def sync(
 ) -> Any | Error | None:
     """Disconnect a Cloudflare zone (the stored token is deleted from Vault).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the
-    zone is changed. A Vault failure refuses with `vaultUnavailable` and keeps the row.
+     Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the zone is changed. A Vault
+    failure refuses with `vaultUnavailable` and keeps the row.
 
     Args:
         connection_id (UUID):
@@ -155,8 +155,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Disconnect a Cloudflare zone (the stored token is deleted from Vault).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the
-    zone is changed. A Vault failure refuses with `vaultUnavailable` and keeps the row.
+     Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the zone is changed. A Vault
+    failure refuses with `vaultUnavailable` and keeps the row.
 
     Args:
         connection_id (UUID):
@@ -188,8 +188,8 @@ async def asyncio(
 ) -> Any | Error | None:
     """Disconnect a Cloudflare zone (the stored token is deleted from Vault).
 
-     za-131 (docs/1006 §88). Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the
-    zone is changed. A Vault failure refuses with `vaultUnavailable` and keeps the row.
+     Gated on `ads.manage`; audit action `ads.zaraz_disconnect`. Nothing on the zone is changed. A Vault
+    failure refuses with `vaultUnavailable` and keeps the row.
 
     Args:
         connection_id (UUID):

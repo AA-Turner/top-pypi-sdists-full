@@ -53,10 +53,13 @@ from .paginator import (
     ListContextsPaginator,
     ListContextStoreAssociationsPaginator,
     ListContextStoresPaginator,
+    ListCoreNetworkDryRunRoutesPaginator,
     ListCoreNetworkPolicyVersionsPaginator,
     ListCoreNetworkPrefixListAssociationsPaginator,
     ListCoreNetworkRoutingInformationPaginator,
     ListCoreNetworksPaginator,
+    ListNetworkScopePrincipalsPaginator,
+    ListNetworkScopesPaginator,
     ListPeeringsPaginator,
     ListSseConnectsPaginator,
     ListSseConnectTransitGatewayAttachmentsPaginator,
@@ -73,6 +76,8 @@ from .type_defs import (
     AssociateCustomerGatewayResponseTypeDef,
     AssociateLinkRequestTypeDef,
     AssociateLinkResponseTypeDef,
+    AssociateNetworkScopePrincipalRequestTypeDef,
+    AssociateNetworkScopePrincipalResponseTypeDef,
     AssociateTransitGatewayConnectPeerRequestTypeDef,
     AssociateTransitGatewayConnectPeerResponseTypeDef,
     CreateConnectAttachmentRequestTypeDef,
@@ -95,6 +100,8 @@ from .type_defs import (
     CreateGlobalNetworkResponseTypeDef,
     CreateLinkRequestTypeDef,
     CreateLinkResponseTypeDef,
+    CreateNetworkScopeRequestTypeDef,
+    CreateNetworkScopeResponseTypeDef,
     CreateSiteRequestTypeDef,
     CreateSiteResponseTypeDef,
     CreateSiteToSiteVpnAttachmentRequestTypeDef,
@@ -131,6 +138,8 @@ from .type_defs import (
     DeleteGlobalNetworkResponseTypeDef,
     DeleteLinkRequestTypeDef,
     DeleteLinkResponseTypeDef,
+    DeleteNetworkScopeRequestTypeDef,
+    DeleteNetworkScopeResponseTypeDef,
     DeletePeeringRequestTypeDef,
     DeletePeeringResponseTypeDef,
     DeleteResourcePolicyRequestTypeDef,
@@ -152,6 +161,8 @@ from .type_defs import (
     DisassociateCustomerGatewayResponseTypeDef,
     DisassociateLinkRequestTypeDef,
     DisassociateLinkResponseTypeDef,
+    DisassociateNetworkScopePrincipalRequestTypeDef,
+    DisassociateNetworkScopePrincipalResponseTypeDef,
     DisassociateTransitGatewayConnectPeerRequestTypeDef,
     DisassociateTransitGatewayConnectPeerResponseTypeDef,
     ExecuteCoreNetworkChangeSetRequestTypeDef,
@@ -195,6 +206,8 @@ from .type_defs import (
     GetNetworkResourcesResponseTypeDef,
     GetNetworkRoutesRequestTypeDef,
     GetNetworkRoutesResponseTypeDef,
+    GetNetworkScopeRequestTypeDef,
+    GetNetworkScopeResponseTypeDef,
     GetNetworkTelemetryRequestTypeDef,
     GetNetworkTelemetryResponseTypeDef,
     GetResourcePolicyRequestTypeDef,
@@ -239,6 +252,8 @@ from .type_defs import (
     ListContextStoreAssociationsResponseTypeDef,
     ListContextStoresRequestTypeDef,
     ListContextStoresResponseTypeDef,
+    ListCoreNetworkDryRunRoutesRequestTypeDef,
+    ListCoreNetworkDryRunRoutesResponseTypeDef,
     ListCoreNetworkPolicyVersionsRequestTypeDef,
     ListCoreNetworkPolicyVersionsResponseTypeDef,
     ListCoreNetworkPrefixListAssociationsRequestTypeDef,
@@ -247,6 +262,10 @@ from .type_defs import (
     ListCoreNetworkRoutingInformationResponseTypeDef,
     ListCoreNetworksRequestTypeDef,
     ListCoreNetworksResponseTypeDef,
+    ListNetworkScopePrincipalsRequestTypeDef,
+    ListNetworkScopePrincipalsResponseTypeDef,
+    ListNetworkScopesRequestTypeDef,
+    ListNetworkScopesResponseTypeDef,
     ListOrganizationServiceAccessStatusRequestTypeDef,
     ListOrganizationServiceAccessStatusResponseTypeDef,
     ListPeeringsRequestTypeDef,
@@ -272,6 +291,8 @@ from .type_defs import (
     RemoveAttachmentRoutingPolicyLabelResponseTypeDef,
     RestoreCoreNetworkPolicyVersionRequestTypeDef,
     RestoreCoreNetworkPolicyVersionResponseTypeDef,
+    StartCoreNetworkPolicyDryRunRequestTypeDef,
+    StartCoreNetworkPolicyDryRunResponseTypeDef,
     StartOrganizationServiceAccessUpdateRequestTypeDef,
     StartOrganizationServiceAccessUpdateResponseTypeDef,
     StartRouteAnalysisRequestTypeDef,
@@ -296,6 +317,8 @@ from .type_defs import (
     UpdateLinkResponseTypeDef,
     UpdateNetworkResourceMetadataRequestTypeDef,
     UpdateNetworkResourceMetadataResponseTypeDef,
+    UpdateNetworkScopeRequestTypeDef,
+    UpdateNetworkScopeResponseTypeDef,
     UpdateSiteRequestTypeDef,
     UpdateSiteResponseTypeDef,
     UpdateSseConnectRequestTypeDef,
@@ -409,6 +432,16 @@ class NetworkManagerClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#associate_link)
         """
 
+    def associate_network_scope_principal(
+        self, **kwargs: Unpack[AssociateNetworkScopePrincipalRequestTypeDef]
+    ) -> AssociateNetworkScopePrincipalResponseTypeDef:
+        """
+        Associates an AWS account with a network scope as a principal.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/associate_network_scope_principal.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#associate_network_scope_principal)
+        """
+
     def associate_transit_gateway_connect_peer(
         self, **kwargs: Unpack[AssociateTransitGatewayConnectPeerRequestTypeDef]
     ) -> AssociateTransitGatewayConnectPeerResponseTypeDef:
@@ -520,6 +553,16 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_link.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#create_link)
+        """
+
+    def create_network_scope(
+        self, **kwargs: Unpack[CreateNetworkScopeRequestTypeDef]
+    ) -> CreateNetworkScopeResponseTypeDef:
+        """
+        Creates a network scope for AWS Ops Agent for networking.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_network_scope.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#create_network_scope)
         """
 
     def create_site(self, **kwargs: Unpack[CreateSiteRequestTypeDef]) -> CreateSiteResponseTypeDef:
@@ -699,6 +742,16 @@ class NetworkManagerClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#delete_link)
         """
 
+    def delete_network_scope(
+        self, **kwargs: Unpack[DeleteNetworkScopeRequestTypeDef]
+    ) -> DeleteNetworkScopeResponseTypeDef:
+        """
+        Deletes a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_network_scope.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#delete_network_scope)
+        """
+
     def delete_peering(
         self, **kwargs: Unpack[DeletePeeringRequestTypeDef]
     ) -> DeletePeeringResponseTypeDef:
@@ -805,6 +858,16 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/disassociate_link.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#disassociate_link)
+        """
+
+    def disassociate_network_scope_principal(
+        self, **kwargs: Unpack[DisassociateNetworkScopePrincipalRequestTypeDef]
+    ) -> DisassociateNetworkScopePrincipalResponseTypeDef:
+        """
+        Disassociates a principal from a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/disassociate_network_scope_principal.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#disassociate_network_scope_principal)
         """
 
     def disassociate_transit_gateway_connect_peer(
@@ -1026,6 +1089,16 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_network_routes.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#get_network_routes)
+        """
+
+    def get_network_scope(
+        self, **kwargs: Unpack[GetNetworkScopeRequestTypeDef]
+    ) -> GetNetworkScopeResponseTypeDef:
+        """
+        Returns information about a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_network_scope.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#get_network_scope)
         """
 
     def get_network_telemetry(
@@ -1253,6 +1326,17 @@ class NetworkManagerClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#list_contexts)
         """
 
+    def list_core_network_dry_run_routes(
+        self, **kwargs: Unpack[ListCoreNetworkDryRunRoutesRequestTypeDef]
+    ) -> ListCoreNetworkDryRunRoutesResponseTypeDef:
+        """
+        Returns the routes that a core network policy version produces in a segment or
+        network function group at an edge location.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_core_network_dry_run_routes.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#list_core_network_dry_run_routes)
+        """
+
     def list_core_network_policy_versions(
         self, **kwargs: Unpack[ListCoreNetworkPolicyVersionsRequestTypeDef]
     ) -> ListCoreNetworkPolicyVersionsResponseTypeDef:
@@ -1292,6 +1376,26 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_core_networks.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#list_core_networks)
+        """
+
+    def list_network_scope_principals(
+        self, **kwargs: Unpack[ListNetworkScopePrincipalsRequestTypeDef]
+    ) -> ListNetworkScopePrincipalsResponseTypeDef:
+        """
+        Lists the principals associated with a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_network_scope_principals.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#list_network_scope_principals)
+        """
+
+    def list_network_scopes(
+        self, **kwargs: Unpack[ListNetworkScopesRequestTypeDef]
+    ) -> ListNetworkScopesResponseTypeDef:
+        """
+        Lists the network scopes owned by your AWS account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_network_scopes.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#list_network_scopes)
         """
 
     def list_organization_service_access_status(
@@ -1426,6 +1530,16 @@ class NetworkManagerClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#restore_core_network_policy_version)
         """
 
+    def start_core_network_policy_dry_run(
+        self, **kwargs: Unpack[StartCoreNetworkPolicyDryRunRequestTypeDef]
+    ) -> StartCoreNetworkPolicyDryRunResponseTypeDef:
+        """
+        Starts a dry run of a core network policy version.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/start_core_network_policy_dry_run.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#start_core_network_policy_dry_run)
+        """
+
     def start_organization_service_access_update(
         self, **kwargs: Unpack[StartOrganizationServiceAccessUpdateRequestTypeDef]
     ) -> StartOrganizationServiceAccessUpdateResponseTypeDef:
@@ -1549,6 +1663,16 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_network_resource_metadata.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#update_network_resource_metadata)
+        """
+
+    def update_network_scope(
+        self, **kwargs: Unpack[UpdateNetworkScopeRequestTypeDef]
+    ) -> UpdateNetworkScopeResponseTypeDef:
+        """
+        Updates the name or the Regions of a network scope.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_network_scope.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#update_network_scope)
         """
 
     def update_site(self, **kwargs: Unpack[UpdateSiteRequestTypeDef]) -> UpdateSiteResponseTypeDef:
@@ -1867,6 +1991,17 @@ class NetworkManagerClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_core_network_dry_run_routes"]
+    ) -> ListCoreNetworkDryRunRoutesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_core_network_policy_versions"]
     ) -> ListCoreNetworkPolicyVersionsPaginator:
         """
@@ -1902,6 +2037,28 @@ class NetworkManagerClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_core_networks"]
     ) -> ListCoreNetworksPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_network_scope_principals"]
+    ) -> ListNetworkScopePrincipalsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_network_scopes"]
+    ) -> ListNetworkScopesPaginator:
         """
         Create a paginator for an operation.
 

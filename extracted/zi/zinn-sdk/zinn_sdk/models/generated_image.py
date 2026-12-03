@@ -20,8 +20,7 @@ class GeneratedImage:
     """One image generated for a content post.
 
     Attributes:
-        id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
-            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        id (UUID): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         purpose (GeneratedImagePurpose): `standalone` is an image the customer asked for directly, from their own
             prompt, with no post anywhere near it. ⛔ It is not a third kind of post image: its bytes live under a different
             storage prefix with a longer life (90 days, against 14 for a post image staged on its way to WordPress), and it
@@ -31,7 +30,7 @@ class GeneratedImage:
             shared enum would offer every customer at least one combination that can be saved and can never work.
         model_id (str):
         created_at (datetime.datetime):
-        post_id (UUID | Unset): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        post_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         prompt (str | Unset):
         revised_prompt (str | Unset): What the provider says it actually drew from, when it tells us. Kept because all

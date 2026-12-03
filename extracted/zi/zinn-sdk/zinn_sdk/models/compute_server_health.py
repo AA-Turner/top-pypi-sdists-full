@@ -18,10 +18,10 @@ class ComputeServerHealth:
     only a percentage.
 
     The change from `-1` to `null` closes a collision rather than tidying a style. `-1` is this platform's ratified
-    sentinel for **unlimited** (#379) and the entitlement seam treats any negative integer as unlimited, so an
-    unreadable gauge was one consumer away from meaning "no ceiling". The convention across every allowance on this API
-    is now: **`null` not stated, `-1` unlimited, `>= 0` a real quantity — three states, never two.** Only
-    `bandwidth_allowance_gb` can legitimately be `-1`: an allowance may have no ceiling, a measurement cannot.
+    sentinel for **unlimited** and the entitlement seam treats any negative integer as unlimited, so an unreadable gauge
+    was one consumer away from meaning "no ceiling". The convention across every allowance on this API is now: **`null`
+    not stated, `-1` unlimited, `>= 0` a real quantity — three states, never two.** Only `bandwidth_allowance_gb` can
+    legitimately be `-1`: an allowance may have no ceiling, a measurement cannot.
 
     There is deliberately **no hostname here**. The provider also states the guest hostname and the physical host it
     runs on; both name our supplier and neither is ever shown to a customer.

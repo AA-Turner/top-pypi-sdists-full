@@ -22,7 +22,7 @@ T = TypeVar("T", bound="PluginGuardHit")
 
 @_attrs_define
 class PluginGuardHit:
-    """One plugin-guard finding or refusal (L06 s1014, docs/1027). Staff reads add the staff-only fields.
+    """One plugin-guard finding or refusal. Staff reads add the staff-only fields.
 
     Attributes:
         id (UUID):

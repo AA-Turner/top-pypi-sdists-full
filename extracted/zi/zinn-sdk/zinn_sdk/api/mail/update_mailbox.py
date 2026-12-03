@@ -98,8 +98,7 @@ def sync_detailed(
 
     **The size half is what makes the quota warning honest.** `mail.mailbox_quota_warning` tells a
     customer their mailbox is filling up, and until this existed the only truthful advice it could give
-    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it (#932,
-    #662).
+    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it.
 
     `quota_mb` is bounded by the **plan allowance captured on the service at purchase**, so a later plan
     change cannot retroactively shrink what a customer was sold. Above that sits the backend package's
@@ -107,7 +106,7 @@ def sync_detailed(
     customer's next action is identical either way. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxUpdate): A partial change to a mailbox. At least one field must be present —
             an empty body is a 422 rather than a silent no-op, so a client bug is visible instead of
@@ -145,8 +144,7 @@ def sync(
 
     **The size half is what makes the quota warning honest.** `mail.mailbox_quota_warning` tells a
     customer their mailbox is filling up, and until this existed the only truthful advice it could give
-    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it (#932,
-    #662).
+    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it.
 
     `quota_mb` is bounded by the **plan allowance captured on the service at purchase**, so a later plan
     change cannot retroactively shrink what a customer was sold. Above that sits the backend package's
@@ -154,7 +152,7 @@ def sync(
     customer's next action is identical either way. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxUpdate): A partial change to a mailbox. At least one field must be present —
             an empty body is a 422 rather than a silent no-op, so a client bug is visible instead of
@@ -187,8 +185,7 @@ async def asyncio_detailed(
 
     **The size half is what makes the quota warning honest.** `mail.mailbox_quota_warning` tells a
     customer their mailbox is filling up, and until this existed the only truthful advice it could give
-    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it (#932,
-    #662).
+    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it.
 
     `quota_mb` is bounded by the **plan allowance captured on the service at purchase**, so a later plan
     change cannot retroactively shrink what a customer was sold. Above that sits the backend package's
@@ -196,7 +193,7 @@ async def asyncio_detailed(
     customer's next action is identical either way. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxUpdate): A partial change to a mailbox. At least one field must be present —
             an empty body is a 422 rather than a silent no-op, so a client bug is visible instead of
@@ -232,8 +229,7 @@ async def asyncio(
 
     **The size half is what makes the quota warning honest.** `mail.mailbox_quota_warning` tells a
     customer their mailbox is filling up, and until this existed the only truthful advice it could give
-    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it (#932,
-    #662).
+    was "delete things" — the mail backend could always resize a mailbox, but nothing exposed it.
 
     `quota_mb` is bounded by the **plan allowance captured on the service at purchase**, so a later plan
     change cannot retroactively shrink what a customer was sold. Above that sits the backend package's
@@ -241,7 +237,7 @@ async def asyncio(
     customer's next action is identical either way. Requires `mail.manage`.
 
     Args:
-        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        mailbox_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (MailboxUpdate): A partial change to a mailbox. At least one field must be present —
             an empty body is a 422 rather than a silent no-op, so a client bug is visible instead of

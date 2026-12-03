@@ -1,7 +1,7 @@
-"""Talking to the auth service.
+"""Calls to the auth service.
 
-Private to the SDK: the CLI drives these steps and owns everything a human sees
-— the polling loop, the prompts, the browser, and where a token is stored.
+Private to the SDK. The CLI drives these steps and owns everything that a person
+sees: the polling loop, the prompts, the browser, and where the token is stored.
 """
 
 # Current package

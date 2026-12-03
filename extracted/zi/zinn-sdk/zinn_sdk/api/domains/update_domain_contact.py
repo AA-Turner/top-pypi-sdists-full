@@ -114,7 +114,7 @@ def sync_detailed(
     which is worth retrying.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainContact): An ICANN registrant contact. Every field is required on write — a
             registrant change is one record, not a set of independently patchable fields.
@@ -163,7 +163,7 @@ def sync(
     which is worth retrying.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainContact): An ICANN registrant contact. Every field is required on write — a
             registrant change is one record, not a set of independently patchable fields.
@@ -207,7 +207,7 @@ async def asyncio_detailed(
     which is worth retrying.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainContact): An ICANN registrant contact. Every field is required on write — a
             registrant change is one record, not a set of independently patchable fields.
@@ -254,7 +254,7 @@ async def asyncio(
     which is worth retrying.
 
     Args:
-        domain_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        domain_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         body (DomainContact): An ICANN registrant contact. Every field is required on write — a
             registrant change is one record, not a set of independently patchable fields.

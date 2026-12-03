@@ -92,11 +92,11 @@ def sync_detailed(
     the GPS coordinates of the house.
 
     ⛔ **An image is content**, so adding one to a live third-party listing takes it off sale and back
-    into the review queue (`docs/78` §5).
+    into the review queue.
 
     A 422 carries `code` and `params` in `details` — `TOO_SMALL` with the actual and required
     dimensions, for example — so the surface renders the sentence in the seller's own language rather
-    than the engine hardcoding English (CLAUDE.md §2.19).
+    than the engine hardcoding English.
 
     Args:
         listing_id (UUID):
@@ -139,11 +139,11 @@ def sync(
     the GPS coordinates of the house.
 
     ⛔ **An image is content**, so adding one to a live third-party listing takes it off sale and back
-    into the review queue (`docs/78` §5).
+    into the review queue.
 
     A 422 carries `code` and `params` in `details` — `TOO_SMALL` with the actual and required
     dimensions, for example — so the surface renders the sentence in the seller's own language rather
-    than the engine hardcoding English (CLAUDE.md §2.19).
+    than the engine hardcoding English.
 
     Args:
         listing_id (UUID):
@@ -181,11 +181,11 @@ async def asyncio_detailed(
     the GPS coordinates of the house.
 
     ⛔ **An image is content**, so adding one to a live third-party listing takes it off sale and back
-    into the review queue (`docs/78` §5).
+    into the review queue.
 
     A 422 carries `code` and `params` in `details` — `TOO_SMALL` with the actual and required
     dimensions, for example — so the surface renders the sentence in the seller's own language rather
-    than the engine hardcoding English (CLAUDE.md §2.19).
+    than the engine hardcoding English.
 
     Args:
         listing_id (UUID):
@@ -226,11 +226,11 @@ async def asyncio(
     the GPS coordinates of the house.
 
     ⛔ **An image is content**, so adding one to a live third-party listing takes it off sale and back
-    into the review queue (`docs/78` §5).
+    into the review queue.
 
     A 422 carries `code` and `params` in `details` — `TOO_SMALL` with the actual and required
     dimensions, for example — so the surface renders the sentence in the seller's own language rather
-    than the engine hardcoding English (CLAUDE.md §2.19).
+    than the engine hardcoding English.
 
     Args:
         listing_id (UUID):

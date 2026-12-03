@@ -139,7 +139,7 @@ def sync_detailed(
     instead of `user`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         surface (str | Unset):
         object_ref_prefix (str | Unset):
         object_ref (str | Unset):
@@ -211,7 +211,7 @@ def sync(
     instead of `user`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         surface (str | Unset):
         object_ref_prefix (str | Unset):
         object_ref (str | Unset):
@@ -278,7 +278,7 @@ async def asyncio_detailed(
     instead of `user`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         surface (str | Unset):
         object_ref_prefix (str | Unset):
         object_ref (str | Unset):
@@ -348,7 +348,7 @@ async def asyncio(
     instead of `user`.
 
     Args:
-        locale (str): BCP-47 / ISO locale code from the language registry (docs/28). Example: en.
+        locale (str): BCP-47 / ISO locale code from the language registry. Example: en.
         surface (str | Unset):
         object_ref_prefix (str | Unset):
         object_ref (str | Unset):

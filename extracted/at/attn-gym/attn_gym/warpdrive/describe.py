@@ -11,8 +11,9 @@ import textwrap
 from dataclasses import dataclass
 from typing import Literal
 
-from attn_gym.warpdrive.channels import Threads, Tma, Umma, Warps
+from attn_gym.warpdrive.channels import SIDES, Barriers, RoundRobin, Threads, Tma, Umma, Warps
 from attn_gym.warpdrive.fences import FenceStatus
+from attn_gym.warpdrive.protocol import FenceSkip, OptOut
 from attn_gym.warpdrive.scheduling import _tile_grid, scheduler_role
 
 WIDTH = 100  # wrap channel flows past this many columns
@@ -222,6 +223,17 @@ def channel_kind(ch) -> str:
     return f"Slots({ch.n})" if ch.fixed else f"Ring({ch.n})"
 
 
+def named_rotation(ch, side: str) -> str:
+    """The ordered group and any always-participating ends, or empty for other policies."""
+    sharing = ch.sharing(side)
+    if not isinstance(sharing, RoundRobin):
+        return ""
+    members = ", ".join(sharing.roles)
+    joined = [ri.name for ri, _ in ch.bound(side) if ch.epoch_walk(side, ri)[1] == 1]
+    note = f"{side} round-robin: {members} take turns in that order"
+    return note + (f"; every epoch also includes {', '.join(joined)}" if joined else "")
+
+
 def channel_signal(ch) -> str:
     return f"{_mech(ch.producer)} -> {_mech(ch.consumer)}"
 
@@ -309,10 +321,7 @@ def _channels(kernel) -> str:
     lines = ["Channels"]
     for name, ch in chans.items():
         head = f"  {name:<{width}}  {channel_kind(ch):<9}"
-        sides = [
-            "raw code" if side == ch.external else _bound(bound)
-            for side, bound in (("producer", ch.producers), ("consumer", ch.consumers))
-        ]
+        sides = ["raw code" if side == ch.external else _bound(ch.bound(side)) for side in SIDES]
         flow = " -> ".join(sides)
         lines += textwrap.wrap(
             flow,
@@ -339,7 +348,9 @@ def _channels(kernel) -> str:
                 )
             )
         for side in ("producer", "consumer"):
-            if ch.turns(side) > 1:
+            if note := named_rotation(ch, side):
+                details.append(("turns", note))
+            elif ch.turns(side) > 1:
                 details.append(
                     (
                         "turns",
@@ -391,6 +402,8 @@ def _overrides(ch, cluster) -> list[str]:
         out.append(
             f"{key} {_fmt_value(key, ours, cluster)} -> {_fmt_value(key, theirs, cluster)}{note}"
         )
+    if ch.wait != "suspend":
+        out.append(f"wait {ch.wait}")
     if ch.remote_scope_overridden:
         ours, theirs = ch.derived_remote_scope, ch.remote_scope
         note = "  (differs from derived)" if ours != theirs else ""
@@ -425,13 +438,27 @@ def _turnstiles(kernel) -> str:
     return "\n".join(["Turnstiles", *_table(rows)])
 
 
+def raw_barrier_details(b: Barriers) -> tuple[str, list[str]]:
+    init = "user-initialized" if b.counts is None else "layer-initialized"
+    if b.labels is None:
+        if b.counts is not None:
+            init += f" {b.counts}"
+        return init, []
+    slots = []
+    for i, label in enumerate(b.labels):
+        count = "" if b.counts is None else f" (arrivals: {b.counts[i]})"
+        slots.append(f"slot {i}: {label}{count}")
+    return init, slots
+
+
 def _raw_barriers(kernel) -> str:
     if not kernel._ws_raw_bars:
         return ""
     rows = []
     for name, b in kernel._ws_raw_bars.items():
-        init = "user-initialized" if b.counts is None else f"layer-initialized {b.counts}"
+        init, slots = raw_barrier_details(b)
         rows.append([name, f"{b.n} mbarriers", init, "user-driven (unchecked)"])
+        rows.extend(["", "", slot, ""] for slot in slots)
     return "\n".join(["Raw barriers", *_table(rows)])
 
 
@@ -462,7 +489,9 @@ def _streams(kernel) -> str:
         lines.append(f"  {name}  {st.describe()}")
         sched = next((r for r in kernel._ws_roles if r.fn is scheduler_role), None)
         if sched is not None:
-            lines.append(f"{pad}scheduler warp {sched.first_warp} broadcasts over {name}_ring")
+            lines.append(
+                f"{pad}scheduler warp {sched.first_warp} broadcasts over {st._channel_name(name, 'ring')}"
+            )
         else:
             grid = ""
             if _tile_grid(st):
@@ -537,9 +566,22 @@ def _fences(kernel) -> str:
 
 
 def _opt_outs(kernel) -> str:
-    if not kernel._ws_opt_outs:
-        return ""
-    return "\n".join(["Unchecked opt-outs", *(f"  {o.describe()}" for o in kernel._ws_opt_outs)])
+    checks = [o for o in kernel._ws_opt_outs if isinstance(o, OptOut)]
+    # One line per skip site: a call traced several times (an unrolled loop, a shared helper)
+    # registers a skip each time.
+    skips: dict = {}
+    for o in kernel._ws_opt_outs:
+        if isinstance(o, FenceSkip):
+            key = (o.skips, o.reason, o.site, o.op, o.role)
+            merged = skips.setdefault(key, FenceSkip(*key))
+            merged.suppressed += o.suppressed
+    sections = []
+    if checks:
+        sections.append("\n".join(["Unchecked opt-outs", *(f"  {o.describe()}" for o in checks)]))
+    if skips:
+        lines = (f"  {line}" for o in skips.values() for line in o.describe().splitlines())
+        sections.append("\n".join(["Skipped thread-sync work", *lines]))
+    return "\n\n".join(sections)
 
 
 def _protocol(kernel) -> str:

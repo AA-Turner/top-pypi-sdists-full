@@ -100,29 +100,28 @@ def sync_detailed(
 
      Registers a new site and returns it immediately with status `pending`. Provisioning (placement,
     account, blueprint deploy, DNS, verification) runs asynchronously as a Temporal workflow — this call
-    never blocks on it (CLAUDE.md §2.9). Send an `Idempotency-Key` so retries never create duplicates
-    (docs/09 §2).
+    never blocks on it. Send an `Idempotency-Key` so retries never create duplicates.
 
-    **Entitlement-gated (docs/05 §1).** The site must be covered by a plan's `max_sites` allowance. The
-    governing plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
-    reseller's client orgs draw on the reseller's own allowance (docs/18 §3). Sites in every state
-    except `deleted` consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means
-    unlimited, and a staff org is unlimited by type. Refusals are `422` with a specific `error.code`:
-    `PLAN_REQUIRED` when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry
-    the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can
-    render an upsell without re-deriving a resolution only the server can perform — but ONLY when the
-    entitling org is within the caller's own scope. Where an ancestor's plan governs and the caller has
-    no authority over it, the figures are omitted entirely and the message says the plan is managed by
-    the parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants (#566).
+    **Entitlement-gated.** The site must be covered by a plan's `max_sites` allowance. The governing
+    plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
+    reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
+    consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
+    staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
+    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
+    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
+    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
+    authority over it, the figures are omitted entirely and the message says the plan is managed by the
+    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
+    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
     the newest package silently. A trial is named with `trial_id`. With exactly one package the default
     is kept.
 
-    **A trial's site waits for a verified email address** (D41995): a person whose address is not yet
-    confirmed, in an organization on a free trial, is refused with `403` and `error.refusal.key` =
+    **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
+    in an organization on a free trial, is refused with `403` and `error.refusal.key` =
     `refusal.trial.confirmEmailFirst`. Staff acting as the customer and API keys are not asked.
 
     **Every site is created `purpose: customer`, and that decides how it is deleted** (R48c). `purpose`
@@ -131,7 +130,7 @@ def sync_detailed(
     hostname whose first label carries a lane prefix (`w<digits><letters>-…`, or `w<NN>-<n>-…` under a
     platform-owned domain), which is created `internal`. A test or proof site created under any other
     name stays `customer`: staff reclassify it with `manage.py set_site_purpose`, and an `internal` site
-    is torn down at once, with no grace, by `manage.py teardown_internal_sites` (`docs/740`).
+    is torn down at once, with no grace, by `manage.py teardown_internal_sites`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -168,29 +167,28 @@ def sync(
 
      Registers a new site and returns it immediately with status `pending`. Provisioning (placement,
     account, blueprint deploy, DNS, verification) runs asynchronously as a Temporal workflow — this call
-    never blocks on it (CLAUDE.md §2.9). Send an `Idempotency-Key` so retries never create duplicates
-    (docs/09 §2).
+    never blocks on it. Send an `Idempotency-Key` so retries never create duplicates.
 
-    **Entitlement-gated (docs/05 §1).** The site must be covered by a plan's `max_sites` allowance. The
-    governing plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
-    reseller's client orgs draw on the reseller's own allowance (docs/18 §3). Sites in every state
-    except `deleted` consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means
-    unlimited, and a staff org is unlimited by type. Refusals are `422` with a specific `error.code`:
-    `PLAN_REQUIRED` when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry
-    the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can
-    render an upsell without re-deriving a resolution only the server can perform — but ONLY when the
-    entitling org is within the caller's own scope. Where an ancestor's plan governs and the caller has
-    no authority over it, the figures are omitted entirely and the message says the plan is managed by
-    the parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants (#566).
+    **Entitlement-gated.** The site must be covered by a plan's `max_sites` allowance. The governing
+    plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
+    reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
+    consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
+    staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
+    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
+    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
+    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
+    authority over it, the figures are omitted entirely and the message says the plan is managed by the
+    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
+    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
     the newest package silently. A trial is named with `trial_id`. With exactly one package the default
     is kept.
 
-    **A trial's site waits for a verified email address** (D41995): a person whose address is not yet
-    confirmed, in an organization on a free trial, is refused with `403` and `error.refusal.key` =
+    **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
+    in an organization on a free trial, is refused with `403` and `error.refusal.key` =
     `refusal.trial.confirmEmailFirst`. Staff acting as the customer and API keys are not asked.
 
     **Every site is created `purpose: customer`, and that decides how it is deleted** (R48c). `purpose`
@@ -199,7 +197,7 @@ def sync(
     hostname whose first label carries a lane prefix (`w<digits><letters>-…`, or `w<NN>-<n>-…` under a
     platform-owned domain), which is created `internal`. A test or proof site created under any other
     name stays `customer`: staff reclassify it with `manage.py set_site_purpose`, and an `internal` site
-    is torn down at once, with no grace, by `manage.py teardown_internal_sites` (`docs/740`).
+    is torn down at once, with no grace, by `manage.py teardown_internal_sites`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -231,29 +229,28 @@ async def asyncio_detailed(
 
      Registers a new site and returns it immediately with status `pending`. Provisioning (placement,
     account, blueprint deploy, DNS, verification) runs asynchronously as a Temporal workflow — this call
-    never blocks on it (CLAUDE.md §2.9). Send an `Idempotency-Key` so retries never create duplicates
-    (docs/09 §2).
+    never blocks on it. Send an `Idempotency-Key` so retries never create duplicates.
 
-    **Entitlement-gated (docs/05 §1).** The site must be covered by a plan's `max_sites` allowance. The
-    governing plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
-    reseller's client orgs draw on the reseller's own allowance (docs/18 §3). Sites in every state
-    except `deleted` consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means
-    unlimited, and a staff org is unlimited by type. Refusals are `422` with a specific `error.code`:
-    `PLAN_REQUIRED` when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry
-    the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can
-    render an upsell without re-deriving a resolution only the server can perform — but ONLY when the
-    entitling org is within the caller's own scope. Where an ancestor's plan governs and the caller has
-    no authority over it, the figures are omitted entirely and the message says the plan is managed by
-    the parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants (#566).
+    **Entitlement-gated.** The site must be covered by a plan's `max_sites` allowance. The governing
+    plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
+    reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
+    consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
+    staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
+    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
+    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
+    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
+    authority over it, the figures are omitted entirely and the message says the plan is managed by the
+    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
+    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
     the newest package silently. A trial is named with `trial_id`. With exactly one package the default
     is kept.
 
-    **A trial's site waits for a verified email address** (D41995): a person whose address is not yet
-    confirmed, in an organization on a free trial, is refused with `403` and `error.refusal.key` =
+    **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
+    in an organization on a free trial, is refused with `403` and `error.refusal.key` =
     `refusal.trial.confirmEmailFirst`. Staff acting as the customer and API keys are not asked.
 
     **Every site is created `purpose: customer`, and that decides how it is deleted** (R48c). `purpose`
@@ -262,7 +259,7 @@ async def asyncio_detailed(
     hostname whose first label carries a lane prefix (`w<digits><letters>-…`, or `w<NN>-<n>-…` under a
     platform-owned domain), which is created `internal`. A test or proof site created under any other
     name stays `customer`: staff reclassify it with `manage.py set_site_purpose`, and an `internal` site
-    is torn down at once, with no grace, by `manage.py teardown_internal_sites` (`docs/740`).
+    is torn down at once, with no grace, by `manage.py teardown_internal_sites`.
 
     Args:
         idempotency_key (UUID | Unset):
@@ -297,29 +294,28 @@ async def asyncio(
 
      Registers a new site and returns it immediately with status `pending`. Provisioning (placement,
     account, blueprint deploy, DNS, verification) runs asynchronously as a Temporal workflow — this call
-    never blocks on it (CLAUDE.md §2.9). Send an `Idempotency-Key` so retries never create duplicates
-    (docs/09 §2).
+    never blocks on it. Send an `Idempotency-Key` so retries never create duplicates.
 
-    **Entitlement-gated (docs/05 §1).** The site must be covered by a plan's `max_sites` allowance. The
-    governing plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
-    reseller's client orgs draw on the reseller's own allowance (docs/18 §3). Sites in every state
-    except `deleted` consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means
-    unlimited, and a staff org is unlimited by type. Refusals are `422` with a specific `error.code`:
-    `PLAN_REQUIRED` when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry
-    the plan's own `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can
-    render an upsell without re-deriving a resolution only the server can perform — but ONLY when the
-    entitling org is within the caller's own scope. Where an ancestor's plan governs and the caller has
-    no authority over it, the figures are omitted entirely and the message says the plan is managed by
-    the parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
-    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants (#566).
+    **Entitlement-gated.** The site must be covered by a plan's `max_sites` allowance. The governing
+    plan is resolved from the owning org and, failing that, from its `parent_org` chain — so a
+    reseller's client orgs draw on the reseller's own allowance. Sites in every state except `deleted`
+    consume a slot, including `suspended` and `failed`. A `max_sites` of `-1` means unlimited, and a
+    staff org is unlimited by type. Refusals are `422` with a specific `error.code`: `PLAN_REQUIRED`
+    when nothing grants hosting, `SITE_QUOTA_EXCEEDED` when the plan is full. Both carry the plan's own
+    `max_sites`, `sites_in_use` and `entitling_org_id` in `error.details` so a client can render an
+    upsell without re-deriving a resolution only the server can perform — but ONLY when the entitling
+    org is within the caller's own scope. Where an ancestor's plan governs and the caller has no
+    authority over it, the figures are omitted entirely and the message says the plan is managed by the
+    parent organisation: `sites_in_use` is counted across the entitling org's whole subtree, so
+    disclosing it to a client-org member would be a cross-tenant aggregate over sibling tenants.
     **Which package a site goes on is the caller's to say** (DAY-0030, owner 2026-11-26). When the
     organization holds more than one plan with room on the site's line, `subscription_id` is required
     and its absence is a `422` `PACKAGE_CHOICE_REQUIRED` listing the choices; a site is never placed on
     the newest package silently. A trial is named with `trial_id`. With exactly one package the default
     is kept.
 
-    **A trial's site waits for a verified email address** (D41995): a person whose address is not yet
-    confirmed, in an organization on a free trial, is refused with `403` and `error.refusal.key` =
+    **A trial's site waits for a verified email address**: a person whose address is not yet confirmed,
+    in an organization on a free trial, is refused with `403` and `error.refusal.key` =
     `refusal.trial.confirmEmailFirst`. Staff acting as the customer and API keys are not asked.
 
     **Every site is created `purpose: customer`, and that decides how it is deleted** (R48c). `purpose`
@@ -328,7 +324,7 @@ async def asyncio(
     hostname whose first label carries a lane prefix (`w<digits><letters>-…`, or `w<NN>-<n>-…` under a
     platform-owned domain), which is created `internal`. A test or proof site created under any other
     name stays `customer`: staff reclassify it with `manage.py set_site_purpose`, and an `internal` site
-    is torn down at once, with no grace, by `manage.py teardown_internal_sites` (`docs/740`).
+    is torn down at once, with no grace, by `manage.py teardown_internal_sites`.
 
     Args:
         idempotency_key (UUID | Unset):

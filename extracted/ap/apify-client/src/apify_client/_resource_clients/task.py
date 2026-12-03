@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from apify_client._docs import docs_group
 from apify_client._models import (
@@ -15,7 +15,7 @@ from apify_client._models import (
 )
 from apify_client._resource_clients._resource_client import ResourceClient, ResourceClientAsync
 from apify_client._utils.encoding import encode_webhooks_to_base64
-from apify_client._utils.http import response_to_dict
+from apify_client._utils.http import response_to_dict, validate_response
 from apify_client._utils.server_args import build_actor_standby
 from apify_client._utils.time import to_seconds
 from apify_client._utils.wait_for_resources import start_waiting_for_resources, start_waiting_for_resources_async
@@ -23,6 +23,7 @@ from apify_client._utils.wait_for_resources import start_waiting_for_resources, 
 if TYPE_CHECKING:
     from datetime import timedelta
     from decimal import Decimal
+    from logging import Logger
 
     from apify_client._literals import ActorJobStatus, RunOrigin
     from apify_client._resource_clients import (
@@ -68,7 +69,7 @@ class TaskClient(ResourceClient):
         result = self._get(timeout=timeout)
         if result is None:
             return None
-        return TaskResponse.model_validate(result).data
+        return validate_response(TaskResponse, result).data
 
     def update(
         self,
@@ -193,7 +194,7 @@ class TaskClient(ResourceClient):
             ),
         )
         result = self._update(timeout=timeout, **task_fields.model_dump(by_alias=True, exclude_none=True))
-        return TaskResponse.model_validate(result).data
+        return validate_response(TaskResponse, result).data
 
     def publish(self, *, timeout: Timeout = 'short') -> Task:
         """Publish the task on its public landing page.
@@ -249,7 +250,7 @@ class TaskClient(ResourceClient):
         memory_mbytes: int | None = None,
         run_timeout: timedelta | None = None,
         restart_on_error: bool | None = None,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         webhooks: WebhooksList | None = None,
         wait_for_resources: bool | timedelta = False,
         timeout: Timeout = 'medium',
@@ -271,8 +272,8 @@ class TaskClient(ResourceClient):
                 in the task settings.
             restart_on_error: If true, the Task run process will be restarted whenever it exits with
                 a non-zero status code.
-            wait_for_finish: The maximum number of seconds the server waits for the run to finish. By default,
-                it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the run to finish, as a `timedelta` or a number of
+                seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             webhooks: Optional ad-hoc webhooks (https://docs.apify.com/webhooks/ad-hoc-webhooks) associated with
                 the Actor run which can be used to receive a notification, e.g. when the Actor finished or failed.
                 If you already have a webhook set up for the Actor or task, you do not have to add it again here.
@@ -296,6 +297,7 @@ class TaskClient(ResourceClient):
         if task_input is not None and not isinstance(task_input, TaskInput):
             task_input = TaskInput.model_validate(task_input)
 
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
             build=build,
             maxItems=max_items,
@@ -303,7 +305,7 @@ class TaskClient(ResourceClient):
             memory=memory_mbytes,
             timeout=to_seconds(run_timeout, as_int=True),
             restartOnError=restart_on_error,
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
             webhooks=encode_webhooks_to_base64(webhooks),
         )
 
@@ -314,13 +316,13 @@ class TaskClient(ResourceClient):
                 headers={'content-type': 'application/json; charset=utf-8'},
                 json=task_input.model_dump() if task_input is not None else None,
                 params=request_params,
-                timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+                timeout=request_timeout,
             ),
             wait_for_resources=wait_for_resources,
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     def call(
         self,
@@ -335,6 +337,7 @@ class TaskClient(ResourceClient):
         webhooks: WebhooksList | None = None,
         wait_duration: timedelta | None = None,
         wait_for_resources: bool | timedelta = False,
+        logger: Logger | Literal['default'] | None = 'default',
         timeout: Timeout = 'no_timeout',
     ) -> Run | None:
         """Start a task and wait for it to finish before returning the Run object.
@@ -369,6 +372,10 @@ class TaskClient(ResourceClient):
                 than the whole memory limit of the account is rejected with `actor-memory-limit-exceeded` as well and
                 never starts, so `True` retries it forever. The time spent retrying doesn't count toward
                 `wait_duration`.
+            logger: Logger used to redirect logs from the task run. Using the `'default'` literal means that a
+                predefined default logger will be used. Setting `None` will disable any log propagation. Passing custom
+                logger will redirect logs to the provided logger. The logger is also used to capture status and status
+                message of the task run.
             timeout: Timeout for each API HTTP request, both the start and every poll. The server holds each poll for
                 up to 60 seconds, so a shorter timeout cuts healthy polls off. Each retry doubles the timeout, and the
                 call fails if the retries run out first.
@@ -396,7 +403,8 @@ class TaskClient(ResourceClient):
             http_client=self._http_client,
             client_registry=self._client_registry,
         )
-        return run_client.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
+        return run_client._wait_with_logs(logger=logger, wait_duration=wait_duration, timeout=timeout)  # noqa: SLF001
 
     def get_input(self, *, timeout: Timeout = 'short') -> dict:
         """Retrieve the default input for this task.
@@ -506,7 +514,7 @@ class TaskClientAsync(ResourceClientAsync):
         result = await self._get(timeout=timeout)
         if result is None:
             return None
-        return TaskResponse.model_validate(result).data
+        return validate_response(TaskResponse, result).data
 
     async def update(
         self,
@@ -631,7 +639,7 @@ class TaskClientAsync(ResourceClientAsync):
             ),
         )
         result = await self._update(timeout=timeout, **task_fields.model_dump(by_alias=True, exclude_none=True))
-        return TaskResponse.model_validate(result).data
+        return validate_response(TaskResponse, result).data
 
     async def publish(self, *, timeout: Timeout = 'short') -> Task:
         """Publish the task on its public landing page.
@@ -687,7 +695,7 @@ class TaskClientAsync(ResourceClientAsync):
         memory_mbytes: int | None = None,
         run_timeout: timedelta | None = None,
         restart_on_error: bool | None = None,
-        wait_for_finish: int | None = None,
+        wait_for_finish: timedelta | int | None = None,
         webhooks: WebhooksList | None = None,
         wait_for_resources: bool | timedelta = False,
         timeout: Timeout = 'medium',
@@ -709,8 +717,8 @@ class TaskClientAsync(ResourceClientAsync):
                 in the task settings.
             restart_on_error: If true, the Task run process will be restarted whenever it exits with
                 a non-zero status code.
-            wait_for_finish: The maximum number of seconds the server waits for the run to finish. By default,
-                it is 0, the maximum value is 60.
+            wait_for_finish: The maximum time the server waits for the run to finish, as a `timedelta` or a number of
+                seconds. By default it is 0, and the API holds the response for at most 60 seconds.
             webhooks: Optional ad-hoc webhooks (https://docs.apify.com/webhooks/ad-hoc-webhooks) associated with
                 the Actor run which can be used to receive a notification, e.g. when the Actor finished or failed.
                 If you already have a webhook set up for the Actor or task, you do not have to add it again here.
@@ -734,6 +742,7 @@ class TaskClientAsync(ResourceClientAsync):
         if task_input is not None and not isinstance(task_input, TaskInput):
             task_input = TaskInput.model_validate(task_input)
 
+        wait_for_finish_secs, request_timeout = self._resolve_wait_for_finish(wait_for_finish, timeout)
         request_params = self._build_params(
             build=build,
             maxItems=max_items,
@@ -741,7 +750,7 @@ class TaskClientAsync(ResourceClientAsync):
             memory=memory_mbytes,
             timeout=to_seconds(run_timeout, as_int=True),
             restartOnError=restart_on_error,
-            waitForFinish=wait_for_finish,
+            waitForFinish=wait_for_finish_secs,
             webhooks=encode_webhooks_to_base64(webhooks),
         )
 
@@ -752,13 +761,13 @@ class TaskClientAsync(ResourceClientAsync):
                 headers={'content-type': 'application/json; charset=utf-8'},
                 json=task_input.model_dump() if task_input is not None else None,
                 params=request_params,
-                timeout=self._timeout_for_wait_for_finish(timeout, wait_for_finish),
+                timeout=request_timeout,
             ),
             wait_for_resources=wait_for_resources,
         )
 
         result = response_to_dict(response)
-        return RunResponse.model_validate(result).data
+        return validate_response(RunResponse, result).data
 
     async def call(
         self,
@@ -773,6 +782,7 @@ class TaskClientAsync(ResourceClientAsync):
         webhooks: WebhooksList | None = None,
         wait_duration: timedelta | None = None,
         wait_for_resources: bool | timedelta = False,
+        logger: Logger | Literal['default'] | None = 'default',
         timeout: Timeout = 'no_timeout',
     ) -> Run | None:
         """Start a task and wait for it to finish before returning the Run object.
@@ -807,6 +817,10 @@ class TaskClientAsync(ResourceClientAsync):
                 than the whole memory limit of the account is rejected with `actor-memory-limit-exceeded` as well and
                 never starts, so `True` retries it forever. The time spent retrying doesn't count toward
                 `wait_duration`.
+            logger: Logger used to redirect logs from the task run. Using the `'default'` literal means that a
+                predefined default logger will be used. Setting `None` will disable any log propagation. Passing custom
+                logger will redirect logs to the provided logger. The logger is also used to capture status and status
+                message of the task run.
             timeout: Timeout for each API HTTP request, both the start and every poll. The server holds each poll for
                 up to 60 seconds, so a shorter timeout cuts healthy polls off. Each retry doubles the timeout, and the
                 call fails if the retries run out first.
@@ -833,7 +847,8 @@ class TaskClientAsync(ResourceClientAsync):
             http_client=self._http_client,
             client_registry=self._client_registry,
         )
-        return await run_client.wait_for_finish(wait_duration=wait_duration, timeout=timeout)
+
+        return await run_client._wait_with_logs(logger=logger, wait_duration=wait_duration, timeout=timeout)  # noqa: SLF001
 
     async def get_input(self, *, timeout: Timeout = 'short') -> dict:
         """Retrieve the default input for this task.

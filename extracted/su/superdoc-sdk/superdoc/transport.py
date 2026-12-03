@@ -24,6 +24,7 @@ from .errors import (
     HOST_HANDSHAKE_FAILED,
     HOST_PROTOCOL_ERROR,
     HOST_QUEUE_FULL,
+    HOST_SHUTDOWN_FAILED,
     HOST_TIMEOUT,
     SuperDocError,
 )
@@ -65,6 +66,35 @@ logger = logging.getLogger('superdoc.transport')
 DEFAULT_STDOUT_BUFFER_LIMIT_BYTES = 64 * 1024 * 1024
 DEFAULT_WATCHDOG_TIMEOUT_MS = 35_000
 
+def _host_state_directory(env: Dict[str, str]) -> Optional[str]:
+    # Match the CLI's getStateRoot using the child environment and spawn directory.
+    try:
+        override = env.get('SUPERDOC_CLI_STATE_DIR')
+        if override:
+            return os.path.abspath(override)
+        home = env.get('USERPROFILE' if os.name == 'nt' else 'HOME')
+        if not home and os.name == 'posix':
+            import pwd
+
+            home = pwd.getpwuid(os.geteuid()).pw_dir
+        if home:
+            return os.path.abspath(os.path.join(home, '.superdoc-cli', 'state', 'v1'))
+    except (OSError, KeyError):
+        pass
+    return None
+
+
+def _check_shutdown(returncode: Optional[int], timed_out: bool, state_directory: Optional[str]) -> None:
+    if returncode == 0 and not timed_out:
+        return
+    message = 'Host shutdown failed.'
+    details: Dict[str, Any] = {'returncode': returncode, 'timed_out': timed_out}
+    if state_directory is not None:
+        message += f' Check the working documents in {state_directory}.'
+        details['path'] = state_directory
+    raise SuperDocError(message, code=HOST_SHUTDOWN_FAILED, details=details)
+
+
 # Opt-in debug logging via SUPERDOC_DEBUG=1 or SUPERDOC_LOG_LEVEL=debug.
 # Only configures the named logger — never mutates root logging config.
 _log_level = os.environ.get('SUPERDOC_LOG_LEVEL', '').lower()
@@ -74,6 +104,16 @@ if os.environ.get('SUPERDOC_DEBUG') == '1' or _log_level == 'debug':
         _handler = logging.StreamHandler()
         _handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s'))
         logger.addHandler(_handler)
+
+
+def _capture_revision_provenance(params):
+    if not any(name in params for name in ('author', 'date', 'revisionId')):
+        return params
+    captured = dict(params)
+    author = params.get('author')
+    if isinstance(author, dict):
+        captured['author'] = dict(author)
+    return captured
 
 
 class _State(enum.Enum):
@@ -218,7 +258,7 @@ class SyncHostTransport:
         *,
         env: Optional[Dict[str, str]] = None,
         startup_timeout_ms: int = 5_000,
-        shutdown_timeout_ms: int = 5_000,
+        shutdown_timeout_ms: Optional[int] = None,
         request_timeout_ms: Optional[int] = None,
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         default_change_mode: Optional[ChangeMode] = None,
@@ -227,7 +267,9 @@ class SyncHostTransport:
         self._cli_bin = cli_bin
         self._env = env or {}
         self._startup_timeout_ms = startup_timeout_ms
-        self._shutdown_timeout_ms = shutdown_timeout_ms
+        self._shutdown_timeout_ms = shutdown_timeout_ms if shutdown_timeout_ms is not None else resolve_watchdog_timeout(
+            max(DEFAULT_WATCHDOG_TIMEOUT_MS, watchdog_timeout_ms), request_timeout_ms=request_timeout_ms,
+        )
         self._request_timeout_ms = request_timeout_ms
         self._watchdog_timeout_ms = watchdog_timeout_ms
         self._default_change_mode = default_change_mode
@@ -269,25 +311,30 @@ class SyncHostTransport:
             self._state = _State.DISCONNECTED
             return
 
-        # Send host.shutdown request (best-effort).
+        if process.poll() is not None:
+            self._cleanup()
+            _check_shutdown(process.returncode, False, self._state_directory)
+            return
+
+        # The host acknowledges the request before checkpointing its sessions.
         try:
             self._write_request('host.shutdown', {})
         except Exception:
             pass
 
-        # Wait for graceful exit.
+        timed_out = False
         try:
             process.wait(timeout=self._shutdown_timeout_ms / 1000)
-            logger.debug('Host exited gracefully (pid=%s).', process.pid)
         except subprocess.TimeoutExpired:
+            timed_out = True
             process.kill()
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
-            logger.debug('Host force-killed after shutdown timeout (pid=%s).', process.pid)
-
-        self._cleanup()
+        finally:
+            self._cleanup()
+        _check_shutdown(process.returncode, timed_out, self._state_directory)
 
     @property
     def state(self) -> str:
@@ -306,6 +353,7 @@ class SyncHostTransport:
         identity_claim: Optional[str] = None,
     ) -> Any:
         """Invoke an SDK operation over the selected host transport."""
+        params = _capture_revision_provenance(params)
         with self._lock:
             if self._state == _State.DISPOSING:
                 raise SuperDocError(
@@ -370,6 +418,8 @@ class SyncHostTransport:
         """Spawn the host process and perform capability handshake."""
         self._state = _State.CONNECTING
 
+        env = {**os.environ, **self._env}
+        self._state_directory = _host_state_directory(env)
         command, prefix_args = resolve_invocation(self._cli_bin)
         args = (
             [command, *prefix_args, 'host', '--stdio']
@@ -381,7 +431,7 @@ class SyncHostTransport:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                env={**os.environ, **self._env},
+                env=env,
             )
             logger.debug('Host spawned (pid=%s, bin=%s).', self._process.pid, self._cli_bin)
         except Exception as exc:
@@ -585,7 +635,7 @@ class AsyncHostTransport:
         *,
         env: Optional[Dict[str, str]] = None,
         startup_timeout_ms: int = 5_000,
-        shutdown_timeout_ms: int = 5_000,
+        shutdown_timeout_ms: Optional[int] = None,
         request_timeout_ms: Optional[int] = None,
         watchdog_timeout_ms: int = DEFAULT_WATCHDOG_TIMEOUT_MS,
         max_queue_depth: int = 100,
@@ -596,7 +646,9 @@ class AsyncHostTransport:
         self._cli_bin = cli_bin
         self._env = env or {}
         self._startup_timeout_ms = startup_timeout_ms
-        self._shutdown_timeout_ms = shutdown_timeout_ms
+        self._shutdown_timeout_ms = shutdown_timeout_ms if shutdown_timeout_ms is not None else resolve_watchdog_timeout(
+            max(DEFAULT_WATCHDOG_TIMEOUT_MS, watchdog_timeout_ms), request_timeout_ms=request_timeout_ms,
+        )
         self._request_timeout_ms = request_timeout_ms
         self._watchdog_timeout_ms = watchdog_timeout_ms
         self._max_queue_depth = max_queue_depth
@@ -607,6 +659,8 @@ class AsyncHostTransport:
         self._process: Optional[asyncio.subprocess.Process] = None
         self._reader_task: Optional[asyncio.Task] = None
         self._cleanup_task: Optional[asyncio.Task] = None
+        self._shutdown_task: Optional[asyncio.Task[None]] = None
+        self._idle_exit: Optional[asyncio.subprocess.Process] = None
         self._pending: Dict[int, asyncio.Future] = {}
         self._state = _State.DISCONNECTED
         self._next_request_id = 1
@@ -636,27 +690,47 @@ class AsyncHostTransport:
                 pass
 
     async def dispose(self) -> None:
-        """Gracefully shut down the host process. Every subscription ends, even when shutdown fails."""
+        """Wait for the same host exit from every concurrent disposal call."""
+        shutdown = self._shutdown_task
+        if shutdown is None:
+            shutdown = asyncio.create_task(self._shutdown())
+            self._shutdown_task = shutdown
+            shutdown.add_done_callback(self._finish_shutdown)
+        cancellation: Optional[asyncio.CancelledError] = None
+        # Let the host finish writing its recovery copy within its existing
+        # deadline, even if the caller is cancelled again while waiting.
+        while not shutdown.done():
+            try:
+                await asyncio.wait((shutdown,))
+            except asyncio.CancelledError as error:
+                cancellation = error
         try:
-            await self._shutdown()
+            shutdown.result()
+        except SuperDocError as failure:
+            if cancellation is not None:
+                raise cancellation from failure
+            raise
+        if cancellation is not None:
+            raise cancellation
+
+    def _finish_shutdown(self, shutdown: asyncio.Task[None]) -> None:
+        self._shutdown_task = None
+        # The last waiting caller may already have been canceled.
+        if not shutdown.cancelled():
+            shutdown.exception()
+
+    async def _shutdown(self) -> None:
+        try:
+            await self._shutdown_host()
         finally:
             self._notifications.close()
 
-    async def _shutdown(self) -> None:
-        if self._state == _State.DISCONNECTED:
-            # Reader-triggered cleanup flips state to DISCONNECTED before the
-            # subprocess is fully reaped. If that cleanup is still in flight,
-            # wait for it so dispose() doesn't return while the host process
-            # is still being torn down.
+    async def _shutdown_host(self) -> None:
+        if self._state in (_State.DISCONNECTED, _State.DISPOSING):
             await self._await_in_flight_cleanup()
-            return
-        if self._state == _State.DISPOSING:
-            # A reader-triggered cleanup is in flight (or an earlier teardown
-            # left state in DISPOSING briefly). Wait for it so the caller
-            # observes "host fully torn down" by the time dispose() returns.
-            # shield() so a cancelled dispose() doesn't interrupt _cleanup
-            # mid-flight and leak the host process.
-            await self._await_in_flight_cleanup()
+            exited, self._idle_exit = self._idle_exit, None
+            if exited is not None:
+                _check_shutdown(exited.returncode, False, self._state_directory)
             return
 
         self._stopping = True
@@ -668,26 +742,25 @@ class AsyncHostTransport:
             self._stopping = False
             return
 
-        # Send host.shutdown (best-effort).
+        timed_out = False
         try:
-            await self._send_request('host.shutdown', {}, self._shutdown_timeout_ms)
-        except Exception:
-            pass
-
-        # Wait for process exit with timeout.
-        try:
+            # Completion is the process exit. An acknowledgement only starts the host's shutdown.
+            if process.returncode is None and process.stdin is not None:
+                request_id = self._next_request_id
+                self._next_request_id += 1
+                frame = encode_jsonrpc_request(request_id, 'host.shutdown', {})
+                try:
+                    process.stdin.write(frame.encode('utf-8'))
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             await asyncio.wait_for(process.wait(), timeout=self._shutdown_timeout_ms / 1000)
-            logger.debug('Host exited gracefully (pid=%s).', process.pid)
         except asyncio.TimeoutError:
-            process.kill()
-            try:
-                await asyncio.wait_for(process.wait(), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-            logger.debug('Host force-killed after shutdown timeout (pid=%s).', process.pid)
-
-        await self._cleanup(None)
-        self._stopping = False
+            timed_out = True
+        finally:
+            # Cleanup also kills and reaps a process that outlived the deadline.
+            await self._cleanup(None)
+            self._stopping = False
+        _check_shutdown(process.returncode, timed_out, self._state_directory)
 
     @property
     def state(self) -> str:
@@ -706,6 +779,7 @@ class AsyncHostTransport:
         identity_claim: Optional[str] = None,
     ) -> Any:
         """Invoke an SDK operation over the selected host transport."""
+        params = _capture_revision_provenance(params)
         if self._state == _State.DISPOSING:
             raise SuperDocError('Host is disposing.', code=HOST_DISCONNECTED)
 
@@ -757,6 +831,9 @@ class AsyncHostTransport:
 
     async def _ensure_connected(self) -> None:
         """Lazy connect: spawn and handshake if not already connected."""
+        if self._shutdown_task is not None and not self._shutdown_task.done():
+            raise SuperDocError('Host is disposing.', code=HOST_DISCONNECTED)
+
         # Drain any in-flight teardown before spawning a new host. Without
         # this, a concurrent reader-triggered cleanup would still be running
         # when _start_host reassigns self._process / self._reader_task; the
@@ -789,8 +866,11 @@ class AsyncHostTransport:
 
     async def _start_host(self) -> None:
         """Spawn the host process and perform capability handshake."""
+        self._idle_exit = None
         self._state = _State.CONNECTING
 
+        env = {**os.environ, **self._env}
+        self._state_directory = _host_state_directory(env)
         command, prefix_args = resolve_invocation(self._cli_bin)
         args = (
             [*prefix_args, 'host', '--stdio']
@@ -804,7 +884,7 @@ class AsyncHostTransport:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
-                env={**os.environ, **self._env},
+                env=env,
                 limit=self._stdout_buffer_limit_bytes,
             )
             logger.debug('Host spawned (pid=%s, bin=%s).', self._process.pid, self._cli_bin)
@@ -879,7 +959,9 @@ class AsyncHostTransport:
                     return
 
                 if not raw:
-                    # EOF — process died.
+                    # An idle exit has no outstanding request to report it.
+                    if not self._stopping and not self._pending:
+                        self._idle_exit = process
                     break
 
                 decoded = raw.decode('utf-8', errors='replace')
@@ -954,24 +1036,31 @@ class AsyncHostTransport:
         self._pending[request_id] = future
 
         try:
-            process.stdin.write(line.encode('utf-8'))
-            await process.stdin.drain()
-        except Exception as exc:
-            self._pending.pop(request_id, None)
-            if not future.done():
-                future.cancel()
-            await self._kill_and_reset()
-            raise SuperDocError(
-                'Failed to write request to host process.',
-                code=HOST_DISCONNECTED,
-                details={'method': method},
-            ) from exc
+            try:
+                process.stdin.write(line.encode('utf-8'))
+                await process.stdin.drain()
+            except Exception as exc:
+                self._pending.pop(request_id, None)
+                if not future.done():
+                    future.cancel()
+                await self._kill_and_reset()
+                raise SuperDocError(
+                    'Failed to write request to host process.',
+                    code=HOST_DISCONNECTED,
+                    details={'method': method},
+                ) from exc
 
-        # Await response with watchdog timeout.
-        try:
             result = await asyncio.wait_for(future, timeout=watchdog_ms / 1000)
             logger.debug('Response #%d: ok', request_id)
             return result
+        except asyncio.CancelledError:
+            self._pending.pop(request_id, None)
+            if not future.done():
+                future.cancel()
+            elif not future.cancelled():
+                # A response may have arrived while stdin was draining.
+                future.exception()
+            raise
         except asyncio.TimeoutError:
             self._pending.pop(request_id, None)
             logger.debug('Timeout #%d: method=%s, timeout_ms=%d', request_id, method, watchdog_ms)

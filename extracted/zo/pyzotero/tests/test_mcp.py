@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from pyzotero._helpers import save_local_key
+from pyzotero import errors as ze
 from pyzotero._import import DOILookupError
 
 
@@ -161,11 +162,27 @@ class TestSearch:
         mock_zot.collection_items_top.assert_called_once()
 
     def test_search_fulltext(self, mock_zot):
-        # For fulltext, items() is called and results are split by parentItem
-        mock_zot.items.return_value = ITEMS_FIXTURE  # no parentItem = top-level
+        """Attachment hits are replaced by their parents, each listed once"""
+        top, second = ITEMS_FIXTURE
+        parent = {"data": {**second["data"], "key": "PARENT1"}}
+
+        def attachment(key, parent_key):
+            return {
+                "data": {"key": key, "itemType": "attachment", "parentItem": parent_key}
+            }
+
+        mock_zot.items.return_value = [
+            top,
+            attachment("ATT1", "PARENT1"),
+            attachment("ATT2", "PARENT1"),
+            attachment("ATT3", top["data"]["key"]),
+        ]
+        mock_zot.get_subset.return_value = [parent, top]
         result = json.loads(mcp_server.search(query="test", fulltext=True))
-        assert result["count"] == 2
-        mock_zot.items.assert_called_once()
+        assert mock_zot.items.call_args.kwargs["qmode"] == "everything"
+        (keys,) = mock_zot.get_subset.call_args.args
+        assert sorted(keys) == sorted(["PARENT1", top["data"]["key"]])
+        assert [i["key"] for i in result["items"]] == [top["data"]["key"], "PARENT1"]
 
     def test_search_with_itemtype(self, mock_zot):
         json.loads(mcp_server.search(itemtype="book"))
@@ -197,31 +214,10 @@ class TestSearch:
 
 
 class TestGetItem:
-    def test_get_item(self, mock_zot):
-        result = json.loads(mcp_server.get_item(key="ABC123"))
-        assert result["data"]["title"] == "Test Article"
-
     def test_get_item_not_found(self, mock_zot):
         mock_zot.item.return_value = None
         result = json.loads(mcp_server.get_item(key="NOTFOUND"))
         assert "error" in result
-
-    def test_get_item_error(self, mock_zot):
-        mock_zot.item.side_effect = Exception("404")
-        result = json.loads(mcp_server.get_item(key="BAD"))
-        assert "error" in result
-
-
-class TestGetChildren:
-    def test_get_children(self, mock_zot):
-        result = json.loads(mcp_server.get_children(key="ABC123"))
-        assert len(result) == 2
-        assert result[0]["data"]["itemType"] == "attachment"
-
-    def test_get_children_empty(self, mock_zot):
-        mock_zot.children.return_value = []
-        result = json.loads(mcp_server.get_children(key="ABC123"))
-        assert result == []
 
 
 class TestListCollections:
@@ -261,11 +257,6 @@ class TestListTags:
 
 
 class TestGetFulltext:
-    def test_get_fulltext(self, mock_zot):
-        result = json.loads(mcp_server.get_fulltext(key="CHILD01"))
-        assert "content" in result
-        assert result["indexedPages"] == 10
-
     def test_get_fulltext_empty(self, mock_zot):
         mock_zot.fulltext_item.return_value = None
         result = json.loads(mcp_server.get_fulltext(key="CHILD01"))
@@ -276,7 +267,6 @@ class TestFindRelated:
     @patch("pyzotero.mcp_server.get_recommendations")
     def test_find_related(self, mock_recs, mock_zot):
         mock_recs.return_value = {"papers": [S2_PAPER_FIXTURE]}
-        mock_zot.everything.return_value = []
         result = json.loads(
             mcp_server.find_related(doi="10.1234/test", check_library=False)
         )
@@ -285,13 +275,13 @@ class TestFindRelated:
 
     @patch("pyzotero.mcp_server.get_recommendations")
     def test_find_related_with_library_check(self, mock_recs, mock_zot):
-        mock_recs.return_value = {"papers": [S2_PAPER_FIXTURE]}
-        # Mock library to contain the paper
-        mock_zot.everything.return_value = [
-            {"data": {"DOI": "10.1234/test", "key": "ABC123"}}
+        other = {**S2_PAPER_FIXTURE, "paperId": "other", "doi": "10.9999/other"}
+        mock_recs.return_value = {"papers": [S2_PAPER_FIXTURE, other]}
+        mock_zot.items.return_value = [
+            {"data": {"DOI": "https://doi.org/10.1234/TEST", "key": "ABC123"}}
         ]
         result = json.loads(mcp_server.find_related(doi="10.1234/test"))
-        assert result["papers"][0]["inLibrary"] is True
+        assert [p["inLibrary"] for p in result["papers"]] == [True, False]
 
     @patch("pyzotero.mcp_server.get_recommendations")
     def test_find_related_not_found(self, mock_recs, mock_zot):
@@ -302,13 +292,11 @@ class TestFindRelated:
         assert "error" in result
 
     @patch("pyzotero.mcp_server.get_recommendations")
-    def test_find_related_empty(self, mock_recs, mock_zot):
+    def test_find_related_empty_skips_library_scan(self, mock_recs, mock_zot):
         mock_recs.return_value = {"papers": []}
-        result = json.loads(
-            mcp_server.find_related(doi="10.1234/test", check_library=False)
-        )
-        assert result["count"] == 0
-        assert result["papers"] == []
+        result = json.loads(mcp_server.find_related(doi="10.1234/test"))
+        assert result == {"count": 0, "papers": []}
+        mock_zot.items.assert_not_called()
 
 
 class TestGetCitations:
@@ -365,12 +353,11 @@ class TestSearchSemanticScholar:
         assert result["total"] == 100
 
     @patch("pyzotero.mcp_server.search_papers")
-    def test_search_s2_empty(self, mock_search, mock_zot):
+    def test_search_s2_empty_skips_library_scan(self, mock_search, mock_zot):
         mock_search.return_value = {"total": 0, "papers": []}
-        result = json.loads(
-            mcp_server.search_semantic_scholar(query="nonexistent", check_library=False)
-        )
+        result = json.loads(mcp_server.search_semantic_scholar(query="nonexistent"))
         assert result["count"] == 0
+        mock_zot.items.assert_not_called()
 
     @patch("pyzotero.mcp_server.search_papers")
     def test_search_s2_passes_params(self, mock_search, mock_zot):
@@ -465,10 +452,10 @@ def write_tools(write_zot):
 
 
 class TestWriteGating:
-    def test_write_tools_are_not_importable_symbols(self):
-        """They're closures registered on demand, so nothing leaks at import"""
-        for name in ("create_item", "update_item", "delete_item"):
-            assert not hasattr(mcp_server, name)
+    def test_server_lists_no_write_tools_by_default(self):
+        names = {tool.name for tool in asyncio.run(mcp_server.mcp.list_tools())}
+        assert "search" in names
+        assert not {"create_item", "update_item", "delete_item"} & names
 
     def test_deletes_excluded_by_default(self):
         server = _FakeServer()
@@ -489,57 +476,6 @@ class TestWriteGating:
         server = _FakeServer()
         names = mcp_server.register_write_tools(server, enable_deletes=True)
         assert sorted(names) == sorted(server.tools)
-
-
-USER_LIBRARY = {"library_id": "0", "library_type": "user"}
-
-
-class TestWriteClient:
-    @pytest.fixture(autouse=True)
-    def _no_stored_key(self, monkeypatch, tmp_path):
-        """Point the key file at an empty directory, whatever the user has"""
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-        monkeypatch.delenv(mcp_server.WRITE_KEY_ENV, raising=False)
-        monkeypatch.delenv(mcp_server.SERVER_ID_ENV, raising=False)
-
-    def test_missing_key_raises_with_remedy(self):
-        with pytest.raises(RuntimeError, match="pyzotero authorize"):
-            mcp_server._write_client()
-
-    def test_key_and_server_id_passed_through(self, monkeypatch):
-        monkeypatch.setenv(mcp_server.WRITE_KEY_ENV, "key123")
-        monkeypatch.setenv(mcp_server.SERVER_ID_ENV, "srv123")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id="srv123", local_api_key="key123", **USER_LIBRARY
-        )
-
-    def test_absent_server_id_is_none(self, monkeypatch):
-        monkeypatch.setenv(mcp_server.WRITE_KEY_ENV, "key123")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id=None, local_api_key="key123", **USER_LIBRARY
-        )
-
-    def test_key_file_used_when_env_absent(self):
-        """The file that 'pyzotero authorize' writes serves the MCP server too"""
-        save_local_key("filekey", "filesrv")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id="filesrv", local_api_key="filekey", **USER_LIBRARY
-        )
-
-    def test_env_takes_precedence_over_key_file(self, monkeypatch):
-        save_local_key("filekey", "filesrv")
-        monkeypatch.setenv(mcp_server.WRITE_KEY_ENV, "envkey")
-        with patch("pyzotero._helpers.get_zotero_client") as client:
-            mcp_server._write_client()
-        client.assert_called_once_with(
-            "en-US", server_id=None, local_api_key="envkey", **USER_LIBRARY
-        )
 
 
 class TestWriteTools:
@@ -581,8 +517,13 @@ class TestWriteTools:
         assert sent["data"]["version"] == 3
 
     def test_add_tags(self, write_tools, write_zot):
-        write_tools["add_tags"]("ABC123", ["alpha", "beta"])
-        assert write_zot.add_tags.call_args[0][1:] == ("alpha", "beta")
+        """The result lists the tags that the item has after the write"""
+        before = write_zot.item.return_value
+        after = {"key": "ABC123", "data": {"tags": [{"tag": "old"}, {"tag": "alpha"}]}}
+        write_zot.item.side_effect = [before, after]
+        result = json.loads(write_tools["add_tags"]("ABC123", ["alpha"]))
+        write_zot.add_tags.assert_called_once_with(before, "alpha")
+        assert result == {"updated": "ABC123", "tags": ["old", "alpha"]}
 
     def test_create_collection_with_parent(self, write_tools, write_zot):
         result = json.loads(write_tools["create_collection"]("Kids", parent="PARENT1"))
@@ -709,16 +650,21 @@ class TestAttachmentTool:
         result = json.loads(write_tools["add_attachment"]("ABC123", str(target)))
         assert result["attached"] == "ATTKEY"
 
-    def test_unchanged_from_server_reported(self, write_tools, write_zot, tmp_path):
+    def test_file_the_server_has_is_attached(self, write_tools, write_zot, tmp_path):
+        """The server gives a file it has to the new attachment without an upload"""
         target = tmp_path / "paper.pdf"
         target.write_bytes(b"%PDF-1.4\n")
         write_zot.upload_attachments.return_value = {
             "success": [],
             "failure": [],
-            "unchanged": [{"filename": str(target)}],
+            "unchanged": [{"key": "ATTKEY", "filename": str(target)}],
         }
         result = json.loads(write_tools["add_attachment"]("ABC123", str(target)))
-        assert "unchanged" in result
+        assert result == {
+            "attached": "ATTKEY",
+            "parent": "ABC123",
+            "filename": "paper.pdf",
+        }
 
     def test_rejection_surfaces_server_reason(self, write_tools, write_zot, tmp_path):
         target = tmp_path / "paper.pdf"
@@ -909,18 +855,6 @@ class TestNoteHTML:
 
 
 class TestNewWriteTools:
-    def test_registered(self, write_tools):
-        for name in (
-            "create_note",
-            "update_note",
-            "update_collection",
-            "add_by_identifier",
-            "import_items",
-            "merge_items",
-            "set_related",
-        ):
-            assert name in write_tools
-
     def test_create_child_note(self, write_tools, write_zot):
         result = json.loads(
             write_tools["create_note"]("Hello <world>", parent_key="ABC123", tags=["t"])
@@ -1224,6 +1158,12 @@ class TestMain:
             mcp_server._read_client()
         client.assert_called_once_with(library_id="42", library_type="group")
 
+    def test_write_client_uses_group(self, run):
+        run("--group", "42")
+        with patch("pyzotero.mcp_server.get_write_client") as client:
+            mcp_server._write_client()
+        client.assert_called_once_with(library_id="42", library_type="group")
+
 
 # Collections by name or path
 
@@ -1362,6 +1302,11 @@ def library(write_zot):
     def update_item(payload):
         data = payload.get("data", payload)
         current = items[data["key"]]
+        # The server refuses a write that does not carry the stored version.
+        sent = payload.get("version", data.get("version"))
+        if sent != current["version"]:
+            msg = f"{data['key']}: sent version {sent}, stored {current['version']}"
+            raise ze.PreConditionFailedError(msg)
         current["data"].update({k: v for k, v in data.items() if k != "version"})
         current["version"] += 1
 
@@ -1420,9 +1365,6 @@ class TestMergeItems:
         }
         assert dups["NOTE"]["data"]["parentItem"] == "KEEP"
         assert dups["DUP1"]["data"]["deleted"] is True
-        # every write carried the item's version as it was just before
-        for call in write_zot.update_item.call_args_list:
-            assert "version" in call[0][0] or "version" in call[0][0].get("data", {})
 
     def test_unsigned_library_omits_replaces(self, write_tools, dups):
         for item in dups.values():

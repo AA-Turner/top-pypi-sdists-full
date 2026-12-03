@@ -37,8 +37,8 @@ class VitalsCheck:
         created_at (datetime.datetime):
         remaining_today (int | None): Checks left in this organisation's rolling daily allowance, so the UI can warn
             before the button is refused rather than only explaining a `429` afterwards. **`null` means no cap at all**,
-            which is what staff get (`docs/61` §2.3 has always said "staff: unlimited (audited)"). Nullable rather than a
-            large number: a countdown beside a button that never stops working is its own kind of wrong.
+            which is what staff get (has always said "staff: unlimited (audited)"). Nullable rather than a large number: a
+            countdown beside a button that never stops working is its own kind of wrong.
         finished_at (datetime.datetime | None | Unset):
         result (None | SiteVitals | Unset): The measurement, present once `status` is `done`. Null while queued or
             running and on failure — never a zeroed placeholder, which would render as a real measurement of a page that was

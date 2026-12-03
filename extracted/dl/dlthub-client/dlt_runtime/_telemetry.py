@@ -1,10 +1,12 @@
 # Python internals
 from typing import Optional
 
-# Other libraries
-from dlt.common.configuration.resolve import resolve_configuration
-from dlt.common.configuration.specs import RuntimeConfiguration
-from dlt.common.runtime.anon_tracker import get_anonymous_id
+# Current package
+from dlthub_dlt_shim.workspace import (
+    RuntimeConfiguration,
+    get_anonymous_id,
+    resolve_configuration,
+)
 
 DEVICE_ID_HEADER = "x-dlt-device-id"
 

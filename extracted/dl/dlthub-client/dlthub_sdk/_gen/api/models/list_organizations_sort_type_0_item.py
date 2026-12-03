@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListOrganizationsSortType0Item(str, Enum):
+class ListOrganizationsSortType0Item(StrEnum):
     CREATED_AT = "created_at"
     NAME = "name"
 

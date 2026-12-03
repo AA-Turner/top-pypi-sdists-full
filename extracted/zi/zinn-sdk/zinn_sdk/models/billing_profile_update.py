@@ -23,7 +23,7 @@ class BillingProfileUpdate:
 
         Attributes:
             billing_address (BillingAddress): A billing address. Everything is optional **except** `country`, which tax
-                determination needs (docs/34 §2.2). `country` is an ISO 3166-1 alpha-2 code, uppercased by the server.
+                determination needs. `country` is an ISO 3166-1 alpha-2 code, uppercased by the server.
             legal_name (str | Unset):
             company_name (str | Unset):
             vat_number (str | Unset):

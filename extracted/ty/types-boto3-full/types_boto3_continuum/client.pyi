@@ -33,8 +33,12 @@ from .paginator import (
     ListCodeIssueArtifactsPaginator,
     ListCodeIssuesPaginator,
     ListCodeScansPaginator,
+    ListDecisionEvidencePaginator,
     ListEnvironmentsPaginator,
     ListIntegrationsPaginator,
+    ListPackageDecisionsPaginator,
+    ListSupplyChainPoliciesPaginator,
+    ListSupplyChainPolicyExceptionsPaginator,
 )
 from .type_defs import (
     AssociateCollectorInputTypeDef,
@@ -49,9 +53,17 @@ from .type_defs import (
     CreateEnvironmentOutputTypeDef,
     CreateIntegrationInputTypeDef,
     CreateIntegrationOutputTypeDef,
+    CreatePackageDecisionRequestTypeDef,
+    CreatePackageDecisionResponseTypeDef,
+    CreateSupplyChainPolicyExceptionRequestTypeDef,
+    CreateSupplyChainPolicyExceptionResponseTypeDef,
+    CreateSupplyChainPolicyRequestTypeDef,
+    CreateSupplyChainPolicyResponseTypeDef,
     DeleteCollectorInputTypeDef,
     DeleteEnvironmentInputTypeDef,
     DeleteIntegrationInputTypeDef,
+    DeleteSupplyChainPolicyExceptionRequestTypeDef,
+    DeleteSupplyChainPolicyRequestTypeDef,
     DisassociateCollectorInputTypeDef,
     EmptyResponseMetadataTypeDef,
     GetCodeFindingInputTypeDef,
@@ -69,8 +81,18 @@ from .type_defs import (
     GetEnvironmentOutputTypeDef,
     GetIntegrationInputTypeDef,
     GetIntegrationOutputTypeDef,
+    GetPackageDecisionRequestTypeDef,
+    GetPackageDecisionResponseTypeDef,
     GetResourcePolicyInputTypeDef,
     GetResourcePolicyOutputTypeDef,
+    GetSupplyChainManagedPolicyRequestTypeDef,
+    GetSupplyChainManagedPolicyResponseTypeDef,
+    GetSupplyChainPolicyExceptionRequestTypeDef,
+    GetSupplyChainPolicyExceptionResponseTypeDef,
+    GetSupplyChainPolicyRequestTypeDef,
+    GetSupplyChainPolicyResponseTypeDef,
+    GetVulnerabilityRequestTypeDef,
+    GetVulnerabilityResponseTypeDef,
     ListAssociatedCollectorsInputTypeDef,
     ListAssociatedCollectorsOutputTypeDef,
     ListAssociatedEnvironmentsInputTypeDef,
@@ -84,20 +106,36 @@ from .type_defs import (
     ListCodeScansInputTypeDef,
     ListCodeScansOutputTypeDef,
     ListCollectorsOutputTypeDef,
+    ListDecisionEvidenceRequestTypeDef,
+    ListDecisionEvidenceResponseTypeDef,
     ListEnvironmentsInputTypeDef,
     ListEnvironmentsOutputTypeDef,
     ListIntegrationsInputTypeDef,
     ListIntegrationsOutputTypeDef,
+    ListPackageDecisionsRequestTypeDef,
+    ListPackageDecisionsResponseTypeDef,
+    ListSupplyChainPoliciesRequestTypeDef,
+    ListSupplyChainPoliciesResponseTypeDef,
+    ListSupplyChainPolicyExceptionsRequestTypeDef,
+    ListSupplyChainPolicyExceptionsResponseTypeDef,
+    ListTagsForResourceInputTypeDef,
+    ListTagsForResourceOutputTypeDef,
     PutResourcePolicyInputTypeDef,
     PutResourcePolicyOutputTypeDef,
     StartIntegrationAuthorizationInputTypeDef,
     StartIntegrationAuthorizationOutputTypeDef,
+    TagResourceInputTypeDef,
+    UntagResourceInputTypeDef,
     UpdateCollectorInputTypeDef,
     UpdateCollectorOutputTypeDef,
     UpdateEnvironmentInputTypeDef,
     UpdateEnvironmentOutputTypeDef,
     UpdateIntegrationInputTypeDef,
     UpdateIntegrationOutputTypeDef,
+    UpdateSupplyChainPolicyExceptionRequestTypeDef,
+    UpdateSupplyChainPolicyExceptionResponseTypeDef,
+    UpdateSupplyChainPolicyRequestTypeDef,
+    UpdateSupplyChainPolicyResponseTypeDef,
 )
 from .waiter import CodeScanSucceededWaiter
 
@@ -208,10 +246,43 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[CreateIntegrationInputTypeDef]
     ) -> CreateIntegrationOutputTypeDef:
         """
-        Creates a new integration with an external source provider.
+        Creates a Continuum Integration.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_integration)
+        """
+
+    def create_package_decision(
+        self, **kwargs: Unpack[CreatePackageDecisionRequestTypeDef]
+    ) -> CreatePackageDecisionResponseTypeDef:
+        """
+        Evaluates one package against the service-managed malicious-package baseline
+        and the calling account's policies, and records an immutable decision.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_package_decision.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_package_decision)
+        """
+
+    def create_supply_chain_policy(
+        self, **kwargs: Unpack[CreateSupplyChainPolicyRequestTypeDef]
+    ) -> CreateSupplyChainPolicyResponseTypeDef:
+        """
+        Creates a Supply Chain policy in the calling account and Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_supply_chain_policy.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_supply_chain_policy)
+        """
+
+    def create_supply_chain_policy_exception(
+        self, **kwargs: Unpack[CreateSupplyChainPolicyExceptionRequestTypeDef]
+    ) -> CreateSupplyChainPolicyExceptionResponseTypeDef:
+        """
+        Creates a policy exception that suppresses specific rules of one policy,
+        customer-managed or service-managed, for packages that match a package
+        identity, until the exception expires.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_supply_chain_policy_exception.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_supply_chain_policy_exception)
         """
 
     def delete_collector(
@@ -238,10 +309,30 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[DeleteIntegrationInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Deletes an integration and releases its name and account quota.
+        Deletes a Continuum integration owned by the forwarded customer account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/delete_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#delete_integration)
+        """
+
+    def delete_supply_chain_policy(
+        self, **kwargs: Unpack[DeleteSupplyChainPolicyRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes a policy and every policy exception that references it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/delete_supply_chain_policy.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#delete_supply_chain_policy)
+        """
+
+    def delete_supply_chain_policy_exception(
+        self, **kwargs: Unpack[DeleteSupplyChainPolicyExceptionRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes a policy exception.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/delete_supply_chain_policy_exception.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#delete_supply_chain_policy_exception)
         """
 
     def disassociate_collector(
@@ -327,10 +418,20 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[GetIntegrationInputTypeDef]
     ) -> GetIntegrationOutputTypeDef:
         """
-        Retrieves information about an integration.
+        Reads a Continuum integration owned by the forwarded customer account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_integration)
+        """
+
+    def get_package_decision(
+        self, **kwargs: Unpack[GetPackageDecisionRequestTypeDef]
+    ) -> GetPackageDecisionResponseTypeDef:
+        """
+        Returns one package decision owned by the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_package_decision.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_package_decision)
         """
 
     def get_resource_policy(
@@ -341,6 +442,49 @@ class ContinuumClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_resource_policy.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_resource_policy)
+        """
+
+    def get_supply_chain_managed_policy(
+        self, **kwargs: Unpack[GetSupplyChainManagedPolicyRequestTypeDef]
+    ) -> GetSupplyChainManagedPolicyResponseTypeDef:
+        """
+        Returns one read-only policy created and managed by an AWS service, such as the
+        malicious-package baseline.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_supply_chain_managed_policy.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_supply_chain_managed_policy)
+        """
+
+    def get_supply_chain_policy(
+        self, **kwargs: Unpack[GetSupplyChainPolicyRequestTypeDef]
+    ) -> GetSupplyChainPolicyResponseTypeDef:
+        """
+        Returns one policy owned by the calling account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_supply_chain_policy.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_supply_chain_policy)
+        """
+
+    def get_supply_chain_policy_exception(
+        self, **kwargs: Unpack[GetSupplyChainPolicyExceptionRequestTypeDef]
+    ) -> GetSupplyChainPolicyExceptionResponseTypeDef:
+        """
+        Returns one policy exception owned by the calling account, with its status
+        computed from expiresAt.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_supply_chain_policy_exception.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_supply_chain_policy_exception)
+        """
+
+    def get_vulnerability(
+        self, **kwargs: Unpack[GetVulnerabilityRequestTypeDef]
+    ) -> GetVulnerabilityResponseTypeDef:
+        """
+        Returns metadata for one vulnerability ID, such as an ID from
+        MandatoryBaselineEvidence.vulnerabilityIds.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_vulnerability.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_vulnerability)
         """
 
     def list_associated_collectors(
@@ -414,6 +558,17 @@ class ContinuumClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_collectors)
         """
 
+    def list_decision_evidence(
+        self, **kwargs: Unpack[ListDecisionEvidenceRequestTypeDef]
+    ) -> ListDecisionEvidenceResponseTypeDef:
+        """
+        Returns the immutable evidence recorded for one decision: which baseline,
+        rules, and policy exceptions applied to the package.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_decision_evidence.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_decision_evidence)
+        """
+
     def list_environments(
         self, **kwargs: Unpack[ListEnvironmentsInputTypeDef]
     ) -> ListEnvironmentsOutputTypeDef:
@@ -428,10 +583,52 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[ListIntegrationsInputTypeDef]
     ) -> ListIntegrationsOutputTypeDef:
         """
-        Lists the integrations in your account in descending integrationId order.
+        Lists Continuum integrations owned by the forwarded customer account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_integrations.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_integrations)
+        """
+
+    def list_package_decisions(
+        self, **kwargs: Unpack[ListPackageDecisionsRequestTypeDef]
+    ) -> ListPackageDecisionsResponseTypeDef:
+        """
+        Lists the package decisions made for the calling account, newest first by
+        completedAt.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_package_decisions.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_package_decisions)
+        """
+
+    def list_supply_chain_policies(
+        self, **kwargs: Unpack[ListSupplyChainPoliciesRequestTypeDef]
+    ) -> ListSupplyChainPoliciesResponseTypeDef:
+        """
+        Lists customer-managed and service-managed policies visible to the calling
+        account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_supply_chain_policies.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_supply_chain_policies)
+        """
+
+    def list_supply_chain_policy_exceptions(
+        self, **kwargs: Unpack[ListSupplyChainPolicyExceptionsRequestTypeDef]
+    ) -> ListSupplyChainPolicyExceptionsResponseTypeDef:
+        """
+        Lists policy exceptions owned by the calling account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_supply_chain_policy_exceptions.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_supply_chain_policy_exceptions)
+        """
+
+    def list_tags_for_resource(
+        self, **kwargs: Unpack[ListTagsForResourceInputTypeDef]
+    ) -> ListTagsForResourceOutputTypeDef:
+        """
+        Returns the tags on a Continuum resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_tags_for_resource.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_tags_for_resource)
         """
 
     def put_resource_policy(
@@ -448,11 +645,27 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[StartIntegrationAuthorizationInputTypeDef]
     ) -> StartIntegrationAuthorizationOutputTypeDef:
         """
-        Starts an OAuth authorization for a new integration and returns the values the
-        caller sends to the provider's authorization endpoint.
+        Starts an OAuth authorization for a new Continuum integration.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/start_integration_authorization.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#start_integration_authorization)
+        """
+
+    def tag_resource(self, **kwargs: Unpack[TagResourceInputTypeDef]) -> dict[str, Any]:
+        """
+        Adds tags to a Continuum resource, or changes the values of tags that it
+        already has.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/tag_resource.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#tag_resource)
+        """
+
+    def untag_resource(self, **kwargs: Unpack[UntagResourceInputTypeDef]) -> dict[str, Any]:
+        """
+        Removes tags from a Continuum resource.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/untag_resource.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#untag_resource)
         """
 
     def update_collector(
@@ -479,10 +692,31 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[UpdateIntegrationInputTypeDef]
     ) -> UpdateIntegrationOutputTypeDef:
         """
-        Rotates the credentials used by an Amazon S3 integration.
+        Updates a Continuum integration.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_integration)
+        """
+
+    def update_supply_chain_policy(
+        self, **kwargs: Unpack[UpdateSupplyChainPolicyRequestTypeDef]
+    ) -> UpdateSupplyChainPolicyResponseTypeDef:
+        """
+        Updates an existing policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_supply_chain_policy.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_supply_chain_policy)
+        """
+
+    def update_supply_chain_policy_exception(
+        self, **kwargs: Unpack[UpdateSupplyChainPolicyExceptionRequestTypeDef]
+    ) -> UpdateSupplyChainPolicyExceptionResponseTypeDef:
+        """
+        Replaces the mutable fields of an active policy exception: the rules it
+        suppresses, the package it applies to, the justification, and the expiry time.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_supply_chain_policy_exception.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_supply_chain_policy_exception)
         """
 
     @overload  # type: ignore[override]
@@ -553,6 +787,17 @@ class ContinuumClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_decision_evidence"]
+    ) -> ListDecisionEvidencePaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_environments"]
     ) -> ListEnvironmentsPaginator:
         """
@@ -566,6 +811,39 @@ class ContinuumClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_integrations"]
     ) -> ListIntegrationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_package_decisions"]
+    ) -> ListPackageDecisionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_supply_chain_policies"]
+    ) -> ListSupplyChainPoliciesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_supply_chain_policy_exceptions"]
+    ) -> ListSupplyChainPolicyExceptionsPaginator:
         """
         Create a paginator for an operation.
 

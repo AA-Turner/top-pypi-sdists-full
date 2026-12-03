@@ -99,6 +99,16 @@ class FastRandomRIRGenerator:
             if self.source_seed is not None
             else np.random.default_rng()
         )
+        # Seeded torch RNG for sampling virtual source distances, so that a seeded
+        # generator doesn't depend on torch's global RNG state.
+        torch_seed = (
+            self.source_seed if self.source_seed is not None else self.room_seed
+        )
+        self.torch_rng = (
+            torch.Generator().manual_seed(torch_seed % 2**64)
+            if torch_seed is not None
+            else None
+        )
 
     def to_dict(self):
         return asdict(self)
@@ -164,7 +174,7 @@ class FastRandomRIRGenerator:
         dist_prob = torch.linspace(self.alpha, 1.0, image).pow(2)
         dist_prob = dist_prob / dist_prob.sum()
         dist_select_idx = dist_prob.multinomial(
-            num_samples=image * nsource, replacement=True
+            num_samples=image * nsource, replacement=True, generator=self.torch_rng
         ).view(nsource, image)
         # the distance is sampled as a ratio between d_0 and each virtual sound sources
         dist_ratio = torch.stack(
@@ -198,8 +208,9 @@ class FastRandomRIRGenerator:
             torch.ceil(dist * sample_sr / velocity), torch.ones(1) * rir_length - 1
         ).long()
         delta_decay = reflect_coef.pow(reflect_ratio) / dist
-        for i in range(nsource):
-            rir[i][delta_idx[i]] += delta_decay[i]
+        # Several paths may arrive at the same sample; indexed += would only
+        # keep one of their amplitudes rather than sum all the reflections.
+        rir.scatter_add_(1, delta_idx, delta_decay.to(rir.dtype))
 
         # a binary mask for direct-path RIR
         direct_mask = torch.zeros(nsource, rir_length).float()

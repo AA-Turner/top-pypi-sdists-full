@@ -8,8 +8,8 @@ use super::response_format::{SpecsResponseFormat, get_specs_response_format};
 use crate::data_store_interface::ENABLE_DCS_ZSTD_DATASTORE_FLAG;
 use crate::networking::retry::{PrimaryOutcome, RefreshFailureTracker, RetryPolicy};
 use crate::networking::{
-    DEFAULT_CDN_SPECS_URL, NetworkClient, NetworkError, RequestArgs, ResponseData, api_from_url,
-    config_specs_url,
+    ACCEPT_NO_UPDATE_204, DEFAULT_CDN_SPECS_URL, NetworkClient, NetworkError, RequestArgs,
+    ResponseData, api_from_url, config_specs_url,
 };
 use crate::networking::{HttpMethod, ReadKind};
 use crate::observability::ops_stats::{OPS_STATS, OpsStatsForInstance};
@@ -43,6 +43,12 @@ pub struct NetworkResponse {
     pub request_url: String,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SpecsBody {
+    Required,
+    Optional,
+}
+
 pub const DEFAULT_SYNC_INTERVAL_MS: u32 = 10_000;
 const DEFAULT_INIT_REQUEST_TIMEOUT_MS: u64 = 5_000;
 
@@ -53,6 +59,10 @@ mod state_read_retry_tests;
 #[cfg(test)]
 #[path = "__tests__/response_metrics_reuse_tests.rs"]
 mod response_metrics_reuse_tests;
+
+#[cfg(test)]
+#[path = "__tests__/no_update_204_tests.rs"]
+mod no_update_204_tests;
 
 const FOREGROUND_RETRY_POLICY: RetryPolicy = RetryPolicy {
     attempts: 2,
@@ -98,6 +108,7 @@ pub struct StatsigHttpSpecsAdapter {
     ops_stats: Arc<OpsStatsForInstance>,
     shutdown_notify: Arc<Notify>,
     allow_dcs_deltas: bool,
+    accept_no_update_204: bool,
     // Datastore-backed adapters stay on Brotli until a follow-up rollout opts
     // them into the codec-aware datastore path. The same statsig-zstd token
     // covers both full and delta protobuf responses.
@@ -108,6 +119,23 @@ pub struct StatsigHttpSpecsAdapter {
 
 fn is_process_success(result: &Result<(), StatsigErr>) -> bool {
     result.is_ok()
+}
+
+// An unavailable delta can also return 204. SFP confirms an unchanged poll
+// with x-cache-hit and the revision it actually served.
+fn confirms_no_update(data: &ResponseData, requested: &SpecsInfo) -> bool {
+    let Some(cursor) = requested.lcut else {
+        return false;
+    };
+    data.header_values("x-cache-hit").eq(["true"])
+        && data
+            .header_values("x-since-time")
+            .map(str::parse::<u64>)
+            .eq([Ok(cursor)])
+        && requested.checksum.as_ref().is_none_or(|checksum| {
+            data.header_values("x-checksum")
+                .all(|value| value == checksum)
+        })
 }
 
 impl StatsigHttpSpecsAdapter {
@@ -215,14 +243,14 @@ impl StatsigHttpSpecsAdapter {
             ops_stats,
             shutdown_notify: Arc::new(Notify::new()),
             allow_dcs_deltas: enable_dcs_deltas,
+            accept_no_update_204: matches!(
+                std::env::var("STATSIG_ACCEPT_NO_UPDATE_204").as_deref(),
+                Ok("true" | "1")
+            ),
             allow_dcs_zstd,
             use_deltas_next_request: AtomicBool::new(enable_dcs_deltas),
             background_sync_failure_count: RefreshFailureTracker::default(),
         }
-    }
-
-    pub(crate) fn network(&self) -> Arc<NetworkClient> {
-        Arc::clone(&self.network)
     }
 
     pub fn force_shutdown(&self) {
@@ -236,6 +264,16 @@ impl StatsigHttpSpecsAdapter {
         current_specs_info: SpecsInfo,
         trigger: SpecsSyncTrigger,
     ) -> Result<NetworkResponse, NetworkError> {
+        self.fetch_specs(current_specs_info, trigger, SpecsBody::Required)
+            .await
+    }
+
+    pub(crate) async fn fetch_specs(
+        &self,
+        current_specs_info: SpecsInfo,
+        trigger: SpecsSyncTrigger,
+        body: SpecsBody,
+    ) -> Result<NetworkResponse, NetworkError> {
         self.output_policy
             .scope(async {
                 self.network
@@ -247,6 +285,7 @@ impl StatsigHttpSpecsAdapter {
                                 self.fetch_specs_once(
                                     current_specs_info,
                                     trigger,
+                                    body,
                                     true,
                                     false,
                                     index,
@@ -273,6 +312,7 @@ impl StatsigHttpSpecsAdapter {
         &self,
         current_specs_info: &SpecsInfo,
         trigger: SpecsSyncTrigger,
+        body: SpecsBody,
         supports_proto: bool,
         fallback: bool,
         index: u32,
@@ -284,6 +324,7 @@ impl StatsigHttpSpecsAdapter {
         }
         let url = request_args.url.clone();
         let requested_deltas = request_args.deltas_enabled;
+        let negotiated = body == SpecsBody::Optional && self.negotiate_no_update(&mut request_args);
         let response = self
             .network
             .request_once(
@@ -296,21 +337,41 @@ impl StatsigHttpSpecsAdapter {
             )
             .await
             .map_err(|error| (error, requested_deltas))?;
+        let invalid_response = |reason: &str| {
+            (
+                NetworkError::RequestFailed(url.clone(), response.status_code, reason.into()),
+                requested_deltas,
+            )
+        };
+        let mut data = response
+            .data
+            .ok_or_else(|| invalid_response("No data in response"))?;
+        let unchanged = self.accept_no_update_204 && response.status_code == Some(204);
+        if unchanged && (!negotiated || !confirms_no_update(&data, current_specs_info)) {
+            return Err(invalid_response("Unconfirmed 204 config response"));
+        }
+        data.confirmed_no_update = unchanged;
         Ok(NetworkResponse {
-            data: response.data.ok_or_else(|| {
-                (
-                    NetworkError::RequestFailed(
-                        url.clone(),
-                        response.status_code,
-                        "No data in response".into(),
-                    ),
-                    requested_deltas,
-                )
-            })?,
+            data,
             loggable_api: api_from_url(&url),
             requested_deltas,
             request_url: url,
         })
+    }
+
+    fn negotiate_no_update(&self, args: &mut RequestArgs) -> bool {
+        if !self.accept_no_update_204 {
+            return false;
+        }
+        let Some(params) = args
+            .query_params
+            .as_mut()
+            .filter(|params| params.contains_key("sinceTime"))
+        else {
+            return false;
+        };
+        params.insert(ACCEPT_NO_UPDATE_204.to_string(), "true".to_string());
+        true
     }
 
     /// Fetches JSON specs and resolves any blob-backed dynamic config values
@@ -321,6 +382,16 @@ impl StatsigHttpSpecsAdapter {
         &self,
         current_specs_info: SpecsInfo,
         trigger: SpecsSyncTrigger,
+    ) -> Result<NetworkResponse, StatsigErr> {
+        self.fetch_hydrated_specs(current_specs_info, trigger, SpecsBody::Required)
+            .await
+    }
+
+    pub(crate) async fn fetch_hydrated_specs(
+        &self,
+        current_specs_info: SpecsInfo,
+        trigger: SpecsSyncTrigger,
+        body: SpecsBody,
     ) -> Result<NetworkResponse, StatsigErr> {
         self.output_policy
             .scope(async {
@@ -334,14 +405,17 @@ impl StatsigHttpSpecsAdapter {
                                     .fetch_specs_once(
                                         current_specs_info,
                                         trigger,
+                                        body,
                                         false,
                                         false,
                                         index,
                                     )
                                     .await
                                     .map_err(|(error, _)| StatsigErr::NetworkError(error))?;
-                                self.hydrate_network_response(&mut response, trigger)
-                                    .await?;
+                                if !response.data.confirmed_no_update {
+                                    self.hydrate_network_response(&mut response, trigger)
+                                        .await?;
+                                }
                                 Ok(response)
                             }
                         },
@@ -474,12 +548,16 @@ impl StatsigHttpSpecsAdapter {
         current_specs_info: SpecsInfo,
         trigger: SpecsSyncTrigger,
     ) -> Result<(), StatsigErr> {
+        let mut body = SpecsBody::Required;
         if let Some(lock) = self
             .listener
             .try_read_for(std::time::Duration::from_secs(5))
         {
-            if lock.is_none() {
-                return Err(StatsigErr::UnstartedAdapter("Listener not set".to_string()));
+            let listener = lock
+                .as_ref()
+                .ok_or_else(|| StatsigErr::UnstartedAdapter("Listener not set".to_string()))?;
+            if self.accept_no_update_204 && listener.as_listener().supports_bodyless_no_update() {
+                body = SpecsBody::Optional;
             }
         }
 
@@ -498,15 +576,22 @@ impl StatsigHttpSpecsAdapter {
                     let metrics = &metrics;
                     let current_specs_info = &current_specs_info;
                     async move {
-                        let mut response = self
-                            .fetch_specs_once(current_specs_info, trigger, true, fallback, index)
+                        let response = self
+                            .fetch_specs_once(
+                                current_specs_info,
+                                trigger,
+                                body,
+                                true,
+                                fallback,
+                                index,
+                            )
                             .await;
                         let source_url = if fallback {
                             self.fallback_url.as_ref().unwrap()
                         } else {
                             &self.specs_url
                         };
-                        let attempt_metrics = match &mut response {
+                        let attempt_metrics = match &response {
                             Ok(response) => ConfigSyncMetrics::from_response_headers(
                                 &response.data,
                                 &response.loggable_api,
@@ -616,11 +701,11 @@ impl StatsigHttpSpecsAdapter {
                 .with_sync_trigger(trigger);
 
                 let mut update = SpecsUpdate {
+                    has_updates: resp.data.confirmed_no_update.then_some(false),
                     data: resp.data,
                     source: SpecsSource::Network,
                     received_at: Utc::now().timestamp_millis() as u64,
                     source_api: Some(resp.loggable_api),
-                    has_updates: None,
                 };
 
                 if !self.ops_stats.remote_telemetry_disabled() {
@@ -639,6 +724,9 @@ impl StatsigHttpSpecsAdapter {
                     .try_read_for(std::time::Duration::from_secs(5))
                 {
                     Some(lock) => match lock.as_ref() {
+                        Some(listener) if update.data.confirmed_no_update && !listener.as_listener().supports_bodyless_no_update() => {
+                            Err(StatsigErr::InvalidOperation("Specs listener changed during bodyless poll".into()))
+                        }
                         Some(listener) => Ok(listener.clone()),
                         None => Err(StatsigErr::UnstartedAdapter("Listener not set".to_string())),
                     },

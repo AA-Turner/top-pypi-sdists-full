@@ -22,7 +22,7 @@ class CryptoAutoRenewState:
         enabled (bool):
         status (CryptoAutoRenewStateStatus): `scheduled` — chosen; the first link is e-mailed at the next renewal.
             `active` — NOWPayments is sending links each period.
-        subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+        subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         email (str | Unset):
         amount_minor (int | None | Unset): The renewal amount each link asks for, tax included, in minor units.

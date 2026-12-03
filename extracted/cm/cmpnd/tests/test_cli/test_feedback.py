@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from typing import Any
 from unittest import mock
 
 import httpx
@@ -28,7 +29,13 @@ def _run(
         sent.append(request)
         return answer(request)
 
-    monkeypatch.setattr(httpx, "Client", lambda **kw: _REAL_CLIENT(**kw, transport=httpx.MockTransport(handle)))
+    def client(**kw: Any) -> httpx.Client:
+        # The injected transport carries its own routing, as network.client_kwargs
+        # gives a test's transport: proxy mounts would route ahead of it.
+        kw.pop("mounts", None)
+        return _REAL_CLIENT(**kw, transport=httpx.MockTransport(handle))
+
+    monkeypatch.setattr(httpx, "Client", client)
     env = {"CMPND_API_KEY": "k", "CMPND_ENDPOINT": "http://serve.test"}
     if admin:
         env["CMPND_CLI_ADMIN"] = "1"

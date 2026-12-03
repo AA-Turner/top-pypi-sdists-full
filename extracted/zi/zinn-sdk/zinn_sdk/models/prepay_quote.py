@@ -22,7 +22,7 @@ class PrepayQuote:
     there.
 
         Attributes:
-            subscription_id (UUID): UUIDv7 identifier — sortable by creation time (docs/02 §8). Example:
+            subscription_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
             periods (int):
             interval (PrepayQuoteInterval):
@@ -33,9 +33,8 @@ class PrepayQuote:
             current_period_end (datetime.datetime):
             extends_to (datetime.datetime):
             max_periods (int): The most periods one payment may buy.
-            debt_amount_minor (int | Unset): s1014 R40 GAP-9 (docs/747 §2c): a recorded debt — service already provided,
-                brought back by staff while still owed — that this order pays FIRST, net minor units. Included in
-                `total_amount_minor`. 0 when none.
+            debt_amount_minor (int | Unset): a recorded debt — service already provided, brought back by staff while still
+                owed — that this order pays FIRST, net minor units. Included in `total_amount_minor`. 0 when none.
             leaves_paypal (bool | Unset): P1-085: the subscription is billed by a PayPal agreement. Paying this prepayment
                 cancels that agreement at PayPal first (never two charge clocks), then adds the time; afterwards the plan renews
                 by invoice and can be switched back to PayPal on Billing.

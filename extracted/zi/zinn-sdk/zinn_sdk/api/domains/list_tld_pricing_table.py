@@ -104,11 +104,11 @@ def sync_detailed(
 ) -> Response[Any | Error | TldPricingTable]:
     """The TLD price table, flat, in the caller's currency.
 
-     The **canonical** TLD price table (docs/43 §3.1) and the one the dashboard's "Register a domain"
-    reference table consumes. Flat integer minor units converted into the caller's display currency
-    (`X-Zinn-Currency`, falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows
-    anonymously in a nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them
-    publicly and uncursored and was **retired in wave 8** (#845).
+     The **canonical** TLD price table and the one the dashboard's "Register a domain" reference table
+    consumes. Flat integer minor units converted into the caller's display currency (`X-Zinn-Currency`,
+    falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows anonymously in a
+    nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
+    uncursored and was **retired in wave 8**.
 
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
     `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
@@ -117,15 +117,14 @@ def sync_detailed(
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
 
-    **Cursor-paged and server-searched (#846).** This was the last unbounded projection of the catalogue
-    — the public reader has been paged since #571 and `/v1/domains/pricing` was retired for exactly this
-    (#845), which left the authenticated table returning every row in one body. `q` is a substring match
-    on the label and tolerates a leading dot (`.shop` and `shop` find the same row).
+    **Cursor-paged and server-searched.** This was the last unbounded projection of the catalogue — the
+    public reader has been paged and `/v1/domains/pricing` was retired for exactly this, which left the
+    authenticated table returning every row in one body. `q` is a substring match on the label and
+    tolerates a leading dot (`.shop` and `shop` find the same row).
 
     Ordered **most popular first** by default, matching the public table: the two show the same
     catalogue to the same person before and after they sign up, and opening one with `.com` and the
-    other with `.ai` is the split `docs/48` §6 warns about. `order=tld` gives the alphabetical reference
-    view.
+    other with `.ai` is the split warns about. `order=tld` gives the alphabetical reference view.
 
     ⚠️ **A page can be short.** The omit-if-unpriced rule above is applied *after* the window, so a page
     of 50 offers may carry 48 rows. Pagination is still correct — the cursor is taken from the last
@@ -173,11 +172,11 @@ def sync(
 ) -> Any | Error | TldPricingTable | None:
     """The TLD price table, flat, in the caller's currency.
 
-     The **canonical** TLD price table (docs/43 §3.1) and the one the dashboard's "Register a domain"
-    reference table consumes. Flat integer minor units converted into the caller's display currency
-    (`X-Zinn-Currency`, falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows
-    anonymously in a nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them
-    publicly and uncursored and was **retired in wave 8** (#845).
+     The **canonical** TLD price table and the one the dashboard's "Register a domain" reference table
+    consumes. Flat integer minor units converted into the caller's display currency (`X-Zinn-Currency`,
+    falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows anonymously in a
+    nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
+    uncursored and was **retired in wave 8**.
 
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
     `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
@@ -186,15 +185,14 @@ def sync(
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
 
-    **Cursor-paged and server-searched (#846).** This was the last unbounded projection of the catalogue
-    — the public reader has been paged since #571 and `/v1/domains/pricing` was retired for exactly this
-    (#845), which left the authenticated table returning every row in one body. `q` is a substring match
-    on the label and tolerates a leading dot (`.shop` and `shop` find the same row).
+    **Cursor-paged and server-searched.** This was the last unbounded projection of the catalogue — the
+    public reader has been paged and `/v1/domains/pricing` was retired for exactly this, which left the
+    authenticated table returning every row in one body. `q` is a substring match on the label and
+    tolerates a leading dot (`.shop` and `shop` find the same row).
 
     Ordered **most popular first** by default, matching the public table: the two show the same
     catalogue to the same person before and after they sign up, and opening one with `.com` and the
-    other with `.ai` is the split `docs/48` §6 warns about. `order=tld` gives the alphabetical reference
-    view.
+    other with `.ai` is the split warns about. `order=tld` gives the alphabetical reference view.
 
     ⚠️ **A page can be short.** The omit-if-unpriced rule above is applied *after* the window, so a page
     of 50 offers may carry 48 rows. Pagination is still correct — the cursor is taken from the last
@@ -237,11 +235,11 @@ async def asyncio_detailed(
 ) -> Response[Any | Error | TldPricingTable]:
     """The TLD price table, flat, in the caller's currency.
 
-     The **canonical** TLD price table (docs/43 §3.1) and the one the dashboard's "Register a domain"
-    reference table consumes. Flat integer minor units converted into the caller's display currency
-    (`X-Zinn-Currency`, falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows
-    anonymously in a nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them
-    publicly and uncursored and was **retired in wave 8** (#845).
+     The **canonical** TLD price table and the one the dashboard's "Register a domain" reference table
+    consumes. Flat integer minor units converted into the caller's display currency (`X-Zinn-Currency`,
+    falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows anonymously in a
+    nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
+    uncursored and was **retired in wave 8**.
 
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
     `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
@@ -250,15 +248,14 @@ async def asyncio_detailed(
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
 
-    **Cursor-paged and server-searched (#846).** This was the last unbounded projection of the catalogue
-    — the public reader has been paged since #571 and `/v1/domains/pricing` was retired for exactly this
-    (#845), which left the authenticated table returning every row in one body. `q` is a substring match
-    on the label and tolerates a leading dot (`.shop` and `shop` find the same row).
+    **Cursor-paged and server-searched.** This was the last unbounded projection of the catalogue — the
+    public reader has been paged and `/v1/domains/pricing` was retired for exactly this, which left the
+    authenticated table returning every row in one body. `q` is a substring match on the label and
+    tolerates a leading dot (`.shop` and `shop` find the same row).
 
     Ordered **most popular first** by default, matching the public table: the two show the same
     catalogue to the same person before and after they sign up, and opening one with `.com` and the
-    other with `.ai` is the split `docs/48` §6 warns about. `order=tld` gives the alphabetical reference
-    view.
+    other with `.ai` is the split warns about. `order=tld` gives the alphabetical reference view.
 
     ⚠️ **A page can be short.** The omit-if-unpriced rule above is applied *after* the window, so a page
     of 50 offers may carry 48 rows. Pagination is still correct — the cursor is taken from the last
@@ -304,11 +301,11 @@ async def asyncio(
 ) -> Any | Error | TldPricingTable | None:
     """The TLD price table, flat, in the caller's currency.
 
-     The **canonical** TLD price table (docs/43 §3.1) and the one the dashboard's "Register a domain"
-    reference table consumes. Flat integer minor units converted into the caller's display currency
-    (`X-Zinn-Currency`, falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows
-    anonymously in a nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them
-    publicly and uncursored and was **retired in wave 8** (#845).
+     The **canonical** TLD price table and the one the dashboard's "Register a domain" reference table
+    consumes. Flat integer minor units converted into the caller's display currency (`X-Zinn-Currency`,
+    falling back to USD). `GET /v1/public/domains/tld-pricing` serves the same rows anonymously in a
+    nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
+    uncursored and was **retired in wave 8**.
 
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
     `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
@@ -317,15 +314,14 @@ async def asyncio(
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
 
-    **Cursor-paged and server-searched (#846).** This was the last unbounded projection of the catalogue
-    — the public reader has been paged since #571 and `/v1/domains/pricing` was retired for exactly this
-    (#845), which left the authenticated table returning every row in one body. `q` is a substring match
-    on the label and tolerates a leading dot (`.shop` and `shop` find the same row).
+    **Cursor-paged and server-searched.** This was the last unbounded projection of the catalogue — the
+    public reader has been paged and `/v1/domains/pricing` was retired for exactly this, which left the
+    authenticated table returning every row in one body. `q` is a substring match on the label and
+    tolerates a leading dot (`.shop` and `shop` find the same row).
 
     Ordered **most popular first** by default, matching the public table: the two show the same
     catalogue to the same person before and after they sign up, and opening one with `.com` and the
-    other with `.ai` is the split `docs/48` §6 warns about. `order=tld` gives the alphabetical reference
-    view.
+    other with `.ai` is the split warns about. `order=tld` gives the alphabetical reference view.
 
     ⚠️ **A page can be short.** The omit-if-unpriced rule above is applied *after* the window, so a page
     of 50 offers may carry 48 rows. Pagination is still correct — the cursor is taken from the last

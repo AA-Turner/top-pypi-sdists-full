@@ -152,6 +152,120 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post(self, fired_alert_id, **kwargs):  # noqa: E501
+        """Acknowledge Fired Alert  # noqa: E501
+
+        Record who acknowledged the alert and when; the first acknowledgement stands.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post(fired_alert_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str fired_alert_id: The fired alert ID (fa_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertfiredResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post_with_http_info(fired_alert_id, **kwargs)  # noqa: E501
+
+    def acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post_with_http_info(self, fired_alert_id, **kwargs):  # noqa: E501
+        """Acknowledge Fired Alert  # noqa: E501
+
+        Record who acknowledged the alert and when; the first acknowledgement stands.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post_with_http_info(fired_alert_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str fired_alert_id: The fired alert ID (fa_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertfiredResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'fired_alert_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'fired_alert_id' is set
+        if self.api_client.client_side_validation and ('fired_alert_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['fired_alert_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `fired_alert_id` when calling `acknowledge_fired_alert_api_v2_alerts_fired_fired_alert_id_acknowledge_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'fired_alert_id' in local_var_params:
+            path_params['fired_alert_id'] = local_var_params['fired_alert_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/fired/{fired_alert_id}/acknowledge', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertfiredResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def add_cloud_resource_api_v2_clouds_cloud_id_add_resource_put(self, cloud_id, cloud_deployment, **kwargs):  # noqa: E501
         """Add Cloud Resource  # noqa: E501
 
@@ -7053,6 +7167,242 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def create_alert_channel_api_v2_alerts_channels_post(self, alert_channel_create, **kwargs):  # noqa: E501
+        """Create Alert Channel  # noqa: E501
+
+        Add a Slack, webhook or email destination for alert notifications. A webhook answers its signing secret once.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.create_alert_channel_api_v2_alerts_channels_post(alert_channel_create, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param AlertChannelCreate alert_channel_create: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertchannelcreatedResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.create_alert_channel_api_v2_alerts_channels_post_with_http_info(alert_channel_create, **kwargs)  # noqa: E501
+
+    def create_alert_channel_api_v2_alerts_channels_post_with_http_info(self, alert_channel_create, **kwargs):  # noqa: E501
+        """Create Alert Channel  # noqa: E501
+
+        Add a Slack, webhook or email destination for alert notifications. A webhook answers its signing secret once.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.create_alert_channel_api_v2_alerts_channels_post_with_http_info(alert_channel_create, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param AlertChannelCreate alert_channel_create: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertchannelcreatedResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_channel_create'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method create_alert_channel_api_v2_alerts_channels_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_channel_create' is set
+        if self.api_client.client_side_validation and ('alert_channel_create' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_channel_create'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_channel_create` when calling `create_alert_channel_api_v2_alerts_channels_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'alert_channel_create' in local_var_params:
+            body_params = local_var_params['alert_channel_create']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertchannelcreatedResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def create_alert_configuration_api_v2_alerts_configurations_post(self, alert_configuration_create, **kwargs):  # noqa: E501
+        """Create Alert Configuration  # noqa: E501
+
+        Turn on a pre-set alert. The rule reaches the ruler within seconds; sync_status says when it has.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.create_alert_configuration_api_v2_alerts_configurations_post(alert_configuration_create, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param AlertConfigurationCreate alert_configuration_create: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertconfigurationResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.create_alert_configuration_api_v2_alerts_configurations_post_with_http_info(alert_configuration_create, **kwargs)  # noqa: E501
+
+    def create_alert_configuration_api_v2_alerts_configurations_post_with_http_info(self, alert_configuration_create, **kwargs):  # noqa: E501
+        """Create Alert Configuration  # noqa: E501
+
+        Turn on a pre-set alert. The rule reaches the ruler within seconds; sync_status says when it has.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.create_alert_configuration_api_v2_alerts_configurations_post_with_http_info(alert_configuration_create, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param AlertConfigurationCreate alert_configuration_create: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertconfigurationResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_configuration_create'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method create_alert_configuration_api_v2_alerts_configurations_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_configuration_create' is set
+        if self.api_client.client_side_validation and ('alert_configuration_create' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_create'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_create` when calling `create_alert_configuration_api_v2_alerts_configurations_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'alert_configuration_create' in local_var_params:
+            body_params = local_var_params['alert_configuration_create']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertconfigurationResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def create_api_key_api_v2_users_create_api_key_post(self, api_key_parameters, **kwargs):  # noqa: E501
         """Create Api Key  # noqa: E501
 
@@ -11905,6 +12255,234 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='ExperimentalworkspaceResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def delete_alert_channel_api_v2_alerts_channels_channel_id_delete(self, channel_id, **kwargs):  # noqa: E501
+        """Delete Alert Channel  # noqa: E501
+
+        Delete a channel. Refused (409) while an alert still notifies it.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.delete_alert_channel_api_v2_alerts_channels_channel_id_delete(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.delete_alert_channel_api_v2_alerts_channels_channel_id_delete_with_http_info(channel_id, **kwargs)  # noqa: E501
+
+    def delete_alert_channel_api_v2_alerts_channels_channel_id_delete_with_http_info(self, channel_id, **kwargs):  # noqa: E501
+        """Delete Alert Channel  # noqa: E501
+
+        Delete a channel. Refused (409) while an alert still notifies it.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.delete_alert_channel_api_v2_alerts_channels_channel_id_delete_with_http_info(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'channel_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method delete_alert_channel_api_v2_alerts_channels_channel_id_delete" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'channel_id' is set
+        if self.api_client.client_side_validation and ('channel_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['channel_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `channel_id` when calling `delete_alert_channel_api_v2_alerts_channels_channel_id_delete`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'channel_id' in local_var_params:
+            path_params['channel_id'] = local_var_params['channel_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels/{channel_id}', 'DELETE',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type=None,  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete(self, alert_configuration_id, **kwargs):  # noqa: E501
+        """Delete Alert Configuration  # noqa: E501
+
+        Delete an alert. Its rule leaves the ruler within seconds.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete(alert_configuration_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete_with_http_info(alert_configuration_id, **kwargs)  # noqa: E501
+
+    def delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete_with_http_info(self, alert_configuration_id, **kwargs):  # noqa: E501
+        """Delete Alert Configuration  # noqa: E501
+
+        Delete an alert. Its rule leaves the ruler within seconds.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete_with_http_info(alert_configuration_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_configuration_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_configuration_id' is set
+        if self.api_client.client_side_validation and ('alert_configuration_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_id` when calling `delete_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_delete`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'alert_configuration_id' in local_var_params:
+            path_params['alert_configuration_id'] = local_var_params['alert_configuration_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations/{alert_configuration_id}', 'DELETE',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type=None,  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -21189,6 +21767,469 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def get_alert_channel_api_v2_alerts_channels_channel_id_get(self, channel_id, **kwargs):  # noqa: E501
+        """Get Alert Channel  # noqa: E501
+
+        One notification channel with its health.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_channel_api_v2_alerts_channels_channel_id_get(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertchannelResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_alert_channel_api_v2_alerts_channels_channel_id_get_with_http_info(channel_id, **kwargs)  # noqa: E501
+
+    def get_alert_channel_api_v2_alerts_channels_channel_id_get_with_http_info(self, channel_id, **kwargs):  # noqa: E501
+        """Get Alert Channel  # noqa: E501
+
+        One notification channel with its health.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_channel_api_v2_alerts_channels_channel_id_get_with_http_info(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertchannelResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'channel_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_alert_channel_api_v2_alerts_channels_channel_id_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'channel_id' is set
+        if self.api_client.client_side_validation and ('channel_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['channel_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `channel_id` when calling `get_alert_channel_api_v2_alerts_channels_channel_id_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'channel_id' in local_var_params:
+            path_params['channel_id'] = local_var_params['channel_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels/{channel_id}', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertchannelResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get(self, alert_configuration_id, **kwargs):  # noqa: E501
+        """Get Alert Configuration  # noqa: E501
+
+        One alert with its sync status.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get(alert_configuration_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertconfigurationResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get_with_http_info(alert_configuration_id, **kwargs)  # noqa: E501
+
+    def get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get_with_http_info(self, alert_configuration_id, **kwargs):  # noqa: E501
+        """Get Alert Configuration  # noqa: E501
+
+        One alert with its sync status.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get_with_http_info(alert_configuration_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertconfigurationResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_configuration_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_configuration_id' is set
+        if self.api_client.client_side_validation and ('alert_configuration_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_id` when calling `get_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'alert_configuration_id' in local_var_params:
+            path_params['alert_configuration_id'] = local_var_params['alert_configuration_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations/{alert_configuration_id}', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertconfigurationResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get(self, alert_configuration_id, **kwargs):  # noqa: E501
+        """Get Alert Configuration State  # noqa: E501
+
+        The alert's sync status and what is pending or firing under it now.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get(alert_configuration_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertconfigurationstateResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get_with_http_info(alert_configuration_id, **kwargs)  # noqa: E501
+
+    def get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get_with_http_info(self, alert_configuration_id, **kwargs):  # noqa: E501
+        """Get Alert Configuration State  # noqa: E501
+
+        The alert's sync status and what is pending or firing under it now.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get_with_http_info(alert_configuration_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertconfigurationstateResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_configuration_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_configuration_id' is set
+        if self.api_client.client_side_validation and ('alert_configuration_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_id` when calling `get_alert_configuration_state_api_v2_alerts_configurations_alert_configuration_id_state_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'alert_configuration_id' in local_var_params:
+            path_params['alert_configuration_id'] = local_var_params['alert_configuration_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations/{alert_configuration_id}/state', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertconfigurationstateResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def get_alert_template_api_v2_alerts_templates_template_key_get(self, template_key, **kwargs):  # noqa: E501
+        """Get Alert Template  # noqa: E501
+
+        One template: the latest enabled version, or the version asked for.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_template_api_v2_alerts_templates_template_key_get(template_key, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str template_key: The template's key, e.g. head_node_memory. (required)
+        :param int version: A specific version.
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlerttemplateResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_alert_template_api_v2_alerts_templates_template_key_get_with_http_info(template_key, **kwargs)  # noqa: E501
+
+    def get_alert_template_api_v2_alerts_templates_template_key_get_with_http_info(self, template_key, **kwargs):  # noqa: E501
+        """Get Alert Template  # noqa: E501
+
+        One template: the latest enabled version, or the version asked for.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_alert_template_api_v2_alerts_templates_template_key_get_with_http_info(template_key, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str template_key: The template's key, e.g. head_node_memory. (required)
+        :param int version: A specific version.
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlerttemplateResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'template_key',
+            'version'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_alert_template_api_v2_alerts_templates_template_key_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'template_key' is set
+        if self.api_client.client_side_validation and ('template_key' not in local_var_params or  # noqa: E501
+                                                        local_var_params['template_key'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `template_key` when calling `get_alert_template_api_v2_alerts_templates_template_key_get`")  # noqa: E501
+
+        if self.api_client.client_side_validation and 'version' in local_var_params and local_var_params['version'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `version` when calling `get_alert_template_api_v2_alerts_templates_template_key_get`, must be a value greater than or equal to `1`")  # noqa: E501
+        collection_formats = {}
+
+        path_params = {}
+        if 'template_key' in local_var_params:
+            path_params['template_key'] = local_var_params['template_key']  # noqa: E501
+
+        query_params = []
+        if 'version' in local_var_params and local_var_params['version'] is not None:  # noqa: E501
+            query_params.append(('version', local_var_params['version']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/templates/{template_key}', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlerttemplateResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def get_anyscale_aws_account_api_v2_clouds_anyscale_aws_account_get(self, **kwargs):  # noqa: E501
         """Get Anyscale Aws Account  # noqa: E501
 
@@ -28020,6 +29061,235 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def get_fired_alert_api_v2_alerts_fired_fired_alert_id_get(self, fired_alert_id, **kwargs):  # noqa: E501
+        """Get Fired Alert  # noqa: E501
+
+        One fired alert with the messages sent for it.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_fired_alert_api_v2_alerts_fired_fired_alert_id_get(fired_alert_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str fired_alert_id: The fired alert ID (fa_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertfireddetailResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_fired_alert_api_v2_alerts_fired_fired_alert_id_get_with_http_info(fired_alert_id, **kwargs)  # noqa: E501
+
+    def get_fired_alert_api_v2_alerts_fired_fired_alert_id_get_with_http_info(self, fired_alert_id, **kwargs):  # noqa: E501
+        """Get Fired Alert  # noqa: E501
+
+        One fired alert with the messages sent for it.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_fired_alert_api_v2_alerts_fired_fired_alert_id_get_with_http_info(fired_alert_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str fired_alert_id: The fired alert ID (fa_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertfireddetailResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'fired_alert_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_fired_alert_api_v2_alerts_fired_fired_alert_id_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'fired_alert_id' is set
+        if self.api_client.client_side_validation and ('fired_alert_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['fired_alert_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `fired_alert_id` when calling `get_fired_alert_api_v2_alerts_fired_fired_alert_id_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'fired_alert_id' in local_var_params:
+            path_params['fired_alert_id'] = local_var_params['fired_alert_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/fired/{fired_alert_id}', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertfireddetailResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def get_fired_alerts_summary_api_v2_alerts_fired_summary_get(self, workload_ids, **kwargs):  # noqa: E501
+        """Get Fired Alerts Summary  # noqa: E501
+
+        What is firing on each of the given workloads now, for the icon on their pages.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_fired_alerts_summary_api_v2_alerts_fired_summary_get(workload_ids, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param list[str] workload_ids: Workload ids (prodjob_, service2_, expwrk_, jq_), repeated or comma-separated. (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertfiredsummaryResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_fired_alerts_summary_api_v2_alerts_fired_summary_get_with_http_info(workload_ids, **kwargs)  # noqa: E501
+
+    def get_fired_alerts_summary_api_v2_alerts_fired_summary_get_with_http_info(self, workload_ids, **kwargs):  # noqa: E501
+        """Get Fired Alerts Summary  # noqa: E501
+
+        What is firing on each of the given workloads now, for the icon on their pages.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_fired_alerts_summary_api_v2_alerts_fired_summary_get_with_http_info(workload_ids, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param list[str] workload_ids: Workload ids (prodjob_, service2_, expwrk_, jq_), repeated or comma-separated. (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertfiredsummaryResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'workload_ids'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_fired_alerts_summary_api_v2_alerts_fired_summary_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'workload_ids' is set
+        if self.api_client.client_side_validation and ('workload_ids' not in local_var_params or  # noqa: E501
+                                                        local_var_params['workload_ids'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `workload_ids` when calling `get_fired_alerts_summary_api_v2_alerts_fired_summary_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+        if 'workload_ids' in local_var_params and local_var_params['workload_ids'] is not None:  # noqa: E501
+            query_params.append(('workload_ids', local_var_params['workload_ids']))  # noqa: E501
+            collection_formats['workload_ids'] = 'multi'  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/fired/summary', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertfiredsummaryResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def get_gateway_migration_status_api_v2_clouds_cloud_id_gateway_migration_status_get(self, cloud_id, **kwargs):  # noqa: E501
         """Get Gateway Migration Status  # noqa: E501
 
@@ -34836,6 +36106,111 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='ResourcenotificationResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def get_resource_notifications_status_api_v2_resource_notifications_status_get(self, **kwargs):  # noqa: E501
+        """Get Resource Notifications Status  # noqa: E501
+
+        Whether the organization's rules are read-only: after the switch to Alerting V1 event alerts they are edited on the Alerts page, and every write here answers 409.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_resource_notifications_status_api_v2_resource_notifications_status_get(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: ResourcenotificationsstatusResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_resource_notifications_status_api_v2_resource_notifications_status_get_with_http_info(**kwargs)  # noqa: E501
+
+    def get_resource_notifications_status_api_v2_resource_notifications_status_get_with_http_info(self, **kwargs):  # noqa: E501
+        """Get Resource Notifications Status  # noqa: E501
+
+        Whether the organization's rules are read-only: after the switch to Alerting V1 event alerts they are edited on the Alerts page, and every write here answers 409.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_resource_notifications_status_api_v2_resource_notifications_status_get_with_http_info(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(ResourcenotificationsstatusResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_resource_notifications_status_api_v2_resource_notifications_status_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/resource_notifications/status', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='ResourcenotificationsstatusResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -43495,6 +44870,383 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def list_alert_channels_api_v2_alerts_channels_get(self, **kwargs):  # noqa: E501
+        """List Alert Channels  # noqa: E501
+
+        The organization's notification channels, URLs masked.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_alert_channels_api_v2_alerts_channels_get(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param int count: Page size.
+        :param str paging_token: The previous page's next_paging_token.
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertchannelListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_alert_channels_api_v2_alerts_channels_get_with_http_info(**kwargs)  # noqa: E501
+
+    def list_alert_channels_api_v2_alerts_channels_get_with_http_info(self, **kwargs):  # noqa: E501
+        """List Alert Channels  # noqa: E501
+
+        The organization's notification channels, URLs masked.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_alert_channels_api_v2_alerts_channels_get_with_http_info(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param int count: Page size.
+        :param str paging_token: The previous page's next_paging_token.
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertchannelListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'count',
+            'paging_token'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_alert_channels_api_v2_alerts_channels_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+
+        if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] > 100:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `count` when calling `list_alert_channels_api_v2_alerts_channels_get`, must be a value less than or equal to `100`")  # noqa: E501
+        if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `count` when calling `list_alert_channels_api_v2_alerts_channels_get`, must be a value greater than or equal to `1`")  # noqa: E501
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+        if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
+            query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'paging_token' in local_var_params and local_var_params['paging_token'] is not None:  # noqa: E501
+            query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertchannelListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_alert_configurations_api_v2_alerts_configurations_get(self, **kwargs):  # noqa: E501
+        """List Alert Configurations  # noqa: E501
+
+        The organization's alerts, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_alert_configurations_api_v2_alerts_configurations_get(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param list[str] cloud_id: Alerts on any of these clouds, including the ones on every cloud. Repeat it for more than one.
+        :param str template_key: Alerts from this template.
+        :param bool is_enabled: Enabled or disabled alerts only.
+        :param str creator_id: Alerts created by this user.
+        :param str name_contains: Alerts whose name contains this text.
+        :param int count: Page size.
+        :param str paging_token: The previous page's next_paging_token.
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertconfigurationListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_alert_configurations_api_v2_alerts_configurations_get_with_http_info(**kwargs)  # noqa: E501
+
+    def list_alert_configurations_api_v2_alerts_configurations_get_with_http_info(self, **kwargs):  # noqa: E501
+        """List Alert Configurations  # noqa: E501
+
+        The organization's alerts, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_alert_configurations_api_v2_alerts_configurations_get_with_http_info(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param list[str] cloud_id: Alerts on any of these clouds, including the ones on every cloud. Repeat it for more than one.
+        :param str template_key: Alerts from this template.
+        :param bool is_enabled: Enabled or disabled alerts only.
+        :param str creator_id: Alerts created by this user.
+        :param str name_contains: Alerts whose name contains this text.
+        :param int count: Page size.
+        :param str paging_token: The previous page's next_paging_token.
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertconfigurationListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'template_key',
+            'is_enabled',
+            'creator_id',
+            'name_contains',
+            'count',
+            'paging_token'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_alert_configurations_api_v2_alerts_configurations_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+
+        if self.api_client.client_side_validation and ('name_contains' in local_var_params and  # noqa: E501
+                                                        len(local_var_params['name_contains']) > 120):  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `name_contains` when calling `list_alert_configurations_api_v2_alerts_configurations_get`, length must be less than or equal to `120`")  # noqa: E501
+        if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] > 100:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `count` when calling `list_alert_configurations_api_v2_alerts_configurations_get`, must be a value less than or equal to `100`")  # noqa: E501
+        if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `count` when calling `list_alert_configurations_api_v2_alerts_configurations_get`, must be a value greater than or equal to `1`")  # noqa: E501
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+        if 'cloud_id' in local_var_params and local_var_params['cloud_id'] is not None:  # noqa: E501
+            query_params.append(('cloud_id', local_var_params['cloud_id']))  # noqa: E501
+            collection_formats['cloud_id'] = 'multi'  # noqa: E501
+        if 'template_key' in local_var_params and local_var_params['template_key'] is not None:  # noqa: E501
+            query_params.append(('template_key', local_var_params['template_key']))  # noqa: E501
+        if 'is_enabled' in local_var_params and local_var_params['is_enabled'] is not None:  # noqa: E501
+            query_params.append(('is_enabled', local_var_params['is_enabled']))  # noqa: E501
+        if 'creator_id' in local_var_params and local_var_params['creator_id'] is not None:  # noqa: E501
+            query_params.append(('creator_id', local_var_params['creator_id']))  # noqa: E501
+        if 'name_contains' in local_var_params and local_var_params['name_contains'] is not None:  # noqa: E501
+            query_params.append(('name_contains', local_var_params['name_contains']))  # noqa: E501
+        if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
+            query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'paging_token' in local_var_params and local_var_params['paging_token'] is not None:  # noqa: E501
+            query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertconfigurationListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_alert_templates_api_v2_alerts_templates_get(self, **kwargs):  # noqa: E501
+        """List Alert Templates  # noqa: E501
+
+        The catalog of pre-set alerts: the latest enabled version of each.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_alert_templates_api_v2_alerts_templates_get(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param bool include_all_versions: Also return older and disabled versions.
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlerttemplateListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_alert_templates_api_v2_alerts_templates_get_with_http_info(**kwargs)  # noqa: E501
+
+    def list_alert_templates_api_v2_alerts_templates_get_with_http_info(self, **kwargs):  # noqa: E501
+        """List Alert Templates  # noqa: E501
+
+        The catalog of pre-set alerts: the latest enabled version of each.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_alert_templates_api_v2_alerts_templates_get_with_http_info(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param bool include_all_versions: Also return older and disabled versions.
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlerttemplateListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'include_all_versions'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_alert_templates_api_v2_alerts_templates_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+        if 'include_all_versions' in local_var_params and local_var_params['include_all_versions'] is not None:  # noqa: E501
+            query_params.append(('include_all_versions', local_var_params['include_all_versions']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/templates', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlerttemplateListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def list_api_keys_api_v2_users_api_keys_get(self, **kwargs):  # noqa: E501
         """List Api Keys  # noqa: E501
 
@@ -46450,6 +48202,163 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='EffectiverolebindingsListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def list_fired_alerts_api_v2_alerts_fired_get(self, **kwargs):  # noqa: E501
+        """List Fired Alerts  # noqa: E501
+
+        Fired alerts still open or ended within the last 45 days, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_fired_alerts_api_v2_alerts_fired_get(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param list[AlertFiredState] state: firing, resolved or ended; repeat it for more than one.
+        :param list[AlertSeverity] severity: warning or critical; repeat it for more than one.
+        :param list[str] cloud_id: Alerts fired in any of these clouds; repeat it for more than one.
+        :param str alert_configuration_id: Alerts of this alert.
+        :param str workload_id: Alerts on this workload.
+        :param datetime _from: Fired at or after this time; no offset means UTC.
+        :param datetime to: Fired at or before this time; no offset means UTC.
+        :param int count: Page size.
+        :param str paging_token: The previous page's next_paging_token.
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertfiredListResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.list_fired_alerts_api_v2_alerts_fired_get_with_http_info(**kwargs)  # noqa: E501
+
+    def list_fired_alerts_api_v2_alerts_fired_get_with_http_info(self, **kwargs):  # noqa: E501
+        """List Fired Alerts  # noqa: E501
+
+        Fired alerts still open or ended within the last 45 days, newest first.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.list_fired_alerts_api_v2_alerts_fired_get_with_http_info(async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param list[AlertFiredState] state: firing, resolved or ended; repeat it for more than one.
+        :param list[AlertSeverity] severity: warning or critical; repeat it for more than one.
+        :param list[str] cloud_id: Alerts fired in any of these clouds; repeat it for more than one.
+        :param str alert_configuration_id: Alerts of this alert.
+        :param str workload_id: Alerts on this workload.
+        :param datetime _from: Fired at or after this time; no offset means UTC.
+        :param datetime to: Fired at or before this time; no offset means UTC.
+        :param int count: Page size.
+        :param str paging_token: The previous page's next_paging_token.
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertfiredListResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'state',
+            'severity',
+            'cloud_id',
+            'alert_configuration_id',
+            'workload_id',
+            '_from',
+            'to',
+            'count',
+            'paging_token'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method list_fired_alerts_api_v2_alerts_fired_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+
+        if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] > 100:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `count` when calling `list_fired_alerts_api_v2_alerts_fired_get`, must be a value less than or equal to `100`")  # noqa: E501
+        if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `count` when calling `list_fired_alerts_api_v2_alerts_fired_get`, must be a value greater than or equal to `1`")  # noqa: E501
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+        if 'state' in local_var_params and local_var_params['state'] is not None:  # noqa: E501
+            query_params.append(('state', local_var_params['state']))  # noqa: E501
+            collection_formats['state'] = 'multi'  # noqa: E501
+        if 'severity' in local_var_params and local_var_params['severity'] is not None:  # noqa: E501
+            query_params.append(('severity', local_var_params['severity']))  # noqa: E501
+            collection_formats['severity'] = 'multi'  # noqa: E501
+        if 'cloud_id' in local_var_params and local_var_params['cloud_id'] is not None:  # noqa: E501
+            query_params.append(('cloud_id', local_var_params['cloud_id']))  # noqa: E501
+            collection_formats['cloud_id'] = 'multi'  # noqa: E501
+        if 'alert_configuration_id' in local_var_params and local_var_params['alert_configuration_id'] is not None:  # noqa: E501
+            query_params.append(('alert_configuration_id', local_var_params['alert_configuration_id']))  # noqa: E501
+        if 'workload_id' in local_var_params and local_var_params['workload_id'] is not None:  # noqa: E501
+            query_params.append(('workload_id', local_var_params['workload_id']))  # noqa: E501
+        if '_from' in local_var_params and local_var_params['_from'] is not None:  # noqa: E501
+            query_params.append(('from', local_var_params['_from']))  # noqa: E501
+        if 'to' in local_var_params and local_var_params['to'] is not None:  # noqa: E501
+            query_params.append(('to', local_var_params['to']))  # noqa: E501
+        if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
+            query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'paging_token' in local_var_params and local_var_params['paging_token'] is not None:  # noqa: E501
+            query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/fired', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertfiredListResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -54831,6 +56740,124 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def preview_alert_configuration_api_v2_alerts_configurations_preview_post(self, alert_configuration_preview_request, **kwargs):  # noqa: E501
+        """Preview Alert Configuration  # noqa: E501
+
+        Render a draft without saving it: the Prometheus rules per cloud and tier.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.preview_alert_configuration_api_v2_alerts_configurations_preview_post(alert_configuration_preview_request, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param AlertConfigurationPreviewRequest alert_configuration_preview_request: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertconfigurationpreviewResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.preview_alert_configuration_api_v2_alerts_configurations_preview_post_with_http_info(alert_configuration_preview_request, **kwargs)  # noqa: E501
+
+    def preview_alert_configuration_api_v2_alerts_configurations_preview_post_with_http_info(self, alert_configuration_preview_request, **kwargs):  # noqa: E501
+        """Preview Alert Configuration  # noqa: E501
+
+        Render a draft without saving it: the Prometheus rules per cloud and tier.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.preview_alert_configuration_api_v2_alerts_configurations_preview_post_with_http_info(alert_configuration_preview_request, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param AlertConfigurationPreviewRequest alert_configuration_preview_request: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertconfigurationpreviewResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_configuration_preview_request'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method preview_alert_configuration_api_v2_alerts_configurations_preview_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_configuration_preview_request' is set
+        if self.api_client.client_side_validation and ('alert_configuration_preview_request' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_preview_request'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_preview_request` when calling `preview_alert_configuration_api_v2_alerts_configurations_preview_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'alert_configuration_preview_request' in local_var_params:
+            body_params = local_var_params['alert_configuration_preview_request']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations/preview', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertconfigurationpreviewResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def preview_scheduler_config_api_v2_scheduler_config_preview_post(self, preview_scheduler_config_request, **kwargs):  # noqa: E501
         """Preview Scheduler Config  # noqa: E501
 
@@ -59854,6 +61881,120 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post(self, channel_id, **kwargs):  # noqa: E501
+        """Rotate Alert Channel Secret  # noqa: E501
+
+        A new signing secret for a webhook, shown once; the previous one signs for 24 more hours.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertchannelrotatedsecretResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post_with_http_info(channel_id, **kwargs)  # noqa: E501
+
+    def rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post_with_http_info(self, channel_id, **kwargs):  # noqa: E501
+        """Rotate Alert Channel Secret  # noqa: E501
+
+        A new signing secret for a webhook, shown once; the previous one signs for 24 more hours.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post_with_http_info(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertchannelrotatedsecretResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'channel_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'channel_id' is set
+        if self.api_client.client_side_validation and ('channel_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['channel_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `channel_id` when calling `rotate_alert_channel_secret_api_v2_alerts_channels_channel_id_rotate_secret_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'channel_id' in local_var_params:
+            path_params['channel_id'] = local_var_params['channel_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels/{channel_id}/rotate_secret', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertchannelrotatedsecretResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def rotate_api_key_api_v2_users_rotate_api_key_get(self, **kwargs):  # noqa: E501
         """Rotate Api Key  # noqa: E501
 
@@ -61791,6 +63932,120 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='TagkeyvalueListResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post(self, channel_id, **kwargs):  # noqa: E501
+        """Send Alert Channel Test  # noqa: E501
+
+        Send a sample message to the channel now, the way a real alert travels.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertchanneltestsendResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post_with_http_info(channel_id, **kwargs)  # noqa: E501
+
+    def send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post_with_http_info(self, channel_id, **kwargs):  # noqa: E501
+        """Send Alert Channel Test  # noqa: E501
+
+        Send a sample message to the channel now, the way a real alert travels.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post_with_http_info(channel_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertchanneltestsendResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'channel_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'channel_id' is set
+        if self.api_client.client_side_validation and ('channel_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['channel_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `channel_id` when calling `send_alert_channel_test_api_v2_alerts_channels_channel_id_test_post`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'channel_id' in local_var_params:
+            path_params['channel_id'] = local_var_params['channel_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels/{channel_id}/test', 'POST',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertchanneltestsendResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -66159,6 +68414,260 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='object',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def update_alert_channel_api_v2_alerts_channels_channel_id_patch(self, channel_id, alert_channel_update, **kwargs):  # noqa: E501
+        """Update Alert Channel  # noqa: E501
+
+        Rename a channel or change its destination.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.update_alert_channel_api_v2_alerts_channels_channel_id_patch(channel_id, alert_channel_update, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param AlertChannelUpdate alert_channel_update: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertchannelResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.update_alert_channel_api_v2_alerts_channels_channel_id_patch_with_http_info(channel_id, alert_channel_update, **kwargs)  # noqa: E501
+
+    def update_alert_channel_api_v2_alerts_channels_channel_id_patch_with_http_info(self, channel_id, alert_channel_update, **kwargs):  # noqa: E501
+        """Update Alert Channel  # noqa: E501
+
+        Rename a channel or change its destination.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.update_alert_channel_api_v2_alerts_channels_channel_id_patch_with_http_info(channel_id, alert_channel_update, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str channel_id: The notification channel ID (nc_...). (required)
+        :param AlertChannelUpdate alert_channel_update: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertchannelResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'channel_id',
+            'alert_channel_update'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method update_alert_channel_api_v2_alerts_channels_channel_id_patch" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'channel_id' is set
+        if self.api_client.client_side_validation and ('channel_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['channel_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `channel_id` when calling `update_alert_channel_api_v2_alerts_channels_channel_id_patch`")  # noqa: E501
+        # verify the required parameter 'alert_channel_update' is set
+        if self.api_client.client_side_validation and ('alert_channel_update' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_channel_update'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_channel_update` when calling `update_alert_channel_api_v2_alerts_channels_channel_id_patch`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'channel_id' in local_var_params:
+            path_params['channel_id'] = local_var_params['channel_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'alert_channel_update' in local_var_params:
+            body_params = local_var_params['alert_channel_update']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/channels/{channel_id}', 'PATCH',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertchannelResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch(self, alert_configuration_id, alert_configuration_update, **kwargs):  # noqa: E501
+        """Update Alert Configuration  # noqa: E501
+
+        Change an alert. Only the fields sent change; a null clears an optional one.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch(alert_configuration_id, alert_configuration_update, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param AlertConfigurationUpdate alert_configuration_update: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: AlertconfigurationResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch_with_http_info(alert_configuration_id, alert_configuration_update, **kwargs)  # noqa: E501
+
+    def update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch_with_http_info(self, alert_configuration_id, alert_configuration_update, **kwargs):  # noqa: E501
+        """Update Alert Configuration  # noqa: E501
+
+        Change an alert. Only the fields sent change; a null clears an optional one.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch_with_http_info(alert_configuration_id, alert_configuration_update, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str alert_configuration_id: The alert configuration ID (alrt_...). (required)
+        :param AlertConfigurationUpdate alert_configuration_update: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(AlertconfigurationResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'alert_configuration_id',
+            'alert_configuration_update'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'alert_configuration_id' is set
+        if self.api_client.client_side_validation and ('alert_configuration_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_id` when calling `update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch`")  # noqa: E501
+        # verify the required parameter 'alert_configuration_update' is set
+        if self.api_client.client_side_validation and ('alert_configuration_update' not in local_var_params or  # noqa: E501
+                                                        local_var_params['alert_configuration_update'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `alert_configuration_update` when calling `update_alert_configuration_api_v2_alerts_configurations_alert_configuration_id_patch`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'alert_configuration_id' in local_var_params:
+            path_params['alert_configuration_id'] = local_var_params['alert_configuration_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        if 'alert_configuration_update' in local_var_params:
+            body_params = local_var_params['alert_configuration_update']
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # HTTP header `Content-Type`
+        header_params['Content-Type'] = self.api_client.select_header_content_type(  # noqa: E501
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/alerts/configurations/{alert_configuration_id}', 'PATCH',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='AlertconfigurationResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -71339,17 +73848,20 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
-    def workos_callback_api_v2_workos_callback_get(self, code, **kwargs):  # noqa: E501
+    def workos_callback_api_v2_workos_callback_get(self, **kwargs):  # noqa: E501
         """Workos Callback  # noqa: E501
 
-        Callback for WorkOS authentication. WorkOS will call this endpoint with a code after the user authenticates with WorkOS.  We use the code to get the user's information from WorkOS and then authenticate the user with Anyscale.  # noqa: E501
+        Callback for WorkOS authentication. WorkOS will call this endpoint with a code after the user authenticates with WorkOS.  We use the code to get the user's information from WorkOS and then authenticate the user with Anyscale. When the identity provider fails, WorkOS calls it with `error`, `error_description` and `error_uri` instead of a code. Every failure lands on the sign-in page with a readable message.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
-        >>> thread = api.workos_callback_api_v2_workos_callback_get(code, async_req=True)
+        >>> thread = api.workos_callback_api_v2_workos_callback_get(async_req=True)
         >>> result = thread.get()
 
         :param async_req bool: execute request asynchronously
-        :param str code: (required)
+        :param str code:
+        :param str error:
+        :param str error_description:
+        :param str error_uri:
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -71362,19 +73874,22 @@ class DefaultApi(object):
                  returns the request thread.
         """
         kwargs['_return_http_data_only'] = True
-        return self.workos_callback_api_v2_workos_callback_get_with_http_info(code, **kwargs)  # noqa: E501
+        return self.workos_callback_api_v2_workos_callback_get_with_http_info(**kwargs)  # noqa: E501
 
-    def workos_callback_api_v2_workos_callback_get_with_http_info(self, code, **kwargs):  # noqa: E501
+    def workos_callback_api_v2_workos_callback_get_with_http_info(self, **kwargs):  # noqa: E501
         """Workos Callback  # noqa: E501
 
-        Callback for WorkOS authentication. WorkOS will call this endpoint with a code after the user authenticates with WorkOS.  We use the code to get the user's information from WorkOS and then authenticate the user with Anyscale.  # noqa: E501
+        Callback for WorkOS authentication. WorkOS will call this endpoint with a code after the user authenticates with WorkOS.  We use the code to get the user's information from WorkOS and then authenticate the user with Anyscale. When the identity provider fails, WorkOS calls it with `error`, `error_description` and `error_uri` instead of a code. Every failure lands on the sign-in page with a readable message.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
-        >>> thread = api.workos_callback_api_v2_workos_callback_get_with_http_info(code, async_req=True)
+        >>> thread = api.workos_callback_api_v2_workos_callback_get_with_http_info(async_req=True)
         >>> result = thread.get()
 
         :param async_req bool: execute request asynchronously
-        :param str code: (required)
+        :param str code:
+        :param str error:
+        :param str error_description:
+        :param str error_uri:
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -71392,7 +73907,10 @@ class DefaultApi(object):
         local_var_params = locals()
 
         all_params = [
-            'code'
+            'code',
+            'error',
+            'error_description',
+            'error_uri'
         ]
         all_params.extend(
             [
@@ -71411,10 +73929,6 @@ class DefaultApi(object):
                 )
             local_var_params[key] = val
         del local_var_params['kwargs']
-        # verify the required parameter 'code' is set
-        if self.api_client.client_side_validation and ('code' not in local_var_params or  # noqa: E501
-                                                        local_var_params['code'] is None):  # noqa: E501
-            raise ApiValueError("Missing the required parameter `code` when calling `workos_callback_api_v2_workos_callback_get`")  # noqa: E501
 
         collection_formats = {}
 
@@ -71423,6 +73937,12 @@ class DefaultApi(object):
         query_params = []
         if 'code' in local_var_params and local_var_params['code'] is not None:  # noqa: E501
             query_params.append(('code', local_var_params['code']))  # noqa: E501
+        if 'error' in local_var_params and local_var_params['error'] is not None:  # noqa: E501
+            query_params.append(('error', local_var_params['error']))  # noqa: E501
+        if 'error_description' in local_var_params and local_var_params['error_description'] is not None:  # noqa: E501
+            query_params.append(('error_description', local_var_params['error_description']))  # noqa: E501
+        if 'error_uri' in local_var_params and local_var_params['error_uri'] is not None:  # noqa: E501
+            query_params.append(('error_uri', local_var_params['error_uri']))  # noqa: E501
 
         header_params = {}
 

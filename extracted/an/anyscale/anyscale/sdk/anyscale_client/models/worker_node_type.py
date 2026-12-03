@@ -45,6 +45,7 @@ class WorkerNodeType(object):
         'advanced_configurations_json': 'object',
         'flags': 'object',
         'head_options': 'list[HeadNodeOption]',
+        'warm_pool': 'str',
         'min_workers': 'int',
         'max_workers': 'int',
         'use_spot': 'bool',
@@ -64,13 +65,14 @@ class WorkerNodeType(object):
         'advanced_configurations_json': 'advanced_configurations_json',
         'flags': 'flags',
         'head_options': 'head_options',
+        'warm_pool': 'warm_pool',
         'min_workers': 'min_workers',
         'max_workers': 'max_workers',
         'use_spot': 'use_spot',
         'fallback_to_ondemand': 'fallback_to_ondemand'
     }
 
-    def __init__(self, name=None, instance_type=None, resources=None, physical_resources=None, required_resources=None, labels=None, required_labels=None, aws_advanced_configurations_json=None, gcp_advanced_configurations_json=None, advanced_configurations_json=None, flags=None, head_options=None, min_workers=None, max_workers=None, use_spot=False, fallback_to_ondemand=False, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, name=None, instance_type=None, resources=None, physical_resources=None, required_resources=None, labels=None, required_labels=None, aws_advanced_configurations_json=None, gcp_advanced_configurations_json=None, advanced_configurations_json=None, flags=None, head_options=None, warm_pool=None, min_workers=None, max_workers=None, use_spot=False, fallback_to_ondemand=False, local_vars_configuration=None):  # noqa: E501
         """WorkerNodeType - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -88,6 +90,7 @@ class WorkerNodeType(object):
         self._advanced_configurations_json = None
         self._flags = None
         self._head_options = None
+        self._warm_pool = None
         self._min_workers = None
         self._max_workers = None
         self._use_spot = None
@@ -117,6 +120,8 @@ class WorkerNodeType(object):
             self.flags = flags
         if head_options is not None:
             self.head_options = head_options
+        if warm_pool is not None:
+            self.warm_pool = warm_pool
         if min_workers is not None:
             self.min_workers = min_workers
         if max_workers is not None:
@@ -403,6 +408,29 @@ class WorkerNodeType(object):
         """
 
         self._head_options = head_options
+
+    @property
+    def warm_pool(self):
+        """Gets the warm_pool of this WorkerNodeType.  # noqa: E501
+
+        The name of a warm pool in the cloud for this node type's nodes to run on. Set instance_type to the pool's instance type. The pool sets the market and zones, and this node type's advanced configurations apply over the pool's.  # noqa: E501
+
+        :return: The warm_pool of this WorkerNodeType.  # noqa: E501
+        :rtype: str
+        """
+        return self._warm_pool
+
+    @warm_pool.setter
+    def warm_pool(self, warm_pool):
+        """Sets the warm_pool of this WorkerNodeType.
+
+        The name of a warm pool in the cloud for this node type's nodes to run on. Set instance_type to the pool's instance type. The pool sets the market and zones, and this node type's advanced configurations apply over the pool's.  # noqa: E501
+
+        :param warm_pool: The warm_pool of this WorkerNodeType.  # noqa: E501
+        :type: str
+        """
+
+        self._warm_pool = warm_pool
 
     @property
     def min_workers(self):

@@ -15,7 +15,10 @@ class ProtectSiteDirectoryBody:
     """
     Attributes:
         directory (str): The folder to protect, relative to the document root. It is normalised before it is compared
-            with what the vendor holds, so what is protected is the folder the customer meant. Example: /staging.
+            with what the vendor holds, so what is protected is the folder the customer meant. Exactly `/` protects the
+            WHOLE SITE: every page answers 401 without the credential, while `wp-cron.php` and `/.well-known/acme-
+            challenge/` stay open so scheduled tasks and certificate renewals keep working. A blank value, `..` or `/a/..`
+            (which only resolve to the root) is refused with 422. Example: /staging.
         username (str): The name a visitor types. No colon and no space, because this is written into an `.htpasswd`
             file where `:` is the field separator. Example: preview.
         password (str | Unset): Optional. Omitting it means *generate one for me*, which is the path that guarantees a

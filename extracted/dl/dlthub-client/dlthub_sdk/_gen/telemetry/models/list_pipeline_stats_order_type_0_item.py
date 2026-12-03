@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ListPipelineStatsOrderType0Item(str, Enum):
+class ListPipelineStatsOrderType0Item(StrEnum):
     ASC = "asc"
     DESC = "desc"
 

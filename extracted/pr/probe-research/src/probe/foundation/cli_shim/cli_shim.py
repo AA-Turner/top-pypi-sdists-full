@@ -324,7 +324,7 @@ STILL_STARTING = "the Probe service is still starting (a first start on this com
 def _can_wait(until: float | None) -> bool:
     """May a call that reached no service wait on? An agent's: until its deadline (`until`). Any other: while
     the service spawned is still starting (its process runs, up to `start.SPAWN_SETTLE_S`): a fresh Mac's
-    first start outlasted START_WAIT_S, and the terminal's and the Mac app's install said no_service."""
+    first start outlasted START_WAIT_S, and the terminal's install said no_service."""
     if until is not None:
         return time.monotonic() + START_RETRY_S < until
     return start.is_spawn_starting(start.get_last_spawn(), time.time())

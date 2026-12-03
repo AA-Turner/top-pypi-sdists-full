@@ -44,14 +44,14 @@ from ...shared.reads.search_contract import (
     get_current_values)
 from ..generated.views import View
 from ..events import follow_events
-from ..tools.reads.episodes import EpisodesQuery, EpisodesView
+from ..tools.reads.episodes import EpisodesQuery, EpisodesSort, EpisodesView, SortDirection
 from ..tools.tools import ResearchReadService
 from ..source.people import PeopleFilters
 from probe.mcp.server.compute import register_compute
 from probe.mcp.server.browse_args import (
     FILTER_JSON_SCHEMA, NAME_QUERY_MODES, _browse_args_for_mode, normalize_browse_scope, normalize_text_filter,
 )
-from probe.mcp.server.episodes_args import _EpisodeKey, _SampleText, _SampleTexts
+from probe.mcp.server.episodes_args import _EpisodeKey, _SampleText, _SampleTexts, _SnapshotText, _TaskKey
 from probe.mcp.server.limits import _WEB_MAX_LIMIT, _WEB_QUERY_CHARS, TokenBudget, _clamp
 from probe.mcp.server.metric_mode import _METRIC_ROUTES, _metric_args_for_mode
 from probe.mcp.server.metric_modes.series import _SERIES_BUDGET, _SERIES_OFFSET
@@ -145,7 +145,8 @@ from probe.mcp.server.tool_text import (
     _SM_PASS_DOC,
     _SM_RUN_DOC,
     _SM_BRANCH_DOC, _SM_ROLLOUT_DOC, _SM_EPISODE_DOC, _SM_GROUP_BY_DOC, _SM_ORDER_DOC, _SM_RANGE_DOC, _SM_STEP_DOC,
-    _SM_SPLIT_DOC, _SM_TEXT_DOC, _SM_TURNS_DOC,
+    _SM_SPLIT_DOC, _SM_TEXT_DOC, _SM_TURNS_DOC, _SM_EPISODE_FILTER_DOC, _SM_SEARCH_DOC, _SM_TASK_SEARCH_DOC,
+    _SM_MIXED_ONLY_DOC, _SM_SNAPSHOT_DOC, _SM_SORT_DOC, _SM_DIRECTION_DOC, _SM_THEN_BY_DOC,
     _SM_STATE_DOC,
     _SM_TASK_DOC,
     _SM_VIEW_DOC,
@@ -921,7 +922,7 @@ def _register_episodes(mcp, svc):
         episode: Annotated[_EpisodeKey, Field(description=_SM_EPISODE_DOC)] = "",
         branch: Annotated[_SampleText, Field(description=_SM_BRANCH_DOC)] = "",
         rollout: Annotated[_SampleText, Field(description=_SM_ROLLOUT_DOC)] = "",
-        task: Annotated[_SampleText, Field(description=_SM_TASK_DOC)] = "",
+        task: Annotated[_TaskKey, Field(description=_SM_TASK_DOC)] = "",
         step: Annotated[int | None, Field(ge=0, description=_SM_STEP_DOC)] = None,
         result: Annotated[_SampleText, Field(description=_SM_FILTER_DOC)] = "",
         reward: Annotated[float | None, Field(description=_SM_FILTER_DOC)] = None,
@@ -944,6 +945,14 @@ def _register_episodes(mcp, svc):
         state: Annotated[_SampleTexts, Field(description=_SM_STATE_DOC)] = None,
         hung_after: Annotated[_SampleText, Field(description=_SM_HUNG_AFTER_DOC)] = "",
         after: Annotated[int | None, Field(ge=0, description=_SM_AFTER_DOC)] = None,
+        filter: Annotated[_SampleText, Field(max_length=64, description=_SM_EPISODE_FILTER_DOC)] = "",
+        search: Annotated[_SampleText, Field(description=_SM_SEARCH_DOC)] = "",
+        task_search: Annotated[_SampleText, Field(description=_SM_TASK_SEARCH_DOC)] = "",
+        mixed_only: Annotated[bool | None, Field(description=_SM_MIXED_ONLY_DOC)] = None,
+        snapshot: Annotated[_SnapshotText, Field(description=_SM_SNAPSHOT_DOC)] = "",
+        sort: Annotated[EpisodesSort | None, Field(description=_SM_SORT_DOC)] = None,
+        direction: Annotated[SortDirection | None, Field(description=_SM_DIRECTION_DOC)] = None,
+        then_by: Annotated[_SampleText, Field(max_length=512, description=_SM_THEN_BY_DOC)] = "",
         limit: Annotated[int | None, Field(ge=1, le=1000, description=_SM_LIMIT_DOC)] = None,
         token_budget: Annotated[TokenBudget, Field(description=_RESP_BUDGET_DOC)] = 2000,
         cursor: Annotated[str | None, Field(description=_RESP_CURSOR_DOC)] = None,
@@ -953,7 +962,9 @@ def _register_episodes(mcp, svc):
             reward=reward, split=split, group_by=group_by, order=order, start=start, end=end, turns=turns, text=text,
             where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()), at=list(at or ()),
             measure=list(measure or ()), pass_rule=pass_rule, metric=metric, mode=mode, state=list(state or ()),
-            hung_after=hung_after, after=after, cursor=cursor, limit=limit,
+            hung_after=hung_after, after=after, filter=filter, search=search, task_search=task_search,
+            show_mixed_only=mixed_only, snapshot=snapshot, sort=sort or "", direction=direction or "", then_by=then_by,
+            cursor=cursor, limit=limit,
         )  # fmt: skip
         with svc() as service:
             return service.read_episodes(view, query)

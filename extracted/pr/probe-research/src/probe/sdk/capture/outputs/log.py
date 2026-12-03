@@ -12,6 +12,7 @@ from ..logs import stream as _logstream
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.process_rank import read_process_rank, read_world_size
 from ... import secret_gate
+from ...own_credentials import redact_own_credentials
 from ..logs import early as _early
 from ..logs.logs import live_dir
 # scanning disabled: from .secret_gate import FIELD_NAME_RULE, CredentialBlocked, _findings, prepare_upload
@@ -170,9 +171,12 @@ def redact_log_text(text: str) -> tuple[bytes | None, secret_gate.InspectionResu
     (`OutputCapture._queue_log`) and the live stream (`logstream`) both call
     it. Replace what can be replaced; an encoded credential the gate sees
     inside but cannot replace (base64 of gzip) blanks every encoded-looking
-    run and is looked for again."""
+    run and is looked for again. While the full scan is off, Probe's own
+    tokens are still replaced (`own_credentials`): `ssh -v` prints a
+    forwarded `PROBE_RUN_TOKEN` into the log."""
     # scanning disabled: data, result = secret_gate.redact_text(text)
-    return text.encode("utf-8"), secret_gate.InspectionResult()
+    text, replaced = redact_own_credentials(text)
+    return text.encode("utf-8"), secret_gate.InspectionResult(rewritten=replaced)
     # scanning disabled: if not _unredacted(result):
     # scanning disabled:     return data, result
     # scanning disabled: data, second = secret_gate.redact_text(_ENCODED_RUN.sub("<redacted:encoded>", data.decode("utf-8")))

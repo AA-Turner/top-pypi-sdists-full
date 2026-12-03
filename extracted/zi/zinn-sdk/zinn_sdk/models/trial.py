@@ -42,7 +42,7 @@ class Trial:
         upgrade (None | TrialUpgradeOffer | Unset): The plan this trial invites the customer to buy, priced in their own
             currency (`X-Zinn-Currency`, falling back to the org default). ⛔ `null` when the template names no target or
             when there is no price in that currency — the screen must then offer a plan picker and **never** derive a target
-            of its own (docs/20 §1a). An offer we cannot honour at checkout is worse than no offer.
+            of its own. An offer we cannot honour at checkout is worse than no offer.
         switch_deadline (datetime.datetime | None | Unset): s1014 L58 (owner 2026-10-16). Until when this trial may
             still be switched to another product (`POST /v1/trials/{trial_id}/switch`): its first three days. `null` when it
             cannot be — not running, already the result of a switch, or the window is over.
